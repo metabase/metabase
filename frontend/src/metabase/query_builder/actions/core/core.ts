@@ -42,7 +42,13 @@ import {
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import { isAdHocModelOrMetricQuestion } from "metabase-lib/v1/metadata/utils/models";
-import type { Card, CardId, DashboardTabId } from "metabase-types/api";
+import type {
+  Card,
+  CardId,
+  DashboardTabId,
+  UnsavedCard,
+} from "metabase-types/api";
+import { isSavedCard } from "metabase-types/guards";
 
 import {
   trackNewQuestionSaved,
@@ -66,10 +72,12 @@ import {
   getOriginalQuestion,
   getParameters,
   getQuestion,
+  getQuestionHistorySnapshot,
   getSubmittableQuestion,
   isBasedOnExistingQuestion,
 } from "../../store/selectors";
 import { isLegacyTimelineEventsSource } from "../../utils/timeline-events";
+import { recordQuestionChange } from "../history/record";
 import { runDirtyQuestionQuery, runQuestionQuery } from "../querying";
 import { updateUrl } from "../url";
 import { zoomInRow } from "../zoom";
@@ -124,7 +132,7 @@ export const reloadCard = createThunkAction(RELOAD_CARD, () => {
  *     - `navigateToNewCardInsideQB` is being called (see below)
  */
 export const setCardAndRun = (
-  nextCard: Card,
+  nextCard: Card | UnsavedCard,
   { shouldUpdateUrl = true } = {},
 ) => {
   return async (dispatch: Dispatch, getState: GetState) => {
@@ -139,7 +147,7 @@ export const setCardAndRun = (
         )
       : // Otherwise, use a current card as the original card if the card has been saved
         // This is needed for checking whether the card is in dirty state or not
-        card.id
+        isSavedCard(card)
         ? card
         : null;
 
@@ -202,9 +210,15 @@ export const navigateToNewCardInsideQB = createThunkAction(
             // clear the query result so we don't try to display the new visualization before running the new query
             dispatch(clearQueryResult());
           }
+          const snapshotBeforeDrill = getQuestionHistorySnapshot(getState());
           // When the dataset query changes, we should change the type,
           // to start building a new ad-hoc question based on a dataset
-          dispatch(setCardAndRun({ ...cardAfterClick, type: "question" }));
+          await dispatch(
+            setCardAndRun({ ...cardAfterClick, type: "question" }),
+          );
+          dispatch(
+            recordQuestionChange(snapshotBeforeDrill, { source: "drill" }),
+          );
         }
 
         if (objectId !== undefined) {
@@ -418,7 +432,9 @@ export const setParameterValueToDefault = createThunkAction(
     const defaultValue = parameter?.default;
 
     if (defaultValue) {
+      const before = getQuestionHistorySnapshot(getState());
       dispatch(setParameterValue(parameterId, defaultValue));
+      dispatch(recordQuestionChange(before, { source: "parameter" }));
     }
   },
 );

@@ -296,6 +296,21 @@
                  (set (keys (mt/user-http-request :crowberto :put 200 (str "api-key/" id)
                                                   {:name name-1}))))))))))
 
+(deftest api-key-can-be-moved-to-all-users-group-test
+  (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "Cool Friends"}]
+    (let [all-users-id (:id (perms-group/all-users))
+          new-name     (str "Renamed " (random-uuid))
+          {id :id}     (mt/user-http-request :crowberto :post 200 "api-key"
+                                             {:group_id group-id
+                                              :name     (str (random-uuid))})
+          api-user-id  (t2/select-one-fn :user_id :model/ApiKey :id id)]
+      (testing "You can move an API key to All Users and rename it in the same request"
+        (is (=? {:group {:id all-users-id} :name new-name}
+                (mt/user-http-request :crowberto :put 200 (str "api-key/" id)
+                                      {:group_id all-users-id :name new-name})))
+        (is (= #{all-users-id}
+               (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id api-user-id)))))))
+
 (deftest api-keys-can-be-updated-3
   (testing "A nonexistent API Key can't be updated"
     (mt/user-http-request :crowberto :put 404 (format "api-key/%s/regenerate" (+ 13371337 (rand-int 100))))))

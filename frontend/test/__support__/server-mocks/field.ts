@@ -4,6 +4,7 @@ import type {
   Field,
   FieldId,
   FieldValue,
+  GetFieldTableIdsResponse,
   GetFieldValuesResponse,
 } from "metabase-types/api";
 import { createMockFieldValues } from "metabase-types/api/mocks";
@@ -27,6 +28,31 @@ export function setupFieldEndpoints(field: Field) {
   );
 }
 
+/**
+ * Answers `GET /api/field/:id` with the field of that id in `fields`, and
+ * other ids with a 404. Register it before `setupFieldEndpoints` to serve
+ * other versions of the fields: fetch-mock answers with the first route that
+ * matches.
+ */
+/**
+ * Answers `POST /api/field/table-ids` with `response`.
+ */
+export function setupFieldTableIdsEndpoint(
+  response: GetFieldTableIdsResponse,
+  { delay }: { delay?: number } = {},
+) {
+  fetchMock.post("path:/api/field/table-ids", response, { delay });
+}
+
+export function setupGetFieldsEndpoint(fields: Field[]) {
+  fetchMock.get(
+    "express:/api/field/:id",
+    (call) =>
+      fields.find(({ id }) => String(id) === call.expressParams?.id) ?? 404,
+    { name: "get-fields-by-id" },
+  );
+}
+
 export function setupFieldValuesEndpoint(fieldValues: GetFieldValuesResponse) {
   fetchMock.get(`path:/api/field/${fieldValues.field_id}/values`, fieldValues);
   fetchMock.post(
@@ -36,6 +62,10 @@ export function setupFieldValuesEndpoint(fieldValues: GetFieldValuesResponse) {
       return createMockFieldValues(await lastCall?.request?.json());
     },
   );
+}
+
+export function setupFieldValuesErrorEndpoint(fieldId: FieldId) {
+  fetchMock.get(`path:/api/field/${fieldId}/values`, { status: 500 });
 }
 
 export function setupRemappedFieldValueEndpoint(
@@ -71,16 +101,25 @@ export function setupFieldsValuesEndpoints(
   fieldsValues.forEach((fieldValues) => setupFieldValuesEndpoint(fieldValues));
 }
 
+export function setupFieldSearchValuesErrorEndpoint(
+  fieldId: FieldId,
+  searchFieldId: FieldId,
+) {
+  fetchMock.get(`path:/api/field/${fieldId}/search/${searchFieldId}`, {
+    status: 500,
+  });
+}
+
 export function setupFieldSearchValuesEndpoint(
   fieldId: FieldId,
   searchFieldId: FieldId,
-  searchValue: string,
+  searchValue: string | undefined,
   result: FieldValue[] = [],
 ) {
   fetchMock.get({
     url: `path:/api/field/${fieldId}/search/${searchFieldId}`,
     query: {
-      value: searchValue,
+      ...(searchValue !== undefined && { value: searchValue }),
       limit: 100, // corresponds to MAX_SEARCH_RESULTS in FieldValuesWidget
     },
     response: {

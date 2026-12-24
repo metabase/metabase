@@ -7,13 +7,13 @@ redirect_from:
 
 # Writable connection
 
-> Writable connection requires the [Advanced transforms add-on](../data-modeling/transforms/addons.md)
+> Writable connection is also available on all Pro and Enterprise plans, or on the Starter plan with the [Advanced transforms add-on](../data-modeling/transforms/addons.md).
 
 _Admin > Databases > Writable connection_
 
 Writable connection is an optional connection that Metabase will use for functionality that involves writing into the database (for example, transforms or CSV uploads). This allows you to keep your main Metabase connection read-only, and only to switch to a connection with write permissions for the operations that require write access.
 
-![Writable connection in database settings](./images/writeable-connection.png)
+![Writable connection in database settings](https://cdn.metabase.com/docs/a16a8dcdb53e18740af3bd6fcbd59126094ac5ff1cbbb572a782e40309f5c14e/writeable-connection.png)
 
 ## How writable connection works
 
@@ -49,7 +49,7 @@ When configured, writable connection will be used for:
 
 - [Transforms](../data-modeling/transforms/transforms-overview.md)
 - [CSV uploads](../databases/uploads.md)
-- [Editable tables](../data-modeling/editable-tables.md)
+- [Editable tables](./editable-tables.md)
 - [Actions](../data-modeling/data-actions.md)
 - [Model persistence](../data-modeling/models/model-persistence.md)
 
@@ -57,6 +57,6 @@ Your writable connection will need to have the privileges required for these ope
 
 ## Limitations
 
-- Writable connection can't be used with [database routing](../permissions/database-routing.md).
+- Writable connection can't be used with [database routing](./database-routing.md).
 
 - Writable connection must use the same database engine as the primary connection - so for example, if the primary connection is to a PostgreSQL database, the writable connection must be to a PostgreSQL database as well.

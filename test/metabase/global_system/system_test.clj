@@ -4,7 +4,8 @@
    [clojure.test :refer :all]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
-   [metabase.global-system.test-util :as global-system.tu])
+   [metabase.global-system.test-util :as global-system.tu]
+   [metabase.test :as mt])
   (:import
    (clojure.lang IDeref)
    (java.util.concurrent LinkedBlockingQueue)))
@@ -534,9 +535,9 @@
           (cleanup! [handle]))))))
 
 ;; halt! is only called in these tests with dependencies it refuses: a halt stops every component this test JVM has
-;; started, such as the test web server, which later tests need. It is only (dependency-graph), (begin-halt!) and
-;; (stop-all! (halt-order)), and these tests drive each part on throwaway components, reopening afterwards, so a
-;; regression in any of them fails here.
+;; started, such as the test web server, which later tests need. It is only (dependency-graph),
+;; (begin-halt! timeout-ms) and (stop-all! (halt-order)), and these tests drive each part on throwaway components,
+;; reopening afterwards, so a regression in any of them fails here.
 (deftest ^:synchronized halt-order-test
   (testing "halt stops components in reverse start order, and failing stops do not stop the rest and are all reported"
     (let [stopped (atom [])
@@ -614,25 +615,108 @@
           (system/reopen!)
           (cleanup! [handle]))))))
 
+(defn- do-with-start-held-in-flight!
+  "Start the throwaway component `handle` in a future whose start stays running until `leave` is delivered.
+   Once the start is running, calls `f` with `:leave` and `:starter`, the future.
+   Afterwards it always releases the start, reopens the system and cleans up the component."
+  [handle f]
+  (let [inside (promise)
+        leave  (promise)]
+    (try
+      (let [starter (future (system/ensure-started! handle
+                                                    #(do (deliver inside true) @leave :started)
+                                                    (constantly nil)))]
+        @inside
+        (f {:leave leave, :starter starter}))
+      (finally
+        (deliver leave true)
+        (system/reopen!)
+        (cleanup! [handle])))))
+
 (deftest ^:synchronized halt-waits-for-running-starts-test
   (testing "a halt waits for a start already running, so the halt order includes it"
-    (let [handle (system/mutable-component-handle ::starting-during-halt (constantly nil))
-          inside (promise)
-          leave  (promise)]
-      (try
-        (let [starter (future (system/ensure-started! handle
-                                                      #(do (deliver inside true) @leave :started)
-                                                      (constantly nil)))
-              _       @inside
-              closing (future (#'system/begin-halt!))]
-          (is (= ::still-waiting (deref closing 200 ::still-waiting)))
-          (deliver leave true)
-          @starter
-          @closing
-          (is (some #{handle} (halt-order))))
-        (finally
-          (system/reopen!)
-          (cleanup! [handle]))))))
+    (let [handle (system/mutable-component-handle ::starting-during-halt (constantly nil))]
+      (do-with-start-held-in-flight!
+       handle
+       (fn [{:keys [leave starter]}]
+         (let [closing (future (#'system/begin-halt! Long/MAX_VALUE))]
+           (is (= ::still-waiting (deref closing 200 ::still-waiting)))
+           (deliver leave true)
+           @starter
+           @closing
+           (is (some #{handle} (halt-order)))))))))
+
+(deftest ^:synchronized halt-stops-waiting-for-starts-after-the-timeout-test
+  (testing "a halt given a start timeout stops waiting for a start that outlasts it, and logs which one"
+    (mt/with-log-messages-for-level [messages [metabase.global-system.system :warn]]
+      (do-with-start-held-in-flight!
+       (system/mutable-component-handle ::slow-start-during-halt (constantly nil))
+       (fn [_]
+         (let [closing (future (#'system/begin-halt! 100))]
+           (is (= {:waited-out? true
+                   :logged      [{:level   :warn
+                                  :message (str "Halting while 1 components are still starting, which this halt will"
+                                                " not stop: (" (pr-str ::slow-start-during-halt) ")")}]}
+                  {:waited-out? (not= ::still-waiting (deref closing 5000 ::still-waiting))
+                   :logged      (mapv #(select-keys % [:level :message]) (messages))}))))))))
+
+(deftest ^:synchronized interrupted-halt-stops-waiting-for-starts-test
+  (testing "an interrupt while the halt waits for a start ends the wait, so the halt can go on to stop everything"
+    (do-with-start-held-in-flight!
+     (system/mutable-component-handle ::start-outlasting-an-interrupt (constantly nil))
+     (fn [_]
+       (let [result (promise)
+             halter (doto (Thread. ^Runnable #(deliver result (#'system/begin-halt! Long/MAX_VALUE)))
+                      (.start))]
+         (.interrupt halter)
+         (is (true? (deref result 5000 ::still-waiting))))))))
+
+(deftest ^:synchronized await-starts-extreme-timeouts-test
+  (testing "the wait for starts accepts any timeout, even one whose nanoseconds do not fit in a long"
+    (is (= [{:starting #{}, :interrupted? false}
+            {:starting #{}, :interrupted? false}]
+           (mapv #(#'system/await-starts %) [Long/MIN_VALUE Long/MAX_VALUE])))))
+
+(deftest ^:synchronized halt-restores-a-pending-interrupt-test
+  (let [handle (system/mutable-component-handle ::stop-with-pending-interrupt (constantly nil))
+        stopped? (promise)]
+    (try
+      (system/start! handle (constantly :started)
+                     (fn [_]
+                       (Thread/sleep 1)
+                       (deliver stopped? true)))
+      (with-redefs-fn {#'system/halt-order (constantly [handle])}
+        (fn []
+          (.interrupt (Thread/currentThread))
+          (try
+            (system/halt!)
+            (is (Thread/interrupted))
+            (is (true? (deref stopped? 1000 false)))
+            (finally
+              (Thread/interrupted)))))
+      (finally
+        (system/reopen!)
+        (cleanup! [handle])))))
+
+(deftest ^:synchronized stop-failures-are-logged-as-they-happen-test
+  (testing "each failed stop is logged before the next stop runs"
+    (mt/with-log-messages-for-level [messages [metabase.global-system.system :error]]
+      (let [fails   (system/mutable-component-handle ::fails-to-stop (constantly nil))
+            after   (system/mutable-component-handle ::stops-after-a-failure (constantly nil))
+            logged? (promise)]
+        (try
+          (system/ensure-started! fails (constantly :running) (fn [_] (throw (ex-info "boom" {}))))
+          (system/ensure-started! after (constantly :running) (fn [_] (deliver logged? (boolean (seq (messages))))))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Some components failed to stop"
+                                (#'system/stop-all! [fails after])))
+          (is (= {:logged-before-next-stop? true
+                  :messages                 [{:level   :error
+                                              :message (str "Failed to stop component "
+                                                            ::fails-to-stop)}]}
+                 {:logged-before-next-stop? (deref logged? 1000 false)
+                  :messages                 (mapv #(select-keys % [:level :message]) (messages))}))
+          (finally
+            (cleanup! [fails after])))))))
 
 (deftest ^:synchronized halt-waits-without-holding-a-lock-test
   (testing "starts that hold a slot lock while a halt waits are refused at once, so nothing deadlocks"
@@ -660,12 +744,13 @@
                      :a)
           ;; in flight while the halt begins, then starts b
           starter  (future (outcome #(system/ensure-started! a start-a (constantly nil))))
-          halter   (doto (Thread. ^Runnable #(#'system/begin-halt!))
+          halter   (doto (Thread. ^Runnable #(#'system/begin-halt! Long/MAX_VALUE))
                      (.setDaemon true))]
       (try
         (wait-for #(contains? (:starting @@#'system/admissions) ::waits-a))
         (.start halter)
-        (wait-for #(#{Thread$State/BLOCKED Thread$State/WAITING} (.getState halter)))
+        ;; the halt polls for starts in flight, sleeping between checks
+        (wait-for #(#{Thread$State/BLOCKED Thread$State/WAITING Thread$State/TIMED_WAITING} (.getState halter)))
         ;; a start made while holding another component's slot lock
         (let [writer (future (mc/with-slot-lock b
                                (outcome #(system/ensure-started! c (constantly :c) (constantly nil)))))]
@@ -687,7 +772,7 @@
           other  (system/mutable-component-handle ::after-refused-halt (constantly nil))]
       (try
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A component's start cannot halt the system"
-                              (system/ensure-started! halter #(#'system/begin-halt!) (constantly nil))))
+                              (system/ensure-started! halter #(#'system/begin-halt! Long/MAX_VALUE) (constantly nil))))
         (is (= :started (system/ensure-started! other (constantly :started) (constantly nil))))
         (finally
           (system/reopen!)

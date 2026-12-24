@@ -100,6 +100,39 @@ describe("QueryBuilder > native question run", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows database error when backend answers native question run with HTTP 500 (metabase#74699)", async () => {
+    const message =
+      "Query failed (#20261205_223202_00028_9jku7): Filter required for s1.partitioned_table on at least one of the partition columns: date_modified";
+    setupNativeQuerySnippetEndpoints();
+    await setup({ card: TEST_UNSAVED_NATIVE_CARD });
+    fetchMock.modifyRoute("dataset-post", {
+      response: {
+        status: 500,
+        body: {
+          data: { rows: [], cols: [] },
+          row_count: 0,
+          status: "failed",
+          error: message,
+          error_type: "qp",
+        },
+      },
+    });
+
+    const editor = await screen.findByTestId("native-query-editor-container");
+    await userEvent.click(
+      await within(editor).findByRole("button", { name: "Get Answer" }),
+    );
+
+    const visualization = await screen.findByTestId("query-visualization-root");
+    expect(
+      await within(visualization).findByText("An error occurred in your query"),
+    ).toBeInTheDocument();
+    expect(within(visualization).getByText(message)).toBeInTheDocument();
+    expect(
+      within(visualization).queryByText("We're experiencing server issues"),
+    ).not.toBeInTheDocument();
+  });
+
   describe("column widths", () => {
     const QUERY = 'select 1 "first_column", 2 "second_column"';
     const CARD = createMockUnsavedCard({

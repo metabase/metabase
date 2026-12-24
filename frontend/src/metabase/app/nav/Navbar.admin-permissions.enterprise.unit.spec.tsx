@@ -5,6 +5,7 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import { getStore } from "__support__/entities-store";
 import {
   setupBookmarksEndpoints,
+  setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
   setupCurrentUserEndpoint,
   setupDatabaseEndpoints,
@@ -104,6 +105,10 @@ async function setup({
   // until the redirect lands.
   setupBookmarksEndpoints([]);
   setupCollectionsEndpoints({ collections: [] });
+  setupCollectionItemsEndpoint({
+    collection: { id: "root" },
+    collectionItems: [],
+  });
   setupSettingEndpoint({ settingKey: "version-info", settingValue: {} });
   setupEnginesEndpoint(createMockEngines());
   setupDatabaseListEndpoint([OTHER_DATABASE, SAMPLE_DATABASE]);

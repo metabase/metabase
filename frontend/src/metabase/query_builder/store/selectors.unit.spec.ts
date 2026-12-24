@@ -39,10 +39,12 @@ import {
   ORDERS,
   ORDERS_ID,
   PRODUCTS_ID,
+  SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import {
+  getCanRedoQuestionChange,
   getEmbeddedParameterVisibilityGetter,
   getIsResultDirty,
   getIsVisualized,
@@ -718,6 +720,41 @@ describe("getSubmittableQuestion", () => {
     expect(getSubmittableQuestion(state, question).display()).toBe("table");
   });
 
+  it("keeps chart axes of native question whose last run failed (metabase#64475)", () => {
+    const card = createMockCard({
+      query_type: "native",
+      display: "bar",
+      displayIsLocked: true,
+      dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+        query:
+          "SELECT CATEGORY, COUNT(*) AS C FROM PRODUCTS WHERE ID > {{id}} GROUP BY CATEGORY",
+        templateTags: { id: { type: "number", name: "id" } },
+      }),
+      visualization_settings: {
+        "graph.dimensions": ["CATEGORY"],
+        "graph.metrics": ["C"],
+      },
+    });
+    const state = getBaseState({
+      card,
+      lastRunCard: card,
+      queryResults: [
+        createMockDataset({
+          status: "failed",
+          error:
+            "You'll need to pick a value for 'Id' before this query can run.",
+          data: { rows: [], cols: [] },
+        }),
+      ],
+    });
+    const question = checkNotNull(getQuestion(state));
+
+    expect(getSubmittableQuestion(state, question).settings()).toMatchObject({
+      "graph.dimensions": ["CATEGORY"],
+      "graph.metrics": ["C"],
+    });
+  });
+
   describe("column split of a pivot table", () => {
     const CATEGORY: TestBreakoutSpec = {
       type: "column",
@@ -899,5 +936,59 @@ describe("getEmbeddedParameterVisibilityGetter", () => {
     expect(getEmbeddedParameterVisibilityGetter(state)("category")).toBe(
       "disabled",
     );
+  });
+});
+
+describe("getCanRedoQuestionChange", () => {
+  const getStateWithRedoStep = ({
+    card,
+    hasDataPermissions = true,
+  }: {
+    card: Card;
+    hasDataPermissions?: boolean;
+  }) => {
+    const snapshot = {
+      card,
+      parameterValues: {},
+      summaryGeneratedExpressions: [],
+    };
+    const entry = { snapshot, source: "query-builder", recordedAt: 0 };
+    return createMockState({
+      entities: createMockEntitiesState({
+        databases: hasDataPermissions ? [createSampleDatabase()] : [],
+      }),
+      qb: createMockQueryBuilderState({
+        card,
+        history: { past: [], present: entry, future: [entry] },
+        uiControls: createMockQueryBuilderUIControlsState({
+          queryBuilderMode: "notebook",
+        }),
+      }),
+    });
+  };
+
+  it("allows redo from a new question without a data source", () => {
+    const card = Question.create({
+      DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
+      metadata: createMockMetadata({ databases: [createSampleDatabase()] }),
+    }).card();
+
+    expect(getCanRedoQuestionChange(getStateWithRedoStep({ card }))).toBe(true);
+  });
+
+  it("does not allow redo in a question without data permissions", () => {
+    const card = createMockCard({
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: ORDERS_ID } }],
+        }),
+      ),
+    });
+
+    expect(
+      getCanRedoQuestionChange(
+        getStateWithRedoStep({ card, hasDataPermissions: false }),
+      ),
+    ).toBe(false);
   });
 });

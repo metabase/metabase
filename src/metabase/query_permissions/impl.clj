@@ -61,8 +61,14 @@
 ;;                                         mbql-required-perms
 ;;                                                  |
 ;;                         no source card  <--------+------> has source card
-;;                                 ↓                            ↓
-;;           {:perms/view-data {table-id :unrestricted}}  source-card-read-perms
+;;                                 ↓                              |
+;;           {:perms/view-data {table-id :unrestricted}}          |
+;;                                                                |
+;;                                              reads only <------+------> reads more than
+;;                                         the source card                 the source card
+;;                                                ↓                              ↓
+;;                                      source-card-read-perms          preprocess, walk every
+;;                                                                          stage and join
 ;;
 
 (mr/def ::query
@@ -337,18 +343,41 @@
     (native-perms nil)
     {:perms/create-queries {0 :query-builder}}))
 
+(defn- source-card-only-card-id
+  "The id of the source Card of `query`, an MBQL 5 query, when that Card is all `query` reads: it names no other Card
+  or Metric, no Table, Segment or Measure, has no implicit join and no native stage. Such a query needs only read
+  access to the Card's Collection. Anything else added next to a source Card, such as SQL or a join to a Table, needs
+  the permissions it needs in any query, which only preprocessing and walking the whole query work out. nil otherwise,
+  or when `query` cannot be read."
+  [query]
+  (try
+    (mu/disable-enforcement
+      (when-let [card-id (lib/primary-source-card-id query)]
+        (when (and (= #{card-id} (lib/all-source-card-ids query))
+                   (empty? (lib/all-source-table-ids query))
+                   (not (lib/any-native-stage? query))
+                   (empty? (lib/all-implicitly-joined-field-ids query))
+                   (empty? (lib/all-segment-ids query))
+                   (empty? (lib/all-measure-ids query)))
+          card-id)))
+    (catch Throwable _
+      nil)))
+
 (defn- mbql-required-perms
   [query {:keys [throw-exceptions? already-preprocessed? resolved-source-ids id->card]}]
   (let [query (->mbql5 query)]
     (try
-      ;; if we are using a Card as our source, our perms are that Card's (i.e. that Card's Collection's) read perms
-      (if-let [source-card-id (lib/primary-source-card-id query)]
+      ;; if a Card is all the query reads, our perms are that Card's (i.e. that Card's Collection's) read perms. This
+      ;; must not be taken for a query that reads anything else, or SQL or Tables added next to the Card would need
+      ;; nothing more than read access to the Card.
+      (if-let [source-card-id (source-card-only-card-id query)]
         (do
           (if id->card
             (found-card id->card source-card-id)
             (card-instance source-card-id))
           {:source-card-ids #{source-card-id}})
-        ;; otherwise if there's no source card then calculate perms based on the Tables referenced in the query
+        ;; otherwise calculate perms from everything the preprocessed query reads; the stages a source Card puts in
+        ;; place need only view-data, as [[query->source-ids]] works out
         (resolved-source-ids->required-perms
          (or resolved-source-ids
              (preprocessed->resolved-source-ids (cond-> query
@@ -770,12 +799,13 @@
                                   (map #(select-keys % [:query :required-perms])))
                             checks)))
 
-(defn- primary-source-card-id
-  "The id of the source Card of `query`, or nil when it has none or reading it throws."
+(defn- run-check-source-card-id
+  "The id of the source Card of `query` when that Card is all it reads, as [[source-card-only-card-id]] answers it, or
+  nil when it reads more, has none, or reading it throws."
   [query]
   (when (map? query)
     (try
-      (lib/primary-source-card-id (->mbql5 query))
+      (source-card-only-card-id (->mbql5 query))
       (catch Throwable _
         nil))))
 
@@ -803,7 +833,7 @@
   [queries perms-opts]
   (let [queries     (vec queries)
         perms-opts  (vec (take (count queries) perms-opts))
-        card-ids    (mapv primary-source-card-id queries)
+        card-ids    (mapv run-check-source-card-id queries)
         preprocess  (into []
                           (keep-indexed (fn [i query]
                                           (let [opts (nth perms-opts i)]
@@ -891,22 +921,39 @@
                    e))
               queries)))))
 
+(defn- native-grant-database-ids
+  "Those of `db-ids` on whose every Table `every-table`, a function of a permission type and Database ids that returns
+  `{db-id value}`, gives the values that a native query needs. One call of `every-table` per permission type."
+  [every-table db-ids]
+  (let [required-perms (native-perms nil)
+        allowed-ids    (fn [ids perm-type]
+                         (let [values (every-table perm-type ids)]
+                           (filterv #(perms/at-least-as-permissive? perm-type (get values %) (get required-perms perm-type))
+                                    ids)))]
+    (reduce (fn [ids perm-type] (cond-> ids (seq ids) (allowed-ids perm-type)))
+            (vec (distinct db-ids))
+            query-perm-types)))
+
 (mu/defn native-query-database-ids :- [:set ::lib.schema.id/database]
   "The set of those of `db-ids`, the audit Database left out, against which the current user may run a native query
   that references no Card, as [[check-data-perms-with]] answers it. Read with one statement per permission type and
   none per Database."
   [db-ids :- [:sequential ::lib.schema.id/database]]
-  (let [db-ids         (vec (distinct db-ids))
-        user-info      (perms/user-info api/*current-user-id*)
-        required-perms (native-perms nil)
-        allowed-ids    (fn [ids perm-type]
-                         (let [values (perms/every-table-in-database-permissions-for-user user-info perm-type ids)]
-                           (filterv #(perms/at-least-as-permissive? perm-type (get values %) (get required-perms perm-type))
-                                    ids)))
-        permitted      (reduce (fn [ids perm-type] (cond-> ids (seq ids) (allowed-ids perm-type)))
-                               db-ids
-                               query-perm-types)]
-    (into #{} (remove #(or (= % audit/audit-db-id) (perms/sandboxed-user-for-db? %))) permitted)))
+  (let [user-info (perms/user-info api/*current-user-id*)]
+    (into #{}
+          (remove #(or (= % audit/audit-db-id) (perms/sandboxed-user-for-db? %)))
+          (native-grant-database-ids #(perms/every-table-in-database-permissions-for-user user-info %1 %2) db-ids))))
+
+(mu/defn native-query-database-ids-for-groups :- [:set ::lib.schema.id/database]
+  "The set of those of `db-ids`, the audit Database left out, against which a user in exactly the groups with
+  `group-ids`, who is not an admin, may run a native query that references no Card, by the grants of the groups, as
+  [[native-query-database-ids]] answers it for a user. Row and column security is not checked: it closes native
+  queries for a user to whom it applies."
+  [group-ids :- [:set ms/PositiveInt]
+   db-ids    :- [:sequential ::lib.schema.id/database]]
+  (into #{}
+        (remove #(= % audit/audit-db-id))
+        (native-grant-database-ids #(perms/every-table-in-database-permissions-for-groups group-ids %1 %2) db-ids)))
 
 (defn assoc-can-query
   "Each of `instances`, nil ones left nil, with `k` set to whether the current user reads it and may run the query

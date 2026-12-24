@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { Box, Button, Ellipsified, Flex, Icon, Tooltip } from "metabase/ui";
 import type {
   Field,
@@ -65,7 +65,7 @@ export const DatasetsListItem = (props: DatasetsListItemProps) => {
     >
       <Flex align="center" miw={0}>
         <Ellipsified>{item.name}</Ellipsified>
-        <PLUGIN_MODERATION.ModerationStatusIcon
+        <PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon
           status={item.moderated_status}
           filled
           size={14}

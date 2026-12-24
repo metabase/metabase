@@ -4,8 +4,15 @@
 databaseChangeLog:
   - changeSet:
       id: oqhk3y
+      validCheckSum: ANY
       author: galdre
       comment: Add segment_test.now
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            columnExists:
+              tableName: segment_test
+              columnName: now
       changes:
         - addColumn:
             tableName: segment_test

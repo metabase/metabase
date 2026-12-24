@@ -22,7 +22,7 @@ export function TurnOffButton({ hasNonDefaultWorktrees }: TurnOffButtonProps) {
         : t`Content stays on this instance, but it won't sync with the repository any more.`,
       confirmButtonText: t`Turn off`,
       onConfirm: async () => {
-        await updateSettings({ "remote-sync-url": null }).unwrap();
+        await updateSettings({ "git-sync-url": null }).unwrap();
         trackRemoteSyncDeactivated();
       },
     });

@@ -14,7 +14,7 @@
 (def ^:private UserAttributes
   "Login attributes keyed by the attribute names the admin chose, so string-keyed; they are stored as JSON."
   (mu/with-api-error-message
-   users.schema/LoginAttributes
+   users.schema/LoginAttributesInput
    (deferred-tru "value must be a valid user attributes map (name -> value)")))
 
 ;; TODO - not sure we need this endpoint now that we're just letting you edit from the regular `PUT /api/user/:id

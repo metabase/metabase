@@ -1,10 +1,13 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import { addLocale, useLocale } from "ttag";
 
 import {
   findRequests,
   setupCardEndpoints,
   setupCollectionItemsEndpoint,
+  setupSchemaTablesNotFoundEndpoint,
+  setupTableEndpoints,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
 import type { SearchRequest } from "metabase-types/api";
@@ -13,6 +16,7 @@ import {
   createMockCollection,
   createMockCollectionItem,
   createMockDatabase,
+  createMockTable,
 } from "metabase-types/api/mocks";
 
 import { setup } from "./setup";
@@ -148,6 +152,47 @@ describe("MiniPicker", () => {
       expect(await screen.findByText("cards")).toBeInTheDocument();
       expect(await screen.findByText("pokedex")).toBeInTheDocument();
     });
+
+    it.each([
+      {
+        title: "synced schemas",
+        databaseId: 1,
+        expectedItems: ["public", "pokemon", "digimon"],
+      },
+      {
+        title: "tables of only synced schema",
+        databaseId: 2,
+        expectedItems: ["pride", "prejudice"],
+      },
+    ])(
+      "opens database at $title when value is table in schema that is no longer synced (metabase#67491)",
+      async ({ databaseId, expectedItems }) => {
+        const unsyncedTable = createMockTable({
+          id: 99,
+          db_id: databaseId,
+          schema: "gone",
+          display_name: "old table",
+          active: false,
+        });
+        setupTableEndpoints(unsyncedTable);
+        setupSchemaTablesNotFoundEndpoint(databaseId, "gone");
+
+        await setup({
+          value: {
+            model: "table",
+            id: unsyncedTable.id,
+            database_id: databaseId,
+          },
+        });
+
+        for (const name of expectedItems) {
+          expect(await screen.findByText(name)).toBeInTheDocument();
+        }
+        expect(
+          fetchMock.callHistory.called(`database-${databaseId}-schema-gone`),
+        ).toBe(false);
+      },
+    );
   });
 
   describe("schemas", () => {

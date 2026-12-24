@@ -194,6 +194,24 @@ describe("multi-convo support", () => {
     );
   });
 
+  it("polls for a late title of a doctor conversation, which has a history list", async () => {
+    setupGetMetabotConversationTitleEndpoint({
+      status: "ready",
+      title: "Sync fails",
+    });
+    const { store } = setup({ agentIds: ["doctor"] });
+    const conversationId = conversationIdForAgent(store, "doctor");
+
+    await sendMessage(store, "doctor", "why does sync fail?");
+
+    await waitFor(() =>
+      expect(convoForAgent(store, "doctor").title).toBe("Sync fails"),
+    );
+    expect(fetchMock.callHistory.calls(titlePath(conversationId))).toHaveLength(
+      1,
+    );
+  });
+
   it("does not start a second title poll while one is already in flight", async () => {
     setupGetMetabotConversationTitleEndpoint({
       status: "pending",

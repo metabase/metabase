@@ -42,6 +42,7 @@ export function DataModelNewMeasurePage() {
           schemaName,
           tableId,
           measureId: measure.id,
+          measureName: measure.name,
         })
       }
     />

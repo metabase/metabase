@@ -52,7 +52,7 @@ type SetupOpts = {
 
 function setup({
   response = createMockListDataTestRunsResponse(),
-  initialRoute = Urls.transformTestRuns(1, 2),
+  initialRoute = Urls.transformTestRuns({ id: 1 }, 2),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
@@ -136,7 +136,7 @@ describe("TransformTestRunsPage", () => {
         total: 60,
         offset: 25,
       }),
-      initialRoute: Urls.transformTestRuns(1, 2, { page: 1 }),
+      initialRoute: Urls.transformTestRuns({ id: 1 }, 2, { page: 1 }),
     });
 
     await screen.findByText("26 - 26");
@@ -195,7 +195,7 @@ describe("TransformTestRunsPage", () => {
 
   it("requests the runs matching the filters in the URL", async () => {
     setup({
-      initialRoute: Urls.transformTestRuns(1, 2, {
+      initialRoute: Urls.transformTestRuns({ id: 1 }, 2, {
         statuses: ["failed", "error"],
         startTime: "past7days",
       }),
@@ -209,7 +209,7 @@ describe("TransformTestRunsPage", () => {
 
   it("filters by status and goes back to the first page", async () => {
     const { router } = setup({
-      initialRoute: Urls.transformTestRuns(1, 2, { page: 1 }),
+      initialRoute: Urls.transformTestRuns({ id: 1 }, 2, { page: 1 }),
     });
 
     await userEvent.click(await screen.findByLabelText("Status"));
@@ -221,18 +221,20 @@ describe("TransformTestRunsPage", () => {
 
   it("says no runs were found when filters are set", async () => {
     setup({
-      initialRoute: Urls.transformTestRuns(1, 2, { statuses: ["failed"] }),
+      initialRoute: Urls.transformTestRuns({ id: 1 }, 2, {
+        statuses: ["failed"],
+      }),
     });
 
     expect(await screen.findByText("No runs found")).toBeInTheDocument();
   });
 
-  it("shows the details of a run in a sidebar", async () => {
-    setup({
+  it("opens the page of a run", async () => {
+    const { router } = setup({
       response: createMockListDataTestRunsResponse({
         data: [
           createMockDataTestRunWithUser({
-            id: 1,
+            id: 7,
             status: "failed",
             initiated_by_user: createMockDataTestRunUser({
               common_name: "Ada Admin",
@@ -247,21 +249,56 @@ describe("TransformTestRunsPage", () => {
       await screen.findByRole("row", { name: /Ada Admin/ }),
     );
 
-    const sidebar = await screen.findByTestId("data-test-run-sidebar");
-    const info = within(sidebar).getByRole("region", { name: "Info" });
-    expect(
-      within(info).getByRole("group", { name: "Status" }),
-    ).toHaveTextContent("Failed");
-    expect(
-      within(info).getByRole("group", { name: "Run by" }),
-    ).toHaveTextContent("Ada Admin");
-    expect(
-      within(info).getByRole("group", { name: "Started at" }),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(
+        "/data-studio/transforms/1/tests/2/runs/7",
+      ),
+    );
+  });
 
-    await userEvent.click(within(sidebar).getByLabelText("Close"));
+  it("opens the page of a run from the keyboard, with one navigation", async () => {
+    const { router } = setup({
+      response: createMockListDataTestRunsResponse({
+        data: [
+          createMockDataTestRunWithUser({
+            id: 7,
+            initiated_by_user: createMockDataTestRunUser({
+              common_name: "Ada Admin",
+            }),
+          }),
+        ],
+        total: 1,
+      }),
+    });
+    await screen.findByRole("row", { name: /Ada Admin/ });
+    const pathnames: string[] = [];
+    router?.onLocationChange((location) => pathnames.push(location.pathname));
+
+    screen.getByRole("treegrid", { name: "Test runs" }).focus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+
+    await waitFor(() =>
+      expect(pathnames).toEqual(["/data-studio/transforms/1/tests/2/runs/7"]),
+    );
+  });
+
+  it("links a run to the URL of its page", async () => {
+    setup({
+      response: createMockListDataTestRunsResponse({
+        data: [
+          createMockDataTestRunWithUser({
+            id: 7,
+            initiated_by_user: createMockDataTestRunUser({
+              common_name: "Ada Admin",
+            }),
+          }),
+        ],
+        total: 1,
+      }),
+    });
+
     expect(
-      screen.queryByTestId("data-test-run-sidebar"),
-    ).not.toBeInTheDocument();
+      await screen.findByRole("link", { name: /Ada Admin/ }),
+    ).toHaveAttribute("href", "/data-studio/transforms/1/tests/2/runs/7");
   });
 });

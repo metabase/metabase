@@ -233,8 +233,18 @@
   (call-schema [:= :composite] [:+ expr]))
 
 (mr/def ::call.current-timestamp
-  "`[:current-timestamp]`, the current moment at the app DB's best precision: `now()`, or `now(6)` on MySQL."
-  (call-schema [:= :current-timestamp]))
+  "`[:current-timestamp]`, the current moment at the app DB's best precision, or `[:current-timestamp precision]`."
+  (call-schema [:= :current-timestamp] [:? [:int {:min 0, :max 6}]]))
+
+(mr/def ::call.clock-timestamp
+  "`[:clock-timestamp]`, the current database time at the app DB's microsecond precision.
+  `[:clock-timestamp :utc]` is the same time for a `${utc_timestamp_type}` column."
+  (call-schema [:= :clock-timestamp] [:? [:= :utc]]))
+
+(mr/def ::call.current-timestamp-plus-ms
+  "`[:current-timestamp-plus-ms millis]`, the database clock plus an integer number of milliseconds.
+  `[:current-timestamp-plus-ms millis :utc]` is the same time for a `${utc_timestamp_type}` column."
+  (call-schema [:= :current-timestamp-plus-ms] int? [:? [:= :utc]]))
 
 (mr/def ::call.date-add
   "`[:date-add x amount unit]`, `x` plus `amount` `unit`s."
@@ -415,6 +425,8 @@
 
 (def ^:private call-schemas
   "The schema of each operator Funny SQL compiles."
+  ;; operators that share a schema refer to it with `:ref`: a `:multi` compiles every branch, so a bare keyword here
+  ;; would compile the 53-way `::call.function` once for each of its 53 names
   (merge
    {:=                       ::call.=
     :<>                      ::call.<>
@@ -428,6 +440,8 @@
     :cast                    ::call.cast
     :composite               ::call.composite
     :current-timestamp       ::call.current-timestamp
+    :clock-timestamp         ::call.clock-timestamp
+    :current-timestamp-plus-ms ::call.current-timestamp-plus-ms
     :date-add                ::call.date-add
     :exists                  ::call.exists
     :not-exists              ::call.not-exists
@@ -448,9 +462,9 @@
     :system-variable         ::call.system-variable
     :call                    ::call.call
     honey.sql.pg-ops/atat    ::call.full-text-match}
-   (zipmap [:< :<= :> :>= :like :ilike :not-like :regexp :is :is-not] (repeat ::call.comparison))
-   (zipmap [:+ :- :* :/ :% :||] (repeat ::call.arithmetic))
-   (zipmap function-names (repeat ::call.function))))
+   (zipmap [:< :<= :> :>= :like :ilike :not-like :regexp :is :is-not] (repeat [:ref ::call.comparison]))
+   (zipmap [:+ :- :* :/ :% :||] (repeat [:ref ::call.arithmetic]))
+   (zipmap function-names (repeat [:ref ::call.function]))))
 
 (mr/def ::expr.call
   "A call `[op & args]` of an operator or function Funny SQL whitelists, with the arguments it takes."
@@ -602,8 +616,9 @@
   ::assignments)
 
 (mr/def ::clause.delete-from
-  "The table of `DELETE FROM`."
-  ::target-table)
+  "The delete target, optionally with a MySQL index hint on an aliased table."
+  [:or ::target-table
+   [:and vector? [:cat ::identifier ::alias [:map {:closed true} [:force-index simple-keyword?]]]]])
 
 (mr/def ::clause.select
   "The items of `SELECT`: one column, or a sequence of [[::select-item]]s."

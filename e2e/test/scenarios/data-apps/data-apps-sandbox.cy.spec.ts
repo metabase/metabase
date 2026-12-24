@@ -33,9 +33,18 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       "window-open",
       "alert",
       "history",
-      "keydown-listener",
+      "paste-listener",
       "websocket",
       "sendbeacon",
+      "link-click",
+    ];
+
+    const ALLOWED_PROBE_IDS = [
+      "keydown-listener",
+      "composition-listener",
+      "click",
+      "request-submit",
+      "adopted-stylesheets",
     ];
 
     it("blocks dangerous globals, strips innerHTML, gates XHR, and blocks cross-origin fetch but permits allowed_hosts", () => {
@@ -58,6 +67,10 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
           );
         });
 
+        ALLOWED_PROBE_IDS.forEach((id) => {
+          cy.findByTestId(`probe-${id}`).should("have.text", "not blocked");
+        });
+
         cy.findByTestId("probe-innerhtml").should("have.text", "stripped");
 
         // A fetch to a host not in allowed_hosts is rejected by the sandbox.
@@ -76,6 +89,23 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
         // block ignores allowed_hosts is covered in `sandbox.unit.spec.ts`.
         cy.findByTestId("blocked-xhr-result").should("contain", "blocked");
       });
+    });
+  });
+
+  describe("PDF export", () => {
+    it("downloads part of the app as a PDF with exportToPdf (metabase#87651)", () => {
+      cy.deleteDownloadsFolder();
+
+      H.openDataApp(APP_NAME);
+      H.dataAppIframe(APP_DISPLAY_NAME).within(() => {
+        cy.findByRole("link", { name: "PDF export" }).click();
+        cy.findByRole("button", { name: "Save as PDF" }).realClick();
+      });
+
+      cy.verifyDownload("sandbox-report.pdf", { timeout: 30000 });
+      H.dataAppIframe(APP_DISPLAY_NAME)
+        .findByTestId("pdf-export-error")
+        .should("have.text", "");
     });
   });
 

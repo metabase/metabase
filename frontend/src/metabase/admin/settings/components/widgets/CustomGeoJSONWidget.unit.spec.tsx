@@ -10,7 +10,13 @@ import {
   setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
 import { createMockSettingsState } from "__support__/state";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import {
+  createMockDOMRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import type {
   CustomGeoJSONMap,
@@ -357,6 +363,70 @@ describe("CustomGeoJSONWIdget", () => {
           "Invalid custom GeoJSON: coordinates are outside bounds for latitude and longitude",
         ),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("sample values tooltip", () => {
+    beforeEach(() => {
+      jest
+        .spyOn(window.Element.prototype, "getBoundingClientRect")
+        .mockReturnValue(createMockDOMRect({ width: 200, height: 20 }));
+      jest
+        .spyOn(window.Range.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: Range) {
+          return createMockDOMRect({
+            width: this.toString().length * 10,
+            height: 20,
+          });
+        });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("should show truncated sample values of picked property in tooltip", async () => {
+      await setup({});
+
+      await userEvent.click(screen.getByRole("button", { name: "Add a map" }));
+      await userEvent.type(
+        screen.getByPlaceholderText(
+          "Like https://my-mb-server.com/maps/my-map.json",
+        ),
+        "https://test.com/download/GeoJSON_two.json",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Load" }));
+      const keySelect = within(screen.getByTestId("map-region-key-select"));
+      await userEvent.click(await keySelect.findByPlaceholderText(/Select/));
+      await userEvent.click(await screen.findByText("featureclass"));
+      await userEvent.hover(keySelect.getByText(/Sample values/));
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Sample values: WGS84 bounding box",
+      );
+    });
+
+    it("should show truncated sample values in tooltip after picking another property", async () => {
+      await setup({});
+
+      await userEvent.click(screen.getByRole("button", { name: "Add a map" }));
+      await userEvent.type(
+        screen.getByPlaceholderText(
+          "Like https://my-mb-server.com/maps/my-map.json",
+        ),
+        "https://test.com/download/GeoJSON_two.json",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Load" }));
+      const keySelect = within(screen.getByTestId("map-region-key-select"));
+      await userEvent.click(await keySelect.findByPlaceholderText(/Select/));
+      await userEvent.click(await screen.findByText("scalerank"));
+      await userEvent.click(keySelect.getByPlaceholderText(/Select/));
+      await userEvent.click(await screen.findByText("featureclass"));
+      await userEvent.hover(keySelect.getByText(/Sample values/));
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Sample values: WGS84 bounding box",
+      );
     });
   });
 

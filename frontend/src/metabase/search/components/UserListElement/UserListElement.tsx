@@ -25,7 +25,7 @@ export const UserListElement = ({
       root: Styles.Root,
     }}
   >
-    <Text fw={700} color={isSelected ? "core-brand" : undefined} truncate>
+    <Text fw={700} c={isSelected ? "core-brand" : undefined} truncate>
       {value.common_name}
     </Text>
   </Button>

@@ -176,8 +176,9 @@
   ::metabot.context/context)
 
 (mr/def ::profile-id
-  "Profile identifier keyword."
-  [:enum :embedding_next :internal :internal-sql :sql :nlq :document-generate-content :slackbot :explorations])
+  "The id of a registered profile. The registry is read at call time, so a profile that an Enterprise module
+  registers at init is valid too."
+  [:and :keyword [:fn {:error/message "a registered Metabot profile"} #'profiles/profile-registered?]])
 
 (mr/def ::tracking-opts
   "Options for snowplow and prometheus analytics tracking."
@@ -283,6 +284,27 @@
     (when (or terminal (< allowed undeclared-failures))
       (or (not-empty (:user-message terminal))
           (tru "Something went wrong.")))))
+
+(def ^:private repeated-failure-limit
+  "Consecutive steps of the same failed calls that end a turn."
+  3)
+
+(defn- failure-streak
+  "Return `{:calls {[tool arguments] n}, :count steps}` for a step whose calls all failed, or nil otherwise.
+  The count goes up when the calls match the previous step's, and restarts at 1 when they don't.
+  Calls compare by the arguments the tool receives, ignoring call IDs and parallel execution order.
+  A call without a result breaks the streak."
+  [previous parts]
+  (let [{inputs :tool-input, outputs :tool-output} (group-by :type parts)]
+    (when (and (seq inputs)
+               (every? #(get-in % [:result :error]) outputs)
+               (= (set (map :id inputs)) (set (map :id outputs))))
+      (let [results (u/index-by :id :result outputs)
+            calls   (frequencies
+                     (for [{:keys [id function arguments]} inputs]
+                       [function (get (meta (results id)) ::tools.runtime/retry-args arguments)]))]
+        {:calls calls
+         :count (if (= calls (:calls previous)) (inc (:count previous)) 1)}))))
 
 (def ^:private step-limit-instruction
   "What the last call of a turn that reached its step limit asks of the model."
@@ -598,39 +620,13 @@
 
 ;;; Main loop
 
-(def ^:private profile-id->required-permission
-  "Map from profile-id to the metabot permission that must be `:yes` for a user
-  to use that profile. Profiles not listed here have no profile-level permission gate."
-  {:sql                       :permission/metabot-sql-generation
-   ;; This profile queries in SQL only.
-   :internal-sql              :permission/metabot-sql-generation
-   :nlq                       :permission/metabot-nlq
-   :document-generate-content :permission/metabot-other-tools
-   :explorations              :permission/metabot-nlq})
-
-(defn- check-metabot-access!
-  "Throw a 400 if `profile-id` is not available on this instance,
-  and a 403 if `perms` do not grant access to it."
-  [profile-id perms]
-  ;; The same message and status as an unknown profile,
-  ;; so an eval-only profile refused here looks like one that doesn't exist.
-  ;; The streaming endpoint makes this check too, before it saves the turn.
-  (when-not (profiles/profile-available? profile-id)
-    (throw (ex-info "Unknown profile" {:status-code 400})))
-  (when-let [missing (scope/missing-permission perms (profile-id->required-permission profile-id))]
-    (throw (ex-info (if (= missing :permission/metabot)
-                      "You do not have permission to use the AI assistant."
-                      (format "You do not have permission to use the %s assistant." (name profile-id)))
-                    {:status-code 403
-                     :type        :metabot/permission-denied}))))
-
 (defn- init-agent
   "Initialize agent state.
 
   The system message and the tool declarations are rendered once for the whole turn. Both read settings or status
   that can change mid-turn, and a change would invalidate replayed thinking the same way an edited earlier message
   does (see [[turn-input-parts]]). So are the `<context>` block of the user's message and the SQL dialect preload,
-  which memory keeps. The web chat stores the turn with both."
+  which memory keeps. The web chat stores the turn with both, and Slack Metabot with the block."
   [{:keys [messages state metabot profile-id context tracking-opts conversation-id request-canceled-chan
            full-context-replayed? preloaded-skill-ids]
     external-memory-atom :memory-atom}]
@@ -662,8 +658,10 @@
                                 :tool-names (set (keys base-tools))
                                 :request-canceled-chan request-canceled-chan)
                          (memory/add-client-ids (client-content-ids context))
+                         ;; The block gets `state` as it was before this turn, not the state of memory: that one
+                         ;; also holds the queries that this turn's viewed items seeded.
                          (as-> m (memory/set-context-block
-                                  m (messages/render-context-block context m (not full-context-replayed?))))
+                                  m (messages/render-context-block context m (not full-context-replayed?) state)))
                          (memory/set-dialect-preload (messages/dialect-preload context base-tools preloaded-skill-ids)))
         memory-atom  (doto (or external-memory-atom (atom nil)) (reset! memory))
         ;; `profile->tools` keys by name; `->entries` takes the tools themselves and keys them from
@@ -671,8 +669,9 @@
         ;;
         ;; The show_chart argument does nothing unless run_query can read the query's results, so a turn where it
         ;; can't declares the query tools without it. The notebook builder needs run_query; the SQL tools also need
-        ;; SQL execution.
-        ;; Removing it edits the `[:=> [:cat args] out]` `:schema` that `->entries` synthesises.
+        ;; SQL execution. Where it is declared it is required, so the model decides for every query whether the
+        ;; user sees it, and forgetting is not a decision.
+        ;; Both edit the `[:=> [:cat args] out]` `:schema` that `->entries` synthesises.
         run-query?   (contains? base-tools "run_query")
         no-chart-arg (cond-> #{}
                        (not run-query?)
@@ -680,16 +679,23 @@
 
                        (not (and run-query? (scope/sql-execution-allowed?)))
                        (into tools/sql-query-tool-names))
-        tools        (update-vals (reduce #(m/update-existing %1 %2 tools/without-show-chart)
+        tools        (update-vals (reduce (fn [entries tool-name]
+                                            (m/update-existing entries tool-name (if (no-chart-arg tool-name)
+                                                                                   tools/without-show-chart
+                                                                                   tools/with-required-show-chart)))
                                           (tools/->entries (vals base-tools) memory-atom metabot profile-id)
-                                          no-chart-arg)
-                                  #(assoc % :declaration (delay (self.schema/tool-function %))))
+                                          tools/query-generation-tool-names)
+                                  (fn [tool]
+                                    (assoc tool :declaration (delay (self.schema/tool-function tool)))))
         prompt-inputs (messages/system-prompt-inputs context profile tools)
         system-msg    (messages/system-message prompt-inputs)
         ;; Computed here, where the system message and the tools of the whole turn exist. Memory keeps it for
         ;; the caller that stores the turn, as it keeps the `<context>` block.
-        fingerprint   (prompt-fingerprint/turn-fingerprint prompt-inputs (vals tools))]
-    (swap! memory-atom memory/set-prompt-fingerprint fingerprint)
+        {:keys [fingerprint snapshots]}
+        (prompt-fingerprint/turn-fingerprint prompt-inputs (:content system-msg) (vals tools))]
+    (swap! memory-atom #(-> %
+                            (memory/set-prompt-fingerprint fingerprint)
+                            (memory/set-prompt-snapshots snapshots)))
     (log/info "Starting agent" {:profile  profile-id
                                 :tools    (count tools)
                                 :max-iter (:max-iterations profile)
@@ -923,12 +929,9 @@
         (do
           (log/debug "Got parts" {:count (count parts) :types (mapv :type parts)})
           (swap! memory-atom update-memory parts)
-          ;; Every profile, not just the `:required-tool-call?` ones. The failure decides, and for an
-          ;; ordinary exception that no tool declared, so do the profile and the turn's count of them.
-          ;; A tool that wants the agent to carry on past a failure every time declares it
-          ;; recoverable, which is a choice made at the error, where the reason for it is visible.
           (let [undeclared-failures (+ undeclared-failures (count (filter undeclared-failure? parts)))
-                terminal-error      (terminal-error-message profile parts undeclared-failures)]
+                terminal-error      (terminal-error-message profile parts undeclared-failures)
+                streak              (failure-streak (:failure-streak loop-state) parts)]
             (cond
               @consumer-stopped?
               ;; consumer signalled early termination (e.g. client disconnect / cancellation)
@@ -937,12 +940,19 @@
               terminal-error
               (ended-loop-state loop-state result' :terminal-error terminal-error)
 
+              (and (= repeated-failure-limit (:count streak))
+                   (not (errored? parts))
+                   (not (truncated? parts)))
+              (ended-loop-state loop-state result' :terminal-error
+                                (tru "I stopped because the same step failed repeatedly. Try rephrasing your request."))
+
               (should-continue? iteration max-iter terminal-tools parts)
               (assoc loop-state
                      :result              result'
                      :iteration           (inc iteration)
                      :sent-parts          input-parts
                      :sent-steps          input-steps
+                     :failure-streak      streak
                      :undeclared-failures undeclared-failures)
 
               :else
@@ -963,7 +973,7 @@
   that filters `ai_service_event` on `result` counts failed turns the way it counts failed tool calls. A turn
   fails when the user got no answer, or an incomplete one:
   - `:error`           the LLM call failed, or an exception escaped the loop
-  - `:terminal-error`  a tool failed unrecoverably, only the user can act
+  - `:terminal-error`  a tool failed unrecoverably or the agent reached a retry limit
   - `:max-iterations`  the step cap was reached with tool calls still pending
   - `:empty-response`  the model returned nothing
   - `:length`          the provider cut the answer at its output-token limit
@@ -1074,19 +1084,19 @@
             ;; again (see `metabase.metabot.persistence/replayed-skill-preloads`).
             [:preloaded-skill-ids {:optional true} [:maybe [:set :string]]]
             ;; Receives a value when the request this turn serves is canceled, so a tool can cancel the query it runs.
-            [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]]]
+            [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]
+            ;; The Metabot permissions of the current user, when the caller has resolved them already, so the turn
+            ;; does not read them again. Otherwise the turn resolves them (`scope/current-user-metabot-permissions`).
+            [:metabot-permissions {:optional true} [:maybe [:map-of :keyword :keyword]]]]]
   (let [opts               (m/update-existing-in opts [:context :capabilities] capabilities/enforce-permissions)
         profile-id         (:profile-id opts)
         debug?             (:debug? opts)
         labels             {:profile-id (name profile-id)}
-        perms              (or scope/*current-user-metabot-permissions*
-                               (if api/*is-superuser?*
-                                 scope/all-yes-permissions
-                                 (scope/resolve-user-permissions api/*current-user-id*)))
+        perms              (or (:metabot-permissions opts) (scope/current-user-metabot-permissions))
         scopes             (if api/*is-superuser?*
                              api-scope/unrestricted
                              (scope/user-metabot-perms->scopes perms))]
-    (check-metabot-access! profile-id perms)
+    (profiles/check-profile-access! profile-id perms (:conversation-id opts))
     (reify clojure.lang.IReduceInit
       (reduce [_ rf init]
         (with-span :info {:name       :metabot.agent/run-agent-loop
@@ -1102,7 +1112,7 @@
                                       :request-id          (str (random-uuid))
                                       :source              "metabot_agent"
                                       :tag                 "agent"
-                                      :required-permission (or (profile-id->required-permission profile-id)
+                                      :required-permission (or (profiles/required-permission profile-id)
                                                                :permission/metabot)}
                                      (:tracking-opts opts))
                 turn-step     (atom nil)
@@ -1113,7 +1123,7 @@
                       scope/*current-user-scope*               scopes
                       scope/*current-user-metabot-permissions* perms
                       scope/*current-user-capabilities*        (get-in opts [:context :capabilities] #{})
-                      scope/*current-loadable-skill-ids*       (atom #{})
+                      scope/*current-skill-modes*              (atom {})
                       metabot.perms/*cache*                    (atom {})
                       ;; The tool runtime binds these for each tool call too. Bound for the whole turn, so the
                       ;; viewing context built outside a tool call follows `use_verified_content` as the tools do.

@@ -10,6 +10,7 @@ import {
 import { useLatest } from "react-use";
 import { t } from "ttag";
 
+import { UNDO_HISTORY_PASSTHROUGH_PROPS } from "metabase/common/undo-history";
 import { Box, Combobox, Icon, PillsInput, useCombobox } from "metabase/ui";
 
 import { useIsFormulaBarOpen } from "../../../FormulaBar";
@@ -54,6 +55,7 @@ type SummaryWellInputProps = {
   formulaGenerator?: SummaryFormulaGenerator;
   onPick: (field: SummaryField) => void;
   onRemoveLast: () => void;
+  onFocusChange: (isFocused: boolean, nextFocus: EventTarget | null) => void;
 };
 
 export function SummaryWellInput({
@@ -66,6 +68,7 @@ export function SummaryWellInput({
   formulaGenerator,
   onPick,
   onRemoveLast,
+  onFocusChange,
 }: SummaryWellInputProps) {
   const fieldRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -114,7 +117,7 @@ export function SummaryWellInput({
 
   const comboboxRef = useLatest(combobox);
   useEffect(() => {
-    if (!combobox.dropdownOpened || searchText.length === 0) {
+    if (!combobox.dropdownOpened || searchText.length === 0 || isGenerating) {
       return;
     }
     if (isGenerateOptionBlocked) {
@@ -129,6 +132,7 @@ export function SummaryWellInput({
     searchText,
     isGenerateOptionShown,
     isGenerateOptionBlocked,
+    isGenerating,
   ]);
 
   const handleGenerate = async () => {
@@ -138,6 +142,7 @@ export function SummaryWellInput({
     setGenerateState({ status: "loading" });
     const result = await formulaGenerator.generateBasedOnPrompt(wellId, prompt);
     if (result.status === "cancelled") {
+      setGenerateState({ status: "idle" });
       return;
     }
     if (result.status === "error") {
@@ -275,11 +280,14 @@ export function SummaryWellInput({
               readOnly={isGenerating}
               aria-label={texts.label}
               data-testid={`summary-well-input-${wellId}`}
+              {...UNDO_HISTORY_PASSTHROUGH_PROPS}
               onChange={(event) =>
                 handleSearchChange(event.currentTarget.value)
               }
               onKeyDown={handleKeyDown}
-              onBlur={() => {
+              onFocus={() => onFocusChange(true, null)}
+              onBlur={(event) => {
+                onFocusChange(false, event.relatedTarget);
                 if (!isGenerating) {
                   combobox.closeDropdown();
                 }

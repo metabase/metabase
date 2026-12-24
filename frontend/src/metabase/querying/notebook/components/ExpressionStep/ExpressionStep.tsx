@@ -1,6 +1,7 @@
 import { type JSX, useMemo } from "react";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import * as Lib from "metabase-lib";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
 
@@ -8,7 +9,7 @@ import {
   ExpressionWidget,
   useExpressionWidgetChunk,
 } from "../../../components/expressions/ExpressionWidget";
-import type { NotebookStepProps } from "../../types";
+import type { NotebookQueryUpdate, NotebookStepProps } from "../../types";
 import { ClauseStep } from "../ClauseStep";
 
 export const ExpressionStep = ({
@@ -20,6 +21,7 @@ export const ExpressionStep = ({
   step,
 }: NotebookStepProps): JSX.Element => {
   const { query, stageIndex } = step;
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const tc = useTranslateContent();
 
   // A new custom column opens its popover as soon as the step appears. The
@@ -69,6 +71,7 @@ export const ExpressionStep = ({
             expressionIndex={expressionIndex}
             reportTimezone={reportTimezone}
             updateQuery={updateQuery}
+            isCurrentQuery={isCurrentQuery}
             onClose={onClose}
             readOnly={readOnly}
           />
@@ -87,7 +90,8 @@ type ExpressionPopoverProps = {
   expression: Lib.ExpressionClause | undefined;
   expressionIndex: number | undefined;
   reportTimezone: string;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: NotebookQueryUpdate;
+  isCurrentQuery: () => boolean;
   onClose: () => void;
   readOnly?: boolean;
 };
@@ -99,6 +103,7 @@ function ExpressionPopover({
   expressionIndex,
   reportTimezone,
   updateQuery,
+  isCurrentQuery,
   onClose,
   readOnly,
 }: ExpressionPopoverProps) {
@@ -113,7 +118,10 @@ function ExpressionPopover({
     [query, stageIndex, expressionIndex],
   );
 
-  const handleChangeClause = (name: string, clause: Lib.ExpressionClause) => {
+  const handleChangeClause = async (
+    name: string,
+    clause: Lib.ExpressionClause,
+  ) => {
     const uniqueName = getUniqueClauseName(query, stageIndex, expression, name);
     const namedClause = Lib.withExpressionName(clause, uniqueName);
     const isUpdate = expression != null;
@@ -125,7 +133,32 @@ function ExpressionPopover({
         expression,
         namedClause,
       );
-      updateQuery(nextQuery);
+      if (uniqueName === expressionInfo?.displayName) {
+        updateQuery(nextQuery, { isInPlaceColumnChange: true });
+        return;
+      }
+
+      const renamedQuery =
+        await import("metabase/querying/components/FormulaEditor")
+          .then(({ renameDependentFormulas }) =>
+            renameDependentFormulas(
+              query,
+              nextQuery,
+              stageIndex,
+              expressionIndex !== undefined
+                ? { type: "expression", index: expressionIndex }
+                : undefined,
+            ),
+          )
+          .then((result) => result.query)
+          .catch((error) => {
+            console.error(error);
+            return nextQuery;
+          });
+      if (!isCurrentQuery()) {
+        return;
+      }
+      updateQuery(renamedQuery, { isInPlaceColumnChange: true });
     } else {
       const nextQuery = Lib.expression(
         query,

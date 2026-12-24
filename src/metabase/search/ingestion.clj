@@ -7,22 +7,40 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.curation :as collections.curation]
    [metabase.lib-be.core :as lib-be]
+   [metabase.queue-listener.core :as queue-listener]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion.query :as search.ingestion.query]
    [metabase.search.spec :as search.spec]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
+   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]
    [metabase.util.queue :as queue]
+   [toucan2.core :as t2]
    [toucan2.realize :as t2.realize])
   (:import
    (java.util.concurrent DelayQueue)))
 
 (set! *warn-on-reflection* true)
+
+;; A rebuild's failure policy, which holds for its whole dynamic extent like `*force-sync*` below: it is read inside
+;; the lazy reducible [[searchable-documents]] returns, in attribute evaluation, and in the index's batch writes.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *fail-on-error*
+  "How population treats failures.
+  False is for ordinary updates, which log and skip what fails.
+  True is for a rebuild, which must not activate an index that is missing documents or attribute values.
+  A required attribute that fails drops its document instead of leaving the column nil. A failed batch write aborts,
+  except that documents the app DB rejects are left out. The rebuild aborts at the end if more documents failed to build
+  or were rejected than [[rebuild-failures-allowed]].
+  The value `:except-writes` is for filling a table that is already active, where an abort would only leave it partly
+  filled. It skips a failed batch write, as an ordinary update does, and keeps what it built when more documents failed
+  than [[rebuild-failures-allowed]], logging an error. The other rules are those of true."
+  false)
 
 ;; Currently we use a single queue, even if multiple engines are enabled, but may want to revisit this.
 (defonce ^:private ^DelayQueue queue (queue/delay-queue))
@@ -86,18 +104,25 @@
 (defn- display-data [m]
   (perf/select-keys m [:name :display_name :description :collection_name]))
 
+(defn- rethrow-interruption!
+  "Throw the InterruptedException in `error`'s cause chain, if there is one, with the thread's interrupt flag restored."
+  [error]
+  (when-let [interruption (some #(when (instance? InterruptedException %) %) (u/full-exception-chain error))]
+    (.interrupt (Thread/currentThread))
+    (throw interruption)))
+
+(defn- check-attribute-error! [error omit-on-error?]
+  (rethrow-interruption! error)
+  (when (and *fail-on-error* (not omit-on-error?))
+    (throw error)))
+
 (defn- execute-function-attr
-  "Execute a single function attribute and return the result, or nil if the function throws.
-  nil is valid for every column type, so a failure can never poison the document's insert batch."
-  [attr-key attr-def record]
+  "Compute an attribute. During rebuilds, errors propagate unless the spec allows omission."
+  [attr-key {f :fn, :keys [fields omit-on-error?]} record]
   (try
-    (let [f (:fn attr-def)
-          fields (:fields attr-def)
-          input (if fields
-                  (select-keys record fields)
-                  record)]
-      (f input))
+    (f (if fields (select-keys record fields) record))
     (catch Exception e
+      (check-attribute-error! e omit-on-error?)
       (log/warn "Function execution failed for attribute" attr-key ":" (ex-message e))
       nil)))
 
@@ -116,13 +141,14 @@
    (:attrs spec)))
 
 (defn- execute-batch-function-attr
-  "The values of the batch function attribute `attr-def` for `records`, in order, or nils when the function throws."
-  [attr-key {f :batch-fn fields :fields} records]
+  "Compute a batch attribute in record order. During rebuilds, errors propagate unless the spec allows omission."
+  [attr-key {f :batch-fn, :keys [fields omit-on-error?]} records]
   (try
     (vec (f (if fields
               (mapv #(select-keys % fields) records)
               (vec records))))
     (catch Exception e
+      (check-attribute-error! e omit-on-error?)
       (log/warn "Batch function execution failed for attribute" attr-key ":" (ex-message e))
       (vec (repeat (count records) nil)))))
 
@@ -162,7 +188,7 @@
                           :searchable_text (searchable-text m)
                           :embeddable_text (embeddable-text m)))
          document (merge fn-results sql-results)
-         curated  (collections.curation/curated? document)]
+         curated  (collections.curation/curated? document collections.curation/all-official-signals)]
      ;; Both production engines reconstruct results from legacy_input (appdb rehydrate, semantic
      ;; legacy-input-with-score), so curated must live there to reach the search response, not just in the
      ;; search_index column used for filtering. data_layer rides along once it leaves the excluded set.
@@ -181,6 +207,32 @@
 
 (defn- search-items-reducible []
   (reduce u/rconcat [] (map spec-index-reducible search.spec/search-models)))
+
+(def ^:private shared-search-models
+  "The search models whose rows every remote sync worktree shares, and whose documents the default worktree's
+  index holds for all of them."
+  #{"database" "table"})
+
+(defn shared-model?
+  "Whether `model` is that of the rows every remote sync worktree shares, Databases and Tables."
+  [model]
+  (boolean (some #(= model (:model (search.spec/search-model-spec %))) shared-search-models)))
+
+(defn- own-tables-clauses
+  "Where clauses that together select the Tables of [[search.db/own-table-ids]] in the remote sync worktree this
+  thread works in, one for each partition of their ids, so no statement exceeds the app DB's parameter limit."
+  []
+  (map (fn [ids] [:in :this.id ids])
+       (mdb/select-partitions (sort (search.db/own-table-ids (mdb/worktree-id))))))
+
+(defn- worktree-items-reducible
+  "The rows of the documents that the index of the remote sync worktree this thread works in holds.
+  Those are the rows of its own content, and of the Tables whose documents differ from the default worktree's,
+  see [[search.db/own-table-ids]]."
+  []
+  (reduce u/rconcat []
+          (concat (map spec-index-reducible (remove shared-search-models search.spec/search-models))
+                  (map (partial spec-index-reducible "table") (own-tables-clauses)))))
 
 (defn indexable-row?
   "Whether the row identified by `search-model` + `id` would be indexed, i.e. it satisfies the spec's `:where`.
@@ -202,32 +254,81 @@
 
 (def ^:private max-document-error-logs 10)
 
+(defn rebuild-failures-allowed
+  "How many of `documents` a rebuild may leave out before it aborts: 1%, and at least 10, so that a few bad rows don't
+  keep a small instance on its old index."
+  [documents]
+  (max 10 (quot documents 100)))
+
+(defn- isolated
+  "Call `f` in a savepoint while a rebuild streams its records inside a transaction.
+  Attribute functions query on that transaction's connection, and on PostgreSQL a failed statement would abort the
+  transaction, failing every later query and the next cursor fetch too."
+  [f]
+  (if (and *fail-on-error* (mdb/in-transaction?))
+    (t2/with-transaction [_conn]
+      (f))
+    (f)))
+
+(defn- batch-function-attrs-or-retry
+  "Pair each record with its batch attribute values.
+  During a rebuild, a failed batch pairs each record with nil, so the record's own values are computed alone and one
+  bad record fails only its own document."
+  [records]
+  (map vector records (try
+                        (isolated #(execute-batch-function-attrs records))
+                        (catch Exception e
+                          (rethrow-interruption! e)
+                          (when-not *fail-on-error*
+                            (throw e))
+                          (repeat nil)))))
+
+(defn- build-document [m batch-results]
+  (if batch-results
+    (->document m batch-results)
+    ;; Only after its batch failed, so the savepoint costs nothing on the common path.
+    (isolated #(->document m))))
+
 (def ^:private document-batch-size
   "Records whose batch function attributes are computed together, see [[execute-batch-function-attrs]]."
   150)
 
-(defn- query->documents [query-reducible]
-  (let [failures (volatile! 0)]
+(defn- query->documents
+  "The documents built from the records of `query-reducible`.
+  Adds the number of records that fail to build to the volatile `failures`, if given."
+  [query-reducible & [failures]]
+  (let [failures  (or failures (volatile! 0))
+        documents (volatile! 0)]
     (->> query-reducible
          (eduction
           (comp
            (map t2.realize/realize)
            (partition-all document-batch-size)
-           (mapcat (fn [records] (map vector records (execute-batch-function-attrs records))))
+           (mapcat batch-function-attrs-or-retry)
            (fn [rf]
              (fn
                ([] (rf))
                ([result]
                 (when (pos? @failures)
-                  (log/warnf "Failed to build %d search documents; they were skipped" @failures))
+                  (log/warnf "Failed to build %d of %d search documents; they were skipped" @failures @documents)
+                  (when (and *fail-on-error* (> @failures (rebuild-failures-allowed @documents)))
+                    (if (true? *fail-on-error*)
+                      (throw (ex-info (format "Search rebuild failed to build %d of %d documents"
+                                              @failures @documents)
+                                      {:failures @failures, :documents @documents}))
+                      ;; The table is already active, and the documents built so far are in it.
+                      (log/errorf "Search index fill failed to build %d of %d documents; keeping the rest"
+                                  @failures @documents))))
                 (rf result))
                ([result [m batch-results]]
+                (vswap! documents inc)
                 (if-let [doc (try
-                               (->document m batch-results)
+                               (build-document m batch-results)
                                (catch InterruptedException ie
                                  (.interrupt (Thread/currentThread))
                                  (throw ie))
                                (catch Exception t
+                                 (rethrow-interruption! t)
                                  (analytics/inc! :metabase-search/index-documents-skipped {:model (:model m)})
                                  (let [n (vswap! failures inc)]
                                    (cond
@@ -240,9 +341,14 @@
                   result)))))))))
 
 (defn searchable-documents
-  "Return all existing searchable documents from the database."
-  []
-  (query->documents (search-items-reducible)))
+  "Return all existing searchable documents from the database.
+  In a remote sync worktree other than the default one, return those its index holds.
+  Adds the number of documents that fail to build to the volatile `failures`, if given."
+  [& [failures]]
+  (query->documents (if (mdb/non-default-worktree?)
+                      (worktree-items-reducible)
+                      (search-items-reducible))
+                    failures))
 
 (defn search-items-count
   "Returns a count of all searchable items in the database."
@@ -263,9 +369,11 @@
   false)
 
 (defn update!
-  "Update all active engines' existing indexes with the given documents. Passed remove-documents will be deleted from the index."
+  "Update the existing indexes of the engines that take writes in this thread's worktree, see
+  [[search.engine/writing-engines]], with the given documents.
+  Passed remove-documents will be deleted from the index."
   [documents-reducible removed-models-reducible]
-  (doseq [e (seq (search.engine/active-engines))]
+  (doseq [e (search.engine/writing-engines)]
     ;; We are partitioning the documents into batches at this level and sending each batch to all the engines
     ;; to avoid having to retain the head of the sequences as we work through all the documents.
     ;; Individual engines may also partition the documents further if they prefer
@@ -384,30 +492,129 @@
     (:op message)
     :reindex))
 
+(declare reindex!)
+
+(defn- first-failure
+  "Call `f` on each of `xs` in order, and return the first failure, or nil.
+  A call that throws an exception, or fails an `assert` or `:pre` check, is passed with its `x` to
+  `on-failure`, and the calls after it still run.
+  An interrupt, or any other Error, which is fatal, stops them at once; an interrupt's status stays set for
+  the caller to see."
+  [f on-failure xs]
+  (reduce (fn [first-error x]
+            (try
+              (f x)
+              first-error
+              (catch InterruptedException e
+                (.interrupt (Thread/currentThread))
+                (throw e))
+              (catch Throwable e
+                (if (or (instance? Exception e) (instance? AssertionError e))
+                  (do (on-failure x e)
+                      (or first-error e))
+                  (throw e)))))
+          nil
+          xs))
+
+(defn- isolated-on-postgres
+  "Call `f`, in a savepoint when this thread is in a PostgreSQL transaction, which a failed statement would otherwise
+  abort, so that a caller that catches the failure can still use the transaction."
+  [f]
+  (if (and (= :postgres (mdb/db-type)) (mdb/in-transaction?))
+    (t2/with-transaction [_conn]
+      (f))
+    (f)))
+
+(defn- indexed-worktree-ids
+  "The ids of the remote sync worktrees, other than the default one, that have an index of the appdb engine."
+  []
+  (isolated-on-postgres
+   #(search.db/indexed-worktree-ids :appdb (search.spec/effective-index-version) (i18n/site-locale-string))))
+
+(defn in-indexed-worktrees!
+  "Apply changes, described by `what`, to the indexes of the remote sync worktrees other than the default one that
+  have one, by calling `f` in the scope of each.
+  An exception in one worktree is logged and counted, and the others still apply, as [[first-failure]] decides. An
+  exception finding the worktrees is logged and counted too, and applies to none of them.
+  Either way the write stands.
+  The worktrees are listed when this is called, so one whose first index is still being built can miss the change until
+  its next rebuild."
+  [what f]
+  ;; Each read and each worktree's writes are [[isolated-on-postgres]], since a synchronous write can run in the
+  ;; caller's transaction.
+  ;; Whether an engine takes the writes is left to [[bulk-ingest!]]: the check can wait for the lock that a reindex
+  ;; holds on the tracked indexes, and the caller's transaction would keep its row locks meanwhile.
+  (try
+    (first-failure
+     (fn [worktree-id]
+       (mdb/with-worktree-scope worktree-id
+         (isolated-on-postgres f)))
+     (fn [worktree-id e]
+       (analytics/inc! :metabase-search/index-error)
+       (log/errorf e "Failed to apply %s to the search index of worktree %d" what worktree-id))
+     (indexed-worktree-ids))
+    (catch InterruptedException e
+      (.interrupt (Thread/currentThread))
+      (throw e))
+    (catch Exception e
+      (analytics/inc! :metabase-search/index-error)
+      (log/errorf e "Failed to find the worktree indexes for %s" what))))
+
 (defn- apply-tombstones!
-  "Remove the documents a run of [[tombstone]] messages names from every active engine."
+  "Remove the documents a run of [[tombstone]] messages names from every writing engine."
   [tombstones]
   (update! [] (mapcat (fn [{:keys [search-model ids]}]
                         (map (fn [id] [search-model id]) ids))
                       tombstones)))
 
+(defn- shared-update?
+  "Whether the re-index `message` is for documents only the default worktree's index holds: those of Databases, which
+  every remote sync worktree shares."
+  [[search-model]]
+  (and (shared-search-models search-model) (not= "table" search-model)))
+
+(defn- own-updates
+  "The re-index messages `updates`, kept, in a remote sync worktree other than the default one, to the
+  documents its index holds: none of Databases, and of Tables only those of [[search.db/own-table-ids]].
+  Returns the messages and a predicate on rows that keeps only those of the documents the worktree's index holds."
+  [updates]
+  (if-not (mdb/non-default-worktree?)
+    [updates (constantly true)]
+    ;; The worktree's own Tables can be too many for one `IN` list, so they filter the documents, not the statement.
+    (let [own (delay (into #{} (map str) (search.db/own-table-ids (mdb/worktree-id))))]
+      [(remove shared-update? updates)
+       (fn [{:keys [model id]}]
+         (or (not= "table" model) (contains? @own (str id))))])))
+
+(defn- reindex!
+  "Re-index the documents the re-index messages `updates` select, and purge the ones that no longer resolve.
+  Indexes only the documents whose rows `keep?` accepts, by `:model` and `:id`; the others, when a message names them,
+  are purged.
+  Otherwise takes `updates` as they are, without narrowing them to the documents this thread's worktree index holds."
+  ([updates]
+   (reindex! updates (constantly true)))
+  ([updates keep?]
+   (let [documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
+                                 (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
+                               ;; [[own-updates]] can leave no messages, so start from an empty collection
+                               (reduce u/rconcat [])
+                               ;; before the documents are built, which is the costly part
+                               (eduction (filter keep?))
+                               query->documents)
+         passed-documents (map extract-model-and-id updates)
+         ;; Keep only [model id] pairs, not whole documents; the eduction replays the streaming query when update!
+         ;; consumes it.
+         indexed-pairs    (into #{} (map (juxt :model (comp str :id))) documents)
+         ;; Only `:this.id` selectors name a document here, so this diff never purges documents reached through a
+         ;; relationship or keyed by a compound id, nor one that `keep?` rejects under an `:in` selector.
+         ;; Deletes enumerate those up front instead, see [[metabase.search.core/cascading-documents]] and [[tombstone]].
+         to-delete        (remove indexed-pairs passed-documents)]
+     (update! documents to-delete))))
+
 (defn- ingest-updates!
   "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve."
   [updates]
-  (let [documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
-                                (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
-                              ;; init collection is only for clj-kondo, as we know that the list is non-empty
-                              (reduce u/rconcat [])
-                              query->documents)
-        passed-documents (map extract-model-and-id updates)
-        ;; Keep only [model id] pairs, not whole documents; the eduction replays the streaming query when update!
-        ;; consumes it.
-        indexed-pairs    (into #{} (map (juxt :model (comp str :id))) documents)
-        ;; Only `:this.id` selectors name a document here, so this diff never purges documents reached through a
-        ;; relationship or keyed by a compound id.
-        ;; Deletes enumerate those up front instead, see [[metabase.search.core/cascading-documents]] and [[tombstone]].
-        to-delete        (remove indexed-pairs passed-documents)]
-    (update! documents to-delete)))
+  (apply reindex! (own-updates updates)))
 
 ;; Each chunk's survivor check and re-index are statements of their own, so their `IN` lists stay this size however
 ;; many documents the delete reached.
@@ -463,35 +670,21 @@
   [messages]
   (tracing/with-span :search "search.ingestion.bulk-ingest" {:search/update-count (count messages)}
     (lib-be/with-metadata-provider-cache
-      (when (seq (search.engine/active-engines))
+      (when (seq (search.engine/writing-engines))
         ;; Preserve the queue's relative ordering: an update after a tombstone is authoritative, while a prior update
         ;; must finish before the delete. Only contiguous re-index messages are coalesced.
         ;; Nothing retries a failed batch, so a failing run must not cost the runs after it, a tombstone above all.
         ;; The first failure is rethrown once every run has had its turn, so the caller still sees it.
-        (when-some [e (reduce (fn [first-error run]
-                                (try
-                                  (apply-run! run)
-                                  first-error
-                                  ;; The interrupt stops the batch, and its status stays set for the caller to see.
-                                  (catch InterruptedException e
-                                    (.interrupt (Thread/currentThread))
-                                    (throw e))
-                                  ;; A failed `assert` or `:pre` check is the run's own failure, like an exception.
-                                  ;; Any other Error is fatal, so it stops the batch at once.
-                                  (catch Throwable e
-                                    (if (or (instance? Exception e) (instance? AssertionError e))
-                                      (do (log/errorf e "Failed to ingest %d search index messages" (count run))
-                                          (or first-error e))
-                                      (throw e)))))
-                              nil
-                              (message-runs messages))]
+        (when-some [e (first-failure apply-run!
+                                     (fn [run e] (log/errorf e "Failed to ingest %d search index messages" (count run)))
+                                     (message-runs messages))]
           (throw e))))))
 
 (defn- track-queue-size! []
   (analytics/set-gauge! :metabase-search/queue-size (.size queue)))
 
 (defn- index-worker-exists? []
-  (queue/listener-exists? listener-name))
+  (queue-listener/listener-exists? listener-name))
 
 (mu/defn await-pending-updates! :- :boolean
   "Wait up to `timeout-ms` for queued and running index updates to finish. Return whether none remain."
@@ -508,26 +701,49 @@
     (when (.remove queue message)
       (swap! pending-updates dec))))
 
+(defn- worktree-tagger
+  "A fn that tags a queue message with the remote sync worktree, other than the default one, that this thread
+  works in, or leaves it as it is in the default worktree."
+  []
+  (if (mdb/non-default-worktree?)
+    (let [worktree-id (mdb/worktree-id)]
+      (fn [message] {::worktree-id worktree-id ::message message}))
+    identity))
+
+(defn- message-worktree-id
+  "The id of the remote sync worktree the queued `message` was made in."
+  [message]
+  (get message ::worktree-id mdb/default-worktree-id))
+
+(defn- untagged
+  "The queued `message` without the tag of [[worktree-tagger]]."
+  [message]
+  (get message ::message message))
+
 (defn ingest-maybe-async!
   "Update or create any search index entries related to the given updates.
   Will be async if the worker exists, otherwise it will be done synchronously on the calling thread.
   Can also be forced to run synchronously for testing.
-  Async updates are queued when the outermost transaction commits, and dropped if it rolls back. Writes in a
-  worktree update nothing: no index holds worktree rows."
+  Async updates are queued when the outermost transaction commits, and dropped if it rolls back.
+  The worker applies them in the remote sync worktree they were made in."
   ([updates]
    (ingest-maybe-async! updates (or *force-sync* (not (index-worker-exists?)))))
   ([updates sync?]
-   (when-not (or *disable-updates* (mdb/non-default-worktree?))
+   (when-not *disable-updates*
      (if sync?
-       (bulk-ingest! updates)
-       (do
+       (if (mdb/non-default-worktree?)
+         (bulk-ingest! updates)
+         ;; As the worker does, a write made in every worktree at once updates the default worktree's indexes.
+         (mdb/with-default-worktree-scope
+           (bulk-ingest! updates)))
+       (let [tag (worktree-tagger)]
          ;; The worker reads rows back on its own connection, so it cannot see them before the commit.
          (mdb/do-after-commit
           (fn []
             (doseq [update updates]
               (log/trace "Queuing update" update)
               (swap! pending-updates inc)
-              (queue/put-with-delay! queue message-delay-ms update))
+              (queue/put-with-delay! queue message-delay-ms (tag update)))
             (track-queue-size!)))
          true)))))
 
@@ -558,9 +774,21 @@
               (Thread/sleep (long (max poll-ms (quot remaining-ns 1000000))))
               (recur)))))))
 
-(defn- ingest-batch! [updates]
+(defn- ingest-batch!
+  "Apply the queued `updates` of each remote sync worktree in that worktree, in order, the default worktree first.
+  Every worktree's updates apply even when another's throw an exception, as [[first-failure]] decides; the first
+  failure is then rethrown."
+  [updates]
   (try
-    (bulk-ingest! updates)
+    (when-some [e (first-failure (fn [[worktree-id messages]]
+                                   (mdb/with-worktree-scope worktree-id
+                                     (bulk-ingest! messages)))
+                                 ;; [[bulk-ingest!]] logs the runs that fail, but not a failure before them, and only
+                                 ;; the first failure of the batch is rethrown
+                                 (fn [[worktree-id] e]
+                                   (log/errorf e "Failed to apply queued search updates in worktree %d" worktree-id))
+                                 (sort-by key (u/group-by message-worktree-id untagged updates)))]
+      (throw e))
     (finally
       (swap! pending-updates - (count updates)))))
 
@@ -568,17 +796,17 @@
   "Starts the ingestion listener on the queue"
   []
   (when (seq (search.engine/active-engines))
-    (queue/listen! listener-name queue ingest-batch!
-                   {:success-handler     (fn [_result _duration _]
-                                           (track-queue-size!))
-                    :err-handler        (fn [err _]
-                                          (log/errorf "Error indexing search entries: %s" (ex-message err))
-                                          (analytics/inc! :metabase-search/index-error)
-                                          (track-queue-size!))
-                    ;; Note that each message can correspond to multiple documents,
-                    ;; for example there would be 1 message for updating all
-                    ;; the tables within a given database when it is renamed.
-                    ;; Messages can also correspond to zero documents,
-                    ;; such as when updating a table that is marked as not visible.
-                    :max-batch-messages 50
-                    :max-next-ms       100})))
+    (queue-listener/listen! listener-name queue ingest-batch!
+                            {:success-handler    (fn [_result _duration _]
+                                                   (track-queue-size!))
+                             :err-handler        (fn [err _]
+                                                   (log/errorf "Error indexing search entries: %s" (ex-message err))
+                                                   (analytics/inc! :metabase-search/index-error)
+                                                   (track-queue-size!))
+                             ;; Note that each message can correspond to multiple documents,
+                             ;; for example there would be 1 message for updating all
+                             ;; the tables within a given database when it is renamed.
+                             ;; Messages can also correspond to zero documents,
+                             ;; such as when updating a table that is marked as not visible.
+                             :max-batch-messages 50
+                             :max-next-ms        100})))

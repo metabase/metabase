@@ -298,12 +298,32 @@
       (current-user-info-for-oauth-token oauth-bearer request)
       (current-user-info-for-mcp-ui-credential mcp-ui-credentials request)))
 
+(def ^:private preview-token-header "x-metabase-preview-token")
+
+(defn- current-user-info-for-preview-token
+  "The user info of the live preview with `preview-token`, or `{:preview-token-refused? true}` when there is none.
+  Either way the request's session is dropped, so nothing falls back to the admin's cookie or `X-Metabase-Session`."
+  [preview-token]
+  (assoc (or (when (init-status/complete?)
+               (session/preview-user-info preview-token))
+             {:preview-token-refused? true})
+         :metabase-session-key nil
+         :metabase-session-type nil))
+
 (defn- merge-current-user-info
-  [{:keys [oauth-bearer] :as options} {:keys [uri], {:strs [x-metabase-locale]} :headers, :as request}]
+  [{:keys [oauth-bearer] :as options}
+   {:keys [uri], {:strs [x-metabase-locale], preview-token preview-token-header} :headers, :as request}]
   (merge
    request
-   (if (bearer-only-path? (:bearer-only-paths oauth-bearer) uri)
+   (cond
+     (bearer-only-path? (:bearer-only-paths oauth-bearer) uri)
      (current-user-info-for-oauth-token oauth-bearer request)
+
+     ;; a header with an empty value is a token too, and is refused
+     (some? preview-token)
+     (current-user-info-for-preview-token preview-token)
+
+     :else
      (credentials options request))
    (when x-metabase-locale
      (log/tracef "Found X-Metabase-Locale header: using %s as user locale" (pr-str x-metabase-locale))
@@ -316,6 +336,8 @@
   Bearer tokens and MCP UI credentials authenticate only when `options` supplies their `:oauth-bearer` and
   `:mcp-ui-credentials` fns. On a path in `:bearer-only-paths`, or below one, only a bearer token authenticates.
 
+  Elsewhere, an `X-Metabase-Preview-Token` header is the only credential read, even when its token is refused.
+
   `:metabase/authed-session-key-hash` is set only when it was the session that authenticated the request, and carries
   the `key_hashed` value of the one that did."
   ([handler]
@@ -326,6 +348,16 @@
                       (merge-current-user-info options request))]
        (analytics/with-auth-method! (:embedding/auth-method request')
          (handler request' respond raise))))))
+
+(defn refuse-invalid-preview-token
+  "Middleware that answers a request whose preview token is no live preview's with a 401. Without it, the request would
+  go on signed out, and routes that need no sign-in would answer."
+  [handler]
+  (fn [{:keys [preview-token-refused?], :as request} respond raise]
+    (if preview-token-refused?
+      (raise (ex-info (i18n/tru "The preview has ended or its token is invalid.")
+                      {:status-code 401}))
+      (handler request respond raise))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               bind-current-user                                                |

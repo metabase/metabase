@@ -129,7 +129,7 @@ interop, the file gets the line, itself inside a reader conditional:
 ... (u.date/parse "2024-01-01") ...
 ```
 
-Only `(:import java.time.X)` when interop with a Java method genuinely needs the class.
+Only `(:import (java.time X))` when interop with a Java method genuinely needs the class.
 
 **A branch that yields `nil` is a `when` or `when-not`, not an `if` with a `nil` arm:**
 
@@ -537,6 +537,16 @@ Common Metabase-specific rules you'll see: `:metabase/modules`, `:metabase/valid
 - Don't define configurable options that can only be set with environment variables
 - Use `:internal` `defsetting` instead
 
+**Setting visibility:**
+
+- Pick the narrowest `:visibility` from the table in the `defsetting` docstring. Only `:public`, `:authenticated`
+  and `:settings-manager` let Settings Managers change a setting.
+- If only admins may change a setting but everyone must read it, even before login (like `enable-password-login`),
+  use `:admin-write-public-read`. If only logged-in users must read it, use `:admin-write-authed-read`.
+- Don't hardcode sets of visibilities or compare `:visibility` with `:admin`. Use the helpers in
+  `metabase.settings.core`: `anonymous-readable-visibilities`, `authenticated-readable-visibilities`,
+  `current-user-readable-visibilities` with `can-read-setting?`, and `admin-write-only?`.
+
 
 ## Metabase Helpers — Quick Reference
 
@@ -658,10 +668,21 @@ When a schema is used in 2+ places or has a name worth documenting, extract it i
 
 `mr/def` keys are always `::namespaced` keywords; downstream callers reference via the fully-qualified keyword. Single-use schemas stay inline in the `mu/defn`'s `:-` annotation — no need to extract.
 
-**Never bind a schema to a var with plain `def`** (`(def Foo [:map …])`). A named schema always goes through
-`mr/def` with a `::qualified` keyword, and other schemas reference it by that keyword, not by var. This holds in
-`dev/` and research code too: registered schemas resolve through the default registry, get cached validators and
-explainers, and `mr/def` takes a docstring.
+**Never bind a schema to a var with plain `def`** (`(def Foo [:map …])`). A named schema always goes through `mr/def`
+with a `::qualified` keyword, and other schemas reference it by that keyword, bare or in `[:ref ::x]` (see below), not
+by var. This holds in `dev/` and research code too: registered schemas resolve through the default registry, get
+cached validators and explainers, and `mr/def` takes a docstring.
+
+### Big or recursive schemas: refer with `[:ref ::x]`
+
+Inside another schema, use `[:ref ::x]` when `::x` is recursive, or when a large schema repeats across `:map`
+keys or `:multi` branches.
+
+A bare keyword compiles its own copy of the schema it names, and `:map` and `:multi` compile every child up front, so
+the copies multiply. A ref compiles on first use, and nested refs to the same schema reuse it.
+
+- Inside `:cat` or `:*`, write `[:schema [:ref ::x]]`. Malli rejects a bare `:ref` there.
+- Small leaf schemas, and a return or fixed-argument annotation that is only `:- ::x` (already a ref), can stay bare.
 
 ### Decoders — `mr/cached` + `mr/explain`, not a `def`'d `mc/coercer`
 
@@ -738,14 +759,14 @@ Other useful map ops:
 - **Hand-rolled `(str/split host #":")` for origin/host comparison** — mis-handles IPv6. Use `mw.security/parse-url` (or `try-parse-url` for client-controlled input).
 - **`(subs (pr-str huge) 0 N)` on a log path** — the multi-MB string is already allocated. Bind `*print-length*`/`*print-level*` around `pr-str` instead.
 - **New retry loop / new "find this column" helper / new transform-source-type predicate** — search first. `metabase.util.retry/with-retry`, `metabase.lib.equality/find-matching-column`, and `metabase.transforms.feature-gating/any-transforms-enabled?` already exist (along with many others). Reviewers ask "isn't there already an X for this?" more than any single idiom.
-- **Plain `defn` when the function has any real contract** — `mu/defn` (or `mu/defn-`) with `:- schema` on the return and each param is the house default; reserve plain `defn` for trivial dev/helper code.
+- **Plain `defn` or `defn-` in a source namespace** — use `mu/defn` in place of `defn`, and `mu/defn-` in place of `defn-`, with a `:- schema` on the return value and on each argument. This holds in every source namespace, `dev/` included, and also in a namespace that uses no `mu/defn` yet. Fall back to plain `defn` only when there is genuinely no contract to state. Helper functions in test namespaces may use plain `defn` and `defn-`.
 - **`(:import (java.time …))` + `(LocalDate/now)`** in new code — use `[java-time.api :as t]` + `[metabase.util.date-2 :as u.date]`. Direct `java.time` interop only when a Java API genuinely needs the class.
-- **Vanilla `defmethod`** — use `methodical/defmethod` (it takes a docstring; the codebase uses it uniformly).
+- **Vanilla `defmethod`** — use `mu/defmethod`, with schemas as for `mu/defn`. A method of a multimethod defined with `methodical/defmulti` is the exception: write it with `methodical/defmethod`, which such a multimethod needs. Do not use `methodical/defmethod` for a multimethod defined with plain `defmulti`.
 - **`(when (premium/has-feature? :flag) …)` in code** — gate via `defenterprise` so OSS/EE bodies live in their respective namespaces; never sprinkle runtime feature checks.
 - **`(set! *warn-on-reflection* true)` missing from a file that does Java interop, or present in one that does not** — the line is there to surface reflective calls, so it follows the interop, not the convention of neighbouring files. In `.cljc`, it is `#?(:clj (set! *warn-on-reflection* true))` when a `:clj` branch does interop. See the `*warn-on-reflection*` paragraph under "Code Organization".
 - **`(ns … (:require [a :as a] [b :as b]))` on one line; `(:import java.io.File java.net.URI)` bare** — both wrong shapes. Requires one per line under `:require`, imports as `(Package Class)` lists.
 - **Inventing a fresh `:as` alias for `metabase.util`, `metabase.util.malli`, `metabase.util.log`, `java-time.api`, etc.** — use the canonical alias (see the table in Style Conventions). Mixing aliases makes `grep`-based discovery worse.
-- **`(def Foo [:map …])` for a Malli schema** — `(mr/def ::foo "doc" [:map …])` and reference it as `::foo`, even in `dev/`. See "Schemas".
+- **`(def Foo [:map …])` for a Malli schema** — `(mr/def ::foo "doc" [:map …])` and reference it by keyword, even in `dev/`. See "Schemas".
 - **`(def decode (mc/decoder ::foo xf))` or `mc/coercer`** — build the decoder inside the fn with `(mr/cached ::key ::foo #(mc/decoder ::foo xf))` and validate with `mr/explain`. See "Decoders".
 
 ## When in doubt

@@ -8,8 +8,8 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { SectionLayout } from "metabase/data-studio/app/components/SectionLayout";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Card, Center, Icon, Stack, TextInput } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -23,9 +23,7 @@ export function ArchivedActionListPage() {
   const { tree, isLoading, error } = useBuildActionTree({ archived: true });
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
   const [updateAction] = useUpdateActionMutation();
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const handleUnarchive = useCallback(
     async ({ id, name }: { id: number; name: string }) => {

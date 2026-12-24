@@ -8,6 +8,7 @@ import {
   fixParameterLegendOffsetForExport,
   resolveSvgVarPaint,
   restoreNestedSvgOverflow,
+  runWithinExportGrant,
 } from "metabase/viz-core";
 import type { Dashboard } from "metabase-types/api";
 
@@ -26,18 +27,20 @@ export const DASHBOARD_HEADER_PARAMETERS_PDF_EXPORT_NODE_ID =
 
 const TARGET_ASPECT_RATIO = 21 / 17;
 
-interface DashCardBounds {
+interface CardBounds {
   top: number;
   bottom: number;
   height: number;
   allowedBreaks: Set<number>;
 }
 
-const getSortedDashCardBounds = (node: HTMLElement): DashCardBounds[] => {
-  const dashCards = Array.from(node.querySelectorAll("[data-dashcard-key]"));
+const getSortedCardBounds = (
+  node: HTMLElement,
+  cards: Element[],
+): CardBounds[] => {
   const parentOffset = node.getBoundingClientRect().top;
 
-  return dashCards
+  return cards
     .map((card) => {
       const rect = card.getBoundingClientRect();
 
@@ -59,7 +62,7 @@ const getSortedDashCardBounds = (node: HTMLElement): DashCardBounds[] => {
 };
 
 export const findPageBreakCandidates = (
-  cards: DashCardBounds[],
+  cards: CardBounds[],
   offset = 0,
 ): number[] => {
   if (cards.length === 0) {
@@ -91,7 +94,7 @@ export const findPageBreakCandidates = (
 };
 
 export const getPageBreaks = (
-  sortedCards: DashCardBounds[],
+  sortedCards: CardBounds[],
   optimalPageHeight: number,
   totalHeight: number,
   minPageHeight: number,
@@ -184,6 +187,134 @@ async function isValidColor(str: string) {
   }
 }
 
+const toPdfBackgroundColor = async (color: string): Promise<string> => {
+  const backgroundColor =
+    color === "transparent" ? "transparent" : Color(color).hex();
+
+  return (await isValidColor(backgroundColor)) ? backgroundColor : "white";
+};
+
+interface SavePdfPagesOpts {
+  image: HTMLCanvasElement;
+  fileName: string;
+  cardsBounds: CardBounds[];
+  contentWidth: number;
+  contentHeight: number;
+  verticalOffset: number;
+  backgroundColor: string;
+  brandingHeight: number | null;
+  imageScale: number;
+}
+
+const savePdfPages = async ({
+  image,
+  fileName,
+  cardsBounds,
+  contentWidth,
+  contentHeight,
+  verticalOffset,
+  backgroundColor,
+  brandingHeight,
+  imageScale: scale,
+}: SavePdfPagesOpts) => {
+  const { default: jspdf } = await import("jspdf");
+  const width = contentWidth + PAGE_PADDING * 2;
+
+  // Page page height cannot be smaller than page width otherwise the content will be cut off
+  // or the page should have a landscape orientation.
+  const minPageHeight = contentWidth;
+  const optimalPageHeight = Math.round(width * TARGET_ASPECT_RATIO);
+  const pageBreaks = getPageBreaks(
+    cardsBounds,
+    optimalPageHeight - PAGE_PADDING * 2,
+    contentHeight,
+    minPageHeight,
+    verticalOffset,
+  );
+
+  const pdf = new jspdf({
+    unit: "px",
+    hotfixes: ["px_scaling"],
+  });
+
+  // Remove initial empty page
+  pdf.deletePage(1);
+
+  const pageEnds = [...pageBreaks, contentHeight];
+  let prevBreak = 0;
+
+  pageEnds.forEach((pageBreak, index) => {
+    const isFirstPage = index === 0;
+    const isLastPage = index === pageEnds.length - 1;
+    const pageBreaksDiff = pageBreak - prevBreak;
+
+    // Special case for the last page: if it is too short expand its height
+    // to optimalPageHeight to avoid its being trimmed horizontally
+    const pageHeight = !isLastPage
+      ? pageBreaksDiff + PAGE_PADDING * 2
+      : Math.max(pageBreaksDiff + PAGE_PADDING * 2, optimalPageHeight);
+
+    pdf.addPage([width, pageHeight]);
+
+    // Add background color to the page
+    pdf.setFillColor(backgroundColor);
+    pdf.rect(0, 0, width, pageHeight, "F");
+
+    // Calculate the source and destination dimensions for this page slice
+    const sourceY = prevBreak;
+    const sourceHeight = pageBreaksDiff;
+
+    // Single page canvas
+    const pageCanvas = document.createElement("canvas");
+
+    pageCanvas.width = contentWidth * scale;
+    pageCanvas.height = sourceHeight * scale;
+    const ctx = pageCanvas.getContext("2d");
+
+    if (ctx) {
+      ctx.drawImage(
+        image,
+        0,
+        sourceY * scale,
+        contentWidth * scale,
+        sourceHeight * scale,
+        0,
+        0,
+        contentWidth * scale,
+        sourceHeight * scale,
+      );
+
+      pdf.addImage(
+        pageCanvas,
+        "JPEG",
+        PAGE_PADDING,
+        PAGE_PADDING,
+        contentWidth,
+        sourceHeight,
+      );
+
+      if (isFirstPage && brandingHeight !== null) {
+        const url =
+          "https://www.metabase.com?utm_source=product&utm_medium=export&utm_campaign=exports_branding&utm_content=pdf_export";
+
+        pdf.link(PAGE_PADDING, PAGE_PADDING, contentWidth, brandingHeight, {
+          url,
+        });
+      }
+    }
+
+    pageCanvas.width = 0;
+    pageCanvas.height = 0;
+
+    prevBreak = pageBreak;
+  });
+
+  image.width = 0;
+  image.height = 0;
+
+  pdf.save(fileName);
+};
+
 export const saveDashboardPdf = async ({
   fileName,
   selector,
@@ -198,7 +329,10 @@ export const saveDashboardPdf = async ({
     console.warn("No dashboard content found", selector);
     return;
   }
-  const cardsBounds = getSortedDashCardBounds(gridNode);
+  const cardsBounds = getSortedCardBounds(
+    gridNode,
+    Array.from(gridNode.querySelectorAll("[data-dashcard-key]")),
+  );
 
   const pdfHeader = createHeaderElement(dashboardName, HEADER_MARGIN_BOTTOM);
   const parametersNode = dashboardRoot
@@ -228,17 +362,11 @@ export const saveDashboardPdf = async ({
     headerHeight + parametersHeight + (includeBranding ? brandingHeight : 0);
   const contentHeight = gridNode.offsetHeight + verticalOffset;
 
-  const rawBackgroundColor = getComputedStyle(document.documentElement)
-    .getPropertyValue("--mb-color-bg-dashboard")
-    .trim();
-  let backgroundColor =
-    rawBackgroundColor === "transparent"
-      ? "transparent"
-      : Color(rawBackgroundColor).hex();
-
-  if (!(await isValidColor(backgroundColor))) {
-    backgroundColor = "white"; // Fallback to white if the color is invalid
-  }
+  const backgroundColor = await toPdfBackgroundColor(
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--mb-color-bg-dashboard")
+      .trim(),
+  );
 
   const { default: html2canvas } = await import("html2canvas-pro");
   const image = await html2canvas(gridNode, {
@@ -297,103 +425,112 @@ export const saveDashboardPdf = async ({
     return;
   }
 
-  const { default: jspdf } = await import("jspdf");
-
-  // Page page height cannot be smaller than page width otherwise the content will be cut off
-  // or the page should have a landscape orientation.
-  const minPageHeight = contentWidth;
-  const optimalPageHeight = Math.round(width * TARGET_ASPECT_RATIO);
-  const pageBreaks = getPageBreaks(
+  await savePdfPages({
+    image,
+    fileName,
     cardsBounds,
-    optimalPageHeight - PAGE_PADDING * 2,
+    contentWidth,
     contentHeight,
-    minPageHeight,
     verticalOffset,
+    backgroundColor,
+    brandingHeight: includeBranding ? brandingHeight : null,
+    imageScale: window.devicePixelRatio || 1,
+  });
+};
+
+const getVisibleBackgroundColor = (element: Element | null): string => {
+  if (!element) {
+    return "white";
+  }
+
+  const color = getComputedStyle(element).backgroundColor;
+
+  return Color(color).alpha() > 0
+    ? color
+    : getVisibleBackgroundColor(element.parentElement);
+};
+
+interface SaveElementPdfProps {
+  element: HTMLElement;
+  fileName: string;
+  includeBranding: boolean;
+}
+
+export const saveElementPdf = async ({
+  element,
+  fileName,
+  includeBranding,
+}: SaveElementPdfProps) => {
+  await document.fonts.ready;
+
+  const imageScale = Math.min(window.devicePixelRatio || 1, 2);
+  const contentWidth = element.offsetWidth;
+  const size = getBrandingSize(contentWidth + PAGE_PADDING * 2);
+  const brandingHeight = includeBranding ? getBrandingConfig(size).h : 0;
+  const { paddingTop, position } = getComputedStyle(element);
+  const exportPaddingTop = `${parseFloat(paddingTop) + brandingHeight}px`;
+
+  const originalStyle = element.getAttribute("style");
+  element.style.paddingTop = exportPaddingTop;
+  const cardsBounds = getSortedCardBounds(
+    element,
+    Array.from(element.children),
+  );
+  const contentHeight = element.offsetHeight;
+  if (originalStyle === null) {
+    element.removeAttribute("style");
+  } else {
+    element.setAttribute("style", originalStyle);
+  }
+
+  const backgroundColor = await toPdfBackgroundColor(
+    getVisibleBackgroundColor(element),
   );
 
-  const pdf = new jspdf({
-    unit: "px",
-    hotfixes: ["px_scaling"],
+  const { default: html2canvas } = await import("html2canvas-pro");
+  const image = await runWithinExportGrant(() =>
+    html2canvas(element, {
+      height: contentHeight,
+      width: contentWidth,
+      windowWidth: element.ownerDocument.documentElement.clientWidth,
+      useCORS: true,
+      backgroundColor,
+      scale: imageScale,
+      cspNonce: getCspNonce(),
+      onclone: (_doc: Document, node: HTMLElement) => {
+        node.classList.add(SAVING_DOM_IMAGE_CLASS);
+
+        if (includeBranding) {
+          const branding = createBrandingElement(size);
+          branding.style.position = "absolute";
+          branding.style.top = "0";
+          branding.style.left = "0";
+          branding.style.boxSizing = "border-box";
+
+          if (position === "static") {
+            node.style.position = "relative";
+          }
+          node.style.paddingTop = exportPaddingTop;
+          node.prepend(branding);
+        }
+
+        resolveSvgVarPaint(node);
+        restoreNestedSvgOverflow(node);
+      },
+    }),
+  );
+
+  await savePdfPages({
+    image,
+    fileName,
+    cardsBounds,
+    contentWidth,
+    contentHeight,
+    verticalOffset: 0,
+    backgroundColor,
+    brandingHeight: includeBranding ? brandingHeight : null,
+    imageScale,
   });
-
-  // Remove initial empty page
-  pdf.deletePage(1);
-
-  const scale = window.devicePixelRatio || 1;
-
-  const pageEnds = [...pageBreaks, contentHeight];
-  let prevBreak = 0;
-
-  pageEnds.forEach((pageBreak, index) => {
-    const isFirstPage = index === 0;
-    const isLastPage = index === pageEnds.length - 1;
-    const pageBreaksDiff = pageBreak - prevBreak;
-
-    // Special case for the last page: if it is too short expand its height
-    // to optimalPageHeight to avoid its being trimmed horizontally
-    const pageHeight = !isLastPage
-      ? pageBreaksDiff + PAGE_PADDING * 2
-      : Math.max(pageBreaksDiff + PAGE_PADDING * 2, optimalPageHeight);
-
-    pdf.addPage([width, pageHeight]);
-
-    // Add background color to the page
-    pdf.setFillColor(backgroundColor);
-    pdf.rect(0, 0, width, pageHeight, "F");
-
-    // Calculate the source and destination dimensions for this page slice
-    const sourceY = prevBreak;
-    const sourceHeight = pageBreaksDiff;
-
-    // Single page canvas
-    const pageCanvas = document.createElement("canvas");
-
-    pageCanvas.width = contentWidth * scale;
-    pageCanvas.height = sourceHeight * scale;
-    const ctx = pageCanvas.getContext("2d");
-
-    if (ctx) {
-      ctx.drawImage(
-        image,
-        0,
-        sourceY * scale,
-        contentWidth * scale,
-        sourceHeight * scale,
-        0,
-        0,
-        contentWidth * scale,
-        sourceHeight * scale,
-      );
-
-      pdf.addImage(
-        pageCanvas,
-        "JPEG",
-        PAGE_PADDING,
-        PAGE_PADDING,
-        contentWidth,
-        sourceHeight,
-      );
-
-      if (isFirstPage && includeBranding) {
-        const url =
-          "https://www.metabase.com?utm_source=product&utm_medium=export&utm_campaign=exports_branding&utm_content=pdf_export";
-
-        pdf.link(PAGE_PADDING, PAGE_PADDING, contentWidth, brandingHeight, {
-          url,
-        });
-      }
-    }
-
-    pageCanvas.width = 0;
-    pageCanvas.height = 0;
-
-    prevBreak = pageBreak;
-  });
-
-  image.width = 0;
-  image.height = 0;
-
-  pdf.save(fileName);
 };
 
 export const getExportTabAsPdfButtonText = (tabs: Dashboard["tabs"]) => {

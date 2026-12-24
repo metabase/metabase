@@ -22,7 +22,7 @@ If you just want to share a chart or dashboard with anyone who has the link, and
 
 ## Embedding hub
 
-![Embedding hub](./images/embedding-hub-getting-started.png)
+![Embedding hub](https://cdn.metabase.com/docs/c39dbd588d16f648c72a917cecadd4f13071d43731484cb609c2479698474c0a/embedding-hub-getting-started.png)
 
 Admins set up embedding in the Embedding hub. To get there, click the **grid** icon in the upper right and select **Embedding hub**.
 
@@ -69,7 +69,7 @@ All SSO options require a Pro or Enterprise plan.
 | Advanced [Tenant](./tenants.md) and [permissions](../permissions/embedding.md) management | ✅  | ❌    |
 | [Advanced theming](./appearance.md)                                                       | ✅  | ❌    |
 | [Custom visualizations](./custom-visualizations.md)                                       | ✅  | ❌    |
-| [Usage analytics](../usage-and-performance-tools/usage-analytics.md)                      | ✅  | ❌    |
+| [Usage analytics](../monitor/usage-analytics.md)                                          | ✅  | ❌    |
 | Customize layouts and behavior with [plugins](./sdk/plugins.md)                           | ✅  | ❌    |
 | [Locked filters](./parameters.md#restrict-data-on-guest-embeds)\*\*                       | ❌  | ✅    |
 
@@ -136,9 +136,9 @@ If you're using an AI agent to help you embed Metabase in your app, check out [A
 
 {% include plans-blockquote.html feature="Tracking embed usage" %}
 
-[Usage Analytics](../usage-and-performance-tools/usage-analytics.md) tracks embed usage, including embedding context, authentication methods, hostname, and other metadata. Check out the [Embedding usage dashboard](../usage-and-performance-tools/usage-analytics-reference.md#embedding-usage).
+[Usage Analytics](../monitor/usage-analytics.md) tracks embed usage, including embedding context, authentication methods, hostname, and other metadata. Check out the [Embedding usage dashboard](../monitor/usage-analytics-reference.md#embedding-usage).
 
-For information about the anonymous usage data Metabase collects from embedded components, see [Embedding telemetry](../installation-and-operation/information-collection.md#embedding-telemetry).
+For information about the anonymous usage data Metabase collects from embedded components, see [Embedding telemetry](../other-resources/information-collection.md#embedding-telemetry).
 
 ## Embedding limitations
 

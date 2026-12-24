@@ -1,15 +1,16 @@
 import { useState } from "react";
-import { t } from "ttag";
+import { jt, t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils/errors";
+import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { InputWithSelectPrefix } from "metabase/common/components/InputWithSelectPrefix";
-import { useHasTokenFeature } from "metabase/common/hooks";
+import { useHasTokenFeature, useStoreUrl } from "metabase/common/hooks";
 import { useAdminSetting } from "metabase/settings";
 import {
   SetByEnvVarWrapper,
   SettingHeader,
 } from "metabase/settings-components";
-import { Box, Text } from "metabase/ui";
+import { Box, Stack, Text } from "metabase/ui";
 
 export function SiteUrlWidget() {
   const { value, updateSetting, description, isLoading, settingDetails } =
@@ -31,8 +32,12 @@ export function SiteUrlWidget() {
     });
   };
 
-  if (isHosted || isLoading) {
+  if (isLoading) {
     return null;
+  }
+
+  if (isHosted) {
+    return <HostedSiteUrl siteUrl={value} />;
   }
 
   return (
@@ -56,11 +61,32 @@ export function SiteUrlWidget() {
           placeholder={"http://example.com"}
         />
         {errorMessage && (
-          <Text size="sm" color="feedback-negative" mt="sm">
+          <Text size="sm" c="feedback-negative" mt="sm">
             {errorMessage}
           </Text>
         )}
       </SetByEnvVarWrapper>
+    </Box>
+  );
+}
+
+/** On Metabase Cloud the address is managed by the Store, so show it read-only and point there. */
+function HostedSiteUrl({ siteUrl }: { siteUrl: string | null | undefined }) {
+  const storeUrl = useStoreUrl();
+
+  return (
+    <Box data-testid="site-url-setting">
+      <SettingHeader id="site-url" title={t`Instance URL`} />
+      <Stack gap="xs">
+        {siteUrl && <Text fw="bold">{siteUrl}</Text>}
+        <Text c="text-secondary">
+          {jt`You can change the URL of your instance in the ${(
+            <ExternalLink key="store-link" href={storeUrl}>
+              {t`Metabase Store`}
+            </ExternalLink>
+          )}.`}
+        </Text>
+      </Stack>
     </Box>
   );
 }

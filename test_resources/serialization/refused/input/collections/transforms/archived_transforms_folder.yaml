@@ -1,0 +1,8 @@
+name: Archived transforms
+slug: archived_transforms
+entity_id: refused_folder_000000
+namespace: transforms
+archived: true
+archived_directly: true
+serdes/meta:
+- {id: refused_folder_000000, model: Collection}

@@ -1,6 +1,5 @@
-## Tag names were unique only by a check in the endpoint. The first changeset renames the duplicates a name check could
-## not stop, keeping the oldest tag of each name and appending " (2)", " (3)", ... to the others. The second one makes
-## the database enforce the rule.
+## Rename duplicate tag names before the worktree migration creates the final unique index. The former global
+## index remains as a no-op, with its rollback, for databases that ran an earlier v66 build.
 
 databaseChangeLog:
   - changeSet:
@@ -14,13 +13,12 @@ databaseChangeLog:
 
   - changeSet:
       id: tgx7k2
+      validCheckSum: ANY
       author: ranquild
-      comment: Add a unique index on transform_tag.name
+      comment: Retired global transform tag name index; the worktree migration creates the final index
       changes:
-        - createIndex:
+        - empty: {}
+      rollback:
+        - dropIndex:
             tableName: transform_tag
             indexName: idx_transform_tag_name
-            unique: true
-            columns:
-              - column:
-                  name: name

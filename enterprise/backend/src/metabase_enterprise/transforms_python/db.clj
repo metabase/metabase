@@ -1,4 +1,4 @@
-(ns metabase-enterprise.transforms-python.db
+(ns ^{:instrument/args true} metabase-enterprise.transforms-python.db
   "Application database queries for the transforms-python module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions and hydration methods."
   (:require
@@ -12,10 +12,13 @@
    [toucan2.core :as t2]))
 
 (mu/defn synced-python-libraries-clause :- [:fn vector?]
-  "The clause over the PythonLibrary table aliased `alias` selecting the libraries remote sync syncs."
+  "The clause over the PythonLibrary table aliased `alias` selecting the libraries remote sync syncs: while
+  transforms sync, all but the default one, else none."
   [alias :- :keyword
-   _opts :- ::remote-sync.schema/synced-filter-opts]
-  [:= (u/qualified-key alias :is_default) false])
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (if (:transforms-synced? opts)
+    [:= (u/qualified-key alias :is_default) false]
+    [:= 1 0]))
 
 (mu/defn tables
   "The Tables with `table-ids`."

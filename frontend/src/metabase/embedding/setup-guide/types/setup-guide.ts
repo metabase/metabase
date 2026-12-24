@@ -1,4 +1,4 @@
-import type { AddDataTab } from "metabase/nav/containers/MainNavbar/MainNavbarContainer/AddDataModal/utils";
+import type { AddDataTab } from "metabase/nav/types";
 
 export type SetupGuideStepId =
   | "create-test-embed"

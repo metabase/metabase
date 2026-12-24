@@ -13,7 +13,7 @@ const setupPremium = (opts?: SetupOpts) => {
   setup({
     ...opts,
     tokenFeatures: createMockTokenFeatures({ official_collections: true }),
-    enterprisePlugins: ["collections"],
+    enterprisePlugins: ["official_collections"],
   });
 };
 

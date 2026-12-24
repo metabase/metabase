@@ -136,13 +136,16 @@
      [multifn dispatch-value & fn-tail]
      (let [dispatch-value-symb (gensym "dispatch-value-")
            error-context-symb  (gensym "error-context-")
-           instrument? (mu.fn/instrument-ns? *ns*)]
+           level               (mu.fn/instrumentation *ns*)]
        `(let [~dispatch-value-symb ~dispatch-value
-              ~error-context-symb  {:fn-name        '~(or (some-> (resolve multifn) symbol)
-                                                          (symbol multifn))
-                                    :dispatch-value ~dispatch-value-symb}
-              f#                   ~(if instrument?
-                                      (mu.fn/instrumented-fn-form error-context-symb :clj (mu.fn/parse-fn-tail fn-tail))
+              ~error-context-symb  ~(mu.fn/instrumented-error-context
+                                     {:fn-name        (list 'quote (or (some-> (resolve multifn) symbol)
+                                                                       (symbol multifn)))
+                                      :dispatch-value dispatch-value-symb}
+                                     level)
+              f#                   ~(if level
+                                      (mu.fn/instrumented-fn-form error-context-symb :clj (mu.fn/parse-fn-tail fn-tail)
+                                                                  {:args-only? (= level :args-only)})
                                       (mu.fn/deparameterized-fn-form :clj (mu.fn/parse-fn-tail fn-tail)))]
           (.addMethod ~(vary-meta multifn assoc :tag 'clojure.lang.MultiFn)
                       ~dispatch-value-symb
@@ -208,3 +211,20 @@
   an `[:or ...]`."
   [message-fn]
   (never {:decode/api (core/fn [_] (throw (ex-info (message-fn) {:status-code 400})))}))
+
+(metabase.util.malli/defn map-of
+  "A closed `:map` schema of `properties`, a map from key to schema: the `required` ones can't be nil, the `optional`
+  ones can be missing or nil, and the `optional-not-nil` ones can be missing but not nil."
+  [properties :- :map
+   {:keys [required optional optional-not-nil]}
+   :- [:map {:closed true}
+       [:required         {:optional true} [:sequential :keyword]]
+       [:optional         {:optional true} [:sequential :keyword]]
+       [:optional-not-nil {:optional true} [:sequential :keyword]]]]
+  (let [schema (core/fn [k]
+                 (or (get properties k)
+                     (throw (ex-info (str "No such property: " k) {:key k}))))]
+    (-> [:map {:closed true}]
+        (into (for [k required] [k (schema k)]))
+        (into (for [k optional-not-nil] [k {:optional true} (schema k)]))
+        (into (for [k optional] [k {:optional true} [:maybe (schema k)]])))))

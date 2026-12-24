@@ -13,7 +13,7 @@
    [metabase.test.data.sql-jdbc.load-data :as load-data]
    [metabase.test.data.sql.ddl :as ddl]
    [metabase.util.log :as log])
-  (:import [java.sql Connection]))
+  (:import (java.sql Connection)))
 
 (set! *warn-on-reflection* true)
 

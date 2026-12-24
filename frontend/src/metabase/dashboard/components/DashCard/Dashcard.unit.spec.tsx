@@ -154,6 +154,7 @@ function setup({
   withTimelineEvents = false,
   navigateToNewCardFromDashboard = jest.fn(),
   tokenFeatures,
+  isSyncedContentOfficial = false,
   ...props
 }: Partial<DashCardProps> &
   Pick<
@@ -171,6 +172,7 @@ function setup({
     parameterValues?: Record<ParameterId, ParameterValueOrArray>;
     editingParameterId?: ParameterId;
     tokenFeatures?: Partial<TokenFeatures>;
+    isSyncedContentOfficial?: boolean;
   } = {}) {
   const onReplaceCard = jest.fn();
 
@@ -200,9 +202,11 @@ function setup({
 
   const storeInitialState = createMockState({
     dashboard: baseDashboardState,
-    ...(tokenFeatures && {
+    ...((tokenFeatures || isSyncedContentOfficial) && {
       settings: mockSettings({
         "token-features": createMockTokenFeatures(tokenFeatures),
+        "git-sync-enabled": isSyncedContentOfficial,
+        "git-sync-mark-official": isSyncedContentOfficial,
       }),
     }),
     ...(databases && {
@@ -1358,16 +1362,18 @@ describe("DashCard", () => {
     const setupOfficial = ({
       hasFeature,
       dashboardAuthorityLevel = null,
+      isSyncedContentOfficial = false,
     }: {
       hasFeature: boolean;
       dashboardAuthorityLevel?: "official" | null;
+      isSyncedContentOfficial?: boolean;
     }) => {
       mockSettings({
         "token-features": createMockTokenFeatures({
           official_collections: hasFeature,
         }),
       });
-      setupEnterpriseOnlyPlugin("collections");
+      setupEnterpriseOnlyPlugin("official_collections");
 
       setup({
         dashboard: createMockDashboard({
@@ -1376,6 +1382,8 @@ describe("DashCard", () => {
           dashcards: [officialDashcard],
         }),
         dashcard: officialDashcard,
+        tokenFeatures: { official_collections: hasFeature },
+        isSyncedContentOfficial,
         dashcardData: {
           [officialDashcard.id]: {
             [officialDashcard.card.id]:
@@ -1408,6 +1416,17 @@ describe("DashCard", () => {
 
       const caption = await screen.findByTestId("legend-caption");
       // The visualization loads lazily, so let it finish before asserting.
+      await waitForLoaderToBeRemoved();
+      expect(
+        within(caption).getByText("Official Question"),
+      ).toBeInTheDocument();
+      expect(queryIcon("official_collection")).not.toBeInTheDocument();
+    });
+
+    it("does not show official badge when synced content is official", async () => {
+      setupOfficial({ hasFeature: true, isSyncedContentOfficial: true });
+
+      const caption = await screen.findByTestId("legend-caption");
       await waitForLoaderToBeRemoved();
       expect(
         within(caption).getByText("Official Question"),

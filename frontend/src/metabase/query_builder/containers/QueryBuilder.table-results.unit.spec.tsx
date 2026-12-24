@@ -3,6 +3,11 @@ import fetchMock, { type CallLog } from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
+  setupAdhocQueryEndpoint,
+  setupFieldValuesEndpoint,
+  setupGetFieldsEndpoint,
+} from "__support__/server-mocks";
+import {
   act,
   mockGetBoundingClientRect,
   screen,
@@ -148,7 +153,7 @@ function setupDatasetEndpoint(
   rows: Record<string, RowValue>[],
 ) {
   // registered before `setup` does, so this route answers the runs
-  fetchMock.post("path:/api/dataset", (call) =>
+  setupAdhocQueryEndpoint((call) =>
     createDatasetForQuery(
       JSON.parse(String(call.options.body)),
       columnsByName,
@@ -174,17 +179,12 @@ const getPeopleField = (id: number) =>
   checkNotNull(PEOPLE_FIELDS.find((field) => field.id === id));
 
 /**
- * Stands in for GET /api/field/:id, as the column hovercard loads the field to
- * show its distinct count. Unknown ids get a 404.
+ * Serves the People fields, as the column hovercard loads the field to show
+ * its distinct count. Other fields get a 404.
  */
-function setupFieldEndpoints() {
-  fetchMock.get("express:/api/field/:id", (call) => {
-    const id = Number(new URL(call.url).pathname.split("/").at(-1));
-    const field = PEOPLE_FIELDS.find((field) => field.id === id);
-    return field ?? { status: 404 };
-  });
-  fetchMock.get(
-    `path:/api/field/${PEOPLE.STATE}/values`,
+function setupPeopleFieldEndpoints() {
+  setupGetFieldsEndpoint(PEOPLE_FIELDS);
+  setupFieldValuesEndpoint(
     createMockFieldValues({
       field_id: PEOPLE.STATE,
       values: [["AK"], ["AL"], ["AR"], ["AZ"]],
@@ -299,7 +299,7 @@ describe("QueryBuilder > table results", () => {
 
     it("should show field metadata in a hovercard when hovering over a table column header", async () => {
       setupDatasetEndpoint(COLUMNS_BY_NAME, [ROW]);
-      setupFieldEndpoints();
+      setupPeopleFieldEndpoints();
       await setup({ card: peopleCard, database: DATABASE });
       await screen.findByRole("columnheader", { name: CC_NAME });
       expect(
@@ -510,7 +510,7 @@ describe("QueryBuilder > table results", () => {
   describe("slow loading message", () => {
     it("should show the slow loading text when the query is taking too long", async () => {
       const response = defer<Response>();
-      fetchMock.post("path:/api/dataset", () => response.promise);
+      setupAdhocQueryEndpoint(() => response.promise);
       await setup({
         card: createMockUnsavedCard({
           display: "table",
@@ -820,7 +820,7 @@ describe("QueryBuilder > table results", () => {
 
     it("should handle empty column names without error (metabase#57685)", async () => {
       // the explored question gets its rows only for a query on the saved one
-      fetchMock.post("path:/api/dataset", (call) => {
+      setupAdhocQueryEndpoint((call) => {
         const body = JSON.parse(String(call.options.body));
         return body.stages?.[0]?.["source-card"] === CARD.id
           ? createEmptyNameDataset([[7], [8]])

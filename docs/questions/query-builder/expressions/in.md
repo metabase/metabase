@@ -1,6 +1,7 @@
 ---
 title: In
 summary: Check whether a value matches any value in a list, without writing a chain of OR conditions.
+nav: false
 ---
 
 # In
@@ -62,3 +63,11 @@ WHERE
 | Timestamp | ❌              |
 | Boolean   | ✅              |
 | JSON      | ❌              |
+
+## Further reading
+
+- [Custom expressions](../expressions.md)
+- [List of expressions](../expressions-list.md)
+- [case](./case.md)
+- [isNull](./isnull.md)
+- [Filtering](../filters.md)

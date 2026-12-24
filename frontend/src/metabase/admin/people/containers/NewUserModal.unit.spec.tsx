@@ -107,7 +107,7 @@ const createTenantUser = async () => {
   await userEvent.type(await screen.findByLabelText("First name"), "Test");
   await userEvent.type(screen.getByLabelText("Last name"), "User");
   await userEvent.type(screen.getByLabelText(/Email/), "test.user@email.com");
-  await userEvent.click(screen.getByRole("textbox", { name: "Tenant" }));
+  await userEvent.click(screen.getByRole("combobox", { name: "Tenant" }));
   await userEvent.click(await screen.findByText(TENANT.name));
   await userEvent.click(screen.getByRole("combobox", { name: "Groups" }));
   await userEvent.click(

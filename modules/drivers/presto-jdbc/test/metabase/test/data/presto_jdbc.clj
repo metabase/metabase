@@ -103,7 +103,6 @@
 
 (defmethod ddl/insert-rows-dml-statements :presto-jdbc
   [driver table-identifier rows]
-  (def %rows rows)
   (binding [driver/*compile-with-inline-parameters* true]
     ((get-method ddl/insert-rows-dml-statements :sql-jdbc/test-extensions) driver table-identifier rows)))
 

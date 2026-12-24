@@ -11,6 +11,10 @@
   (testing "missing tables"
     (are [state] (= :table-not-found (sql-errors/error-kind (SQLException. "missing" state)))
       "42P01" "42S02" "42S03" "42S04"))
+  (testing "A missing MySQL index requires both SQLSTATE 42000 and error 1176"
+    (is (= :index-not-found (sql-errors/error-kind (SQLException. "missing index" "42000" 1176))))
+    (is (nil? (sql-errors/error-kind (SQLException. "syntax" "42000" 1064))))
+    (is (nil? (sql-errors/error-kind (SQLException. "other" "HY000" 1176)))))
   (testing "duplicate keys"
     (is (= :duplicate-key (sql-errors/error-kind (SQLException. "duplicate" "23505"))))
     (testing "MySQL and MariaDB report a catch-all state, disambiguated by the vendor code"
@@ -44,6 +48,13 @@
           inner (SQLException. "inner" "42000" outer)]
       (.setNextException outer inner)
       (is (nil? (sql-errors/error-kind outer))))))
+
+(deftest ^:parallel program-limit-exceeded?-test
+  (is (true? (sql-errors/program-limit-exceeded? (ex-info "outer" {} (SQLException. "too long for tsvector" "54000")))))
+  (are [e] (false? (sql-errors/program-limit-exceeded? e))
+    (SQLException. "too long" "22001")
+    (SQLException. "no state")
+    (ex-info "plain" {})))
 
 (deftest ^:parallel row-rejected?-test
   (testing "data exceptions and integrity-constraint violations mean the app DB rejected a row"

@@ -57,18 +57,35 @@
   "An atom of what the writes of a batch mark when it ends: `:dependency` and `:analysis`, the entities whose own
   statuses go stale, as `{entity-type #{entity-id}}`; `:transitive`, the measures and snippets whose every transitive
   dependent goes stale, as `{entity-type [entity]}`; `:dependents`, the entities whose direct dependents go stale;
-  `:data-app-collections`, the resource collections of the data apps whose dependencies go stale; `:remapped-tables`
-  and `:remap-targets`."
+  `:data-app-collections`, the resource collections of the data apps whose dependencies go stale;
+  `:dependents-of-changes`, as `{dependent-type {entity-type #{entity-id}}}`, the entities whose dependents of
+  `dependent-type` have their dependencies computed again; `:analysis-dependents-of-changes`, in the same shape, those
+  whose dependents of `dependent-type` are analyzed again; `:dependents-via-changes`, as
+  `{[dependent-type via-type] {entity-type #{entity-id}}}`, the entities whose dependents of `dependent-type` through
+  an entity of `via-type` have their dependencies computed again; `:analysis-upstream-changes`, in the shape of
+  `:dependents-of-changes`, the entities whose dependents of `dependent-type`, direct or transitive, are analyzed
+  again; `:analysis-databases`, as `{entity-type #{database-id}}`, the Databases whose entities of `entity-type` are
+  analyzed again; `:default-schema-databases`, the ids of the Databases whose default schema changed; `:named`, as
+  `{model [row]}`, the created rows of the models with `:named-by`; `:named-deleted`, as `{entity-type #{entity-id}}`, the deleted entities of those models; `:remapped-tables` and
+  `:remap-targets`."
   [:fn {:error/message "an atom"} #(instance? clojure.lang.IAtom %)])
 
 (def ^:private Lookups
-  "What the rows of a batch need of the app DB, loaded together before they are marked: `:via`, the column values of
-  the rows that parts lead to, by model, column and id; `:field-tables`, the Table id of each Field; and
-  `:internal-remaps`, the ids of the Fields with an internal remap."
+  "What the rows of a batch need, loaded together before they are marked: `:via`, the column values of the rows that
+  parts lead to, by model, column and id; `:field-tables`, the Table id of each Field; `:internal-remaps`, the ids of
+  the Fields with an internal remap; `:dependency-columns-of`, `:analysis-columns-of` and `:analysis-columns-upstream`,
+  those keys of the specs, as `{entity-type {dependent-type columns}}`; `:dependency-columns-via`, the
+  `:dependency-columns-via` of the specs, as `{entity-type {[dependent-type via-type] columns}}`; and
+  `:analysis-database-columns`, that key of the specs, as `{entity-type columns}`."
   [:map {:closed true}
-   [:via             [:map-of :keyword [:map-of :keyword [:map-of ms/PositiveInt [:maybe ms/PositiveInt]]]]]
-   [:field-tables    [:map-of ms/PositiveInt [:maybe ms/PositiveInt]]]
-   [:internal-remaps [:set ms/PositiveInt]]])
+   [:via                    [:map-of :keyword [:map-of :keyword [:map-of ms/PositiveInt [:maybe ms/PositiveInt]]]]]
+   [:field-tables           [:map-of ms/PositiveInt [:maybe ms/PositiveInt]]]
+   [:internal-remaps        [:set ms/PositiveInt]]
+   [:dependency-columns-of  [:map-of :keyword [:map-of :keyword [:set :keyword]]]]
+   [:analysis-columns-of    [:map-of :keyword [:map-of :keyword [:set :keyword]]]]
+   [:analysis-columns-upstream [:map-of :keyword [:map-of :keyword [:set :keyword]]]]
+   [:dependency-columns-via [:map-of :keyword [:map-of [:tuple :keyword :keyword] [:set :keyword]]]]
+   [:analysis-database-columns [:map-of :keyword [:set :keyword]]]])
 
 (def ^:private Columns
   "The columns a write of a model has to change."
@@ -94,7 +111,20 @@
   [{:keys [object previous-object]}]
   (remove nil? [previous-object object]))
 
-(mu/defn- lookups :- Lookups
+(defn- dependency-columns
+  "The columns under `spec-key` of every entity spec, as `{entity-type {key columns}}`. Where the spec of an entity
+  type `d` maps, under `spec-key`, an entity type `t` to a value `v`, the result holds `(columns-of v)` at
+  `[t (key-of d v)]`."
+  [spec-key key-of columns-of]
+  (reduce (fn [acc dependent-type]
+            (reduce-kv (fn [acc entity-type value]
+                         (assoc-in acc [entity-type (key-of dependent-type value)] (columns-of value)))
+                       acc
+                       (spec-key (dependencies/entity-spec dependent-type))))
+          {}
+          (dependencies/entity-types)))
+
+(mu/defn- load-lookups :- Lookups
   "Load what marking the row `events` needs, with a number of queries that does not grow with the events."
   [events :- [:sequential [:map]]]
   (let [via-ids   (reduce (fn [acc {:keys [model] :as event}]
@@ -107,15 +137,31 @@
                         (comp (filter (comp #{:model/Dimension :model/FieldValues} :model))
                               (mapcat rows-of)
                               (keep :field_id))
-                        events)]
-    {:via             (into {}
-                            (for [[via-model columns] via-ids]
-                              [via-model (into {}
-                                               (for [[via-column ids] columns
-                                                     :when (seq ids)]
-                                                 [via-column (dependencies.db/column-values via-model via-column (vec ids))]))]))
-     :field-tables    (if (seq field-ids) (dependencies.db/field-table-ids (vec field-ids)) {})
-     :internal-remaps (if (seq field-ids) (dependencies.db/internal-remap-field-ids (vec field-ids)) #{})}))
+                        events)
+        via       (into {}
+                        (for [[via-model columns] via-ids]
+                          [via-model (into {}
+                                           (for [[via-column ids] columns
+                                                 :when (seq ids)]
+                                             [via-column
+                                              (dependencies.db/column-values via-model via-column (vec ids))]))]))]
+    {:via                    via
+     :field-tables           (if (seq field-ids) (dependencies.db/field-table-ids (vec field-ids)) {})
+     :internal-remaps        (if (seq field-ids) (dependencies.db/internal-remap-field-ids (vec field-ids)) #{})
+     :dependency-columns-of  (dependency-columns :dependency-columns-of (fn [dependent-type _] dependent-type) identity)
+     :analysis-columns-of    (dependency-columns :analysis-columns-of (fn [dependent-type _] dependent-type) identity)
+     :analysis-columns-upstream (dependency-columns :analysis-columns-upstream
+                                                    (fn [dependent-type _] dependent-type)
+                                                    identity)
+     :analysis-database-columns (into {}
+                                      (keep (fn [entity-type]
+                                              (when-let [columns (:analysis-database-columns
+                                                                  (dependencies/entity-spec entity-type))]
+                                                [entity-type columns])))
+                                      (dependencies/entity-types))
+     :dependency-columns-via (dependency-columns :dependency-columns-via
+                                                 (fn [dependent-type {:keys [via]}] [dependent-type via])
+                                                 :columns)}))
 
 (mu/defn- part-owner :- Node
   "The entity, as `[entity-type entity-id]`, that `row` of `model` is a part of, as the `:part-of` of its spec says,
@@ -239,9 +285,75 @@
    collection-ids :- [:sequential [:maybe ms/PositiveInt]]]
   (swap! batched update :data-app-collections (fnil into #{}) (remove nil?) collection-ids))
 
+(mu/defn- mark-dependents-of-change! :- :boolean
+  "Mark the entities whose dependencies, or whose analysis, the update `event` changes, by the specs of those
+  entities: their `:dependency-columns-of` and `:analysis-columns-of` name the columns of a direct dependency that an
+  update must change to mark them, their `:analysis-columns-upstream` those of any entity upstream, and their
+  `:dependency-columns-via` the columns of a dependency of a dependency.
+  Any update of an entity written with its parts marks its direct dependents of every type whose
+  `:dependency-columns-of` or `:analysis-columns-of` names its type. `spec` is the spec of the updated entity. Returns
+  whether it marked any entity."
+  [batched                      :- Marks
+   lookups                      :- Lookups
+   {entity-type :type :as spec} :- [:maybe :map]
+   {:keys [object] :as event}   :- [:map]]
+  (let [marked   (for [[lookup mark] [[:dependency-columns-of :dependents-of-changes]
+                                      [:analysis-columns-of :analysis-dependents-of-changes]
+                                      [:analysis-columns-upstream :analysis-upstream-changes]]
+                       [dependent-type columns] (get-in lookups [lookup entity-type])
+                       :when (or (:written-with-parts? spec) (u.events/changed-any? event columns))]
+                   [mark dependent-type])
+        via-types (for [[dependent-via columns] (get-in lookups [:dependency-columns-via entity-type])
+                        :when (u.events/changed-any? event columns)]
+                    dependent-via)]
+    (doseq [[mark dependent-type] marked]
+      (swap! batched update-in [mark dependent-type entity-type] (fnil conj #{}) (:id object)))
+    (doseq [dependent-via via-types]
+      (swap! batched update-in [:dependents-via-changes dependent-via entity-type] (fnil conj #{}) (:id object)))
+    (boolean (or (seq marked) (seq via-types)))))
+
+(defn- mark-named!
+  "Add `row`, a created row of `model`, to what `batched` marks when the spec of `model` has `:named-by`."
+  [batched model row]
+  (when (:named-by (dependencies/spec model))
+    (swap! batched update-in [:named model] (fnil conj []) row)))
+
+(defn- mark-named-deleted!
+  "Add `row`, a deleted row of `model`, to what `batched` marks when the spec of `model` has `:named-by`: the entities
+  whose edges end at it."
+  [batched model row]
+  (when (:named-by (dependencies/spec model))
+    (swap! batched update-in [:named-deleted (dependencies/model-type model)] (fnil conj #{}) (:id row))))
+
+(mu/defn- mark-analysis-databases! :- :boolean
+  "Mark the analysis of the entities of each type on the Database of the update `event` whose analysis reads a column
+  that changes, and return whether it marked any."
+  [batched :- Marks
+   lookups :- Lookups
+   {:keys [model object] :as event} :- [:map]]
+  (let [types (when (= :model/Database model)
+                (for [[analyzed-type columns] (:analysis-database-columns lookups)
+                      :when                   (u.events/changed-any? event columns)]
+                  analyzed-type))]
+    (doseq [analyzed-type types]
+      (swap! batched update-in [:analysis-databases analyzed-type] (fnil conj #{}) (:id object)))
+    (boolean (seq types))))
+
 (mu/defn- mark-update! :- :boolean
-  "Mark the statuses the update `event` makes stale: the entity's own, by the columns each job reads or on any update of
-  an entity written with its parts, and what reads its output when that changes, returning whether it marked anything."
+  "Mark the statuses that the update `event` makes stale, and return whether it marked any:
+  - the entity's own, when a column that the dependency or analysis job reads changes, or on any update of an entity
+    written with its parts;
+  - what reads the entity's output, when the output changes;
+  - its part owners before and after the update, and what reads a Field's remaps, when a part column changes;
+  - the data apps of the collections that a Card or an Action leaves and enters;
+  - its direct dependents whose specs name the updated entity's type with a changed column, or with any column when
+    the entity is written with its parts; and its dependents through an entity of a third type, when their specs name
+    a changed column;
+  - the analysis of its dependents at any depth whose specs name a changed column as one their analysis compiles
+    through;
+  - what reads a Database's default schema, when the default schema changes, and the entities on a Database whose
+    analysis reads a column that changes;
+  - what reads the remap of a Dimension or of the Field of FieldValues, when the remap changes."
   [batched :- Marks
    lookups :- Lookups
    {:keys [model object previous-object] :as event} :- [:map]]
@@ -253,7 +365,10 @@
         output?     (output-changed? event)
         part?       (u.events/changed-any? event (:part-columns spec))
         parts?      (boolean (:written-with-parts? spec))
-        data-apps?  (data-apps-changed? event)]
+        data-apps?  (data-apps-changed? event)
+        schema?     (u.events/changed-any? event (:default-schema-columns spec))
+        dependents? (mark-dependents-of-change! batched lookups spec event)
+        databases?  (mark-analysis-databases! batched lookups event)]
     (when (or dependency? parts?)
       (mark-own! batched :dependency own))
     (when analysis?
@@ -270,7 +385,9 @@
         nil))
     (when data-apps?
       (mark-data-apps! batched [(:collection_id previous-object) (:collection_id object)]))
-    (or dependency? parts? analysis? output? part? data-apps?
+    (when schema?
+      (swap! batched update :default-schema-databases (fnil conj #{}) (:id object)))
+    (or dependency? parts? analysis? output? part? data-apps? dependents? schema? databases?
         (case model
           :model/Dimension   (boolean (when (u.events/changed-any? event dimension-columns)
                                         (run! #(mark-dimension! batched lookups %) (distinct [previous-object object]))
@@ -278,11 +395,37 @@
           :model/FieldValues (mark-field-values! batched lookups previous-object object)
           false))))
 
+(mu/defn- mark-upstream-analysis-stale!
+  "Mark stale the analysis of the transitive dependents of each type in `changes`, `{dependent-type {entity-type
+  #{entity-id}}}`, of the entities it names, with one walk of the graph, for the types of which some entity has a
+  status. Whether the analysis of a type is on in this process does not matter: the statuses are in the app DB, which
+  other processes share, and while the analysis of a type is off the type has no statuses."
+  [changes :- [:maybe [:map-of :keyword [:map-of :keyword [:set ms/PositiveInt]]]]]
+  (when-let [changes (some->> (not-empty (vec (keys changes)))
+                              dependencies.db/types-with-analysis-finding-statuses
+                              (select-keys changes)
+                              not-empty)]
+    (let [starts     (apply merge-with into (vals changes))
+          dependents (models.dependency/transitive-dependents
+                      (update-vals starts (fn [ids] (mapv #(hash-map :id %) ids))))
+          marked     (into {}
+                           (keep (fn [dependent-type]
+                                   (when-let [ids (not-empty (get dependents dependent-type))]
+                                     [dependent-type (set ids)])))
+                           (keys changes))]
+      (when (seq marked)
+        (models.analysis-finding-status/mark-analysis-finding-statuses-stale! marked)))))
+
 (defn- flush-marks!
-  "Mark, with a number of statements that does not grow with the writes of the batch, the statuses that `marks`
-  hold: the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of the
-  resource collections, the remapped Tables and the remap targets."
-  [{:keys [dependency analysis transitive dependents data-app-collections remapped-tables remap-targets]}]
+  "Mark, with a number of statements that does not grow with the writes of the batch, the statuses that `marks` hold:
+  the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of the
+  resource collections, the dependents of changes, directly or through another entity, for their dependencies, and
+  directly or transitively for their analysis, the entities on Databases whose change they analyze, the entities that
+  read default schemas, the entities that name the created rows, the entities whose edges end at the deleted rows of
+  models with `:named-by`, the remapped Tables and the remap targets."
+  [{:keys [dependency analysis transitive dependents data-app-collections dependents-of-changes dependents-via-changes
+           analysis-dependents-of-changes analysis-upstream-changes analysis-databases default-schema-databases named
+           named-deleted remapped-tables remap-targets]}]
   (when (seq dependency)
     (models.dependency-status/mark-dependency-statuses-stale! dependency))
   (when (seq analysis)
@@ -297,6 +440,40 @@
       (models.analysis-finding-status/mark-analysis-finding-statuses-stale! dependents)))
   (when (seq data-app-collections)
     (models.dependency-status/mark-data-app-dependency-statuses-stale! (vec data-app-collections)))
+  (doseq [[dependent-type type->ids] dependents-of-changes
+          [entity-type entity-ids]   type->ids]
+    (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids nil))
+  (doseq [[[dependent-type via-type] type->ids] dependents-via-changes
+          [entity-type entity-ids]             type->ids]
+    (models.dependency-status/mark-dependents-dependency-statuses-stale!
+     dependent-type entity-type entity-ids via-type))
+  (doseq [[dependent-type type->ids] analysis-dependents-of-changes
+          [entity-type entity-ids]   type->ids]
+    (models.analysis-finding-status/mark-dependents-of-type-analysis-finding-statuses-stale!
+     dependent-type entity-type entity-ids))
+  (mark-upstream-analysis-stale! analysis-upstream-changes)
+  (doseq [[entity-type database-ids] (some->> (not-empty (vec (keys analysis-databases)))
+                                              dependencies.db/types-with-analysis-finding-statuses
+                                              (select-keys analysis-databases))
+          :let                       [ids (get ((:reads-default-schema-of (dependencies/entity-spec entity-type))
+                                                (vec database-ids))
+                                               entity-type)]
+          :when                      (seq ids)]
+    (models.analysis-finding-status/mark-analysis-finding-statuses-stale! {entity-type ids}))
+  (when (seq default-schema-databases)
+    (doseq [entity-type (dependencies/entity-types)
+            :let        [reads-default-schema-of (:reads-default-schema-of (dependencies/entity-spec entity-type))]
+            :when       reads-default-schema-of
+            :let        [type->ids (reads-default-schema-of (vec default-schema-databases))]
+            :when       (seq type->ids)]
+      (models.dependency-status/mark-dependency-statuses-stale! type->ids)))
+  (doseq [[model rows] named
+          :let         [type->ids ((:named-by (dependencies/spec model)) rows)]
+          :when        (seq type->ids)]
+    (models.dependency-status/mark-dependency-statuses-stale! type->ids))
+  ;; the edges to a deleted row are still stored: they are deleted after the row is
+  (doseq [[entity-type entity-ids] named-deleted]
+    (models.dependency-status/mark-dependents-dependency-statuses-stale! nil entity-type entity-ids nil))
   (doseq [[entity-type entity-ids] dependents]
     (models.result-metadata-status/mark-dependents-result-metadata-statuses-stale! entity-type entity-ids)
     (models.analysis-finding-status/mark-dependents-analysis-finding-statuses-stale! entity-type entity-ids))
@@ -316,6 +493,7 @@
    row     :- [:map]]
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
+  (mark-named! batched model row)
   (case model
     (:model/Action :model/Card) (mark-data-apps! batched [(:collection_id row)])
     :model/Dimension            (mark-dimension! batched lookups row)
@@ -324,13 +502,15 @@
     nil))
 
 (mu/defn- mark-delete!
-  "Mark what deleting `row` of `model` changes, the entity it is a part of and what reads a deleted entity."
+  "Mark what deleting `row` of `model` changes: the entity it is a part of, what reads a deleted entity, and the
+  analysis of the dependents, at any depth, whose specs name its type in `:analysis-columns-upstream`."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword
    row     :- [:map]]
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
+  (mark-named-deleted! batched model row)
   (case model
     (:model/Action :model/Card) (mark-data-apps! batched [(:collection_id row)])
     :model/Dimension            (mark-dimension! batched lookups row)
@@ -339,12 +519,14 @@
     :model/FieldUserSettings    (mark-remap-targets! batched #{(:field_id row)})
     nil)
   (when-let [entity-type (dependencies/model-type model)]
-    (mark-output-changed! batched entity-type row)))
+    (mark-output-changed! batched entity-type row)
+    (doseq [[dependent-type _columns] (get-in lookups [:analysis-columns-upstream entity-type])]
+      (swap! batched update-in [:analysis-upstream-changes dependent-type entity-type] (fnil conj #{}) (:id row)))))
 
 (def ^:private spec-less-models
   "The models without a dependencies spec whose writes the jobs read all the same: the remaps of Dimensions and
-  FieldValues, which the marking above handles, and Databases, whose creation and deletion trigger the jobs."
-  #{:model/Database :model/Dimension :model/FieldValues})
+  FieldValues, which the marking above handles."
+  #{:model/Dimension :model/FieldValues})
 
 (defn- jobs-read?
   "Whether the jobs read the writes of the model of `event`: those with a dependencies spec and the
@@ -364,7 +546,7 @@
   "Mark what the row `events`, one batch of a lifecycle event, make stale, once per entity, with a number of statements
   that does not grow with the events, and return whether any marked something the jobs read."
   [events]
-  (let [lookups (lookups events)
+  (let [lookups (load-lookups events)
         batched (atom {})
         marked? (some true? (doall (map #(mark-event! batched lookups %) events)))]
     (flush-marks! @batched)

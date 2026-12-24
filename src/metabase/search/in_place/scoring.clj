@@ -101,7 +101,7 @@
 ;;
 ;;  <hr />
 
-(ns metabase.search.in-place.scoring
+(ns ^{:deprecated "0.67.0"} metabase.search.in-place.scoring
   "Computes a relevancy score for search results using the weighted average of various scorers. Scores are determined by
   various ways of comparing the text of the search string and the item's title or description, as well as by
   Metabase-specific features such as how many dashboards a card appears in or whether an item is pinned.
@@ -289,7 +289,7 @@
 
 (defn- bookmarked-score
   [{:keys [model bookmark]}]
-  (if (and (#{"card" "collection" "dashboard"} model)
+  (if (and (#{"card" "collection" "dashboard" "document" "exploration"} model)
            bookmark)
     1
     0))
@@ -392,17 +392,19 @@
     (if (zero? by-score)
       ;; Most models have integer ids and some have string ones, and `compare` throws on a number against a string.
       ;; Indexed entities of two model indexes can share an id, and their model index tells them apart.
-      ;; Reverse the tie comparison so the priority queue keeps the earliest keys.
+      ;; Higher scores sort first, but ties use ascending keys.
       (compare (mapv #(str (% result-2)) [:model :id :model_index_id])
                (mapv #(str (% result-1)) [:model :id :model_index_id]))
       by-score)))
 
 (defn top-results
-  "Given a reducible collection (i.e., from `jdbc/reducible-query`) and a transforming function for it, applies the
-  transformation and returns a seq of the results sorted by score. The transforming function is expected to output
-  maps with `:score` and `:result` keys."
+  "Return up to `max-results` results in descending score order, breaking ties by model, ID and model index ID.
+  The caller must bound the input.
+  The transducer `xf` emits maps with `:score` and `:result` keys."
   [reducible-results max-results xf]
-  (->> reducible-results
-       (transduce xf (u/sorted-take max-results compare-score))
-       rseq
+  ;; ranked-results already caps the input at *db-max-results*. Sorting that bounded batch
+  ;; takes advantage of the score order from AppDB, especially when many rows tie.
+  (->> (into [] xf reducible-results)
+       (sort #(compare-score %2 %1))
+       (take max-results)
        (map :result)))

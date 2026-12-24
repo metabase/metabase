@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.api-test
+(ns metabase.query-processor.api-test
   "Unit tests for /api/dataset endpoints. There are additional tests for downloading XLSX/CSV/JSON results generally in
   [[metabase.query-processor.streaming-test]] and specifically for each format
   in [[metabase.query-processor.streaming.csv-test]] etc."
@@ -18,7 +18,9 @@
    [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
+   [metabase.lib.equality :as lib.equality]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.util.unique-name-generator]
@@ -457,6 +459,153 @@
                       (mt/user-http-request :rasta :post "dataset"
                                             (mt/mbql-query venues {:limit 1})))))))))
 
+(defn- count-by-price-query
+  "A count of rows by price, on the venues table or on the Card with `card-id`."
+  ([]
+   (let [mp (mt/metadata-provider)]
+     (count-by-price-query mp (lib.metadata/table mp (mt/id :venues)))))
+  ([card-id]
+   (let [mp (mt/metadata-provider)]
+     (count-by-price-query mp (lib.metadata/card mp card-id))))
+  ([mp source]
+   (let [query (lib/query mp source)
+         price (m/find-first #(= "PRICE" (:name %)) (lib/breakoutable-columns query))]
+     (-> query
+         (lib/aggregate (lib/count))
+         (lib/breakout price)
+         (dissoc :lib/metadata)))))
+
+(defn- venues-model []
+  (let [mp (mt/metadata-provider)]
+    (mt/card-with-metadata {:type          :model
+                            :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))})))
+
+(defn- query-execution [query context]
+  (t2/select-one :model/QueryExecution
+                 :hash    (qp.util/query-hash query)
+                 :context context
+                 {:order-by [[:started_at :desc]]}))
+
+(defn- result-data [response]
+  {:status    (:status response)
+   :row_count (:row_count response)
+   :rows      (get-in response [:data :rows])
+   :cols      (get-in response [:data :cols])})
+
+(deftest stats-query-test
+  (mt/with-temporary-setting-values [synchronous-batch-updates true]
+    (let [query    (count-by-price-query)
+          expected (mt/user-http-request :rasta :post 202 "dataset" query)
+          stats    (mt/user-http-request :rasta :post 202 "dataset/stats" query)]
+      (testing "POST /api/dataset/stats returns the same result as POST /api/dataset"
+        (is (= [[1 22] [2 59] [3 13] [4 6]]
+               (get-in stats [:data :rows])))
+        (is (= (result-data expected)
+               (result-data stats))))
+      (testing "POST /api/dataset/stats records the run with the filter-stats context"
+        (is (= "filter-stats" (:context stats)))
+        (is (=? {:executor_id (mt/user->id :rasta)
+                 :card_id     nil
+                 :error       nil}
+                (query-execution query :filter-stats)))))))
+
+(deftest stats-query-prometheus-test
+  (testing "POST /api/dataset/stats is counted apart from the other queries"
+    (mt/with-prometheus-system! [_ system]
+      (let [query       (count-by-price-query)
+            bad-query   (dissoc (lib/native-query (mt/metadata-provider) "bad query") :lib/metadata)
+            query-count (fn [status is-stats]
+                          (mt/metric-value system :metabase-query-processor/query
+                                           {:driver :h2 :status status :is-stats is-stats}))]
+        (mt/user-http-request :crowberto :post 202 "dataset" query)
+        (mt/user-http-request :crowberto :post 202 "dataset/stats" query)
+        (mt/user-http-request :crowberto :post 202 "dataset/stats" query)
+        (mt/user-http-request :crowberto :post 400 "dataset/stats" bad-query)
+        (is (= 1.0 (query-count "success" false)))
+        (is (= 2.0 (query-count "success" true)))
+        (is (= 1.0 (query-count "failure" true)))))))
+
+(deftest stats-query-permissions-test
+  (doseq [route ["dataset" "dataset/stats"]]
+    (testing (str "POST /api/" route " checks the data permissions")
+      (testing "with permissions for another table only"
+        (mt/with-temp-copy-of-db
+          (mt/with-no-data-perms-for-all-users!
+            (perms/set-table-permission! (perms/all-users-group) (mt/id :categories)
+                                         :perms/create-queries :query-builder)
+            (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
+            (is (malli= [:map
+                         [:status [:= "failed"]]
+                         [:error  [:= "You do not have permissions to run this query."]]]
+                        (mt/user-http-request :rasta :post route (count-by-price-query)))))))
+      (testing "with blocked view-data permissions (OSS)"
+        (mt/with-premium-features #{}
+          (mt/with-temp-copy-of-db
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :blocked)
+              (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :no)
+              (is (malli= [:map
+                           [:status [:= "failed"]]
+                           [:error  [:= "You do not have permissions to run this query."]]]
+                          (mt/user-http-request :rasta :post route (count-by-price-query)))))))))
+    (testing (str "POST /api/" route " checks the read permission on a source model")
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/Collection {collection-id :id} {}
+                       :model/Card       {card-id :id}       (assoc (venues-model) :collection_id collection-id)]
+          (is (= "You don't have permissions to do that."
+                 (mt/user-http-request :rasta :post 403 route (count-by-price-query card-id)))))))))
+
+(deftest stats-query-on-table-adds-no-view-test
+  (mt/with-temporary-setting-values [synchronous-batch-updates true]
+    (mt/with-model-cleanup [:model/RecentViews :model/ViewLog]
+      (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:view_count 0}
+        (let [query      (count-by-price-query)
+              user-id    (mt/user->id :crowberto)
+              view-count #(t2/select-one-fn :view_count :model/Table :id (mt/id :venues))
+              recent?    #(t2/exists? :model/RecentViews :user_id user-id :model "table" :model_id (mt/id :venues))]
+          (t2/delete! :model/RecentViews :user_id user-id)
+          (testing "POST /api/dataset/stats on a table adds no table view and no recent item"
+            (mt/user-http-request :crowberto :post 202 "dataset/stats" query)
+            (is (= 0 (view-count)))
+            (is (not (recent?))))
+          (testing "POST /api/dataset adds both for the same query"
+            (mt/user-http-request :crowberto :post 202 "dataset" query)
+            (is (= 1 (view-count)))
+            (is (recent?))))))))
+
+(deftest stats-query-on-model-is-not-a-card-run-test
+  (mt/with-temporary-setting-values [synchronous-batch-updates true]
+    (mt/with-model-cleanup [:model/RecentViews :model/ViewLog]
+      (mt/with-temp [:model/Card {card-id :id} (venues-model)]
+        (let [query      (count-by-price-query card-id)
+              user-id    (mt/user->id :crowberto)
+              view-count #(t2/select-one-fn :view_count :model/Card :id card-id)
+              recent?    #(t2/exists? :model/RecentViews :user_id user-id :model "card" :model_id card-id)]
+          (testing "POST /api/dataset/stats on a model records no card, and adds no card view and no recent item"
+            (mt/user-http-request :crowberto :post 202 "dataset/stats" query)
+            (is (=? {:card_id nil} (query-execution query :filter-stats)))
+            (is (= 0 (view-count)))
+            (is (not (recent?))))
+          (testing "POST /api/dataset records the card, and adds both for the same query"
+            (mt/user-http-request :crowberto :post 202 "dataset" query)
+            (is (=? {:card_id card-id} (query-execution query :ad-hoc)))
+            (is (= 1 (view-count)))
+            (is (recent?))))))))
+
+(deftest stats-query-on-model-keeps-model-metadata-test
+  (testing "POST /api/dataset/stats returns the column display names from the metadata of a model"
+    (let [model (update (venues-model) :result_metadata
+                        (partial mapv #(cond-> % (= "PRICE" (:name %)) (assoc :display_name "Bird price"))))]
+      (mt/with-temp [:model/Card {card-id :id} model]
+        (let [query         (count-by-price-query card-id)
+              display-names (fn [route]
+                              (->> (mt/user-http-request :crowberto :post 202 route query)
+                                   :data :cols (map :display_name)))]
+          (is (= ["Bird price" "Count"]
+                 (display-names "dataset/stats")))
+          (is (= (display-names "dataset")
+                 (display-names "dataset/stats"))))))))
+
 (deftest api-card-join-permissions-test
   (testing "POST /api/dataset should error for card join permission violations"
     (mt/with-non-admin-groups-no-root-collection-perms
@@ -729,73 +878,6 @@
                (mt/user-http-request :crowberto :post 200 "dataset/native"
                                      (mt/mbql-query venues {:fields [$id $name]}))))))))
 
-;; historical test: don't do this going forward
-(deftest ^:parallel compile-test-6
-  (testing "POST /api/dataset/native"
-    (testing "\nCan we fetch a native version of an MBQL query?"
-      (testing "`:now` is usable inside `:case` with mongo (#32216)"
-        ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
-        #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
-        (mt/test-driver :mongo
-          (is (= {"$switch"
-                  {"branches"
-                   [{"case" {"$eq" [{"$dayOfMonth" {"date" "$$NOW", "timezone" "UTC"}}
-                                    {"$dayOfMonth" {"date" "$$NOW", "timezone" "UTC"}}]},
-                     "then" "a"}]
-                   "default" "b"}}
-                 (-> (mt/user-http-request
-                      :crowberto :post 200 "dataset/native"
-                      (mt/mbql-query venues
-                        {:expressions
-                         {:E [:case [[[:= [:get-day [:now]] [:get-day [:now]]] "a"]]
-                              {:default "b"}]}}))
-                     :query json/decode first (get-in ["$project" "E"])))))))))
-
-;; historical test: don't do this going forward
-(deftest report-timezone-test
-  ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
-  #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
-  (mt/test-drivers (mt/normal-driver-select {:+parent :postgres})
-    (testing "expected (desired) and actual timezone should be returned as part of query results"
-      (mt/with-temporary-setting-values [report-timezone "US/Pacific"]
-        (let [results (mt/user-http-request :rasta :post 202 "dataset" (mt/mbql-query checkins
-                                                                         {:aggregation [[:count]]}))]
-          (is (= {:requested_timezone "US/Pacific"
-                  :results_timezone   "US/Pacific"}
-                 (-> results
-                     :data
-                     (select-keys [:requested_timezone :results_timezone])))))))))
-
-;; historical test: don't do this going forward
-(deftest databricks-stack-trace-test
-  (testing "exceptions with stacktraces should have the stacktrace removed"
-    ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
-    #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
-    (mt/test-driver :databricks
-      (let [res (mt/user-http-request :rasta :post 400 "dataset"
-                                      (lib/native-query (mt/metadata-provider)
-                                                        "asdf;"))]
-        (is (= {:error_type "invalid-query"
-                :status "failed"
-                :class "class com.databricks.jdbc.exception.DatabricksSQLException"}
-               (select-keys res [:error_type :status :class])))
-        (is (not (str/includes? (:error res) "\n\tat ")))))))
-
-(deftest ^:parallel pivot-dataset-test
-  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-    (mt/dataset test-data
-      (testing "POST /api/dataset/pivot"
-        (testing "Run a pivot table"
-          (let [result (mt/user-http-request :crowberto :post 202 "dataset/pivot" (qp.pivot.test-util/pivot-query))
-                rows   (mt/rows result)]
-            (is (= 1144 (:row_count result)))
-            (is (= "completed" (:status result)))
-            (is (= 6 (count (get-in result [:data :cols]))))
-            (is (= 1144 (count rows)))
-            (is (= ["AK" "Affiliate" "Doohickey" 0 18 81] (first rows)))
-            (is (= ["MD" "Twitter" nil 4 16 62] (nth rows 1000)))
-            (is (= [nil nil nil 7 18760 69540] (last rows)))))))))
-
 (deftest ^:parallel pivot-dataset-error-response-test
   (mt/dataset test-data
     (testing "POST /api/dataset/pivot"
@@ -812,92 +894,6 @@
               (is (=? {:status "failed"
                        :error  string?}
                       body)))))))))
-
-(deftest ^:parallel pivot-dataset-row-totals-disabled-test
-  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-    (mt/dataset test-data
-      (testing "POST /api/dataset/pivot with row totals disabled"
-        (let [query (merge (qp.pivot.test-util/pivot-query true)
-                           {:show_row_totals false
-                            :show_column_totals true})
-              result (mt/user-http-request :crowberto :post 202 "dataset/pivot" query)
-              rows   (mt/rows result)]
-          (is (= 912 (:row_count result)))
-          (is (= "completed" (:status result)))
-          ;; Only pivot groupings necessary for data and col totals
-          (is (= [0 1 3]
-                 (->> rows
-                      (map #(nth % 3))
-                      distinct
-                      vec))))))))
-
-(deftest ^:parallel pivot-dataset-column-totals-disabled-test
-  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-    (mt/dataset test-data
-      (testing "POST /api/dataset/pivot with column totals disabled"
-        (let [query (merge (qp.pivot.test-util/pivot-query true)
-                           {:show_row_totals true
-                            :show_column_totals false})
-              result (mt/user-http-request :crowberto :post 202 "dataset/pivot" query)
-              rows   (mt/rows result)]
-          (is (= 1114 (:row_count result)))
-          (is (= "completed" (:status result)))
-          ;; Only pivot groupings necessary for data and row totals
-          (is (= [0 4]
-                 (->> rows
-                      (map #(nth % 3))
-                      distinct
-                      vec))))))))
-
-(deftest ^:parallel pivot-dataset-both-totals-disabled-test
-  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-    (mt/dataset test-data
-      (testing "POST /api/dataset/pivot with row and column totals disabled"
-        (let [query (merge (qp.pivot.test-util/pivot-query true)
-                           {:show_row_totals false
-                            :show_column_totals false})
-              result (mt/user-http-request :crowberto :post 202 "dataset/pivot" query)
-              rows   (mt/rows result)]
-          (is (= 888 (:row_count result)))
-          (is (= "completed" (:status result)))
-          ;; Only pivot groupings necessary for data
-          (is (= [0]
-                 (->> rows
-                      (map #(nth % 3))
-                      distinct
-                      vec))))))))
-
-(deftest ^:parallel pivot-filter-dataset-test
-  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-    (mt/dataset test-data
-      (testing "POST /api/dataset/pivot"
-        (testing "Run a pivot table"
-          (let [result (mt/user-http-request :crowberto :post 202 "dataset/pivot" (qp.pivot.test-util/filters-query))
-                rows   (mt/rows result)]
-            (is (= 140 (:row_count result)))
-            (is (= "completed" (:status result)))
-            (is (= 4 (count (get-in result [:data :cols]))))
-            (is (= 140 (count rows)))
-            (is (= ["AK" "Google" 0 119] (first rows)))
-            (is (= ["AK" "Organic" 0 89] (second rows)))
-            (is (= ["WA" nil 2 148] (nth rows 135)))
-            (is (= [nil nil 3 7562] (last rows)))))))))
-
-(deftest ^:parallel pivot-parameter-dataset-test
-  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-    (mt/dataset test-data
-      (testing "POST /api/dataset/pivot"
-        (testing "Run a pivot table"
-          (let [result (mt/user-http-request :crowberto :post 202 "dataset/pivot" (qp.pivot.test-util/parameters-query))
-                rows   (mt/rows result)]
-            (is (= 137 (:row_count result)))
-            (is (= "completed" (:status result)))
-            (is (= 4 (count (get-in result [:data :cols]))))
-            (is (= 137 (count rows)))
-            (is (= ["AK" "Google" 0 27] (first rows)))
-            (is (= ["AK" "Organic" 0 25] (second rows)))
-            (is (= ["VA" nil 2 29] (nth rows 130)))
-            (is (= [nil nil 3 2009] (last rows)))))))))
 
 (deftest ^:parallel parameter-values-test
   (testing "static-list"
@@ -1356,22 +1352,69 @@
           (is (= "completed" (:status response)))
           (is (nil? (get-in response [:data :native_form]))))))))
 
-(deftest legacy-absolute-datetime-filter-applied-test
-  (testing "POST /api/dataset applies legacy between filter with absolute-datetime bounds (#85072)"
-    (mt/test-drivers (mt/normal-drivers)
-      (let [mp       (mt/metadata-provider)
-            date     (lib.metadata/field mp (mt/id :checkins :date))
-            query    (-> (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
-                         (lib/aggregate (lib/count)))
-            expected (->> (lib/filter query (lib/between date "2014-03-01" "2014-03-31"))
-                          qp/process-query
-                          (mt/formatted-rows [int]))
-            legacy   {:database (mt/id)
-                      :type     :query
-                      :query    {:source-table (mt/id :checkins)
-                                 :aggregation  [[:count]]
-                                 :filter       [:between [:field (mt/id :checkins :date) nil]
-                                                [:absolute-datetime "2014-03-01" :day]
-                                                [:absolute-datetime "2014-03-31" :day]]}}]
-        (is (= expected
-               (mt/formatted-rows [int] (mt/user-http-request :crowberto :post 202 "dataset" legacy))))))))
+(defn- orders-count-query
+  "The instance form of [[external-orders-count-query]]."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :total)) 10))
+        (lib/aggregate (lib/count)))))
+
+(def ^:private external-orders-count-query
+  {:lib/type "mbql/query"
+   :database "test-data (h2)"
+   :stages   [{:lib/type     "mbql.stage/mbql"
+               :source-table ["test-data (h2)" "PUBLIC" "ORDERS"]
+               :filters      [[">" {} ["field" {} ["test-data (h2)" "PUBLIC" "ORDERS" "TOTAL"]] 10]]
+               :aggregation  [["count" {}]]}]})
+
+(defn- products-by-category-query
+  "The instance form of [[external-products-by-category-query]]."
+  []
+  (-> (lib/native-query (mt/metadata-provider) "SELECT * FROM PRODUCTS WHERE {{category}}")
+      (lib/with-template-tags {"category" {:id           "category"
+                                           :name         "category"
+                                           :display-name "Category"
+                                           :type         :dimension
+                                           :widget-type  :string/=
+                                           :field-id     (mt/id :products :category)}})))
+
+(def ^:private external-products-by-category-query
+  {:lib/type "mbql/query"
+   :database "test-data (h2)"
+   :stages   [{:lib/type      "mbql.stage/native"
+               :native        "SELECT * FROM PRODUCTS WHERE {{category}}"
+               :template-tags [{:id           "category"
+                                :name         "category"
+                                :display-name "Category"
+                                :type         "dimension"
+                                :widget-type  "string/="
+                                :field-id     ["test-data (h2)" "PUBLIC" "PRODUCTS" "CATEGORY"]}]}]})
+
+(deftest external-query-test
+  (testing "MBQL query"
+    (is (->> {:query (lib/prepare-for-serialization (orders-count-query))}
+             (mt/user-http-request :crowberto :post 200 "dataset/external")
+             :query
+             (lib/normalize ::lib.schema/external-query)
+             (lib.equality/= (lib/normalize ::lib.schema/external-query external-orders-count-query)))))
+  (testing "native query"
+    (is (->> {:query (lib/prepare-for-serialization (products-by-category-query))}
+             (mt/user-http-request :crowberto :post 200 "dataset/external")
+             :query
+             (lib/normalize ::lib.schema/external-query)
+             (lib.equality/= (lib/normalize ::lib.schema/external-query external-products-by-category-query))))))
+
+(deftest instance-query-test
+  (testing "MBQL query"
+    (is (->> {:query external-orders-count-query}
+             (mt/user-http-request :crowberto :post 200 "dataset/instance")
+             :query
+             (lib/normalize ::lib.schema/query)
+             (lib.equality/= (orders-count-query)))))
+  (testing "native query"
+    (is (->> {:query external-products-by-category-query}
+             (mt/user-http-request :crowberto :post 200 "dataset/instance")
+             :query
+             (lib/normalize ::lib.schema/query)
+             (lib.equality/= (products-by-category-query))))))

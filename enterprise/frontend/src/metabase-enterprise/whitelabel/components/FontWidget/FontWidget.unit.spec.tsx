@@ -147,7 +147,7 @@ describe("FontWidget", () => {
     for (const [newFont, fontFamily] of fontsWithExpectedFontFamily) {
       await clickSelect(currentFont, newFont);
       await waitFor(() => expect(getAppFontFamily()).toBe(fontFamily));
-      expect(await screen.findByRole("textbox", { name: "Font" })).toHaveValue(
+      expect(await screen.findByRole("combobox", { name: "Font" })).toHaveValue(
         newFont,
       );
       currentFont = newFont;
@@ -313,7 +313,7 @@ describe("FontWidget", () => {
 });
 
 async function clickSelect(from: string, to: string) {
-  const input = await screen.findByRole("textbox", { name: "Font" });
+  const input = await screen.findByRole("combobox", { name: "Font" });
   expect(input).toHaveValue(from);
   await userEvent.click(input);
   const option = await screen.findByText(to);

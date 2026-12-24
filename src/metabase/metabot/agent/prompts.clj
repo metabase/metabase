@@ -2,7 +2,8 @@
   "System for loading and rendering prompt templates using Selmer.
 
   Handles:
-  - System prompt templates from resources/metabot/prompts/system/
+  - System prompt templates from resources/metabot/prompts/system/, or from the resource path that a
+    profile's `:prompt-resource` names
   - Template rendering with context variables
   - Template caching for performance
 
@@ -10,9 +11,12 @@
   here."
   (:require
    [clojure.java.io :as io]
+   [medley.core :as m]
+   [metabase.appearance.core :as appearance]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.skills :as skills]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util.log :as log]
    [selmer.parser :as selmer]))
 
@@ -42,16 +46,21 @@
   (when-let [resource (io/resource resource-path)]
     (slurp resource)))
 
+(defn- load-resource-prompt-template
+  "Load a system prompt template from the resource path `resource-path`. A profile that keeps its prompt with its own
+  code names that path in `:prompt-resource`."
+  [resource-path]
+  (or (load-resource resource-path)
+      (do
+        (log/warn "System prompt template not found:" resource-path)
+        nil)))
+
 (defn load-system-prompt-template
   "Load a system prompt template from resources/metabot/prompts/system/.
 
   Example: (load-system-prompt-template \"internal.selmer\")"
   [template-name]
-  (let [path (str "metabot/prompts/system/" template-name)]
-    (or (load-resource path)
-        (do
-          (log/warn "System prompt template not found:" path)
-          nil))))
+  (load-resource-prompt-template (str "metabot/prompts/system/" template-name)))
 
 (defn load-llm-shape-template
   "Load the LLM-shape (output-side XML) template from resources/metabot/prompts/."
@@ -110,6 +119,12 @@
   [template-name]
   (:template (cached-load-template "system" template-name load-system-prompt-template)))
 
+(defn- get-cached-resource-prompt
+  "Get the system prompt template at `resource-path` from cache or load it.
+  Returns template string or nil."
+  [resource-path]
+  (:template (cached-load-template "resource" resource-path load-resource-prompt-template)))
+
 (defn get-cached-llm-shape-template
   "Get the LLM-shape (output-side XML) template from cache or load it."
   []
@@ -133,9 +148,11 @@
 
 (def instance-variables
   "The system prompt variables whose value is text of the instance or of the request, not text that Metabase ships:
-  the Metabot's name, the admin's custom instructions and the research plan of an exploration. The prompt fingerprint
-  leaves them out, so that it identifies the template (see [[metabase.metabot.agent.prompt-fingerprint]])."
+  the Metabot's name, the application name, the admin's custom instructions and the research plan of an exploration.
+  The prompt fingerprint leaves them out, so that it identifies the template (see
+  [[metabase.metabot.agent.prompt-fingerprint]])."
   {:metabot-name        :metabot_name
+   :application-name    :application_name
    :custom-instructions :custom_instructions
    :research-plan       :research_plan})
 
@@ -145,21 +162,24 @@
   values (see [[render-system-prompt-inputs]]).
 
   Parameters:
-  - profile: Profile map with :prompt-template key
+  - profile: Profile map with a :prompt-template or :prompt-resource key
   - context: Template context map. Its keys are passed through to the template as-is. Profiles contribute
     feature-specific vars through this map via their :system-prompt-context hook — this fn does not
     name any feature-specific key.
   - tools: Tool registry map (name -> tool def/var)
   - capabilities: Sequence of capability strings/keywords for the request, used to
     gate which skills appear in the manifest."
-  [{:keys [prompt-template] :as profile} context tools capabilities]
-  (let [template-name (or prompt-template "internal.selmer")
-        template      (get-cached-system-prompt template-name)]
+  [{:keys [prompt-template prompt-resource] :as profile} context tools capabilities]
+  (let [template-name (or prompt-resource prompt-template "internal.selmer")
+        template      (if prompt-resource
+                        (get-cached-resource-prompt prompt-resource)
+                        (get-cached-system-prompt template-name))]
     {:template-name template-name
      :template      template
      :variables
      (if-not template
-       {:metabot_name (metabot.settings/metabot-name)}
+       {:metabot_name     (metabot.settings/metabot-name)
+        :application_name (appearance/application-name)}
        (let [{:keys [always-on catalog]} (skills/build-skill-manifest profile (keys tools) capabilities)
              perms                (or scope/*current-user-metabot-permissions*
                                       scope/perm-type-defaults)
@@ -176,6 +196,8 @@
                                        has-sql?
                                        (scope/sql-execution-allowed?))
              template-context     {:metabot_name              (metabot.settings/metabot-name)
+                                   :application_name          (appearance/application-name)
+                                   :show_metabase_links       (appearance/show-metabase-links)
                                    ;; `not-empty` so an empty catalog is nil (falsy) — Selmer treats
                                    ;; an empty vector as truthy, which would render the "# Available
                                    ;; skills … load the skill(s) you need" header with nothing to
@@ -209,15 +231,23 @@
                                                                 (metabot.settings/metabot-chat-system-prompt)))}]
          (merge context template-context)))}))
 
+(defn- apply-application-name-to-skills
+  "`variables` with the skill texts naming the product by their `:application_name`, as the templates do."
+  [{:keys [application_name] :as variables}]
+  (let [rename #(metabot.u/apply-application-name % application_name)]
+    (-> variables
+        (m/update-existing :skill_always_on #(mapv rename %))
+        (m/update-existing :skill_catalog #(some->> % (mapv (fn [skill] (update skill :description rename))))))))
+
 (defn render-system-prompt-inputs
   "Render the system message string from the `inputs` that [[system-prompt-inputs]] returns."
   [{:keys [template-name template variables]}]
   (if template
-    (render-system-prompt template variables)
+    (render-system-prompt template (apply-application-name-to-skills variables))
     ;; Fallback if template not found
     (do
       (log/error "System prompt template not found:" template-name)
-      (str "You are " (:metabot_name variables) ", a data analysis assistant for Metabase."))))
+      (str "You are " (:metabot_name variables) ", a data analysis assistant for " (:application_name variables) "."))))
 
 (defn build-system-message-content
   "Build complete system message content from profile and context. The parameters are those of

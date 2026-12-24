@@ -1,8 +1,8 @@
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   getUserIsAdmin,
   getUserIsEntitledAnalyst,
 } from "metabase/current-user";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import type { State } from "metabase/redux/store";
 import { isWithinIframe } from "metabase/utils/iframe";
 
@@ -22,8 +22,7 @@ export const getUserCanWriteSegments = (
     return false;
   }
 
-  const isRemoteSyncReadOnly =
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly(state);
+  const isRemoteSyncReadOnly = getIsCurrentWorktreeReadOnly(state);
 
   return !isRemoteSyncReadOnly || !isTablePublished;
 };
@@ -36,8 +35,7 @@ export const getUserCanWriteMeasures = (
     return false;
   }
 
-  const isRemoteSyncReadOnly =
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly(state);
+  const isRemoteSyncReadOnly = getIsCurrentWorktreeReadOnly(state);
 
   return !isRemoteSyncReadOnly || !isTablePublished;
 };

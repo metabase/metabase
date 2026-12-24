@@ -1,5 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { c, t } from "ttag";
 import _ from "underscore";
 
@@ -8,9 +7,7 @@ import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { MetabotLogo } from "metabase/common/components/MetabotLogo";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import { useDispatch, useSelector } from "metabase/redux";
-import { closeDiagnostics } from "metabase/redux/app";
 import { addUndo } from "metabase/redux/undo";
-import { getIsErrorDiagnosticModalOpen } from "metabase/selectors/app";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { useSetting } from "metabase/settings";
 import { Button, Icon, Loader, Modal, Stack, Text } from "metabase/ui";
@@ -19,10 +16,7 @@ import { isWithinIframe } from "metabase/utils/iframe";
 
 import { BugReportModal } from "./BugReportModal";
 import { DownloadDiagnosticModal } from "./DownloadDiagnosticModal";
-import {
-  trackErrorDiagnosticModalOpened,
-  trackErrorDiagnosticModalSubmitted,
-} from "./analytics";
+import { trackErrorDiagnosticModalSubmitted } from "./analytics";
 import type { ErrorPayload } from "./types";
 import { useErrorInfo } from "./use-error-info";
 import { hasQueryData } from "./utils";
@@ -49,7 +43,7 @@ export const ErrorDiagnosticModal = ({
     return (
       <Modal opened onClose={onClose}>
         <Stack align="center" justify="center" mb="xl">
-          <Text fw="bold" color="text-secondary" mb="sm">
+          <Text fw="bold" c="text-secondary" mb="sm">
             {c(
               "loading message indicating that we are gathering debugging information to aid in providing technical support",
             ).t`Gathering diagnostic information...`}
@@ -87,7 +81,9 @@ export const ErrorDiagnosticModal = ({
     onClose();
   };
 
-  const handleSlackSubmit = async (values: Record<string, any>) => {
+  const handleSlackSubmit = async (
+    values: Record<string, boolean | string>,
+  ) => {
     setIsSlackSending(true);
     // attribution is the backend's job; the form only says whether the report should name the reporter
     const { description, reporter, ...diagnosticSelections } = values;
@@ -97,7 +93,7 @@ export const ErrorDiagnosticModal = ({
     );
     const selectedInfo = {
       ..._.pick(errorInfo, ...selectedKeys),
-      description,
+      description: typeof description === "string" ? description : undefined,
       reporter: Boolean(reporter),
     };
 
@@ -287,40 +283,5 @@ export const ErrorExplanationModal = ({
         </Button>
       </Modal.Footer>
     </Modal>
-  );
-};
-
-export const KeyboardTriggeredErrorModal = () => {
-  const dispatch = useDispatch();
-  const isShowingDiagnosticModal = useSelector(getIsErrorDiagnosticModalOpen);
-
-  useEffect(() => {
-    if (isShowingDiagnosticModal) {
-      trackErrorDiagnosticModalOpened("command-palette");
-    }
-  }, [isShowingDiagnosticModal]);
-
-  const handleCloseModal = () => {
-    dispatch(closeDiagnostics());
-  };
-
-  const {
-    value: errorInfo,
-    loading,
-    error,
-  } = useErrorInfo({ enabled: isShowingDiagnosticModal });
-
-  if (!isShowingDiagnosticModal || error) {
-    return null;
-  }
-
-  return (
-    <ErrorBoundary>
-      <ErrorDiagnosticModal
-        loading={loading}
-        errorInfo={errorInfo}
-        onClose={handleCloseModal}
-      />
-    </ErrorBoundary>
   );
 };

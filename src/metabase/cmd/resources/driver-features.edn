@@ -21,7 +21,6 @@
                                 :dbms-version {:cloud false :single-node false}}]}
   :druid      {:exclude "no longer a driver: `:druid-jdbc` replaced it"}
   :h2         {:exclude "Metabase doesn't support H2 connections"}
-  :motherduck {:exclude "not yet in the list of supported databases in `docs/databases/connecting.md`"}
   ;; `docs/databases/connections/mongodb.md`: Metabase supports the oldest version that MongoDB supports. That is 7.0
   ;; until August 31, 2027: https://www.mongodb.com/legal/support-policy/lifecycles
   :mongo      {:oldest-version [7 0]}
@@ -55,7 +54,7 @@
                :doc     "../questions/query-builder/expressions.md#aggregations"}
               {:feature :binning
                :label   "Binning numbers and coordinates"
-               :doc     "../questions/query-builder/summarizing-and-grouping.md#grouping-your-metrics"}
+               :doc     "../questions/query-builder/summarizing-and-grouping.md#groupings-breakouts"}
               {:feature :case-sensitivity-string-filter-options
                :label   "Case-sensitive text filters"}]}
 
@@ -137,7 +136,7 @@
                :doc     "../data-modeling/transforms/python.md"}
               {:feature :transforms/testing
                :label   "Transform tests"
-               :doc     "../data-modeling/transforms/tests.md"}]}
+               :doc     "../data-modeling/tools/tests.md"}]}
 
   {:title    "Writing data"
    :features [{:feature :uploads
@@ -148,7 +147,7 @@
                :doc     "../data-modeling/models/actions/introduction.md"}
               {:feature :actions/data-editing
                :label   "Editable tables"
-               :doc     "../data-modeling/editable-tables.md"}]}
+               :doc     "./editable-tables.md"}]}
 
   {:title    "Permissions"
    :features [{:feature :saved-question-sandboxing
@@ -159,7 +158,7 @@
                :doc     "../permissions/impersonation.md"}
               {:feature :database-routing
                :label   "Database routing"
-               :doc     "../permissions/database-routing.md"}]}
+               :doc     "./database-routing.md"}]}
 
   {:title    "Database settings"
    :features [{:feature :set-timezone

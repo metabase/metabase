@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouses.models.database-test
+(ns metabase.warehouses.models.database-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -12,7 +12,9 @@
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.logger.core :as logger]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
@@ -30,11 +32,14 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform :as transform]
    [metabase.util :as u]
+   [metabase.util.encryption :as encryption]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.serialization :as warehouses.serialization]
+   [metabase.warehouses.util :as warehouses.util]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -191,7 +196,7 @@
         (testing "stub databases can't claim an engine's slot"
           (is (not (contains? candidate-ids stub))))))))
 
-(deftest check-health!-test
+(deftest ^:mb/driver-tests check-health!-test
   (mt/test-drivers (mt/normal-drivers)
     (let [original-select (mt/original-fn #'t2/select)]
       (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))
@@ -209,7 +214,7 @@
                 (database/check-health!)
                 (is (== 1.0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})))))))))))
 
-(deftest health-check-database-test
+(deftest ^:mb/driver-tests health-check-database-test
   (mt/test-drivers (mt/normal-drivers)
     (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
       (binding [driver.settings/*allow-testing-h2-connections* true]
@@ -255,7 +260,7 @@
               (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"})) "unhealthy user-input")
               (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"})) "unhealthy exception"))))))))
 
-(deftest health-check-write-connection-test
+(deftest ^:mb/driver-tests health-check-write-connection-test
   (mt/test-drivers (mt/normal-drivers)
     (when config/ee-available?
       (mt/with-premium-features #{:writable-connection}
@@ -330,7 +335,7 @@
           (is (=? [{:level :debug, :message #"Hiding unknown setting :removed-setting.*"}]
                   (filter #(re-find #"removed-setting" (:message %)) (messages)))))))))
 
-(deftest driver-supports-actions-and-database-enable-actions-test
+(deftest ^:mb/driver-tests driver-supports-actions-and-database-enable-actions-test
   (mt/test-drivers #{:sqlite}
     (testing "Updating database-enable-actions to true should fail if the engine doesn't support actions"
       (mt/with-temp [:model/Database database {:engine :sqlite}]
@@ -964,6 +969,23 @@
         (is (not (contains? exported :is_sample)))
         (is (false? (:is_sample (first (serialization/import :model/Database [(assoc exported :is_sample true)])))))))))
 
+(deftest import-refuses-h2-test
+  (testing "serialization import never writes an H2 Database, whether or not the H2 testing flag is set"
+    (doseq [allow-h2? [false true]]
+      (binding [driver.settings/*allow-testing-h2-connections* allow-h2?]
+        (testing (str "*allow-testing-h2-connections* " allow-h2?)
+          (mt/with-temp [:model/Database existing {:engine :h2 :name "import-h2-target" :details {:db "mem:import-h2-target"}}
+                         :model/Database template {:engine :postgres :name "import-h2-template" :details {}}]
+            (let [entity  (first (serialization/export-batch :model/Database [template]))
+                  payload {:db "file:/tmp/import-h2-poc;LOCK_TIMEOUT=1000 --\\" :cache_size "8192"}
+                  ;; production does not check `mu/defn` schemas, so the import runs with the checks off
+                  import! #(mu/disable-enforcement (serialization/load :model/Database %))]
+              (testing "an entity that leaves out the engine and matches an existing H2 Database by name"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"h2 is not supported for serialization import"
+                                      (import! [(-> entity (dissoc :engine) (assoc :name "import-h2-target" :details payload))])))
+                (is (= {:db "mem:import-h2-target"}
+                       (t2/select-one-fn :details :model/Database :id (:id existing))))))))))))
+
 (deftest assert-sqlite-not-hosted-test
   (testing "serdes import refuses a SQLite Database on a hosted instance (SEC-1175); self-hosted and non-SQLite are fine"
     (mt/with-premium-features #{:hosting}
@@ -1496,6 +1518,22 @@
       (extra 1)
       (is (= (extra 2) (extra 6))))))
 
+(defn- insert-measure-and-segment!
+  "Give the Table with `table-id`, of the Database with `db-id`, a Measure and a Segment and, where the enterprise code
+  is present, one test of each. The Table must have a Field."
+  [db-id table-id]
+  (let [mp         (lib-be/application-database-metadata-provider db-id)
+        query      (lib/query mp (lib.metadata/table mp table-id))
+        field      (lib.metadata/field mp (t2/select-one-pk :model/Field :table_id table-id))
+        creator-id (mt/user->id :crowberto)
+        measure-id (t2/insert-returning-pk! :model/Measure {:name "M" :table_id table-id :creator_id creator-id
+                                                            :definition (lib/aggregate query (lib/count))})
+        segment-id (t2/insert-returning-pk! :model/Segment {:name "S" :table_id table-id :creator_id creator-id
+                                                            :definition (lib/filter query (lib/not-null field))})]
+    (when config/ee-available?
+      (t2/insert! :model/MeasureTest {:measure_id measure-id :name "T" :inputs [] :expectations [] :creator_id creator-id})
+      (t2/insert! :model/SegmentTest {:segment_id segment-id :name "T" :inputs [] :expectations [] :creator_id creator-id}))))
+
 (deftest delete-databases-call-count-test
   (testing "deleting Databases with Tables and Fields runs the same number of statements for 2 and 6 rows"
     (let [counted (fn [n]
@@ -1507,6 +1545,20 @@
                       (t2/with-call-count [call-count]
                         (database/delete-databases! ids)
                         (call-count))))]
+      (counted 1)
+      (is (= (counted 2) (counted 6)))))
+  (testing "deleting Databases whose Tables have Measures and Segments with tests runs the same number of statements for 2 and 6 rows"
+    (let [counted (fn [n]
+                    (let [ids (create-test-databases! (str "Delete Measures and Segments Count " n) n)]
+                      (try
+                        (doseq [db-id ids]
+                          (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active true})]
+                            (t2/insert! :model/Field {:table_id table-id :name "F" :base_type :type/Text
+                                                      :database_type "TEXT"})
+                            (insert-measure-and-segment! db-id table-id)))
+                        (events.tu/statement-count! #(database/delete-databases! ids))
+                        (finally
+                          (database/delete-databases! ids)))))]
       (counted 1)
       (is (= (counted 2) (counted 6))))))
 
@@ -1549,3 +1601,128 @@
                         (events.tu/statement-count! #(database/delete-databases! ids))))]
         (delete! 1)
         (is (= (delete! 2) (delete! 6)))))))
+
+(deftest health-check-log-context-test
+  (testing "a failed health check logs its error with the database in the log context"
+    (mt/test-driver :h2
+      (let [marker (str "health-check-log-context-test " (random-uuid))]
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+          (with-redefs [driver/can-connect? (fn [& _args] (throw (Exception. marker)))]
+            (database/health-check-database! (mt/db))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (str/includes? (str (:msg %)) marker)
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))
+
+(deftest health-check-driver-log-context-test
+  (testing "an event that the driver logs in a health check has the database in the log context"
+    (mt/test-driver :h2
+      (let [marker (str "health-check-driver-log-context-test " (random-uuid))]
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+          (with-redefs [driver/can-connect? (fn [& _args] (log/warn marker) true)]
+            (database/health-check-database! (mt/db))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (= marker (str (:msg %)))
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))
+
+(deftest sensitive-detail-values-test
+  (binding [api/*current-user-id* (mt/user->id :crowberto)]
+    (mt/with-model-cleanup [:model/Database :model/Secret]
+      (mt/with-temp [:model/Database _ {:engine             :postgres
+                                        :details            {:host "pg.example.com" :user "metabase"
+                                                             :password "pg-password-1" :tunnel-pass "tunnel-pass-1"}
+                                        :write_data_details {:password "write-password-1"}
+                                        :admin_details      {:password "admin-password-1"}}]
+        (database/create-databases! [{:engine  :secret-test-driver
+                                      :name    "Secret driver DB"
+                                      :details {:host                    "secret.example.com"
+                                                :keystore-password-value "keystore-password-1"}}])
+        (let [values (set (warehouses.util/sensitive-detail-values))]
+          (testing "the sensitive details of each set of details are in the values"
+            (is (contains? values "pg-password-1"))
+            (is (contains? values "tunnel-pass-1"))
+            (is (contains? values "write-password-1"))
+            (is (contains? values "admin-password-1")))
+          (testing "a password that the secrets table holds is in the values"
+            (is (contains? values "keystore-password-1")))
+          (testing "the details that are not secret are not in the values"
+            (is (not-any? #{"pg.example.com" "metabase" "secret.example.com"} values))))))))
+
+(deftest sensitive-detail-values-query-count-test
+  (testing "the number of queries does not grow with the number of Databases whose passwords the secrets table holds"
+    (binding [api/*current-user-id* (mt/user->id :crowberto)]
+      (mt/with-model-cleanup [:model/Database :model/Secret]
+        (let [create!     (fn [n]
+                            (database/create-databases!
+                             (for [i (range n)]
+                               {:engine  :secret-test-driver
+                                :name    (str "Secret driver DB " (random-uuid))
+                                :details {:keystore-password-value (str "keystore-count-" i "-" (random-uuid))}})))
+              call-count  (fn []
+                            (t2/with-call-count [call-count]
+                              (warehouses.util/sensitive-detail-values)
+                              (call-count)))
+              _           (create! 1)
+              ;; a first call can read a cache that the next calls do not read again
+              _           (call-count)
+              one-count   (call-count)
+              _           (create! 3)
+              four-count  (call-count)]
+          (is (= one-count four-count)))))))
+
+(driver/register! ::normalize-test-driver, :parent #{:h2})
+
+(def ^:private ^:dynamic *normalized-db-ids*
+  "An atom with the ids of the Databases that [[driver/normalize-db-details]] of `::normalize-test-driver` gets."
+  nil)
+
+(defmethod driver/normalize-db-details ::normalize-test-driver
+  [_ database]
+  (some-> *normalized-db-ids* (swap! conj (:id database)))
+  database)
+
+(deftest sensitive-detail-values-no-after-select-test
+  (testing "the values are read without the after-select hook of the Database model, so no driver normalizes, and can
+            save, the details of a Database"
+    (mt/with-temp [:model/Database {db-id :id} {:engine  ::normalize-test-driver
+                                                :details {:password "normalize-password-1"}}]
+      (binding [*normalized-db-ids* (atom #{})]
+        (testing "a select of the model calls the driver"
+          (t2/select-one :model/Database :id db-id)
+          (is (contains? @*normalized-db-ids* db-id)))
+        (reset! *normalized-db-ids* #{})
+        (is (contains? (set (warehouses.util/sensitive-detail-values)) "normalize-password-1"))
+        (is (not (contains? @*normalized-db-ids* db-id)))))))
+
+(deftest sensitive-detail-values-inline-secret-test
+  (testing "a password secret that the details hold themselves, not by the id of a Secret, is in the values"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :secret-test-driver :details {:host "secret.example.com"}}]
+      ;; a write of the model moves the value to a Secret row, so the test writes the table
+      (t2/update! (t2/table-name :model/Database) :id db-id
+                  {:details (json/encode {:host "secret.example.com" :keystore-password-value "inline-keystore-1"})})
+      (is (contains? (set (warehouses.util/sensitive-detail-values)) "inline-keystore-1")))))
+
+(deftest sensitive-detail-values-number-test
+  (testing "a password stored as a number is in the values as text"
+    (mt/with-temp [:model/Database _ {:engine :postgres :details {:host "pg.example.com" :password 987654321}}]
+      (is (contains? (set (warehouses.util/sensitive-detail-values)) "987654321")))))
+
+(deftest sensitive-detail-values-unreadable-test
+  (testing "a set of details that does not decrypt is left out, and the details of the other Databases are read"
+    (mt/with-temp [:model/Database _ {:engine :postgres :details {:password "readable-password-1"}}
+                   :model/Database {bad-id :id} {:engine :postgres :details {:password "unreadable-password-1"}}]
+      ;; a stored value that no read has cached yet, which the decrypt refuses, as it refuses a value that is not
+      ;; encrypted with the key of the instance; the test instance has no key, so the other values are plain JSON
+      (let [bad-details (json/encode {:password "unreadable-password-1" :nonce (str (random-uuid))})]
+        (t2/update! (t2/table-name :model/Database) :id bad-id {:details bad-details})
+        (mt/with-dynamic-fn-redefs [encryption/maybe-decrypt (fn [v & _]
+                                                               (if (= bad-details v)
+                                                                 (throw (ex-info "Expected an encrypted value" {}))
+                                                                 v))]
+          (mt/with-log-messages-for-level [messages :warn]
+            (let [values (set (warehouses.util/sensitive-detail-values))]
+              (is (contains? values "readable-password-1"))
+              (is (not (contains? values "unreadable-password-1"))))
+            (testing "the read logs no warning, as each doctor tool call reads the rows again"
+              (is (empty? (messages))))))))))

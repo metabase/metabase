@@ -7,12 +7,15 @@ import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/Da
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
+import {
+  getIsDefaultWorktree,
+  getIsReadWrite,
+  getIsSyncUiVisible,
+} from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { Button, Icon, Stack, TreeTableSkeleton } from "metabase/ui";
 import { useListWorktreesQuery } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
-
-import { getIsRemoteSyncVisible } from "../../selectors";
 
 import { CreateWorktreeModal } from "./CreateWorktreeModal";
 import { DeleteWorktreeModal } from "./DeleteWorktreeModal";
@@ -22,7 +25,7 @@ import { WorktreeTable } from "./WorktreeTable";
 import { useWorktreeCheckout } from "./hooks";
 
 export function WorktreeListPage() {
-  const isVisible = useSelector(getIsRemoteSyncVisible);
+  const isVisible = useSelector(getIsSyncUiVisible);
 
   if (!isVisible) {
     return <NotFound />;
@@ -36,8 +39,13 @@ function WorktreeList() {
   const [worktreeToDelete, setWorktreeToDelete] =
     useState<RemoteSyncWorktree | null>(null);
   const { data: worktrees = [], isLoading, error } = useListWorktreesQuery();
-  const { currentWorktreeId, checkout, leave, checkoutModal } =
+  const nonDefaultWorktrees = worktrees.filter(
+    (worktree) => !worktree.is_default,
+  );
+  const { currentWorktree, checkout, leave, checkoutModal } =
     useWorktreeCheckout();
+  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
+  const isReadWrite = useSelector(getIsReadWrite);
 
   const handleCreate = async (worktree: RemoteSyncWorktree) => {
     setIsCreateModalOpened(false);
@@ -51,7 +59,7 @@ function WorktreeList() {
     return <LoadingAndErrorWrapper loading={false} error={error} />;
   }
 
-  const isEmpty = !isLoading && worktrees.length === 0;
+  const isEmpty = !isLoading && nonDefaultWorktrees.length === 0;
 
   return (
     <PageContainer data-testid="worktree-list" gap={0}>
@@ -65,12 +73,16 @@ function WorktreeList() {
       ) : (
         <Stack gap="xl">
           <MainBranchSection
-            isCheckedOut={currentWorktreeId == null}
+            isCheckedOut={isDefaultWorktree}
             onCheckout={leave}
           />
           <TitleSection
             label={t`Worktrees`}
-            description={t`Other branches, checked out next to the main one. Changes stay in a worktree until you push them.`}
+            description={
+              isReadWrite
+                ? t`Other branches, checked out next to the main one. Changes stay in a worktree until you push them.`
+                : t`Other branches, checked out next to the main one. A worktree shows its branch as of its last pull.`
+            }
             actions={
               <Button
                 variant="filled"
@@ -83,8 +95,8 @@ function WorktreeList() {
               <TreeTableSkeleton columnWidths={[0.3, 0.2, 0.2, 0.25, 0.05]} />
             ) : (
               <WorktreeTable
-                worktrees={worktrees}
-                currentWorktreeId={currentWorktreeId}
+                worktrees={nonDefaultWorktrees}
+                currentWorktreeId={currentWorktree?.id ?? null}
                 onCheckout={handleCheckout}
                 onDelete={setWorktreeToDelete}
               />

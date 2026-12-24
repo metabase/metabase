@@ -10,6 +10,20 @@ or PR description so the writers can follow up.
 Exception: engineers maintain `docs/developers-guide/`. Update it alongside code changes when needed, for
 example the driver changelog for new driver multimethods or the API changelog for breaking API changes.
 
+## Pushing and Pull Requests: Conserve CI resources
+
+Every push to a branch with an open PR starts 100+ CI jobs.
+
+- **Push only when you need CI feedback.** Batch your commits and push them together. Do not push each
+  commit as you make it, and do not push small changes every hour or so.
+- **Use the `ci:skip` label to push without CI.** With the label on the PR, a push starts no new test runs.
+  Use it to share or back up work you don't need CI on yet. Remove the label when you want CI to run.
+- **Keep the PR in draft until it is ready for review.** Human and AI reviewers review a PR once it leaves
+  draft. Mark it ready only when you want their feedback.
+- **Stack PRs with GitHub's native PR stacks, not by hand.** In a native stack, CI runs only on the bottom and
+  top PRs. A self-managed stack, where each branch targets the one below it, runs CI on every PR, and a rebase
+  cascade then pushes every branch and starts thousands of jobs.
+
 # Skills
 
 For detailed guidance on writing and reviewing code and documentation, see the skills in [.claude/skills/](.claude/skills/):
@@ -30,10 +44,11 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 - **[backend-model-rules](.claude/skills/backend-model-rules/SKILL.md)** - Where a rule about a model lives: hooks for what the row alone answers (no statements), bulk write functions in the model file for the rest, `mi/can-*?` for per-user rules
 - **[backend-worktree-rules](.claude/skills/backend-worktree-rules/SKILL.md)** - Remote sync worktrees: which app DB tables get `worktree_id`, their composite foreign keys and per-worktree unique keys, and the `:hook/worktree-id` model trait
+- **[permission-flags](.claude/skills/permission-flags/SKILL.md)** - Hard rule for backend and frontend: entities carry `can_*` flags computed by the function their endpoint checks; the frontend gates create controls on one `canCreate<X>` selector per entity, update and run controls on the entity's flags
 
 ### Application database
 
-- **[app-db-migrations](.claude/skills/app-db-migrations/SKILL.md)** - Add, test, run and roll back application-database (Liquibase) migrations: version-less changesets, lint rules, dev rollback by deployment
+- **[app-db-migrations](.claude/skills/app-db-migrations/SKILL.md)** - Add, rewrite, test, run and roll back application-database (Liquibase) migrations: version-less changesets, lint rules, dev rollback by deployment
 
 ## TypeScript
 
@@ -47,6 +62,7 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 ## Serialization
 
+- **[backend-serialization-rules](.claude/skills/backend-serialization-rules/SKILL.md)** - When stored data of an exported model changes: specs, external schemas, files of older releases, the test corpus
 - **[serdes-workflow](.claude/skills/serdes-workflow/SKILL.md)** - Export, validate, and import Metabase content via serdes
 - **[serdes-yaml-edit](.claude/skills/serdes-yaml-edit/SKILL.md)** - Edit exported YAML files with correct portable references
 
@@ -126,7 +142,7 @@ Opt a module in only if its team can review every change there without becoming 
 for the other teams that touch it.
 
 Hand-written backend lines are for exceptions, such as plugin code or a single file another team reviews
-(`src/metabase/analytics/prometheus.clj`). Put them below the generated block's END marker.
+(`src/metabase/analytics/prometheus/metrics.clj`). Put them below the generated block's END marker.
 
 ## Global State: Use the Global System
 

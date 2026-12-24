@@ -56,7 +56,8 @@
   [:union :boolean :keyword vector? :map
    [:map
     [:fn fn?]
-    [:fields {:optional true} [:vector :keyword]]]
+    [:fields {:optional true} [:vector :keyword]]
+    [:omit-on-error? {:optional true} :boolean]]
    [:map
     [:batch-fn fn?]
     [:fields {:optional true} [:vector :keyword]]]])
@@ -86,9 +87,7 @@
    surface to clients. Consumers: `metabase.search.ingestion/->document`."
   ;; `:collection_type` and `:collection_location` deliberately stay IN `legacy_input`:
   ;; - `metabase.search.impl/serialize` reads `:collection_type` to build the response's `:collection.type`
-  ;; - `metabase.search.impl/add-dataset-collection-hierarchy` reads `:collection_location` to hydrate
-  ;;   `:collection_effective_ancestors`, and the collection-result hydration path reads `:location` from
-  ;;   the toucan instance (which the render-term keeps populated).
+  ;; The collection-result hydration path reads `:location` from the toucan instance.
   ;; `:document` is the document model's prose-mirror body: it's indexed as searchable text (via
   ;; ast->text) but the raw JSON should never be echoed back in the search response or bloat the index row.
   ;; `:data_layer` also stays IN: Metabot surfaces it on table results so the LLM sees a table's data layer.
@@ -97,6 +96,7 @@
   #{:dataset_query
     :document
     :exploration_id
+    :is_remote_synced
     :last_viewed_at
     :native_query
     :pinned
@@ -123,6 +123,7 @@
    :name                    :text
    :native-query            nil
    :official-collection     :boolean
+   :is-remote-synced        :boolean
    :pinned                  :boolean
    :updated-at              :timestamp
    :verified                :boolean
@@ -151,6 +152,7 @@
         [:id                                                ;;  in addition to being a filter, this is a key property
          :name
          :official-collection
+         :is-remote-synced
          :dashboard-id
          :dashboardcard-count
          :exploration-id
@@ -162,7 +164,7 @@
          :is-published
          :source-type
          :collection-type                                   ;;  surfaced for downstream consumers (metabase.search.impl/serialize)
-         :collection-location                               ;;  surfaced for downstream consumers (add-dataset-collection-hierarchy)
+         :collection-location                               ;;  collection ancestry
          :root-collection-type                              ;;  indexed for :library scorer — type of the top-level ancestor collection
          :data-layer])                                      ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
        distinct
@@ -396,8 +398,9 @@
   Attribute value formats:
   - `true` - Use column with same name (snake_case)
   - `:column_name` - Use specified database column
-  - `{:fn function :fields [:field1 :field2]}` - Execute a clojure function at index time; its scalar
-    return value is written to the column named after the attr key (snake_case).
+  - `{:fn function :fields [:field1 :field2]}` - Write the function result to the attribute's
+    snake_case column. Set `:omit-on-error?` for optional text derived from stored content.
+    An extraction error leaves that column nil. Interruptions still abort the rebuild.
   - `{:batch-fn function :fields [:field1 :field2]}` - Execute a clojure function at index time on a batch of records,
     once per batch, returning one value per record, in order, each written as an `:fn` value is.
 
@@ -427,10 +430,8 @@
   "The validated, completed specification of every search model that a model defines, after loading every model
   namespace."
   []
-  (into {}
-        (map (fn [[search-model [model model-spec]]]
-               [search-model (complete-spec model search-model model-spec)]))
-        (models.resolution/spec-entries-by-name spec)))
+  (u/for-map [[search-model [model model-spec]] (models.resolution/spec-entries-by-name spec)]
+    [search-model (complete-spec model search-model model-spec)]))
 
 (def ^:private specifications*
   ;; The key is only an invalidation token, as for `model-hooks*`: the value comes from the static search-models list,
@@ -581,3 +582,9 @@
    Includes the specifications with their functions named, default-attrs, and attr-types."
   []
   (index-version-hash* *testing-only-index-version-hash*))
+
+(defn effective-index-version
+  "The app-db index compatibility identity shared by metadata and rebuild leases."
+  []
+  ;; Increment when data, layout, or coordination changes outside the specification hash.
+  (str (index-version-hash) "-lease-1"))

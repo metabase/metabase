@@ -77,7 +77,7 @@
                                                       :updated_at},
                                       :where        [:= :updated.id :this.id]}},
                  :Collection       #{{:search-model "card",
-                                      :fields       #{:authority_level :name :namespace :type :location},
+                                      :fields       #{:authority_level :is_remote_synced :name :namespace :type :location},
                                       :where        [:= :updated.id :this.collection_id]}},
                  :Revision         #{{:search-model "card",
                                       :fields       #{:user_id :timestamp},

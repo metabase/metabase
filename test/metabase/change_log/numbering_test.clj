@@ -40,13 +40,13 @@
           (number-entries!)
           (is (= numbered (position a)))))
       (testing "a later entry gets a higher position, which is at least the clock"
-        (let [clock (* 1000 (System/currentTimeMillis))
+        (let [clock (* 1000 (u/now-epoch-ms))
               c     (entry!)]
           (number-entries!)
           (is (< (position b) (position c)))
           (is (<= clock (position c)))))
       (testing "a later entry gets a higher position than one that is ahead of the clock"
-        (let [ahead (+ (* 1000 (System/currentTimeMillis)) (* 1000 1000 60 60))
+        (let [ahead (+ (* 1000 (u/now-epoch-ms)) (* 1000 1000 60 60))
               _     (entry! ahead)
               d     (entry!)]
           (number-entries!)

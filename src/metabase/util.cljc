@@ -78,6 +78,7 @@
                         host-up?
                         ip-address?
                         sorted-take
+                        thread-factory
                         varargs
                         with-timeout
                         with-us-locale]
@@ -332,12 +333,6 @@
   (memoize/fast-bounded (wrap-csk-conversion-fn-to-handle-nil-and-namespaced-keywords ->camelCaseEn*)
                         :bounded/threshold 10000))
 
-(def ^{:arglists '([x])} ->SCREAMING_SNAKE_CASE_EN
-  "Like [[camel-snake-kebab.core/->SCREAMING_SNAKE_CASE]], but always uses English for upper- and lower-casing, supports
-  keywords with namespaces, and returns `nil` when passed `nil` (rather than throwing an exception)."
-  (memoize/fast-bounded (wrap-csk-conversion-fn-to-handle-nil-and-namespaced-keywords ->SCREAMING_SNAKE_CASE_EN*)
-                        :bounded/threshold 10000))
-
 (defn capitalize-first-char
   "Like string/capitalize, only it ignores the rest of the string
   to retain case-sensitive capitalization, e.g., PostgreSQL."
@@ -355,11 +350,6 @@
     (keyword? x) (keyword (namespace x) (str/replace (name x) #"-" "_"))
     (string? x)  (str/replace x #"-" "_")
     :else        x))
-
-(defn snake-keys
-  "Convert the top-level keys in a map to `snake_case`."
-  [m]
-  (perf/update-keys m ->snake_case_en))
 
 (defn kebab->snake-keys
   "Convert the top-level kebab-case keys in a map to snake_case by replacing hyphens.
@@ -668,11 +658,6 @@
                (str/replace s #"\s" "")
                (re-matches #"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$" s)))))
 
-(defn batches-of
-  "Returns coll split into seqs of up to n items"
-  [n coll]
-  (partition n n nil coll))
-
 (def ^{:arglists '([n])} safe-inc
   "Increment `n` if it is non-`nil`, otherwise return `1` (e.g. as if incrementing `0`)."
   (fnil inc 0))
@@ -721,14 +706,6 @@
   [m k f & args]
   (if (contains? m k)
     (apply update m k f args)
-    m))
-
-(defn update-in-if-exists
-  "Like `clojure.core/update-in` but does not create new keys if they do not exist. Useful when you don't want to create
-  cruft."
-  [m ks f & args]
-  (if (not= ::not-found (get-in m ks ::not-found))
-    (apply update-in m ks f args)
     m))
 
 (defn index-of
@@ -1148,18 +1125,6 @@
                  (when (odd? (count clauses))
                    (list (last clauses))))))))))
 
-(defn update-keys-vals
-  "A combination of [[update-keys]] and [[update-vals]], which simultaneously re-maps keys and values."
-  ([m f]
-   (update-keys-vals m f f))
-  ([m key-f val-f]
-   (let [ret (persistent!
-              (reduce-kv (fn [acc k v]
-                           (assoc! acc (key-f k) (val-f v)))
-                         (transient {})
-                         m))]
-     (with-meta ret (meta m)))))
-
 (def conjv
   "Like `conj` but returns a vector instead of a list"
   (fnil conj []))
@@ -1168,11 +1133,6 @@
   "Like `for` but builds a map for the result stream of pairs."
   [& args]
   `(->> (for ~@args) (into {})))
-
-(defmacro for-ordered-map
-  "Like `for-map` but builds an order-preserving map for the result stream of pairs."
-  [& args]
-  `(->> (for ~@args) (into (ordered-map))))
 
 (defn string-byte-count
   "Number of bytes in a string using UTF-8 encoding."
@@ -1203,12 +1163,13 @@
            result (.encodeInto (js/TextEncoder.) s buf)] ;; JS obj {read: chars_converted, write: bytes_written}
        (subs s 0 (.-read result)))))
 
-;; The next four helpers exist to squelch the anti-pattern of using `System/currentTimeMillis` for computing durations.
+;; The helpers below replace `System/currentTimeMillis`.
 ;; Timers measure how long something took; deadlines decide whether a timeout or cooldown is over.
 ;; Unlike its better known sibling, `System/nanoTime` avoids a costly system call to fetch the wall clock time,
 ;; instead using a relative counter which is unaffected by system clock corrections, and guaranteed to be increasing.
 ;;
-;; Our linter won't force you to use these helpers, but they're convenient if you're thinking in milliseconds.
+;; Kondo flags every `System/currentTimeMillis` call; timestamps that are stored or sent elsewhere go through
+;; [[now-epoch-ms]].
 
 #?(:clj
    (defn start-timer
@@ -1254,13 +1215,54 @@
          (>= (unchecked-subtract (System/nanoTime) (long d)) 0))))
 
 #?(:clj
+   (defn deadline-remaining-ms
+     "Return the whole milliseconds left before deadline `d`, from [[deadline-in]], or 0 once it has passed.
+     A nil `d` has passed, as for [[deadline-passed?]]."
+     [d]
+     (if (nil? d)
+       0
+       (max 0 (quot (unchecked-subtract (long d) (System/nanoTime)) 1000000)))))
+
+;; The wall-clock helpers below have no `^long` return hint: a primitive fn's compiled callers throw when a test
+;; redefines it.
+#?(:clj
+   (defn now-epoch-ms
+     "Return the current wall-clock time in epoch milliseconds.
+     Use it for timestamps that are stored, sent elsewhere, or compared with a wall-clock time from outside the
+     process, such as a stored expiry; [[now-epoch-seconds]] gives whole seconds, as JWT claims use.
+     For an in-process duration or timeout use [[start-timer]] or [[deadline-in]]: the wall clock can jump.
+     For a duration since a wall-clock time from outside the process use [[since-ms-wall-clock]]."
+     []
+     ;; the one sanctioned read of the wall clock in epoch millis; only mage, which runs on babashka without
+     ;; `metabase.util`, reads it directly
+     #_{:clj-kondo/ignore [:discouraged-java-method]}
+     (System/currentTimeMillis)))
+
+#?(:clj
+   (defn now-epoch-seconds
+     "Return the current wall-clock time in whole epoch seconds, as JWT claims, TOTP and request signatures use.
+     The same rules as [[now-epoch-ms]] apply."
+     []
+     (quot (now-epoch-ms) 1000)))
+
+#?(:clj
    (defn since-ms-wall-clock
      "Return how many milliseconds have elapsed since the given system millisecond time.
      For cases where you can't use u/start-timer, e.g., external time sources or process boundaries."
      [start-ms]
-     ;; the sanctioned wall-clock helper: nanoTime timers can't cross process or external-source boundaries
-     #_{:clj-kondo/ignore [:metabase/discourage-millis-duration]}
-     (- (System/currentTimeMillis) start-ms)))
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (- (now-epoch-ms) start-ms)))
+
+#?(:clj
+   (defn wallclock-ms-in
+     "Return the wall-clock time `ms` milliseconds from now, in epoch milliseconds.
+     Use it for a time that leaves the process, such as a token expiry that is stored or sent, or a Quartz fire time.
+     For a timeout or cooldown that only this process checks use [[deadline-in]]: the wall clock can jump."
+     [ms]
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (+ (now-epoch-ms) (long ms))))
 
 (defn group-by
   "(group-by first                  [[1 3]   [1 4]   [2 5]])   => {1 [[1 3] [1 4]], 2 [[2 5]]}

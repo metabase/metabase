@@ -7,6 +7,7 @@
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -23,10 +24,23 @@
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
-(mu/defn create-transform-transform-tags! :- :nil
-  "Insert the TransformTransformTag `rows`."
+(mu/defn create-transform-transform-tags! :- [:sequential (ms/InstanceOf :model/TransformTransformTag)]
+  "Insert the TransformTransformTag `rows` and return the inserted instances in the order of `rows`."
   [rows :- [:sequential ::transforms.schema/transform-transform-tag.create]]
-  (transforms.db/insert-transform-tag-links! rows)
+  (transforms.db/insert-transform-tag-links! rows))
+
+(mu/defn update-transform-transform-tags! :- :nil
+  "Apply `updates`, each the `:id` of a TransformTransformTag and the columns to change."
+  [updates :- [:sequential [:merge
+                            ::transforms.schema/transform-transform-tag.update
+                            [:map {:closed true} [:id ms/PositiveInt]]]]]
+  (transforms.db/update-transform-tag-links-by-ids! updates)
+  nil)
+
+(mu/defn delete-transform-transform-tags! :- :nil
+  "Delete the TransformTransformTags with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (transforms.db/delete-transform-tag-links-by-ids! ids)
   nil)
 
 (mu/defn update-transform-transform-tags-for-transform! :- :nil
@@ -55,7 +69,10 @@
    :copy      [:entity_id :position]
    :parent    {:model :model/Transform :key :transform_id :order (juxt :position :entity_id)}
    :transform {:transform_id serialization/import-only-transform
-               :tag_id (serialization/fk-transform :model/TransformTag)}})
+               :tag_id (serialization/fk-transform :model/TransformTag)}
+   :insert!   create-transform-transform-tags!
+   :update!   #(do (update-transform-transform-tags! %) %)
+   :delete!   delete-transform-transform-tags!})
 
 (defmethod remote-sync/spec :model/TransformTransformTag
   [_model]

@@ -1,7 +1,6 @@
 (ns metabase.sync.util-test
   "Tests for the utility functions shared by all parts of sync, such as the duplicate ops guard."
   (:require
-   [clojure.core.async :as a]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
@@ -10,10 +9,13 @@
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.logger.core :as logger]
    [metabase.query-processor :as qp]
    [metabase.sync.core :as sync]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fields :as sync-fields]
+   [metabase.sync.task.sync-database :as task.sync-database]
+   [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.sync.util :as sync-util]
    [metabase.task-history.models.task-history :as task-history]
    [metabase.test :as mt]
@@ -22,7 +24,9 @@
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
    [metabase.util.quick-task :as quick-task]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j Level ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -417,38 +421,63 @@
         (sync/sync-database! (:id db))
         (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db))))))))
 
+(deftest sync-failure-aborts-initial-sync-test
+  (mt/with-temp [:model/Database db {:initial_sync_status "incomplete"}]
+    (with-redefs [driver/sync-in-context (fn [_driver _database _f]
+                                           (throw (ex-info "Using DNS SRV requires a FQDN for host" {})))]
+      (testing "a first sync that fails before its steps marks the database aborted with the error's message"
+        (doseq [sync! [#(sync/sync-database! (:id db))
+                       #(sync-metadata/sync-db-metadata! (:id db))]]
+          (t2/update! :model/Database :id (:id db) {:initial_sync_status "incomplete", :initial_sync_error nil})
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"FQDN" (sync!)))
+          (is (= {:initial_sync_status "aborted", :initial_sync_error "Using DNS SRV requires a FQDN for host"}
+                 (t2/select-one [:model/Database :initial_sync_status :initial_sync_error] :id (:id db))))))
+      (testing "a failed analysis leaves the initial sync status alone"
+        (t2/update! :model/Database :id (:id db) {:initial_sync_status "incomplete", :initial_sync_error nil})
+        (is (thrown? clojure.lang.ExceptionInfo (sync/analyze-db! (:id db))))
+        (is (= "incomplete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db)))))
+      (testing "a database whose first sync completed stays complete"
+        (t2/update! :model/Database :id (:id db) {:initial_sync_status "complete", :initial_sync_error nil})
+        (is (thrown? clojure.lang.ExceptionInfo (sync/sync-database! (:id db))))
+        (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db))))))))
+
 (deftest initial-sync-status-table-only-test
   ;; Test that if a database is already completed sync'ing, then the sync is started again, it should initially be marked as
   ;; incomplete, but then marked as complete after the sync is finished.
   (mt/dataset test-data
     (testing "If `initial-sync-status` on a DB is already `complete`"
-      (let [[active-table inactive-table] (t2/select :model/Table :db_id (mt/id) :active true)
-            get-active-table #(t2/select-one :model/Table :id (:id active-table))
-            get-inactive-table #(t2/select-one :model/Table :id (:id inactive-table))]
-        (t2/update! :model/Table :id (:id active-table) {:initial_sync_status "complete" :active true})
-        (t2/update! :model/Table :id (:id inactive-table) {:initial_sync_status "complete" :active false})
-        (let [syncing-chan   (a/chan)
-              completed-chan (a/chan)]
-          (let [sync-fields! (mt/original-fn #'sync-fields/sync-fields!)
-                db-id        (mt/id)]
-            (mt/with-dynamic-fn-redefs [sync-fields/sync-fields! (fn [database]
-                                                                   (when (= db-id (:id database))
-                                                                     (a/>!! syncing-chan ::syncing))
-                                                                   (sync-fields! database))]
-              (future
-                (sync/sync-database! (mt/id))
-                (a/>!! completed-chan ::sync-completed))
-              (a/<!! syncing-chan)
-              (testing "for existing tables initial_sync_status is complete while sync is running"
-                (is (= "complete"   (:initial_sync_status (get-active-table)))))
-              (testing "for new or previously inactive tables, initial_sync_status is incomplete while sync is running"
-                (is (= "incomplete" (:initial_sync_status (get-inactive-table)))))
-              (a/<!! completed-chan)
-              (testing "initial_sync_status is complete after the sync is finished"
-                (is (= "complete"   (:initial_sync_status (get-active-table))))
-                (is (= "complete"   (:initial_sync_status (get-inactive-table)))))))
-          (a/close! syncing-chan)
-          (a/close! completed-chan))))))
+      ;; Use tables that the warehouse has. Other tests can leave Table rows in this database that the warehouse does
+      ;; not have, and sync does not make those rows active again.
+      (let [active-table-id    (mt/id :venues)
+            inactive-table-id  (mt/id :checkins)
+            get-active-table   #(t2/select-one :model/Table :id active-table-id)
+            get-inactive-table #(t2/select-one :model/Table :id inactive-table-id)]
+        (mt/with-temp-vals-in-db :model/Table active-table-id {:initial_sync_status "complete" :active true}
+          ;; `:deactivated_at` is listed so that it is restored too: making the table inactive sets it.
+          (mt/with-temp-vals-in-db :model/Table inactive-table-id {:initial_sync_status "complete" :active false :deactivated_at nil}
+            (mt/with-temp [:model/Table {stale-table-id :id} {:db_id (mt/id) :name (mt/random-name) :active false}]
+              ;; Sync runs on this thread, so the `with-temp` transaction connection is never used from two threads.
+              ;; The statuses are read when sync reaches the field step, after tables are synced and before the sync
+              ;; finishes.
+              (let [sync-fields!      (mt/original-fn #'sync-fields/sync-fields!)
+                    db-id             (mt/id)
+                    statuses-mid-sync (atom nil)]
+                (mt/with-dynamic-fn-redefs [sync-fields/sync-fields! (fn [database]
+                                                                       (when (= db-id (:id database))
+                                                                         (reset! statuses-mid-sync
+                                                                                 {:active   (:initial_sync_status (get-active-table))
+                                                                                  :inactive (:initial_sync_status (get-inactive-table))}))
+                                                                       (sync-fields! database))]
+                  (sync/sync-database! (mt/id)))
+                (testing "while sync is running"
+                  (is (= {:active   "complete"   ; existing tables stay complete
+                          :inactive "incomplete"} ; new or previously inactive tables are incomplete
+                         @statuses-mid-sync)))
+                (testing "initial_sync_status is complete after the sync is finished"
+                  (is (= "complete" (:initial_sync_status (get-active-table))))
+                  (is (= "complete" (:initial_sync_status (get-inactive-table)))))
+                (testing "a Table row that the warehouse does not have stays inactive after the sync"
+                  (is (=? {:active false} (t2/select-one :model/Table :id stale-table-id))))))))))))
 
 (deftest sync-failure-increments-prometheus-counter-test
   (testing "When a sync operation fails, the :metabase-sync/failures counter is incremented"
@@ -498,3 +527,34 @@
         (is (= {:data_layer :internal :data_layer_set true}
                (t2/select-one [:model/TableUserSettings :data_layer :data_layer_set] :table_id table-id)))
         (is (in-sync-tables? table-id))))))
+
+(events/derive! ::log-context-begin ::sync-util/event)
+(events/derive! ::log-context-end ::sync-util/event)
+
+(deftest ^:parallel sync-operation-log-context-test
+  (testing "a sync operation puts its database in the log context, and takes it out after"
+    (let [database (driver.u/lib-database (mt/id))]
+      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name database)}
+             (sync-util/sync-operation ::log-context database "log context test"
+               (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))))
+      (is (nil? (ThreadContext/get "mb-db-id"))))))
+
+(deftest sync-error-log-context-test
+  (mt/with-temp [:model/Database {db-id :id} {:name         "Toucans"
+                                              :engine       :h2
+                                              :details      (:details (mt/db))
+                                              :is_full_sync true}]
+    (doseq [[label sync!]      {"scheduled sync"    #(#'task.sync-databases/sync-and-analyze-database*! db-id)
+                                "manual sync"       #(#'task.sync-database/sync-database! db-id)
+                                "field values scan" #(sync/update-field-values! db-id)}
+            [make-error level] [[#(java.net.ConnectException. ^String %) Level/WARN]
+                                [#(Exception. ^String %) Level/ERROR]]]
+      (testing (format "a %s whose driver cannot open its connection logs the error at %s with its database"
+                       label level)
+        (let [marker (str "sync-error-log-context-test " (random-uuid))]
+          (with-redefs [driver/sync-in-context (fn [& _] (throw (make-error marker)))]
+            (is (thrown-with-msg? Exception (re-pattern marker) (sync!))))
+          (is (= [[level {"db-id" (str db-id), "db-name" "Toucans"}]]
+                 (for [event (logger/messages)
+                       :when (str/includes? (str (:msg event)) marker)]
+                   [(:level event) (select-keys (:context event) ["db-id" "db-name"])]))))))))

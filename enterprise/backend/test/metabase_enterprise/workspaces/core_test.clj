@@ -9,8 +9,11 @@
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase.app-db.core :as mdb]
+   [metabase.driver :as driver]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.encryption :as encryption]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [toucan2.connection :as t2.connection]
    [toucan2.core :as t2])
@@ -429,6 +432,88 @@
               (is (= {db1-id :provisioned, db3-id :provisioning}
                      (into {} (map (juxt :database_id :status)) (t2/select :model/WorkspaceDatabase :workspace_id ws-id)))
                   "each row keeps the status it had, and the second database's row is gone")
+              (finally
+                (t2/delete! :model/WorkspaceDatabase :workspace_id ws-id)))))))))
+
+(defn- workspace-database-statuses [ws-id]
+  (t2/select-fn->fn :database_id :status :model/WorkspaceDatabase :workspace_id ws-id))
+
+(deftest add-workspace-database-cleanup-cannot-set-a-status-test
+  ;; Committed `with-temp`: the bookkeeping writes on a fresh autocommit connection.
+  (mt/test-helpers-set-global-values!
+    (mt/with-temp [:model/Database {db1-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id db1-id :schema "public" :active true}
+                   :model/Database {db2-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id db2-id :schema "public" :active true}]
+      (mt/with-model-cleanup [:model/Workspace]
+        (testing (str "when an add's provisioning fails, its teardown fails before the destroy and the row cannot be "
+                      "set :teardown_failed, the row keeps its status and the write's error is attached as suppressed")
+          (let [ws-id       (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
+                              (:id (ws/create-workspace! {:name         "Add cleanup failed"
+                                                          :creator_id   (mt/user->id :crowberto)
+                                                          :database_ids [db1-id]})))
+                update-row! ws.db/update-workspace-database!
+                e           (with-redefs [provisioning/dispatching-provisioner          (recording-provisioner-failing-init db2-id (atom #{}) #{})
+                                          ;; the provisioning takes the first lock, the teardown the second
+                                          provisioning/do-with-workspace-database-lock (lock-that-fails-once db2-id 2)
+                                          ws.db/update-workspace-database!             (fn [wsd-id changes]
+                                                                                         (if (= :teardown_failed (:status changes))
+                                                                                           (throw (ex-info "cannot set teardown_failed" {}))
+                                                                                           (update-row! wsd-id changes)))]
+                              (try
+                                (ws/add-workspace-database! ws-id db2-id)
+                                nil
+                                (catch ExceptionInfo e e)))]
+            (try
+              (is (=? {:status-code 500 :cleanup_required true :message "boom; lock timed out"}
+                      (ex-data e)))
+              (is (= "boom" (ex-message (ex-cause e))))
+              (let [[^Throwable lock-e :as suppressed] (.getSuppressed ^Throwable e)]
+                (is (= ["lock timed out"] (map ex-message suppressed)))
+                (is (= ["cannot set teardown_failed"] (map ex-message (.getSuppressed lock-e)))))
+              (is (= {db1-id :provisioned, db2-id :unprovisioned} (workspace-database-statuses ws-id))
+                  "the new row keeps the status its failed provisioning set, and the other row is untouched")
+              (finally
+                (t2/delete! :model/WorkspaceDatabase :workspace_id ws-id)))))))))
+
+(deftest remove-workspace-database-cannot-set-the-status-back-test
+  ;; Committed `with-temp`: the bookkeeping writes on a fresh autocommit connection.
+  (mt/test-helpers-set-global-values!
+    (mt/with-temp [:model/Database {db1-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id db1-id :schema "public" :active true}
+                   :model/Database {db2-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id db2-id :schema "public" :active true}]
+      (mt/with-model-cleanup [:model/Workspace]
+        (testing (str "when a remove's teardown fails before the warehouse call and the status cannot be set back, the "
+                      "row stays :deprovisioning and the error is attached as suppressed")
+          (let [ws-id       (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
+                              (:id (ws/create-workspace! {:name         "Remove restore failed"
+                                                          :creator_id   (mt/user->id :crowberto)
+                                                          :database_ids [db1-id db2-id]})))
+                transition! ws.db/transition-workspace-database-at!
+                e           (with-redefs [provisioning/dispatching-provisioner          (stub-provisioner)
+                                          provisioning/do-with-workspace-database-lock (lock-that-fails-once db2-id 1)
+                                          ws.db/transition-workspace-database-at!      (fn [id from to updated-at]
+                                                                                         (if (= :deprovisioning to)
+                                                                                           (transition! id from to updated-at)
+                                                                                           (throw (ex-info "app db down" {}))))]
+                              (try
+                                (ws/remove-workspace-database! ws-id db2-id)
+                                nil
+                                (catch ExceptionInfo e e)))]
+            (try
+              (is (=? {:status-code 500 :message "lock timed out"} (ex-data e)))
+              (is (= "lock timed out" (ex-message (ex-cause e))))
+              (is (= ["app db down"] (map ex-message (.getSuppressed ^Throwable (ex-cause e)))))
+              (is (= {db1-id :provisioned, db2-id :deprovisioning} (workspace-database-statuses ws-id)))
               (finally
                 (t2/delete! :model/WorkspaceDatabase :workspace_id ws-id)))))))))
 
@@ -1190,3 +1275,39 @@
                    "the refused DELETE left the create alone")))
            (finally
              (deliver release true))))))))
+
+;;; ------------------------------------------- isolation-passwords --------------------------------------------
+
+(deftest isolation-passwords-test
+  (mt/with-temp [:model/Workspace {ws-id :id} {}
+                 :model/Database  {db-1 :id}  {}
+                 :model/Database  {db-2 :id}  {}
+                 :model/Database  {db-3 :id}  {}
+                 :model/Database  {db-4 :id}  {}]
+    ;; the details as the drivers make them, so a change of their shape breaks this test
+    (let [jdbc-details (:database_details (driver/workspace-isolation-details :postgres nil {:id ws-id}))
+          h2-details   (:database_details (driver/workspace-isolation-details :h2 (mt/db) {:id ws-id}))
+          h2-password  (second (re-find #"PASSWORD=([^;]*)" (:db h2-details)))
+          bad-details  (json/encode {:user "bad" :password "unreadable-pa55" :nonce (str (random-uuid))})]
+      (mt/with-temp [:model/WorkspaceDatabase _ {:workspace_id ws-id :database_id db-1 :database_details jdbc-details}
+                     :model/WorkspaceDatabase _ {:workspace_id ws-id :database_id db-2 :database_details h2-details}
+                     ;; BigQuery impersonates a service account, with no password
+                     :model/WorkspaceDatabase _ {:workspace_id     ws-id
+                                                 :database_id      db-3
+                                                 :database_details {:user                        "sa@p.iam"
+                                                                    :impersonate-service-account "sa@p.iam"}}
+                     :model/WorkspaceDatabase {bad-id :id} {:workspace_id ws-id :database_id db-4}]
+        (testing "the password of each sql-jdbc and H2 workspace user, and nothing for BigQuery"
+          (is (string? h2-password))
+          (is (= #{(:password jdbc-details) h2-password}
+                 (set (ws/isolation-passwords)))))
+        (testing "details that do not decrypt are left out, with no warning, and the other rows are read"
+          (t2/update! (t2/table-name :model/WorkspaceDatabase) :id bad-id {:database_details bad-details})
+          (mt/with-dynamic-fn-redefs [encryption/maybe-decrypt (fn [v & _]
+                                                                 (if (= bad-details v)
+                                                                   (throw (ex-info "Expected an encrypted value" {}))
+                                                                   v))]
+            (mt/with-log-messages-for-level [messages [metabase-enterprise.workspaces :warn]]
+              (is (= #{(:password jdbc-details) h2-password}
+                     (set (ws/isolation-passwords))))
+              (is (empty? (messages))))))))))

@@ -80,7 +80,12 @@
   `StdJDBCDelegate`/`PostgreSQLDelegate` subclass that reads BLOB columns through a class allow-list, so
   Quartz reconstructs only the plain-data classes Metabase's job data is made of. Then runs any setters
   registered via [[register-jdbc-property-setter!]]. A registered setter that throws is logged and
-  skipped so the scheduler still gets a working delegate."
+  skipped so the scheduler still gets a working delegate.
+
+  A setter may replace the delegate.
+  If the one it leaves does not refuse a serialized `java.net.URI` through Metabase's allow-list reader in
+  `getObjectFromBlob`, the secure delegate is installed again.
+  That checks one method with one class, so a setter's delegate must not override Quartz's other BLOB reads."
   [db-type]
   ;; outside the `try` below on purpose: if the secure delegate cannot be installed, the scheduler does not start
   (secure-delegate/install! db-type)
@@ -88,4 +93,11 @@
     (try
       (setter db-type)
       (catch Throwable t
-        (log/warnf "A registered Quartz JDBC property setter failed; continuing: %s" (ex-message t))))))
+        (log/warnf "A registered Quartz JDBC property setter failed; continuing: %s" (ex-message t)))))
+  (let [installed (System/getProperty secure-delegate/driver-delegate-property)]
+    (when-not (secure-delegate/refuses-unlisted-classes? installed)
+      ;; installed before logging: a log call evaluates its arguments only when its level is enabled
+      (let [reinstalled (secure-delegate/install! db-type)]
+        (log/errorf (str "Quartz delegate %s cannot be loaded, or its getObjectFromBlob did not refuse a serialized"
+                         " java.net.URI through Metabase's allow-list reader; using %s")
+                    installed reinstalled)))))

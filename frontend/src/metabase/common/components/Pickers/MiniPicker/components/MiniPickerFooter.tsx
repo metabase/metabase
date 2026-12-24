@@ -4,6 +4,7 @@ import { Icon, Menu } from "metabase/ui";
 
 import { useMiniPickerContext } from "../context";
 
+import styles from "./MiniPickerFooter.module.css";
 import { MiniPickerItem } from "./MiniPickerItem";
 
 export function MiniPickerFooter() {
@@ -14,7 +15,7 @@ export function MiniPickerFooter() {
   }
   return (
     <>
-      <Menu.Divider mx="sm" />
+      <Menu.Divider mx="sm" className={styles.divider} />
       <MiniPickerItem
         variant="mb-light"
         leftSection={<Icon name="search" />}

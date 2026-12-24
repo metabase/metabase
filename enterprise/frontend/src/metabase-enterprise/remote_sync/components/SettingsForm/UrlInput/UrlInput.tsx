@@ -1,13 +1,41 @@
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { FormTextInput } from "metabase/forms";
+import type { GitSyncMode } from "metabase-types/api";
 
-export function UrlInput() {
+type UrlInputProps = {
+  mode: GitSyncMode;
+};
+
+export function UrlInput({ mode }: UrlInputProps) {
   return (
     <FormTextInput
       name="url"
-      label={t`Repository URL`}
-      placeholder="https://git-host.example.com/yourcompany/repo.git"
+      label={getLabel(mode)}
+      description={getDescription(mode)}
+      placeholder={getPlaceholder(mode)}
     />
   );
+}
+
+function getLabel(mode: GitSyncMode): string {
+  return match(mode)
+    .with("git", () => t`Repository URL`)
+    .with("folder", () => t`Folder URL`)
+    .exhaustive();
+}
+
+function getDescription(mode: GitSyncMode): string | undefined {
+  return match(mode)
+    .with("git", () => undefined)
+    .with("folder", () => t`The file URL of a folder on the server.`)
+    .exhaustive();
+}
+
+function getPlaceholder(mode: GitSyncMode): string {
+  return match(mode)
+    .with("git", () => "https://git-host.example.com/yourcompany/repo.git")
+    .with("folder", () => "file:///srv/metabase")
+    .exhaustive();
 }

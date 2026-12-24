@@ -106,7 +106,7 @@ describe("Admin > CollectionPermissionsPage (enterprise)", () => {
         permissionsGraph: iaPermissionsGraph,
         initialRoute: `/admin/permissions/collections/${iaCollection.id}`,
         tokenFeatures: { audit_app: true },
-        enterprisePlugins: ["audit_app", "collections"],
+        enterprisePlugins: ["audit_app", "official_collections"],
       });
 
       await assertCollectionAccessForGroup("Administrators", "View");
@@ -125,7 +125,7 @@ describe("Admin > CollectionPermissionsPage (enterprise)", () => {
         permissionsGraph: iaPermissionsGraph,
         initialRoute: `/admin/permissions/collections/${iaCollection.id}`,
         tokenFeatures: { audit_app: true },
-        enterprisePlugins: ["audit_app", "collections"],
+        enterprisePlugins: ["audit_app", "official_collections"],
       });
 
       await assertCollectionAccessForGroup("Administrators", "View");
@@ -150,7 +150,7 @@ describe("Admin > CollectionPermissionsPage (enterprise)", () => {
         permissionsGraph: iaPermissionsGraph,
         initialRoute: `/admin/permissions/collections/${iaCollection.id}`,
         tokenFeatures: { audit_app: true },
-        enterprisePlugins: ["audit_app", "collections"],
+        enterprisePlugins: ["audit_app", "official_collections"],
       });
 
       // change all internal users view to no access

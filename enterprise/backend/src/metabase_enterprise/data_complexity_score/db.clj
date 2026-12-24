@@ -1,4 +1,4 @@
-(ns metabase-enterprise.data-complexity-score.db
+(ns ^{:instrument/args true} metabase-enterprise.data-complexity-score.db
   "Application database queries for the data-complexity-score module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions and hydration methods."
   (:require
@@ -43,6 +43,11 @@
   "The IDs of the official Collections."
   []
   (t2/select-fn-set :id :model/Collection :authority_level "official"))
+
+(mu/defn remote-synced-collection-ids
+  "The IDs of the remote-synced Collections."
+  []
+  (t2/select-fn-set :id :model/Collection :is_remote_synced true))
 
 (mu/defn routed-child-database-ids
   "The IDs of the Databases that are routing destinations."

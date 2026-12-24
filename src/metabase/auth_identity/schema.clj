@@ -1,8 +1,8 @@
 (ns metabase.auth-identity.schema
   "Malli schemas for the auth-identity module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -56,37 +56,36 @@
   "The `:metadata` column of a AuthIdentity, decoded."
   [:or ::auth-identity.metadata.emailed-secret ::auth-identity.metadata.slack-connect])
 
+(def ^:private properties
+  "The schema of each property of an AuthIdentity."
+  {:id           ms/PositiveInt
+   :user_id      ::lib.schema.id/user
+   :provider     [:or :keyword :string]
+   :credentials  ::auth-identity.credentials
+   :metadata     ::auth-identity.metadata
+   :provider_id  :string
+   :last_used_at ms/TemporalInstant
+   :expires_at   ms/TemporalInstant
+   :created_at   ms/TemporalInstant
+   :updated_at   ms/TemporalInstant
+   :confirmed_at ms/TemporalInstant})
+
 (mr/def ::auth-identity
   "A AuthIdentity as selected from the app DB: every column of `:auth_identity`."
-  [:merge
-   ::auth-identity.update
-   [:map {:closed true}
-    [:id           ms/PositiveInt]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:user_id :provider :credentials :metadata :provider_id :last_used_at :expires_at :created_at
+               :updated_at :confirmed_at]}))
 
 (mr/def ::auth-identity.update
   "What an update of an AuthIdentity takes: its `:id` and every other column of `:auth_identity`, all optional."
-  [:map {:closed true}
-   [:id           ms/PositiveInt]
-   [:user_id      {:optional true} [:maybe ::lib.schema.id/user]]
-   [:provider     {:optional true} [:maybe [:or :keyword :string]]]
-   [:credentials  {:optional true} [:maybe ::auth-identity.credentials]]
-   [:metadata     {:optional true} [:maybe ::auth-identity.metadata]]
-   [:provider_id  {:optional true} [:maybe :string]]
-   [:last_used_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:expires_at   {:optional true} [:maybe ms/TemporalInstant]]
-   [:created_at   {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at   {:optional true} [:maybe ms/TemporalInstant]]
-   [:confirmed_at {:optional true} [:maybe ms/TemporalInstant]]])
+  ::auth-identity)
 
 (mr/def ::auth-identity.create
   "What [[metabase.auth-identity.models.auth-identity/create-auth-identity!]] takes: the columns of an update a caller
   gives, without the `:id` and the timestamps the database sets, and the user and provider."
-  [:merge
-   (-> ::auth-identity.update
-       (mut/dissoc :id)
-       (mut/dissoc :last_used_at)
-       (mut/dissoc :created_at)
-       (mut/dissoc :updated_at))
-   [:map {:closed true}
-    [:user_id  ::lib.schema.id/user]
-    [:provider [:or :keyword :string]]]])
+  (mu/map-of
+   properties
+   {:required [:user_id :provider]
+    :optional [:credentials :metadata :provider_id :expires_at :confirmed_at]}))

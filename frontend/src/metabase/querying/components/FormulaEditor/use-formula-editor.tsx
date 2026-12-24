@@ -107,7 +107,6 @@ export function useFormulaEditor(props: FormulaEditorProps) {
       .then((formula) => {
         if (isMounted()) {
           setIsSubmitting(false);
-          trackFormulaBarSubmitted(triggerLocation, submittedDetail, "success");
           onSubmit({
             name: initialName?.trim() || getDefaultFormulaName(formula),
             clause,

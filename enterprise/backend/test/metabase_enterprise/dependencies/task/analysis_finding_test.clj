@@ -10,7 +10,8 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.task.core :as task]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures])
+   [metabase.test.fixtures :as fixtures]
+   [toucan2.core :as t2])
   (:import
    (org.quartz JobDetail)))
 
@@ -68,3 +69,22 @@
             (deps.test/run-analysis-finding-job!)
             (is (not (deps.test/analysis-finding-pending? :card card-id)))
             (is (empty? (messages)))))))))
+
+(deftest ^:synchronized router-database-native-entities-analyzed-test
+  (testing "the job, which runs with no user bound, analyzes native entities on a router database (#73438)"
+    (mt/with-premium-features #{:dependencies :database-routing}
+      (let [mp    (mt/metadata-provider)
+            query (lib/native-query mp "SELECT ID, TOTAL FROM ORDERS")]
+        (mt/with-temp [:model/DatabaseRouter _ {:database_id    (mt/id)
+                                                :user_attribute "db_name"}
+                       :model/Database _ {:name               "destination-db"
+                                          :router_database_id (mt/id)}
+                       :model/Card {card-id :id} {:dataset_query query}
+                       :model/Transform {transform-id :id} {:source {:type :query :query query}
+                                                            :target {:type "table" :name (mt/random-name)}}]
+          (deps.test/synchronously-run-dependency-job!)
+          (deps.test/run-analysis-finding-job!)
+          (is (=? {:result true}
+                  (t2/select-one :model/AnalysisFinding :entity_type :card :entity_id card-id)))
+          (is (=? {:result true}
+                  (t2/select-one :model/AnalysisFinding :entity_type :transform :entity_id transform-id))))))))

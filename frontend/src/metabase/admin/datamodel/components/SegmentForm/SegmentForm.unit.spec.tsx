@@ -20,7 +20,7 @@ import { SegmentForm } from "./SegmentForm";
 
 type SetupOpts = {
   isTablePublished?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const setup = ({ remoteSyncType, isTablePublished }: SetupOpts) => {
@@ -42,8 +42,8 @@ const setup = ({ remoteSyncType, isTablePublished }: SetupOpts) => {
       "token-features": createMockTokenFeatures({
         remote_sync: true,
       }),
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": !!remoteSyncType,
     }),
   });
 

@@ -35,7 +35,6 @@
                    {:database-id (:id db)
                     :entities-loaded (count (:seen report))
                     :errors (count (:errors report))})")]
-
     (if result
       (do
         (println (c/green "\n✓ Analytics dev mode setup complete!"))
@@ -50,11 +49,8 @@
   ([] (export! "resources/instance_analytics"))
   ([target-dir]
    (println (c/bold "\n📤 Exporting analytics content...\n"))
-
    (ensure-backend-running!)
-
    (println (str "Target directory: " (c/cyan target-dir)))
-
    ;; Ensure target directory exists and is empty
    (let [target-file (io/file target-dir)]
      (when (.exists target-file)
@@ -62,7 +58,6 @@
        (doseq [file (reverse (file-seq target-file))]
          (.delete file)))
      (.mkdirs target-file))
-
    (println "\nFinding analytics collection...")
    (let [collection-id (be-dev/nrepl-eval
                         "metabase-enterprise.audit-app.analytics-dev"
@@ -75,7 +70,6 @@
          admin-email (be-dev/nrepl-eval
                       "metabase-enterprise.audit-app.analytics-dev"
                       "(:email (first-admin-user))")]
-
      (println "\nExporting analytics content...")
      (let [result (be-dev/nrepl-eval
                    "metabase-enterprise.audit-app.analytics-dev"
@@ -83,7 +77,6 @@
                            collection-id
                            admin-email
                            target-dir))]
-
        (if (and result (= :success (:status (read-string result))))
          (do
            (println (c/green "\n✓ Analytics content exported successfully!"))
@@ -107,30 +100,24 @@
         collection-id (be-dev/nrepl-eval
                        "metabase-enterprise.audit-app.analytics-dev"
                        "(:id (find-analytics-collection))")]
-
     (when-not (= "nil" db-id)
       (println (str "\nDeleting analytics dev database (ID: " (c/cyan db-id) ")..."))
       (be-dev/nrepl-eval
        "metabase-enterprise.audit-app.analytics-dev"
        (format "(delete-analytics-dev-database! %s)" db-id))
       (println (c/green "  ✓ Database deleted")))
-
     (when-not (= "nil" collection-id)
       (println (str "\nDeleting analytics collection (ID: " (c/cyan collection-id) ")..."))
       (be-dev/nrepl-eval
        "toucan2.core"
        (format "(delete! :model/Collection :id %s)" collection-id))
       (println (c/green "  ✓ Collection deleted")))
-
-
     (println "\nResetting up normal analytics database...")
     (be-dev/nrepl-eval
      "metabase.audit-app.settings"
      "(last-analytics-checksum! nil)")
-
     (be-dev/nrepl-eval
      "metabase-enterprise.audit-app.audit"
      "(ensure-audit-db-installed!)")
     (println (c/green "  ✓ Normal analytics database reset"))
-
     (println (c/green "\n✓ Analytics dev mode teardown complete!"))))

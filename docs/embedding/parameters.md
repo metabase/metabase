@@ -32,7 +32,7 @@ You can't disable a filter that [always requires a value](../dashboards/filters.
 
 ## Restrict data on guest embeds
 
-![Locked parameters](./images/locked-parameters.png)
+![Locked parameters](https://cdn.metabase.com/docs/aac13f7b36498d27d5779b279dc6b7b3a780551d261d42bdeae171522edab513/locked-parameters.png)
 
 Say you want each customer to see only their own rows. On an embed with guest authentication, nobody's signed in to your Metabase, so permissions can't scope rows per person. Instead, you can lock the parameter: your server sets the parameter's value in the signed token, and Metabase applies the value before running anything. And because the value is set by the token, the viewer won't be able to change it.
 

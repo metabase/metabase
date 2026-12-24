@@ -34,15 +34,17 @@
                  :model/Collection {c :id}                 {:location (format "/%d/%d/" a b)}
                  :model/Collection {d :id}                 {:archived true}
                  :model/Collection {e :id}                 {}
-                 :model/Collection {f :id}                 {:location (format "/%d/" e)}]
-    (let [ids        [a b c d e f]
+                 :model/Collection {f :id}                 {:location (format "/%d/" e)}
+                 :model/Collection {g :id}                 {:is_sample true}]
+    (let [ids        [a b c d e f g]
           locations  [(format "/%d/" a) (format "/%d/%d/" a b) (format "/%d/" e) (format "/%d/" d) "/999999/"]
           patterns   (mapv #(str % "%") locations)
           reads      {:map-by-ids       #(collections.db/collections-by-ids ids)
                       :set-of-archived  #(collections.db/archived-collection-ids-among (set ids))
                       :set-by-patterns  #(collections.db/collection-ids-with-location-like-any patterns)
                       :vector-below     #(set (collections.db/collections-below locations))
-                      :flagged-subtree  #(set (collections.db/subtree-locations-to-flag ids locations true))}]
+                      :flagged-subtree  #(set (collections.db/subtree-locations-to-flag ids locations true))
+                      :set-of-sample    #(set (collections.db/sample-collection-ids-in ids))}]
       (doseq [[read-name read-fn] reads]
         (testing read-name
           (let [whole (read-fn)]

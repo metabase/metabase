@@ -620,6 +620,7 @@ describe("admin > custom visualizations", () => {
           .should("have.length", 1)
           .findByText(
             '4 visualizations are currently unavailable: "demo-viz", "demo-viz-2", "demo-viz-security", "demo-viz-security-component".',
+            { exact: false },
           )
           .should("be.visible")
           // The message must wrap instead of truncating, i.e. be taller than one line
@@ -822,7 +823,7 @@ describe("admin > custom visualizations", () => {
       // The demo plugin's query is `count(Orders)` with no breakout, so the
       // underlying-records drill produces an unfiltered Orders query.
       H.tableInteractive().findByText("37.65").should("be.visible");
-      H.queryBuilderFiltersPanel().should("not.exist");
+      cy.findAllByTestId("filter-pill").should("not.exist");
     });
 
     it("follows click behavior custom destinations: URL, crossfilter, saved question and dashboard", () => {

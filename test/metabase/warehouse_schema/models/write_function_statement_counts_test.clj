@@ -3,7 +3,11 @@
   call, also when the rows differ in stored state."
   (:require
    [clojure.test :refer :all]
+   [metabase.config.core :as config]
    [metabase.events.test-util :as events.tu]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.warehouse-schema.models.dimension :as dimension]
@@ -35,6 +39,23 @@
   (vec (t2/insert-returning-pks! :model/Table
                                  (for [i (range n)]
                                    {:db_id db-id :name (str "T" i) :active true}))))
+
+(defn- insert-measures-and-segments!
+  "Give each of the Tables with `table-ids`, of the Database with `db-id`, a Measure and a Segment and, where the
+  enterprise code is present, one test of each. Each Table must have a Field."
+  [db-id table-ids]
+  (let [mp         (lib-be/application-database-metadata-provider db-id)
+        creator-id (mt/user->id :crowberto)]
+    (doseq [table-id table-ids]
+      (let [query      (lib/query mp (lib.metadata/table mp table-id))
+            field      (lib.metadata/field mp (first (t2/select-pks-vec :model/Field :table_id table-id)))
+            measure-id (t2/insert-returning-pk! :model/Measure {:name "M" :table_id table-id :creator_id creator-id
+                                                                :definition (lib/aggregate query (lib/count))})
+            segment-id (t2/insert-returning-pk! :model/Segment {:name "S" :table_id table-id :creator_id creator-id
+                                                                :definition (lib/filter query (lib/not-null field))})]
+        (when config/ee-available?
+          (t2/insert! :model/MeasureTest {:measure_id measure-id :name "T" :inputs [] :expectations [] :creator_id creator-id})
+          (t2/insert! :model/SegmentTest {:segment_id segment-id :name "T" :inputs [] :expectations [] :creator_id creator-id}))))))
 
 (defn- counted!
   "The number of statements `thunk` runs."
@@ -127,7 +148,7 @@
                         (counted! #(field/delete-fields! ids)))))]
       (delete! 1)
       (is (= (delete! 2) (delete! 6)))))
-  (testing "deleting Tables with their Fields, some nested"
+  (testing "deleting Tables with their Fields, some nested, and their Measures and Segments with their tests"
     (let [delete! (fn [n]
                     (mt/with-temp [:model/Database {db-id :id} {}]
                       (let [table-ids (insert-tables! db-id n)]
@@ -136,6 +157,7 @@
                             (when (even? i)
                               (t2/insert! :model/Field {:table_id table-id :parent_id (first ids) :name "C" :base_type :type/Integer
                                                         :database_type "INTEGER" :position 0}))))
+                        (insert-measures-and-segments! db-id table-ids)
                         (counted! #(table/delete-tables! table-ids)))))]
       (delete! 1)
       (is (= (delete! 2) (delete! 6))))))
@@ -187,11 +209,12 @@
                                           (range) table-ids))))))]
       (assign! 1)
       (is (= (assign! 2) (assign! 6)))))
-  (testing "deleting Tables with Fields"
+  (testing "deleting Tables with Fields, Measures and Segments with their tests"
     (let [delete! (fn [n]
                     (mt/with-temp [:model/Database {db-id :id} {}]
                       (let [table-ids (insert-tables! db-id n)]
                         (doseq [table-id table-ids] (insert-fields! table-id "F" 2 {}))
+                        (insert-measures-and-segments! db-id table-ids)
                         (counted! #(table/delete-tables! table-ids)))))]
       (delete! 1)
       (is (= (delete! 2) (delete! 6))))))

@@ -80,7 +80,7 @@
   (when join
     (let [{:keys [fields], :as join} (common/normalize-map join)]
       (cond-> join
-        (and (not (keyword? fields)) (empty? fields))
+        (or (nil? fields) (and (coll? fields) (empty? fields)))
         (dissoc :fields)
 
         (seq (:source-metadata join))

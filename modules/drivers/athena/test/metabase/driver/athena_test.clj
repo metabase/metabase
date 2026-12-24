@@ -26,7 +26,7 @@
    [metabase.util.date-2 :as u.date]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData)))
+   (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -82,6 +82,132 @@
   [_driver {:keys [connection]} _options f]
   (f connection))
 
+(deftest ^:parallel fast-active-tables-uses-configured-database-test
+  (testing "when dbname is set, table discovery reads that database and does not list schemas"
+    (let [schemas-called (atom false)
+          tables-called  (atom nil)
+          metadata       (reify DatabaseMetaData
+                           (getSchemas [_ _catalog _pattern]
+                             (reset! schemas-called true)
+                             (empty-metadata-result-set))
+                           (getSchemas [_]
+                             (reset! schemas-called true)
+                             (empty-metadata-result-set)))]
+      (mt/with-dynamic-fn-redefs [athena/get-tables
+                                  (fn [_metadata schema catalog]
+                                    (reset! tables-called [schema catalog])
+                                    [{:table_name "orders" :remarks "Order table"}
+                                     {:table_name "users" :remarks ""}])]
+        (is (= #{{:name "orders" :schema nil :description "Order table"}
+                 {:name "users" :schema nil :description nil}}
+               (#'athena/fast-active-tables :athena metadata {:catalog "AwsDataCatalog"
+                                                              :dbname  "database_name"})))
+        (is (false? @schemas-called))
+        (is (= ["database_name" "AwsDataCatalog"] @tables-called)))))
+  (testing "when dbname is blank, schema listing still runs"
+    (doseq [[catalog expected]
+            [["AwsDataCatalog" [:catalog "AwsDataCatalog" "%"]]
+             [nil [:all]]
+             ["" [:catalog "" "%"]]]]
+      (let [called   (atom nil)
+            metadata (reify DatabaseMetaData
+                       (getSchemas [_ catalog-arg pattern]
+                         (reset! called [:catalog catalog-arg pattern])
+                         (empty-metadata-result-set))
+                       (getSchemas [_]
+                         (reset! called [:all])
+                         (empty-metadata-result-set)))]
+        (is (= #{} (#'athena/fast-active-tables :athena metadata {:catalog catalog})))
+        (is (= expected @called))))))
+
+(defn- schemas-result-set
+  "A `.getSchemas` result with one row for each `[schema catalog]` pair."
+  [schemas]
+  (let [remaining (atom (cons nil schemas))]
+    (reify ResultSet
+      (getMetaData [_]
+        (reify ResultSetMetaData
+          (getColumnCount [_] 2)
+          (getColumnLabel [_ i] (case i 1 "TABLE_SCHEM" 2 "TABLE_CATALOG"))))
+      (next [_] (some? (first (swap! remaining rest))))
+      (^Object getObject [_ ^int i] (nth (first @remaining) (dec i)))
+      (close [_]))))
+
+(deftest ^:parallel fast-active-tables-empty-dbname-keeps-schemas-test
+  (let [metadata (reify DatabaseMetaData
+                   (getSchemas [_ _catalog _pattern]
+                     (schemas-result-set [["raptors" "AwsDataCatalog"] ["songbirds" "AwsDataCatalog"]])))]
+    (mt/with-dynamic-fn-redefs [athena/get-tables (constantly [{:table_name "sightings" :remarks nil}])]
+      (doseq [dbname [nil ""]]
+        (testing (str "each table has the schema that it came from, dbname=" (pr-str dbname))
+          (is (= #{{:name "sightings" :schema "raptors" :description nil}
+                   {:name "sightings" :schema "songbirds" :description nil}}
+                 (#'athena/fast-active-tables :athena metadata {:catalog "AwsDataCatalog" :dbname dbname}))))))))
+
+(deftest ^:parallel fast-active-tables-failing-catalog-throws-test
+  (let [details          {:catalog "AwsDataCatalog" :dbname "raptors"}
+        failing-metadata (reify DatabaseMetaData
+                           (getSchemas [_ _catalog _pattern]
+                             (throw (SQLException. "MetadataException"))))]
+    (testing "when the configured database has tables, a failing schema listing does not matter"
+      (mt/with-dynamic-fn-redefs [athena/get-tables (constantly [{:table_name "sightings" :remarks nil}])]
+        (is (= #{{:name "sightings" :schema nil :description nil}}
+               (#'athena/fast-active-tables :athena failing-metadata details)))))
+    ;; for a MetadataException, the JDBC driver throws from `.getSchemas` but returns no rows from `.getTables`
+    (mt/with-dynamic-fn-redefs [athena/get-tables (constantly [])]
+      (testing "a configured database that does not exist has no tables"
+        (is (= #{}
+               (#'athena/fast-active-tables :athena
+                                            (reify DatabaseMetaData
+                                              (getSchemas [_ _catalog _pattern]
+                                                (schemas-result-set [["songbirds" "AwsDataCatalog"]])))
+                                            details))))
+      (testing "a failing catalog throws, so that sync does not deactivate every table"
+        (is (thrown-with-msg? SQLException #"MetadataException"
+                              (#'athena/fast-active-tables :athena failing-metadata details)))))))
+
+(deftest ^:parallel fast-active-tables-lists-schemas-of-catalog-test
+  (testing "without dbname, returns the tables of every schema of the catalog, and of no other catalog"
+    (let [metadata (reify DatabaseMetaData
+                     (getSchemas [_ _catalog _pattern]
+                       (schemas-result-set [["raptors" "AwsDataCatalog"]
+                                            ["songbirds" "AwsDataCatalog"]
+                                            ["seabirds" "OtherCatalog"]])))
+          tables   {["raptors" "AwsDataCatalog"]   [{:table_name "sightings" :remarks "Raptor sightings"}
+                                                    {:table_name "nests" :remarks ""}]
+                    ["songbirds" "AwsDataCatalog"] [{:table_name "sightings" :remarks nil}]}]
+      (mt/with-dynamic-fn-redefs [athena/get-tables (fn [_metadata schema catalog]
+                                                      (get tables [schema catalog]
+                                                           [{:table_name "unexpected" :remarks nil}]))]
+        (is (= #{{:name "sightings" :schema "raptors" :description "Raptor sightings"}
+                 {:name "nests" :schema "raptors" :description nil}
+                 {:name "sightings" :schema "songbirds" :description nil}}
+               (#'athena/fast-active-tables :athena metadata {:catalog "AwsDataCatalog"})))))))
+
+(deftest ^:parallel describe-database-catalog-test
+  (doseq [[catalog dbname connection-catalog expected-catalog]
+          [[nil "database_name" "AwsDataCatalog" "AwsDataCatalog"]
+           ["" "database_name" "AwsDataCatalog" "AwsDataCatalog"]
+           [" " "database_name" "CustomCatalog" "CustomCatalog"]
+           ["ConfiguredCatalog" "database_name" "AwsDataCatalog" "ConfiguredCatalog"]
+           [nil nil "AwsDataCatalog" nil]
+           ["AwsDataCatalog" nil "CustomCatalog" "AwsDataCatalog"]]]
+    (testing (str "catalog=" (pr-str catalog) ", dbname=" (pr-str dbname))
+      (let [called (atom nil)
+            conn   (reify Connection
+                     (getMetaData [_] nil)
+                     (getCatalog [_] connection-catalog))]
+        (mt/with-dynamic-fn-redefs [driver.conn/effective-details
+                                    (constantly {:catalog catalog :dbname dbname})
+                                    athena/fast-active-tables
+                                    (fn [_driver _metadata details]
+                                      (reset! called details)
+                                      #{})]
+          (is (= {:tables #{}}
+                 (driver/describe-database* ::metadata-test {:connection conn})))
+          (is (= expected-catalog (:catalog @called)))
+          (is (= dbname (:dbname @called))))))))
+
 (deftest ^:parallel describe-table-catalog-test
   (doseq [[catalog dbname connection-catalog expected]
           [[nil "database_name" "AwsDataCatalog" "AwsDataCatalog"]
@@ -105,7 +231,7 @@
           (driver/describe-table ::metadata-test {:connection conn} {:name "birds_seen" :schema nil})
           (is (= [expected dbname] @called)))))))
 
-(deftest sync-test
+(deftest ^:parallel sync-test
   (testing "sync with nested fields"
     (mt/with-dynamic-fn-redefs [athena/run-query (constantly nested-schema)]
       (is (= #{{:name              "key"
@@ -316,7 +442,7 @@
           (is (= ["2022-11-17T12:21:00Z"]
                  (mt/first-row (qp/process-query query)))))))))
 
-(deftest hard-coded-iam-credential-handling
+(deftest ^:parallel hard-coded-iam-credential-handling
   (testing "When not hosted"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly false)]
       (testing "Specifying access-key will not use credential chain"
@@ -444,7 +570,7 @@
               (testing "sync gives the table its fields"
                 (is (pos? (t2/count :model/Field :table_id (:id table), :active true)))))))))))
 
-(deftest describe-table-falls-back-to-describe-on-duplicate-jdbc-columns-test
+(deftest ^:parallel describe-table-falls-back-to-describe-on-duplicate-jdbc-columns-test
   (testing "`describe-table-fields` uses DESCRIBE if the JDBC driver returns duplicate column names (#58441, GHY-3273)"
     (mt/test-driver :athena
       (mt/dataset airports
@@ -540,7 +666,7 @@
       (is (= [["t1" 3] ["t1" 3] ["t2" 5] ["t2" 5] ["t3" 5]]
              @reads-at-field)))))
 
-(deftest describe-fields-matches-describe-table-test
+(deftest ^:parallel describe-fields-matches-describe-table-test
   (mt/test-driver :athena
     (let [db     (driver.u/ensure-lib-database (mt/db))
           tables (t2/select :model/Table :db_id (mt/id), :active true)]
@@ -578,7 +704,7 @@
                                                      :schema-names [schema]))
                    (into #{} (driver/describe-fields :athena (driver.u/ensure-lib-database db)))))))))))
 
-(deftest describe-fields-table-error-test
+(deftest ^:parallel describe-fields-table-error-test
   (mt/test-driver :athena
     (testing "an error in one table's fields skips only that table"
       (let [columns->fields (mt/original-fn #'athena/columns->fields)]
@@ -593,7 +719,7 @@
             (is (contains? table-names "users"))
             (is (not (contains? table-names "venues")))))))))
 
-(deftest get-columns-ordered-by-table-test
+(deftest ^:parallel get-columns-ordered-by-table-test
   (mt/test-driver :athena
     (testing "one `getColumns` call for a schema returns the columns of each table together"
       (let [db          (driver.u/ensure-lib-database (mt/db))
@@ -615,7 +741,7 @@
         (is (seq table-names))
         (is (= (distinct table-names) (dedupe table-names)))))))
 
-(deftest column-name-with-question-mark-test
+(deftest ^:parallel column-name-with-question-mark-test
   (testing "Column name with a question mark in it should be compiled correctly (#44915)"
     (mt/test-driver :athena
       (let [metadata-provider (lib.tu/merged-mock-metadata-provider meta/metadata-provider {:fields [{:id   (meta/id :venues :name)
@@ -666,7 +792,7 @@
                  (str/join "\n" (:query compiled))))))))
 
 ;;; Athena version of [[metabase.query-processor.date-time-zone-functions-test/datetime-diff-mixed-types-test]]
-(deftest datetime-diff-mixed-types-test
+(deftest ^:parallel datetime-diff-mixed-types-test
   (mt/test-driver :athena
     (testing "datetime-diff can compare `date`, `timestamp`, and `timestamp with time zone` args with Athena"
       (mt/with-temp [:model/Card card (qp.test-util/card-with-source-metadata-for-query

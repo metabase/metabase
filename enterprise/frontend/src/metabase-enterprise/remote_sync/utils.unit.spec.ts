@@ -2,11 +2,14 @@ import * as Urls from "metabase/urls";
 import {
   createMockCard,
   createMockCollection,
+  createMockMeasure,
   createMockRemoteSyncActionData,
+  createMockRemoteSyncActionTestData,
   createMockRemoteSyncCardData,
   createMockRemoteSyncCardTestData,
   createMockRemoteSyncDataAppData,
   createMockRemoteSyncDirtyItem,
+  createMockRemoteSyncMeasureTestData,
   createMockRemoteSyncSegmentData,
   createMockRemoteSyncSegmentTestData,
   createMockRemoteSyncTableUserSettingsData,
@@ -26,8 +29,16 @@ describe("getModelIcon", () => {
     expect(getModelIcon("cardtest")).toBe("list");
   });
 
+  it("shows an action test with the list icon", () => {
+    expect(getModelIcon("actiontest")).toBe("list");
+  });
+
   it("shows a segment test with the list icon", () => {
     expect(getModelIcon("segmenttest")).toBe("list");
+  });
+
+  it("shows a measure test with the list icon", () => {
+    expect(getModelIcon("measuretest")).toBe("list");
   });
 });
 
@@ -38,9 +49,21 @@ describe("getItemUrl", () => {
     ).toBeNull();
   });
 
+  it("does not link an action test, since action tests have no page", () => {
+    expect(
+      getItemUrl(createMockRemoteSyncDirtyItem({ model: "actiontest" })),
+    ).toBeNull();
+  });
+
   it("does not link a segment test, since segment tests have no page", () => {
     expect(
       getItemUrl(createMockRemoteSyncDirtyItem({ model: "segmenttest" })),
+    ).toBeNull();
+  });
+
+  it("does not link a measure test, since measure tests have no page", () => {
+    expect(
+      getItemUrl(createMockRemoteSyncDirtyItem({ model: "measuretest" })),
     ).toBeNull();
   });
 
@@ -67,7 +90,7 @@ describe("getItemUrl", () => {
     });
 
     expect(getItemUrl(segment)).toBe(
-      Urls.dataStudioPublishedTableSegment(5, 7),
+      Urls.dataStudioPublishedTableSegment(5, { id: 7, name: "Segment" }),
     );
   });
 
@@ -78,13 +101,15 @@ describe("getItemUrl", () => {
       data: createMockRemoteSyncActionData({ id: 2, model_id: 3 }),
     });
 
-    expect(getItemUrl(action)).toBe(Urls.action({ id: 3 }, 2));
+    expect(getItemUrl(action)).toBe(
+      Urls.action({ id: 3 }, { id: 2, name: "Action" }),
+    );
   });
 
   it("links an action without a model to Data Studio", () => {
     expect(
       getItemUrl(createMockRemoteSyncDirtyItem({ id: 2, model: "action" })),
-    ).toBe(Urls.dataStudioAction(2));
+    ).toBe(Urls.dataStudioAction({ id: 2 }));
   });
 
   it("links a data app to Data Studio by its slug", () => {
@@ -117,6 +142,22 @@ describe("getItemCollections and getItemTable", () => {
     expect(getItemTable(cardTest)).toBeNull();
   });
 
+  it("puts an action test in the collection of its action's model", () => {
+    const sales = createMockCollection({ id: 1, name: "Sales" });
+    const actionTest = createMockRemoteSyncDirtyItem({
+      model: "actiontest",
+      data: createMockRemoteSyncActionTestData({
+        action: createMockRemoteSyncActionData({
+          model_id: 3,
+          model: createMockCard({ id: 3, collection: sales }),
+        }),
+      }),
+    });
+
+    expect(getItemCollections(actionTest)).toEqual([sales]);
+    expect(getItemTable(actionTest)).toBeNull();
+  });
+
   it("puts a segment test in its segment's table, in the collection the table is published in", () => {
     const library = createMockCollection({ id: 2, name: "Library" });
     const table = createMockTable({ id: 5, collection: library });
@@ -129,6 +170,20 @@ describe("getItemCollections and getItemTable", () => {
 
     expect(getItemCollections(segmentTest)).toEqual([library]);
     expect(getItemTable(segmentTest)).toEqual(table);
+  });
+
+  it("puts a measure test in its measure's table, in the collection the table is published in", () => {
+    const library = createMockCollection({ id: 2, name: "Library" });
+    const table = createMockTable({ id: 5, collection: library });
+    const measureTest = createMockRemoteSyncDirtyItem({
+      model: "measuretest",
+      data: createMockRemoteSyncMeasureTestData({
+        measure: createMockMeasure({ table }),
+      }),
+    });
+
+    expect(getItemCollections(measureTest)).toEqual([library]);
+    expect(getItemTable(measureTest)).toEqual(table);
   });
 
   it("puts a segment in its table, in the collection the table is published in", () => {

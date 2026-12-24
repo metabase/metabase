@@ -1,12 +1,15 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupCardDataset,
+  setupDatabaseNotFoundEndpoint,
   setupDatabasesEndpoints,
   setupDependencyGraphEndpoint,
+  setupEnginesEndpoint,
+  setupTableQueryMetadataNotFoundEndpoint,
   setupTableSearchEndpoint,
+  setupTableStoreEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
@@ -160,19 +163,17 @@ function setup({
   searchTables = [],
 }: SetupOpts = {}) {
   // Registered first so that they answer before the static table routes.
-  const updates = editableTable ? setupEditableTable(editableTable) : [];
+  const tableStore = setupTableStoreEndpoints(
+    editableTable ? [editableTable] : [],
+  );
   setupTableSearchEndpoint(searchTables);
 
   setupDatabasesEndpoints(databases);
   setupCardDataset();
   setupDependencyGraphEndpoint({ nodes: [], edges: [] });
-  fetchMock.get("path:/api/setting/engines", {});
-  fetchMock.get(`path:/api/database/${MISSING_ID}`, 404);
-  fetchMock.get(`path:/api/database/${MISSING_ID}/schemas`, 404);
-  fetchMock.get(`path:/api/table/${MISSING_ID}/query_metadata`, {
-    status: 404,
-    body: "Not found.",
-  });
+  setupEnginesEndpoint({});
+  setupDatabaseNotFoundEndpoint(MISSING_ID);
+  setupTableQueryMetadataNotFoundEndpoint(MISSING_ID);
 
   // The plugins read the token features when they initialize, so the
   // settings have to be in place first.
@@ -198,40 +199,11 @@ function setup({
     { initialRoute, storeInitialState: state, withUndos: true },
   );
 
-  return { getPathname: () => router?.location.pathname, updates };
-}
-
-/**
- * Serves the table metadata from a value that only the PUT handler changes,
- * the way the backend stores an update.
- */
-function setupEditableTable(table: Table) {
-  let current = table;
-  const updates: unknown[] = [];
-
-  fetchMock.get(`path:/api/table/${table.id}/query_metadata`, () => current);
-  fetchMock.put(`path:/api/table/${table.id}`, (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
-    updates.push(body);
-    current = applyTableUpdate(current, body);
-    return current;
-  });
-
-  return updates;
-}
-
-function applyTableUpdate(table: Table, body: unknown): Table {
-  if (typeof body !== "object" || body == null) {
-    return table;
-  }
-  const next = { ...table };
-  if ("display_name" in body && typeof body.display_name === "string") {
-    next.display_name = body.display_name;
-  }
-  if ("description" in body && typeof body.description === "string") {
-    next.description = body.description;
-  }
-  return next;
+  return {
+    getPathname: () => router?.location.pathname,
+    getUpdates: () =>
+      editableTable ? tableStore.getUpdateRequests(editableTable.id) : [],
+  };
 }
 
 describe("DataModelV1 in the admin routes (enterprise)", () => {
@@ -571,7 +543,7 @@ describe("DataModelV1 in the admin routes (enterprise)", () => {
     });
 
     it("should be able to update a table in a database without schemas", async () => {
-      const { updates } = setup({
+      const { getUpdates } = setup({
         databases: [SAMPLE_DB, MYSQL_DB],
         editableTable: MYSQL_ORDERS_TABLE,
         initialRoute: `${BASE_PATH}/database/${MYSQL_DB_ID}/schema/${MYSQL_DB_SCHEMA_ID}/table/${MYSQL_ORDERS_TABLE.id}`,
@@ -583,7 +555,7 @@ describe("DataModelV1 in the admin routes (enterprise)", () => {
       await userEvent.tab();
 
       expect(await findToast()).toHaveTextContent("Table name updated");
-      expect(updates).toEqual([{ display_name: "New orders" }]);
+      expect(getUpdates()).toEqual([{ display_name: "New orders" }]);
       expect(nameInput).toHaveValue("New orders");
       await expectStoredAfterReopen({
         tableId: MYSQL_ORDERS_TABLE.id,
@@ -641,7 +613,7 @@ describe("DataModelV1 in the admin routes (enterprise)", () => {
     });
 
     it("should allow changing the table description", async () => {
-      const { updates } = setup({
+      const { getUpdates } = setup({
         editableTable: ORDERS_TABLE,
         initialRoute: `${BASE_PATH}/database/${SAMPLE_DB_ID}/schema/${SAMPLE_DB_SCHEMA_ID}/table/${ORDERS_ID}`,
       });
@@ -653,7 +625,7 @@ describe("DataModelV1 in the admin routes (enterprise)", () => {
       await userEvent.tab();
 
       expect(await findToast()).toHaveTextContent("Table description updated");
-      expect(updates).toEqual([{ description: "New description" }]);
+      expect(getUpdates()).toEqual([{ description: "New description" }]);
       expect(descriptionInput).toHaveValue("New description");
       await expectStoredAfterReopen({
         tableId: ORDERS_ID,
@@ -666,7 +638,7 @@ describe("DataModelV1 in the admin routes (enterprise)", () => {
     });
 
     it("should allow clearing the table description", async () => {
-      const { updates } = setup({
+      const { getUpdates } = setup({
         editableTable: ORDERS_TABLE,
         initialRoute: `${BASE_PATH}/database/${SAMPLE_DB_ID}/schema/${SAMPLE_DB_SCHEMA_ID}/table/${ORDERS_ID}`,
       });
@@ -677,7 +649,7 @@ describe("DataModelV1 in the admin routes (enterprise)", () => {
       await userEvent.tab();
 
       expect(await findToast()).toHaveTextContent("Table description updated");
-      expect(updates).toEqual([{ description: "" }]);
+      expect(getUpdates()).toEqual([{ description: "" }]);
       expect(descriptionInput).toHaveValue("");
       await expectStoredAfterReopen({
         tableId: ORDERS_ID,

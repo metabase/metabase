@@ -5,8 +5,10 @@ import type { ComponentPropsWithoutRef } from "react";
 
 import { TestAppBarLayout } from "__support__/app-bar";
 import { setupEnterprisePlugins } from "__support__/enterprise";
+import { pickColumnAndOperator, typeText } from "__support__/filter-bar";
 import {
   setupAdhocQueryMetadataEndpoint,
+  setupAdhocStatsQueryEndpoint,
   setupAlertsEndpoints,
   setupBookmarksEndpoints,
   setupCardDataset,
@@ -238,6 +240,7 @@ const isSavedCard = (card: Card | UnsavedCard | null): card is Card => {
 
 interface SetupOpts {
   card: Card | UnsavedCard | null;
+  additionalCards?: Card[];
   bookmarks?: Bookmark[];
   dataset?: Dataset;
   database?: Database;
@@ -277,6 +280,7 @@ interface SetupOpts {
 
 export const setup = async ({
   card,
+  additionalCards = [],
   bookmarks = [],
   dataset = createMockDataset(),
   database = TEST_DB,
@@ -321,6 +325,7 @@ export const setup = async ({
   setupUserMetabotPermissionsEndpoint();
   setupDatabasesEndpoints([database]);
   setupCardDataset({ dataset });
+  setupAdhocStatsQueryEndpoint(createMockDataset());
   setupSearchEndpoints([]);
   setupPropertiesEndpoints(createMockSettings(settings));
   setupCollectionsEndpoints({ collections: [] });
@@ -340,13 +345,20 @@ export const setup = async ({
 
   setupAdhocQueryMetadataEndpoint(metadata);
 
-  if (isSavedCard(card)) {
-    setupCardsEndpoints([card]);
+  const savedCards = isSavedCard(card)
+    ? [card, ...additionalCards]
+    : additionalCards;
+  if (savedCards.length > 0) {
+    setupCardsEndpoints(savedCards);
+  }
+  for (const card of savedCards) {
     setupCardQueryMetadataEndpoint(card, metadata);
     setupCardQueryEndpoints(card, dataset, {
       echoParameters: echoQueryParameters,
     });
     setupAlertsEndpoints(card, []);
+  }
+  if (isSavedCard(card)) {
     setupModelIndexEndpoints(card.id, []);
   }
 
@@ -460,7 +472,18 @@ export const waitForQueryToStart = async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 };
 
-const QUERY_RUN_PATH =
+export async function findSummarizeButton() {
+  return within(await screen.findByTestId("qb-header")).findByRole("button", {
+    name: /Summarize/,
+  });
+}
+
+export async function openSummarySidebar() {
+  await userEvent.click(await findSummarizeButton());
+  await screen.findByTestId("summary-sidebar");
+}
+
+export const QUERY_RUN_PATH =
   /^\/api\/(card\/(pivot\/)?\d+\/query|dataset(\/pivot)?)$/;
 
 /**
@@ -508,11 +531,9 @@ export const triggerMetadataChange = async () => {
 export const triggerVisualizationQueryChange = async () => {
   await userEvent.click(screen.getByText("Filter"));
 
-  const popover = screen.getByRole("dialog");
-  await userEvent.click(within(popover).getByText("Total"));
-  const maxInput = within(popover).getByPlaceholderText("Max");
-  await userEvent.type(maxInput, "1000");
-  await userEvent.click(await screen.findByText("Apply filter"));
+  await pickColumnAndOperator("Total", "less than or equal to");
+  await typeText("1000");
+  await userEvent.keyboard("{Enter}");
 };
 
 export const triggerNotebookQueryChange = async () => {

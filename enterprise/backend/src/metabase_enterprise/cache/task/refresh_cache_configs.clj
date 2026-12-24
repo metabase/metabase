@@ -11,11 +11,11 @@
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.query-processor.core :as qp]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent Callable ExecutorService SynchronousQueue ThreadPoolExecutor TimeUnit)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory)
    (org.quartz.spi MutableTrigger)))
 
 (set! *warn-on-reflection* true)
@@ -29,9 +29,7 @@
      10                    ;; max pool size (upper limit)
      100 TimeUnit/SECONDS  ;; keep-alive time for idle threads
      (SynchronousQueue.)   ;; direct handoff
-     (.build
-      (doto (BasicThreadFactory/builder)
-        (.namingPattern "preemptive-caching-thread-pool-%d"))))))
+     (u/thread-factory "preemptive-caching-thread-pool-%d" :daemon? false))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *parameterized-queries-to-rerun-per-card*

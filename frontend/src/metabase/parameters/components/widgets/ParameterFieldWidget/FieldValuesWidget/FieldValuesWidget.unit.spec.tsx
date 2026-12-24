@@ -1,7 +1,14 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupParameterSearchValuesEndpoint } from "__support__/server-mocks";
+import {
+  setupDashboardParameterSearchEndpoint,
+  setupDashboardParameterValuesEndpoint,
+  setupParameterSearchValuesEndpoint,
+  setupParameterValuesEndpoints,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
+import { delay } from "__support__/utils";
+import { reset } from "metabase/redux/dashboard";
 import {
   createMockParameter,
   createMockParameterValues,
@@ -16,7 +23,7 @@ import { getField, state } from "./testMocks.spec";
 
 const setup = (props: Partial<IFieldValuesWidgetProps> = {}) => {
   const onChange = jest.fn();
-  renderWithProviders(
+  const { store } = renderWithProviders(
     <FieldValuesWidget
       value={[]}
       fields={[]}
@@ -26,7 +33,7 @@ const setup = (props: Partial<IFieldValuesWidgetProps> = {}) => {
     />,
     { storeInitialState: state },
   );
-  return { onChange };
+  return { onChange, store };
 };
 
 describe("FieldValuesWidget", () => {
@@ -100,6 +107,87 @@ describe("FieldValuesWidget", () => {
       );
 
       expect(onChange).toHaveBeenLastCalledWith(["9223372036854775807"]);
+    });
+  });
+
+  describe("search mode", () => {
+    it("should restore initial options when search input is cleared", async () => {
+      setupParameterValuesEndpoints(
+        createMockParameterValues({
+          values: [["Gizmo"], ["Widget"]],
+          has_more_values: true,
+        }),
+      );
+      setupParameterSearchValuesEndpoint(
+        "Ga",
+        createMockParameterValues({ values: [["Gadget"]] }),
+      );
+      setup({
+        multi: true,
+        placeholder: "Value",
+        parameter: createMockParameter({
+          values_source_type: "card",
+          values_source_config: { card_id: 1, value_field: ["field", 1, null] },
+          values_query_type: "list",
+        }),
+      });
+
+      const input = await screen.findByRole("combobox");
+      await userEvent.click(input);
+      expect(await screen.findByText("Gizmo")).toBeInTheDocument();
+      await userEvent.type(input, "Ga");
+      expect(await screen.findByText("Gadget")).toBeInTheDocument();
+      expect(screen.queryByText("Gizmo")).not.toBeInTheDocument();
+      await userEvent.clear(input);
+
+      expect(await screen.findByText("Gizmo")).toBeInTheDocument();
+    });
+
+    it("should search query typed after search input is cleared when values cache was emptied", async () => {
+      const parameter = createMockParameter({
+        values_source_type: "card",
+        values_source_config: { card_id: 1, value_field: ["field", 1, null] },
+        values_query_type: "list",
+      });
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: 1,
+        parameterId: parameter.id,
+        parameterValues: createMockParameterValues({
+          values: [["Gizmo"], ["Widget"]],
+          has_more_values: true,
+        }),
+        delay: 1000,
+      });
+      setupDashboardParameterSearchEndpoint({
+        dashboardId: 1,
+        parameterId: parameter.id,
+        parameterValues: createMockParameterValues({
+          values: [["Gadget"], ["Gizmo"], ["Widget"]],
+        }),
+      });
+      const { store } = setup({
+        multi: true,
+        placeholder: "Value",
+        dashboardId: 1,
+        parameter,
+        parameters: [parameter],
+      });
+
+      const input = await screen.findByRole("combobox");
+      await userEvent.click(input);
+      expect(
+        await screen.findByText("Gizmo", undefined, { timeout: 2000 }),
+      ).toBeInTheDocument();
+      await userEvent.type(input, "Ga");
+      expect(await screen.findByText("Gadget")).toBeInTheDocument();
+      store.dispatch(reset());
+      await userEvent.clear(input);
+      await delay(700);
+      await userEvent.paste("Gad");
+
+      expect(
+        await screen.findByText("Gadget", undefined, { timeout: 2000 }),
+      ).toBeInTheDocument();
     });
   });
 

@@ -3,10 +3,15 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  setupAdhocQueryEndpoint,
   setupCollectionByIdEndpoint,
   setupDatabaseEndpoints,
+  setupDependencyGraphsEndpoint,
+  setupGetTableEndpoint,
+  setupListGraphNodeDependentsEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupTablePublishingInfoEndpoint,
+  setupTableStoreEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -126,32 +131,25 @@ function createTable(): Table {
 }
 
 function setupTableBackend() {
-  let table = createTable();
-  fetchMock.get(`path:/api/table/${ORDERS_ID}/query_metadata`, () => table);
-  fetchMock.get(`path:/api/table/${ORDERS_ID}`, () => table);
-  fetchMock.put(`path:/api/table/${ORDERS_ID}`, (call) => {
-    table = { ...table, ...JSON.parse(String(call.options.body)) };
-    return table;
+  const table = createTable();
+  const tableStore = setupTableStoreEndpoints([table]);
+  setupGetTableEndpoint(table, {
+    response: () => tableStore.getTable(table.id),
   });
 }
 
 function setupGraphEndpoints() {
-  fetchMock.get("path:/api/ee/dependencies/graph", (call) => {
-    const params = new URL(call.url).searchParams;
-    const isTable =
-      params.get("id") === String(ORDERS_ID) && params.get("type") === "table";
-    return isTable
-      ? createMockDependencyGraph({ nodes: [TABLE_NODE], edges: [] })
-      : { status: 404 };
-  });
-  fetchMock.get("path:/api/ee/dependencies/graph/dependents", (call) => {
-    const params = new URL(call.url).searchParams;
-    const isTableQuestions =
-      params.get("id") === String(ORDERS_ID) &&
-      params.get("type") === "table" &&
-      params.getAll("dependent-types").includes("card") &&
-      params.getAll("dependent-card-types").includes("question");
-    return isTableQuestions ? [QUESTION_NODE] : [];
+  setupDependencyGraphsEndpoint([
+    {
+      entity: { id: ORDERS_ID, type: "table" },
+      graph: createMockDependencyGraph({ nodes: [TABLE_NODE], edges: [] }),
+    },
+  ]);
+  setupListGraphNodeDependentsEndpoint([QUESTION_NODE], {
+    id: [String(ORDERS_ID)],
+    type: ["table"],
+    "dependent-types": ["card"],
+    "dependent-card-types": ["question"],
   });
 }
 
@@ -170,8 +168,7 @@ function setup(initialRoute: string) {
   setupDatabaseEndpoints(createSampleDatabase({ tables: [] }));
   setupTablePublishingInfoEndpoint(ORDERS_ID, null);
   setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
-  fetchMock.post(
-    "path:/api/dataset",
+  setupAdhocQueryEndpoint(
     createMockDataset({ data: createMockDatasetData({ rows: [] }) }),
   );
 

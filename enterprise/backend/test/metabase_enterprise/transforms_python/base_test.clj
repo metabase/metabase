@@ -47,6 +47,17 @@
     java.io.Closeable
     (close [_])))
 
+(deftest update-polled-python-logs!-test
+  (let [message-log (base/empty-message-log)
+        events      (fn [& msgs] (mapv #(hash-map :message %) msgs))]
+    (testing "polled events are applied while the script runs"
+      (is (true? (base/update-polled-python-logs! message-log (events "a"))))
+      (is (= "a" (base/message-log->string message-log))))
+    (testing "an older polled snapshot does not replace the final events"
+      (#'base/replace-python-logs! message-log (events "a" "b"))
+      (is (false? (base/update-polled-python-logs! message-log (events "a"))))
+      (is (= "a\nb" (base/message-log->string message-log))))))
+
 (deftest run-python-transform-impl!-augments-response-with-row-count-test
   (testing "run-python-transform-impl! sets `:rows-affected` on the python-runner response, sourced from the JSONL output row count"
     (let [jsonl              "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n"

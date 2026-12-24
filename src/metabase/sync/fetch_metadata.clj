@@ -71,7 +71,7 @@
          (log/errorf "Error while fetching metadata with '%s': %s" ~function-name (ex-message e#)))
        (throw e#))))
 
-(defn- do-catalog-read
+(defn do-catalog-read
   "Call `thunk`, a catalog read named `read-name` on `driver`, in a tracing span `sync.catalog.<read-name>` with
   `span-attrs`, and add it to the Prometheus metrics `metabase-sync/catalog-reads` and
   `metabase-sync/catalog-read-ms`, whether it succeeds or throws."

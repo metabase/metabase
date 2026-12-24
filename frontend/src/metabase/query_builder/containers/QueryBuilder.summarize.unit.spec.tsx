@@ -40,7 +40,9 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { setup } from "./test-utils";
+import { getChipLabels } from "../components/view/sidebars/SummarySidebar/tests/wells";
+
+import { openSummarySidebar, setup } from "./test-utils";
 
 registerVisualizations();
 
@@ -247,21 +249,6 @@ function getRowCells() {
 
 async function findHeaderNames(names: string[]) {
   await waitFor(() => expect(getHeaderNames()).toEqual(names));
-}
-
-function getChipLabels(wellId: string) {
-  return within(screen.getByTestId(`summary-well-${wellId}`))
-    .queryAllByTestId("summary-well-item")
-    .map((chip) => chip.textContent);
-}
-
-async function openSummarySidebar() {
-  await userEvent.click(
-    within(screen.getByTestId("qb-header")).getByRole("button", {
-      name: /Summarize/,
-    }),
-  );
-  await screen.findByTestId("summary-sidebar");
 }
 
 async function changeGroupingBucket(chipName: string, bucketName: string) {

@@ -189,6 +189,33 @@
      (delete-auth-identities! (auth-identity.db/auth-identity-ids user-id "emailed-secret-password-reset"))
      (models.session/end-sessions-for-users! [user-id] "password-change" (:ended-by opts)))))
 
+(mu/defn force-password-resets! :- [:set ::lib.schema.id/user]
+  "Lock each of the Users with `user-ids` out until they set a new password, for an admin responding to a compromised
+  account, with a fixed number of statements per partition of the ids.
+
+  Expires their `password` AuthIdentity, so `authenticate` refuses their current password from now on with
+  `:password-reset-required` (see [[metabase.auth-identity.provider/password-reset-required?]]), which lets sign-in tell them why; deletes any
+  outstanding password-reset token, which whoever compromised the account may hold; and ends every session they have,
+  recording `ended-by` as the admin who ended them. Access comes back only through a new reset token, and the reset
+  flow refuses the current password as the new one. [[set-password!]] clears the expiry.
+
+  Returns the ids of the users who had a password to expire. A user who signs in only through SSO has none: their
+  sessions still end, but signing in again is up to their identity provider."
+  [user-ids :- [:sequential ::lib.schema.id/user]
+   ended-by :- [:maybe ::lib.schema.id/user]]
+  ;; atomic for the same reason as `set-password!`: a lockout that ends the sessions but leaves the password working,
+  ;; or the reverse, is not a lockout
+  (t2/with-transaction [_]
+    (let [passwords         (auth-identity.db/auth-identities-for-users user-ids "password")
+          password-user-ids (mapv :user_id passwords)
+          now               (t/instant)]
+      (update-auth-identities! (mapv (fn [{:keys [id]}] {:id id, :expires_at now}) passwords))
+      (when (seq password-user-ids)
+        (delete-auth-identities! (mapv :id (auth-identity.db/auth-identities-for-users password-user-ids
+                                                                                       "emailed-secret-password-reset"))))
+      (models.session/end-sessions-for-users! user-ids "forced-password-change" ended-by)
+      (set password-user-ids))))
+
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/AuthIdentity [_model]

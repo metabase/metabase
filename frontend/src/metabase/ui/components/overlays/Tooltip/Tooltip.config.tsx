@@ -40,6 +40,8 @@ export const tooltipOverrides: MantineThemeOverride["components"] = {
         duration: isTest ? 0 : 200,
       },
       closeDelay: TOOLTIP_CLOSE_DELAY_MS,
+      // jsdom gives every element a 0×0 rect, which floating-ui's hide() reports as clipped.
+      hideDetached: !isTest,
       events: {
         hover: true,
         focus: true,

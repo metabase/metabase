@@ -3,6 +3,8 @@ import Fuse from "fuse.js";
 
 import type * as Lib from "metabase-lib";
 
+import { getDisplayNameWithSeparator } from "../identifier";
+import { tokenAtPos } from "../position";
 import {
   CALL,
   FIELD,
@@ -41,6 +43,19 @@ export function expressionClauseSnippet(clause: Lib.MBQLClauseFunctionConfig) {
       .join(", ") ?? "";
 
   return `${clause.displayName}(${args})`;
+}
+
+export function referenceTokenMatcher(options: { displayLabel: string }[]) {
+  const names = options.map(({ displayLabel }) =>
+    getDisplayNameWithSeparator(displayLabel, " ").toLowerCase(),
+  );
+  function matchesName(text: string) {
+    const prefix = getDisplayNameWithSeparator(text, " ").toLowerCase();
+    return names.some(
+      (name) => name.startsWith(prefix) || name.includes(` ${prefix}`),
+    );
+  }
+  return (source: string, pos: number) => tokenAtPos(source, pos, matchesName);
 }
 
 export function fuzzyMatcher(options: ExpressionSuggestion[]) {

@@ -5,6 +5,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [deferred-tru tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -130,36 +131,47 @@
   "A CacheConfig as selected from the app DB: every column of `:cache_config`."
   ::cache-config.update)
 
+(def ^:private cache-config-properties
+  "The schema of each property of a CacheConfig."
+  {:id                    ms/PositiveInt
+   :model                 ::cache-config.model
+   :model_id              ::cache-config.model-id
+   :created_at            ms/TemporalInstant
+   :updated_at            ms/TemporalInstant
+   :strategy              ::cache-config.strategy
+   :config                ::cache-config.config
+   :state                 ::cache-config.state
+   :invalidated_at        ms/TemporalInstant
+   :next_run_at           ms/TemporalInstant
+   :refresh_automatically :boolean})
+
 (mr/def ::cache-config.update
   "What an update of a CacheConfig takes: its `:id` and the columns to change, each optional, its `model_id` fitting its
   `model` and its strategy columns forming a valid strategy when it holds them."
-  [:map {:closed           true
-         :decode/normalize {:leave check-row}}
-   [:id                    ms/PositiveInt]
-   [:model                 {:optional true} [:maybe ::cache-config.model]]
-   [:model_id              {:optional true} [:maybe ::cache-config.model-id]]
-   [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:strategy              {:optional true} [:maybe ::cache-config.strategy]]
-   [:config                {:optional true} [:maybe ::cache-config.config]]
-   [:state                 {:optional true} [:maybe ::cache-config.state]]
-   [:invalidated_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:next_run_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:refresh_automatically {:optional true} [:maybe :boolean]]])
+  [:merge
+   [:map {:closed true :decode/normalize {:leave check-row}}]
+   (mu/map-of
+    cache-config-properties
+    {:required [:id]
+     :optional [:model :model_id :created_at :updated_at :strategy :config :state :invalidated_at :next_run_at
+                :refresh_automatically]})])
+
+(def ^:private query-cache-properties
+  "The schema of each property of a QueryCache."
+  {:query_hash         [:or bytes? :string]
+   :updated_at         ms/TemporalInstant
+   :results            [:or bytes? :string]
+   :refresh_started_at ms/TemporalInstant})
 
 (mr/def ::query-cache
   "A QueryCache as selected from the app DB: every column of `:query_cache`."
-  [:merge
-   ::query-cache.update
-   [:map {:closed true}]])
+  (mu/map-of
+   query-cache-properties
+   {:optional [:query_hash :updated_at :results :refresh_started_at]}))
 
 (mr/def ::query-cache.update
   "What an update (or insert) of a QueryCache accepts: every column of `:query_cache` except `id`, all optional."
-  [:map {:closed true}
-   [:query_hash         {:optional true} [:maybe [:or bytes? :string]]]
-   [:updated_at         {:optional true} [:maybe ms/TemporalInstant]]
-   [:results            {:optional true} [:maybe [:or bytes? :string]]]
-   [:refresh_started_at {:optional true} [:maybe ms/TemporalInstant]]])
+  ::query-cache)
 
 (mr/def ::temporal
   "A `java.time` instant, date, or date-time."

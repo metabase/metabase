@@ -1,4 +1,4 @@
-(ns metabase-enterprise.advanced-permissions.db
+(ns ^{:instrument/args true} metabase-enterprise.advanced-permissions.db
   "Application database queries for the advanced-permissions module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself."
   (:require

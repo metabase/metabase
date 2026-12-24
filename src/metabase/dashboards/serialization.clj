@@ -18,22 +18,23 @@
 
 (def ^:private export-walkers
   "The dependency walkers for Dashboard rows with database ids."
-  {:mbql                   serialization/export-mbql-dependencies
+  {:parameter-mappings     serialization/export-parameter-mappings-dependencies
    :parameters             serialization/export-parameters-dependencies
    :visualization-settings serialization/export-visualization-settings-dependencies})
 
 (def ^:private import-walkers
   "The dependency walkers for Dashboard entities, which hold references."
-  {:mbql                   serialization/import-mbql-dependencies
+  {:parameter-mappings     serialization/import-parameter-mappings-dependencies
    :parameters             serialization/import-parameters-dependencies
    :visualization-settings serialization/import-visualization-settings-dependencies})
 
 (defn- dashcard-dependencies
   "The dependencies of a dashcard, found with the `walkers` of [[export-walkers]] or [[import-walkers]]."
-  [{:keys [action_id card_id parameter_mappings visualization_settings series]} {:keys [mbql visualization-settings]}]
+  [{:keys [action_id card_id parameter_mappings visualization_settings series]}
+   {:keys [parameter-mappings visualization-settings]}]
   (set
    (concat
-    (mapcat mbql parameter_mappings)
+    (parameter-mappings parameter_mappings)
     (visualization-settings visualization_settings)
     (when card_id   #{[:model/Card card_id]})
     (when action_id #{[:model/Action action_id]})

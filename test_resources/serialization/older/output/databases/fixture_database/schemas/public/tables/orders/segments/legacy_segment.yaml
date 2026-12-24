@@ -1,0 +1,24 @@
+creator_id: user@example.com
+definition:
+  database: Fixture Database
+  stages:
+  - filters:
+    - - '>'
+      - {}
+      - - field
+        - base-type: type/*
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: older_segment_definit
+name: Legacy segment
+serdes/meta:
+- model: Segment

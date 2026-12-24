@@ -187,6 +187,22 @@
                                               {:model    model
                                                :model_id id})))))))))))))
 
+(deftest cache-config-by-id-checks-every-model-test
+  (testing "GET /api/cache with an id write-checks the target of every model it is asked for"
+    (mt/with-premium-features #{:cache-granular-controls}
+      (let [id 987654]
+        (mt/with-temp [:model/Collection  {restricted-id :id} {}
+                       :model/Card        _                   {:id id}
+                       :model/Dashboard   _                   {:id id :collection_id restricted-id}
+                       :model/CacheConfig _                   {:model "dashboard" :model_id id :strategy :nocache :config {}}]
+          (mt/with-non-admin-groups-no-collection-perms restricted-id
+            (testing "the card alone is allowed"
+              (is (= {:data []}
+                     (mt/user-http-request :rasta :get 200 "cache/" :model "question" :id id))))
+            (testing "adding the dashboard with the same id is refused"
+              (is (= "You don't have permissions to do that."
+                     (mt/user-http-request :rasta :get 403 "cache/" :model "question" :model "dashboard" :id id))))))))))
+
 (deftest invalidation-test
   (mt/with-model-cleanup [:model/CacheConfig
                           [:model/QueryCache :updated_at]]

@@ -109,7 +109,7 @@
   (->> (for [{:keys [_file ns]} to-reload]
          (try
            (require ns :reload)
-           (swap! *reload-timestamps assoc ns (System/currentTimeMillis))
+           (swap! *reload-timestamps assoc ns (u/now-epoch-ms))
            [:reloaded ns]
            (catch Exception e
              [:failed {:ns ns :error (.getMessage e)}])))

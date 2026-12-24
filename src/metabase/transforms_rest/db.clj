@@ -1,4 +1,4 @@
-(ns metabase.transforms-rest.db
+(ns ^{:instrument/args true} metabase.transforms-rest.db
   "Application database queries for the transforms-rest module. Every function here is a direct Toucan 2 call
   with no additional logic, so no other namespace in the module runs a query itself."
   (:require

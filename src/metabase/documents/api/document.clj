@@ -9,6 +9,7 @@
    [metabase.documents.models.document :as m.document]
    [metabase.documents.prose-mirror :as prose-mirror]
    [metabase.documents.schema :as documents.schema]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.models.interface :as mi]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.public-sharing.validation :as public-sharing.validation]
@@ -125,24 +126,25 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:document-id"
-  "Returns an existing Document by ID."
-  [{:keys [document-id]} :- [:map {:closed true} [:document-id ms/PositiveInt]]]
+  "Returns an existing Document by ID, a numeric id or an entity id."
+  [{:keys [document-id]} :- [:map {:closed true} [:document-id ms/IdOrEntityId]]]
   ;; `m.document/get-document` already does the 404 and read check internally.
-  (m.document/get-document document-id))
+  (m.document/get-document (eid-translation/->id-or-404 :model/Document document-id)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:document-id"
-  "Updates an existing `Document`."
+  "Updates an existing `Document`. `document-id` is a numeric id or an entity id."
   [{:keys [document-id]} :- [:map {:closed true}
-                             [:document-id ms/PositiveInt]]
+                             [:document-id ms/IdOrEntityId]]
    _query-params
    body :- DocumentUpdateOptions]
   ;; Use a lightweight fetch for the guard: we only need the raw row for the archived, permission, and collection-move
   ;; checks below. Calling `m.document/get-document` here would hydrate unused display fields and record a view.
-  (let [existing-document (api/check-404 (documents.db/document document-id))]
+  (let [existing-document (api/check-404 (documents.db/document
+                                          (eid-translation/->id-or-404 :model/Document document-id)))]
     (when-not (contains? body :archived)
       (api/check-not-archived existing-document))
     (api/update-check existing-document (select-keys body [:collection_id :archived]))
@@ -150,9 +152,11 @@
     (m.document/update-document-with-cards! existing-document body)))
 
 (api.macros/defendpoint :delete "/:document-id" :- ::api/generic-204-no-content
-  "Permanently deletes an archived Document."
-  [{:keys [document-id]} :- [:map {:closed true} [:document-id ms/PositiveInt]]]
-  (let [document (api/check-404 (documents.db/document document-id))]
+  "Permanently deletes an archived Document. `document-id` is a numeric id or an entity id."
+  [{id-or-entity-id :document-id} :- [:map {:closed true}
+                                      [:document-id ms/IdOrEntityId]]]
+  (let [document-id (eid-translation/->id-or-404 :model/Document id-or-entity-id)
+        document    (api/check-404 (documents.db/document document-id))]
     (api/write-check document)
     (when-not (:archived document)
       (let [msg (tru "Document must be archived before it can be deleted.")]
@@ -225,15 +229,13 @@
         new-document (t2/with-transaction [_conn]
                        (when collection_position
                          (collection/maybe-reconcile-collection-position! (select-keys document-data [:collection_id :collection_position])))
-                       (let [new-document-id (:id (first (m.document/create-documents! [document-data])))
-                             card-id-map (copy-cards-for-document! from-document-id new-document-id collection_id)]
-                         (rewire-copied-goals! new-document-id card-id-map)
-                         (when (seq card-id-map)
-                           (m.document/update-documents! [(assoc (m.document/update-cards-in-ast
-                                                                  {:document (:document existing-document)
-                                                                   :content_type (:content_type existing-document)}
-                                                                  card-id-map) :id new-document-id)]))
-                         (m.document/get-document new-document-id)))]
+                       (m.document/get-document
+                        (m.document/create-document-with-embedded-cards!
+                         document-data
+                         (fn [new-document-id]
+                           (let [card-id-map (copy-cards-for-document! from-document-id new-document-id collection_id)]
+                             (rewire-copied-goals! new-document-id card-id-map)
+                             card-id-map)))))]
     new-document))
 
 (api.macros/defendpoint :post "/:from-document-id/copy" :- [:map [:id ::documents.schema/document.id]]

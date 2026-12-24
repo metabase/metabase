@@ -1,0 +1,1 @@
+export { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";

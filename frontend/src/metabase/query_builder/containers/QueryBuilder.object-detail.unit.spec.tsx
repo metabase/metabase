@@ -2,6 +2,11 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import _ from "underscore";
 
+import {
+  getPillTexts,
+  selectTextBeforeCaret,
+  typeText,
+} from "__support__/filter-bar";
 import { setupFieldValuesEndpoint } from "__support__/server-mocks";
 import {
   fireEvent,
@@ -220,6 +225,66 @@ function getJoinedOrdersDataset(query: unknown) {
     },
   });
 }
+
+const ORDERS_WITH_PRODUCTS_COLUMNS: DatasetColumn[] = [
+  ...ORDERS_COLUMNS,
+  createProductsIdDatasetColumn({
+    name: "ID_2",
+    display_name: "Products → ID",
+    field_ref: ["field", PRODUCTS.ID, { "join-alias": "Products" }],
+  }),
+  JOINED_COLUMNS[0],
+];
+
+function createOrderWithProductRow(
+  orderId: number,
+  productId: number,
+  productTitle: string,
+): RowValue[] {
+  const [id, userId, , ...values] = createOrderRow(orderId, 2);
+  return [id, userId, productId, ...values, productId, productTitle];
+}
+
+const ORDERS_WITH_PRODUCTS_ROWS: RowValue[][] = [
+  createOrderWithProductRow(5, 14, "Awesome Concrete Shoes"),
+  createOrderWithProductRow(6, 123, "Mediocre Wooden Bench"),
+  createOrderWithProductRow(7, 105, "Fantastic Wool Shirt"),
+];
+
+const ORDERS_WITH_PRODUCTS_DATASET = createMockDataset({
+  database_id: SAMPLE_DB_ID,
+  status: "completed",
+  row_count: ORDERS_WITH_PRODUCTS_ROWS.length,
+  data: {
+    cols: ORDERS_WITH_PRODUCTS_COLUMNS,
+    rows: ORDERS_WITH_PRODUCTS_ROWS,
+  },
+});
+
+const ORDERS_WITH_PRODUCTS_CARD_HIDING_ORDERS_ID = createMockUnsavedCard({
+  display: "table",
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          joins: [
+            {
+              source: { type: "table", id: PRODUCTS_ID },
+              strategy: "left-join",
+            },
+          ],
+        },
+      ],
+    }),
+  ),
+  visualization_settings: {
+    "table.columns": ORDERS_WITH_PRODUCTS_COLUMNS.map((column) => ({
+      name: column.name,
+      enabled: column.name !== "ID",
+    })),
+  },
+});
 
 function setupOrdersEndpoint() {
   // registered before `setup` does, so this route answers the runs
@@ -444,12 +509,59 @@ function getDetailLabels(detail: HTMLElement, labels: string[]) {
     .map((element) => element.textContent);
 }
 
+type OpenDetailOfFilteredOrdersOpts = {
+  syncWindowLocation?: boolean;
+};
+
+async function openDetailOfFilteredOrders({
+  syncWindowLocation = false,
+}: OpenDetailOfFilteredOrdersOpts = {}) {
+  setupFieldValuesEndpoint(ORDER_QUANTITY_VALUES);
+  setupOrdersEndpoint();
+  const card = createMockUnsavedCard({
+    display: "table",
+    dataset_query: Lib.toJsQuery(
+      Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: ORDERS_ID } }],
+      }),
+    ),
+  });
+  await setup({
+    card,
+    database: AUTO_RUN_DATABASE,
+    dataset: getOrdersDataset(card.dataset_query),
+    syncWindowLocation,
+  });
+  await screen.findByText("Showing 9 rows");
+
+  await userEvent.click(
+    within(screen.getByTestId("table-root")).getByText("Quantity"),
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: /Filter by this column/ }),
+  );
+  const addPopover = await screen.findByTestId("number-filter-picker");
+  await userEvent.click(await within(addPopover).findByLabelText("2"));
+  await userEvent.click(
+    within(addPopover).getByRole("button", { name: "Add filter" }),
+  );
+  expect(await screen.findByText("Showing 6 rows")).toBeInTheDocument();
+
+  await userEvent.click(within(getRow(5)).getByTestId("detail-shortcut"));
+  const detail = await screen.findByTestId("object-detail");
+  expect(
+    within(detail).getByRole("heading", { name: "6" }),
+  ).toBeInTheDocument();
+}
+
 describe("QueryBuilder > object detail", () => {
   beforeEach(() => {
     mockGetBoundingClientRect({ width: 4000, height: 800 });
   });
 
   afterEach(() => {
+    delete window.overrideIsWithinIframe;
+    window.history.replaceState(null, "", "/");
     jest.restoreAllMocks();
   });
 
@@ -732,41 +844,36 @@ describe("QueryBuilder > object detail", () => {
   });
 
   it("keeps the filter header usable while the detail view is open (metabase#66957)", async () => {
-    setupFieldValuesEndpoint(ORDER_QUANTITY_VALUES);
-    setupOrdersEndpoint();
-    const card = createMockUnsavedCard({
-      display: "table",
-      dataset_query: Lib.toJsQuery(
-        Lib.createTestQuery(SAMPLE_PROVIDER, {
-          stages: [{ source: { type: "table", id: ORDERS_ID } }],
-        }),
-      ),
-    });
-    await setup({
-      card,
-      database: AUTO_RUN_DATABASE,
-      dataset: getOrdersDataset(card.dataset_query),
-    });
-    await screen.findByText("Showing 9 rows");
+    await openDetailOfFilteredOrders();
 
+    expect(getPillTexts()).toEqual(["Quantity=2"]);
     await userEvent.click(
-      within(screen.getByTestId("table-root")).getByText("Quantity"),
+      within(screen.getByTestId("filter-pill")).getByText("2"),
     );
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Filter by this column/ }),
-    );
-    const addPopover = await screen.findByTestId("number-filter-picker");
-    await userEvent.click(await within(addPopover).findByLabelText("2"));
-    await userEvent.click(
-      within(addPopover).getByRole("button", { name: "Add filter" }),
-    );
-    expect(await screen.findByText("Showing 6 rows")).toBeInTheDocument();
+    await typeText("3");
+    await userEvent.keyboard("{Enter}");
 
-    await userEvent.click(within(getRow(5)).getByTestId("detail-shortcut"));
-    const detail = await screen.findByTestId("object-detail");
-    expect(
-      within(detail).getByRole("heading", { name: "6" }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(getPillTexts()).toEqual(["Quantity=2, 3"]));
+    await waitFor(() =>
+      expect(getRunQuantityFilterValues().slice(0, 3)).toEqual([
+        null,
+        [2],
+        [2, 3],
+      ]),
+    );
+    // the row count is hidden while the detail view is open
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("object-detail")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(await screen.findByText("Showing 8 rows")).toBeInTheDocument();
+  });
+
+  it("keeps the legacy filter header usable in embedding while the detail view is open (metabase#66957)", async () => {
+    window.overrideIsWithinIframe = true;
+    await openDetailOfFilteredOrders({ syncWindowLocation: true });
 
     const filtersPanel = screen.getByTestId("qb-filters-panel");
     await userEvent.click(
@@ -844,17 +951,11 @@ describe("QueryBuilder > object detail", () => {
     expect(getDetailVisualizationValues().get("ID")).toBe("14");
 
     await userEvent.click(
-      within(screen.getByTestId("qb-filters-panel")).getByText(
-        "ID is less than 15",
-      ),
+      within(screen.getByTestId("filter-pill")).getByText("15"),
     );
-    const picker = await screen.findByTestId("number-filter-picker");
-    const input = within(picker).getByLabelText("Filter value");
-    await userEvent.clear(input);
-    await userEvent.type(input, "10");
-    await userEvent.click(
-      within(picker).getByRole("button", { name: "Update filter" }),
-    );
+    selectTextBeforeCaret(2);
+    await typeText("10");
+    await userEvent.keyboard("{Enter}");
 
     expect(
       await within(screen.getByTestId("pagination-footer")).findByText(
@@ -961,5 +1062,49 @@ describe("QueryBuilder > object detail", () => {
     );
     expect(lastRunFieldIds).not.toContain(ORDERS.ID);
     expect(lastRunFieldIds).toContain(ORDERS.USER_ID);
+  });
+
+  describe("joined primary key with hidden source primary key (metabase#51393)", () => {
+    it("opens clicked row from row shortcut", async () => {
+      const { router } = await setup({
+        card: ORDERS_WITH_PRODUCTS_CARD_HIDING_ORDERS_ID,
+        dataset: ORDERS_WITH_PRODUCTS_DATASET,
+      });
+      const table = await screen.findByTestId("table-root");
+      expect(within(table).getByText("Products → ID")).toBeInTheDocument();
+      expect(within(table).queryByText("ID")).not.toBeInTheDocument();
+
+      await userEvent.click(within(getRow(1)).getByTestId("detail-shortcut"));
+
+      const detail = await screen.findByTestId("object-detail");
+      expect(
+        within(detail).getByRole("heading", { name: "Mediocre Wooden Bench" }),
+      ).toBeInTheDocument();
+      expect(getRow(1)).toHaveClass("active");
+      expect(new URLSearchParams(router.location.search).get("objectId")).toBe(
+        "6",
+      );
+    });
+
+    it("opens clicked row from View details", async () => {
+      const { router } = await setup({
+        card: ORDERS_WITH_PRODUCTS_CARD_HIDING_ORDERS_ID,
+        dataset: ORDERS_WITH_PRODUCTS_DATASET,
+      });
+      await screen.findByText("Fantastic Wool Shirt");
+
+      await userEvent.click(within(getCell(2, "SUBTOTAL")).getByText("37.65"));
+      const clickActions = await screen.findByTestId("click-actions-view");
+      await userEvent.click(within(clickActions).getByText("View details"));
+
+      const detail = await screen.findByTestId("object-detail");
+      expect(
+        within(detail).getByRole("heading", { name: "Fantastic Wool Shirt" }),
+      ).toBeInTheDocument();
+      expect(getRow(2)).toHaveClass("active");
+      expect(new URLSearchParams(router.location.search).get("objectId")).toBe(
+        "7",
+      );
+    });
   });
 });

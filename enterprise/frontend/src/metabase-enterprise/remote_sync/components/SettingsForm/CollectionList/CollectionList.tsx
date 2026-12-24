@@ -17,7 +17,7 @@ export function CollectionList({
   collections,
 }: CollectionListProps) {
   const [{ value }, , { setValue }] =
-    useField<Record<RegularCollectionId, boolean>>("collections");
+    useField<Record<RegularCollectionId, boolean>>("collectionIds");
 
   return (
     <Input.Wrapper label={title} description={description} labelElement="div">

@@ -1,3 +1,4 @@
+import type { UndoHistoryState } from "metabase/common/undo-history";
 import type { Widget } from "metabase/viz-core";
 import type { ExpressionClause } from "metabase-lib";
 import type {
@@ -7,6 +8,7 @@ import type {
   Field,
   NativeQuerySnippet,
   ParameterValuesMap,
+  UnsavedCard,
 } from "metabase-types/api";
 
 export type QueryModalType =
@@ -122,6 +124,13 @@ export interface QueryBuilderParentEntityState {
   isEditing: boolean;
 }
 
+/** A question state that undo and redo restore. */
+export type QuestionHistorySnapshot = {
+  card: Card | UnsavedCard;
+  parameterValues: ParameterValuesMap;
+  summaryGeneratedExpressions: SummaryGeneratedExpression[];
+};
+
 export interface QueryBuilderState {
   uiControls: QueryBuilderUIControls;
   pendingMetabotCard: PendingMetabotCard | null;
@@ -151,8 +160,11 @@ export interface QueryBuilderState {
   metadataDiff: Record<string, Partial<Field>>;
 
   currentState: {
-    card: Card;
+    card: Card | UnsavedCard;
     cardId?: number;
-    serializedCard: string;
+    objectId?: number | string;
+    questionVisitId?: string;
   } | null;
+
+  history: UndoHistoryState<QuestionHistorySnapshot>;
 }

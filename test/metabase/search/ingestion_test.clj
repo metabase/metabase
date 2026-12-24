@@ -6,7 +6,9 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.models.interface :as mi]
    [metabase.queries.models.card :as card]
+   [metabase.queue-listener.core :as queue-listener]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
@@ -132,6 +134,113 @@
     (let [spec {:attrs {:native-query {:fn (fn [_] (throw (ex-info "boom" {})))}}}]
       (is (= {:native_query nil}
              (#'search.ingestion/execute-all-function-attrs spec {}))))))
+
+(deftest rebuild-function-attribute-failure-test
+  (binding [search.ingestion/*fail-on-error* true]
+    (testing "a required attribute failure aborts a rebuild"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                            (#'search.ingestion/execute-all-function-attrs
+                             {:attrs {:native-query {:fn (fn [_] (throw (ex-info "boom" {})))}}} {}))))
+    (testing "an optional attribute still propagates interruption through a wrapper"
+      (is (thrown-with-msg? InterruptedException #"cancelled"
+                            (#'search.ingestion/execute-all-function-attrs
+                             {:attrs {:native-query {:fn             (fn [_]
+                                                                       (throw (ex-info "wrapper" {}
+                                                                                       (InterruptedException. "cancelled"))))
+                                                     :omit-on-error? true}}}
+                             {}))))))
+
+(deftest rebuild-skips-failed-documents-within-budget-test
+  (let [records (fn [n] (for [id (range n)] {:id id, :model "card"}))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [m _]
+                                                              (if (zero? (:id m))
+                                                                (throw (ex-info "bad document" {}))
+                                                                m))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a rebuild skips a document that fails to build"
+          (is (= (range 1 20)
+                 (map :id (into [] (#'search.ingestion/query->documents (records 20)))))))))
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [_ _] (throw (ex-info "bad document" {})))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a rebuild aborts once more documents fail than it allows"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 11 of 11 documents"
+                                (into [] (#'search.ingestion/query->documents (records 11))))))))))
+
+(deftest rebuild-isolates-a-failed-batch-attribute-test
+  (let [batch-attrs (fn [records]
+                      (if (some (comp #{2} :id) records)
+                        (throw (ex-info "bad record in batch" {}))
+                        (repeat (count records) {:batch_value true})))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/execute-batch-function-attrs batch-attrs
+                                search.ingestion/->document (fn
+                                                              ([m] (assoc m :batch-results (first (batch-attrs [m]))))
+                                                              ([m batch-results] (assoc m :batch-results batch-results)))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a failed batch attribute fails only the documents whose own values fail"
+          (is (= [{:id 1, :model "card", :batch-results {:batch_value true}}
+                  {:id 3, :model "card", :batch-results {:batch_value true}}]
+                 (into [] (#'search.ingestion/query->documents
+                           (for [id [1 2 3]] {:id id, :model "card"}))))))))))
+
+(deftest rebuild-budget-grows-with-the-document-count-test
+  (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [m _]
+                                                            (if (< (:id m) 15)
+                                                              (throw (ex-info "bad document" {}))
+                                                              m))]
+    (binding [search.ingestion/*fail-on-error* true]
+      (testing "up to 10 documents may fail, however small the rebuild"
+        (is (= 5 (count (into [] (#'search.ingestion/query->documents
+                                  (for [id (range 5 20)] {:id id, :model "card"})))))))
+      (testing "1% of a large rebuild may fail, beyond the floor of 10"
+        (is (= 1485 (count (into [] (#'search.ingestion/query->documents
+                                     (for [id (range 1500)] {:id id, :model "card"})))))))
+      (testing "one more failure than 1% aborts"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 15 of 1400 documents"
+                              (into [] (#'search.ingestion/query->documents
+                                        (for [id (range 1400)] {:id id, :model "card"})))))))))
+
+(deftest rebuild-survives-a-failed-attribute-query-test
+  (testing "A failed attribute query does not abort the transaction that streams a rebuild's records"
+    (binding [search.ingestion/*fail-on-error* true]
+      (mt/with-dynamic-fn-redefs [search.ingestion/execute-batch-function-attrs
+                                  (fn [records]
+                                    (t2/query {:select [:*] :from [:no_such_table_for_search_attributes]})
+                                    (repeat (count records) {}))
+                                  search.ingestion/->document (fn
+                                                                ([m] m)
+                                                                ([m _] m))]
+        (t2/with-transaction [_conn]
+          (is (= [1 2 3]
+                 (map :id (into [] (#'search.ingestion/query->documents
+                                    (for [id [1 2 3]] {:id id, :model "card"}))))))
+          (testing "and the transaction can still query"
+            (is (= 1 (:one (t2/query-one {:select [[1 :one]]}))))))))))
+
+(deftest rebuild-indexes-card-with-malformed-native-query-test
+  (binding [search.ingestion/*disable-updates* true
+            search.ingestion/*fail-on-error*   true]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Legacy SQL card"}]
+      (t2/update! (t2/table-name :model/Card) :id card-id {:dataset_query "{}", :query_type "native"})
+      (let [[document] (into [] (#'search.ingestion/query->documents
+                                 (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))]
+        (is (= "Legacy SQL card" (:name document)))
+        (is (nil? (:native_query document)))))))
+
+(deftest rebuild-propagates-interruption-from-native-query-decoding-test
+  (binding [search.ingestion/*disable-updates* true
+            search.ingestion/*fail-on-error*   true]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Legacy SQL card"}]
+      (t2/update! (t2/table-name :model/Card) :id card-id {:dataset_query "{}", :query_type "native"})
+      (mt/with-dynamic-fn-redefs [mi/json-out-without-keywordization
+                                  (fn [_]
+                                    (throw (ex-info "Read interrupted" {} (InterruptedException. "cancelled"))))]
+        (try
+          (is (thrown-with-msg? InterruptedException #"cancelled"
+                                (into [] (#'search.ingestion/query->documents
+                                          (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))))
+          (finally
+            ;; The document builder restores the interrupt; clear it so it does not reach the fixture cleanup.
+            (Thread/interrupted)))))))
 
 (deftest execute-all-function-attrs-metric-reference-cycle-test
   (testing "a card whose metric references form a cycle yields a document without temporal keys, instead of throwing (#74954)"
@@ -407,7 +516,7 @@
             (is (= [update later-update] @indexed)))
           (finally
             (deliver release-batch true)
-            (queue/stop-listening! listener-name)))))))
+            (queue-listener/stop-listening! listener-name)))))))
 
 (deftest await-pending-updates-after-ingestion-error-test
   (let [listener-name (str (random-uuid))
@@ -426,7 +535,7 @@
           (is (true? (search.ingestion/await-pending-updates! 2000)))
           (is (true? (deref attempted 2000 ::timeout)))
           (finally
-            (queue/stop-listening! listener-name)))))))
+            (queue-listener/stop-listening! listener-name)))))))
 
 (deftest after-commit-runs-steps-on-the-committing-thread-test
   (testing "after-commit! steps run on the thread that commits, before the transaction returns, and start no thread"

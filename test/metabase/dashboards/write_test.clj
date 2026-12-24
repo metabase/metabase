@@ -57,3 +57,25 @@
                        {:is_creation false :object {:cards [{:card_id copied-card}]}}]
                       revisions))
               (is (= [:dashboard-create :dashboard-add-cards] topics)))))))))
+
+(deftest revert-archived-dashboard-with-question-to-revision-in-other-collection-test
+  (testing "Revert of an archived Dashboard to a live revision in another Collection restores it and its question there"
+    (mt/with-temp [:model/Collection    {c1 :id}           {}
+                   :model/Collection    {c2 :id}           {}
+                   :model/Dashboard     {dashboard-id :id} {:collection_id c1}
+                   :model/Card          {question-id :id}  {:dashboard_id  dashboard-id
+                                                            :collection_id c1
+                                                            :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}
+                   :model/DashboardCard _                  {:dashboard_id dashboard-id :card_id question-id}]
+      (mt/with-model-cleanup [:model/Revision]
+        (let [url (str "dashboard/" dashboard-id)]
+          (mt/user-http-request :crowberto :put 200 url {:name "In first collection"})
+          (let [revision-id (t2/select-one-pk :model/Revision :model "Dashboard" :model_id dashboard-id {:order-by [[:id :desc]]})]
+            (mt/user-http-request :crowberto :put 200 url {:collection_id c2})
+            (mt/user-http-request :crowberto :put 200 url {:archived true})
+            (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                  {:entity "dashboard" :id dashboard-id :revision_id revision-id})
+            (is (= {:dashboard {:archived false :collection_id c1}
+                    :question  {:archived false :collection_id c1}}
+                   {:dashboard (t2/select-one [:model/Dashboard :archived :collection_id] :id dashboard-id)
+                    :question  (t2/select-one [:model/Card :archived :collection_id] :id question-id)}))))))))

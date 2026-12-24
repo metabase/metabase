@@ -13,7 +13,6 @@
 (def ^:private pinned-open-maps
   "The registry key of every `{:closed false}` map a request can reach."
   #{:metabase-enterprise.action-v2.api/api-action-expression
-    :metabase.agent-api.schema/query-object
     :metabase.analytics.api.metaplow-proxy/track-envelope
     :metabase.analytics.api.metaplow-proxy/track-payload
     :metabase.channel.schema/bug-report.object

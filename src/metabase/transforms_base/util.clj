@@ -263,7 +263,7 @@
   [driver :- :keyword
    schema :- [:maybe :string]]
   (let [max-len   (max 1 (or (driver/table-name-length-limit driver) Integer/MAX_VALUE))
-        timestamp (str (System/currentTimeMillis))
+        timestamp (str (u/now-epoch-ms))
         prefix    (str transform-temp-table-prefix "_")
         available (- max-len (count prefix))
         ;; If we don't have enough space, take the later digits of the timestamp
@@ -1037,9 +1037,9 @@
   [database_id schema table])
 
 (mu/defn- missing-table-id? :- :boolean
-  "Returns true if `v` is a source table ref map that needs table_id lookup."
+  "Returns true if `v` is a source table ref map that names a Table and needs table_id lookup."
   [v :- ::source-table-entry]
-  (and (map? v) (nil? (:table_id v))))
+  (and (nil? (:table_id v)) (some? (:database_id v)) (some? (:table v))))
 
 (mr/def ::source-table-entry
   "A source table entry in the array format. Combines alias with table reference. Callers may supply just

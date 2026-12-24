@@ -16,6 +16,7 @@ import type { ParentedMessage } from "metabase/metabot/utils/message-tree";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type {
+  ExtractSourcesResponse,
   GenerateCustomExpressionResponse,
   LlmConnectionModels,
   LlmProviderConnection,
@@ -366,6 +367,23 @@ export function setupMetabotSlackSettingsEndpointWithError(
   );
 }
 
+/**
+ * Answers `POST /api/metabot/source-feedback` with 204.
+ */
+export function setupMetabotSourceFeedbackEndpoint() {
+  fetchMock.post("path:/api/metabot/source-feedback", 204);
+}
+
+/**
+ * Answers `POST /api/llm/extract-sources` with `response`.
+ */
+export function setupExtractSourcesEndpoint(
+  response: ExtractSourcesResponse,
+  { delay }: { delay?: number } = {},
+) {
+  fetchMock.post("path:/api/llm/extract-sources", response, { delay });
+}
+
 const LLM_PROVIDER_TYPES_ROUTE_NAME = "llm-provider-types";
 
 export function setupLlmProviderTypesEndpoint(
@@ -551,13 +569,29 @@ export function setupMcpToolPermissionsEndpoint(
 
 const UPDATE_MCP_TOOL_PERMISSIONS_ROUTE_NAME = "update-mcp-tool-permissions";
 
+/**
+ * Replaces the route of an earlier call. A promise holds the answer until the
+ * test resolves it.
+ */
 export function setupUpdateMcpToolPermissionsEndpoint(
-  response: McpToolPermissionsResponse,
+  response: McpToolPermissionsResponse | Promise<McpToolPermissionsResponse>,
 ) {
   fetchMock.removeRoute(UPDATE_MCP_TOOL_PERMISSIONS_ROUTE_NAME);
   fetchMock.put("path:/api/ee/ai-controls/mcp-permissions", response, {
     name: UPDATE_MCP_TOOL_PERMISSIONS_ROUTE_NAME,
   });
+}
+
+/** Replaces the route of `setupUpdateMcpToolPermissionsEndpoint`. */
+export function setupUpdateMcpToolPermissionsEndpointWithError({
+  status = 500,
+}: { status?: number } = {}) {
+  fetchMock.removeRoute(UPDATE_MCP_TOOL_PERMISSIONS_ROUTE_NAME);
+  fetchMock.put(
+    "path:/api/ee/ai-controls/mcp-permissions",
+    { status, body: {} },
+    { name: UPDATE_MCP_TOOL_PERMISSIONS_ROUTE_NAME },
+  );
 }
 
 const ENABLE_ADVANCED_MCP_TOOL_PERMISSIONS_ROUTE_NAME =

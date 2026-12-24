@@ -233,6 +233,23 @@
           (permissions.path/collection-readwrite-path collection-or-root)])
         #{})))
 
+(mu/defn collection-read-grants :- [:set [:tuple ms/PositiveInt permissions.path/CollectionOrID]]
+  "The `[group-id collection-or-id]` pairs of `group-ids` and `collections-or-ids` in which the group holds a stored read
+  or read-write permission row for the collection, read at once. Reflects explicit grant rows only, like
+  [[collection-read-access-group-ids]]."
+  [group-ids          :- [:sequential ms/PositiveInt]
+   collections-or-ids :- [:sequential permissions.path/CollectionOrID]]
+  (if (and (seq group-ids) (seq collections-or-ids))
+    (let [object->collection (into {}
+                                   (mapcat (fn [collection-or-id]
+                                             [[(permissions.path/collection-read-path collection-or-id) collection-or-id]
+                                              [(permissions.path/collection-readwrite-path collection-or-id) collection-or-id]]))
+                                   collections-or-ids)]
+      (into #{}
+            (map (fn [[group-id object]] [group-id (object->collection object)]))
+            (permissions.db/held-permission-pairs group-ids (vec (keys object->collection)))))
+    #{}))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               ENTITY + LIFECYCLE                                               |
 ;;; +----------------------------------------------------------------------------------------------------------------+

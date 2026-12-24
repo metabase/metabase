@@ -15,6 +15,7 @@
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -75,6 +76,16 @@
 (deftest bogus-token-rejected-test
   (mt/client :post 401 "session/mfa/verify" {:challenge_token "not-a-real-token" :code "000000"}))
 
+(deftest password-login-disabled-issues-no-challenge-test
+  (with-enrolled-rasta! [_secret]
+    (testing "POST /api/session with password login disabled gives a right password no MFA challenge"
+      (mt/with-premium-features #{:multi-factor-auth :disable-password-login}
+        (mt/with-temporary-setting-values [google-auth-client-id "pretend-client-id.apps.googleusercontent.com"
+                                           google-auth-enabled   true
+                                           enable-password-login false]
+          (is (= {:errors {:password "did not match, or password login is disabled"}}
+                 (mt/client :post 401 "session" (mt/user->credentials :rasta)))))))))
+
 (deftest expired-challenge-token-rejected-test
   (with-enrolled-rasta! [secret]
     (testing "a challenge token past its 5-minute TTL is rejected even with a valid code"
@@ -83,7 +94,7 @@
                                      :provider "password"
                                      :purpose  "mfa-challenge"
                                      :jti      (str (random-uuid))
-                                     :exp      (- (quot (System/currentTimeMillis) 1000) 10)}
+                                     :exp      (- (u/now-epoch-seconds) 10)}
                                     (session.settings/mfa-challenge-signing-key)
                                     {:alg :hs256})]
         (mt/client :post 401 "session/mfa/verify"
@@ -141,7 +152,7 @@
       ;; the first verify consumed the current time step; use the +1 step (inside the ±1
       ;; validation window, strictly greater than the consumed step) so replay protection passes
       (let [challenge (mt/client :post 200 "session" (mt/user->credentials :rasta))
-            code      (totp/code-for-unix-time secret (+ (quot (System/currentTimeMillis) 1000) 30))
+            code      (totp/code-for-unix-time secret (+ (u/now-epoch-seconds) 30))
             response  (mt/client-real-response :post 200 "session/mfa/verify"
                                                {:challenge_token (:challenge_token challenge)
                                                 :code      code})]

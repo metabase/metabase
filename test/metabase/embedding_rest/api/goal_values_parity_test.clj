@@ -8,6 +8,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.embedding-rest.api.embed-test :as embed-test]
+   [metabase.embedding.jwt-test :as jwt-test]
    [metabase.test :as mt]))
 
 (def ^:private embedding-params
@@ -17,7 +18,7 @@
   {:id tag-name :name tag-name :display-name tag-name :type :number})
 
 (def ^:private route-pairs
-  "Each chart route and its goal route, as fns of the signed token and the fixture."
+  "Each chart route and its goal route, as fns of the token and the fixture."
   {:embed-card       {:preview? false
                       :chart    (fn [token _] (str "embed/card/" token "/query"))
                       :goal     (fn [token _] (str "embed/card/" token "/goal-values"))}
@@ -51,7 +52,7 @@
     :expected 400}
    {:label    "expired token"
     :claims   #(assoc % :exp (buddy-util/to-timestamp (t/minus (t/instant) (t/days 1))))
-    :expected 400}
+    :expected {:embed-card 400, :embed-dashcard 400, :preview-card 202, :preview-dashcard 202}}
    {:label    "enable_embedding false"
     :around   (fn [thunk {:keys [card-id dashboard-id]}]
                 (mt/with-temp-vals-in-db :model/Card card-id {:enable_embedding false}
@@ -134,7 +135,8 @@
                            (or (not (:dashcard? bad-input)) (:dashcard? pair)))]
           (testing (format "%s, %s" label pair-name)
             (let [fixture (cond-> fixture (:fixture bad-input) ((:fixture bad-input)))
-                  token   ((or sign embed-test/sign) ((or claims identity) (base-claims pair fixture)))
+                  token   ((or sign (if (:preview? pair) jwt-test/unsecured-token embed-test/sign))
+                           ((or claims identity) (base-claims pair fixture)))
                   user    (or user :crowberto)
                   run     (fn []
                             [(request user (chart token fixture))
@@ -172,4 +174,6 @@
               (let [claims (cond-> (base-claims pair fixture)
                              preview? (assoc :_embedding_params {:tenant "locked"}))]
                 (is (= {:card {goal-id {:status "failed" :error_type "withheld"}}}
-                       (mt/user-http-request :crowberto :get 202 (goal (embed-test/sign claims) fixture))))))))))))
+                       (mt/user-http-request :crowberto :get 202
+                                             (goal ((if preview? jwt-test/unsecured-token embed-test/sign) claims)
+                                                   fixture))))))))))))

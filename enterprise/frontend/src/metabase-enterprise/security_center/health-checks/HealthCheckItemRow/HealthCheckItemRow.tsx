@@ -1,23 +1,16 @@
-import { Link } from "metabase/common/components/Link";
-import { Button, FixedSizeIcon, Flex, Group, Stack, Text } from "metabase/ui";
-import type { HealthCheckId, HealthCheckItem } from "metabase-types/api";
+import { FixedSizeIcon, Flex, Group, Stack, Text } from "metabase/ui";
+import type { HealthCheckItem } from "metabase-types/api";
 
-import { getHealthCheckItemAction, getStatusInfo } from "../utils";
+import { getStatusInfo } from "../utils";
 
 const ROW_LINE_HEIGHT = "1.25rem";
 
 type HealthCheckItemRowProps = {
-  checkId: HealthCheckId;
   item: HealthCheckItem;
 };
 
-export const HealthCheckItemRow = ({
-  checkId,
-  item,
-}: HealthCheckItemRowProps) => {
+export const HealthCheckItemRow = ({ item }: HealthCheckItemRowProps) => {
   const { label, icon, iconColor } = getStatusInfo(item.status);
-  const action =
-    item.status === "pass" ? null : getHealthCheckItemAction(checkId, item);
 
   return (
     <Group
@@ -43,13 +36,6 @@ export const HealthCheckItemRow = ({
           </Text>
         )}
       </Stack>
-      {action && (
-        <Flex align="center">
-          <Button component={Link} to={action.url} variant="subtle">
-            {action.label}
-          </Button>
-        </Flex>
-      )}
     </Group>
   );
 };

@@ -1,0 +1,14 @@
+description: text
+entity_id: dangling_000000000020
+job_tags:
+- entity_id: transformjobtran_0100
+  position: 0
+  tag_id: missing_0000000000332
+- entity_id: transformjobtran_0101
+  position: 1
+  tag_id: tag_00000000000000001
+name: Transform job every key
+schedule: 0 0 0 * * ? *
+ui_display_type: cron/raw
+serdes/meta:
+- model: TransformJob

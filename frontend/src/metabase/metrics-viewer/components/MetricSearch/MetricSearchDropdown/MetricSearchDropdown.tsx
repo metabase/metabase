@@ -10,6 +10,7 @@ import {
 import { useUnmount } from "react-use";
 import { t } from "ttag";
 
+import { useGetLibraryChildCollectionByType } from "metabase/common/collections/hooks";
 import {
   EntityPickerModal,
   MiniPicker,
@@ -19,7 +20,6 @@ import type {
   MiniPickerItem,
   MiniPickerPickableItem,
 } from "metabase/common/components/Pickers/MiniPicker/types";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { MenuProps } from "metabase/ui";
 import type { SearchRequest } from "metabase-types/api";
 
@@ -64,7 +64,7 @@ export const MetricSearchDropdown = forwardRef<
   const [isBrowsing, setIsBrowsing] = useState(false);
 
   const { data: libraryMetricsCollection, isLoading: isLoadingLibraryMetrics } =
-    PLUGIN_LIBRARY.useGetLibraryChildCollectionByType({
+    useGetLibraryChildCollectionByType({
       type: "library-metrics",
     });
 

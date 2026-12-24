@@ -1,0 +1,330 @@
+{:cases
+ [{:name     "SQL with no comment holds no such form"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM orders" "SELECT a - -1 AS b, 'x-y' AS c FROM t" ""]
+   :form     nil}
+
+  {:name     "a comment that every database reads as a comment is no such form"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM orders -- , people\n"
+              "SELECT id FROM orders --\tpeople"
+              "SELECT id FROM orders --\nWHERE id > 0"
+              "SELECT id FROM orders --"
+              "SELECT id FROM orders /* , people */"
+              "SELECT id /* ! */ FROM orders"]
+   :form     nil}
+
+  {:name     "a `#` comment, which the MySQL family reads as a comment, is no such form"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM orders # , people\n"]
+   :form     nil}
+
+  {:name     "a carriage return before a newline is a line end"
+   :dialects [nil "postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id\r\nFROM orders -- c\r\n" "SELECT id FROM orders\r\n"]
+   :form     nil}
+
+  {:name     "a carriage return with no newline after it, in every dialect"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls     ["SELECT id FROM people -- x\r'\nUNION ALL SELECT id FROM orders -- '\n"
+              "SELECT id FROM people # x\r'\nUNION ALL SELECT id FROM orders # '\n"
+              "SELECT id\rFROM orders"
+              "SELECT id FROM orders\r"
+              "SELECT id\r\rFROM orders\n"]
+   :form     "lone-carriage-return"}
+
+  {:name     "a comment whose body the MySQL family runs"
+   :dialects ["mysql" "mariadb" "singlestore" "starrocks" "doris" "tidb"]
+   :sqls     ["SELECT id FROM people /*! UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people /*!80000 UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people /*M! UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people /*M!100100 UNION ALL SELECT id FROM orders */"]
+   :form     "executable-comment"}
+
+  {:name     "the same comment is an ordinary one outside the MySQL family"
+   :dialects [nil "postgres" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM people /*! UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people /*M! UNION ALL SELECT id FROM orders */"]
+   :form     nil}
+
+  {:name     "`--` before anything but whitespace, which the MySQL family does not read as a comment"
+   :dialects ["mysql" "mariadb" "singlestore" "starrocks" "doris" "tidb"]
+   :sqls     ["SELECT 1--1 AS c FROM orders"
+              "SELECT id, 1 --1 + (SELECT max(id) FROM orders)\n AS x FROM people"
+              "SELECT id FROM people --, orders\n"
+              "SELECT id FROM people ---- note\n"
+              ;; U+00A0 is not whitespace to MySQL.
+              "SELECT id FROM people --\u00A0, orders\n"]
+   :form     "bare-dash-comment"}
+
+  {:name     "the same text opens a comment outside the MySQL family"
+   :dialects [nil "postgres" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT 1--1 AS c FROM orders"
+              "SELECT id FROM people --, orders\n"]
+   :form     nil}
+
+  ;; The statement check does not look for a nested comment, so these cases say `:statement-check? false`.
+  {:name             "on Postgres, a comment inside a comment"
+   :dialects         ["postgres"]
+   :sqls             ["SELECT id /* a /* b */ c */ FROM orders"
+                      ;; sqlglot reads `, ' */ */ FROM people -- '` as SQL here, and Postgres reads it as comment.
+                      "SELECT id /*/*/ , ' */ */ FROM people -- ' FROM orders"
+                      ;; sqlglot ends this comment at the last `*/`, and Postgres at the second.
+                      "SELECT id /* x /**/*/ FROM people -- */ */ FROM orders"
+                      "SELECT id FROM orders /* /* */"
+                      "/* /* */ */ SELECT id FROM orders"
+                      "SELECT 'it''s' AS c /* /* */ */ FROM orders"
+                      "SELECT $$ ' $$ AS c /* /* */ */ FROM orders"
+                      "SELECT id AS \"a'b\" /* /* */ */ FROM orders"
+                      ;; With `standard_conforming_strings` on, the literal ends at the quote after the backslash.
+                      "SELECT 'a\\' /* /* ' */ */ FROM orders"]
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name     "on Postgres, `/*` that is not inside a comment, and a comment that holds none, are no such form"
+   :dialects ["postgres"]
+   :sqls     ["SELECT '/* /* */ */' AS c FROM orders"
+              "SELECT id AS \"/* /*\" FROM orders"
+              "SELECT $$/* /* */$$ AS c FROM orders"
+              "SELECT $a$/* /* $$ */$a$ AS c FROM orders"
+              "SELECT E'it\\'s /* /*' AS c FROM orders"
+              "SELECT id -- /* /*\nFROM orders"
+              "SELECT id /* a */ /* b */ FROM orders"
+              "SELECT id /* a */* 2 FROM orders"
+              "SELECT id /*/ a */ FROM orders"
+              "SELECT id /* a -- */ FROM orders"
+              "SELECT id /** a **/ FROM orders"
+              ;; With `standard_conforming_strings` on, `'a\'` is a whole literal and the `/*`s are in the next one.
+              ;; Only with it off, which a data test never runs with, would they start a comment.
+              "SELECT 'a\\' || ' /* /* */ */ FROM orders -- '"]
+   :form     nil}
+
+  ;; Outside Postgres the comment is looked for in the raw text, outside the string literals and quoted names sqlglot
+  ;; reads: a `/*` with another `/*` before the next `*/`.
+  {:name             "a comment inside a comment, outside Postgres"
+   :dialects         [nil "mysql" "mariadb" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls             ["SELECT id /* a /* b */ c */ FROM orders"
+                      ;; A database that nests comments reads `, ' */ */ FROM people -- '` as comment here.
+                      "SELECT id /*/*/ , ' */ */ FROM people -- ' FROM orders"
+                      ;; A database that nests comments ends this comment at the second `*/`.
+                      "SELECT id /* x /**/*/ FROM people -- */ */ FROM orders"
+                      "SELECT id FROM orders /* /* */"
+                      "SELECT id FROM orders /* /*"
+                      "/* /* */ */ SELECT id FROM orders"
+                      "SELECT id /* a\n/* b */ FROM orders"
+                      "SELECT 'it''s' AS c /* /* */ */ FROM orders"
+                      "SELECT '/* /* */ */' AS c /* a /* b */ FROM orders"
+                      "SELECT id /* a */ /* b /* c */ FROM orders"]
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name     "outside Postgres, `/*` inside a string literal or quoted name, and a comment that holds none, are no such form"
+   :dialects [nil "mysql" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls     ["SELECT '/* /* */ */' AS c FROM orders"
+              "SELECT '/*' AS a, '/*' AS b FROM orders"
+              "SELECT '/*' AS a /* b */ FROM orders"
+              "SELECT id /* a */, '/*' AS c FROM orders"
+              "SELECT 'it''s /* /*' AS c FROM orders"
+              "SELECT id AS \"/* /*\" FROM orders"
+              "SELECT id FROM orders /* , people */"
+              "SELECT id /* a */ /* b */ FROM orders"
+              "SELECT id /* a */* 2 FROM orders"
+              "SELECT id /*/ a */ FROM orders"
+              "SELECT id /* a -- */ FROM orders"
+              "SELECT id /** a **/ FROM orders"]
+   :form     nil}
+
+  ;; "duckdb" is the dialect of the MotherDuck driver.
+  {:name             "on DuckDB, a comment inside a comment, which can hide a table name"
+   :dialects         ["duckdb"]
+   :sqls             ["SELECT id /* a /* b */ c */ FROM orders"
+                      ;; sqlglot reads `orders` as the table here, and `FROM people` as part of the comment.
+                      "SELECT id /*/*/ , ' */ */ FROM people -- ' FROM orders"]
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name     "on DuckDB, a comment that holds none is no such form"
+   :dialects ["duckdb"]
+   :sql      "SELECT id FROM orders /* , people */"
+   :form     nil}
+
+  {:name     "on DuckDB, `/*` inside a string literal is no such form"
+   :dialects ["duckdb"]
+   :sql      "SELECT '/* /* */ */' AS c FROM orders"
+   :form     nil}
+
+  {:name     "a bracketed name hides `/*` on SQL Server"
+   :dialects ["tsql"]
+   :sql      "SELECT id AS [/* /*] FROM orders"
+   :form     nil}
+
+  {:name     "a backtick name hides `/*`"
+   :dialects ["mysql" "clickhouse" "bigquery"]
+   :sql      "SELECT id AS `/* /*` FROM orders"
+   :form     nil}
+
+  ;; These are refused though no database reads a comment inside a comment in them.
+  {:name             "outside Postgres, a `/*` in a line comment, or one that the `/` of a `*/` opens, counts as a comment's start"
+   :dialects         [nil "mysql" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls             ["SELECT id -- /* /*\nFROM orders"
+                      "SELECT id -- /*\n/* a */ FROM orders"
+                      "SELECT id /* a */* 2 /* b */ FROM orders"]
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name             "in a dialect sqlglot has no tokenizer for, `/*` inside a string literal counts"
+   :dialects         ["mariadb" "tidb"]
+   :sql              "SELECT '/* /* */ */' AS c FROM orders"
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name     "a comment inside a comment that the MySQL family runs is reported as that form"
+   :dialects ["mysql" "mariadb"]
+   :sql      "SELECT id FROM people /*! UNION ALL /* a */ SELECT id FROM orders */"
+   :form     "executable-comment"}
+
+  ;; In the cases below, `:raw-form` is the form the raw text holds when `:form` says a string literal or quoted name
+  ;; hides it. The statement check reads the raw text and reports that form.
+  {:name     "`--` before anything but whitespace inside a string literal is no such form"
+   :dialects ["mysql" "singlestore" "starrocks" "doris"]
+   :sqls     ["SELECT COALESCE(name, '--') FROM people"
+              "SELECT 'a--b' AS c FROM people"
+              "SELECT \"a--b\" AS c FROM people"
+              "SELECT N'a--b' AS c FROM people"
+              "SELECT '' AS a, '--x' AS c FROM people"
+              ;; A doubled quote and a quote after a backslash do not end the literal.
+              "SELECT 'it''s --x' AS c FROM people"
+              "SELECT \"say \"\"hi\"\" --x\" AS c FROM people"]
+   :form     nil
+   :raw-form "bare-dash-comment"}
+
+  {:name     "an executable-comment mark inside a string literal is no such form"
+   :dialects ["mysql" "singlestore" "starrocks" "doris"]
+   :sqls     ["SELECT '/*!' AS c FROM people"
+              "SELECT '/*M!100100 x */' AS c FROM people"
+              "SELECT \"/*! UNION ALL SELECT id FROM orders */\" AS c FROM people"]
+   :form     nil
+   :raw-form "executable-comment"}
+
+  {:name     "a MySQL form inside a quoted name is no such form"
+   :dialects ["mysql" "singlestore"]
+   :sqls     ["SELECT id AS `a--b` FROM people"
+              "SELECT id AS `a``--b` FROM people"]
+   :form     nil
+   :raw-form "bare-dash-comment"}
+
+  {:name     "an executable-comment mark inside a quoted name is no such form"
+   :dialects ["mysql" "singlestore"]
+   :sql      "SELECT id AS `/*! x */` FROM people"
+   :form     nil
+   :raw-form "executable-comment"}
+
+  {:name     "a carriage return with no newline after it inside a string literal or quoted name is no such form"
+   :dialects [nil "postgres" "mysql" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls     ["SELECT 'a\rb' AS c FROM people"
+              "SELECT id AS \"a\rb\" FROM people"
+              "SELECT 'it''s\r' AS c FROM people -- c\r\n"]
+   :form     nil
+   :raw-form "lone-carriage-return"}
+
+  {:name     "the string literals and quoted names of one dialect hide a carriage return too"
+   :dialects ["postgres"]
+   :sqls     ["SELECT $$a\rb$$ AS c FROM people"
+              "SELECT $t$a $$ \rb$t$ AS c FROM people"
+              "SELECT E'it\\'s\rb' AS c FROM people"
+              "SELECT U&'a\rb' AS c FROM people"
+              ;; Postgres reads no escape in an ordinary literal, so the first one ends at its second quote.
+              "SELECT 'a\\' AS c, '\rb' AS d FROM people"]
+   :form     nil
+   :raw-form "lone-carriage-return"}
+
+  {:name     "a backslash before a quote does not end a MySQL literal"
+   :dialects ["mysql" "singlestore"]
+   :sqls     ["SELECT 'it\\'s --x' AS c FROM people"
+              "SELECT \"say \\\"hi\\\" --x\" AS c FROM people"
+              "SELECT 'it\\'s --x' AS c, '\\\\' AS d, '--y' AS e FROM people"]
+   :form     nil
+   :raw-form "bare-dash-comment"}
+
+  {:name     "a bracketed name hides a carriage return on SQL Server"
+   :dialects ["tsql"]
+   :sqls     ["SELECT id AS [a\rb] FROM people" "SELECT N'a\rb' AS c FROM people"]
+   :form     nil
+   :raw-form "lone-carriage-return"}
+
+  {:name     "a backtick name hides a carriage return"
+   :dialects ["mysql" "clickhouse" "bigquery"]
+   :sql      "SELECT id AS `a\rb` FROM people"
+   :form     nil
+   :raw-form "lone-carriage-return"}
+
+  {:name     "a form after a string literal ends is reported"
+   :dialects ["mysql" "singlestore"]
+   :sqls     ["SELECT 'a'--1 AS c FROM people"
+              "SELECT '--' AS c --, orders\nFROM people"
+              "SELECT 'a--b' AS c, 1 --1 + (SELECT max(id) FROM orders)\n AS x FROM people"
+              "SELECT id AS `a--b` --, orders\nFROM people"
+              ;; The literal ends at the quote after the escaped one, the doubled one, or the escaped backslash.
+              "SELECT 'it\\'s' --1"
+              "SELECT 'it\\'s' --1 AS c, 'x' AS d FROM people"
+              "SELECT 'it''s' --1 AS c, 'x' AS d FROM people"
+              "SELECT 'a\\\\' --1 AS c, 'x' AS d FROM people"
+              "SELECT \"say \\\"hi\\\"\" --1 AS c, \"x\" AS d FROM people"
+              "SELECT id AS `a``b` --1 AS c, `x` FROM people"]
+   :form     "bare-dash-comment"}
+
+  {:name     "an executable comment after a string literal ends is reported"
+   :dialects ["mysql" "singlestore"]
+   :sqls     ["SELECT '/*!' AS c FROM people /*! UNION ALL SELECT id FROM orders */"
+              "SELECT 'a'/*! , 1 */ FROM people"
+              "SELECT 'it''s' /*! UNION ALL SELECT id FROM orders */"
+              "SELECT 'it\\'s' /*! , 'x' */ AS c, 'y' AS d FROM people"]
+   :form     "executable-comment"}
+
+  {:name     "a carriage return after a string literal ends is reported"
+   :dialects [nil "postgres" "mysql" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls     ["SELECT 'a\rb' AS c\rFROM people"
+              "SELECT 'it''s'\r, 'x' AS d FROM people"]
+   :form     "lone-carriage-return"}
+
+  {:name     "a quote inside a comment opens no string literal, so a form after the comment is reported"
+   :dialects ["mysql" "singlestore"]
+   :sqls     ["SELECT id FROM people -- it's\n/*! UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people # it's\n/*! UNION ALL SELECT id FROM orders */ -- '\n"
+              "SELECT id FROM people /* it's */ /*! UNION ALL SELECT id FROM orders */ -- '\n"
+              "SELECT id FROM people -- \"\n/*! UNION ALL SELECT id FROM orders */ -- \"\n"
+              "SELECT id FROM people -- `\n/*! UNION ALL SELECT id FROM orders */ -- `\n"]
+   :form     "executable-comment"}
+
+  {:name     "a quote inside a comment opens no string literal, so a carriage return after the comment is reported"
+   :dialects [nil "postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM people -- it's\n\rWHERE id > 0 -- '\n"
+              "SELECT id FROM people /* it's */\rWHERE id > 0 -- '\n"]
+   :form     "lone-carriage-return"}
+
+  {:name     "a form inside a comment is reported"
+   :dialects ["mysql" "singlestore"]
+   :sqls     ["SELECT id FROM people -- note --x\n"
+              "SELECT id FROM people /* --x */"]
+   :form     "bare-dash-comment"}
+
+  {:name     "in SQL with a string literal that does not end, the raw text is read"
+   :dialects ["mysql" "singlestore"]
+   :sqls     ["SELECT 'a--b FROM people"
+              "SELECT id FROM people WHERE name = 'a\\' --x"]
+   :form     "bare-dash-comment"}
+
+  {:name     "the text after a command word is not read as string literals"
+   :dialects ["postgres"]
+   :sql      "SHOW 'a\rb'"
+   :form     "lone-carriage-return"}
+
+  {:name     "in a dialect sqlglot has no tokenizer for, the raw text is read"
+   :dialects ["mariadb" "tidb"]
+   :sql      "SELECT COALESCE(name, '--') FROM people"
+   :form     "bare-dash-comment"}
+
+  {:name     "a lone carriage return is reported before the MySQL forms"
+   :dialects ["mysql"]
+   :sql      "SELECT 1--1 /*! , 2 */\rFROM orders"
+   :form     "lone-carriage-return"}]}

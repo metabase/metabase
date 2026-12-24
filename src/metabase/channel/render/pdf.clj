@@ -1548,7 +1548,7 @@
            ;; rendered -- deleting them here would pull the rug out from the email/Slack render sharing the same parts.
            (when owned-parts?
              (try
-               (run! #(some-> % :result :data :rows notification.payload/cleanup!) parts)
+               (notification.payload/cleanup-parts! parts)
                (catch Throwable e
                  (log/warnf "Error cleaning up temp files for dashboard PDF: %s" (ex-message e)))))))))))
 

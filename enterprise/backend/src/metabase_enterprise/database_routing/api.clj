@@ -17,6 +17,20 @@
    [metabase.warehouses.schema :as warehouses.schema]
    [metabase.workspaces.core :as workspaces]))
 
+(defn- invalid-destination
+  "A pair of the name of `destination` and its error, when its details are not valid for `engine` or when, with
+  `check-connection?`, the connection test fails. Else nil."
+  [engine check-connection? {:keys [details], n :name}]
+  (try
+    (driver/validate-db-details! engine details)
+    (when check-connection?
+      (let [details-or-error (driver.u/with-database-log-context {:name n}
+                               (warehouses/test-connection-details engine details))]
+        (when (false? (:valid details-or-error))
+          [n (dissoc details-or-error :valid)])))
+    (catch Throwable e
+      [n {:message (ex-message e)}])))
+
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
 ;;
@@ -46,17 +60,8 @@
   (api/check-400 (not (database-routing.db/destination-name-exists? router_database_id (map :name destinations)))
                  "A destination database with that name already exists.")
   (let [{:keys [engine auto_run_queries is_on_demand] :as router-db} (database-routing.db/database router_database_id)]
-    (if-let [invalid-destinations (->> destinations
-                                       (keep (fn [{details :details n :name}]
-                                               (try
-                                                 (driver/validate-db-details! engine details)
-                                                 (when check_connection_details
-                                                   (let [details-or-error (warehouses/test-connection-details engine details)]
-                                                     (when (false? (:valid details-or-error))
-                                                       [n (dissoc details-or-error :valid)])))
-                                                 (catch Throwable e
-                                                   [n {:message (ex-message e)}]))))
-                                       seq)]
+    (if-let [invalid-destinations (seq (keep #(invalid-destination engine check_connection_details %)
+                                             destinations))]
       {:status 400
        :body (into {} invalid-destinations)}
       (u/prog1 (database/create-databases!

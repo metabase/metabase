@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.results-metadata-test
+(ns metabase.query-processor.middleware.results-metadata-test
   {:clj-kondo/config '{:linters
                        ;; allowing with-temp in this namespace since it's checking whether we actually save stuff to the
                        ;; app DB
@@ -325,14 +325,14 @@
 (defn- results-metadata [query]
   (-> (qp/process-query query) :data :results_metadata :columns))
 
-(deftest ^:parallel valid-results-metadata-test
+(deftest ^:parallel ^:mb/driver-tests valid-results-metadata-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "MBQL queries should come back with valid results metadata"
       (let [metadata (results-metadata (mt/query venues))]
         (is (seq metadata))
         (is (not (me/humanize (mr/explain qr/ResultsMetadata metadata))))))))
 
-(deftest ^:parallel valid-results-metadata-test-2
+(deftest ^:parallel ^:mb/driver-tests valid-results-metadata-test-2
   (mt/test-drivers (mt/normal-drivers)
     (testing "Native queries should come back with valid results metadata (#12265)"
       (let [metadata (-> (mt/mbql-query venues) qp.compile/compile mt/native-query

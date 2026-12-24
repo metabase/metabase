@@ -28,12 +28,26 @@ export function DataAppGroupDataAccess({
   }
 
   const tableCount = warning.missing_tables.length;
+  const actionCount = warning.missing_actions.length;
   return (
     <Box c="feedback-negative">
-      {ngettext(
-        msgid`Missing ${tableCount} table`,
-        `Missing ${tableCount} tables`,
-        tableCount,
+      {tableCount > 0 && (
+        <Box>
+          {ngettext(
+            msgid`Missing ${tableCount} table`,
+            `Missing ${tableCount} tables`,
+            tableCount,
+          )}
+        </Box>
+      )}
+      {actionCount > 0 && (
+        <Box>
+          {ngettext(
+            msgid`Missing ${actionCount} action`,
+            `Missing ${actionCount} actions`,
+            actionCount,
+          )}
+        </Box>
       )}
     </Box>
   );

@@ -1,9 +1,7 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { getFormattedTime } from "metabase/common/components/DateTime/DateTime";
-import type { RevisionOrModerationEvent } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import { getApplicationName } from "metabase/selectors/whitelabel";
@@ -21,6 +19,7 @@ import type { Revision } from "metabase-types/api";
 
 import S from "./RevisionHistoryTimeline.module.css";
 import { trackVersionRevertClicked } from "./analytics";
+import type { RevisionOrModerationEvent } from "./types";
 
 export type RevisionHistoryEntity =
   | "card"

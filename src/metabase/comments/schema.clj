@@ -1,7 +1,6 @@
 (ns metabase.comments.schema
   "Malli schemas for the comments module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.literal :as lib.schema.literal]
@@ -60,46 +59,56 @@
    [:highlighted           {:optional true} [:maybe ::comment.highlight]]
    [:highlight_label       {:optional true} [:maybe [:string {:max 1000}]]]])
 
+(def ^:private comment-properties
+  "The schema of each property of a Comment."
+  {:id                ms/PositiveInt
+   :target_type       [:or :keyword :string]
+   :target_id         ms/PositiveInt
+   :creator_id        ::lib.schema.id/user
+   :content           ::comment.content
+   :child_target_id   :string
+   :parent_comment_id ms/PositiveInt
+   :context           ::comment.context
+   :is_resolved       :boolean
+   :created_at        ms/TemporalInstant
+   :updated_at        ms/TemporalInstant
+   :deleted_at        ms/TemporalInstant
+   :content_html      :string})
+
 (mr/def ::comment
   "A Comment as selected from the app DB: every column of `:comment`."
-  [:merge
-   ::comment.update
-   [:map {:closed true}
-    [:id ms/PositiveInt]]])
+  (mu/map-of
+   comment-properties
+   {:required [:id]
+    :optional [:target_type :target_id :creator_id :content :child_target_id :parent_comment_id :context
+               :is_resolved :created_at :updated_at :deleted_at :content_html]}))
 
 (mr/def ::comment.update
   "A Comment by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                ms/PositiveInt]
-   [:target_type       {:optional true} [:maybe [:or :keyword :string]]]
-   [:target_id         {:optional true} [:maybe ms/PositiveInt]]
-   [:creator_id        {:optional true} [:maybe ::lib.schema.id/user]]
-   [:content           {:optional true} [:maybe ::comment.content]]
-   [:child_target_id   {:optional true} [:maybe :string]]
-   [:parent_comment_id {:optional true} [:maybe ms/PositiveInt]]
-   [:context           {:optional true} [:maybe ::comment.context]]
-   [:is_resolved       {:optional true} [:maybe :boolean]]
-   [:created_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:deleted_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:content_html      {:optional true} [:maybe :string]]])
+  ::comment)
 
 (mr/def ::comment.create
   "What a caller gives to create a Comment: the columns of an update without the `:id`, and the target, creator and
   content."
-  [:merge
-   (reduce mut/dissoc ::comment.update [:id :is_resolved :created_at :updated_at :deleted_at :content_html])
-   [:map {:closed true}
-    [:target_type [:or :keyword :string]]
-    [:target_id   ms/PositiveInt]
-    [:creator_id  ::lib.schema.id/user]
-    [:content     ::comment.content]]])
+  (mu/map-of
+   comment-properties
+   {:required [:target_type :target_id :creator_id :content]
+    :optional [:child_target_id :parent_comment_id :context]}))
+
+(def ^:private comment-reaction-properties
+  "The schema of each property of a CommentReaction."
+  {:id         ms/PositiveInt
+   :comment_id ms/PositiveInt
+   :user_id    ::lib.schema.id/user
+   :emoji      :string
+   :created_at ms/TemporalInstant})
 
 (mr/def ::comment-reaction
   "A CommentReaction as selected from the app DB: every column of `:comment_reaction`."
-  [:merge
-   ::comment-reaction.update
-   [:map {:closed true}]])
+  (mu/map-of
+   comment-reaction-properties
+   {:required [:id]
+    :optional [:comment_id :user_id :emoji :created_at]}))
 
 ;; The `emoji` of a reaction: a string of 1 to 10 Unicode code points.
 ;;
@@ -122,19 +131,11 @@
 
 (mr/def ::comment-reaction.update
   "A CommentReaction by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:comment_id {:optional true} [:maybe ms/PositiveInt]]
-   [:user_id    {:optional true} [:maybe ::lib.schema.id/user]]
-   [:emoji      {:optional true} [:maybe :string]]
-   [:created_at {:optional true} [:maybe ms/TemporalInstant]]])
+  ::comment-reaction)
 
 (mr/def ::comment-reaction.create
   "What a caller gives to create a CommentReaction: the columns of an update without the `:id`, and the comment, user and
   emoji."
-  [:merge
-   (reduce mut/dissoc ::comment-reaction.update [:id :created_at])
-   [:map {:closed true}
-    [:comment_id ms/PositiveInt]
-    [:user_id    ::lib.schema.id/user]
-    [:emoji      :string]]])
+  (mu/map-of
+   comment-reaction-properties
+   {:required [:comment_id :user_id :emoji]}))

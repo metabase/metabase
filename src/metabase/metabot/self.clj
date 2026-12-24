@@ -21,14 +21,13 @@
    [metabase.metabot.self.registry :as registry]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.usage :as usage]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.o11y :refer [with-span]])
-  (:import
-   (java.time OffsetDateTime)))
+   [metabase.util.o11y :refer [with-span]]))
 
 (set! *warn-on-reflection* true)
 
@@ -53,9 +52,8 @@
   instead."
   [provider]
   (when-let [models (registry/optional provider :supported-models)]
-    (into {}
-          (map (fn [[model-id value]] [model-id (normalize-known-model provider model-id value)]))
-          models)))
+    (u/for-map [[model-id value] models]
+      [model-id (normalize-known-model provider model-id value)])))
 
 (defn- parse-provider-model
   "Resolve a `connection-key/model` string into the adapter, model, and credentials needed to serve it.
@@ -168,16 +166,13 @@
   Returns nil if not present or not a reasonable value. Handle repeated headers defensively so a
   malformed header never turns a retryable error into an uncaught cast/parse error."
   [^Exception e]
-  (when-let [headers (:headers (ex-data e))]
-    (when-let [raw (or (get headers "retry-after")
-                       (get headers "Retry-After"))]
-      (let [retry-after (if (sequential? raw) (first raw) raw)]
-        (when (string? retry-after)
-          (try
-            (let [seconds (Long/parseLong retry-after)]
-              (when (<= 0 seconds 60)
-                (* seconds 1000)))
-            (catch NumberFormatException _ nil)))))))
+  (let [headers     (:headers (ex-data e))
+        raw         (or (get headers "retry-after")
+                        (get headers "Retry-After"))
+        retry-after (if (sequential? raw) (first raw) raw)
+        seconds     (when (string? retry-after) (parse-long retry-after))]
+    (when (and seconds (<= 0 seconds 60))
+      (* seconds 1000))))
 
 (defn- retry-delay-ms
   "Calculate retry delay in milliseconds using exponential backoff with jitter.
@@ -377,7 +372,7 @@
   (fn [rf]
     (fn
       ([] (rf))
-      ([acc] (vswap! observed assoc :finished-at (OffsetDateTime/now)) (rf acc))
+      ([acc] (vswap! observed assoc :finished-at (call-records/now)) (rf acc))
       ([acc x] (rf acc x)))))
 
 (defn- llm-call-outcome
@@ -698,12 +693,15 @@
                                        (tru "The AI provider rejected the request because of a billing issue. Please contact your administrator."))}
            :rate-limit  {:error-code "ai_provider_rate_limit"
                          :message    (if admin?
-                                       (tru "{0} is rate limiting requests from Metabase. Try again in a moment, and if it keeps happening, check the rate limits for your account." provider-name)
+                                       (metabot.u/apply-application-name
+                                        (tru "{0} is rate limiting requests from Metabase. Try again in a moment, and if it keeps happening, check the rate limits for your account." provider-name))
                                        (tru "The AI provider is rate limiting requests right now. Please try again in a moment."))}
            :auth        {:error-code "ai_provider_auth"
                          :message    (if admin?
-                                       (tru "{0} rejected the API key or credentials that Metabase sent. Check them in the AI settings." provider-name)
-                                       (tru "The AI provider rejected the credentials that Metabase sent. Please contact your administrator."))}
+                                       (metabot.u/apply-application-name
+                                        (tru "{0} rejected the API key or credentials that Metabase sent. Check them in the AI settings." provider-name))
+                                       (metabot.u/apply-application-name
+                                        (tru "The AI provider rejected the credentials that Metabase sent. Please contact your administrator.")))}
            :unavailable {:error-code "ai_provider_unavailable"
                          :message    (if admin?
                                        (tru "{0} is having problems right now. Try again in a few minutes." provider-name)

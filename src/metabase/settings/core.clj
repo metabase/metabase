@@ -87,7 +87,10 @@
 
 (p/import-vars
  [metabase.settings.models.setting
+  admin-write-only?
   admin-writable-site-wide-settings
+  anonymous-readable-visibilities
+  authenticated-readable-visibilities
   can-read-setting?
   csv-string-entries
   current-user-readable-visibilities
@@ -128,12 +131,15 @@
   validate-settable
   validate-settable-for-db
   warn-about-ignored-csv-lines!
+  without-shadowed-deprecated-names
   writable-settings]
  [metabase.settings.models.setting.cache
   cache-update-check-interval-ms
   cached-marker
+  force-restore-cache!
   restore-cache!
-  restore-cache-if-needed!]
+  restore-cache-if-needed!
+  stored-marker]
  [metabase.settings.models.setting.multi-setting
   define-multi-setting
   define-multi-setting-impl]

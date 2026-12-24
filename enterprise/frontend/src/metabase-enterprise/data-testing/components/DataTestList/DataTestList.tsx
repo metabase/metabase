@@ -1,5 +1,5 @@
 import type { Row } from "@tanstack/react-table";
-import { type MouseEvent, useCallback, useMemo, useState } from "react";
+import { type MouseEvent, useCallback, useMemo } from "react";
 import { jt, t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
@@ -10,19 +10,10 @@ import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuB
 import { useMetadataToasts } from "metabase/common/hooks";
 import { useNavigate } from "metabase/router";
 import type { TreeTableColumnDef } from "metabase/ui";
-import {
-  Card,
-  Code,
-  Ellipsified,
-  Icon,
-  Menu,
-  Stack,
-  TextInput,
-  TreeTable,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { Code, Ellipsified, Icon, Menu } from "metabase/ui";
 import type { DataTestRun, DataTestType } from "metabase-types/api";
 
+import { trackDataTestTriggerManualRun } from "../../analytics";
 import { MB_CLI_NAME } from "../../constants";
 import { getDataTestTypeDefinition } from "../../test-types";
 import type {
@@ -30,115 +21,88 @@ import type {
   DataTestSubjectId,
   DataTestTypeDefinition,
 } from "../../types";
-import { isFailedDataTestRunStatus } from "../../utils";
+import { getRunErrorMessage, isFailedDataTestRunStatus } from "../../utils";
+import { SearchableTable } from "../SearchableTable";
 
 type DataTestListProps<K extends DataTestType> = {
   testType: K;
   subjectId: DataTestSubjectId;
 };
 
-/** The tests of one entity, such as a transform, with search and a menu to run each. */
+/** The tests of one entity, such as a transform, with search and a menu for each. */
 export function DataTestList<K extends DataTestType>({
   testType,
   subjectId,
 }: DataTestListProps<K>) {
   const definition = getDataTestTypeDefinition(testType);
   const {
-    data: tests,
-    isLoading: isLoadingTests,
+    currentData: tests,
+    isFetching: isFetchingTests,
     error: testsError,
   } = definition.useListTestsQuery(subjectId);
-  const {
-    readOnly,
-    isLoading: isLoadingReadOnly,
-    error: readOnlyError,
-  } = definition.useReadOnly(subjectId);
+  const isLoadingTests = isFetchingTests && tests === undefined;
+  const { isLoading: isLoadingReadOnly, error: readOnlyError } =
+    definition.useReadOnly({ subjectId, tests: tests ?? [] });
 
-  if (tests == null || isLoadingTests || isLoadingReadOnly) {
+  const isLoading = isLoadingTests || isLoadingReadOnly;
+  const isReady = tests !== undefined && !isLoading && readOnlyError == null;
+
+  if (!isReady) {
     return (
       <LoadingAndErrorWrapper
-        loading={isLoadingTests || isLoadingReadOnly}
+        loading={isLoading}
         error={testsError ?? readOnlyError}
       />
     );
   }
 
-  return (
-    <DataTestTable definition={definition} tests={tests} readOnly={readOnly} />
-  );
+  return <DataTestTable definition={definition} tests={tests} />;
 }
 
 type DataTestTableProps<T extends DataTest> = {
   definition: DataTestTypeDefinition<T>;
   tests: T[];
-  readOnly: boolean;
 };
 
 function DataTestTable<T extends DataTest>({
   definition,
   tests,
-  readOnly,
 }: DataTestTableProps<T>) {
   const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState("");
-  const columns = useMemo(
-    () => getColumns(definition, readOnly),
-    [definition, readOnly],
-  );
+  const { getTestUrl } = definition.useTestUrls();
+  const columns = useMemo(() => getColumns(definition), [definition]);
 
   const handleRowActivate = useCallback(
     (row: Row<T>) => {
-      navigate(definition.getTestUrl(row.original));
+      navigate(getTestUrl(row.original));
     },
-    [definition, navigate],
+    [getTestUrl, navigate],
   );
 
-  const treeTableInstance = useTreeTableInstance({
-    data: tests,
-    columns,
-    getNodeId: (test) => String(test.id),
-    globalFilter: searchQuery,
-    onGlobalFilterChange: setSearchQuery,
-    onRowActivate: handleRowActivate,
-  });
-
   return (
-    <Stack>
-      <TextInput
-        placeholder={t`Search...`}
-        leftSection={<Icon name="search" />}
-        bdrs="sm"
-        value={searchQuery}
-        onChange={(event) => setSearchQuery(event.target.value)}
-      />
-      <Card withBorder p={0}>
-        <TreeTable
-          instance={treeTableInstance}
-          emptyState={
-            searchQuery ? (
-              <ListEmptyState label={t`No tests found`} />
-            ) : (
-              <ListEmptyState
-                label={t`No tests yet`}
-                description={jt`Create tests with the ${(
-                  <Code key="mb">{MB_CLI_NAME}</Code>
-                )} CLI or with git integration.`}
-              />
-            )
-          }
-          ariaLabel={definition.getListLabel()}
-          onRowClick={handleRowActivate}
+    <SearchableTable
+      data={tests}
+      columns={columns}
+      onRowActivate={handleRowActivate}
+      ariaLabel={definition.getListLabel()}
+      noResultsLabel={t`No tests found`}
+      emptyState={
+        <ListEmptyState
+          label={t`No tests yet`}
+          description={jt`Create tests with the ${(
+            <Code key="mb">{MB_CLI_NAME}</Code>
+          )} CLI or with git integration.`}
         />
-      </Card>
-    </Stack>
+      }
+      onRowClick={handleRowActivate}
+    />
   );
 }
 
 function getColumns<T extends DataTest>(
   definition: DataTestTypeDefinition<T>,
-  readOnly: boolean,
 ): TreeTableColumnDef<T>[] {
-  const columns: TreeTableColumnDef<T>[] = [
+  return [
     {
       id: "name",
       accessorKey: "name",
@@ -163,14 +127,6 @@ function getColumns<T extends DataTest>(
           <LastRunCell run={row.original.last_run} />
         ) : null,
     },
-  ];
-
-  if (readOnly) {
-    return columns;
-  }
-
-  return [
-    ...columns,
     {
       id: "actions",
       header: "",
@@ -200,17 +156,23 @@ function DataTestMenu<T extends DataTest>({
   definition,
   test,
 }: DataTestMenuProps<T>) {
+  const { readOnly } = definition.useReadOnly({
+    subjectId: definition.getSubjectId(test),
+    tests: [test],
+  });
   const [runTest] = definition.useRunTestMutation();
+  const { getTestRunsUrl } = definition.useTestUrls();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
 
   const handleRun = async () => {
-    definition.trackManualRun({
+    trackDataTestTriggerManualRun({
+      testType: definition.testType,
       testId: test.id,
       triggeredFrom: "test_list",
     });
     const { data, error } = await runTest(test.id);
     if (error || data == null) {
-      sendErrorToast(t`Failed to run the test`);
+      sendErrorToast(getRunErrorMessage(error));
     } else if (data.status === "passed") {
       sendSuccessToast(t`Test passed`);
     } else {
@@ -231,12 +193,14 @@ function DataTestMenu<T extends DataTest>({
         />
       </Menu.Target>
       <Menu.Dropdown onClick={stopPropagation}>
-        <Menu.Item leftSection={<Icon name="play" />} onClick={handleRun}>
-          {t`Run test`}
-        </Menu.Item>
+        {!readOnly && (
+          <Menu.Item leftSection={<Icon name="play" />} onClick={handleRun}>
+            {t`Run test`}
+          </Menu.Item>
+        )}
         <Menu.Item
           component={ForwardRefLink}
-          to={definition.getTestRunsUrl(test)}
+          to={getTestRunsUrl(test)}
           leftSection={<Icon name="clock" />}
         >
           {t`View runs`}

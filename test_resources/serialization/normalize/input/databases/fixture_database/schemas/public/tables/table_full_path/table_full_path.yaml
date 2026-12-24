@@ -1,0 +1,16 @@
+name: EARLIER_29
+db_id: Fixture Database
+schema: PUBLIC
+active: true
+is_upload: false
+field_order: database
+show_in_getting_started: false
+serdes/meta:
+- id: Fixture Database
+  model: Database
+- id: PUBLIC
+  model: Schema
+- id: EARLIER_29
+  model: Table
+data_authority: unconfigured
+data_layer: internal

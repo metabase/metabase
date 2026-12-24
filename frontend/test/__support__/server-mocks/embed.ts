@@ -4,10 +4,13 @@ import type {
   Card,
   Dashboard,
   DashboardCard,
+  Dataset,
   EmbedDataset,
 } from "metabase-types/api";
 import type { EntityToken, EntityUuid } from "metabase-types/api/entity";
 import { createMockDataset } from "metabase-types/api/mocks";
+
+import type { MockResponse } from "./types";
 
 export function setupEmbedDashboardEndpoints(
   uuidOrToken: EntityToken,
@@ -26,6 +29,28 @@ export function setupEmbedDashboardEndpoints(
       );
     });
   }
+}
+
+/**
+ * Serves the query results of one dashcard of an embedded dashboard. With
+ * `pivot`, serves the pivot table endpoint instead.
+ */
+export function setupEmbedDashcardQueryEndpoint({
+  token,
+  dashcard,
+  dataset,
+  pivot = false,
+}: {
+  token: EntityToken;
+  dashcard: Pick<DashboardCard, "id" | "card_id">;
+  dataset: MockResponse<Dataset>;
+  pivot?: boolean;
+}) {
+  const basePath = pivot ? "/api/embed/pivot" : "/api/embed";
+  fetchMock.get(
+    `path:${basePath}/dashboard/${token}/dashcard/${dashcard.id}/card/${dashcard.card_id}`,
+    dataset,
+  );
 }
 
 export function setupEmbedQuestionEndpoints(

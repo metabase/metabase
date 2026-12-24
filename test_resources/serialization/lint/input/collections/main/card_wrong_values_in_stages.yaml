@@ -1,0 +1,51 @@
+name: Card metric
+entity_id: malformed_00000000016
+creator_id: user@example.com
+archived:
+  unexpected: true
+enable_embedding:
+  unexpected: true
+dataset_query:
+  async?: false
+  show-column-totals: false
+  show-row-totals: false
+  stages:
+  - collection: text
+    native: []
+    params: []
+    projections:
+    - field
+    - date
+    template-tags:
+    - unexpected: true
+    lib/type: mbql.stage/native
+  - pivot:
+      columns:
+      - 00000000-0000-4000-8000-000000000001
+      rows:
+      - 00000000-0000-4000-8000-000000000001
+    lib/type: mbql.stage/mbql
+  - collection:
+      unexpected: true
+    native: []
+    params: []
+    projections:
+    - field
+    - date
+    template-tags: []
+    lib/type: mbql.stage/native
+  - collection: text
+    native: []
+    params: []
+    projections:
+    - field
+    - date
+    template-tags:
+      unexpected: true
+    lib/type: mbql.stage/native
+  was-pivot: false
+  lib/type: mbql/query
+serdes/meta:
+- model: Card
+archived_directly:
+  unexpected: true

@@ -48,12 +48,12 @@ Scripts generate the following pages from source, most of them every weeknight. 
 - `docs/installation-and-operation/commands.md`
 - `docs/api.html`
 - `docs/ai/providers.md` and `docs/ai/mcp-tools.md`
-- `docs/usage-and-performance-tools/usage-analytics-reference.md`
+- `docs/monitor/usage-analytics-reference.md`
 - `docs/questions/visualizations/country-codes.md`
 - `docs/databases/feature-support.md`
 - `docs/exploration-and-organization/keyboard-shortcuts.md`
 - `docs/embedding/sdk/api/` and `docs/embedding/eajs/snippets/`
 
-A script also updates the Docker tags in `docs/installation-and-operation/running-metabase-on-docker.md` and `upgrading-metabase.md`. Leave those tags alone.
+`docs/installation-and-operation/running-metabase-on-docker.md` and `upgrading-metabase.md` write Docker tags as `v0.{{ page.latest_release }}` and `v1.{{ page.latest_release }}`. The docs site fills in the newest release. Don't replace the variable with a version number.
 
 People write the code in `docs/embedding/snippets/` and `docs/embedding/sdk/snippets/`, which pages pull in with `include_file`. Edit and review those files like any other code example.

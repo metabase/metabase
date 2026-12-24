@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { t } from "ttag";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import {
   FormulaEditor,
   type FormulaSourceStatus,
@@ -12,6 +13,7 @@ import {
   findExpression,
   isDefaultFormulaName,
   trackFormulaBarOpened,
+  trackFormulaBarSubmitted,
 } from "metabase/querying/components/FormulaEditor";
 import { format } from "metabase/querying/expressions";
 import { isNotNull } from "metabase/utils/types";
@@ -71,6 +73,7 @@ export function useColumnFormulaBar({
         : { query: question.query(), stageIndex: -1 },
     [question, isEnabled],
   );
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const editedExpression = useMemo(
     () =>
       draft?.kind === "edit"
@@ -200,30 +203,42 @@ export function useColumnFormulaBar({
   };
 
   const handleSubmit = (expression: NamedExpression) => {
+    if (!isCurrentQuery()) {
+      return;
+    }
     if (openDraft?.kind === "edit" && editedExpression) {
       // Replacing an unchanged formula still rewrites the clauses that refer to it, so skip it.
       const isChanged =
         openDraft.source !== viewRef.current?.state.doc.toString().trim();
-      if (isChanged) {
+      if (!isChanged) {
+        trackFormulaBarSubmitted("table", "edit", "success");
+      } else {
         const { displayName } = Lib.displayInfo(
           query,
           stageIndex,
           editedExpression.clause,
         );
-        const { query: nextQuery } = editExpression(
+        editExpression(
           query,
           stageIndex,
           editedExpression.clause,
           expression,
           !isDefaultFormulaName(displayName, openDraft.source),
-        );
-        onQuestionChange(question.setQuery(nextQuery), { isNewColumn: false });
+        ).then((result) => {
+          if (isCurrentQuery()) {
+            onQuestionChange(question.setQuery(result.query), {
+              isNewColumn: false,
+            });
+            trackFormulaBarSubmitted("table", "edit", "success");
+          }
+        });
       }
     } else {
       const { name, clause } = expression;
       const uniqueName = getUniqueExpressionName(query, stageIndex, name);
       const nextQuery = Lib.expression(query, stageIndex, uniqueName, clause);
       onQuestionChange(question.setQuery(nextQuery), { isNewColumn: true });
+      trackFormulaBarSubmitted("table", "new", "success");
     }
     close();
   };

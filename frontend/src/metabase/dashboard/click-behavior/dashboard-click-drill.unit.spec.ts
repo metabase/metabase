@@ -138,6 +138,126 @@ describe("getClickBehavior", () => {
       expect(clickBehavior).toBe(behavior);
     },
   );
+
+  describe("on Detail dashcards (#84760)", () => {
+    const urlClickBehavior: ClickBehavior = {
+      type: "link",
+      linkType: "url",
+      linkTemplate: "https://example.com/?q={{name}}",
+    };
+    const cardDashboardLink: ClickBehavior = {
+      type: "link",
+      linkType: "dashboard",
+      targetId: 2,
+    };
+    const nameColumn = createMockColumn({ name: "name" });
+    const objectCard = createMockCard({ display: "object" });
+
+    it("uses clicked column's behavior without card behavior", () => {
+      const clickBehavior = getClickBehavior({
+        column: nameColumn,
+        extraData: { dashcard: createMockDashboardCard({ card: objectCard }) },
+        settings: buildSettings({ columns: { name: urlClickBehavior } }),
+      });
+
+      expect(clickBehavior).toBe(urlClickBehavior);
+    });
+
+    it("uses card behavior over clicked column's behavior", () => {
+      const clickBehavior = getClickBehavior({
+        column: nameColumn,
+        extraData: {
+          dashcard: createMockDashboardCard({
+            card: objectCard,
+            visualization_settings: { click_behavior: rootClickBehavior },
+          }),
+        },
+        settings: buildSettings({
+          root: rootClickBehavior,
+          columns: { name: urlClickBehavior },
+        }),
+      });
+
+      expect(clickBehavior).toBe(rootClickBehavior);
+    });
+
+    it("uses question's card behavior over clicked column's behavior", () => {
+      const clickBehavior = getClickBehavior({
+        column: nameColumn,
+        extraData: {
+          dashcard: createMockDashboardCard({
+            card: createMockCard({
+              display: "object",
+              visualization_settings: { click_behavior: rootClickBehavior },
+            }),
+          }),
+        },
+        settings: buildSettings({
+          root: rootClickBehavior,
+          columns: { name: urlClickBehavior },
+        }),
+      });
+
+      expect(clickBehavior).toBe(rootClickBehavior);
+    });
+
+    it("uses no behavior when settings drop stored card behavior", () => {
+      const clickBehavior = getClickBehavior({
+        column: nameColumn,
+        extraData: {
+          dashcard: createMockDashboardCard({
+            card: objectCard,
+            visualization_settings: { click_behavior: cardDashboardLink },
+          }),
+        },
+        settings: buildSettings({ columns: { name: urlClickBehavior } }),
+      });
+
+      expect(clickBehavior).toBeUndefined();
+    });
+
+    it("uses card behavior when clicked column has none", () => {
+      const clickBehavior = getClickBehavior({
+        column: nameColumn,
+        extraData: {
+          dashcard: createMockDashboardCard({
+            card: objectCard,
+            visualization_settings: { click_behavior: rootClickBehavior },
+          }),
+        },
+        settings: buildSettings({
+          root: rootClickBehavior,
+          columns: { id: urlClickBehavior },
+        }),
+      });
+
+      expect(clickBehavior).toBe(rootClickBehavior);
+    });
+
+    it("keeps table rule when visualizer shows Detail question as table", () => {
+      const clickBehavior = getClickBehavior({
+        column: nameColumn,
+        extraData: {
+          dashcard: createMockVisualizerDashboardCard({
+            card: objectCard,
+            visualization_settings: {
+              visualization: {
+                display: "table",
+                settings: {},
+                columnValuesMapping: {},
+              },
+            },
+          }),
+        },
+        settings: buildSettings({
+          root: rootClickBehavior,
+          columns: { id: urlClickBehavior },
+        }),
+      });
+
+      expect(clickBehavior).toBeUndefined();
+    });
+  });
 });
 
 const stateColumn = createMockColumn({ name: "STATE" });

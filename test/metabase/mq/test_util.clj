@@ -73,7 +73,7 @@
   []
   (swap! publish-buffer/*publish-buffer*
          (fn [buf]
-           (into {} (map (fn [[k v]] [k (assoc v :deadline-ms 1)])) buf))))
+           (into {} (map (fn [[k v]] [k (assoc v :deadline (u/deadline-in 0))])) buf))))
 
 (defn flush!
   "Force-drains the publish buffer and waits until the MQ is idle. This is the

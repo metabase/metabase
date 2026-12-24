@@ -9,7 +9,7 @@
 
 (mu/defn definition
   "The filters of the first stage of the definition of `segment`, nil when it has none."
-  [segment :- [:map [:definition [:maybe ::segments.schema/definition]]]]
+  [segment :- [:map [:definition [:maybe ::segments.schema/segment.definition]]]]
   (-> segment :definition :stages first :filters not-empty))
 
 (defn related

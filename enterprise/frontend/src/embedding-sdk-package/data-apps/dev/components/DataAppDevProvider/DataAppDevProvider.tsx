@@ -4,10 +4,16 @@ import type { MetabaseProviderProps } from "embedding-sdk-bundle/types/metabase-
 import { MetabaseProvider } from "embedding-sdk-package/components/public/MetabaseProvider/MetabaseProvider";
 import { SdkThemeProviderWithStore } from "embedding-sdk-package/data-apps/dev/components/SdkThemeProviderWithStore/SdkThemeProviderWithStore";
 import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
+// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the guard `createDataAppSandbox` installs, which this entry already ships
+import { hostRealmElementGuard } from "metabase-enterprise/data-apps/sandbox/host-element-guard";
 
 const registerDataAppDevContext = once((appSlug: string) => {
   ensureMetabaseProviderPropsStore().updateInternalProps({
-    dataApp: { name: appSlug, isDev: true },
+    dataApp: {
+      name: appSlug,
+      isDev: true,
+      exportIframeGrant: hostRealmElementGuard.withIframeGrant,
+    },
   });
 });
 

@@ -4,7 +4,9 @@ import fetchMock from "fetch-mock";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupBookmarksEndpoints,
+  setupCardStoreEndpoints,
   setupCollectionByIdEndpoint,
+  setupCollectionItemsByIdEndpoints,
   setupCollectionsEndpoints,
   setupDashboardQuestionCandidatesEndpoint,
   setupDatabasesEndpoints,
@@ -34,11 +36,7 @@ import { NotebookProvider } from "metabase/querying/notebook/components/Notebook
 import { createMockNotebookStep } from "metabase/querying/notebook/test-utils";
 import { Outlet, Route } from "metabase/router";
 import Question from "metabase-lib/v1/Question";
-import type {
-  CollectionId,
-  CollectionItem,
-  CollectionItemModel,
-} from "metabase-types/api";
+import type { CollectionId, CollectionItem } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -79,7 +77,23 @@ const toCollectionKey = (collectionId: CollectionId | null): CollectionKey =>
  * PUT /api/card/:id moves the model when the request arrives.
  */
 function setupInstance() {
-  let modelCollectionId: number | null = null;
+  const { getCard } = setupCardStoreEndpoints({
+    cards: [
+      createMockCard({
+        id: MODEL_ID,
+        name: MODEL_NAME,
+        type: "model",
+        collection_id: null,
+      }),
+    ],
+    updateCard: (storedCard, body) => {
+      const collectionId = body.collection_id;
+      return typeof collectionId === "number" || collectionId === null
+        ? { ...storedCard, collection_id: collectionId }
+        : undefined;
+    },
+  });
+  const getModelCollectionId = () => getCard(MODEL_ID)?.collection_id ?? null;
 
   const getModelItem = () =>
     createMockCollectionItem({
@@ -87,11 +101,11 @@ function setupInstance() {
       name: MODEL_NAME,
       model: "dataset",
       can_write: true,
-      collection_id: modelCollectionId,
+      collection_id: getModelCollectionId(),
     });
 
   const getFirstCollectionItem = () => {
-    const hasModel = modelCollectionId === FIRST_COLLECTION_ID;
+    const hasModel = getModelCollectionId() === FIRST_COLLECTION_ID;
     return createMockCollectionItem({
       id: FIRST_COLLECTION_ID,
       name: FIRST_COLLECTION.name,
@@ -105,7 +119,9 @@ function setupInstance() {
 
   const getItems = (collection: CollectionKey): CollectionItem[] => {
     const model =
-      toCollectionKey(modelCollectionId) === collection ? [getModelItem()] : [];
+      toCollectionKey(getModelCollectionId()) === collection
+        ? [getModelItem()]
+        : [];
 
     if (collection === "root") {
       return [
@@ -135,66 +151,9 @@ function setupInstance() {
     return model;
   };
 
-  const getRequestedItems = (url: URL, collection: CollectionKey) => {
-    const models = url.searchParams.getAll("models");
-    const pinnedState = url.searchParams.get("pinned-state");
-    return getItems(collection)
-      .filter((item) => models.length === 0 || models.includes(item.model))
-      .filter(
-        (item) => pinnedState !== "is_pinned" || item.collection_position,
-      );
-  };
-
-  const parseCollectionKey = (url: URL): CollectionKey => {
-    const id = url.pathname.split("/")[3];
-    return id === "root" ? "root" : Number(id);
-  };
-
-  fetchMock.get(/\/api\/collection\/(\d+|root)\/items(\?|$)/, (call) => {
-    const url = new URL(call.url);
-    const items = getRequestedItems(url, parseCollectionKey(url));
-    const limitParam = url.searchParams.get("limit");
-    const limit = limitParam === null ? items.length : Number(limitParam);
-    return {
-      data: items.slice(0, limit),
-      total: items.length,
-      models: url.searchParams.getAll("models"),
-      limit: null,
-      offset: null,
-    };
-  });
-
-  fetchMock.get(/\/api\/collection\/(\d+|root)\/items\/metadata/, (call) => {
-    const url = new URL(call.url);
-    const items = getRequestedItems(url, parseCollectionKey(url));
-    const availableModels: CollectionItemModel[] = Array.from(
-      new Set(items.map((item) => item.model)),
-    );
-    return { available_models: availableModels, total_items: items.length };
-  });
-
-  const getCard = () =>
-    createMockCard({
-      id: MODEL_ID,
-      name: MODEL_NAME,
-      type: "model",
-      collection_id: modelCollectionId,
-    });
-
-  fetchMock.get(`path:/api/card/${MODEL_ID}`, () => getCard());
-  fetchMock.put(`path:/api/card/${MODEL_ID}`, (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      !("collection_id" in body) ||
-      (typeof body.collection_id !== "number" && body.collection_id !== null)
-    ) {
-      return { status: 400 };
-    }
-    modelCollectionId = body.collection_id;
-    return getCard();
-  });
+  setupCollectionItemsByIdEndpoints((collectionId) =>
+    getItems(toCollectionKey(collectionId)),
+  );
 }
 
 function getCardPutBodies() {

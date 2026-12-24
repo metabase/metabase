@@ -29,7 +29,8 @@ reaches jest as a pattern.
 
 A run with more than 100 spec files for each worker runs them in path order,
 which is faster there. A smaller run keeps jest's order: the files that failed
-last time first, then the slowest.
+last time first, then the slowest. With a `--testSequencer` of your own, the
+files run in its order.
 
 `it.only`, `describe.only`, `it.skip`, `it.todo`, `it.failing` and `it.each`
 work as they do in jest.
@@ -76,7 +77,25 @@ earlier file changed something that the test depends on, or the test is not
 stable. Report it, with the list of spec files that ran before it in the same
 worker, if you can. `NT_FILE_LOG` prints that list.
 
-One case is handled: a package that a spec file's `jest.mock` reaches. When a
+In CI, the log lists the files that ran before each failed file in its worker,
+in a collapsed group, in the order they ran. To run them in that order, run
+them and the failed file with `-w 1` and
+`--testSequencer=./frontend/test/harness/given-order-sequencer.cjs`, and set
+`NT_FILE_ORDER` to a JSON list of the paths from the log, with the failed
+file last. Without the sequencer, the files do not run in the order of the
+list.
+
+A test can also leave React inside a commit. React stays loaded, so every later
+render in the worker would fail with `Should not already be working`. The
+runner checks for this before and after a file loads, after each test, after
+the `beforeAll` and `afterAll` hooks of each block that has them, and at the
+end of each file. It then fails the test, hooks or file that left React stuck,
+also if it passed, skips the remaining tests of the file, and starts a new
+worker for the next file. When React is stuck before a file loads, the error
+names the file that ran before it in the worker. jest's own runner fails the next test of the file that renders
+instead.
+
+Another case is handled: a package that a spec file's `jest.mock` reaches. When a
 package loads while a spec file mocks a module, and the package requires that
 module, the package keeps the mock. The worker then ends after that file, and
 the pool starts a new one.
@@ -132,15 +151,16 @@ job and fails in the other is a difference between the two runners.
 | Test API                                                                              | jest's own globals                                 | jest's globals on top of `node:test`                                                                  |
 | Module resolution and setup files                                                     | `jest.config.js`                                   | The same values, read from `jest.config.js`                                                           |
 | Timers, `process.env`, the console, keys added to the global object                   | Discarded with the sandbox of each spec file       | Reset between spec files                                                                              |
-| A test or hook that runs out of time                                                  | The next tests run                                 | The worker skips its next tests and ends                                                              |
+| A test or hook that runs out of time                                                  | The next tests run                                 | The worker skips the later tests and blocks of the file, and ends                                     |
+| A test or hook that leaves React inside a commit                                      | The next test of the file that renders fails       | The test or hook fails, the later tests and blocks are skipped, and the worker ends                   |
 | JavaScript built-ins: prototypes, `Math`, `JSON`, `Date`, matchers of `expect.extend` | New for each spec file                             | Reset between spec files, except what a package changed while it loaded                               |
 | `instanceof` across realms, such as `Buffer.from("a") instanceof Uint8Array`          | `false`, because the spec runs in a separate realm | `true`, as in Node                                                                                    |
 | A file's `@jest-environment` pragma                                                   | Runs the file in that environment                  | Fails the file. Each worker serves one project and its environment. `@jest-environment-options` works |
 
 The second row is the source of the speed difference. The other rows exist so
-that a spec cannot tell which runner it is under, except the timeout and the
-realms. Code that ran out of time can still run, and here it would run in the
-same process as the next tests. No spec should depend on the separate realms of
+that a spec cannot tell which runner it is under, except the timeout, stuck
+React and the realms. Code that ran out of time can still run, and here it would
+run in the same process as the next tests. No spec should depend on the separate realms of
 jest, which other test environments do not have either.
 
 Coverage reports and the timezone suite are not available here. Use jest's own
@@ -156,6 +176,7 @@ own files are never transformed or evaluated again between spec files.
 | `jest-runner.ts`                                                     | The jest runner. It runs jest's selected files in the pool, and turns each result into jest's `TestResult`.  |
 | `jest-agent-reporter.ts`                                             | A jest reporter with short output for agents, and a detail file for each failure.                            |
 | `pool.ts`                                                            | The worker pool. It hands spec files to workers and replaces a worker that uses too much memory.             |
+| `run-order.ts`                                                       | The order in which the pool hands out the spec files.                                                        |
 | `jest-config.ts`                                                     | Reads the module mapping, the module roots, the setup files and the projects from `jest.config.js`.          |
 | `types.ts`                                                           | The results and messages that pass between a worker, the pool and the runner.                                |
 | `worker/main.ts`                                                     | The entry point of a worker. It prepares the environment once, then runs the spec files that the pool sends. |
@@ -165,8 +186,9 @@ own files are never transformed or evaluated again between spec files.
 | `worker/transform.ts`, `worker/resolve.ts`, `worker/module-hooks.ts` | The swc transform, the module resolution of the jest config, and the Node module hooks that apply both.      |
 | `worker/mocks.ts`                                                    | The registry behind `jest.mock`.                                                                             |
 | `worker/dom.ts`                                                      | The jsdom window as the global DOM.                                                                          |
-| `worker/timers.ts`                                                   | Deadlines, tracked timers and the fake clock.                                                                |
+| `worker/timers.ts`                                                   | Deadlines, tracked timers, the fake clock, and the flag that marks a worker as spent.                        |
 | `worker/async-leaks.ts`                                              | Finds the test that left an `act()` or a `waitFor` running, and fails it.                                    |
+| `worker/react-state.ts`                                              | Finds React left inside a commit.                                                                            |
 | Other files in `worker/`                                             | The resets between spec files, each for one kind of state.                                                   |
 
 `frontend/test/harness-between-files.ts` is next to the jest setup files. It
@@ -221,4 +243,4 @@ on the runner.
 | `NT_SEMI_SPACE_MB` | 64                   | Size of the young generation of a worker's heap.                                            |
 | `NT_NODE_EXTRA`    | not set              | Extra Node options for each worker, such as `--inspect-brk`.                                |
 | `NT_FILE_LOG`      | not set              | Prints a line for each spec file with its worker, time, memory and garbage collection time. |
-| `NT_FRAME_MS`      | 1                    | Interval of the animation frame clock, in milliseconds.                                     |
+| `NT_FILE_ORDER`    | not set              | With `given-order-sequencer.cjs`, a JSON list of spec files to run in that order.           |

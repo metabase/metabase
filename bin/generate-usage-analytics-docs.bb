@@ -9,7 +9,7 @@
 
      ./bin/generate-usage-analytics-docs.bb
 
-   Output: docs/usage-and-performance-tools/usage-analytics-reference.md"
+   Output: docs/monitor/usage-analytics-reference.md"
   (:require [babashka.fs :as fs]
             [clj-yaml.core :as yaml]
             [clojure.java.io :as io]
@@ -19,7 +19,7 @@
 (def ^:private config
   {:yaml-dir "resources/instance_analytics/collections/main/usage_analytics"
    :template "bin/templates/usage-analytics-reference-intro.md"
-   :output   "docs/usage-and-performance-tools/usage-analytics-reference.md"
+   :output   "docs/monitor/usage-analytics-reference.md"
    :sources  {:query-sources     "src/metabase/lib/schema/info.cljc"
               :audit-log-events  "src/metabase/audit_app/events/audit_log.clj"
               :source-dirs       ["src" "enterprise/backend/src"]
@@ -56,14 +56,17 @@
    under the name of its event. Hardcoded because the event name is not derivable from the model
    name. [[default-spec-topics]] throws when an entry is missing or names an event that is not
    in the code. [[audit-log-topics]] throws when an entry is unused."
-  {:model/CardTest         "card-test"
+  {:model/ActionTest       "action-test"
+   :model/CardTest         "card-test"
    :model/CustomVizPlugin  "custom-viz-plugin"
    :model/Database         "database"
    :model/Glossary         "glossary"
    :model/Measure          "measure"
+   :model/MeasureTest      "measure-test"
    :model/PermissionsGroup "group"
    :model/Segment          "segment"
    :model/SegmentTest      "segment-test"
+   :model/TestFixture      "test-fixture"
    :model/TestSuite        "test-suite"
    :model/TransformTest    "transform-test"})
 

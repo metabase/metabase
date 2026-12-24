@@ -78,6 +78,7 @@
 (api.macros/defendpoint :get "/" :- ::cache-config-list-response
   "Return cache configuration. Supports pagination via `limit` and `offset` query parameters,
    and sorting via `sort_column` and `sort_direction`."
+  {:paging [:limit :offset]}
   [_route-params
    {:keys [model collection id] :as params}
    :- [:merge
@@ -93,7 +94,8 @@
              (not= model ["root"]))
     (throw (premium-features/ee-feature-error (tru "Granular Caching"))))
   (if id
-    (api/write-check (target-config (first model) id))
+    (doseq [m (distinct model)]
+      (api/write-check (target-config m id)))
     (api/check-superuser))
   (let [sort-params (select-keys params [:sort_column :sort_direction])
         limit       (request/limit)

@@ -8,6 +8,8 @@
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.save-entity :as save-entity]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
@@ -236,6 +238,54 @@
                   "not valid JSON near line 1, column 7. Fix the JSON and send the values themselves, not quoted "
                   "strings.")
              (:output (invoke "build" {:query {} :filters ["{\"a\": ]" "{\"b\": ]"]})))))))
+
+;;; ------------------------------------------------ Null fields ---------------------------------------------------
+
+(defn- ops-tool
+  "A tool named `tool-name` that takes a `note` and a list of closed `ops`, and returns the arguments it got.
+  `op-props` are added to the properties of the op schema."
+  [tool-name op-props]
+  (tool {:name        tool-name
+         :description "Takes ops."
+         :args        [:map {:closed true}
+                       [:note {:optional true} [:maybe :string]]
+                       [:ops [:sequential [:map (merge {:closed true} op-props)
+                                           [:op :string]
+                                           [:a {:optional true} :int]]]]]}
+        (fn [args _] {:output (pr-str args)})))
+
+(defn- invoke-one
+  "Invokes `tool-impl` alone with `args`."
+  [tool-impl args]
+  (let [tool-name (:name (tools/declaration tool-impl))]
+    (tools.runtime/invoke (tools/entries [tool-impl]) (ctx) tool-name args)))
+
+(deftest ^:parallel null-fields-transformer-is-opt-in-test
+  (let [opted-in (ops-tool "opted_in" {:decode/llm-null-fields #(cond-> % (map? %) u/remove-nils)})
+        plain    (ops-tool "plain" {})]
+    (testing "an op schema with the decoder loses its null fields before the check"
+      (is (= {:output (pr-str {:ops [{:op "x"}]})}
+             (invoke-one opted-in {:ops [{:op "x", :b nil}]}))))
+    (testing "the decoder acts only on the schema that declares it: a top-level null stays"
+      (is (= {:output (pr-str {:note nil, :ops [{:op "x", :a 1}]})}
+             (invoke-one opted-in {:note nil, :ops [{:op "x", :a 1, :b nil}]}))))
+    (testing "a schema without the decoder keeps its nulls, so a foreign key is refused"
+      (is (= "Invalid tool arguments: `ops[0].b` is not a supported argument."
+             (:output (invoke-one plain {:ops [{:op "x", :b nil}]}))))
+      (is (= {:output (pr-str {:note nil, :ops [{:op "x"}]})}
+             (invoke-one plain {:note nil, :ops [{:op "x"}]}))))))
+
+(deftest ^:parallel save-entity-keeps-null-collection-test
+  (testing "save_entity still gets `collection_id: null`, which means the root collection"
+    (let [received (atom nil)
+          capture  (tool (tools/declaration save-entity/save-entity-tool)
+                         (fn [args _] (reset! received args) {:output "saved"}))
+          args     {:chart_id    "A"
+                    :name        "Orders"
+                    :description "Orders per month."
+                    :destination {:target_type "collection", :collection_id nil}}]
+      (is (= {:output "saved"} (invoke-one capture args)))
+      (is (= args @received)))))
 
 ;;; ------------------------------------------------ Recoverable ---------------------------------------------------
 

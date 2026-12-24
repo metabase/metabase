@@ -32,7 +32,8 @@
                            (ee.serialization/file-writer dir)))
 
 (defn- import! [dir]
-  (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir)))
+  ;; A search reindex runs on a `future` that shares the test's `with-temp` connection and outlives it.
+  (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir) :reindex? false))
 
 (defn- bundle-text [app]
   (String. ^bytes (t2/select-one-fn :bundle [:model/DataApp :bundle] :id (:id app)) "UTF-8"))
@@ -40,13 +41,8 @@
 (defn- write-app-files!
   "Write a serialized data app with `yaml` fields and the `files` next to it under `data_apps/<dir>/`."
   [dump-dir dir yaml-fields files]
-  (let [app-dir (io/file dump-dir "data_apps" dir)]
-    (.mkdirs app-dir)
-    (spit (io/file app-dir "data_app.yaml") (yaml/generate-string yaml-fields))
-    (doseq [[path content] files
-            :let [f (io/file app-dir ^String path)]]
-      (io/make-parents f)
-      (spit f content))))
+  (ts/write-files (io/file dump-dir "data_apps" dir)
+                  (merge {"data_app.yaml" (yaml/generate-string yaml-fields)} files)))
 
 (defn- resource-collection-entity-id
   "The entity id of the resource collection of `app`, which an import never changes."
@@ -68,15 +64,16 @@
                                        :allowed_hosts ["https://api.example.com"] :resource_collection_id coll-id}]
       (export! dump-dir)
       (testing "the manifest is a serdes YAML in the app's directory, keyed like a hand-written data_app.yaml"
-        (is (= {:serdes/meta   [{:model "DataApp"}]
-                :entity_id     (:entity_id app)
-                :slug          "sales-ops"
-                :name          "Sales Ops"
-                :description   "Pipeline health"
-                :version       1
-                :path          "dist/index.js"
-                :allowed_hosts ["https://api.example.com"]
-                :collection    (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app))}
+        (is (= {:serdes/meta     [{:model "DataApp"}]
+                :entity_id       (:entity_id app)
+                :slug            "sales-ops"
+                :name            "Sales Ops"
+                :description     "Pipeline health"
+                :version         1
+                :path            "dist/index.js"
+                :allowed_hosts   ["https://api.example.com"]
+                :allowed_actions []
+                :collection      (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app))}
                (dissoc (yaml/from-file (io/file dump-dir "data_apps" "sales-ops" "data_app.yaml"))
                        :created_at))))
       (testing "the bundle is a plain file at its path next to the manifest"
@@ -137,7 +134,7 @@
                   (import! dump-dir)
                   nil
                   (catch clojure.lang.ExceptionInfo e
-                    (some #(when (serialization/target-not-found? %) (ex-data %))
+                    (some #(when (serialization/missing-entity-error? %) (ex-data %))
                           (take-while some? (iterate ex-cause e)))))))
         (is (not (t2/exists? :model/DataApp :entity_id "pZrj7PDuz3vSWYYi0QFhd")))))))
 
@@ -162,14 +159,29 @@
           (is (= "console.log(2)" (bundle-text updated)))
           (is (not= (:bundle_hash app) (:bundle_hash updated))))))))
 
+(deftest import-without-bundle-file-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-model-cleanup [:model/DataApp :model/Collection]
+      (testing "a new app whose bundle file is missing has no bundle"
+        (ts/with-random-dump-dir [dump-dir "data-app-missing-"]
+          (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "x") {})
+          (import! dump-dir)
+          (is (=? {:bundle nil :bundle_hash nil}
+                  (t2/select-one [:model/DataApp :bundle :bundle_hash] :entity_id "pZrj7PDuz3vSWYYi0QFhd")))))
+      (testing "an app whose bundle file is gone loses its bundle"
+        (ts/with-random-dump-dir [dump-dir "data-app-gone-"]
+          (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                         :model/DataApp    app           {:slug "sales-ops" :bundle app-bundle :resource_collection_id coll-id}]
+            (write-app-files! dump-dir "sales-ops"
+                              (app-yaml (:entity_id app) "sales-ops" :collection (resource-collection-entity-id app))
+                              {})
+            (import! dump-dir)
+            (is (=? {:bundle nil :bundle_hash nil}
+                    (t2/select-one [:model/DataApp :bundle :bundle_hash] :id (:id app))))))))))
+
 (deftest import-rejects-invalid-apps-test
   (mt/with-premium-features #{:data-apps}
     (mt/with-model-cleanup [:model/DataApp :model/Collection]
-      (testing "a missing bundle file"
-        (ts/with-random-dump-dir [dump-dir "data-app-missing-"]
-          (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "x") {})
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to load"
-                                (import! dump-dir)))))
       (testing "a manifest field that fails validation"
         (ts/with-random-dump-dir [dump-dir "data-app-invalid-"]
           (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "Not A Slug")
@@ -179,13 +191,10 @@
       (testing "a bundle path leaving the app's directory is never read"
         (ts/with-random-dump-dir [dump-dir "data-app-traversal-"]
           (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "x" :path "../../secret.js") {})
-          (is (= "Invalid resource file path: ../../secret.js"
-                 (try
-                   (ee.serialization/ingest-many (ee.serialization/ingest-yaml dump-dir)
-                                                 [[:model/DataApp "pZrj7PDuz3vSWYYi0QFhd"]])
-                   nil
-                   (catch clojure.lang.ExceptionInfo e
-                     (ex-message (ex-cause e))))))))
+          (let [ingestion (ee.serialization/ingest-yaml dump-dir)]
+            (is (= [] (ee.serialization/ingest-list ingestion)))
+            (is (= ["Invalid resource file path: ../../secret.js"]
+                   (map (comp ex-message ex-cause) (ee.serialization/ingest-errors ingestion)))))))
       (is (not (t2/exists? :model/DataApp))))))
 
 (deftest import-clears-an-omitted-description-test

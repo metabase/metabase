@@ -787,6 +787,56 @@ describe("issue 70909", () => {
   });
 });
 
+describe("issue 87049", () => {
+  const query = [
+    "SELECT 'Domenica Williamson' AS NAME, '9611-9809 West Rosedale Road' AS ADDRESS",
+    "SELECT 'Aracely Jenkins', '1167 East 570th Avenue'",
+    "SELECT 'Tressa White', '13081-13217 Main Street'",
+  ].join(" UNION ALL ");
+
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsAdmin();
+    H.activateToken("pro-self-hosted");
+    H.updateSetting("application-font", "PT Sans");
+    cy.deleteDownloadsFolder();
+  });
+
+  it("should draw table values that fit on screen in full in dashboard PDF exports (metabase#87049)", () => {
+    H.createNativeQuestionAndDashboard({
+      questionDetails: {
+        name: "Values that fit",
+        display: "table",
+        native: { query },
+      },
+      dashboardDetails: { name: "PDF table values" },
+      cardDetails: { size_x: 24, size_y: 6 },
+    }).then(({ body: { dashboard_id } }) => H.visitDashboard(dashboard_id));
+
+    cy.document().its("fonts.status").should("eq", "loaded");
+    H.getDashboardCard()
+      .findByText("Domenica Williamson")
+      .should(($cell) => {
+        expect($cell[0].scrollWidth).to.be.lte($cell[0].clientWidth);
+      });
+
+    cy.window().then((win) => {
+      cy.spy(win.CanvasRenderingContext2D.prototype, "fillText").as("fillText");
+    });
+    H.openSharingMenu("Export as PDF");
+    cy.verifyDownload("PDF table values.pdf", { contains: true });
+
+    cy.get<sinon.SinonSpy>("@fillText").then((fillText) => {
+      const drawnTexts = fillText
+        .getCalls()
+        .map((call) => String(call.args[0]));
+
+      expect(drawnTexts).to.include("Williamson");
+      expect(drawnTexts.filter((text) => text.includes("…"))).to.deep.equal([]);
+    });
+  });
+});
+
 // Reproduction for the streaming-download corruption bug: when a query fails
 // *after* the download stream has started, the server used to append a JSON error
 // blob and close the connection cleanly. The client couldn't tell, so it saved a

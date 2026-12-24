@@ -8,13 +8,9 @@ import type { Transform } from "metabase-types/api";
 
 type TransformNameInputProps = {
   transform: Transform;
-  readOnly?: boolean;
 };
 
-export const TransformNameInput = ({
-  transform,
-  readOnly,
-}: TransformNameInputProps) => {
+export const TransformNameInput = ({ transform }: TransformNameInputProps) => {
   const [updateTransform] = useUpdateTransformMutation();
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
 
@@ -36,7 +32,7 @@ export const TransformNameInput = ({
       initialValue={transform.name}
       maxLength={NAME_MAX_LENGTH}
       onChange={handleChangeName}
-      readOnly={readOnly}
+      readOnly={!transform.can_write}
     />
   );
 };

@@ -12,6 +12,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.common.table-rows-sample :as table-rows-sample]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc :as sql-jdbc]
@@ -27,6 +28,7 @@
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sql-tools.core :as sql-tools]
@@ -86,7 +88,8 @@
                               :describe-is-generated                  true
                               :workspace                              true
                               :table-privileges                       true
-                              :stage-ctes                             true}]
+                              :stage-ctes                             true
+                              :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :sqlserver
@@ -104,12 +107,22 @@
   [_driver database]
   (:db (:details database)))
 
-(mu/defmethod driver/database-supports? [:sqlserver :percentile-aggregations]
-  [_ _ db :- ::lib.schema.metadata/database]
+(mu/defn- approx-percentiles-supported? :- :boolean
+  "Whether `db` has `APPROX_PERCENTILE_CONT` and `APPROX_PERCENTILE_DISC`, which both arrived in SQL Server 2022 (major
+  version 16)."
+  [db :- ::lib.schema.metadata/database]
   (let [major-version (get-in db [:dbms-version :semantic-version 0] 0)]
     (when (zero? major-version)
       (log/warn "Unable to determine sqlserver's dbms major version. Fallback to 0."))
     (>= major-version 16)))
+
+(mu/defmethod driver/database-supports? [:sqlserver :percentile-aggregations]
+  [_ _ db :- ::lib.schema.metadata/database]
+  (approx-percentiles-supported? db))
+
+(mu/defmethod driver/database-supports? [:sqlserver :percentile-aggregations/discrete]
+  [_ _ db :- ::lib.schema.metadata/database]
+  (approx-percentiles-supported? db))
 
 (defmethod driver/db-start-of-week :sqlserver
   [_]
@@ -117,6 +130,11 @@
 
 (defn- quote-schema [s] (sql.u/quote-name :sqlserver :schema s))
 (defn- quote-field  [s] (sql.u/quote-name :sqlserver :field s))
+
+(defn- sql-string-literal
+  "A SQL Server `N'...'` string literal for trusted `s`, escaping embedded quotes."
+  [s]
+  (str "N" (sql.u/quote-literal s :ansi)))
 
 (defmethod driver/prettify-native-form :sqlserver
   [_ native-form]
@@ -927,25 +945,30 @@
   [driver [_ _opts field]]
   [:avg [:cast (sql.qp/->honeysql driver field) :float]])
 
-(defn- format-approx-percentile-cont
-  [_tag [expr p :as _args]]
-  (let [[expr-sql & expr-args] (sql/format-expr expr {:nested true})
-        [p-sql & p-args]       (sql/format-expr p {:nested true})]
-    (into [(format "APPROX_PERCENTILE_CONT(%s) WITHIN GROUP (ORDER BY %s)" p-sql expr-sql)]
-          cat
-          [p-args expr-args])))
-
-(sql/register-fn! ::approx-percentile-cont #'format-approx-percentile-cont)
+;; https://learn.microsoft.com/en-us/sql/t-sql/functions/approx-percentile-disc-transact-sql
+(def ^:private approx-percentile-disc-types
+  "The database types `APPROX_PERCENTILE_DISC` can order by. `decimal` and `numeric` are not among them."
+  #{"bigint" "bigint identity" "bit" "float" "int" "int identity" "money" "real" "smallint" "smallint identity"
+    "smallmoney" "tinyint" "tinyint identity"})
 
 (defmethod sql.qp/->honeysql [:sqlserver :percentile]
-  [driver [_ _opts arg val]]
-  [::approx-percentile-cont
-   (sql.qp/->honeysql driver arg)
-   (sql.qp/->honeysql driver val)])
+  [driver [_ _opts arg p :as clause]]
+  (let [expr (sql.qp/->honeysql driver arg)
+        p    (sql.qp/->honeysql driver p)]
+    (case (lib/percentile-type clause)
+      ;; `APPROX_PERCENTILE_DISC` fails for a `decimal` or `numeric` value ("The data types numeric and decimal are
+      ;; incompatible in the approx_percentile_disc operator"), so those are ordered as floats, and the result is a
+      ;; float. `APPROX_PERCENTILE_CONT` takes them as they are. A value with no database type is cast as well, unless its
+      ;; Metabase type is an integer: an expression is often a `numeric`, e.g. an `int` column times the literal `1.5`.
+      :discrete   [::h2x/percentile-within-group
+                   "APPROX_PERCENTILE_DISC"
+                   (h2x/cast-unless-type-in "float" approx-percentile-disc-types :type/Integer expr)
+                   p]
+      :continuous [::h2x/percentile-within-group "APPROX_PERCENTILE_CONT" expr p])))
 
 (defmethod sql.qp/->honeysql [:sqlserver :median]
-  [driver [_ _opts arg]]
-  (sql.qp/->honeysql driver [:percentile {} arg 0.5]))
+  [driver [_ opts arg]]
+  (sql.qp/->honeysql driver [:percentile opts arg 0.5]))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *compared-field-options*
@@ -1053,6 +1076,50 @@
 (defmethod sql-jdbc.sync/excluded-schemas :sqlserver
   [_]
   #{"sys" "INFORMATION_SCHEMA"})
+
+;;; ------------------------------------------------ Table samples -------------------------------------------------
+
+;; `TABLESAMPLE SYSTEM (p PERCENT)` reads a random set of pages of the table. A table alias goes before it, and the
+;; source table here has none.
+(defmethod sql.qp/table-sample->honeysql :sqlserver
+  [driver table-expr {:keys [percent] :as table-sample}]
+  (if percent
+    ;; a plain decimal, since Java prints a double below 0.001 as 1.0E-4
+    [:raw [table-expr
+           " TABLESAMPLE SYSTEM (" (.toPlainString (.stripTrailingZeros ^BigDecimal (bigdec percent))) " PERCENT)"]]
+    ((get-method sql.qp/table-sample->honeysql :sql) driver table-expr table-sample)))
+
+;; for SQL Server itself only, since a child's engine may have no `TABLESAMPLE`
+(defmethod driver/database-supports? [:sqlserver :table-random-sample]
+  [driver _feature _db]
+  (= driver :sqlserver))
+
+;; `TABLESAMPLE` can't be used with views. The block sample needs a row count estimate, which a view does not get
+;; (`sys.tables` has no views), so the block sample declines for views.
+(defmethod driver/table-random-sample :sqlserver
+  [_driver table fields rff opts]
+  (table-rows-sample/block-sample table fields rff opts))
+
+(defn- query-row-count-estimates
+  "The row count estimates of the tables of the database of `conn`, by schema and table name."
+  [^Connection conn]
+  (sql-jdbc.sync/row-count-estimates
+   (juxt :table_schema :table_name) :row_count
+   ;; `rows` of `sys.partitions` is approximate. Index 0 is the heap and 1 the clustered index; a nonclustered index
+   ;; holds the same rows again. `sys.tables` has no views, and shows only the tables the user has a permission on.
+   (jdbc/query {:connection conn}
+               [(str "SELECT s.name AS table_schema, t.name AS table_name, SUM(p.rows) AS row_count"
+                     " FROM sys.tables t"
+                     " JOIN sys.schemas s ON s.schema_id = t.schema_id"
+                     " JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1)"
+                     " GROUP BY s.name, t.name")]
+               {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
+
+(defmethod sql-jdbc.sync/active-tables :sqlserver
+  [driver ^Connection conn & args]
+  (sql-jdbc.sync/with-row-count-estimates driver (str "database " (.getCatalog conn))
+    #(query-row-count-estimates conn) (juxt :schema :name)
+    (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
 
 ;; From the dox:
 ;;
@@ -1335,18 +1402,25 @@
 
 (defmethod driver/create-schema-if-needed! :sqlserver
   [driver conn-spec schema]
-  (let [sql [[(format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = %s) EXEC('CREATE SCHEMA %s;');"
-                      (sql.u/quote-literal schema :ansi)
-                      (sql.u/escape-sql (quote-schema schema) :ansi))]]]
+  ;; Without the N prefix, the name in the check loses each character that is not in the database's code page, never
+  ;; matches, and a second call fails because the schema exists.
+  (let [sql [[(format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = %s) EXEC(%s);"
+                      (sql-string-literal schema)
+                      (sql-string-literal (str "CREATE SCHEMA " (quote-schema schema) ";")))]]]
     (driver/execute-raw-queries! driver conn-spec sql)))
 
 (defmethod driver/rename-table! :sqlserver
   [_driver db-id old-table-name new-table-name]
   (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]
     (with-open [stmt (.createStatement ^java.sql.Connection (:connection conn))]
-      (let [sql (format "EXEC sp_rename %s, %s;"
-                        (sql.u/quote-literal (name old-table-name) :ansi)
-                        (sql.u/quote-literal (name new-table-name) :ansi))]
+      ;; sp_rename parses the old name as an identifier, and looks in the connection's default schema when the name
+      ;; has no schema. It takes the new name as it is, and the table stays in its schema. Without the N prefix, SQL
+      ;; Server replaces each character that is not in the database's code page with `?`.
+      (let [old-parts (cond->> [(name old-table-name)]
+                        (namespace old-table-name) (cons (namespace old-table-name)))
+            sql       (format "EXEC sp_rename %s, %s;"
+                              (sql-string-literal (apply sql.u/quote-name :sqlserver :table old-parts))
+                              (sql-string-literal (name new-table-name)))]
         (.execute stmt sql)))))
 
 (defmethod driver/table-name-length-limit :sqlserver
@@ -1818,11 +1892,6 @@
             target
             cols)))
 
-(defn- sql-string-literal
-  "A SQL Server `N'...'` string literal for trusted `s`, escaping embedded quotes."
-  [s]
-  (str "N" (sql.u/quote-literal s :ansi)))
-
 (defmethod driver/compile-create-index :sqlserver
   [_driver schema table {index-name :name, :keys [if-not-exists] :as structured}]
   (let [create (create-index-sql schema table structured)]
@@ -1879,7 +1948,7 @@
   "metabot/prompts/dialects/sqlserver.md")
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :sqlserver
-  [_driver conn-spec & {:as _options}]
+  [_driver conn-spec & {:keys [timeout-seconds]}]
   ;; role is NULL because HAS_PERMS_BY_NAME checks the current user's effective
   ;; permissions directly rather than querying role-based grants
   (->> (jdbc/query
@@ -1897,7 +1966,8 @@
           "FROM sys.objects o"
           "JOIN sys.schemas s ON o.schema_id = s.schema_id"
           ;; U = user table, V = view
-          "WHERE o.type IN ('U', 'V')"]))
+          "WHERE o.type IN ('U', 'V')"])
+        (cond-> {} timeout-seconds (assoc :timeout timeout-seconds)))
        (map (fn [row]
               (-> row
                   (update :select pos?)

@@ -13,11 +13,10 @@ redirect_from:
   - /migrate/post-signup-guide
   - /blog/migrating-to-metabase-cloud
   - /cloud/docs/migrate/guide
+  - /docs/latest/cloud/migrate/guide-pre-50
 ---
 
 # Migrate to Metabase Cloud
-
-> If you're running Metabase 49 or lower, see [this guide](https://www.metabase.com/docs/latest/cloud/migrate/guide-pre-50)
 
 The migration from a self-hosted Metabase to Metabase Cloud will keep all of your questions, dashboards, people, settings---everything in your existing Metabase.
 
@@ -38,11 +37,11 @@ You'll kick off the migration process in your self-hosted Metabase, and finish u
 3. Metabase will prompt you with a modal to let you know that your Metabase will be read-only while it automates the migration. Click **Migrate now**.   
 4. Metabase will take a snapshot of your application database (all your questions, models, dashboards, etc.). While it's snapshotting, it'll display a banner to let people know that they won't be able to create anything new. People will still be able to view questions and dashboards during this time.
 
-  ![Read-only banner](../images/read-only-banner.png)
+  ![Read-only banner](https://cdn.metabase.com/docs/1d689a3c1f18923e3103c6f19a8c44709b33c87db6e871af4964a124306a5ea9/read-only-banner.png)
 
   Once the snapshot upload completes:
 
-  ![Snapshot uploaded](../images/snapshot-uploaded.png)
+  ![Snapshot uploaded](https://cdn.metabase.com/docs/a2496b298d4e7ceae6a1a8b89c00c1195053547b15fca77355a738127a09f249/snapshot-uploaded.png)
 
 ### Set up your account and choose your plan and deployment
 
@@ -50,17 +49,17 @@ While Metabase is prepping the migration, click on the **Go to Metabase Store** 
 
 Choose your plan: [Starter](https://www.metabase.com/product/starter) or [Pro](https://www.metabase.com/product/pro). You can choose monthly or annual billing (annual will save you 10%).
 
-Choose your deployment: you can specify your DNS alias and select your hosting region.
+Choose your deployment: you can specify your instance URL and select your hosting region.
 
 Enter your payment information.
 
 And that's it! We'll provision your cloud instance and load all of your application data.
 
-![Provisioning your migrated Metabase](../images/provisioning.png)
+![Provisioning your migrated Metabase](https://cdn.metabase.com/docs/d371c10c16caf5a48584b4df6402b27114c166fd6c2bb2caa849b588d2b95455/provisioning.png)
 
 Your new Metabase should be ready in just a few minutes:
 
-![Migration complete](../images/migration-complete.png)
+![Migration complete](https://cdn.metabase.com/docs/6e3067826b8887009f2b9d08a0f11168cb0b00fa9f74309c04773339e151e46d/migration-complete.png)
 
 Welcome to Metabase Cloud!
 
@@ -73,7 +72,7 @@ If the default version on Metabase Cloud is the same or lower than your current 
 ## Follow up after the migration
 
 - **If you're using Google Sign-in**, you'll need to go to [Google Developers Console](https://console.cloud.google.com/apis/dashboard) and add your new Metabase Cloud URL to the Authorized JavaScript Origins of the Google Auth Client ID.
-- **For Pro and Enterprise customers using SAML SSO**, you'll need to update your settings with your identity provider to change the Redirect URL and the Base URL to your new Metabase Cloud URL, otherwise your identity provider will still redirect people to your old Metabase instance. See [Authenticating with SAML](../../people-and-groups/authenticating-with-saml.md) for details on how to set these URLs.
+- **For Pro and Enterprise customers using SAML SSO**, you'll need to update your settings with your identity provider to change the Redirect URL and the Base URL to your new Metabase Cloud URL, otherwise your identity provider will still redirect people to your old Metabase instance. See [Authenticating with SAML](../../authentication/saml.md) for details on how to set these URLs.
 
 ### Tell your team about the new Metabase address
 

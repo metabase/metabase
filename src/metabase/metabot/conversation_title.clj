@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [metabase.metabot.ai :as metabot.ai]
    [metabase.metabot.persistence :as metabot.persistence]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
@@ -16,7 +17,6 @@
     Future
     FutureTask
     RejectedExecutionException
-    ThreadFactory
     ThreadPoolExecutor
     TimeoutException
     TimeUnit)))
@@ -51,11 +51,7 @@
          (int executor-pool-size)
          (long idle-timeout-ms) TimeUnit/MILLISECONDS
          (ArrayBlockingQueue. (int executor-queue-capacity))
-         (reify ThreadFactory
-           (newThread [_ r]
-             (doto (Thread. r)
-               (.setName thread-name)
-               (.setDaemon true)))))
+         (u/thread-factory thread-name))
     (.allowCoreThreadTimeOut true)))
 
 (defonce ^:private title-worker-executor
@@ -116,7 +112,7 @@
   (try
     (:title (metabot.ai/call-llm! :metabot/conversation-title
                                   {:audience        audience
-                                   :prompt          {:system    title-system-prompt
+                                   :prompt          {:system    (metabot.u/apply-application-name title-system-prompt)
                                                      :user      "Write a title for this conversation."
                                                      :untrusted {:session message}}
                                    :response        {:schema     title-schema

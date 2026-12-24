@@ -3,8 +3,14 @@
 databaseChangeLog:
   - changeSet:
       id: t5r8wm
+      validCheckSum: ANY
       author: ranquild
       comment: Drop the index on metabase_table(is_published, db_id, collection_id)
+      preConditions:
+        - onFail: MARK_RAN
+        - indexExists:
+            tableName: metabase_table
+            indexName: idx_metabase_table_published_db_id_collection_id
       changes:
         - dropIndex:
             tableName: metabase_table

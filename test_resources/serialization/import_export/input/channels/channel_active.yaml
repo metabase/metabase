@@ -1,0 +1,10 @@
+details:
+  auth-info: {}
+  auth-method: header
+  fe-form-type: bearer
+  method: post
+  url: https://example.com
+name: Channel active
+type: channel/http
+serdes/meta:
+- model: Channel

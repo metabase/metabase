@@ -8,10 +8,15 @@
    [metabase.glossary.models.glossary :as glossary]
    [metabase.glossary.schema :as glossary.schema]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (deftest creator-hydration-test
   (testing "Glossary creator hydration returns user details"
@@ -131,3 +136,49 @@
       (testing "deleting entries"
         (delete! 1)
         (is (= (delete! 2) (delete! 6)))))))
+
+(defn- audit-topics
+  "The topics of the audit rows of the Glossary entry with `id`."
+  [id]
+  (t2/select-fn-set :topic :model/AuditLog :model "Glossary" :model_id id))
+
+(deftest serialization-writes-record-audit-rows-test
+  (mt/with-premium-features #{:audit-app :serialization}
+    (mt/with-model-cleanup [:model/Glossary]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [created (mt/user-http-request :crowberto :post 200 "glossary" {:term "Control term" :definition "Definition"})]
+          (testing "an API create records a create row"
+            (is (= #{:glossary-create} (audit-topics (:id created)))))
+          (let [[entity] (serialization/export-batch :model/Glossary [(t2/select-one :model/Glossary :id (:id created))])
+                _        (serialization/with-import-transaction
+                           (serialization/load :model/Glossary [(assoc entity
+                                                                       :entity_id (u/generate-nano-id)
+                                                                       :term "Imported term")]))
+                imported (t2/select-one :model/Glossary :term "Imported term")]
+            (testing "an import of a new entry records a create row"
+              (is (= #{:glossary-create} (audit-topics (:id imported)))))
+            (testing "an import of a change to an entry records an update row"
+              (let [[entity] (serialization/export-batch :model/Glossary [imported])]
+                (serialization/with-import-transaction
+                  (serialization/load :model/Glossary [(assoc entity :definition "Changed by import")]))
+                (is (= "Changed by import" (t2/select-one-fn :definition :model/Glossary :id (:id imported))))
+                (is (contains? (audit-topics (:id imported)) :glossary-update))))
+            (testing "a remote sync removal records a delete row"
+              (t2/with-transaction [_conn]
+                (serialization/delete! :model/Glossary [(:id imported)]))
+              (is (nil? (t2/select-one :model/Glossary :id (:id imported))))
+              (is (contains? (audit-topics (:id imported)) :glossary-delete)))
+            (testing "an import of several new entries records a create row for each, and of their changes an update row for each"
+              (let [terms   ["Batch term one" "Batch term two" "Batch term three"]
+                    _       (serialization/with-import-transaction
+                              (serialization/load :model/Glossary (mapv #(assoc entity :entity_id (u/generate-nano-id) :term %)
+                                                                        terms)))
+                    batch   (t2/select :model/Glossary :term [:in terms])
+                    _       (serialization/with-import-transaction
+                              (serialization/load :model/Glossary
+                                                  (mapv #(assoc % :definition "Changed in batch")
+                                                        (serialization/export-batch :model/Glossary batch))))]
+                (is (= (set terms) (set (map :term batch))))
+                (doseq [{:keys [id term]} batch]
+                  (testing term
+                    (is (= #{:glossary-create :glossary-update} (audit-topics id)))))))))))))

@@ -116,7 +116,7 @@ If your default model supports it, you can turn on **Fast mode** to get faster r
 
 ### Mini model
 
-Quick, high-volume tasks run on the **Mini model**, which should be a cheaper, faster model than your default.
+Quick, high-volume tasks run on the **Mini model**, which should be a cheaper, faster model than your default. For example, [formula generation in the summarize sidebar](./metabot.md#generate-formulas-in-the-summarize-sidebar) runs on the mini model.
 
 You don't have to pick a mini model. By default, Metabase uses the fastest model from the same connection as your default model. Some providers don't offer a smaller model; in those cases, the mini model falls back to your default model.
 
@@ -124,7 +124,7 @@ You don't have to pick a mini model. By default, Metabase uses the fastest model
 
 _Admin > AI_
 
-![Metabot settings](./images/ai-settings.png)
+![Metabot settings](https://cdn.metabase.com/docs/36b53ad149ce445ca57c61384fa540d9cf91c4a929d776b2ffa66e5ebeea44eb/ai-settings.png)
 
 The **Metabot settings** card has two tabs, **Internal** and **Embedded**, so you can configure Metabot in different contexts. Each tab has its own enable toggle, verified or curated content setting, allowed collection, and prompt suggestions.
 
@@ -171,6 +171,8 @@ _Available on both the Internal and Embedded tabs, configured independently._
 
 When turned on, Metabot only uses content that's [verified](../exploration-and-organization/content-verification.md), in an [official collection](../exploration-and-organization/collections.md#official-collections), or published to the [Library](../data-modeling/semantic-layer/library.md). Published tables only count if their [visibility layer](../data-modeling/metadata/managing-tables.md#visibility-layer) is **Final**.
 
+If you use [Git integration](../data-modeling/semantic-layer/git-integration.md) with **Mark synced content as official** turned on, synced content replaces verified items and Official collections as your official content. Metabot then uses only synced content and content published to the Library. It doesn't use verified items or items in Official collections unless they're also synced. See [Marking synced content as official](../data-modeling/semantic-layer/git-integration.md#marking-synced-content-as-official).
+
 ### Collection for natural language querying
 
 _Internal tab._
@@ -203,7 +205,7 @@ Click **Regenerate suggested prompts** to generate a fresh set of prompts. You c
 
 The **Disable all AI features** toggle at the bottom of the AI features page is a master kill switch. When turned on, it hides all AI features across your instance — Metabot, inline SQL generation, the MCP server, the Agent API, and any embedded chat components — regardless of the individual toggles above.
 
-Use this toggle for an instance-wide shut-off without having to disconnect your provider or change each feature's own toggle. Turn it off again to restore your previous configuration.
+Use this toggle for an instance-wide shut-off without having to disconnect your provider or change each feature's own toggle. To bring AI features back, turn off **Disable all AI features**. Metabase restores your previous configuration.
 
 For more granular options, check out [AI usage controls](./usage-controls.md).
 

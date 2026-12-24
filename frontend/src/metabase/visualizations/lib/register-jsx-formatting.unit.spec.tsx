@@ -2,11 +2,16 @@ import type { JSX, ReactElement } from "react";
 
 import { setupSdkPlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
-import { render, screen } from "__support__/ui";
+import { fireEvent, render, renderWithProviders, screen } from "__support__/ui";
 import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Link } from "metabase/common/components/Link";
 import { mockIsEmbeddingSdk } from "metabase/embedding-sdk/mocks/config-mock";
+import {
+  type MemoryTestRouterHolder,
+  RouterProviderMemory,
+} from "metabase/router";
+import { checkNotNull } from "metabase/utils/types";
 import { formatValue } from "metabase/value-formatting";
 import { TYPE } from "metabase-lib/v1/types/constants";
 import type { ColumnSettings } from "metabase-types/api";
@@ -544,6 +549,78 @@ describe("registered JSX url formatting", () => {
         column: null,
       }),
     ).toEqual("foobar");
+  });
+
+  describe("when the site URL has a sub-path (metabase#77352)", () => {
+    beforeEach(() => {
+      mockSettings({ "site-url": "http://localhost/insights" });
+    });
+
+    afterEach(() => {
+      mockSettings({ "site-url": SITE_URL });
+    });
+
+    interface SetupOpts {
+      linkUrl: string;
+    }
+
+    const setup = ({ linkUrl }: SetupOpts) => {
+      const column = createMockColumn({
+        name: "ean",
+        base_type: "type/Text",
+        effective_type: "type/Text",
+      });
+      const value = "4966277046676";
+      const routerHolder: MemoryTestRouterHolder = { current: null };
+      const formatted = formatValue(value, {
+        jsx: true,
+        rich: true,
+        view_as: "link",
+        link_url: linkUrl,
+        clicked: { value, column, data: [{ value, col: column }] },
+      });
+
+      renderWithProviders(
+        <RouterProviderMemory
+          routes={[{ path: "*", element: <>{formatted}</> }]}
+          initialRoute="/insights/question/1"
+          basename="/insights"
+          routerHolder={routerHolder}
+        />,
+      );
+
+      const router = checkNotNull(routerHolder.current);
+      return {
+        link: screen.getByRole("link", { name: value }),
+        getCurrentPath: () => router.createHref(router.state.location),
+      };
+    };
+
+    it("should keep a same-origin link outside the sub-path unchanged and leave it to the browser", () => {
+      const { link, getCurrentPath } = setup({
+        linkUrl: "http://localhost/api/assets/{{ean}}",
+      });
+
+      expect(link).toHaveAttribute(
+        "href",
+        "http://localhost/api/assets/4966277046676",
+      );
+      fireEvent.click(link);
+      expect(getCurrentPath()).toBe("/insights/question/1");
+    });
+
+    it("should open a same-origin link inside the sub-path in the app", () => {
+      const { link, getCurrentPath } = setup({
+        linkUrl: "http://localhost/insights/product/{{ean}}",
+      });
+
+      expect(link).toHaveAttribute(
+        "href",
+        "http://localhost/insights/product/4966277046676",
+      );
+      fireEvent.click(link);
+      expect(getCurrentPath()).toBe("/insights/product/4966277046676");
+    });
   });
 });
 

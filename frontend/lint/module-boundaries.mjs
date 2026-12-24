@@ -130,13 +130,14 @@ const elements = [
     pattern: "enterprise/frontend/src/custom-viz/**",
   }),
   createElement({ type: "shared", name: "data-grid" }),
+  createElement({ type: "shared", name: "filter-bar", enforcePublicApi: true }),
   createElement({ type: "shared", name: "databases" }),
   createElement({
     type: "shared",
     name: "detail-view",
     enforceSharedTiers: false,
   }),
-  // embedding-iframe-sdk, embedding-iframe-sdk-setup and mcp-app must come before
+  // embedding-iframe-sdk, embedding-iframe-sdk-setup, mcp-app and permission-preview-embed must come before
   // shared/embedding: their patterns are subfolders of
   // frontend/src/metabase/embedding/, and the first matching element wins.
   // The data-app-* elements are the Data Apps team's folders inside embedding
@@ -167,6 +168,11 @@ const elements = [
     type: "app",
     name: "mcp-app",
     pattern: "frontend/src/metabase/embedding/mcp/**",
+  }),
+  createElement({
+    type: "app",
+    name: "permission-preview-embed",
+    pattern: "frontend/src/metabase/embedding/permission-preview-embed/**",
   }),
   // App tier because ResourcePreview imports the EAJS runtime
   // (embedding-iframe-sdk), and PreviewPanel then EmbeddingThemeEditorApp import
@@ -474,12 +480,18 @@ const elements = [
         mode: "full",
       }),
   ),
-  createElement({
-    type: "app",
-    name: "routes-stable-id-aware",
-    pattern: "frontend/src/metabase/routes-stable-id-aware.tsx",
-    mode: "full",
-  }),
+  ...[
+    "frontend/src/metabase/routes-stable-id-aware.tsx",
+    "frontend/src/metabase/routes-stable-id-aware.unit.spec.tsx",
+    "frontend/src/metabase/EntityRedirect.tsx",
+  ].map((pattern) =>
+    createElement({
+      type: "app",
+      name: "routes-stable-id-aware",
+      pattern,
+      mode: "full",
+    }),
+  ),
   createElement({
     type: "shared",
     name: "redux-store",
@@ -521,6 +533,12 @@ const baseRules = [
     from: ["shared/*"],
     allow: ["lib/*", "basic/*", "shared/*"],
     message: "Shared modules cannot import from feature modules",
+  },
+  {
+    from: ["shared/filter-bar"],
+    disallow: ["lib/mlv2", "basic/mlv1"],
+    message:
+      "The filter bar is generic: it reaches queries and metrics only through its adapter",
   },
   {
     from: ["feature/*"],

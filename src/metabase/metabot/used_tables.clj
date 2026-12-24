@@ -29,7 +29,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent ArrayBlockingQueue Callable ExecutionException ExecutorService Future RejectedExecutionException ThreadFactory ThreadPoolExecutor TimeoutException TimeUnit)))
+   (java.util.concurrent ArrayBlockingQueue Callable ExecutionException ExecutorService Future RejectedExecutionException ThreadPoolExecutor TimeoutException TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -251,11 +251,7 @@
          (int pool-size)
          (long idle-timeout-ms) TimeUnit/MILLISECONDS
          (ArrayBlockingQueue. (int executor-queue-capacity))
-         (reify ThreadFactory
-           (newThread [_ r]
-             (doto (Thread. r)
-               (.setName thread-name)
-               (.setDaemon true)))))
+         (u/thread-factory thread-name))
     (.allowCoreThreadTimeOut true)))
 
 (defonce ^:private waiter-executor

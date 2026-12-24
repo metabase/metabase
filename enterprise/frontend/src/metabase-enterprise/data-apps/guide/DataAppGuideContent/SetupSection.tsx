@@ -47,7 +47,7 @@ export function SetupSection() {
               variant="brand"
               to={Urls.remoteSyncSettings()}
             >
-              {t`Remote sync`}
+              {t`Git integration`}
             </Link>
           )}, connect a repository. Then clone the repository locally:`}
         </GuideParagraph>

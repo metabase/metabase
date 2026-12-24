@@ -19,13 +19,14 @@ export const HealthCheckGroup = ({ status, checks }: HealthCheckGroupProps) => {
     <Accordion
       defaultValue={status === "fail" && !isEmpty ? status : null}
       transitionDuration={0}
+      keepMounted={false}
       classNames={{ content: S.groupContent }}
     >
       <Accordion.Item value={status}>
         <Accordion.Control
           disabled={isEmpty}
           icon={
-            <Badge color={badgeColor} size="xs">
+            <Badge color={badgeColor} size="sm">
               {checks.length}
             </Badge>
           }

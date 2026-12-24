@@ -1,0 +1,10 @@
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content:
+    unexpected: true
+  unexpected: true
+entity_id: malformed_00000000055
+name: Document every key
+serdes/meta:
+- model: Document

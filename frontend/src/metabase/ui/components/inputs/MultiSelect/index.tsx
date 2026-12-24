@@ -10,7 +10,7 @@ export type MultiSelectProps = Omit<MantineMultiSelectProps, "size"> & {
 
 export const MultiSelect = forwardRef<HTMLInputElement, MultiSelectProps>(
   function MultiSelect(props, ref) {
-    return <MantineMultiSelect {...props} ref={ref} />;
+    return <MantineMultiSelect role="combobox" {...props} ref={ref} />;
   },
 );
 

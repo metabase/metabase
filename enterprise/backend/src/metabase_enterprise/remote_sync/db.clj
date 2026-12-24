@@ -1,4 +1,4 @@
-(ns metabase-enterprise.remote-sync.db
+(ns ^{:instrument/args true} metabase-enterprise.remote-sync.db
   "Application database queries for the remote sync module, each a direct Toucan 2 call, so that no other namespace of
   the module runs a query itself."
   (:require
@@ -6,6 +6,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.schema :as remote-sync.oss-schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -22,23 +23,29 @@
   [worktree-id :- ms/PositiveInt]
   (t2/select-one :model/RemoteSyncWorktree :id worktree-id))
 
-(mu/defn non-default-worktree :- [:maybe ::remote-sync.schema/worktree]
-  "The worktree other than the default one with `worktree-id`, or nil."
-  [worktree-id :- ms/PositiveInt]
-  (t2/select-one :model/RemoteSyncWorktree :id worktree-id :is_default false))
-
 (mu/defn synced-rows
-  "The rows of `model` remote sync syncs with the columns its export takes, ordered by primary key."
-  [model :- :keyword]
+  "The rows of `model` remote sync syncs, with `opts`, with the columns its export takes, ordered by primary key."
+  [model :- :keyword
+   opts  :- ::remote-sync.oss-schema/synced-filter-opts]
   (let [pk (first (t2/primary-keys model))]
-    (t2/select (into [model] (serialization/columns model))
-               pk [:in (remote-sync/synced-ids-clause model nil)]
-               {:order-by [[pk :asc]]})))
+    (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization/columns model))
+               {:from     [[(t2/table-name model) :entity]]
+                :where    (remote-sync/synced-filter-clause model :entity opts)
+                :order-by [[(u/qualified-key :entity pk) :asc]]})))
+
+(mu/defn synced-rows-exist? :- :boolean
+  "Whether remote sync syncs any row of `model`, with `opts`."
+  [model :- :keyword
+   opts  :- ::remote-sync.oss-schema/synced-filter-opts]
+  (t2/exists? model {:from  [[(t2/table-name model) :entity]]
+                     :where (remote-sync/synced-filter-clause model :entity opts)}))
 
 (mu/defn synced-count :- :int
-  "The number of rows of `model` remote sync syncs."
-  [model :- :keyword]
-  (t2/count model (first (t2/primary-keys model)) [:in (remote-sync/synced-ids-clause model nil)]))
+  "The number of rows of `model` remote sync syncs, with `opts`."
+  [model :- :keyword
+   opts  :- ::remote-sync.oss-schema/synced-filter-opts]
+  (t2/count model {:from  [[(t2/table-name model) :entity]]
+                   :where (remote-sync/synced-filter-clause model :entity opts)}))
 
 (mu/defn built-in-entity-ids :- [:set :string]
   "Those of the `entity-ids` of rows of `model` that every instance has."
@@ -70,10 +77,10 @@
   (mdb/select-batched #(t2/select :model/Collection :id [:in %]) collection-ids))
 
 (mu/defn synced-card-counts-by-type :- [:map-of :keyword :int]
-  "The number of Cards remote sync syncs, by `:type`."
-  []
+  "The number of Cards remote sync syncs, with `opts`, by `:type`."
+  [opts :- ::remote-sync.oss-schema/synced-filter-opts]
   (t2/select-fn->fn :type :count [:model/Card :type [[:count :*] :count]]
-                    :id [:in (remote-sync/synced-ids-clause :model/Card nil)]
+                    :id [:in (remote-sync/synced-ids-clause :model/Card opts)]
                     {:group-by [:type]}))
 
 (mu/defn task
@@ -196,6 +203,11 @@
                 :order-by [[(col :id) :asc]]})))
 
 (mu/defn worktrees :- [:sequential ::remote-sync.schema/worktree]
+  "Every worktree, the default one first, then by branch."
+  []
+  (t2/select :model/RemoteSyncWorktree {:order-by [[:is_default :desc] [:branch :asc] [:id :asc]]}))
+
+(mu/defn non-default-worktrees :- [:sequential ::remote-sync.schema/worktree]
   "Every worktree but the default one, by branch."
   []
   (t2/select :model/RemoteSyncWorktree :is_default false {:order-by [[:branch :asc] [:id :asc]]}))
@@ -209,12 +221,6 @@
   "Insert the worktree `worktree` and return it."
   [worktree :- ::remote-sync.schema/worktree.update]
   (t2/insert-returning-instance! :model/RemoteSyncWorktree worktree))
-
-(mu/defn update-worktree!
-  "Set the columns `changes` of the worktree with `worktree-id`."
-  [worktree-id :- ms/PositiveInt
-   changes     :- ::remote-sync.schema/worktree.update]
-  (t2/update! :model/RemoteSyncWorktree :id worktree-id changes))
 
 (mu/defn delete-worktrees! :- :nil
   "Delete the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."

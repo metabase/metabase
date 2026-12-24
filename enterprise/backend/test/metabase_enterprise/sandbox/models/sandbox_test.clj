@@ -361,9 +361,6 @@
                                                                           :id          card-id
                                                                           :revision_id first-revision-id})
                 (is (= changed (t2/select-one-fn :dataset_query :model/Card :id card-id))))))
-          (testing "PUT /api/agent/v1/question/:id"
-            (mt/user-http-request :rasta :put 403 (str "agent/v1/question/" card-id) {:archived true})
-            (is (false? (t2/select-one-fn :archived :model/Card :id card-id))))
           (testing "the question_write MCP tool"
             (mt/with-test-user :rasta
               (let [{:keys [result error]} (registry/call-tool v2.tu/all-scopes (str (random-uuid)) "question_write"

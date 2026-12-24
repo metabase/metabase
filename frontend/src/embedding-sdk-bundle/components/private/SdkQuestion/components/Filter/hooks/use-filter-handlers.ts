@@ -1,4 +1,5 @@
 import type { UpdateQueryHookProps } from "metabase/query_builder";
+import type { FilterItem } from "metabase/querying/filters/components/FilterPanel/types";
 import * as Lib from "metabase-lib";
 
 import { LAST_STAGE_INDEX } from "../../../utils/stages";
@@ -15,22 +16,26 @@ export const useFilterHandlers = ({
     }
   };
 
-  const onRemoveFilter = (filterClause: Lib.FilterClause) => {
+  const onRemoveFilter = (filterItem: FilterItem) => {
     if (query) {
-      const nextQuery = Lib.removeClause(query, stageIndex, filterClause);
+      const nextQuery = Lib.removeClause(
+        query,
+        filterItem.stageIndex,
+        filterItem.filter,
+      );
       onQueryChange?.(nextQuery);
     }
   };
 
   const onUpdateFilter = (
-    currentFilterClause: Lib.FilterClause,
+    filterItem: FilterItem,
     nextFilterClause: Lib.Filterable,
   ) => {
     if (query) {
       const nextQuery = Lib.replaceClause(
         query,
-        stageIndex,
-        currentFilterClause,
+        filterItem.stageIndex,
+        filterItem.filter,
         nextFilterClause,
       );
       onQueryChange?.(nextQuery);

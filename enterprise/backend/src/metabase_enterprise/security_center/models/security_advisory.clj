@@ -2,6 +2,7 @@
   (:require
    [malli.util :as mut]
    [metabase-enterprise.security-center.db :as security-center.db]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.analytics.core :as analytics]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.events.core :as events]
@@ -25,6 +26,7 @@
    :match_status      mi/transform-keyword
    :affected_versions mi/transform-json
    :download_jar_urls mi/transform-json
+   :notification_deliveries mi/transform-json
    ;; EDN because HoneySQL treats keywords as identifiers and strings as values.
    :matching_query    mi/transform-edn})
 
@@ -67,10 +69,13 @@
    changes :- (mut/select-keys ::security-center.schema/security-advisory.update [:match_status :acknowledged_by :acknowledged_at])]
   (security-center.db/record-advisory-evaluation! id changes))
 
-(mu/defn record-advisory-notification!
-  "Set `last_notified_at` of the SecurityAdvisory with `id` to now, returning the number updated."
-  [id :- ms/PositiveInt]
-  (security-center.db/record-advisory-notification! id))
+(mu/defn record-advisory-deliveries!
+  "Set `notification_deliveries` of the SecurityAdvisory with `id` to the `failed` channels, and `last_notified_at` to
+  now when `notified?`."
+  [id         :- ms/PositiveInt
+   failed     :- ::security-center.schema/notification-deliveries
+   notified?  :- :boolean]
+  (security-center.db/record-advisory-deliveries! id failed notified?))
 
 (mu/defn acknowledge!
   "Acknowledge a security advisory. Sets `acknowledged_by` and `acknowledged_at`,
@@ -82,12 +87,12 @@
     (throw (ex-info "Advisory already acknowledged" {:status-code 409})))
   (security-center.db/update-advisory! (:id advisory) {:acknowledged_by user-id})
   (events/publish-event! :event/security-advisory-acknowledge
-                         {:object  advisory
+                         {:object  (first (version/assoc-effective-match-statuses [advisory]))
                           :user-id user-id})
   (analytics/track-event! :snowplow/simple_event
                           {:event        "security_advisory_acknowledged"
                            :event_detail (name (:severity advisory))})
-  (-> (security-center.db/advisory (:id advisory))
+  (-> (first (version/assoc-effective-match-statuses [(security-center.db/advisory (:id advisory))]))
       (t2/hydrate :acknowledged_by_user)))
 
 (mu/defn acknowledge-security-advisories!
@@ -95,7 +100,8 @@
   return the updated advisories with `:acknowledged_by` hydrated."
   [advisory-ids :- [:or [:sequential :string] [:set :string]]
    user-id      :- ::lib.schema.id/user]
-  (let [advisories (security-center.db/unacknowledged-advisories-by-advisory-ids (set advisory-ids))
+  (let [advisories (version/assoc-effective-match-statuses
+                    (security-center.db/unacknowledged-advisories-by-advisory-ids (set advisory-ids)))
         ids        (mapv :id advisories)]
     (if (empty? advisories)
       []
@@ -109,7 +115,10 @@
           (analytics/track-event! :snowplow/simple_event
                                   {:event        "security_advisory_acknowledged"
                                    :event_detail (name (:severity advisory))}))
-        (mapv (u/index-by :id (t2/hydrate (security-center.db/advisories-by-ids ids) :acknowledged_by_user)) ids)))))
+        (mapv (u/index-by :id (-> (security-center.db/advisories-by-ids ids)
+                                  version/assoc-effective-match-statuses
+                                  (t2/hydrate :acknowledged_by_user)))
+              ids)))))
 
 (defenterprise replace-security-advisories!
   "Delete every SecurityAdvisory and insert `advisories`, returning the inserted instances, which the testing API

@@ -713,6 +713,7 @@
                   (body {:model model :tools tools :tool_choice "required"}))))))
     (testing "Opus/Sonnet >=5.5 and Fable/Mythos >=5.1 get auto tool choice and keep thinking"
       (doseq [model ["claude-opus-5-5" "claude-sonnet-5-5" "anthropic.claude-sonnet-5-5" "claude-opus-5.5"
+                     "claude-opus-5-6" "claude-sonnet-5-6"
                      "claude-opus-5-5-20261005" "claude-sonnet-5-5-2026-10-05"
                      "claude-fable-5-1" "anthropic.claude-fable-5-1" "claude-fable-5-1-prod" "claude-fable-5.1-prod"
                      "claude-mythos-5-1"]]
@@ -778,6 +779,56 @@
                (:cache_control (capture-claude-request-body!
                                 {:input  input
                                  :schema {:type "object" :properties {:answer {:type "string"}}}}))))))))
+
+(defn- with-history-marker
+  "A Messages body with the top-level history marker and `messages`."
+  [messages]
+  {:cache_control {:type "ephemeral"} :messages messages})
+
+(deftest ^:parallel move-cache-control-to-last-block-test
+  (let [marker   {:type "ephemeral"}
+        text     {:type "text" :text "a"}
+        tool-use {:type "tool_use" :id "call-1" :name "search" :input {}}
+        thinking {:type "thinking" :thinking "t" :signature "sig"}
+        redacted {:type "redacted_thinking" :data "d"}]
+    (testing "a non-blank text block last gets the marker, and the top-level key goes"
+      (is (= {:messages [{:role "user" :content [(assoc text :cache_control marker)]}]}
+             (claude/move-cache-control-to-last-block
+              (with-history-marker [{:role "user" :content [text]}])))))
+    (testing "the walk goes back past a last block that cannot carry a marker"
+      (are [content expected] (= {:messages [{:role "assistant" :content expected}]}
+                                 (claude/move-cache-control-to-last-block
+                                  (with-history-marker [{:role "assistant" :content content}])))
+        [text thinking]                  [(assoc text :cache_control marker) thinking]
+        [text redacted]                  [(assoc text :cache_control marker) redacted]
+        [tool-use {:type "text" :text ""}] [(assoc tool-use :cache_control marker) {:type "text" :text ""}]))
+    (testing "the walk stays inside the last message: no block there can carry a marker, so none gets one"
+      (let [messages [{:role "user" :content [text]}
+                      {:role "assistant" :content [thinking]}]]
+        (is (= {:messages messages}
+               (claude/move-cache-control-to-last-block (with-history-marker messages))))))
+    (testing "a last message with no content gets no marker"
+      (let [messages [{:role "user" :content []}]]
+        (is (= {:messages messages}
+               (claude/move-cache-control-to-last-block (with-history-marker messages))))))
+    (testing "a string content becomes a text block that gets the marker"
+      (is (= {:messages [{:role "user" :content [{:type "text" :text "hi" :cache_control marker}]}]}
+             (claude/move-cache-control-to-last-block
+              (with-history-marker [{:role "user" :content "hi"}])))))
+    (testing "a blank string content gets no marker and stays as it is"
+      (are [content] (= {:messages [{:role "user" :content content}]}
+                        (claude/move-cache-control-to-last-block
+                         (with-history-marker [{:role "user" :content content}])))
+        ""
+        " "))
+    (testing "list messages and list content get the marker too"
+      (are [messages] (= {:messages [{:role "user" :content [(assoc text :cache_control marker)]}]}
+                         (claude/move-cache-control-to-last-block (with-history-marker messages)))
+        (list {:role "user" :content [text]})
+        [{:role "user" :content (list text)}]))
+    (testing "a body without the top-level key is returned unchanged"
+      (let [body {:messages [{:role "user" :content [text]}]}]
+        (is (= body (claude/move-cache-control-to-last-block body)))))))
 
 (deftest claude-system-cache-breakpoint-test
   (mt/with-temporary-setting-values [llm.settings/llm-anthropic-api-key "sk-ant-test"]

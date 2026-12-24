@@ -13,6 +13,7 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -99,7 +100,7 @@
   "The proposed SQL has `{{...}}` or `[[...]]` syntax that Metabase rejects."
   {:payload [:map {:closed true} [:error-message :string] [:edit? :boolean]]}
   [{:keys [error-message edit?]}]
-  (let [prefix (str "The SQL query has invalid Metabase `{{...}}` or `[[...]]` syntax. "
+  (let [prefix (str "The SQL query has invalid " (appearance/application-name) " `{{...}}` or `[[...]]` syntax. "
                     (when edit? "The problem can be in SQL that this edit did not change. ")
                     "No changes were saved. Parser details: ")
         recovery [{:uses #{} :text (str "Close each `{{` with `}}` and each `[[` with `]]`. Give each `{{...}}` a name, "

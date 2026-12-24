@@ -125,7 +125,7 @@ describe("formatting > whitelabel", { tags: "@EE" }, () => {
           cy.visit("/admin/settings/whitelabel/conceal-metabase");
 
           cy.findByTestId("login-page-illustration-setting")
-            .findByRole("textbox", { name: "Login and unsubscribe pages" })
+            .findByRole("combobox", { name: "Login and unsubscribe pages" })
             .click();
           H.selectDropdown().findByText("Custom").click();
 

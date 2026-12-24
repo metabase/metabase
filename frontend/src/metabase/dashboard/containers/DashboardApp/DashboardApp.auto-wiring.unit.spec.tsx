@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupActionsEndpoints,
   setupBookmarksEndpoints,
+  setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
   setupCollectionByIdEndpoint,
@@ -11,9 +12,12 @@ import {
   setupCollectionsEndpoints,
   setupDashboardQueryMetadataEndpoint,
   setupDatabasesEndpoints,
+  setupGetDashboardEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupSearchEndpoints,
+  setupUpdateDashboardEndpoint,
 } from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -205,13 +209,13 @@ function createDashcard({
 // The save response needs the saved dashcards with their cards. The tests
 // assert the request body, so the response leaves out the mappings.
 function setupDashboardSaveEndpoints(dashboard: Dashboard) {
-  fetchMock.get(`path:/api/dashboard/${dashboard.id}`, dashboard);
-  fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
-    if (!isObject(body) || !Array.isArray(body.dashcards)) {
+  setupGetDashboardEndpoint(dashboard.id, dashboard);
+  setupUpdateDashboardEndpoint(dashboard.id, (body) => {
+    const savedDashcards = body.dashcards;
+    if (!Array.isArray(savedDashcards)) {
       throw new Error("Expected a dashboard update with dashcards");
     }
-    const dashcards = body.dashcards.map((dashcard: unknown, index: number) => {
+    const dashcards = savedDashcards.map((dashcard: unknown, index: number) => {
       if (!isObject(dashcard)) {
         throw new Error("Expected a dashcard object");
       }
@@ -255,17 +259,14 @@ async function setup({
     dashboard,
     createMockDashboardQueryMetadata({ databases: [database] }),
   );
-  fetchMock.post(
-    `express:/api/dashboard/${dashboard.id}/dashcard/:dashcardId/card/:cardId/query`,
-    createMockDataset(),
-  );
+  setupDashcardQueriesEndpoint(dashboard.id, () => createMockDataset());
   setupCardsEndpoints(ALL_CARDS);
   ALL_CARDS.forEach((card) => {
     setupCardQueryMetadataEndpoint(
       card,
       createMockCardQueryMetadata({ databases: [database] }),
     );
-    fetchMock.post(`path:/api/card/${card.id}/query`, createMockDataset());
+    setupCardQueryEndpoints(card, createMockDataset());
   });
   setupCollectionsEndpoints({
     collections: COLLECTIONS,

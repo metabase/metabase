@@ -4,6 +4,7 @@
    [metabase.permissions.util :as perms-util]
    [metabase.request.core :as request] ;; For now, this is specialized to the appdb engine, but we should be able to generalize it to all engines.
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
@@ -39,6 +40,16 @@
          :model/Card {h :id} (get docs :H missing)]
         (body-fn (select-keys {:A a, :B b, :C c, :D d, :E e, :F f, :G g, :H h} (keys docs)))))))
 
+(defn sync-reindex!
+  "Run a full in-place reindex synchronously and unleased, on the caller's thread.
+
+  Safe inside a test transaction: forced-sync runs skip the lease, and index writes made inside a caller's
+  transaction join it, so they stay visible to the test and roll back with it.
+  Outside a transaction the writes use ordinary pooled connections."
+  []
+  (with-sync-search-indexing
+    (search/reindex! {:async? false :in-place? true})))
+
 (defmacro with-temp-index-table
   "Create a temporary index table for the duration of the body.
 
@@ -51,6 +62,17 @@
        ;; We need ingestion to happen on the same thread so that it uses the right search index.
        (with-sync-search-indexing
          ~@body))))
+
+(defn index-labelled-documents!
+  "Insert `docs` into the active app-db search index, in order. `docs` is a map or an ordered seq of
+  `[label attrs]` pairs. Each document is a card unless its `attrs` set another `:model`, and `attrs` override the
+  id that `label->id` gives its label."
+  [docs label->id]
+  (#'specialization/batch-upsert!
+   (search.index/active-table)
+   (for [[label attrs] docs]
+     (#'search.index/document->entry
+      (#'search.ingestion/->document (merge {:model "card", :id (label->id label)} attrs))))))
 
 (defmacro with-temp-index-table-if-supported
   "Like [[with-temp-index-table]], but always runs `body`, even when the app DB cannot support an index.
@@ -77,7 +99,7 @@
        (search/reindex! {:async? false :in-place? true})
        ~@body)))
 
-(defmacro with-legacy-search
+(defmacro ^{:deprecated "0.67.0"} with-legacy-search
   "Ensure legacy search, which doesn't require an index, is used.
    Semantic queries go to :search.engine/semantic and keyword queries fall back to :search.engine/in-place."
   [& body]
@@ -90,7 +112,7 @@
                                                                 [:search.engine/semantic]))]
      ~@body))
 
-(defmacro with-appdb-search-if-available-otherwise-legacy
+(defmacro ^{:deprecated "0.67.0"} with-appdb-search-if-available-otherwise-legacy
   "Create a temporary index table for the duration of the body, or run it under legacy search."
   [& body]
   `(if (search.engine/supported-engine? :search.engine/appdb)
@@ -106,7 +128,7 @@
   `(when (search.engine/supported-engine? :search.engine/appdb)
      (with-appdb-search-if-available* ~@body)))
 
-(defmacro with-appdb-search-and-legacy-search
+(defmacro ^{:deprecated "0.67.0"} with-appdb-search-and-legacy-search
   "Run the body twice, once with the legacy search engine, and once with the appdb search engine."
   [& body]
   `(do
@@ -127,13 +149,10 @@
          (request/with-current-user user-id# ~@body)
          (binding [*user-ctx* (merge {:current-user-id       user-id#
                                       :is-superuser?         true
-                                      :is-sandboxed-user?    false
                                       :is-impersonated-user? false
+                                      :is-sandboxed-user?    false
                                       :is-routed-user?       false}
-                                     (select-keys raw-ctx# [:is-superuser?
-                                                            :is-sandboxed-user?
-                                                            :is-impersonated-user?
-                                                            :is-routed-user?]))]
+                                     (select-keys raw-ctx# [:is-superuser? :is-impersonated-user? :is-sandboxed-user? :is-routed-user?]))]
            ~@body))
        (mt/with-test-user :crowberto ~@body))))
 
@@ -151,10 +170,9 @@
                              :is-impersonated-user? (perms-util/impersonated-user?)
                              :is-sandboxed-user?    (perms-util/sandboxed-user?)
                              :is-routed-user?       (perms-util/routed-user?)})
-                        {:archived         false
-                         :context          :default
-                         :search-string    search-string
-                         :models           search.config/all-models
-                         :model-ancestors? false}
+                        {:archived?     false
+                         :context       :default
+                         :search-string search-string
+                         :models        search.config/all-models}
                         raw-ctx))]
        (search.engine/results search-ctx)))))

@@ -1,4 +1,6 @@
 const { H } = cy;
+import path from "path";
+
 import { SAMPLE_DB_ID } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 
@@ -99,8 +101,7 @@ describe("scenarios > visualizations > maps", () => {
 
     cy.log("Reported as a regression since v0.37.0");
     cy.wait("@dataset");
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("State is TX");
+    H.filterPill("State is TX").should("be.visible");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("171 Olive Oyle Lane"); // Address in the first row
   });
@@ -129,6 +130,74 @@ describe("scenarios > visualizations > maps", () => {
 
     // An ad-hoc question resets to the default display when its display is not sensible
     H.queryBuilderMain().find(".leaflet-interactive").should("exist");
+  });
+
+  it("should keep grid cells in place in PNG export (metabase#36648)", () => {
+    cy.deleteDownloadsFolder();
+    H.createNativeQuestion(
+      {
+        native: {
+          query: 'select 41 as "Latitude", -101 as "Longitude", 1 as "metric"',
+        },
+        display: "map",
+        visualization_settings: {
+          "map.type": "grid",
+          "map.latitude_column": "Latitude",
+          "map.longitude_column": "Longitude",
+          "map.metric_column": "metric",
+          "map.center_latitude": 41.5,
+          "map.center_longitude": -100.5,
+          "map.zoom": 5,
+        },
+      },
+      { visitQuestion: true },
+    );
+    H.queryBuilderMain().find(".leaflet-interactive").should("have.length", 1);
+
+    H.queryBuilderFooter()
+      .findByRole("button", { name: "Download results" })
+      .click();
+    H.popover().within(() => {
+      cy.findByText(".png").click();
+      cy.findByTestId("download-results-button").click();
+    });
+    cy.verifyDownload(".png", { contains: true });
+
+    const downloadsFolder = Cypress.config("downloadsFolder");
+    cy.task<string[]>("findFiles", { path: downloadsFolder, fileName: ".png" })
+      .then(([fileName]) =>
+        cy.readFile(path.join(downloadsFolder, fileName), "base64"),
+      )
+      .then((png) => readImageData(png))
+      .then((image) => {
+        H.queryBuilderMain()
+          .find("[data-card-key]")
+          .then(($chart) => {
+            const chartRect = $chart[0].getBoundingClientRect();
+            const $cell = $chart.find(".leaflet-interactive");
+            const cellRect = $cell[0].getBoundingClientRect();
+            const stroke = ($cell.attr("stroke") ?? "").match(/\d+/g) ?? [];
+            const scale = image.width / chartRect.width;
+            const middleX = cellRect.left + cellRect.width / 2;
+            const middleY = cellRect.top + cellRect.height / 2;
+            expect(stroke).to.have.length(3);
+
+            [
+              [cellRect.left, middleY],
+              [cellRect.right, middleY],
+              [middleX, cellRect.top],
+              [middleX, cellRect.bottom],
+            ].forEach(([x, y]) => {
+              const distance = getColorDistance(
+                image,
+                (x - chartRect.left) * scale,
+                (y - chartRect.top) * scale,
+                stroke.map(Number),
+              );
+              expect(distance).to.be.lessThan(10);
+            });
+          });
+      });
   });
 
   it("should load pin tiles when a breakout column sets a base-type (metabase#40999) (metabase#59984)", () => {
@@ -198,8 +267,8 @@ describe("scenarios > visualizations > maps", () => {
         .click();
 
       cy.findByTestId("visualization-root")
-        .realMouseDown({ x: 500, y: 500 })
-        .realMouseMove(600, 600)
+        .realMouseDown({ x: 500, y: 200 })
+        .realMouseMove(600, 300)
         .realMouseUp();
 
       cy.wait("@dataset");
@@ -237,11 +306,10 @@ describe("scenarios > visualizations > maps", () => {
       H.openNotebook();
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByTestId("action-buttons").last().button("Filter").click();
-      H.popover().findByText("Count").click();
-      H.selectFilterOperator("Greater than");
-      H.popover().within(() => {
-        cy.findByPlaceholderText("Enter a number").type("2");
-        cy.button("Add filter").click();
+      H.addFilterBarFilter({
+        column: "Count",
+        operator: "greater than",
+        values: ["2"],
       });
     };
 
@@ -267,4 +335,46 @@ function toggleFieldSelectElement(field: string) {
   return cy.get(`[data-field-title="${field}"]`).within(() => {
     cy.findByTestId("chart-setting-select").click();
   });
+}
+
+function readImageData(base64: string) {
+  return new Cypress.Promise<ImageData>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        reject(new Error("Canvas 2D context is not available"));
+        return;
+      }
+      context.drawImage(image, 0, 0);
+      resolve(context.getImageData(0, 0, canvas.width, canvas.height));
+    };
+    image.onerror = reject;
+    image.src = `data:image/png;base64,${base64}`;
+  });
+}
+
+function getColorDistance(
+  image: ImageData,
+  x: number,
+  y: number,
+  color: number[],
+) {
+  let minDistance = Infinity;
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const offset =
+        ((Math.round(y) + dy) * image.width + Math.round(x) + dx) * 4;
+      const distance = Math.max(
+        ...color.map((value, index) =>
+          Math.abs(image.data[offset + index] - value),
+        ),
+      );
+      minDistance = Math.min(minDistance, distance);
+    }
+  }
+  return minDistance;
 }

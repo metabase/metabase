@@ -214,10 +214,10 @@ function TransformLink({ table }: { table: Table }) {
   if (!transform) {
     return (
       <Box
-        c="feedback-negative"
+        c="text-secondary"
         className={S.transformLink}
         fz="sm"
-      >{t`Transform does not exist anymore`}</Box>
+      >{t`Transform not available`}</Box>
     );
   }
 
@@ -225,7 +225,7 @@ function TransformLink({ table }: { table: Table }) {
     <Box className={S.transformLink}>
       <Box
         component={Link}
-        to={Urls.transform(transform.id)}
+        to={Urls.transform(transform)}
         py="xxs"
         px="sm"
         style={{

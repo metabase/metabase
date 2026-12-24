@@ -1,4 +1,4 @@
-(ns metabase.warehouses.db
+(ns ^{:instrument/args true} metabase.warehouses.db
   "Application database queries for the warehouses module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -19,6 +19,12 @@
   (mdb/select-batched-map #(t2/select-fn->fn :id :router_database_id :model/Database
                                              :id [:in %]
                                              :router_database_id [:not= nil])
+                          database-ids))
+
+(mu/defn router-ids-among :- [:maybe [:set ::lib.schema.id/database]]
+  "The ids among `database-ids` of the Databases that route to a destination, or nil."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched-set #(t2/select-fn-set :router_database_id :model/Database :router_database_id [:in %])
                           database-ids))
 
 (mu/defn lock-databases! :- :nil
@@ -57,10 +63,21 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/Database :id [:in %]) database-ids))
 
-(mu/defn database-by-name
-  "The Database named `database-name`, or nil."
-  [database-name :- :string]
-  (t2/select-one :model/Database :name database-name))
+(mu/defn non-audit-non-destination-databases
+  "The id, name, engine, initial sync status, sync schedule and sample and stub flags of each Database that is neither
+  the audit Database nor a routing destination, ordered by name. It does not check the current user."
+  []
+  (t2/select [:model/Database :id :name :engine :initial_sync_status :metadata_sync_schedule :is_sample :is_stub]
+             :is_audit false
+             :router_database_id nil
+             {:order-by [[[:lower :name] :asc] [:id :asc]]}))
+
+(mu/defn databases-with-details
+  "The id, engine and each set of connection details of every Database, as the app DB stores them: the details are
+  encrypted JSON text. It reads the table, not the Database model, so the after-select hook of the model does not run.
+  That hook lets a driver normalize the details of a Database, and a driver can save the normalized details."
+  []
+  (t2/select [(t2/table-name :model/Database) :id :engine :details :write_data_details :admin_details]))
 
 (mu/defn databases-with-uploads-enabled
   "The Databases that have uploads enabled."

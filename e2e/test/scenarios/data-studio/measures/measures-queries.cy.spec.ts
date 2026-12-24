@@ -26,7 +26,7 @@ describe("scenarios > data studio > measures > queries", () => {
         cy.log("the page opens the created measure, which survives a reload");
         cy.location("pathname").should(
           "eq",
-          `/data-studio/library/tables/${ORDERS_ID}/measures/${measure.id}`,
+          `/data-studio/library/tables/${ORDERS_ID}/measures/${measure.id}-table-measure`,
         );
         cy.reload();
         MeasureEditor.getNameInput().should("have.value", MEASURE_NAME);
@@ -148,7 +148,7 @@ describe("scenarios > data studio > measures > queries", () => {
     cy.log("offset the measure in a query");
     useMeasureInAdhocQuestion({
       customizeQuery() {
-        H.getNotebookStep("summarize").findByText("Table Measure").click();
+        openMeasureAggregationEditor();
         H.CustomExpressionEditor.clear().type(`Offset([${MEASURE_NAME}], -1)`);
         H.popover().button("Update").click();
 
@@ -177,7 +177,7 @@ describe("scenarios > data studio > measures > queries", () => {
     cy.log("order by a custom expression based on the measure");
     useMeasureInAdhocQuestion({
       customizeQuery() {
-        H.getNotebookStep("summarize").findByText("Table Measure").click();
+        openMeasureAggregationEditor();
         cy.log("Use weird formula to get different ordering in results");
         H.CustomExpressionEditor.clear().type(
           `length(text(log([${MEASURE_NAME}])))`,
@@ -203,10 +203,10 @@ describe("scenarios > data studio > measures > queries", () => {
         breakout("Created At");
 
         H.getNotebookStep("summarize").button("Filter").click();
-        H.popover().within(() => {
-          cy.findByText(MEASURE_NAME).click();
-          cy.findByPlaceholderText("Min").type("100");
-          cy.button("Add filter").click();
+        H.addFilterBarFilter({
+          column: MEASURE_NAME,
+          operator: "greater than or equal to",
+          values: ["100"],
         });
 
         H.getNotebookStep("summarize").button("Custom column").click();
@@ -272,9 +272,7 @@ describe("scenarios > data studio > measures > queries", () => {
     cy.log("rename an aggregation expression based on the measure");
     useMeasureInAdhocQuestion({
       customizeQuery() {
-        H.getNotebookStep("summarize").findByText("Table Measure").click();
-        H.CustomExpressionEditor.value().should("eq", `[${MEASURE_NAME}]`);
-        H.CustomExpressionEditor.get().should("be.focused");
+        openMeasureAggregationEditor();
         H.CustomExpressionEditor.nameInput()
           .clear()
           .type("Renamed aggregation")
@@ -355,10 +353,10 @@ describe("scenarios > data studio > measures > queries", () => {
     H.openNotebook();
 
     H.filter({ mode: "notebook" });
-    H.popover().within(() => {
-      cy.findByText(MEASURE_NAME).click();
-      cy.findByPlaceholderText("Min").type("100");
-      cy.button("Add filter").click();
+    H.addFilterBarFilter({
+      column: MEASURE_NAME,
+      operator: "greater than or equal to",
+      values: ["100"],
     });
 
     H.summarize({ mode: "notebook" });
@@ -450,10 +448,10 @@ describe("scenarios > data studio > measures > queries", () => {
           H.visitQuestion(question.id);
           H.openNotebook();
           H.getNotebookStep("summarize").findByText("Filter").click();
-          H.popover().within(() => {
-            cy.findByText(MEASURE_NAME).click();
-            cy.findByPlaceholderText("Min").type("10");
-            cy.button("Add filter").click();
+          H.addFilterBarFilter({
+            column: MEASURE_NAME,
+            operator: "greater than or equal to",
+            values: ["10"],
           });
 
           cy.findByTestId("qb-header").button("Save").click();
@@ -645,6 +643,13 @@ function visitMeasureByMonth(measureId: number) {
       },
     },
   });
+}
+
+function openMeasureAggregationEditor() {
+  H.getNotebookStep("summarize").findByText(MEASURE_NAME).click();
+  // The editor ignores input until it shows the formatted aggregation.
+  H.CustomExpressionEditor.value().should("eq", `[${MEASURE_NAME}]`);
+  H.CustomExpressionEditor.get().should("be.focused");
 }
 
 function breakout(columnName = "Created At") {

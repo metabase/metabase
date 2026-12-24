@@ -9,6 +9,8 @@
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -28,14 +30,13 @@
    (search/search-context
     (merge {:current-user-id       api/*current-user-id*
             :is-superuser?         api/*is-superuser?*
-            :is-impersonated-user? (perms-util/impersonated-user?)
-            :is-sandboxed-user?    (perms-util/sandboxed-user?)
-            :is-routed-user?       (perms-util/routed-user?)
-            :archived              false
+            :archived?             false
             :context               :default
             :search-string         nil
             :models                search.config/all-models
-            :model-ancestors?      false}
+            :is-impersonated-user? (perms-util/impersonated-user?)
+            :is-sandboxed-user?    (perms-util/sandboxed-user?)
+            :is-routed-user?       (perms-util/routed-user?)}
            overrides))
    expected-model expected-id))
 
@@ -81,15 +82,17 @@
         (mt/with-temp [:model/Card {card-id :id} {:name "Quarterly Revenue" :creator_id (mt/user->id :crowberto)}]
           (search/reindex! {:async? false :in-place? true})
           (mt/with-test-user :crowberto
-            (is (=? {:type :filtered :details {:excluded-by :created-by}}
-                    (diagnose {:search-string "quarterly" :created-by #{(mt/user->id :rasta)}} "card" card-id)))))))
+            (is (=? {:type :filtered, :details {:excluded-by :creator-id}}
+                    (diagnose {:search-string "quarterly"
+                               :filters       {:creator-id #{(mt/user->id :rasta)}}} "card" card-id)))))))
     (testing "Excluded because the model is not among the requested/applicable models"
       (search.tu/with-temp-index-table
         (mt/with-temp [:model/Card {card-id :id} {:name "Quarterly Revenue"}]
           (search/reindex! {:async? false :in-place? true})
           (mt/with-test-user :crowberto
             (is (=? {:type :filtered :details {:excluded-by :models}}
-                    (diagnose {:search-string "quarterly" :models #{"dashboard"}} "card" card-id)))))))))
+                    (diagnose {:search-string "quarterly"
+                               :models        #{"dashboard"}} "card" card-id)))))))))
 
 (deftest ^:synchronized not-permitted-test
   (when (search/supports-index?)
@@ -131,8 +134,8 @@
                 ;; row structurally; the access denial must win.
                 (is (=? {:type :not-permitted :details {:excluded-by :permissions}}
                         (diagnose {:search-string "quarterly"
-                                   :archived      true
-                                   :created-by    #{(mt/user->id :rasta)}}
+                                   :archived?     true
+                                   :filters       {:creator-id #{(mt/user->id :rasta)}}}
                                   "card" card-id)))))))))))
 
 (deftest ^:synchronized not-matching-test
@@ -143,6 +146,19 @@
         (mt/with-test-user :crowberto
           (is (=? {:type :not-matching :details {:search-string "zzzznomatch"}}
                   (diagnose {:search-string "zzzznomatch"} "card" card-id))))))))
+
+(deftest floor-selection-diagnosis-test
+  (mt/with-test-user :rasta
+    (doseq [[page expected] [[[] :ranked-out] [[{:model "card", :id 1}] :matched]]]
+      (with-redefs [search.engine/diagnose (constantly {:type :needs-ranked-search, :details {:vector-k 2}})]
+        (mt/with-dynamic-fn-redefs [search.ingestion/indexable-row? (constantly :indexable)
+                                    search.impl/search              (constantly {:data page})]
+          (let [{:keys [type details]} (diagnose {} "card" 1)]
+            (is (= expected type))
+            (is (= 2 (:vector-k details)))
+            (is (not (contains? details :would-be-candidate?)))
+            (when (empty? page)
+              (is (re-find #"floor" (:note details))))))))))
 
 (deftest ^:synchronized matched-test
   (when (search/supports-index?)

@@ -24,10 +24,16 @@ import type {
 } from "../types";
 
 import { SEARCH_DEBOUNCE, SEARCH_LIMIT } from "./constants";
-import { getEmptyResultsMessage, shouldSearch } from "./utils";
+import {
+  filterOptionsByValueOrLabel,
+  getEmptyResultsMessage,
+  getStoredValuesEmptyMessage,
+  shouldSearch,
+} from "./utils";
 
 type SearchValuePickerProps = {
   canRemapValues: boolean;
+  canSearchOnServer: boolean;
   fieldValues: FieldValue[];
   selectedValues: string[];
   placeholder?: string;
@@ -46,6 +52,7 @@ type SearchValuePickerProps = {
 
 export function SearchValuePicker({
   canRemapValues,
+  canSearchOnServer,
   fieldValues: initialFieldValues,
   selectedValues,
   placeholder,
@@ -59,7 +66,7 @@ export function SearchValuePicker({
 }: SearchValuePickerProps) {
   const [searchValue, setSearchValue] = useState("");
   const [searchQuery, setSearchQuery] = useState(searchValue);
-  const canSearch = searchQuery.length > 0;
+  const canSearch = canSearchOnServer && searchQuery.length > 0;
 
   const {
     data: searchFieldValues,
@@ -74,12 +81,14 @@ export function SearchValuePicker({
   const searchOptions = canSearch
     ? getFieldOptions(searchFieldValues ?? [])
     : getFieldOptions(initialFieldValues);
-  const emptyResultsMessage = getEmptyResultsMessage(
-    nothingFoundMessage,
-    searchError,
-    canSearch,
-    isSearching,
-  );
+  const emptyResultsMessage = canSearchOnServer
+    ? getEmptyResultsMessage(
+        nothingFoundMessage,
+        searchError,
+        canSearch,
+        isSearching,
+      )
+    : getStoredValuesEmptyMessage(searchValue);
 
   const handleSearchChange = (newSearchValue: string) => {
     setSearchValue(newSearchValue);
@@ -100,6 +109,7 @@ export function SearchValuePicker({
     <MultiAutocompleteWithTranslation
       value={selectedValues}
       data={searchOptions}
+      filter={canSearchOnServer ? undefined : filterOptionsByValueOrLabel}
       placeholder={placeholder}
       autoFocus={autoFocus}
       rightSection={isSearching ? <Loader size="xs" /> : undefined}

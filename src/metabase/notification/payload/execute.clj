@@ -433,6 +433,12 @@
            (log/debugf "Rendering dashboard with %d cards" (count dashcards))
            (dashcards->part dashcards parameters (merge opts (dashcards-context dashcards)))))))))
 
+(defn cleanup-parts!
+  "Delete the temp files that hold the rows of `parts` and of the series of their dashcards."
+  [parts]
+  (run! #(some-> % :result :data :rows notification.temp-storage/cleanup!)
+        (mapcat #(cons % (-> % :dashcard :series-results)) parts)))
+
 (mu/defn execute-card :- [:maybe ::Part]
   "Returns the result for a card."
   [creator-id :- pos-int?

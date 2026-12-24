@@ -281,7 +281,8 @@ describe("MetabotChatEditor", () => {
 
     rerender(<MetabotChatEditor {...defaultProps} isResponding={false} />);
 
-    await waitFor(async () => expect(await input()).toHaveFocus());
+    const editor = await input();
+    await waitFor(() => expect(editor).toHaveFocus());
   });
 
   it("should clear editor after submit", async () => {

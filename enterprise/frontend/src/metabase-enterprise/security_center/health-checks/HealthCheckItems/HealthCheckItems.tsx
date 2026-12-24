@@ -1,11 +1,7 @@
 import { c } from "ttag";
 
 import { Accordion, Card, FixedSizeIcon } from "metabase/ui";
-import type {
-  HealthCheck,
-  HealthCheckId,
-  HealthCheckItem,
-} from "metabase-types/api";
+import type { HealthCheck, HealthCheckItem } from "metabase-types/api";
 
 import { HealthCheckItemRow } from "../HealthCheckItemRow/HealthCheckItemRow";
 import { getItemsByStatus, getStatusInfo } from "../utils";
@@ -13,17 +9,17 @@ import { getItemsByStatus, getStatusInfo } from "../utils";
 import S from "./HealthCheckItems.module.css";
 
 type PassedItemsProps = {
-  checkId: HealthCheckId;
   items: HealthCheckItem[];
 };
 
-const PassedItems = ({ checkId, items }: PassedItemsProps) => {
+const PassedItems = ({ items }: PassedItemsProps) => {
   const { icon, iconColor } = getStatusInfo("pass");
 
   return (
     <Accordion
       radius={0}
       transitionDuration={0}
+      keepMounted={false}
       classNames={{ content: S.passedContent }}
     >
       <Accordion.Item value="passed">
@@ -32,7 +28,7 @@ const PassedItems = ({ checkId, items }: PassedItemsProps) => {
         </Accordion.Control>
         <Accordion.Panel>
           {items.map((item, index) => (
-            <HealthCheckItemRow key={index} checkId={checkId} item={item} />
+            <HealthCheckItemRow key={index} item={item} />
           ))}
         </Accordion.Panel>
       </Accordion.Item>
@@ -58,11 +54,9 @@ export const HealthCheckItems = ({ check }: HealthCheckItemsProps) => {
   return (
     <Card withBorder p={0} shadow="none" className={S.itemList}>
       {visibleItems.map((item, index) => (
-        <HealthCheckItemRow key={index} checkId={check.id} item={item} />
+        <HealthCheckItemRow key={index} item={item} />
       ))}
-      {isPassedCollapsed && (
-        <PassedItems checkId={check.id} items={passedItems} />
-      )}
+      {isPassedCollapsed && <PassedItems items={passedItems} />}
     </Card>
   );
 };

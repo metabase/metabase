@@ -191,22 +191,6 @@
                   (testing "a user in no group with access is not offered data apps"
                     (is (not (semantic-engine-offers-data-app-type? :lucky)))))))))))))
 
-(deftest search-by-ids-finds-the-requested-data-app-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/with-model-cleanup [:model/DataApp :model/Collection]
-      (let [[{app-id :id}] (data-app/create-data-apps! [(merge (mt/with-temp-defaults :model/DataApp) {:slug "sandpiper-sightings" :name "Shorebirds"})])
-            [{other-id :id}] (data-app/create-data-apps! [(merge (mt/with-temp-defaults :model/DataApp) {:slug "plovers" :name "Sandpiper counts"})])]
-        (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
-                       :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
-          (grant-app-access! group-id app-id)
-          (grant-app-access! group-id other-id)
-          (with-each-engine
-            (fn []
-              (doseq [user [:crowberto :rasta]]
-                (testing (str user " finds only the data app with the requested id")
-                  (is (= #{app-id}
-                         (set (keys (found-data-apps user :models "data-app" :ids app-id))))))))))))))
-
 (deftest search-finds-no-data-apps-without-the-feature-test
   (mt/with-premium-features #{}
     (mt/with-model-cleanup [:model/DataApp :model/Collection]

@@ -15,8 +15,8 @@ import {
 import { useLatest, useMount } from "react-use";
 
 import { useListCollectionsQuery, useListSnippetsQuery } from "metabase/api";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { selectMetadataProvider } from "metabase/metadata-store";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import type { DataSelectorDatabase } from "metabase/querying/common/components/DataSelector";
 import {
   CodeMirrorEditor,
@@ -177,9 +177,7 @@ export const NativeQueryEditorRoot = forwardRef<
     toggleTemplateTagsEditor,
   } = props;
 
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const { data: snippets = [] } = useListSnippetsQuery();
   const { data: snippetCollections = [] } = useListCollectionsQuery({
     namespace: "snippets",
@@ -250,6 +248,17 @@ export const NativeQueryEditorRoot = forwardRef<
     handleChange.flush();
     runQuery?.();
   }, [handleChange, runQuery]);
+
+  const isRunningRef = useLatest(isRunning);
+  const cancelQueryRef = useLatest(cancelQuery);
+
+  const handleToggleRunQuery = useCallback(() => {
+    if (isRunningRef.current) {
+      cancelQueryRef.current?.();
+    } else {
+      handleRunQuery();
+    }
+  }, [isRunningRef, cancelQueryRef, handleRunQuery]);
 
   const handleBlur = useCallback(() => {
     handleChange.flush();
@@ -410,7 +419,7 @@ export const NativeQueryEditorRoot = forwardRef<
                   extensions={extensions}
                   onBlur={handleBlur}
                   onChange={handleChange}
-                  onRunQuery={handleRunQuery}
+                  onRunQuery={handleToggleRunQuery}
                   onSelectionChange={setNativeEditorSelectedRange}
                   onCursorMoveOverCardTag={openDataReferenceAtQuestion}
                   onRightClickSelection={handleRightClickSelection}

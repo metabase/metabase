@@ -23,6 +23,7 @@
    [metabase.app-db.query-cancelation]
    [metabase.app-db.setup :as mdb.setup]
    [metabase.app-db.spec :as mdb.spec]
+   [metabase.app-db.transient-error]
    [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
@@ -32,7 +33,8 @@
 
 (comment metabase.app-db.format/keep-me
          metabase.app-db.query/keep-me
-         metabase.app-db.query-cancelation/keep-me)
+         metabase.app-db.query-cancelation/keep-me
+         metabase.app-db.transient-error/keep-me)
 
 (p/import-vars
  [mdb.connection
@@ -45,6 +47,7 @@
   do-before-commit
   do-after-commit
   do-after-rollback
+  do-with-independent-connection-transaction
   in-transaction?
   mariadb?
   quartz-data-source
@@ -54,7 +57,9 @@
   with-unshared-connection]
  [mdb.connection-pool-setup
   application-db-max-pool-size
-  recent-activity?]
+  c3p0-pool-monitor
+  recent-activity?
+  single-connection-pool-data-source]
  [mdb.data-source
   broken-out-details->DataSource]
  [mdb.env
@@ -100,13 +105,18 @@
   update-partition-size
   with-conflict-retry]
  [mdb.db
+  application-database-details
   create-batched!
+  current-timestamp
   current-timestamp-string
   delete-batched!
   delete-oldest-rows!
+  do-with-lock-timeout
   increment-counts!
   insert-returning-instances!
+  quartz-table
   query
+  reducible-quartz-trigger-job-data
   select-batched
   select-batched-by-keys
   select-batched-map
@@ -114,6 +124,7 @@
   select-batched-set
   select-or-insert!
   select-partitions
+  set-quartz-trigger-error-state!
   streaming-reducible
   streaming-reducible-query
   sum-batched
@@ -122,8 +133,18 @@
   update-or-insert!]
  [metabase.app-db.query-cancelation
   query-canceled-exception?]
+ [metabase.app-db.transient-error
+  transient-error?]
  [liquibase
   changelog-by-id])
+
+(defn app-db-reachable?
+  "Whether the app DB answers a query on a connection of its own, outside any transaction of this thread."
+  []
+  (try
+    (boolean (can-connect-to-data-source? (data-source)))
+    (catch Exception _
+      false)))
 
 ;; TODO -- consider whether we can just do this automatically when `getConnection` is called on
 ;; the application DB (or its data source)

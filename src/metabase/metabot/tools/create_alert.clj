@@ -11,6 +11,7 @@
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.util :as metabot.tools.u]
+   [metabase.metabot.util :as metabot.u]
    [metabase.notification.api :as notification.api]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]))
@@ -30,7 +31,8 @@
   (when-not (channel.settings/slack-configured?)
     (tools/unrecoverable!
      ::slack-not-configured
-     {:user-message (tru "Slack isn''t connected to Metabase. An admin can connect it in Admin settings.")})))
+     {:user-message (metabot.u/apply-application-name
+                     (tru "Slack isn''t connected to Metabase. An admin can connect it in Admin settings."))})))
 
 (defn current-slack-channel
   "Return the display name of the Slack conversation for the call in `ctx`.
@@ -47,7 +49,8 @@
     (or (:display-name (channel.settings/find-cached-slack-channel-or-username channel-id))
         (tools/unrecoverable!
          ::unknown-slack-conversation
-         {:user-message (tru "Metabase can''t send alerts or subscriptions to this conversation. It can send them to public channels and to private channels that the Metabase app has been added to. A channel created in the last few hours may not be available yet.")
+         {:user-message (metabot.u/apply-application-name
+                         (tru "Metabase can''t send alerts or subscriptions to this conversation. It can send them to public channels and to private channels that the Metabase app has been added to. A channel created in the last few hours may not be available yet."))
           :data         {:channel-id channel-id}}))))
 
 (defn do-with-refusal

@@ -798,7 +798,8 @@
           fingerprint {:prompt_template          "internal.selmer"
                        :prompt_template_hash     (apply str (repeat 64 "a"))
                        :custom_instructions_hash (apply str (repeat 64 "b"))
-                       :tools_hash               (apply str (repeat 64 "c"))}]
+                       :tools_hash               (apply str (repeat 64 "c"))
+                       :system_prompt_hash       (apply str (repeat 64 "d"))}]
       (mt/with-temp [:model/MetabotConversation {convo-id :id} {:user_id user-id :title "Original chat"}
                      :model/MetabotMessage _u1 {:conversation_id convo-id :user_id user-id :role "user"
                                                 :external_id (str (random-uuid)) :data [{:type "text" :text "hi"}]

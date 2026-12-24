@@ -36,8 +36,11 @@
   (derive ::mi/read-policy.superuser)
   (derive ::mi/write-policy.superuser))
 
+(def ^:private value-transform
+  (mi/transform-secret-value "secret.value"))
+
 (t2/deftransforms :model/Secret
-  {:value  (mi/transform-secret-value "secret.value")
+  {:value  value-transform
    :kind   mi/transform-keyword
    :source mi/transform-keyword})
 
@@ -204,6 +207,14 @@
         (bytes? secret-value)
         (u/bytes-to-string secret-value)))
 
+(defn- secret-value->string
+  "The `secret-value` as a string, or for the source `:file-path` the content of the file that it names."
+  [source secret-value]
+  (let [s (unresolved-value-string secret-value)]
+    (if (= :file-path (keyword source))
+      (slurp (system/ensure-readable-path! s))
+      s)))
+
 ;;; ---------------------------------------------- Fetching secrets ----------------------------------------------
 
 (defn value-as-string
@@ -212,10 +223,7 @@
    Otherwise return the secret value."
   [driver details secret-property]
   (when-let [{source :source secret-value :value} (resolve-secret-map driver details secret-property)]
-    (let [s (unresolved-value-string secret-value)]
-      (if (= :file-path source)
-        (slurp (system/ensure-readable-path! s))
-        s))))
+    (secret-value->string source secret-value)))
 
 (defn- value-as-file*
   [driver secret-property secret-id source secret-bytes ext]
@@ -363,8 +371,9 @@
     0))
 
 (defn delete-secrets-for-databases!
-  "Delete the Secrets that `databases` own, in one statement, as they are deleted: every Secret whose id appears in
-  their `:details`, `:write_data_details` or `:admin_details`, since each Secret belongs to a single Database."
+  "Delete the Secrets that `databases` own, in one statement, as they are deleted or lose their connection details:
+  every Secret whose id appears in their `:details`, `:write_data_details` or `:admin_details`, since each Secret
+  belongs to a single Database."
   [databases]
   (let [secret-ids (into #{}
                          (mapcat (fn [{:keys [details write_data_details admin_details] :as database}]
@@ -376,7 +385,7 @@
                                      secret-id)))
                          databases)]
     (when (seq secret-ids)
-      (log/infof "Deleting secret IDs %s from app DB because their owning databases are being deleted" (sort secret-ids))
+      (log/infof "Deleting secret IDs %s from app DB because their owning databases no longer use them" (sort secret-ids))
       (secrets.db/delete-secrets! (vec secret-ids)))))
 
 (defn- handle-secrets-for-details-key
@@ -440,3 +449,21 @@
 
 (defmethod app-db-copy/spec :model/Secret [_model]
   {:skip? false})
+
+(mu/defn password-values :- [:vector :string]
+  "The password of each version of each Secret of kind `password`, as text, in one query. For a Secret with the source
+  `file-path`, it is the content of the file, as [[value-as-string]] reads it. A password that an older version stored
+  as a base64 data URI is decoded, as the driver gets it. A row whose value cannot be read, for example because it does
+  not decrypt or its file is not readable, is left out, so one bad row does not stop the read of the others. It does
+  not check the current user."
+  []
+  (into []
+        (keep (fn [{:keys [id source value]}]
+                (try
+                  (secret-value->string source (bytes-without-uri-encoding ((:out value-transform) value) {}))
+                  (catch Throwable e
+                    ;; debug: the doctor reads each row on each tool call, and a warning would show again in each
+                    ;; `read_logs` output
+                    (log/debugf e "Cannot read the value of Secret %d" id)
+                    nil))))
+        (secrets.db/password-secret-rows)))

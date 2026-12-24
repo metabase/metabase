@@ -17,7 +17,8 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import { useCollectionPath } from "metabase/common/data-studio/hooks/use-collection-path/useCollectionPath";
 import { useToast } from "metabase/common/hooks";
-import { PLUGIN_DEPENDENCIES, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
+import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import * as Urls from "metabase/urls";
 import type { NativeQuerySnippet } from "metabase-types/api";
@@ -36,9 +37,7 @@ export function SnippetHeader({
   actions,
   ...rest
 }: SnippetHeaderProps & Omit<PaneHeaderProps, "breadcrumbs">) {
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const { path, isLoadingPath } = useCollectionPath({
     collectionId: snippet.collection_id,
@@ -136,22 +135,22 @@ type SnippetTabsProps = {
 };
 
 function SnippetTabs({ snippet }: SnippetTabsProps) {
-  const tabs = getTabs(snippet.id);
+  const tabs = getTabs(snippet);
   return <PillTabNavigation tabs={tabs} />;
 }
 
-function getTabs(snippetId: number): PillTab[] {
+function getTabs(snippet: NativeQuerySnippet): PillTab[] {
   const tabs: PillTab[] = [
     {
       label: t`Definition`,
-      to: Urls.dataStudioSnippet(snippetId),
+      to: Urls.dataStudioSnippet(snippet),
     },
   ];
 
   if (PLUGIN_DEPENDENCIES.isEnabled) {
     tabs.push({
       label: t`Dependencies`,
-      to: Urls.dataStudioSnippetDependencies(snippetId),
+      to: Urls.dataStudioSnippetDependencies(snippet),
     });
   }
 

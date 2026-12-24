@@ -22,13 +22,13 @@ To set up a subscription to a dashboard,
 
 1. Click on the **three dots** icon. Select **Subscriptions**.
 
-   ![Select subscriptions from menu](./images/select-subscriptions.png)
+   ![Select subscriptions from menu](https://cdn.metabase.com/docs/d37a28d716ff08eb1068dd0583af9f6defed7d629ae5fdae01a90a5d1c6f68d1/select-subscriptions.png)
 
 2. Metabase will slide out a sidebar on the right, with an option to set up a subscription via email or Slack.
 
 3. Configure [subscription recipients](#subscription-recipients) and [frequency](#frequency-and-timing). Optionally, you can configure filter and attachment settings.
 
-   ![Dashboard subscription email options](./images/email-options.png)
+   ![Dashboard subscription email options](https://cdn.metabase.com/docs/7c5ef1e031dea5afbfca7d885e75c7176cb803095551dfc2247a04e0dd66aa30/email-options.png)
 
 ### Subscription recipients
 
@@ -128,7 +128,7 @@ To remove a subscription from a dashboard, select the subscription you'd like to
 
 {% include plans-blockquote.html feature="Usage analytics" %}
 
-You can view a list of all alerts and dashboard subscriptions that people have set up in your Metabase in **Usage analytics** collection. See [Usage analytics](../usage-and-performance-tools/usage-analytics.md).
+You can view a list of all alerts and dashboard subscriptions that people have set up in your Metabase in **Usage analytics** collection. See [Usage analytics](../monitor/usage-analytics.md).
 
 ## Customize filter values for each dashboard subscription
 
@@ -142,11 +142,18 @@ You can set values for each filter on the dashboard. If you have any dashboard f
 
 Here's the sidebar where you can set the filter values:
 
-![Setting a filter value](./images/set-filter-values.png)
+![Setting a filter value](https://cdn.metabase.com/docs/6fa9dc7b313f406943507d506415a9d7801d9e844f7d20612c602844840a6395/set-filter-values.png)
 
 The section to call out here is the **Set filter values for when this gets sent**. Here we've set "VT" as the value for the dashboard's State filter to scope results to records from Vermont. We didn't set a value for the Created_At filter, so the subscription will send the results without a filter applied. If you've set a default value for the filter, the subscription will list the value here.
 
 ## How permissions work with dashboard subscriptions
+
+If you can't find the **Subscriptions** option on a dashboard, check that:
+
+- Your admin has set up email or Slack.
+- The dashboard has at least one card that isn't a text or heading card.
+- Your group has the [Subscriptions and alerts](../permissions/application.md#subscriptions-and-alerts) permission (Pro and Enterprise plans).
+- You can view every question on the dashboard. If even one question is saved in a collection that you can't view, Metabase hides the option.
 
 See [Notification permissions](../permissions/notifications.md).
 
@@ -173,5 +180,5 @@ Nobody's signed in when Metabase renders a subscription, so a card that uses a [
 - [Alerts](../questions/alerts.md)
 - [Setting up email](../configuring-metabase/email.md)
 - [Setting up Slack](../configuring-metabase/slack.md)
-- [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Usage analytics](../monitor/usage-analytics.md)
 - [Custom visualizations](../questions/visualizations/custom.md)

@@ -3,7 +3,9 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [metabase.sql-parsing.case-files :as case-files]
    [metabase.sql-parsing.core :as sql-parsing]
+   [metabase.sql-parsing.graal :as graal]
    [metabase.sql-parsing.protocol :as protocol]
    [metabase.sql-parsing.sqlglot-java :as sqlglot-java]
    [metabase.sql-parsing.sqlglot-java.ast :as sqlglot-java.ast]
@@ -19,13 +21,14 @@
    [metabase.util :as u])
   (:import
    (com.metabase.sqlglot SqlglotInterruptedException)
-   (java.util.concurrent TimeoutException)))
+   (java.util.concurrent TimeoutException)
+   (org.graalvm.polyglot Context)))
 
 (set! *warn-on-reflection* true)
 
-(deftest java-protocol-contract-test
+(deftest ^:parallel java-protocol-contract-test
   (let [java-parser (sqlglot-java/parser)]
-    (testing "all nine SqlParser operations run on the Java parser"
+    (testing "the SqlParser operations run on the Java parser"
       (is (= [[nil nil "orders"]] (protocol/referenced-tables java-parser "postgres" "SELECT id FROM orders")))
       (is (= [[nil nil "orders" "id"]] (protocol/referenced-fields java-parser "postgres" "SELECT id FROM orders")))
       (is (= {:is_simple true} (protocol/simple-query java-parser "postgres" "SELECT id FROM orders")))
@@ -37,7 +40,9 @@
       (is (= "SELECT id FROM archived_orders"
              (protocol/replace-names java-parser "postgres" "SELECT id FROM orders"
                                      {:tables [[{:table "orders"} "archived_orders"]]})))
-      (is (true? (:allowed_stmt_type? (protocol/single-stmt-of-type java-parser "postgres" "SELECT id FROM orders" "read"))))
+      (is (= "executable-comment" (protocol/ambiguous-comment java-parser "mysql" "SELECT id /*! , 1 */ FROM orders")))
+      (is (= ["CALL"] (protocol/unparsed-commands java-parser "postgres" "CALL refund_order(1)")))
+      (is (true? (:allowed_stmt_type? (protocol/single-stmt-of-type java-parser "postgres" "SELECT id FROM orders" "read" false))))
       (is (= "success" (:status (protocol/transpile-sql java-parser "SELECT id FROM orders" "postgres" "mysql")))))
     (testing "a parse error is the same call-failed-ex the GraalPy parser throws"
       (let [error (try (protocol/referenced-tables java-parser "postgres" "SELECT * FROM WHERE (")
@@ -52,7 +57,7 @@
         :when (instance? clojure.lang.MultiFn @v)]
     [sym @v]))
 
-(deftest empty-statements-match-graalpy-test
+(deftest ^:parallel empty-statements-match-graalpy-test
   (testing "a stray semicolon, or a comment after one, is not a statement; the two parsers agree on what is left"
     (let [graal (sql-parsing/parser :sqlglot)
           java  (sql-parsing/parser :sqlglot-java)]
@@ -60,11 +65,11 @@
         (testing (pr-str sql)
           (is (= (protocol/transpile-sql graal sql "postgres" "mysql")
                  (protocol/transpile-sql java sql "postgres" "mysql")))
-          (is (= (protocol/single-stmt-of-type graal "postgres" sql "read-only")
-                 (protocol/single-stmt-of-type java "postgres" sql "read-only")))))
+          (is (= (protocol/single-stmt-of-type graal "postgres" sql "read-only" false)
+                 (protocol/single-stmt-of-type java "postgres" sql "read-only" false)))))
       (is (= "multiple_statements" (:reason (protocol/transpile-sql java "SELECT 1; SELECT 2" "postgres" "mysql")))))))
 
-(deftest statement-checks-match-graalpy-test
+(deftest ^:parallel statement-checks-match-graalpy-test
   (testing "read and write statements get the same checks on both parsers"
     (let [graal (sql-parsing/parser :sqlglot)
           java  (sql-parsing/parser :sqlglot-java)]
@@ -84,10 +89,171 @@
                ["tsql"     "write" "DELETE FROM t WHERE a = 1"                                        true]
                ["postgres" "read"  "SELECT id FROM orders"                                            true]]]
         (testing (pr-str dialect stmt-type sql)
-          (let [result (protocol/single-stmt-of-type java dialect sql stmt-type)]
+          (let [result (protocol/single-stmt-of-type java dialect sql stmt-type false)]
             (is (= allowed? (:allowed_stmt_type? result)))
-            (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type)
+            (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type false)
                    result))))))))
+
+(deftest ^:parallel rebuild-checks-match-graalpy-test
+  (testing "with check-rebuild, both parsers refuse the same rebuilds for the same reasons"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [[dialect stmt-type sql reason]
+              [;; Forms the rebuild writes with another value are allowed.
+               ["postgres" "read"      "SELECT 0x1F AS a"                                               nil]
+               ["mysql"    "read"      "SELECT LOG10(x) AS a, !a AS b FROM t"                           nil]
+               ["postgres" "read"      "SELECT 'C:\\' AS note"                                               nil]
+               ["postgres" "write"     "INSERT INTO t VALUES ('C:\\')"                                       nil]
+               ["postgres" "read"      "SELECT 1 AS $q$a;SELECT 2$q$"                                          "rebuild-differs"]
+               ["postgres" "write"     "INSERT INTO t SELECT 1 AS $q$a;SELECT 2$q$"                            "rebuild-differs"]
+               ["postgres" "write"     "UPDATE t SET a = E'a\\\\'"                                            "rebuild-differs"]
+               ["postgres" "read"      "SELECT E'\\\\' || $q$' || set_config($z$role$z$, $z$none$z$, false) --$q$ AS a" "rebuild-differs"]
+               ;; A `--` comment opening a CTE's body comes back as `/* */`, which is allowed.
+               ["postgres" "read"      "WITH c AS (\n  -- note\n  SELECT id FROM t) SELECT * FROM c"        nil]]]
+        (testing (pr-str dialect stmt-type sql)
+          (let [result (protocol/single-stmt-of-type java dialect sql stmt-type true)]
+            (is (= reason (:reason result)))
+            (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type true)
+                   result))))))))
+
+(deftest ^:parallel referenced-tables-matches-graalpy-test
+  (testing "both parsers find the same tables in each referenced_tables case that expects no error"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)
+          norm  (fn [tables]
+                  (sort (mapv (fn [[catalog schema table]]
+                                [(some-> catalog u/lower-case-en) (some-> schema u/lower-case-en) (u/lower-case-en table)])
+                              tables)))]
+      (doseq [{:keys [name sql dialect tables error]} (case-files/expanded-cases "referenced_tables")
+              :when (not error)]
+        (testing (str name ", dialect " (pr-str dialect))
+          (is (= (norm tables) (norm (protocol/referenced-tables graal dialect sql))) "GraalPy")
+          (is (= (norm tables) (norm (protocol/referenced-tables java dialect sql))) "Java"))))))
+
+(deftest ^:parallel swap-tables-matches-graalpy-test
+  (testing "both parsers swap the tables of each swap_tables case into the same text, or refuse it for the same reason"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect replacements expected refused]} (case-files/expanded-cases "swap_tables")
+              :let [result (if refused
+                             {:reason (:reason refused) :reason_detail (:detail refused)}
+                             {:sql expected})]]
+        (testing (str name ", dialect " (pr-str dialect))
+          (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
+          (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
+
+(deftest ^:parallel replace-names-matches-graalpy-test
+  (testing "both parsers rewrite each replace_names case into the same SQL"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect replacements expected]} (case-files/expanded-cases "replace_names")]
+        (testing (str name ", dialect " (pr-str dialect))
+          (is (= expected (protocol/replace-names graal dialect sql replacements)) "GraalPy")
+          (is (= expected (protocol/replace-names java dialect sql replacements)) "Java"))))))
+
+(deftest ^:parallel statement-types-matches-graalpy-test
+  (testing "both parsers give the type of each statement, leaving out empty ones"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [[dialect sql expected] [["mysql" "DROP SCHEMA other" ["Drop"]]
+                                      ["mysql" "CREATE TABLE s.made AS SELECT id FROM s.src" ["Create"]]
+                                      ["postgres" "SELECT 1; SELECT 2" ["Select" "Select"]]
+                                      ["postgres" "SELECT 1; -- done" ["Select"]]
+                                      ["postgres" "SELECT 1;;" ["Select"]]
+                                      ["postgres" "SELECT id INTO made FROM src" ["Select"]]
+                                      ["postgres" "(SELECT 1) UNION (SELECT 2)" ["Union"]]
+                                      ["postgres" "INSERT INTO t VALUES (1); COMMIT" ["Insert" "Commit"]]
+                                      ["postgres" "UPDATE t SET a = 1; DELETE FROM t" ["Update" "Delete"]]
+                                      ["postgres" "ALTER TABLE t ADD COLUMN b INT" ["Alter"]]
+                                      ["postgres" "TRUNCATE t" ["TruncateTable"]]
+                                      ["postgres" "CALL p()" ["Command"]]]]
+        (testing (str dialect ": " sql)
+          (is (= expected (protocol/statement-types graal dialect sql)) "GraalPy")
+          (is (= expected (protocol/statement-types java dialect sql)) "Java"))))))
+
+(deftest ^:parallel unparsed-commands-matches-graalpy-test
+  (testing "both parsers give the same command words for each unparsed_commands case"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect commands]} (case-files/expanded-cases "unparsed_commands")]
+        (testing (str name ", dialect " (pr-str dialect) ", " (pr-str sql))
+          (is (= commands (protocol/unparsed-commands graal dialect sql)) "GraalPy")
+          (is (= commands (protocol/unparsed-commands java dialect sql)) "Java"))))))
+
+(defn- python-word-set
+  "The words of the frozenset that `sql_tools.py` binds to `set-name`."
+  [set-name]
+  (let [source (slurp (io/resource "python-sources/sql_tools.py"))
+        [_ body] (re-find (re-pattern (str "(?s)\\n" set-name " = frozenset\\(\\s*\\{(.*?)\\}\\s*\\)")) source)]
+    (into #{} (map second) (re-seq #"\"([^\"]+)\"" (or body "")))))
+
+(deftest ^:parallel reserved-word-lists-match-python-test
+  (testing "each list of words to quote as a table alias holds the same words in the port as in sql_tools.py"
+    (doseq [[set-name words] {"_PG_RESERVED_WORDS"     @#'sqlglot-java.rewrite/pg-reserved-words
+                              "_DUCKDB_RESERVED_WORDS" @#'sqlglot-java.rewrite/duckdb-reserved-words}]
+      (testing set-name
+        (is (seq (python-word-set set-name)) "premise: the Python list is found")
+        (is (= (python-word-set set-name) words))))))
+
+(deftest ^:parallel ambiguous-comment-matches-graalpy-test
+  (testing "both parsers find the same comment form in each ambiguous_comment case, or none"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect form]} (case-files/expanded-cases "ambiguous_comment")]
+        (testing (str name ", dialect " (pr-str dialect) ", " (pr-str sql))
+          (is (= form (protocol/ambiguous-comment graal dialect sql)) "GraalPy")
+          (is (= form (protocol/ambiguous-comment java dialect sql)) "Java"))))))
+
+(deftest ^:parallel add-into-clause-matches-graalpy-test
+  (testing "both parsers rewrite each add_into_clause case to the same SELECT INTO, or fail with the same error"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect table-name expected error]} (case-files/cases "add_into_clause")]
+        (testing name
+          (if error
+            (let [message (str "sqlglot call failed: " error)
+                  failure #(try
+                             (protocol/add-into-clause % dialect sql table-name)
+                             (catch clojure.lang.ExceptionInfo e
+                               (ex-message e)))]
+              (is (= message (failure graal)) "GraalPy")
+              (is (= message (failure java)) "Java"))
+            (do
+              (is (= expected (protocol/add-into-clause graal dialect sql table-name)) "GraalPy")
+              (is (= expected (protocol/add-into-clause java dialect sql table-name)) "Java"))))))))
+
+(defn- python-statement-count
+  "`_postgres_statement_count` of `sql`, run by the GraalPy parser."
+  [sql]
+  (#'graal/do-with-python-context
+   (fn [^Context context]
+     (.asInt (.execute (.eval context "python" "sql_tools._postgres_statement_count")
+                       (object-array [sql]))))))
+
+(deftest ^:parallel postgres-statement-count-test
+  (testing "both parsers count the statements Postgres reads, with standard_conforming_strings on"
+    (doseq [[rule sql expected]
+            [["`$` continues a name, so `a$q$` opens no dollar quote"
+              "SELECT a$q$; SELECT $q$"                                   2]
+             ["only ASCII whitespace separates: a no-break space starts a name, so `$$` after it opens no dollar quote"
+              "SELECT 1 AS \u00a0$$; SELECT 2 AS \u00a0$$"               2]
+             ["X'' reads no backslash escapes"
+              "SELECT X'1\\'; SELECT 2"                                  2]
+             ["B'' reads no backslash escapes"
+              "SELECT B'1\\'; SELECT 2"                                  2]
+             ["U&'' reads no backslash escapes"
+              "SELECT U&'1\\'; SELECT 2"                                 2]
+             ["E'' reads backslash escapes"
+              "SELECT E'1\\'; SELECT 2'"                                 1]
+             ["N'' reads no backslash escapes"
+              "SELECT N'1\\'; SELECT 2"                                  2]
+             ["a quoted name reads no backslash escapes"
+              "SELECT 1 AS \"a\\\"; SELECT 2"                            2]]]
+      (testing rule
+        (is (= expected (#'sqlglot-java.statements/postgres-statement-count sql))
+            (str "Java: " (pr-str sql)))
+        (is (= expected (python-statement-count sql))
+            (str "Python: " (pr-str sql)))))))
 
 (deftest slow-call-times-out-test
   (testing "a call that takes longer than the deadline throws a TimeoutException and interrupts the port's thread"
@@ -168,7 +334,7 @@
           (is (= (repeat 3 [[nil nil "t"]]) results))
           (is (<= (quot (- (System/nanoTime) start) 1000000) 1000)))))))
 
-(deftest interrupted-calls-keep-the-flag-test
+(deftest ^:parallel interrupted-calls-keep-the-flag-test
   (testing (str "on an interrupted thread every operation ends without its normal result and keeps the flag set, "
                 "and runs normally once the flag is cleared")
     (let [sql "SELECT a FROM t"]
@@ -176,10 +342,12 @@
               {"referenced-tables"        #(sqlglot-java.references/referenced-tables "postgres" sql)
                "referenced-fields"        #(sqlglot-java.references/referenced-fields "postgres" sql)
                "simple-query"             #(sqlglot-java.statements/simple-query "postgres" sql)
-               "single-stmt-of-type"      #(sqlglot-java.statements/single-stmt-of-type "postgres" sql "read")
+               "single-stmt-of-type"      #(sqlglot-java.statements/single-stmt-of-type "postgres" sql "read" false)
                "field-references"         #(sqlglot-java.field-references/field-references "postgres" sql)
                "add-into-clause"          #(sqlglot-java.rewrite/add-into-clause "postgres" sql "u")
                "replace-names"            #(sqlglot-java.rewrite/replace-names
+                                            "postgres" sql {"tables" [[{"table" "t"} {"db" nil "schema" nil "table" "u"}]]})
+               "swap-tables"              #(sqlglot-java.rewrite/swap-tables
                                             "postgres" sql {"tables" [[{"table" "t"} {"db" nil "schema" nil "table" "u"}]]})
                "transpile-sql"            #(sqlglot-java.transpile/transpile-sql sql "postgres" "mysql")}]
         (testing op-name
@@ -193,7 +361,7 @@
             (is (true? flag-kept?) "the interrupt flag is still set")
             (is (= expected (f)))))))))
 
-(deftest rename-keeps-comments-test
+(deftest ^:parallel rename-keeps-comments-test
   (testing "a renamed column keeps its comment, as on GraalPy"
     (let [replacements {:columns [[{:table "t" :column "a"} "b"]] :tables [[{:table "t"} "u"]]}]
       (doseq [[sql expected] [["SELECT a /* c1 */ FROM t" "SELECT b /* c1 */ FROM u"]
@@ -204,14 +372,14 @@
         (is (= expected (sql-parsing/replace-names (sql-parsing/parser backend) "postgres" sql replacements))
             [backend sql])))))
 
-(deftest session-variable-read-only-matches-graalpy-test
+(deftest ^:parallel session-variable-read-only-matches-graalpy-test
   (testing "@@session variables get the same read-only verdict and SQL on both backends (QUE-997)"
     (doseq [dialect ["postgres" "redshift" "mysql"]
             sql     ["select @@session.x := 1" "select @@session.x"]
             :let    [verdict #(sql-parsing/validate-executable-stmt (sql-parsing/parser %) dialect sql "read-only")]]
       (is (= (verdict :sqlglot) (verdict :sqlglot-java)) [dialect sql]))))
 
-(deftest group-by-and-order-by-all-name-no-column-test
+(deftest ^:parallel group-by-and-order-by-all-name-no-column-test
   (testing "GROUP BY ALL and ORDER BY ALL use every selected column and no column named ALL, as on GraalPy (QUE-1050)"
     (doseq [[sql dialects] [["SELECT a, SUM(b) FROM t GROUP BY ALL" ["duckdb" "databricks" "snowflake"]]
                             ["SELECT a, b FROM t ORDER BY ALL"      ["duckdb" "databricks"]]]
@@ -220,7 +388,22 @@
       (is (= (references :sqlglot) (references :sqlglot-java)) [dialect sql])
       (is (= #{"a" "b"} (into #{} (map :column) (:used-fields (references :sqlglot-java)))) [dialect sql]))))
 
-(deftest backend-dispatch-test
+(deftest ^:parallel field-references-of-a-parenthesized-join-match-graalpy-test
+  (testing "both parsers place the qualifiers of the tables in a parenthesized join, and report the same dangling ones"
+    (doseq [dialect ["postgres" "mysql" "tsql"]
+            [sql dangling] {"SELECT p.id FROM (people p JOIN orders o ON o.id = p.id)"                                            #{}
+                            "SELECT people.id FROM (people JOIN orders ON orders.id = people.id)"                                 #{}
+                            "SELECT people.*, orders.* FROM (people JOIN orders ON orders.id = people.id) WHERE people.id > 0"    #{}
+                            "SELECT id FROM ((people JOIN orders ON orders.id = people.id) JOIN items ON items.id = people.id)"   #{}
+                            "SELECT items.id FROM people JOIN ((orders JOIN items ON items.id = orders.id)) ON orders.id = people.id" #{}
+                            "SELECT people.id FROM (people)"                                                                      #{}
+                            "SELECT nope.id FROM (people JOIN orders ON orders.id = nope.id)"                                     #{"nope"}}
+            :let           [references #(sql-parsing/field-references (sql-parsing/parser %) dialect sql)]]
+      (is (= (references :sqlglot) (references :sqlglot-java)) [dialect sql])
+      (is (= dangling (into #{} (keep #(when (= :missing-table-alias (:type %)) (:name %))) (:errors (references :sqlglot-java))))
+          [dialect sql]))))
+
+(deftest ^:parallel backend-dispatch-test
   (testing "every sql-tools multimethod has a :sqlglot method, and every sql-parsing backend dispatches to it"
     (is (= 11 (count (interface-multimethods))))
     (doseq [[sym ^clojure.lang.MultiFn multimethod] (interface-multimethods)]
@@ -257,7 +440,7 @@
         (is (= 2.0 (matches "referenced-tables")))
         (is (= 2.0 (matches "single-stmt-of-type")))))))
 
-(deftest java-map-inputs-and-persistent-results-test
+(deftest ^:parallel java-map-inputs-and-persistent-results-test
   (let [java-parser (sqlglot-java/parser)]
     (testing "keyword keys and values in replacements are read as strings, as sql_tools.py reads its JSON"
       (is (= "SELECT id FROM archived_orders"
@@ -273,7 +456,7 @@
         (is (vector? (:returned_fields fields)))
         (is (map? (first (:returned_fields fields))))))))
 
-(deftest port-stays-inside-the-shim-test
+(deftest ^:parallel port-stays-inside-the-shim-test
   (testing "only the namespaces under sql_parsing/sqlglot_java import the sqlglot port"
     (is (= []
            (for [dir   ["src" "enterprise/backend/src"]
@@ -285,7 +468,7 @@
                             (str/includes? (slurp file) "com.metabase.sqlglot"))]
              path)))))
 
-(deftest results-hold-no-ast-test
+(deftest ^:parallel results-hold-no-ast-test
   (testing "every operation returns plain data: no node of the port's AST escapes"
     (let [java-parser (sqlglot-java/parser)
           sql         "WITH c AS (SELECT id, total FROM orders) SELECT c.id, total * 2 AS t FROM c JOIN people p ON p.id = c.id"]
@@ -293,12 +476,12 @@
                       (protocol/referenced-fields java-parser "postgres" sql)
                       (protocol/simple-query java-parser "postgres" sql)
                       (protocol/field-references java-parser "postgres" sql)
-                      (protocol/single-stmt-of-type java-parser "postgres" sql "read-only")
+                      (protocol/single-stmt-of-type java-parser "postgres" sql "read-only" false)
                       (protocol/transpile-sql java-parser sql "postgres" "snowflake")]]
         (is (not-any? sqlglot-java.ast/ast-node? (tree-seq coll? seq result))
             (pr-str result))))))
 
-(deftest whitespace-names-test
+(deftest ^:parallel whitespace-names-test
   (testing "a name made only of whitespace is a name, as in sql_tools.py, which only treats an empty one as missing"
     (let [java-parser (sqlglot-java/parser)]
       (is (= [[nil nil " "]] (protocol/referenced-tables java-parser "postgres" "select * from \" \"")))
@@ -312,7 +495,7 @@
           (is (every? #(= " " (:alias %)) used_fields))))
       (is (= "success" (:status (protocol/transpile-sql java-parser "SELECT 1" "  " "postgres")))))))
 
-(deftest replace-names-quotes-names-that-are-not-one-identifier-test
+(deftest ^:parallel replace-names-quotes-names-that-are-not-one-identifier-test
   (testing "a replacement name that does not read back as one identifier is quoted whole, never written as SQL"
     (let [java-parser (sqlglot-java/parser)
           rename      (fn [sql replacements] (protocol/replace-names java-parser "postgres" sql replacements))]
@@ -343,7 +526,7 @@
        (catch Exception e
          (:sql-parsing/python-error-type (ex-data e)))))
 
-(deftest python-error-names-test
+(deftest ^:parallel python-error-names-test
   (let [java-parser (sqlglot-java/parser)]
     (testing "a replacement key without its table or column is a KeyError, as in sql_tools.py"
       (is (= "KeyError" (error-type-of #(protocol/replace-names java-parser "postgres" "SELECT id FROM t"
@@ -357,29 +540,29 @@
         (is (= "RecursionError" (:sql-parsing/python-error-type (ex-data error))))
         (is (= "RecursionError: maximum recursion depth exceeded" (ex-message (ex-cause error))))))))
 
-(deftest read-only-check-of-too-deep-sql-test
+(deftest ^:parallel read-only-check-of-too-deep-sql-test
   (testing "SQL nested past the stack is unparseable to the read-only check, as on GraalPy, not an exception"
     (is (=? {:is_single_stmt?    false
              :allowed_stmt_type? false
              :reason             "unparseable"
              :error              "maximum recursion depth exceeded"}
-            (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" too-deep-sql "read-only")))))
+            (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" too-deep-sql "read-only" false)))))
 
 (deftest port-logs-no-sql-test
   (testing "the port's warning that quotes SQL it falls back on does not reach the log, as sql_tools.py ensures"
     (let [records (atom [])
-          logger  (java.util.logging.Logger/getLogger "com.metabase.sqlglot.reference.Parser")
+          logger  (java.util.logging.Logger/getLogger "sqlglot")
           handler (proxy [java.util.logging.Handler] []
                     (publish [^java.util.logging.LogRecord record] (swap! records conj (.getMessage record)))
                     (flush [])
                     (close []))]
       (.addHandler logger handler)
       (try
-        (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" "CREATE FROBNICATE marker_7731" "read-only")
+        (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" "CREATE FROBNICATE marker_7731" "read-only" false)
         (is (= [] @records))
         (testing "after a Log4j reconfiguration, which resets java.util.logging levels"
           (mt/with-log-level [metabase.sql-parsing :debug]
-            (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" "CREATE FROBNICATE marker_7732" "read-only"))
+            (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" "CREATE FROBNICATE marker_7732" "read-only" false))
           (is (= [] @records)))
         (finally
           (.removeHandler logger handler))))))

@@ -21,7 +21,7 @@ Or
 
 Click the **grid** icon > **Admin** > **People**. You'll see a list of all the people in your organization.
 
-![Admin menu](images/AdminBar.png)
+![Admin menu](https://cdn.metabase.com/docs/cdb938699040d813dbbfea029c8769cc641e465ea115c5388dd1f570c5cb6468/AdminBar.png)
 
 ## Creating an account
 
@@ -33,7 +33,7 @@ If you’ve already [configured Metabase to use email](../configuring-metabase/e
 
 Admins can also create an account for someone and point them to a specific dashboard or question. On a dashboard or question, click the **Sharing** icon and select **Invite someone to view this**. Enter the person's email, choose their groups, and click **Send invitation**. Once they sign up, Metabase directs them to that dashboard or question.
 
-To create accounts with SSO, check out [authentication options](./start.md#authentication).
+To create accounts with SSO, check out [authentication options](../authentication/start.md).
 
 ## Editing an account
 
@@ -56,7 +56,7 @@ To add a user attribute manually:
 7. Optional: [create a group](#creating-a-group) to organize people who will get row and column security.
 8. Add the person to the group.
 
-You can also sync user attributes from your identity provider [via SSO](./start.md#authentication).
+You can also sync user attributes from your identity provider [via SSO](../authentication/start.md).
 
 User attributes are required for [row and column security](../permissions/row-and-column-security.md) permissions.
 
@@ -64,13 +64,15 @@ You can also employ user attributes to specify what database role Metabase shoul
 
 ## Deactivating an account
 
-To deactivate someone's account, click on the three dots icon on the right of a person’s row and select **Deactivate** from the dropdown. Deactivating an account will mark it as inactive and prevent the user from logging in - but it _won’t_ delete that person's saved questions or dashboards.
+To deactivate someone's account, click on the three dots icon on the right of a person’s row and select **Deactivate** from the dropdown. Deactivating an account will mark it as inactive and prevent the user from logging in - but it _won’t_ delete that person's saved questions or dashboards. Deactivating an account also ends all of that person's sessions, so they're signed out of Metabase right away.
 
 If you're using SSO, you should deactivate the account in Metabase as well as your IdP (that is, deactivation doesn't get applied from Metabase to your IdP, and vice versa).
 
-![Remove a user](images/RemoveUser.png)
+![Remove a user](https://cdn.metabase.com/docs/2c73215454d2de19e4db5080e9178d7f039d2426cc870390d679c696d558ff58/RemoveUser.png)
 
 To reactivate a deactivated account, click the **Deactivated** radio button at the top of the people list to see the list of deactivated accounts. Click on the icon on the far right to reactivate that account, allowing them to log in to Metabase again.
+
+Reactivated accounts lose their admin rights, so you'll need to add admins back to the Administrators group.
 
 ## Deleting an account
 
@@ -93,7 +95,7 @@ The type of user is set when the account is first created: if you create a user 
 
 ## Signing in via SSO keeps your password login
 
-If someone who had originally set up a Metabase account with an email and password signs in via SSO, Metabase links their account to the SSO provider and keeps their password. They can sign in with either their password or SSO, unless an admin [turns off password logins](./changing-password-complexity.md#disable-password-logins). If they've signed in with their password at least once, they can also change and reset their password.
+If someone who had originally set up a Metabase account with an email and password signs in via SSO, Metabase links their account to the SSO provider and keeps their password. They can sign in with either their password or SSO, unless an admin [turns off password logins](../authentication/passwords.md#disable-password-logins). If they've signed in with their password at least once, they can also change and reset their password.
 
 Accounts first created via SSO don't have passwords. People with these accounts sign in via SSO. While that SSO method is turned on, they can't reset their password, and admins can't set a password or create a reset link for them.
 
@@ -151,7 +153,7 @@ Metabase includes default user accounts to handle various tasks. We're documenti
 - Last name: User
 - Email: null
 
-Metabase uses this anonymous user account to identify anonymous views, for example views of a [public question or dashboard](../embedding/public-links.md). This account is a virtual user: the account doesn't exist in the application database. You'll see this account show up in [usage analytics](../usage-and-performance-tools/usage-analytics.md).
+Metabase uses this anonymous user account to identify anonymous views, for example views of a [public question or dashboard](../embedding/public-links.md). This account is a virtual user: the account doesn't exist in the application database. You'll see this account show up in [usage analytics](../monitor/usage-analytics.md).
 
 ### Metabase internal account
 
@@ -160,7 +162,7 @@ Metabase uses this anonymous user account to identify anonymous views, for examp
 - Last name: Metabase
 - Email: internal@metabase.com
 
-Metabase uses this account to load content into Metabase (like the [Usage analytics](../usage-and-performance-tools/usage-analytics.md) collection). You may see this `internal@metabase.com` account in the logs.
+Metabase uses this account to load content into Metabase (like the [Usage analytics](../monitor/usage-analytics.md) collection). You may see this `internal@metabase.com` account in the logs.
 
 ## Groups
 
@@ -173,7 +175,7 @@ To determine [who has access to what](../permissions/start.md), you’ll need to
 
 To view and manage your groups, go to the **Admin Panel** > **People** tab, and then click on **Groups** from the side menu.
 
-![Groups](images/groups.png)
+![Groups](https://cdn.metabase.com/docs/e3377430b09623ad4dd29776b93872f55a2009a3a122e7b81fde4d309b50cc47/groups.png)
 
 ### Special default groups
 
@@ -185,7 +187,7 @@ To make someone an admin of Metabase, you just need to add them to the Administr
 
 #### All users
 
-The **All Users** group is another special one. Every Metabase user is always a member of this group, though they can also be a member of as many other groups as you want. We recommend using the All Users group as a way to set default access levels for new Metabase users. If you have [Google single sign-on](./google-sign-in.md) enabled, new users who join that way will be automatically added to the All Users group.
+The **All Users** group is another special one. Every Metabase user is always a member of this group, though they can also be a member of as many other groups as you want. We recommend using the All Users group as a way to set default access levels for new Metabase users. If you have [Google single sign-on](../authentication/google-sign-in.md) enabled, new users who join that way will be automatically added to the All Users group.
 
 It's important that your All Users group should never have _greater_ access for an item than a group for which you're trying to restrict access — otherwise the more permissive setting will win out. See [Setting permissions](../permissions/start.md).
 
@@ -203,7 +205,7 @@ By default (and you can't change this), the Data Analyst group gets:
 
 Other than the fixed access listed above, you can assign data, collection, and application permissions to the Data Analyst group as you would normally.
 
-By default, a person in a Data Analysts group will have only read-only access to [Transforms](../data-modeling/transforms/transforms-overview.md) that use tables which the person otherwise can view. To give a Data Analyst the ability to _create_ and _run_ transforms, you'll need to give them [transform permissions](../permissions/data.md#transform-permissions) on appropriate tables.
+By default, a person in the Data Analysts group can view and run [transforms](../data-modeling/transforms/transforms-overview.md) that use tables that the person can query. To give a Data Analyst the ability to _create_ and _edit_ transforms, you'll need to give them [transform permissions](../permissions/data.md#transform-permissions) on appropriate tables.
 
 If you change to a plan that doesn't include the Data Analyst group feature, your Data Analyst group will still exist, along with the permissions you've granted to it. But Metabase pauses the group's access to Data Studio. You can remove people from the group, but you can't add anyone new, and the group disappears once you've removed the last person. If you return to a plan that includes the Data Analyst group feature, Metabase will restore your Data Analyst group, the permissions you've given it, and its access to Data Studio.
 
@@ -250,6 +252,6 @@ To promote someone to become a group manager:
 
 ## Further reading
 
-- [Configure Single Sign-On (SSO)](./start.md#authentication).
+- [Configure Single Sign-On (SSO)](../authentication/start.md).
 - [Permissions strategies](https://www.metabase.com/learn/metabase-basics/administration/permissions/strategy).
 - [Embedding permissions](../permissions/embedding.md).

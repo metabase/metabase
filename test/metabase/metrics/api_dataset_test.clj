@@ -15,8 +15,11 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.api-dataset-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
 
@@ -374,6 +377,63 @@
         (let [response (dataset-request {:expression [:metric {:lib/uuid "a"} (:id metric)]
                                          :filters    [{:lib/uuid "a" :filter [:time-interval {} [:dimension {} (:id date-dim)] -365 :day]}]})]
           (is (= "completed" (:status response))))))))
+
+(deftest dataset-time-interval-with-offset-filter-test
+  (testing "POST /api/metric/dataset with a relative date filter that starts from an offset"
+    (mt/with-temp [:model/Card metric {:name          "Checkin Metric"
+                                       :type          :metric
+                                       :dataset_query (let [mp (mt/metadata-provider)]
+                                                        (-> (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+                                                            (lib/aggregate (lib/count))))}]
+      (let [hydrated (hydrate-metric (:id metric))
+            date-dim (find-dimension-by-name hydrated "DATE")
+            days-ago (t/time-between (t/local-date 2014 7 1) (t/local-date) :days)
+            response (dataset-request
+                      {:expression  [:metric {:lib/uuid "a"} (:id metric)]
+                       :filters     [{:lib/uuid "a"
+                                      :filter   [:time-interval {:offset-value (- days-ago) :offset-unit :day}
+                                                 [:dimension {} (:id date-dim)] -3 :day]}]
+                       :projections [{:type       :metric
+                                      :id         (:id metric)
+                                      :lib/uuid   "a"
+                                      :projection [[:dimension {:temporal-unit :day} (:id date-dim)]]}]})]
+        (is (= [["2014-06-28T00:00:00Z" 3]
+                ["2014-06-29T00:00:00Z" 3]
+                ["2014-06-30T00:00:00Z" 3]]
+               (result-rows response))
+            "the 3 days before 2014-07-01; 2014-06-27 and 2014-07-01 also have checkins")))))
+
+(deftest dataset-time-interval-include-current-filter-test
+  (testing "POST /api/metric/dataset with a relative date filter that includes the current day"
+    (let [today    (t/local-date)
+          days-ago #(str (t/minus today (t/days %)) "T00:00:00Z")]
+      (mt/with-temp-test-data [["visits"
+                                [{:field-name "day", :base-type :type/Date}]
+                                (for [n (range -1 5)]
+                                  [(t/minus today (t/days n))])]]
+        (mt/with-temp [:model/Card metric {:name          "Visit Metric"
+                                           :type          :metric
+                                           :dataset_query (let [mp (mt/metadata-provider)]
+                                                            (-> (lib/query mp (lib.metadata/table mp (mt/id :visits)))
+                                                                (lib/aggregate (lib/count))))}]
+          (let [day-dim (find-dimension-by-name (hydrate-metric (:id metric)) "DAY")
+                rows    (fn [options]
+                          (result-rows
+                           (dataset-request
+                            {:expression  [:metric {:lib/uuid "a"} (:id metric)]
+                             :filters     [{:lib/uuid "a"
+                                            :filter   [:time-interval options [:dimension {} (:id day-dim)] -3 :day]}]
+                             :projections [{:type       :metric
+                                            :id         (:id metric)
+                                            :lib/uuid   "a"
+                                            :projection [[:dimension {:temporal-unit :day} (:id day-dim)]]}]})))]
+            (is (= [[(days-ago 3) 1] [(days-ago 2) 1] [(days-ago 1) 1]]
+                   (rows {})))
+            (is (= [[(days-ago 3) 1] [(days-ago 2) 1] [(days-ago 1) 1] [(days-ago 0) 1]]
+                   (rows {:include-current true})))
+            (testing "is ignored when the filter also has an offset"
+              (is (= [[(days-ago 4) 1] [(days-ago 3) 1] [(days-ago 2) 1]]
+                     (rows {:include-current true :offset-value -1 :offset-unit :day}))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                        Category 5: Compound Filters                                             |
@@ -1306,3 +1366,70 @@
                                                                             :filter   [:segment {} sid]}]}))]
               (is (pos? via-filter))
               (is (= via-filter via-segment)))))))))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                   Requests that use no dimension                                                |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- counting-dimension-pairs
+  "Calls `thunk` with the calls of [[lib-metric.dimension.jvm/compute-dimension-pairs]] counted, returning
+  `[result call-count]`. Every dimension list of a metric is computed with that function: its default list, and what
+  its curated list resolves to."
+  [thunk]
+  (let [calls (atom 0)
+        orig  (mt/original-fn #'lib-metric.dimension.jvm/compute-dimension-pairs)]
+    (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
+                                (fn [& args]
+                                  (swap! calls inc)
+                                  (apply orig args))]
+      [(thunk) @calls])))
+
+(defn- venues-metric-query
+  "A query of VENUES with the one aggregation that `aggregation` makes of the PRICE column."
+  [aggregation]
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (aggregation (lib.metadata/field mp (mt/id :venues :price)))))))
+
+(deftest dataset-request-without-dimensions-computes-no-dimension-list-test
+  (testing "POST /api/metric/dataset with no filters and no projections uses no dimension, so it computes the
+            dimension list of none of its metrics"
+    (mt/with-temp [:model/Card blank   {:name          "Not curated"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query (fn [_price] (lib/count)))}
+                   :model/Card curated {:name          "Curated"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query #(lib/sum %))}
+                   :model/Card earlier {:name          "List converted from the earlier format"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query #(lib/max %))}]
+      (metrics.tu/store-default-dimensions! (:id curated))
+      (metrics.tu/store-every-reachable-dimension! (:id earlier))
+      (doseq [[label metric expected] [["a metric with no curated dimensions" blank 100]
+                                       ["a metric with curated dimensions" curated 203]
+                                       ["a metric with a list converted from the earlier format" earlier 4]]]
+        (testing label
+          (let [[response calls] (counting-dimension-pairs
+                                  #(dataset-request {:expression [:metric {:lib/uuid "a"} (:id metric)]}))]
+            (is (= "completed" (:status response)))
+            (is (= expected (first-result response)))
+            (is (zero? calls)))
+          (testing "while a request with a projection computes it"
+            (let [price            (find-dimension-by-name (hydrate-metric (:id metric)) "PRICE")
+                  [response calls] (counting-dimension-pairs
+                                    #(dataset-request
+                                      {:expression  [:metric {:lib/uuid "a"} (:id metric)]
+                                       :projections [{:type       :metric
+                                                      :id         (:id metric)
+                                                      :lib/uuid   "a"
+                                                      :projection [[:dimension {} (:id price)]]}]}))]
+              (is (= "completed" (:status response)))
+              (is (pos? calls))))))
+      (testing "an expression of several metrics computes none either"
+        (let [[response calls] (counting-dimension-pairs
+                                #(dataset-request {:expression [:- {}
+                                                                [:metric {:lib/uuid "a"} (:id curated)]
+                                                                [:metric {:lib/uuid "b"} (:id blank)]]}))]
+          (is (= "completed" (:status response)))
+          (is (= 103 (first-result response)))
+          (is (zero? calls)))))))

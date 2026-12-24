@@ -1,6 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  BaseEntityId,
   CardId,
   Dataset,
   Document,
@@ -9,6 +10,13 @@ import type {
 } from "metabase-types/api";
 
 import type { MockResponse } from "./types";
+
+export function setupDocumentByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  doc: Document | Promise<Document>,
+) {
+  fetchMock.get(`path:/api/document/${entityId}`, doc);
+}
 
 export function setupDocumentEndpoints(doc: Document) {
   fetchMock.get(`path:/api/document/${doc.id}`, doc);
@@ -94,7 +102,7 @@ export function setupPublicDocumentCardQueryEndpoint(
 }
 
 export function setupDocumentErrorEndpoint(
-  id: DocumentId,
+  id: DocumentId | BaseEntityId,
   { status }: { status: number },
 ) {
   fetchMock.get(`path:/api/document/${id}`, { status });

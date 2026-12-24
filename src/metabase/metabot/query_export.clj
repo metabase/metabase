@@ -4,32 +4,19 @@
   provider, so the permission check in [[metabase.metabot.tools.shared.content-store]] runs first
   and this namespace turns its answer into the text the caller renders."
   (:require
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.util :as metabot.u]))
 
 (set! *warn-on-reflection* true)
 
-(defn- native-query?
-  "Whether `query` has a native stage anywhere in it, in either the MBQL 5 or the legacy shape.
-  [[metabase.metabot.util/extract-sql-content]] is no substitute: it returns nil for a multi-stage
-  query on purpose, so a caller can't mistake stage 0's SQL for the whole thing."
-  [query]
-  (boolean
-   (some (fn [node]
-           (and (map? node)
-                (or (= :mbql.stage/native (:lib/type node))
-                    (= "mbql.stage/native" (get node "lib/type"))
-                    (contains? node :native)
-                    (contains? node "native"))))
-         (tree-seq coll? seq query))))
-
 (defn export->text
   "Render what [[shared.content-store/query-for-export]] returned, through `store`.
   Nil when the permission check could not be made and the query is native: a structured query still
   prints then, resolving nothing, but native SQL spells its table and column names out in the text."
   [{:keys [query mp unchecked?]} store]
-  (when-not (and unchecked? (native-query? query))
+  (when-not (and unchecked? (native-sql/native-anywhere? query))
     (llm-shape/export-gated-query-for-llm query mp store)))
 
 (defn- source-query-text

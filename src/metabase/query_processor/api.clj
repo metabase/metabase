@@ -35,6 +35,7 @@
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.setup :as qp.setup]
    [metabase.query-processor.streaming :as qp.streaming]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
@@ -67,20 +68,24 @@
 
 (mu/defn- run-streaming-query :- (ms/InstanceOfClass metabase.server.streaming_response.StreamingResponse)
   [query :- [:or ::lib.schema/query ::lib-be.schema/internal-query]
-   & {:keys [context export-format was-pivot metabot-link]
-      :or   {context       :ad-hoc
-             export-format :api}}
+   & {:keys [context export-format was-pivot metabot-link publish-table-read? record-source-card?]
+      :or   {context             :ad-hoc
+             export-format       :api
+             publish-table-read? true
+             record-source-card? true}}
    :- [:maybe [:map {:closed true}
-               [:context       {:optional true} ::lib.schema.info/context]
-               [:export-format {:optional true} ::qp.schema/export-format]
-               [:was-pivot     {:optional true} [:maybe :boolean]]
-               [:metabot-link  {:optional true} [:maybe :map]]]]]
+               [:context             {:optional true} ::lib.schema.info/context]
+               [:export-format       {:optional true} ::qp.schema/export-format]
+               [:was-pivot           {:optional true} [:maybe :boolean]]
+               [:metabot-link        {:optional true} [:maybe :map]]
+               [:publish-table-read? {:optional true} :boolean]
+               [:record-source-card? {:optional true} :boolean]]]]
   (span/with-span!
     {:name "run-query-async"}
     ;; store table id trivially iff we get a query with simple source-table
     (let [table-id (when (= (lib/normalized-query-type query) :mbql/query)
                      (lib/primary-source-table-id query))]
-      (when (int? table-id)
+      (when (and publish-table-read? (int? table-id))
         (events/publish-event! :event/table-read {:object  (query-processor.db/table table-id)
                                                   :user-id api/*current-user-id*})))
     ;; add sensible constraints for results limits on our query
@@ -91,7 +96,9 @@
           info           (cond-> (merge (select-keys metabot-link metabot-link-keys)
                                         {:executed-by api/*current-user-id*
                                          :context     context
-                                         :card-id     source-card-id})
+                                         ;; `query->source-card-id` has already done the read check, so leaving
+                                         ;; `:card-id` out changes only what the QueryExecution row records.
+                                         :card-id     (when record-source-card? source-card-id)})
                            (= (:type source-card) :model)
                            (assoc :metadata/model-metadata (:result_metadata source-card)))]
       (qp.streaming/streaming-response [rff export-format]
@@ -109,6 +116,16 @@
                                       rff))
           (qp/process-query (assoc query :info info) rff))))))
 
+(defn- run-userland-query
+  [query request options]
+  (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
+  (run-streaming-query
+   (-> query
+       (dissoc :cache-strategy)
+       (update-in [:middleware :js-int-to-string?] (fnil identity true))
+       qp/userland-query-with-default-constraints)
+   options))
+
 (api.macros/defendpoint :post "/"
   :- ::qp.streaming/query-result-response
   "Execute a query and retrieve the results in the usual format. The query will not use the cache."
@@ -117,13 +134,21 @@
    _query-params
    query :- ::lib-be.schema/maybe-legacy-or-internal-query
    request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
-  (run-streaming-query
-   (-> query
-       (dissoc :cache-strategy)
-       (update-in [:middleware :js-int-to-string?] (fnil identity true))
-       qp/userland-query-with-default-constraints)
-   :metabot-link (:metabot/query-run-link request)))
+  (run-userland-query query request {:metabot-link (:metabot/query-run-link request)}))
+
+(api.macros/defendpoint :post "/stats"
+  :- ::qp.streaming/query-result-response
+  "Run a stats query the same way as `POST /api/dataset`: the same body, the same response format and the same
+  permissions. Does not use the cache. Records the run with the `filter-stats` context, and does not count it as a
+  view of its source table or card."
+  {:scope api-scope/data-app}
+  [_route-params
+   _query-params
+   query :- ::lib-be.schema/maybe-legacy-or-internal-query
+   request]
+  (run-userland-query query request {:context             :filter-stats
+                                     :publish-table-read? false
+                                     :record-source-card? false}))
 
 ;;; ----------------------------------- Downloading Query Results in Other Formats -----------------------------------
 
@@ -289,6 +314,38 @@
                                        :constraints (qp.constraints/default-query-constraints)
                                        :info        info)
                                 rff))))
+
+;;; ------------------------------------------- External Form of a Query ---------------------------------------------
+
+(api.macros/defendpoint :post "/external" :- [:map {:closed true} [:query ::lib.schema/external-query]]
+  "Convert a query to its external form, with the references serialization writes in YAML in place of ids. Drops its
+  `parameters`, which are not saved with a query.
+
+  Superusers only."
+  [_route-params
+   _query-params
+   {:keys [query]} :- [:map {:closed true}
+                       [:query ::lib-be.schema/maybe-legacy-query]]]
+  (api/check-superuser)
+  (try
+    {:query (first (serialization/export-mbql serialization/app-db-store [query]))}
+    (catch clojure.lang.ExceptionInfo e
+      (throw (ex-info (ex-message e) {:status-code 400} e)))))
+
+(api.macros/defendpoint :post "/instance" :- [:map {:closed true} [:query ::lib.schema/query]]
+  "Convert a query in its external form to one this instance can run, with ids in place of references.
+
+  Superusers only."
+  {:scope api-scope/data-app}
+  [_route-params
+   _query-params
+   {:keys [query]} :- [:map {:closed true}
+                       [:query ::lib.schema/external-query]]]
+  (api/check-superuser)
+  (try
+    {:query (first (serialization/import-mbql serialization/app-db-store [query] {:create-missing? false}))}
+    (catch clojure.lang.ExceptionInfo e
+      (throw (ex-info (ex-message e) {:status-code 400} e)))))
 
 (defn- parameter-field-values
   [field-ids query]

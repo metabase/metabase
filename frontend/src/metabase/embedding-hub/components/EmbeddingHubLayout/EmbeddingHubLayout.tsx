@@ -4,11 +4,9 @@ import { useHasTokenFeature } from "metabase/common/hooks";
 import { useUserKeyValue } from "metabase/current-user";
 import { openEmbedJsWizard } from "metabase/embedding/store/embed-setup-modal";
 import { useEnsureDefaultEmbeddingThemes } from "metabase/embedding/themes/hooks";
-import {
-  AreaLayout,
-  AreaNavButton,
-  AreaTab,
-} from "metabase/nav/components/AreaLayout";
+import { AreaLayout } from "metabase/nav/components/AreaLayout";
+import { AreaLayoutNavButton } from "metabase/nav/components/AreaLayoutNavButton";
+import { AreaLayoutTab } from "metabase/nav/components/AreaLayoutTab";
 import { useDispatch } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
 import { FixedSizeIcon, Flex, Stack } from "metabase/ui";
@@ -101,7 +99,7 @@ export function EmbeddingHubLayout() {
   const upperNav = (
     <Stack component="nav" gap="0.75rem" aria-label={t`Embedding hub`}>
       {tabs.map((tab) => (
-        <AreaTab
+        <AreaLayoutTab
           key={tab.to}
           label={tab.label}
           icon={tab.icon}
@@ -166,7 +164,7 @@ function NewEmbedNavButton({ showLabel }: { showLabel: boolean }) {
   const dispatch = useDispatch();
 
   return (
-    <AreaNavButton
+    <AreaLayoutNavButton
       label={t`New embed`}
       icon="add"
       showLabel={showLabel}

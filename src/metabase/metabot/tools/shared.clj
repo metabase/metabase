@@ -9,19 +9,43 @@
 (set! *warn-on-reflection* true)
 
 (def show-chart-arg
-  "The optional `show_chart` argument of the tools that build a query. Passing false shows the user nothing, for a
-   query the model builds only to read its values with run_query."
+  "The `show_chart` argument of the tools that build a query. Passing false shows the user nothing, for a query the
+   model builds only to read its values with run_query.
+
+   The model is told about it only where run_query can read the results, and there it is required: see
+   [[with-required-show-chart]]. A call is checked against this optional form, so a call that leaves it out is
+   still accepted, and its query is shown."
   [:show_chart {:optional true
-                :description (str "Pass false for a query you build only to read its values with run_query: "
-                                  "the user is then shown no chart. Defaults to true.")}
+                :description (str "Pass true for a query the user should see: they asked to see the data, a list or "
+                                  "a chart. Pass false for a query you build only to read its values with run_query: "
+                                  "the user is then shown nothing, so give them the values in your answer.")}
    [:maybe :boolean]])
+
+(defn- update-args-schema
+  "Returns the tool definition `tool` with `f` applied to the arguments schema in its `:schema`, which is what the
+   model is told."
+  [tool f]
+  (update tool :schema (fn [[arrow [cat args-schema] output]]
+                         [arrow [cat (f args-schema)] output])))
 
 (defn without-show-chart
   "Returns the tool definition `tool` with `show_chart` left out of its `:schema`, so the model is not told about the
    argument. A tool without the argument is returned unchanged."
   [tool]
-  (update tool :schema (fn [[arrow [cat args-schema] output]]
-                         [arrow [cat (mut/dissoc args-schema :show_chart)] output])))
+  (update-args-schema tool #(mut/dissoc % :show_chart)))
+
+(defn with-required-show-chart
+  "Returns the tool definition `tool` with `show_chart` required and non-null in its `:schema`, so the model decides
+   for each query it builds whether the user sees it. Only what the model is told changes: a call is still checked
+   against the declaration's optional argument. A tool without the argument is returned unchanged."
+  [tool]
+  (update-args-schema tool (fn [args-schema]
+                             (mut/transform-entries
+                              args-schema
+                              (partial mapv (fn [[k props _ :as entry]]
+                                              (if (= k :show_chart)
+                                                [k (dissoc props :optional) :boolean]
+                                                entry)))))))
 
 (def chart-types
   "Display types the chart tools can produce, as model-facing strings. The main

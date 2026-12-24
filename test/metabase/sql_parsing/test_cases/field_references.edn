@@ -323,4 +323,51 @@
                                 :source-columns [[{:type :all-columns :table {:table "orders"}}]]}
                                {:type :single-column :column "id" :alias "id_again"
                                 :source-columns [[{:type :all-columns :table {:table "orders"}}]]}]
-             :errors          #{}}}]}
+             :errors          #{}}}
+
+  {:name     "a column qualified by the alias of a table in a parenthesized join is not dangling"
+   :dialect  "postgres"
+   :sql      "SELECT p.id FROM (people p JOIN orders o ON o.id = p.id)"
+   :expected {:used-fields     #{{:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "people" :table-alias "p"}}]]}
+                                {:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "orders" :table-alias "o"}}]]}}
+              :returned-fields [{:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "people" :table-alias "p"}}]]}]
+              :errors          #{}}}
+
+  {:name     "a column qualified by the name of a table in a parenthesized join is not dangling"
+   :dialect  "postgres"
+   :sql      "SELECT people.id FROM (people JOIN orders ON orders.id = people.id) JOIN items ON items.id = orders.id"
+   :expected {:used-fields     #{{:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "people"}}]]}
+                                {:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "orders"}}]]}
+                                {:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "items"}}]]}}
+              :returned-fields [{:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "people"}}]]}]
+              :errors          #{}}}
+
+  {:name     "a column qualified by the name of a table in a parenthesized join inside another is not dangling"
+   :dialect  "postgres"
+   :sql      "SELECT items.id FROM people JOIN ((orders JOIN items ON items.id = orders.id)) ON orders.id = people.id"
+   :expected {:used-fields     #{{:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "people"}}]]}
+                                {:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "orders"}}]]}
+                                {:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "items"}}]]}}
+              :returned-fields [{:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "items"}}]]}]
+              :errors          #{}}}
+
+  {:name     "a qualifier that names no table of a parenthesized join is dangling"
+   :dialect  "postgres"
+   :sql      "SELECT nope.id FROM (people JOIN orders ON orders.id = people.id)"
+   :expected {:used-fields     #{{:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "people"}}]]}
+                                {:type :single-column :column "id" :alias nil
+                                 :source-columns [[{:type :all-columns :table {:table "orders"}}]]}}
+              :returned-fields []
+              :errors          #{{:type :missing-table-alias :name "nope"}}}}]}

@@ -1,4 +1,4 @@
-(ns metabase.serialization.db
+(ns ^{:instrument/args true} metabase.serialization.db
   "Application database queries for the serialization module."
   (:require
    [metabase.app-db.core :as app-db]
@@ -140,45 +140,18 @@
                                      :entity_local_id [:in %])
                          local-ids))
 
-(mu/defn insert-rows! :- [:sequential ::row]
-  "Insert `rows` of `model`, running its hooks, and return the inserted instances in the order of `rows`: matched by the
-  primary key `rows` hold, or else by the generated one, which grows in the order of `rows`."
-  [model :- :keyword
-   rows  :- [:sequential ::row]]
-  (let [pks       (t2/primary-keys model)
-        pk-of     (apply juxt pks)
-        instances (app-db/insert-returning-instances! model rows)]
-    (if (every? #(contains? (first rows) %) pks)
-      (let [by-pk (into {} (map (juxt pk-of identity)) instances)]
-        (mapv (comp by-pk pk-of) rows))
-      (vec (sort-by pk-of instances)))))
-
-(mu/defn update-rows!
-  "Update `rows` of `model`, each its primary key and the columns to change, through the model's hooks, with one
-  update per distinct change and partition of rows."
-  [model :- :keyword
-   rows  :- [:sequential ::row]]
-  (app-db/update-grouped! model rows))
-
-(mu/defn delete-rows!
-  "Delete the `model` rows whose primary key `pk` is one of `ids`, running the model's hooks."
-  [model :- :keyword
-   pk    :- :keyword
-   ids   :- [:sequential [:or :int :string]]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! model pk [:in %]) ids))
-
-(defn do-in-transaction
+(mu/defn do-in-transaction
   "Calls `thunk` in a transaction of the app DB, or in a savepoint of the one already open, in a batch of events that
   delivers them before the outermost one commits."
-  [thunk]
+  [thunk :- ifn?]
   (t2/with-transaction [_]
     (t2/with-transaction [_conn]
       (thunk))))
 
-(defn do-in-repeatable-read-transaction
+(mu/defn do-in-repeatable-read-transaction
   "Calls `thunk` in a REPEATABLE READ transaction of the app DB, or in the transaction already open, whose isolation
   can't change without committing."
-  [thunk]
+  [thunk :- ifn?]
   (t2/with-connection [^java.sql.Connection conn]
     (if-not (.getAutoCommit conn)
       (thunk)
