@@ -15,6 +15,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.dashboards-rest.api :as api.dashboard]
+   [metabase.dashboards-rest.db :as dashboards-rest.db]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.dashboards.models.dashboard-card :as dashboard-card]
    [metabase.dashboards.models.dashboard-test :as dashboard-test]
@@ -51,7 +52,6 @@
    [metabase.test.http-client :as client]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.match :as match]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [methodical.core :as methodical]
    [ring.util.codec :as codec]
@@ -3117,71 +3117,46 @@
 ;;; |                                Tests for including query average duration info                                 |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn- base-64-encode-byte-arrays
-  "Walk form `x` and convert any byte arrays in the results to base-64-encoded strings. This is useful when writing
-  tests that return byte arrays (such as things that work with query hashes), since identical arrays are not
-  considered equal."
-  [x]
-  (match/replace-all x #'bytes? (codec/base64-encode &match)))
+(deftest ^:parallel add-query-average-durations-test
+  (let [mp (lib.tu/mock-metadata-provider {:database (assoc meta/database :id 55001)})
+        [query-1 query-2 query-3 query-4] (mapv #(lib/native-query mp (str "SELECT " %)) (range 1 5))
+        hashes ["S7xKRDQIVA4k/rzNGAc6PyMCvMiYs2MTkAJK5gwBGHU="
+                "F2yzgei1xfnQhNcakBq9c/q3lg0K9QDtWUHYOKGpBsM="
+                "Kwc08fDZ5ei23pNS0lwowiWGfBi10DWnTDWYy77Ytp8="
+                "Vr+1nZAZnqppFuXuxTZSo4tD4QbKzHXF/zeXsYMw8sg="
+                "LTCeTqzWT5nW1vzfopiEmat+O0dxfB493ufMf/XGRiU="
+                "uYWx5Pm/jhmibG/8+DM44fiPeWTSs5YXYN159yOr1Vs="
+                "SIMWVAbMGgvozr1bSIWol6uCKKUDEqCL469OsN4dlsI="
+                "thIvyA4Q/suKFAQiq0xJJLtSML2i5UHgw9WoTOdRGs4="]
+        durations (zipmap hashes [111 222 nil 444 555 666 nil nil])]
+    (mt/with-dynamic-fn-redefs [dashboards-rest.db/query-average-execution-times
+                                (fn [requested-hashes]
+                                  (is (= hashes (mapv codec/base64-encode requested-hashes)))
+                                  (into {}
+                                        (keep (fn [hash-bytes]
+                                                (let [encoded (codec/base64-encode hash-bytes)]
+                                                  (when-let [duration (durations encoded)]
+                                                    [(codec/base64-decode encoded) duration]))))
+                                        requested-hashes))]
+      (is (= {:dashcards [{:card {:dataset_query query-1, :query_average_duration 111}
+                           :series []}
+                          {:card {:query_average_duration nil}
+                           :series []}
+                          {:card {:dataset_query query-2, :query_average_duration 444}
+                           :series [{:dataset_query query-3, :query_average_duration 555}
+                                    {:query_average_duration nil}
+                                    {:dataset_query query-4, :query_average_duration nil}]}]}
+             (api.dashboard/add-query-average-durations
+              {:dashcards [{:card {:dataset_query query-1}}
+                           {}
+                           {:card {:dataset_query query-2}
+                            :series [{:dataset_query query-3} {} {:dataset_query query-4}]}]}))))))
 
-(defn- fake-query [x]
-  (lib/native-query (lib.tu/mock-metadata-provider {:database (assoc meta/database :id 55001)})
-                    (format "SELECT %s" (pr-str x))))
-
-(deftest ^:parallel dashcard->query-hashes-test
-  (doseq [[dashcard expected]
-          [[{:card {:dataset_query (fake-query 1)}}
-            ["S7xKRDQIVA4k/rzNGAc6PyMCvMiYs2MTkAJK5gwBGHU="
-             "F2yzgei1xfnQhNcakBq9c/q3lg0K9QDtWUHYOKGpBsM="]]
-           [{:card   {:dataset_query (fake-query 2)}
-             :series [{:dataset_query (fake-query 3)}
-                      {:dataset_query (fake-query 4)}]}
-            ["Kwc08fDZ5ei23pNS0lwowiWGfBi10DWnTDWYy77Ytp8="
-             "Vr+1nZAZnqppFuXuxTZSo4tD4QbKzHXF/zeXsYMw8sg="
-             "LTCeTqzWT5nW1vzfopiEmat+O0dxfB493ufMf/XGRiU="
-             "uYWx5Pm/jhmibG/8+DM44fiPeWTSs5YXYN159yOr1Vs="
-             "SIMWVAbMGgvozr1bSIWol6uCKKUDEqCL469OsN4dlsI="
-             "thIvyA4Q/suKFAQiq0xJJLtSML2i5UHgw9WoTOdRGs4="]]]]
-    (testing (pr-str dashcard)
-      (is (= expected
-             (base-64-encode-byte-arrays (#'api.dashboard/dashcard->query-hashes dashcard)))))))
-
-(deftest ^:parallel dashcards->query-hashes-test
-  (is (= ["S7xKRDQIVA4k/rzNGAc6PyMCvMiYs2MTkAJK5gwBGHU="
-          "F2yzgei1xfnQhNcakBq9c/q3lg0K9QDtWUHYOKGpBsM="
-          "Kwc08fDZ5ei23pNS0lwowiWGfBi10DWnTDWYy77Ytp8="
-          "Vr+1nZAZnqppFuXuxTZSo4tD4QbKzHXF/zeXsYMw8sg="
-          "LTCeTqzWT5nW1vzfopiEmat+O0dxfB493ufMf/XGRiU="
-          "uYWx5Pm/jhmibG/8+DM44fiPeWTSs5YXYN159yOr1Vs="
-          "SIMWVAbMGgvozr1bSIWol6uCKKUDEqCL469OsN4dlsI="
-          "thIvyA4Q/suKFAQiq0xJJLtSML2i5UHgw9WoTOdRGs4="]
-         (base-64-encode-byte-arrays
-          (#'api.dashboard/dashcards->query-hashes
-           [{:card {:dataset_query (fake-query 1)}}
-            {:card   {:dataset_query (fake-query 2)}
-             :series [{:dataset_query (fake-query 3)}
-                      {:dataset_query (fake-query 4)}]}])))))
-
-(deftest ^:parallel add-query-average-duration-to-dashcards-test
-  (is (= [{:card   {:dataset_query (fake-query 1), :query_average_duration 111}
-           :series []}
-          {:card   {:dataset_query (fake-query 2), :query_average_duration 333}
-           :series [{:dataset_query (fake-query 3), :query_average_duration 555}
-                    {:dataset_query (fake-query 4), :query_average_duration 777}]}]
-         (#'api.dashboard/add-query-average-duration-to-dashcards
-          [{:card {:dataset_query (fake-query 1)}}
-           {:card   {:dataset_query (fake-query 2)}
-            :series [{:dataset_query (fake-query 3)}
-                     {:dataset_query (fake-query 4)}]}]
-          (into {} (for [[k v] {"S7xKRDQIVA4k/rzNGAc6PyMCvMiYs2MTkAJK5gwBGHU=" 111
-                                "F2yzgei1xfnQhNcakBq9c/q3lg0K9QDtWUHYOKGpBsM=" 222
-                                "Kwc08fDZ5ei23pNS0lwowiWGfBi10DWnTDWYy77Ytp8=" 333
-                                "Vr+1nZAZnqppFuXuxTZSo4tD4QbKzHXF/zeXsYMw8sg=" 444
-                                "LTCeTqzWT5nW1vzfopiEmat+O0dxfB493ufMf/XGRiU=" 555
-                                "uYWx5Pm/jhmibG/8+DM44fiPeWTSs5YXYN159yOr1Vs=" 666
-                                "SIMWVAbMGgvozr1bSIWol6uCKKUDEqCL469OsN4dlsI=" 777
-                                "thIvyA4Q/suKFAQiq0xJJLtSML2i5UHgw9WoTOdRGs4=" 888}]
-                     [(mapv int (codec/base64-decode k)) v]))))))
+(deftest ^:parallel add-query-average-durations-without-queries-test
+  (mt/with-dynamic-fn-redefs [dashboards-rest.db/query-average-execution-times
+                              (fn [_] (throw (ex-info "No hashes to look up" {})))]
+    (is (= {:dashcards [{:card {:query_average_duration nil}, :series []}]}
+           (api.dashboard/add-query-average-durations {:dashcards [{}]})))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Test related/recommended entities                                        |
