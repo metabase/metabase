@@ -4,7 +4,6 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.util.cron :as u.cron]
-   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -14,22 +13,6 @@
   filter values it overrides (`:id`/`:value`), not the dashboard's own parameter declaration, so `:type`
   is not always present."
   ::parameters.schema/parameter-with-optional-type)
-
-(def ^:private dashboard-subscription-columns
-  "The columns a dashboard subscription leaves nil."
-  [:collection_position :alert_condition :alert_first_only :alert_above_goal])
-
-(defn- check-dashboard-subscription
-  "Returns `pulse`, throwing a 400 when it holds `:dashboard_id` and every column of a dashboard subscription and is a
-  dashboard subscription with a column of an alert or a collection position."
-  [pulse]
-  (when (and (map? pulse)
-             (every? #(contains? pulse %) (cons :dashboard_id dashboard-subscription-columns))
-             (some? (:dashboard_id pulse))
-             (some #(some? (get pulse %)) dashboard-subscription-columns))
-    (throw (ex-info (tru "A dashboard subscription cannot have the columns of an alert or a collection position.")
-                    {:status-code 400})))
-  pulse)
 
 (mr/def ::pulse
   "A Pulse as selected from the app DB: every column of `:pulse`."
@@ -57,15 +40,14 @@
 
 (mr/def ::pulse.update
   "What an update of a Pulse takes: its `:id` and the columns to change, every column of `:pulse` except `id`, all
-  optional, a dashboard subscription leaving the alert columns and the collection position nil when it holds them all."
-  [:merge
-   [:map {:closed true :decode/normalize {:leave check-dashboard-subscription}}]
-   (mu/map-of
-    pulse-properties
-    {:required [:id]
-     :optional [:creator_id :name :created_at :updated_at :skip_if_empty :alert_condition :alert_first_only
-                :alert_above_goal :collection_id :collection_position :archived :archived_directly :dashboard_id
-                :parameters :entity_id :disable_links]})])
+  optional."
+  (mu/map-of
+   pulse-properties
+   {:required         [:id]
+    :optional         [:name :created_at :updated_at :alert_condition :alert_first_only :alert_above_goal
+                       :collection_id :collection_position :archived :archived_directly :dashboard_id :entity_id
+                       :disable_links]
+    :optional-not-nil [:creator_id :skip_if_empty :parameters]}))
 
 (mr/def ::pulse-card.position
   ms/IntGreaterThanOrEqualToZero)
@@ -92,9 +74,8 @@
   (mu/map-of
    pulse-card-properties
    {:required         [:id]
-    :optional         [:pulse_id :card_id :include_csv :include_xls :dashboard_card_id :entity_id :format_rows
-                       :pivot_results]
-    :optional-not-nil [:position]}))
+    :optional         [:pulse_id :dashboard_card_id :entity_id :format_rows :pivot_results]
+    :optional-not-nil [:card_id :position :include_csv :include_xls]}))
 
 (mr/def ::pulse-card.create
   "What a caller gives to create a PulseCard."
@@ -175,17 +156,6 @@
   [pulse-channel]
   (u.cron/schedule-map->cron-string (pulse-channel-schedule-map pulse-channel)))
 
-(defn check-schedule
-  "Returns `channel`, throwing a 400 when it holds every schedule column and its hour, day and frame are not those its
-  schedule type takes."
-  [channel]
-  (when (and (map? channel)
-             (every? #(contains? channel %) [:schedule_type :schedule_hour :schedule_day :schedule_frame])
-             (not (schedule-fits-type? channel)))
-    (throw (ex-info (tru "Invalid schedule: the schedule type does not take this hour, day or week of the month.")
-                    {:status-code 400})))
-  channel)
-
 (mr/def ::pulse-channel
   "A PulseChannel as selected from the app DB: every column of `:pulse_channel`."
   ::pulse-channel.update)
@@ -208,16 +178,13 @@
    :recipients     [:sequential ::pulse-channel.recipient]})
 
 (mr/def ::pulse-channel.update
-  "What an update of a PulseChannel takes: its `:id` and the columns to change, each optional, its schedule fitting its
-  type when it holds every schedule column."
-  [:merge
-   [:map {:closed true :decode/normalize {:leave check-schedule}}]
-   (mu/map-of
-    pulse-channel-properties
-    {:required         [:id]
-     :optional         [:pulse_id :details :schedule_hour :schedule_day :created_at :updated_at :schedule_frame :enabled
-                        :entity_id :channel_id]
-     :optional-not-nil [:channel_type :schedule_type]})])
+  "What an update of a PulseChannel takes: its `:id` and the columns to change, each optional."
+  (mu/map-of
+   pulse-channel-properties
+   {:required         [:id]
+    :optional         [:pulse_id :schedule_hour :schedule_day :created_at :updated_at :schedule_frame :entity_id
+                       :channel_id]
+    :optional-not-nil [:channel_type :details :schedule_type :enabled]}))
 
 (mr/def ::pulse-channel-recipient
   "A PulseChannelRecipient as selected from the app DB: every column of `:pulse_channel_recipient`."
@@ -233,8 +200,9 @@
   "What an update of a PulseChannelRecipient takes: its `:id` and the columns to change, each optional."
   (mu/map-of
    pulse-channel-recipient-properties
-   {:required [:id]
-    :optional [:pulse_channel_id :user_id]}))
+   {:required         [:id]
+    :optional         [:pulse_channel_id]
+    :optional-not-nil [:user_id]}))
 
 (mr/def ::pulse-channel-recipient.create
   "What a caller gives to create a PulseChannelRecipient."

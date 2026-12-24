@@ -96,3 +96,32 @@
         (mt/user-http-request alice-id :put 200 (str "pulse/" pulse-id) {:channels (:channels pulse)})
         (is (= #{alice-id dave-id jane-id}
                (t2/select-fn-set :user_id :model/PulseChannelRecipient :pulse_channel_id pc-id)))))))
+
+(defn- named-recipients
+  "The user ids and raw addresses among the recipients of `pulse`'s channels."
+  [pulse]
+  (into #{} (comp (mapcat :recipients) (map #(or (:id %) (:email %)))) (:channels pulse)))
+
+(deftest create-response-holds-the-named-recipients-test
+  (testing "POST /api/pulse by a tenant user answers with exactly the recipients the request named, as the creator's
+            GET shows them"
+    (with-tenant-pulse-fixture! [{:keys [alice-id dash-id]}]
+      (mt/with-model-cleanup [:model/Pulse]
+        (mt/with-temp [:model/User {ann-id :id} {:tenant_id (t2/select-one-fn :tenant_id :model/User :id alice-id)}
+                       :model/Card {card-id :id} {:collection_id (t2/select-one-fn :collection_id :model/Dashboard :id dash-id)}]
+          (let [named    #{alice-id ann-id "vendor@vendor.example"}
+                response (mt/user-http-request alice-id :post 200 "pulse"
+                                               {:name         "Tenant A create"
+                                                :dashboard_id dash-id
+                                                :cards        [{:id card-id :include_csv false :include_xls false}]
+                                                :channels     [{:channel_type  "email"
+                                                                :enabled       true
+                                                                :schedule_type "daily"
+                                                                :schedule_hour 9
+                                                                :recipients    [{:id alice-id} {:id ann-id}
+                                                                                {:email "vendor@vendor.example"}]}]})]
+            (testing "the response holds the named recipients"
+              (is (= named (named-recipients response))))
+            (testing "the creator's GET shows the same recipients"
+              (is (= (named-recipients response)
+                     (named-recipients (mt/user-http-request alice-id :get 200 (str "pulse/" (:id response)))))))))))))

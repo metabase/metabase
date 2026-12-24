@@ -184,7 +184,7 @@
           "A \"monthly\" schedule needs \"schedule_frame\" — \"first\", \"mid\", or \"last\"."))
       (testing "GHY-4155: the \"mid\" frame is the 15th, a calendar day, so pairing it with a weekday
                 is a teaching error rather than the underlying util's opaque case mismatch"
-        (is (re-find #"cannot also take a \"schedule_day\""
+        (is (re-find #"can't also take a \"schedule_day\""
                      (schedule-error {:schedule_type "monthly" :schedule_frame "mid"
                                       :schedule_day "fri" :schedule_hour 8}))))
       (testing "a field the schedule type doesn't read is rejected rather than dropped. The cron

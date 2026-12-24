@@ -1,13 +1,18 @@
 (ns metabase-enterprise.advanced-permissions.models.permissions.data-permissions-test
   (:require
    [clojure.test :refer :all]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
+   [metabase.pulse.api :as pulse.api]
+   [metabase.pulse.write :as pulse.write]
    [metabase.query-permissions.core :as query-perms]
    [metabase.test :as mt]
+   [metabase.util.recognitum :as u.rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2]))
 
 (defn- insert-database-with-tables!
@@ -142,14 +147,22 @@
                 full-cards         (for [_ (range 3)] (insert-card! coll-id (table-query full-db full-a)))
                 none-card          (insert-card! coll-id (table-query none-db none-a))
                 attached           #(hash-map :id % :include_csv true)
-                can-create?        #(mt/with-current-user (mt/user->id :rasta)
-                                      (mi/can-create? :model/Pulse {:cards (map attached %) :collection_id coll-id}))]
-            (is (true? (boolean (can-create? full-cards))))
-            (is (false? (boolean (can-create? (conj (vec full-cards) none-card)))))
+                cards-readable?    (fn [cards]
+                                     (mt/with-current-user (mt/user->id :rasta)
+                                       (-> {:name          "A subscription"
+                                            :collection_id coll-id
+                                            :cards         (mapv #(merge {:include_csv false :include_xls false :dashboard_card_id nil} %)
+                                                                 cards)
+                                            :channels      [{:enabled true :channel_type :email :schedule_type :hourly
+                                                             :recipients [{:id (mt/user->id :rasta)}]}]
+                                            :creator_id    (mt/user->id :rasta)}
+                                           (pulse.api/create-draft (models.notification/current-viewer))
+                                           (rek/check ::pulse.write/cards-readable)
+                                           true?)))]
+            (is (true? (cards-readable? (map attached full-cards))))
+            (is (false? (cards-readable? (map attached (conj (vec full-cards) none-card)))))
             (testing "without attachments the download level does not matter"
-              (is (true? (boolean (mt/with-current-user (mt/user->id :rasta)
-                                    (mi/can-create? :model/Pulse {:cards         [{:id none-card}]
-                                                                  :collection_id coll-id}))))))))))))
+              (is (true? (cards-readable? [{:id none-card}]))))))))))
 
 (defn- cards-on-own-tables!
   "Inserts a Database of `n` Tables that the group with `group-id` downloads from at the limited level, with a Card of
@@ -184,21 +197,61 @@
                                  dashboard-id (first (t2/insert-returning-pks! :model/Dashboard
                                                                                [(merge (mt/with-temp-defaults :model/Dashboard)
                                                                                        {:collection_id coll-id})]))
-                                 pulse-id     (first (t2/insert-returning-pks! :model/Pulse
-                                                                               [(merge (mt/with-temp-defaults :model/Pulse)
-                                                                                       {:creator_id    (mt/user->id :rasta)
-                                                                                        :collection_id coll-id})]))]
+                                 pulse-id     (first (u.rec/with-unproven-write [:model/Pulse]
+                                                       "test setup: a subscription written as a row"
+                                                       (t2/insert-returning-pks! :model/Pulse
+                                                                                 [(merge (mt/with-temp-defaults :model/Pulse)
+                                                                                         {:creator_id    (mt/user->id :rasta)
+                                                                                          :collection_id coll-id})])))]
                              (t2/insert! :model/DashboardCard (map-indexed (fn [i card-id]
                                                                              (merge (mt/with-temp-defaults :model/DashboardCard)
                                                                                     {:dashboard_id dashboard-id :card_id card-id
                                                                                      :row i :col 0}))
                                                                            card-ids))
-                             (t2/insert! :model/PulseCard (map-indexed (fn [i card-id]
-                                                                         (merge (mt/with-temp-defaults :model/PulseCard)
-                                                                                {:pulse_id pulse-id :card_id card-id :position i}))
-                                                                       card-ids))
+                             (u.rec/with-unproven-write [:model/PulseCard]
+                               "test setup: the subscription's cards written as rows"
+                               (t2/insert! :model/PulseCard (map-indexed (fn [i card-id]
+                                                                           (merge (mt/with-temp-defaults :model/PulseCard)
+                                                                                  {:pulse_id pulse-id :card_id card-id :position i}))
+                                                                         card-ids)))
                              {:query-metadata (warm-statement-count
                                                #(mt/user-http-request :rasta :get 200
                                                                       (format "dashboard/%d/query_metadata" dashboard-id)))
                               :pulses         (warm-statement-count #(mt/user-http-request :rasta :get 200 "pulse"))}))]
               (is (= (counts 10) (counts 40))))))))))
+
+(deftest ^:synchronized subscription-create-statement-count-test
+  (testing "POST /api/pulse by a person who is not an admin costs as many statements for 2 Cards as for 6"
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                       :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}
+                       :model/Collection                 {coll-id :id}  {}
+                       :model/Dashboard                  {dash-id :id}  {:collection_id coll-id}]
+          (perms/grant-collection-readwrite-permissions! (perms/all-users-group) coll-id)
+          (mt/with-fake-inbox
+            (mt/with-model-cleanup [:model/Database :model/Card :model/Pulse]
+              (let [two-cards  (cards-on-own-tables! 1 group-id coll-id)
+                    six-cards  (cards-on-own-tables! 3 group-id coll-id)
+                    create!    (fn [card-ids attached?]
+                                 (mt/user-http-request :rasta :post 200 "pulse"
+                                                       {:name         "A subscription"
+                                                        :dashboard_id dash-id
+                                                        :cards        (for [card-id card-ids]
+                                                                        {:id                card-id
+                                                                         :include_csv       attached?
+                                                                         :include_xls       false
+                                                                         :dashboard_card_id nil})
+                                                        :channels     [{:enabled       true
+                                                                        :channel_type  "email"
+                                                                        :schedule_type "daily"
+                                                                        :schedule_hour 9
+                                                                        :recipients    [{:id (mt/user->id :rasta)}]}]}))
+                    statements (fn [card-ids attached?]
+                                 (create! card-ids attached?)
+                                 (events.tu/real-statement-count!
+                                  #(events.tu/without-delivery (create! card-ids attached?))))]
+                (testing "without attachments"
+                  (is (= (statements two-cards false) (statements six-cards false))))
+                (testing "with each Card attached as a file"
+                  (is (= (statements two-cards true) (statements six-cards true))))))))))))

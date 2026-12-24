@@ -158,14 +158,14 @@
   [{dashboard-id :dashboard_id, :keys [id cards]}]
   (cond
     dashboard-id
-    {:run_type        :subscription
-     :entity_type     :dashboard
+    {:run_type    :subscription
+     :entity_type :dashboard
      :entity_id       dashboard-id
      :notification_id id}
 
     (seq cards)
-    {:run_type        :subscription
-     :entity_type     :card
+    {:run_type    :subscription
+     :entity_type :card
      :entity_id       (:id (first cards))
      :notification_id id}
 

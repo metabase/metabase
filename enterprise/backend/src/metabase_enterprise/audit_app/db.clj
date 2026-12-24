@@ -7,6 +7,7 @@
    [metabase.notification.models :as models.notification]
    [metabase.notification.write :as notification.write]
    [metabase.pulse.models.pulse :as pulse]
+   [metabase.pulse.write :as pulse.write]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
@@ -154,7 +155,9 @@
 (mu/defn archive-pulses-of-creator!
   "Archive the unarchived Pulses created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
-  (pulse/update-pulses! (mapv #(hash-map :id % :archived true) (t2/select-pks-vec :model/Pulse :creator_id user-id :archived false))))
+  (pulse/update-pulses! (pulse.write/status-changes
+                         (mapv #(hash-map :id % :archived true) (t2/select-pks-vec :model/Pulse :creator_id user-id :archived false))
+                         nil)))
 
 (mu/defn deactivate-notifications-of-creator!
   "Deactivate the active Notifications created by the User with `user-id`."

@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.test :as mt]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -14,16 +15,20 @@
                                                (vec (repeatedly user-count
                                                                 #(assoc (mt/with-temp-defaults :model/User)
                                                                         :email (mt/random-email)))))
-        pulses (t2/insert-returning-instances! :model/Pulse
-                                               (vec (repeatedly user-count #(mt/with-temp-defaults :model/Pulse))))
-        channels (t2/insert-returning-instances! :model/PulseChannel
-                                                 (vec (for [{:keys [id]} pulses]
-                                                        (assoc (mt/with-temp-defaults :model/PulseChannel)
-                                                               :pulse_id id
-                                                               :channel_type :email
-                                                               :enabled false))))]
-    (t2/insert! :model/PulseChannelRecipient
-                (vec (map (fn [user channel] {:user_id (:id user) :pulse_channel_id (:id channel)}) users channels)))
+        pulses
+        (u.rec/with-unproven-write [:model/Pulse :model/PulseChannel :model/PulseChannelRecipient]
+          "test setup: subscriptions written as rows, each with one user recipient"
+          (let [pulses   (t2/insert-returning-instances! :model/Pulse
+                                                         (vec (repeatedly user-count #(mt/with-temp-defaults :model/Pulse))))
+                channels (t2/insert-returning-instances! :model/PulseChannel
+                                                         (vec (for [{:keys [id]} pulses]
+                                                                (assoc (mt/with-temp-defaults :model/PulseChannel)
+                                                                       :pulse_id id
+                                                                       :channel_type :email
+                                                                       :enabled false))))]
+            (t2/insert! :model/PulseChannelRecipient
+                        (vec (map (fn [user channel] {:user_id (:id user) :pulse_channel_id (:id channel)}) users channels)))
+            pulses))]
     {:user-ids  (mapv :id users)
      :pulse-ids (mapv :id pulses)}))
 

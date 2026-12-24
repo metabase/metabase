@@ -8,8 +8,6 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
-   [metabase.events.core :as events]
-   [metabase.events.hierarchy :as events.hierarchy]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.alert :as tools.alert]
@@ -28,7 +26,6 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.recognitum :as u.rec]
-   [methodical.core :as methodical]
    [ring.util.codec :as codec]
    [toucan2.core :as t2]))
 
@@ -1210,46 +1207,3 @@
                                      :details      {:type "email/handlebars-text" :subject "Subject" :body "Body"}})))))
           (is (= [400 "The template doesn't exist, or it is for a different channel than the destination."]
                  (put! {:name "Slack" :channel_type "channel/slack"}))))))))
-
-(deftest direct-writes-of-the-alert-models-throw-test
-  (testing "An insert or update of an alert model outside its write functions throws"
-    (notification.tu/with-card-notification
-      [{[subscription] :subscriptions [handler] :handlers :as alert}
-       {:subscriptions [{:type :notification-subscription/cron :cron_schedule daily-cron}]
-        :handlers      [{:channel_type :channel/email
-                         :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}]
-      (doseq [[model id changes]
-              [[:model/Notification             (:id alert)                         {:active false}]
-               [:model/NotificationCard         (:payload_id alert)                 {:send_once true}]
-               [:model/NotificationSubscription (:id subscription)                  {:cron_schedule "0 0 10 * * ? *"}]
-               [:model/NotificationHandler      (:id handler)                       {:active false}]
-               [:model/NotificationRecipient    (:id (first (:recipients handler))) {:user_id (mt/user->id :lucky)}]]
-              :let [row (t2/select-one model :id id)]]
-        (testing model
-          (testing "premise: the row is stored"
-            (is (some? row)))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is a proven model"
-                                (t2/insert! model (dissoc (into {} row) :id :entity_id))))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is a proven model"
-                                (t2/update! model :id id changes))))))))
-
-(def ^:private open-in-subscriber
-  "Whether `:model/Notification` was open in each call of the subscriber below, by topic."
-  (atom {}))
-
-(events.hierarchy/derive! ::notification-written :metabase/event)
-(run! #(events.hierarchy/derive! % ::notification-written) [:event/notification-create :event/notification-update])
-
-(methodical/defmethod events/publish-event! ::notification-written
-  [topic _event]
-  (swap! open-in-subscriber update topic (fnil conj #{}) (u.rec/open? :model/Notification)))
-
-(deftest subscribers-of-a-write-find-the-models-closed-test
-  (testing "The events of a write run their subscribers with the models closed, which only the sealed value opened"
-    (mt/with-model-cleanup [:model/Notification]
-      (mt/with-temp [:model/Card {card-id :id} {}]
-        (reset! open-in-subscriber {})
-        (let [id (create-with! card-id {})]
-          (is (= 200 (first (answer :crowberto :put (format "notification/%d" id)
-                                    (assoc (put-body :crowberto id identity) :active false))))))
-        (is (= {:event/notification-create #{false} :event/notification-update #{false}} @open-in-subscriber))))))

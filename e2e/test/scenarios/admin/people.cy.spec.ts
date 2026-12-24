@@ -2,7 +2,7 @@ const { H } = cy;
 import { USERS, USER_GROUPS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { COLLECTION_GROUP_ID } from "e2e/support/cypress_sample_instance_data";
-import type { CardId, DashboardId } from "metabase-types/api";
+import type { CardId, DashboardId, UserId } from "metabase-types/api";
 
 const { normal, admin, nocollection } = USERS;
 const { ADMIN_GROUP } = USER_GROUPS;
@@ -323,7 +323,7 @@ describe("scenarios > admin > people", () => {
         cy.request(
           "POST",
           "/api/pulse",
-          getPulseDetails({ card_id, dashboard_id }),
+          getPulseDetails({ card_id, dashboard_id, user_id }),
         );
       });
     });
@@ -559,9 +559,11 @@ function getQuestionDetails() {
 function getPulseDetails({
   card_id,
   dashboard_id,
+  user_id,
 }: {
   card_id: CardId;
   dashboard_id: DashboardId;
+  user_id: UserId;
 }) {
   return {
     name: "Dashboard",
@@ -576,8 +578,9 @@ function getPulseDetails({
     channels: [
       {
         enabled: true,
-        channel_type: "slack",
+        channel_type: "email",
         schedule_type: "hourly",
+        recipients: [{ id: user_id }],
       },
     ],
   };

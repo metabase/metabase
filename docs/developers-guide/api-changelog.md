@@ -222,9 +222,10 @@ nav: false
     It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
     `defineAction` definitions, and no longer returns the actions' YAML files.
 
-- Alerts follow stricter rules, with no deprecation period. The rules cover `POST /api/notification`,
-  `PUT /api/notification/:id`, and `POST /api/notification/send`. An update of an alert is checked only on what it adds
-  or changes, and on the users it names as recipients.
+- Alerts and dashboard subscriptions follow stricter rules, with no deprecation period. The rules cover
+  `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send`, `POST /api/pulse`,
+  `PUT /api/pulse/:id`, and `POST /api/pulse/test`. An update of an alert is checked only on what it adds or changes,
+  and on the users it names as recipients.
 
   These requests now return `403 Forbidden`:
   - A person with row and column security or connection impersonation names a user other than themselves as a
@@ -234,6 +235,8 @@ nav: false
   - A person with row and column security or connection impersonation, or a tenant user, adds a Slack destination.
   - A person who can't manage notification channels adds a webhook, or sends an unsaved alert that names or holds an
     email template.
+  - A subscription gives a user's `id` with an email address that isn't that user's.
+  - A person who can't view a subscription's dashboard adds `parameters` to the subscription.
 
   These requests now return `400 Bad Request`:
   - An email or Slack destination has no recipient. A Slack channel counts as one.
@@ -246,6 +249,10 @@ nav: false
   - A saved alert's destination names a `template_id` that isn't its own. To reuse a template, send its content in
     `template`.
   - An alert sets `internal_id`, or a destination's `active` is `null`.
+  - A subscription has `parameters` without the `dashboard-subscription-filters` feature, or names a parameter that its
+    dashboard doesn't have.
+  - `PUT /api/pulse/:id` keeps a destination's `id` but changes its `channel_type` or `channel_id`. Leave out the old
+    destination, and add a new one without an `id`.
   - An admin makes someone the creator of an alert, also through `POST /api/notification/admin/bulk`, who is
     deactivated or can't view the alert's question.
 

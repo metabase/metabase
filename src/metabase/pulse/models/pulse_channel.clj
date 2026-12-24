@@ -6,14 +6,13 @@
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.notification.delivery :as notification.delivery]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum.toucan :as u.rec.toucan]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -60,74 +59,17 @@
   (derive ::mi/read-policy.always-allow)
   (derive ::mi/write-policy.superuser))
 
+(u.rec.toucan/proven-model! :model/PulseChannel)
+
 (t2/deftransforms :model/PulseChannel
   {:details (mi/transform-encrypted-json "pulse_channel.details")
    :channel_type mi/transform-keyword
    :schedule_type mi/transform-keyword
    :schedule_frame mi/transform-keyword})
 
-;;; ------------------------------------------------------- Hooks --------------------------------------------------------
-
-(defn validate-email-domains
-  "For channels that are being sent to raw email addresses: check that the domains in the emails are allowed by
-  the [[metabase-enterprise.advanced-config.settings/subscription-allowed-domains]] Setting, if set. This will no-op
-  if `subscription-allowed-domains` is unset or if we do not have a premium token with the `:advanced-config`
-  feature."
-  [{{:keys [emails]} :details, :keys [recipients], :as pulse-channel}]
-  ;; Raw email addresses can be in either `[:details :emails]` or in `:recipients`, depending on who is invoking this
-  ;; function. Make sure we handle both situations.
-  ;;
-  ;;    {:details {:emails [\"email@example.com\" ...]}}
-  ;;
-  ;;  The Dashboard Subscription FE currently sends raw email address recipients in this format:
-  ;;
-  ;;    {:recipients [{:email \"email@example.com\"} ...]}
-  ;;
-  (u/prog1 pulse-channel
-    (let [raw-email-recipients (remove :id recipients)
-          user-recipients      (filter :id recipients)
-          emails               (concat emails (map :email raw-email-recipients))]
-      (notification.delivery/validate-email-domains! emails)
-      ;; validate User `:id` & `:email` match up for User recipients. This is mostly to make sure people don't try to
-      ;; be sneaky and pass in a valid User ID but different email so they can send test Pulses out to arbitrary email
-      ;; addresses
-      (when-let [user-ids (not-empty (into #{} (comp (filter some?) (map :id)) user-recipients))]
-        (let [user-id->email (pulse.db/user-emails-by-id user-ids)]
-          (doseq [{:keys [id email]} user-recipients
-                  :let               [correct-email (get user-id->email id)]]
-            (when-not correct-email
-              (throw (ex-info (tru "User {0} does not exist." id)
-                              {:status-code 404})))
-            ;; only validate the email address if it was explicitly specified, which is not explicitly required.
-            (when (and email
-                       (not= email correct-email))
-              (throw (ex-info (tru "Wrong email address for User {0}." id)
-                              {:status-code 403})))))))))
-
 (def ^:private schedule-columns
   "The columns that decide when a PulseChannel is sent."
   #{:schedule_type :schedule_hour :schedule_day :schedule_frame})
-
-(defn- check-details-emails
-  "Throws unless the raw email addresses in the `:details` of `pulse-channel` are allowed by the
-  [[metabase-enterprise.advanced-config.settings/subscription-allowed-domains]] Setting."
-  [{{:keys [emails]} :details :as pulse-channel}]
-  (u/prog1 pulse-channel
-    (notification.delivery/validate-email-domains! (or emails []))))
-
-(t2/define-before-insert :model/PulseChannel
-  [pulse-channel]
-  (pulse.schema/check-schedule (merge (zipmap schedule-columns (repeat nil)) pulse-channel))
-  (check-details-emails pulse-channel))
-
-(t2/define-before-update :model/PulseChannel
-  [pulse-channel]
-  (let [changes (t2/changes pulse-channel)]
-    (when (some #(contains? changes %) schedule-columns)
-      (pulse.schema/check-schedule pulse-channel))
-    (when (contains? changes :details)
-      (check-details-emails pulse-channel)))
-  pulse-channel)
 
 ;;; ----------------------------------------------------- Hydration -----------------------------------------------------
 
@@ -163,7 +105,8 @@
   [original updated changes]
   (when (some #(contains? changes %) schedule-columns)
     (update-triggers! :remove-pc-ids [original])
-    (update-triggers! :add-pc-ids [updated]))
+    (when (:enabled updated)
+      (update-triggers! :add-pc-ids [updated])))
   (when (contains? changes :enabled)
     (if (:enabled changes)
       (update-triggers! :add-pc-ids [updated])
@@ -294,15 +237,6 @@
                        schedule_day)
      :schedule_frame (when (= schedule_type :monthly)
                        schedule_frame)}))
-
-(defn check-new-pulse-channels
-  "Throws what inserting the PulseChannels of `rows`, rows of [[create-pulse-channels!]] whose Pulse need not exist yet,
-  would throw, for the first that is invalid."
-  [rows]
-  (doseq [row rows
-          :let [channel (channel-row (update row :pulse_id #(or % 0)))]]
-    (pulse.schema/check-schedule (merge (zipmap schedule-columns (repeat nil)) channel))
-    (check-details-emails channel)))
 
 (mu/defn create-pulse-channels! :- [:sequential ::pulse.schema/pulse-channel]
   "Insert the PulseChannels of `rows` with their PulseChannelRecipients, adding the enabled ones to their SendPulse

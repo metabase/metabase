@@ -18,7 +18,6 @@
   Legacy note: Currently Pulses are associated with a dashboard, but this is not always the case since there are legacy
   pulses that are a collection of cards, not dashboard."
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [malli.util :as mut]
    [medley.core :as m]
@@ -35,22 +34,29 @@
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :as premium-features]
    [metabase.pulse.audit :as pulse.audit]
    [metabase.pulse.collection-items :as pulse.collection-items]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse-card :as pulse-card]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
+   [metabase.pulse.stored :as pulse.stored]
+   [metabase.pulse.write :as pulse.write]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
+   [metabase.util.recognitum.toucan :as u.rec.toucan]
    [methodical.core :as methodical]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase.pulse.stored DashboardSync SyncedCards)
+   (metabase.pulse.write ChannelEmailChange PulseStatusChanges SubscriptionWrite)))
 
 (set! *warn-on-reflection* true)
 
@@ -65,6 +71,8 @@
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
+(u.rec.toucan/proven-model! :model/Pulse)
+
 (def ^:private transform-pulse-parameters
   "Toucan 2 transform for a Pulse's `:parameters`, normalized like a Dashboard's but with each `:type` optional."
   {:in  (comp mi/json-in #(lib/normalize ::parameters.schema/parameters-with-optional-types %))
@@ -76,15 +84,12 @@
 
 ;;; ------------------------------------------------------- Hooks ----------------------------------------------------------
 
-(defn- check-dashboard-subscription
+(defn- check-no-alert-columns
   "Throws a 400 when `pulse`, as an update leaves it beside its stored columns, is a dashboard subscription with a
-  column of an alert or a collection position."
-  [{:keys [dashboard_id collection_position alert_condition alert_first_only alert_above_goal]}]
+  column of an alert."
+  [{:keys [dashboard_id alert_condition alert_first_only alert_above_goal]}]
   (when (and dashboard_id (some some? [alert_condition alert_first_only alert_above_goal]))
     (throw (ex-info (tru "A dashboard subscription cannot have the columns of an alert.")
-                    {:status-code 400})))
-  (when (and dashboard_id (some? collection_position))
-    (throw (ex-info (tru "A dashboard subscription cannot have a collection position.")
                     {:status-code 400}))))
 
 (defn- new-pulse
@@ -99,22 +104,11 @@
   (cond-> (new-pulse pulse)
     (:dashboard_id pulse) (assoc :collection_id (pulse.db/dashboard-collection-clause (:dashboard_id pulse)))))
 
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:dynamic *allow-moving-dashboard-subscriptions*
-  "If true, allows the collection_id on a dashboard subscription to be modified. This should
-  only be done when the associated dashboard is being moved to a new collection."
-  false)
-
 (t2/define-before-update :model/Pulse
   [pulse]
-  (let [changes (t2/changes pulse)
-        {original-dashboard-id :dashboard_id} (t2/original pulse)]
-    (when (and original-dashboard-id (contains? changes :dashboard_id))
-      (throw (ex-info (tru "dashboard ID of a dashboard subscription cannot be modified") {:status-code 400})))
-    (when (and original-dashboard-id (contains? changes :collection_id) (not *allow-moving-dashboard-subscriptions*))
-      (throw (ex-info (tru "collection ID of a dashboard subscription cannot be directly modified") {:status-code 400})))
-    (when (some #(contains? changes %) [:dashboard_id :collection_position :alert_condition :alert_first_only :alert_above_goal])
-      (check-dashboard-subscription pulse))
+  (let [changes (t2/changes pulse)]
+    (when (some #(contains? changes %) [:dashboard_id :alert_condition :alert_first_only :alert_above_goal])
+      (check-no-alert-columns pulse))
     (cond-> pulse
       (and (contains? changes :archived) (not (contains? changes :archived_directly)))
       (assoc :archived_directly (mi/archived-directly-clause :model/Pulse changes)))))
@@ -220,56 +214,6 @@
                       (and (contains? readable (:collection_id pulse))
                            (current-user-is-creator? pulse))))))))))
 
-(defn- email-recipient-keys
-  "The set of recipients of the email channel of `pulse`, a Pulse or the changes to one: Users by their `:id`, other
-  addresses by their `:email`."
-  [pulse]
-  (->> (:channels pulse)
-       (m/find-first #(= :email (keyword (:channel_type %))))
-       :recipients
-       (keep (some-fn :id :email))
-       set))
-
-(defn- recipient-additions-permitted?
-  "Whether the current user may add the recipients that `changes` brings to `pulse`: with advanced permissions, only a
-  superuser or a user with the subscription permission may."
-  [pulse changes]
-  (or (not (premium-features/enable-advanced-permissions?))
-      (boolean api/*is-superuser?*)
-      (perms/current-user-has-application-permissions? :subscription)
-      (empty? (set/difference (email-recipient-keys changes) (email-recipient-keys pulse)))))
-
-(defmethod mi/can-update? :model/Pulse
-  [pulse changes]
-  (and (mi/can-write? pulse)
-       (or (some? (:dashboard_id pulse)) (collection/can-move? pulse changes))
-       (recipient-additions-permitted? pulse changes)))
-
-(defn- can-read-attachments?
-  "Whether the current user can download the results of each of `cards` that has attachments, asked once for all."
-  [cards]
-  (let [attached  (filterv #(or (:include_csv %) (:include_xls %)) cards)
-        id->query (pulse.db/card-queries (into #{} (comp (remove :dataset_query) (map :id)) attached))
-        queries   (mapv #(or (:dataset_query %) (get id->query (:id %))) attached)]
-    (every? #(and % (not= % :no)) (perms/download-perms-levels queries api/*current-user-id*))))
-
-(defmethod mi/can-create? :model/Pulse
-  [_m {cards :cards dashboard-id :dashboard_id collection-id :collection_id}]
-  (and
-   ;; make sure we are allowed to *read* all the Cards we want to put in this Pulse
-   (let [card-ids (into [] (comp (map u/the-id) (distinct)) cards)
-         readable (t2/hydrate (pulse.db/cards card-ids) :can_read)]
-     (and (= (count readable) (count card-ids))
-          (every? mi/can-read? readable)
-          (can-read-attachments? cards)))
-   ;; nil is root, except for a dashboard subscription, which the before-insert hook files with its dashboard
-   (cond
-     (some? collection-id) (some-> (pulse.db/collection collection-id) (t2/hydrate :can_write) mi/can-write?)
-     (some? dashboard-id)  true
-     :else                 (mi/can-write? (t2/hydrate collection/root-collection :can_write)))
-   ;; prohibit creating dashboard subs if the the user doesn't have at least read access for the dashboard
-   (or (nil? dashboard-id) (some-> (pulse.db/dashboard dashboard-id) (t2/hydrate :can_read) mi/can-read?))))
-
 ;;; ---------------------------------------------------- Schemas -----------------------------------------------------
 
 (def AlertConditions
@@ -326,8 +270,8 @@
    [:email {:optional true} :string]])
 
 (def ^:private PulseChannelInput
-  "A PulseChannel as [[replace-pulse-channels!]] and [[create-pulses!]] accept it: a subset of `::pulse-channel`
-  columns (`:id`/`:pulse_id` filled in server-side when absent) plus `:recipients`."
+  "A PulseChannel of a subscription that is being written: a subset of `::pulse-channel` columns plus `:recipients`.
+  `:id` and `:pulse_id` are filled in when absent."
   [:map {:closed true}
    [:id             {:optional true} ms/PositiveInt]
    [:channel_type   {:optional true} [:or :keyword :string]]
@@ -418,29 +362,10 @@
               :else                             (pulse.db/pulse id))
             hydrate-notification)))
 
-(mu/defn- notification->alert :- (ms/InstanceOf :model/Pulse)
-  "Take a generic `Notification` and put it in the standard `Alert` format the frontend expects. This really just
-  consists of collapsing `:cards` into a `:card` key with whatever the first Card is."
-  [notification :- (ms/InstanceOf :model/Pulse)]
-  (-> notification
-      (assoc :card (first (:cards notification)))
-      (dissoc :cards)
-      ;; TODO (Kelvin 2025-12-19) Remove this once we support alerts on modular embedding,
-      ;; as we only currently have `disable_links` column on Subscriptions.
-      (dissoc :disable_links)
-      (dissoc :archived_directly)))
-
-(mu/defn retrieve-alert :- [:maybe (ms/InstanceOf :model/Pulse)]
-  "Fetch a single Alert by its `id` value, do the standard hydrations, and put it in the standard `Alert` format."
-  [alert-or-id :- NotificationOrId]
-  (some-> (pulse.db/alert (u/the-id alert-or-id))
-          hydrate-notification
-          notification->alert))
-
 (def ^:private RetrievePulsesOpts
   [:map {:closed true}
-   [:archived?       {:optional true} [:maybe :boolean]]
-   [:dashboard-id    {:optional true} [:maybe ms/PositiveInt]]
+   [:archived?    {:optional true} [:maybe :boolean]]
+   [:dashboard-id {:optional true} [:maybe ms/PositiveInt]]
    [:user-id         {:optional true} [:maybe ms/PositiveInt]]
    ;; the pulse API does not ask for it: a recipient can see a subscription of a dashboard that they cannot read
    [:dashboard-name? {:optional true} [:maybe :boolean]]])
@@ -455,87 +380,55 @@
        hydrate-notifications
        (map notification->pulse)))
 
-(defn- tenant-scoped-caller?
-  "True when the current user's recipient visibility is narrowed to their own tenant: every non-superuser
-  sees only recipients with the same `:tenant_id` as themselves (nil for internal users)."
-  []
-  (not api/*is-superuser?*))
+(defn- with-every-user
+  "`destination`, the destination of `channel` as [[pulse.write/destinations]] gives it, with `:users` the ids of
+  every user recipient of `channel`, whatever its type."
+  [destination channel]
+  (assoc destination :users (keep :id (:recipients channel))))
 
-(defn- recipient-ids->tenant-ids
-  "Map of user id -> `:tenant_id` for the Metabase-user recipients in `recipient-ids`. Recipient maps
-  come from the `:recipients` batched-hydrate, which does not select `:tenant_id`, so tenant
-  membership is looked up here rather than read off the map — reading it off the map compares nil to
-  nil and filters nothing (or, once the caller has a tenant, drops every recipient)."
-  [recipient-ids]
-  (if (seq recipient-ids)
-    (pulse.db/user-tenant-ids recipient-ids)
-    {}))
+(defn- read-destinations
+  "The destinations of `pulse`, hydrated, under which a read judges its recipients: every stored user recipient of
+  every channel is among the `:users`."
+  [pulse]
+  (mapv with-every-user (pulse.write/destinations pulse) (:channels pulse)))
 
-(defn- recipient-visible-to-tenant-caller?
-  "Whether a tenant-scoped caller may see `recipient`. Plain-email recipients (no `:id`) are always
-  visible; Metabase-user recipients are visible only when they belong to the caller's tenant.
+(defn- hidden-user-id-sets
+  "For each of `pulses`, hydrated, the set of ids of its user recipients that `viewer`, a value of
+  [[metabase.notification.models/current-viewer]], may not see, as the write's check `recipients-visible` judges
+  them. Throws when the check cannot decide."
+  [viewer pulses]
+  (notification.recipients/hidden-user-ids viewer (map read-destinations pulses)))
 
-  This predicate is the single definition of the tenant recipient filter: the read path uses it to
-  hide recipients ([[filter-cross-tenant-recipients]]) and the write path uses it to merge the same
-  hidden recipients back in, so a filtered read that is submitted back as a write cannot silently
-  delete them."
-  [id->tenant-id tenant-id recipient]
-  (or (not (:id recipient))
-      (= (id->tenant-id (:id recipient)) tenant-id)))
+(defn hidden-user-ids
+  "The set of ids of the user recipients of `pulse`, hydrated, that [[maybe-filter-pulses-recipients]] removes for
+  `viewer`. Throws when the check cannot decide."
+  [viewer pulse]
+  (first (hidden-user-id-sets viewer [pulse])))
 
-(defn hidden-cross-tenant-recipients
-  "The Metabase-user recipients in `recipients` that [[filter-cross-tenant-recipients]] would hide from
-  the current user. Returns `nil` when the caller is not tenant-scoped, i.e. when nothing is hidden.
+(defn- shown-channel
+  "`channel` with its `:recipients` reduced to those whose `:id` is not in `hidden`, as plain maps."
+  [hidden channel]
+  (assoc channel :recipients (into [] (comp (remove (comp hidden :id)) (map #(into {} %))) (:recipients channel))))
 
-  The write path uses this to restore recipients the caller was never shown; see
-  [[metabase.pulse.api.pulse/maybe-add-recipients]]."
-  [recipients]
-  (when (tenant-scoped-caller?)
-    (let [tenant-id     (:tenant_id @api/*current-user*)
-          id->tenant-id (recipient-ids->tenant-ids (into #{} (keep :id) recipients))]
-      (remove #(recipient-visible-to-tenant-caller? id->tenant-id tenant-id %) recipients))))
-
-(defn- filter-cross-tenant-recipients
-  "Drop Metabase-user recipients that belong to a different tenant than the current (tenant-scoped)
-  user."
-  [pulses]
-  (let [tenant-id     (:tenant_id @api/*current-user*)
-        recipient-ids (into #{}
-                            (comp (mapcat :channels) (mapcat :recipients) (keep :id))
-                            pulses)
-        id->tenant-id (recipient-ids->tenant-ids recipient-ids)]
-    (for [pulse pulses]
-      (assoc pulse :channels
-             (for [channel (:channels pulse)]
-               (assoc channel :recipients
-                      (filter #(recipient-visible-to-tenant-caller? id->tenant-id tenant-id %)
-                              (:recipients channel))))))))
+(defn- shown-pulse
+  "`pulse` with the [[shown-channel]] of each of its channels."
+  [pulse hidden]
+  (assoc pulse :channels (mapv (partial shown-channel hidden) (:channels pulse))))
 
 (defn maybe-filter-pulses-recipients
-  "If the current user is sandboxed, remove all Metabase users from the `pulses` recipient lists that are not the user
-  themselves. Recipients that are plain email addresses are preserved.
-
-  If the current user is not a superuser, also filters the recipient lists down to users in the same
-  tenant: tenant users see only their own tenant, internal users see only other internal users."
-  [pulses]
-  (cond->> pulses
-    (perms/sandboxed-or-impersonated-user?)
-    (map (fn [pulse]
-           (assoc pulse :channels
-                  (for [channel (:channels pulse)]
-                    (assoc channel :recipients
-                           (filter (fn [recipient]
-                                     (or (not (:id recipient))
-                                         (= (:id recipient) api/*current-user-id*)))
-                                   (:recipients channel)))))))
-
-    (tenant-scoped-caller?)
-    filter-cross-tenant-recipients))
+  "`pulses`, hydrated, without the user recipients that `viewer`, a value of
+  [[metabase.notification.models/current-viewer]], may not see, as the write's check `recipients-visible` judges them,
+  on a channel of any type. Every other recipient is a plain map. Recipients that are plain email addresses stay. Every
+  response that shows the recipients of a subscription must get them from here: the routes under
+  [[metabase.notification.api/+recipients-filtered]] answer a 500 for a user row among them, and other routes do not
+  check. Throws when the check cannot decide."
+  [viewer pulses]
+  (mapv shown-pulse pulses (hidden-user-id-sets viewer pulses)))
 
 (defn maybe-filter-pulse-recipients
   "[[maybe-filter-pulses-recipients]] for a single pulse."
-  [pulse]
-  (first (maybe-filter-pulses-recipients [pulse])))
+  [viewer pulse]
+  (first (maybe-filter-pulses-recipients viewer [pulse])))
 
 (defn- strip-sensitive-metadata
   "`pulse` without its cards and the recipients of its channels."
@@ -565,18 +458,6 @@
   being the creator or a recipient, we return it with some metadata removed."
   [pulse]
   (first (maybe-strip-pulses-sensitive-metadata [pulse])))
-
-(mu/defn retrieve-alerts-for-cards
-  "Find all alerts for `card-ids`, used for admin users"
-  [{:keys [archived? card-ids]
-    :or   {archived? false}} :- [:map {:closed true}
-                                 [:card-ids [:maybe [:or
-                                                     [:sequential pos-int?]
-                                                     [:set pos-int?]]]]
-                                 [:archived? {:optional true} boolean?]]]
-  (when (seq card-ids)
-    (map (comp notification->alert hydrate-notification)
-         (pulse.db/alerts-for-cards card-ids archived?))))
 
 (mu/defn card->ref :- CardRef
   "Create a card reference from a card or id"
@@ -651,7 +532,7 @@
   [changes]
   (u/select-keys-when changes
                       :present [:collection_id :collection_position :archived]
-                      :non-nil [:name :alert_condition :alert_above_goal :alert_first_only :skip_if_empty :parameters]))
+                      :non-nil [:name :skip_if_empty :parameters]))
 
 (defn- id->changes-of
   "A map from id to the changes of the columns of each of `updates`, the id of a Pulse and its changes, that changes a
@@ -711,30 +592,10 @@
 
 (declare update-parts!)
 
-(def ^:private PulseChanges
-  "What [[update-pulses!]] sets on each of its Pulses: columns only."
-  [:map {:closed true}
-   [:name                {:optional true} ms/NonBlankString]
-   [:alert_condition     {:optional true} AlertConditions]
-   [:alert_above_goal    {:optional true} boolean?]
-   [:alert_first_only    {:optional true} boolean?]
-   [:skip_if_empty       {:optional true} boolean?]
-   [:collection_id       {:optional true} [:maybe ms/PositiveInt]]
-   [:collection_position {:optional true} [:maybe ms/PositiveInt]]
-   [:archived            {:optional true} boolean?]
-   [:parameters          {:optional true} [:maybe [:sequential ::pulse.schema/pulse.parameter]]]])
-
-(def ^:private PulseUpdate
-  "What [[update-pulses!]] takes for each Pulse: its `:id` and the columns to change."
-  [:merge PulseChanges [:map {:closed true} [:id ::lib.schema.id/pulse]]])
-
 (def ^:private PulseChangesWithParts
   "What [[update-pulse!]] sets on its Pulse: columns, and the `:cards` and `:channels` to replace."
   [:map {:closed true}
    [:name                {:optional true} ms/NonBlankString]
-   [:alert_condition     {:optional true} AlertConditions]
-   [:alert_above_goal    {:optional true} boolean?]
-   [:alert_first_only    {:optional true} boolean?]
    [:skip_if_empty       {:optional true} boolean?]
    [:collection_id       {:optional true} [:maybe ms/PositiveInt]]
    [:collection_position {:optional true} [:maybe ms/PositiveInt]]
@@ -744,70 +605,129 @@
    [:parameters          {:optional true} [:maybe [:sequential ::pulse.schema/pulse.parameter]]]])
 
 (mu/defn update-pulses! :- :nil
-  "Apply `updates`, each the id of a Pulse that exists and its columns only, in one transaction, publishing their
-  update event with `opts`, where a change of `:archived` also sets `archived_directly` and enables or disables the
-  PulseChannels, and a change of `:collection_id` checks that the new Collection can hold the Pulses."
-  ([updates :- [:sequential PulseUpdate]]
-   (update-pulses! updates nil))
-  ([updates :- [:sequential PulseUpdate]
-    opts    :- :metabase.events.schema/write-opts]
-   (mdb/update-batched! :model/Pulse updates
-                        {:before-update check-and-prepare-pulse-updates
-                         :reread?       true
-                         :after-update  #(publish-pulse-updates! opts %1 %2 %3)})))
+  "Apply `changes`, a sealed [[metabase.pulse.write/PulseStatusChanges]], in one transaction, and publish the update
+  event with the options of `changes`. Each change names an existing Pulse by id and gives it a new `:archived` or a new
+  `:collection_position`. A change of `:archived` also sets `archived_directly` and enables or disables the
+  PulseChannels."
+  [{::pulse.write/keys [updates opts] :as changes} :- (ms/InstanceOfClass PulseStatusChanges)]
+  (u.rec/with-proven-write [:model/Pulse :model/PulseChannel] PulseStatusChanges [changes]
+    (mdb/update-batched! :model/Pulse updates
+                         {:before-update check-and-prepare-pulse-updates
+                          :reread?       true
+                          :after-update  #(publish-pulse-updates! opts %1 %2 %3)})))
 
 (defn- write-pulse-columns!
   "Check and write the `changes` to the columns of the Pulse `stored`, if any, and return the update event of the write,
   or nil when it changes no column."
-  [stored changes opts]
+  [stored changes]
   (let [id->stored {(:id stored) stored}
         updates    [(assoc changes :id (:id stored))]]
     (check-pulse-updates updates id->stored)
     (when-let [updates (not-empty (prepare-pulse-updates updates id->stored))]
       (pulse.db/update-pulses! updates)
       (enable-pulse-channels! id->stored (into {} (map (juxt :id #(dissoc % :id))) updates))
-      (pulse-update-event updates id->stored (pulse.db/pulses-by-ids [(:id stored)]) opts))))
+      (pulse-update-event updates id->stored (pulse.db/pulses-by-ids [(:id stored)]) nil))))
+
+(def ^:private subscription-models
+  "The models that a write of a whole subscription inserts into or updates."
+  [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient])
+
+(def ^:private create-columns
+  "The keys of a stored subscription that [[create-pulses!]] writes."
+  [:name :creator_id :cards :channels :skip_if_empty :collection_id :collection_position :dashboard_id :parameters
+   :disable_links])
+
+(def ^:private update-columns
+  "The keys of a stored subscription that [[update-pulse!]] writes."
+  [:name :cards :channels :skip_if_empty :collection_id :collection_position :archived :parameters])
+
+(defn- subscription-row
+  "The subscription that the sealed stored subscription `stored` holds, with `columns` only and card references for its
+  cards."
+  [stored columns]
+  (-> (pulse.stored/stored->map stored)
+      (update :cards (fn [cards] (mapv #(card->ref (dissoc % :position)) cards)))
+      (select-keys columns)))
+
+(defn- with-archive-enabling
+  "`row`, the changes of a subscription over `existing`: when it archives or restores the subscription, every channel
+  that it writes enabled exactly when the subscription is not archived. [[update-pulse!]] enables or disables the channels for the
+  change of `archived`, and then writes the channels of `row`, which would otherwise undo that."
+  [row existing]
+  (if (or (not (contains? row :archived)) (= (boolean (:archived row)) (boolean (:archived existing))))
+    row
+    (m/update-existing row :channels (fn [channels] (mapv #(assoc % :enabled (not (:archived row))) channels)))))
+
+(defn- same-channels?
+  "Whether the stored channels `xs` and `ys` are the same in the same order, whatever the order of the recipients of
+  each."
+  [xs ys]
+  (let [unordered (partial mapv #(update % :recipients set))]
+    (= (unordered xs) (unordered ys))))
+
+(defn- without-unchanged
+  "`row`, the changes of a subscription over `existing`, without the columns whose value `existing` holds, and without
+  the `:cards` or the `:channels` when `existing` has the same ones in the same order."
+  [row existing]
+  (into {}
+        (remove (fn [[k v]]
+                  (case k
+                    :channels (same-channels? v (pulse.stored/stored-channels (:channels existing)))
+                    :cards    (= v (mapv card->ref (:cards existing)))
+                    (= v (get existing k)))))
+        row))
+
+(mu/defn- pulse-changes :- PulseChangesWithParts
+  "What `write`, a SubscriptionWrite of an existing subscription, changes of it: the columns that differ from the
+  existing subscription, so that a column another writer changed since it was read is not written back, and the cards
+  and channels to replace. Throws a 500 for a write of a new subscription."
+  [write :- (ms/InstanceOfClass SubscriptionWrite)]
+  (pulse.write/check-existing! write true)
+  (let [existing (pulse.write/existing write)]
+    (-> (subscription-row (pulse.write/stored write) update-columns)
+        (without-unchanged existing)
+        (with-archive-enabling existing))))
 
 (mu/defn update-pulse! :- :nil
-  "Apply `changes`, columns and the `:cards` and `:channels` to replace, to the Pulse with `pulse-id` when it exists,
-  publishing one update event with `opts`, last: a touch event when only its parts changed."
-  ([pulse-id :- ::lib.schema.id/pulse
-    changes  :- PulseChangesWithParts]
-   (update-pulse! pulse-id changes nil))
-  ([pulse-id :- ::lib.schema.id/pulse
-    changes  :- PulseChangesWithParts
-    opts     :- :metabase.events.schema/write-opts]
-   (t2/with-transaction [_conn]
-     (when-let [stored (get (pulse.db/pulses-by-ids [pulse-id]) pulse-id)]
-       (let [event    (write-pulse-columns! stored changes opts)
-             changed  (seq (:changes event))
-             parts    (update-parts! [(assoc changes :id pulse-id)])
-             touch    (when (and (not changed) (contains? parts pulse-id))
-                        (events/touch-event (vec (vals (pulse.db/pulses-by-ids [pulse-id]))) opts))]
-         (when-let [published (or (when changed event) touch)]
-           (events/publish-event! :event/pulse-update published)))))
-   nil))
+  "Apply `write`, a sealed [[metabase.pulse.write/SubscriptionWrite]] of an existing subscription, to its Pulse when it
+  exists: the columns that differ from the existing subscription, and the `:cards` and `:channels` to replace,
+  publishing one update event, last: a touch event when only its parts changed. Throws a 500 for a write of a new
+  subscription."
+  [write :- (ms/InstanceOfClass SubscriptionWrite)]
+  (u.rec/with-proven-write subscription-models SubscriptionWrite [write]
+    (let [changes  (pulse-changes write)
+          pulse-id (:id (pulse.write/existing write))]
+      (t2/with-transaction [_conn]
+        (when-let [stored (get (pulse.db/pulses-by-ids [pulse-id]) pulse-id)]
+          (let [event    (write-pulse-columns! stored changes)
+                changed  (seq (:changes event))
+                parts    (update-parts! [(assoc changes :id pulse-id)])
+                touch    (when (and (not changed) (contains? parts pulse-id))
+                           (events/touch-event (vec (vals (pulse.db/pulses-by-ids [pulse-id])))))]
+            (when-let [published (or (when changed event) touch)]
+              (events/publish-event! :event/pulse-update published)))))))
+  nil)
 
 (mu/defn update-pulses-for-dashboards! :- :nil
-  "Set the name and Collection of the Pulses of each Dashboard of `changes-by-dashboard`, a map of Dashboard id to
-  `{:name .. :collection_id ..}`, in one statement for all of them, leaving `updated_at` untouched, as a change to the
-  Dashboard does, publishing the update event."
-  [changes-by-dashboard :- [:map-of ::lib.schema.id/dashboard (mut/dissoc ::pulse.schema/pulse.update :id)]]
-  (when (seq changes-by-dashboard)
-    (t2/with-transaction [_conn]
-      (let [pulses     (pulse.db/pulses-for-dashboards (vec (keys changes-by-dashboard)))
-            changes-of (fn [pulse] (get changes-by-dashboard (:dashboard_id pulse)))
-            changed    (filterv #(seq (changed-columns % (changes-of %))) pulses)]
-        (check-moved-collections pulses changes-of)
-        (when (seq changed)
-          (binding [*allow-moving-dashboard-subscriptions* true]
+  "Set the name and Collection of the Pulses of each Dashboard of `sync`, a sealed
+  [[metabase.pulse.stored/DashboardSync]] whose changes map a Dashboard id to `{:name .. :collection_id ..}`. Uses one
+  statement for each batch of Dashboards, and publishes the update event of the changed Pulses. Leaves their `updated_at` as it is."
+  [{changes-by-dashboard ::pulse.stored/changes :as sync} :- (ms/InstanceOfClass DashboardSync)]
+  (u.rec/with-proven-write [:model/Pulse] DashboardSync [sync]
+    (when (seq changes-by-dashboard)
+      (t2/with-transaction [_conn]
+        (let [pulses     (pulse.db/pulses-for-dashboards (vec (keys changes-by-dashboard)))
+              changes-of (fn [pulse] (get changes-by-dashboard (:dashboard_id pulse)))
+              changed    (filterv #(seq (changed-columns % (changes-of %))) pulses)]
+          (check-moved-collections pulses changes-of)
+          (when (seq changed)
             (run! pulse.db/update-pulses-for-dashboards!
                   (map #(select-keys changes-by-dashboard %)
-                       (partition-all mdb/update-partition-size (distinct (map :dashboard_id changed))))))
-          (events/publish-event! :event/pulse-update
-                                 (events/update-event (u/index-by :id changed)
-                                                      (mapv #(assoc (changes-of %) :id (:id %)) changed)
-                                                      {:objects (into {} (map (fn [pulse] [(:id pulse) (merge pulse (changes-of pulse))])) changed)}))))))
+                       (partition-all mdb/update-partition-size (distinct (map :dashboard_id changed)))))
+            (events/publish-event! :event/pulse-update
+                                   (events/update-event (u/index-by :id changed)
+                                                        (mapv #(assoc (changes-of %) :id (:id %)) changed)
+                                                        {:objects (into {} (map (fn [pulse] [(:id pulse) (merge pulse (changes-of pulse))])) changed)})))))))
   nil)
 
 (defn- publish-touch!
@@ -818,13 +738,14 @@
     (events/publish-event! :event/pulse-update (events/touch-event (vec (vals (pulse.db/pulses-by-ids ids)))))))
 
 (mu/defn append-pulse-cards! :- :nil
-  "Append the PulseCards `new-pulse-cards` to their Pulses, publishing, last, the update event of each Pulse that gains
-  one."
-  [new-pulse-cards :- [:sequential pulse-card/NewPulseCard]]
-  (when (seq new-pulse-cards)
-    (t2/with-transaction [_conn]
-      (run! pulse-card/append-pulse-cards! (map vec (partition-all mdb/create-partition-size new-pulse-cards)))
-      (publish-touch! (map :pulse_id new-pulse-cards))))
+  "Append the PulseCards of `synced`, a sealed [[metabase.pulse.stored/SyncedCards]], to their Pulses, publishing, last,
+  the update event of each Pulse that gains one."
+  [{new-pulse-cards ::pulse.stored/cards :as synced} :- (ms/InstanceOfClass SyncedCards)]
+  (u.rec/with-proven-write [:model/PulseCard] SyncedCards [synced]
+    (when (seq new-pulse-cards)
+      (t2/with-transaction [_conn]
+        (run! pulse-card/append-pulse-cards! (map vec (partition-all mdb/create-partition-size new-pulse-cards)))
+        (publish-touch! (map :pulse_id new-pulse-cards)))))
   nil)
 
 (mu/defn delete-pulse-cards-for-dashcards! :- :nil
@@ -839,13 +760,16 @@
   nil)
 
 (mu/defn update-pulse-channel-details! :- :nil
-  "Set the `:details` of the PulseChannel `pulse-channel`, a row as selected from the app DB, publishing, last, the update
-  event of its Pulse."
-  [pulse-channel :- [:map [:id ms/PositiveInt] [:pulse_id ::lib.schema.id/pulse]]
-   details       :- ::pulse.schema/pulse-channel.details]
-  (t2/with-transaction [_conn]
-    (pulse-channel/update-pulse-channel-details! pulse-channel details)
-    (publish-touch! [(:pulse_id pulse-channel)]))
+  "Set the email addresses in the `:details` of the PulseChannel that `change`, a sealed
+  [[metabase.pulse.write/ChannelEmailChange]], names to the addresses it gives, publishing, last, the update event of
+  its Pulse."
+  [{::pulse.write/keys [channel-id after] :as change} :- (ms/InstanceOfClass ChannelEmailChange)]
+  (u.rec/with-proven-write [:model/PulseChannel] ChannelEmailChange [change]
+    (let [pulse-channel (pulse.db/pulse-channel channel-id)
+          details       (assoc (:details pulse-channel) :emails after)]
+      (t2/with-transaction [_conn]
+        (pulse-channel/update-pulse-channel-details! pulse-channel details)
+        (publish-touch! [(:pulse_id pulse-channel)]))))
   nil)
 
 (defn- delete-channels-and-publish!
@@ -877,7 +801,7 @@
        (let [pulse-ids (vec (distinct (map :pulse_id (pulse.db/pulse-channels-with-ids channel-ids))))]
          (pulse-channel/delete-pulse-channels! channel-ids)
          (when-let [emptied (not-empty (vec (remove (set (pulse.db/pulse-ids-with-channels pulse-ids)) pulse-ids)))]
-           (update-pulses! (mapv #(hash-map :id % :archived true) emptied) opts)))))
+           (update-pulses! (pulse.write/status-changes (mapv #(hash-map :id % :archived true) emptied) opts))))))
    nil))
 
 (defn- emptied-channel-ids
@@ -914,6 +838,17 @@
   (when (seq recipient-ids)
     (delete-recipients! (pulse.db/pulse-channel-recipients-by-ids recipient-ids) nil))
   nil)
+
+(mu/defn unsubscribing-archives? :- :boolean
+  "Whether the Pulse with `pulse-id` would be archived when the User with `user-id` unsubscribes from it, as
+  [[delete-pulse-channel-recipients!]] archives it; false for a User who is not a recipient."
+  [pulse-id :- ::lib.schema.id/pulse
+   user-id  :- ::lib.schema.id/user]
+  (let [recipient-id (some-> (pulse.db/email-pulse-channel-id pulse-id) (pulse.db/pulse-channel-recipient-id user-id))
+        emptied      (when recipient-id
+                       (emptied-channel-ids (pulse.db/pulse-channel-recipients-by-ids [recipient-id])))]
+    (and (some? (seq emptied))
+         (every? (set emptied) (map :id (pulse.db/pulse-channels-for-pulses [pulse-id]))))))
 
 (mu/defn delete-pulse-channel-recipients-for-users! :- :nil
   "Delete every PulseChannelRecipient of the Users with `user-ids`, and the PulseChannels they were the last recipients
@@ -992,7 +927,7 @@
       (into #{} (map :pulse_id) (concat created updated to-delete)))))
 
 (def ^:private PulseCreate
-  "What [[create-pulses!]] takes for one Pulse: its columns and the `:cards` and `:channels` it has."
+  "The row of a new subscription, as [[new-pulse-row]] gives it: its columns and the `:cards` and `:channels` it has."
   [:map {:closed true}
    [:name                                 ms/NonBlankString]
    [:creator_id                           ms/PositiveInt]
@@ -1006,16 +941,12 @@
    [:disable_links       {:optional true} [:maybe ms/BooleanValue]]])
 
 (defn- check-pulse-creates
-  "Throw unless every Pulse of `rows` satisfies these rules:
-
-  - it is in a Collection that can hold a Pulse (a dashboard subscription in that of its Dashboard)
-  - its PulseChannels are valid new ones"
+  "Throw unless every Pulse of `rows` is in a Collection that can hold a Pulse, a dashboard subscription in that of its
+  Dashboard."
   [rows]
   (let [checked (assoc-dashboard-collections (mapv #(dissoc % :cards :channels) rows))
         parents (collection-parents checked)]
-    (doseq [[pulse row] (map vector checked rows)]
-      (check-collection parents pulse)
-      (pulse-channel/check-new-pulse-channels (map #(channel-row 0 %) (:channels row))))))
+    (run! #(check-collection parents %) checked)))
 
 (defn- create-pulse-batch!
   "Check and insert `rows`, one batch of a call, with their PulseCards and PulseChannels, and return the inserted Pulses."
@@ -1026,19 +957,29 @@
     (pulse-channel/create-pulse-channels! (vec (mapcat (fn [row pulse] (map #(channel-row (:id pulse) %) (:channels row))) rows pulses)))
     pulses))
 
+(mu/defn- new-pulse-row :- PulseCreate
+  "The Pulse that `write`, a SubscriptionWrite of a new subscription, creates, with the `:cards` and `:channels` it has.
+  Throws a 500 for a write of an existing subscription."
+  [write :- (ms/InstanceOfClass SubscriptionWrite)]
+  (pulse.write/check-existing! write false)
+  (subscription-row (pulse.write/stored write) create-columns))
+
 (mu/defn create-pulses! :- [:sequential (ms/InstanceOf :model/Pulse)]
-  "Insert the Pulses of `rows` with their PulseCards, PulseChannels and PulseChannelRecipients in batches in one
-  transaction, publishing one create event for all, and return them with the standard hydrations, in order."
-  [rows :- [:sequential PulseCreate]]
-  (let [ids (t2/with-transaction [_conn]
-              (let [pulses (into [] (mapcat (comp create-pulse-batch! vec)) (partition-all mdb/create-partition-size rows))]
-                (when (seq pulses)
-                  (events/publish-event! :event/pulse-create (events/create-event pulses)))
-                (mapv :id pulses)))]
-    (if (seq ids)
-      (let [id->pulse (pulse.db/pulses-by-ids ids)]
-        (mapv notification->pulse (hydrate-notifications (mapv id->pulse ids))))
-      [])))
+  "Insert the Pulses of `writes`, sealed [[metabase.pulse.write/SubscriptionWrite]]s of new subscriptions, with their
+  PulseCards, PulseChannels and PulseChannelRecipients in batches in one transaction, publishing one create event for
+  all, and return them with the standard hydrations, in order. Throws a 500 for a write of an existing subscription."
+  [writes :- [:sequential (ms/InstanceOfClass SubscriptionWrite)]]
+  (u.rec/with-proven-write subscription-models SubscriptionWrite writes
+    (let [rows (mapv new-pulse-row writes)
+          ids  (t2/with-transaction [_conn]
+                 (let [pulses (into [] (mapcat (comp create-pulse-batch! vec)) (partition-all mdb/create-partition-size rows))]
+                   (when (seq pulses)
+                     (events/publish-event! :event/pulse-create (events/create-event pulses)))
+                   (mapv :id pulses)))]
+      (if (seq ids)
+        (let [id->pulse (pulse.db/pulses-by-ids ids)]
+          (mapv notification->pulse (hydrate-notifications (mapv id->pulse ids))))
+        []))))
 
 (defn- update-parts!
   "Replace the `:cards` and `:channels` that each of `rows` gives of its Pulse, returning the ids of the Pulses that
@@ -1063,17 +1004,18 @@
 
 (defmethod collection/update-positions! :model/Pulse
   [_model id->position]
-  (update-pulses! (mapv (fn [[id position]] {:id id :collection_position position}) id->position)))
+  (update-pulses! (pulse.write/status-changes (mapv (fn [[id position]] {:id id :collection_position position}) id->position)
+                                              nil)))
 
 (defmethod collection/archive-in-collections! :model/Pulse
   [model collection-ids opts]
   (when-let [ids (not-empty (collection/item-ids-to-archive model collection-ids))]
-    (update-pulses! (mapv #(hash-map :id % :archived true) ids) opts)))
+    (update-pulses! (pulse.write/status-changes (mapv #(hash-map :id % :archived true) ids) opts))))
 
 (defmethod collection/restore-in-collections! :model/Pulse
   [model collection-ids opts]
   (when-let [ids (not-empty (collection/item-ids-to-restore model collection-ids))]
-    (update-pulses! (mapv #(hash-map :id % :archived false) ids) opts)))
+    (update-pulses! (pulse.write/status-changes (mapv #(hash-map :id % :archived false) ids) opts))))
 
 (defmethod collection/delete-in-collections! :model/Pulse
   [model collection-ids opts]

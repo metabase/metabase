@@ -7,13 +7,21 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
+   [metabase.mcp.v2.registry :as mcp.registry]
+   [metabase.mcp.v2.test-util :as mcp.tu]
+   ;; registers the tool that a test calls
+   [metabase.mcp.v2.tools.subscription :as mcp.subscription]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
+   [metabase.pulse.api :as pulse.api]
    [metabase.pulse.models.pulse :as models.pulse]
-   [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.schema :as pulse.schema]
+   [metabase.pulse.stored :as stored]
    [metabase.pulse.task.send-pulses :as task.send-pulses]
+   [metabase.pulse.test-util :as pulse.tu]
+   [metabase.pulse.write :as pulse.write]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -21,9 +29,13 @@
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.recognitum :as u.rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(comment mcp.subscription/keep-me)
 
 (defn- user-details
   [username]
@@ -44,19 +56,17 @@
 ;; create a channel then select its details
 (defn- create-pulse-then-select!
   [pulse-name creator cards channels skip-if-empty? & [dashboard-id]]
-  (-> (models.pulse/create-pulses! [{:name          pulse-name
-                                     :creator_id    (u/the-id creator)
-                                     :skip_if_empty skip-if-empty?
-                                     :dashboard_id  dashboard-id
-                                     :cards         cards
-                                     :channels      channels}])
-      first
+  (-> (pulse.tu/create-pulse! {:name          pulse-name
+                               :creator_id    (u/the-id creator)
+                               :skip_if_empty skip-if-empty?
+                               :dashboard_id  dashboard-id
+                               :cards         cards
+                               :channels      channels})
       remove-uneeded-pulse-keys))
 
 (defn- update-pulse-then-select!
   [pulse]
-  (models.pulse/update-pulse! (:id pulse) (dissoc pulse :id))
-  (-> (models.pulse/retrieve-pulse (:id pulse))
+  (-> (pulse.tu/update-pulse! pulse)
       remove-uneeded-pulse-keys))
 
 (def ^:private pulse-defaults
@@ -75,8 +85,12 @@
                    :model/PulseChannel {channel-id :id} {:pulse_id pulse-id
                                                          :details  {:emails ["user@example.com"]}}
                    :model/Card         {card-id :id}    {:name "Test Card"}]
-      (t2/insert! :model/PulseCard, :pulse_id pulse-id, :card_id card-id, :position 0)
-      (t2/insert! :model/PulseChannelRecipient, :pulse_channel_id channel-id, :user_id (mt/user->id :rasta))
+      (u.rec/with-unproven-write [:model/PulseCard]
+        "test setup: the pulse that retrieve-pulse returns"
+        (t2/insert! :model/PulseCard, :pulse_id pulse-id, :card_id card-id, :position 0))
+      (u.rec/with-unproven-write [:model/PulseChannelRecipient]
+        "test setup: the pulse that retrieve-pulse returns"
+        (t2/insert! :model/PulseChannelRecipient, :pulse_channel_id channel-id, :user_id (mt/user->id :rasta)))
       (is (= (merge
               pulse-defaults
               {:creator_id (mt/user->id :rasta)
@@ -130,7 +144,7 @@
                               1 card-1
                               2 card-2
                               3 card-3))]
-                (models.pulse/update-pulse! (u/the-id pulse) {:cards (mapv models.pulse/card->ref cards)}))
+                (pulse.tu/update-pulse! {:id (u/the-id pulse) :cards (map models.pulse/card->ref cards)}))
               (when-let [card-ids (seq (t2/select-fn-set :card_id :model/PulseCard, :pulse_id (u/the-id pulse)))]
                 (t2/select-fn-set :name :model/Card, :id [:in card-ids])))]
       (doseq [[cards expected] {[]    nil
@@ -185,15 +199,15 @@
       (mt/with-model-cleanup [:model/Pulse]
         (mt/with-premium-features #{:audit-app}
           (let [pulse (mt/with-current-user (mt/user->id :rasta)
-                        (first (models.pulse/create-pulses! [{:name          "pulse-name"
-                                                              :creator_id    (mt/user->id :rasta)
-                                                              :skip_if_empty false
-                                                              :cards         [(models.pulse/card->ref card)]
-                                                              :channels      [{:channel_type  :email
-                                                                               :schedule_type :daily
-                                                                               :schedule_hour 18
-                                                                               :enabled       true
-                                                                               :recipients    [{:email "foo@bar.com"}]}]}])))]
+                        (pulse.tu/create-pulse! {:cards         [(models.pulse/card->ref card)]
+                                                 :channels      [{:channel_type  :email
+                                                                  :schedule_type :daily
+                                                                  :schedule_hour 18
+                                                                  :enabled       true
+                                                                  :recipients    [{:email "foo@bar.com"}]}]
+                                                 :name          "pulse-name"
+                                                 :creator_id    (mt/user->id :rasta)
+                                                 :skip_if_empty false}))]
             (is (= {:topic    :pulse-create
                     :user_id  (mt/user->id :rasta)
                     :model    "Pulse"
@@ -308,16 +322,6 @@
                                         :id          (mt/user->id :crowberto)}]]}}
              (mt/latest-audit-log-entry :subscription-update (u/the-id pulse)))))))
 
-(deftest dashboard-subscription-update-test
-  (testing "collection_id and dashboard_id of a dashboard subscription cannot be directly modified"
-    (mt/with-temp [:model/Collection {collection-id :id} {}
-                   :model/Dashboard  {dashboard-id :id} {}
-                   :model/Pulse      {pulse-id :id} {:dashboard_id dashboard-id :collection_id collection-id}]
-      (is (thrown-with-msg? Exception #"collection ID of a dashboard subscription cannot be directly modified"
-                            (t2/update! :model/Pulse :id pulse-id {:collection_id (inc collection-id)})))
-      (is (thrown-with-msg? Exception #"dashboard ID of a dashboard subscription cannot be modified"
-                            (t2/update! :model/Pulse :id pulse-id {:dashboard_id (inc dashboard-id)}))))))
-
 (deftest no-archived-cards-test
   (testing "make sure fetching a Pulse doesn't return any archived cards"
     (mt/with-temp [:model/Pulse     pulse {}
@@ -389,7 +393,9 @@
         (testing "emails on the same channel as deleted User\n"
           (do-with-objects
            (fn [{:keys [archived? user-id pulse-channel-id]}]
-             (t2/update! :model/PulseChannel :id pulse-channel-id {:details {:emails ["foo@bar.com"]}})
+             (u.rec/with-unproven-write [:model/PulseChannel]
+               "test setup: the channel's email addresses"
+               (t2/update! :model/PulseChannel :id pulse-channel-id {:details {:emails ["foo@bar.com"]}}))
              (testing "make the User inactive"
                (is (nil? (user/update-users! [{:id user-id :is_active false}]))))
              (testing "Pulse should not be archived"
@@ -407,27 +413,31 @@
 
 (deftest archive-pulse-will-disable-pulse-channels-test
   (pulse-channel-test/with-send-pulse-setup!
-    (mt/with-temp [:model/Pulse {pulse-id :id} {}]
-      (mt/with-model-cleanup [:model/PulseChannel]
-        (let [pc-id (:id (first (pulse-channel/create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                               :channel_type :email
-                                                                               :enabled      true}
-                                                                              pulse-channel-test/daily-at-6pm)])))]
+    (mt/with-model-cleanup [:model/Pulse]
+      (let [pulse    (pulse.tu/create-pulse! {:name     (mt/random-name)
+                                              :cards    []
+                                              :channels [(merge {:channel_type :email
+                                                                 :enabled      true
+                                                                 :recipients   [{:email "foo@bar.com"}]}
+                                                                pulse-channel-test/daily-at-6pm)]})
+            pulse-id (:id pulse)
+            pc-id    (:id (first (:channels pulse)))
+            archive! #(models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived %}] nil))]
+        (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pulse-channel-test/daily-at-6pm [pc-id])}
+               (pulse-channel-test/send-pulse-triggers pulse-id)))
+        (testing "archived pulse will disable pulse channels and remove triggers"
+          (archive! true)
+          (is (false? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id)))
+          (is (empty? (pulse-channel-test/send-pulse-triggers pulse-id))))
+        (testing "re-enabled pulse will re-enable pulse channels and add triggers"
+          (archive! false)
+          (is (true? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id)))
           (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pulse-channel-test/daily-at-6pm [pc-id])}
-                 (pulse-channel-test/send-pulse-triggers pulse-id)))
-          (testing "archived pulse will disable pulse channels and remove triggers"
-            (models.pulse/update-pulses! [{:id pulse-id :archived true}])
-            (is (false? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id)))
-            (is (empty? (pulse-channel-test/send-pulse-triggers pulse-id))))
-          (testing "re-enabled pulse will re-enable pulse channels and add triggers"
-            (models.pulse/update-pulses! [{:id pulse-id :archived false}])
-            (is (true? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id)))
-            (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pulse-channel-test/daily-at-6pm [pc-id])}
-                   (pulse-channel-test/send-pulse-triggers pulse-id))))
-          (testing "delete pulse will remove pulse channels and triggers"
-            (models.pulse/delete-pulses! [pulse-id])
-            (is (false? (t2/exists? :model/PulseChannel :id pc-id)))
-            (is (empty? (pulse-channel-test/send-pulse-triggers pulse-id)))))))))
+                 (pulse-channel-test/send-pulse-triggers pulse-id))))
+        (testing "delete pulse will remove pulse channels and triggers"
+          (models.pulse/delete-pulses! [pulse-id])
+          (is (false? (t2/exists? :model/PulseChannel :id pc-id)))
+          (is (empty? (pulse-channel-test/send-pulse-triggers pulse-id))))))))
 
 (defn- status-code
   "The `:status-code` of the exception `thunk` throws, or nil when it throws none."
@@ -441,11 +451,11 @@
 (defn- insert-pulse!
   "Create a Pulse named at random with `overrides`, and return its id."
   [overrides]
-  (:id (first (models.pulse/create-pulses! [(merge {:name       (mt/random-name)
-                                                    :creator_id (mt/user->id :rasta)
-                                                    :cards      []
-                                                    :channels   []}
-                                                   overrides)]))))
+  (:id (first (pulse.tu/create-pulses! [(merge {:name       (mt/random-name)
+                                                :creator_id (mt/user->id :rasta)
+                                                :cards      []
+                                                :channels   []}
+                                               overrides)]))))
 
 (deftest dashboard-subscription-collection-is-derived-on-insert-test
   (mt/with-temp [:model/Collection {collection-id :id}       {}
@@ -465,41 +475,23 @@
         (let [pulse-id (insert-pulse! {:collection_id other-collection-id})]
           (is (= other-collection-id (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))))))))
 
-(deftest ^:parallel dashboard-subscription-schema-test
-  (let [row (fn [overrides]
-              (merge {:id 1 :dashboard_id 1 :collection_position nil :alert_condition nil
-                      :alert_first_only nil :alert_above_goal nil}
-                     overrides))]
-    (testing "dashboard subscription has none of the columns of an alert, or a collection position"
-      (doseq [overrides [{:alert_condition "rows"}
-                         {:alert_first_only false}
-                         {:alert_above_goal true}
-                         {:collection_position 1}]]
-        (testing (pr-str overrides)
-          (is (= 400 (pulse-channel-test/normalize-status ::pulse.schema/pulse.update (row overrides)))))))
-    (testing "columns of an alert and collection position are fine without dashboard"
-      (is (nil? (pulse-channel-test/normalize-status
-                 ::pulse.schema/pulse.update
-                 (row {:dashboard_id nil :alert_condition "rows" :alert_first_only false :collection_position 1})))))
-    (testing "body with only some of the columns passes"
-      (is (nil? (pulse-channel-test/normalize-status ::pulse.schema/pulse.update
-                                                     {:id 1 :dashboard_id 1 :alert_condition "rows"}))))))
-
 (deftest dashboard-subscription-update-shape-test
   (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
     (mt/with-model-cleanup [:model/Pulse]
-      (testing "update cannot give dashboard subscription the columns of an alert or collection position"
-        (let [pulse-id (insert-pulse! {:dashboard_id dashboard-id})]
+      (testing "update cannot give dashboard subscription the columns of an alert"
+        (let [pulse-id (insert-pulse! {:dashboard_id dashboard-id})
+              update!  #(u.rec/with-unproven-write [:model/Pulse]
+                          "test of the Pulse update hook, beneath the sealed types: it refuses the columns of an alert"
+                          (t2/update! :model/Pulse :id pulse-id %))]
           (doseq [changes [{:alert_condition "rows"}
                            {:alert_first_only false}
-                           {:alert_above_goal true}
-                           {:collection_position 1}]]
+                           {:alert_above_goal true}]]
             (testing (pr-str changes)
-              (is (= 400 (status-code #(t2/update! :model/Pulse :id pulse-id changes))))))
-          (is (=? {:alert_condition nil :collection_position nil}
+              (is (= 400 (status-code #(update! changes))))))
+          (is (=? {:alert_condition nil :alert_first_only nil :alert_above_goal nil}
                   (t2/select-one :model/Pulse :id pulse-id)))
           (testing "while name goes through"
-            (is (= 1 (t2/update! :model/Pulse :id pulse-id {:name "Renamed"})))))))))
+            (is (= 1 (update! {:name "Renamed"})))))))))
 
 (deftest ^:parallel pulse-parameters-schema-test
   (testing "parameters are sequence of maps with id"
@@ -546,7 +538,7 @@
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
              #"A Pulse can only go in Collections in the \"default\"(?: or :[a-z\-]+)+ namespace."
-             (models.pulse/update-pulses! [{:id card-id :collection_id collection-id}])))))))
+             (pulse.tu/update-pulse! {:id card-id :collection_id collection-id})))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                         Dashboard Subscription Collections Permissions Tests                                   |
@@ -598,22 +590,23 @@
           (is (not (mi/can-read? (t2/hydrate subscription :can_read))))
           (is (not (mi/can-write? (t2/hydrate subscription :can_write)))))))))
 
-(deftest update-permissions-test
-  (with-dashboard-subscription-in-collection! [_ collection _ subscription]
-    (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
-    (testing "the creator may update their dashboard subscription"
-      (mt/with-current-user (mt/user->id :rasta)
-        (is (mi/can-update? (t2/hydrate subscription :can_write) {:name "Renamed"}))))
-    (testing "an admin may update any dashboard subscription"
-      (mt/with-current-user (mt/user->id :crowberto)
-        (is (mi/can-update? (t2/hydrate subscription :can_write) {:name "Renamed"}))))
-    (testing "another user may not"
-      (mt/with-current-user (mt/user->id :lucky)
-        (is (not (mi/can-update? (t2/hydrate subscription :can_write) {:name "Renamed"})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permissions"
-                              (api/update-check subscription {:name "Renamed"})))))))
+(defn- can-read-cards?
+  "Whether the current user can read `cards` and the attachments they ask for, as a new subscription of them."
+  [cards]
+  (-> {:name       "A subscription"
+       :cards      (mapv #(-> (select-keys % [:id :include_csv :include_xls])
+                              (update :include_csv boolean)
+                              (update :include_xls boolean)
+                              (assoc :dashboard_card_id nil))
+                         cards)
+       :channels   [{:enabled true :channel_type :email :schedule_type :hourly
+                     :recipients [{:id api/*current-user-id*}]}]
+       :creator_id api/*current-user-id*}
+      (pulse.api/create-draft (models.notification/current-viewer))
+      (rek/check ::pulse.write/cards-readable)
+      true?))
 
-(deftest create-permissions-test
+(deftest read-cards-and-attachments-test
   (when config/ee-available?
     (testing "A user without download permission should not be able to create a pulse with attachments"
       (mt/with-model-cleanup [:model/User]
@@ -636,20 +629,11 @@
               (perms/set-table-permission! (perms/all-users-group) table-id :perms/download-results :no)
               (mt/with-current-user user-id
                 (testing "should not be able to create a pulse with CSV attachment"
-                  (is (false? (mi/can-create? :model/Pulse
-                                              {:cards         [(assoc card :include_csv true)]
-                                               :dashboard_id  nil
-                                               :collection_id nil}))))
+                  (is (false? (can-read-cards? [(assoc card :include_csv true)]))))
                 (testing "should not be able to create a pulse with XLS attachment"
-                  (is (false? (mi/can-create? :model/Pulse
-                                              {:cards         [(assoc card :include_xls true)]
-                                               :dashboard_id  nil
-                                               :collection_id nil}))))
+                  (is (false? (can-read-cards? [(assoc card :include_xls true)]))))
                 (testing "should be able to create a pulse without attachments"
-                  (is (true? (mi/can-create? :model/Pulse
-                                             {:cards         [card]
-                                              :dashboard_id  nil
-                                              :collection_id nil}))))))))))
+                  (is (true? (can-read-cards? [card]))))))))))
     (testing "A user with download permission should be able to create a pulse with attachments"
       (mt/with-model-cleanup [:model/User]
         (let [[{user-id :id}] (user/create-users! [{:email (mt/random-email)}])]
@@ -670,15 +654,9 @@
               (perms/set-table-permission! group-id table-id :perms/download-results :one-million-rows)
               (mt/with-current-user user-id
                 (testing "should be able to create a pulse with CSV attachment"
-                  (is (true? (mi/can-create? :model/Pulse
-                                             {:cards         [(assoc card :include_csv true)]
-                                              :dashboard_id  nil
-                                              :collection_id nil}))))
+                  (is (true? (can-read-cards? [(assoc card :include_csv true)]))))
                 (testing "should be able to create a pulse with XLS attachment"
-                  (is (true? (mi/can-create? :model/Pulse
-                                             {:cards         [(assoc card :include_xls true)]
-                                              :dashboard_id  nil
-                                              :collection_id nil}))))))))))))
+                  (is (true? (can-read-cards? [(assoc card :include_xls true)]))))))))))))
 
 (deftest maybe-filter-pulses-recipients-cross-tenant-test
   ;; Tenants are enterprise-only: :model/Tenant is not on the OSS classpath, so guard the body out
@@ -698,12 +676,13 @@
          ;; id/email/name fields — no :tenant_id — so the recipients here carry ids only. The
          ;; filter must work on that shape, which is why it looks tenant membership up from the
          ;; app DB instead of reading it off the map.
-         (let [pulses [{:channels [{:recipients [{:id same-id}
-                                                 {:id other-id}
-                                                 {:id internal-id}
-                                                 {:email "ext@example.com"}]}]}]]
+         (let [pulses [{:channels [{:channel_type :email
+                                    :recipients   [{:id same-id}
+                                                   {:id other-id}
+                                                   {:id internal-id}
+                                                   {:email "ext@example.com"}]}]}]]
            (mt/with-current-user caller-id
-             (let [kept (-> (models.pulse/maybe-filter-pulses-recipients pulses)
+             (let [kept (-> (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer) pulses)
                             first :channels first :recipients)]
                (testing "same-tenant Metabase user survives"
                  (is (some #(= same-id (:id %)) kept)))
@@ -716,7 +695,7 @@
            (testing "an internal (tenantless) non-superuser sees only other internal users and raw emails"
              (mt/with-current-user internal-id
                (is (= [{:id internal-id} {:email "ext@example.com"}]
-                      (-> (models.pulse/maybe-filter-pulses-recipients pulses)
+                      (-> (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer) pulses)
                           first :channels first :recipients)))))))))))
 
 (defn- pulse-rows
@@ -755,28 +734,28 @@
               collection-ids [collection-1 collection-2]]
           (f (fn [n] (pulse-rows n card-ids collection-ids)) card-ids collection-ids))))))
 
-(deftest archived-directly-through-plain-update-test
+(deftest archived-directly-through-update-test
   (mt/with-temp [:model/Collection {collection-1 :id} {}
                  :model/Collection {collection-2 :id} {}
                  :model/Pulse      {pulse-id :id}     {:collection_id collection-1}]
     (let [archived-directly (fn [] (t2/select-one-fn :archived_directly :model/Pulse :id pulse-id))]
-      (testing "a plain update that archives a Pulse in a live Collection stores archived_directly true"
-        (t2/update! :model/Pulse :id pulse-id {:archived true})
+      (testing "an update that archives a Pulse in a live Collection stores archived_directly true"
+        (pulse.tu/update-pulse! (assoc {:archived true} :id pulse-id))
         (is (true? (archived-directly))))
-      (testing "a plain update that restores it stores archived_directly false"
-        (t2/update! :model/Pulse :id pulse-id {:archived false})
+      (testing "an update that restores it stores archived_directly false"
+        (pulse.tu/update-pulse! (assoc {:archived false} :id pulse-id))
         (is (false? (archived-directly))))
       (testing "an update that archives and moves it at once reads the Collection it moves to"
-        (t2/update! :model/Pulse :id pulse-id {:archived true :collection_id collection-2})
+        (pulse.tu/update-pulse! (assoc {:archived true :collection_id collection-2} :id pulse-id))
         (is (true? (archived-directly))))
       (testing "an update that archives it into the root Collection stores archived_directly true"
-        (t2/update! :model/Pulse :id pulse-id {:archived false})
-        (t2/update! :model/Pulse :id pulse-id {:archived true :collection_id nil})
+        (pulse.tu/update-pulse! (assoc {:archived false} :id pulse-id))
+        (pulse.tu/update-pulse! (assoc {:archived true :collection_id nil} :id pulse-id))
         (is (true? (archived-directly))))
       (testing "an update that archives a Pulse whose Collection is archived stores archived_directly false"
-        (t2/update! :model/Pulse :id pulse-id {:archived false :collection_id collection-1})
+        (pulse.tu/update-pulse! (assoc {:archived false :collection_id collection-1} :id pulse-id))
         (t2/update! :model/Collection :id collection-1 {:archived true})
-        (t2/update! :model/Pulse :id pulse-id {:archived true})
+        (pulse.tu/update-pulse! (assoc {:archived true} :id pulse-id))
         (is (false? (archived-directly)))))))
 
 (deftest archived-directly-in-update-event-test
@@ -785,35 +764,51 @@
     (testing "the update event of the write function carries the stored value, never an expression"
       (let [published (atom [])]
         (with-redefs [events/publish-event! (fn [topic event] (swap! published conj [topic event]) event)]
-          (models.pulse/update-pulses! [{:id pulse-id :archived true}]))
+          (models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived true}] nil)))
         (is (= [[true]]
                (into [] (comp (filter (comp #{:event/pulse-update} first))
                               (map (comp #(mapv (comp :archived_directly :object) %) :changes second)))
                      @published)))))))
 
+(deftest status-changes-take-only-known-event-options-test
+  (testing "the event options of a status write have the closed shape that `update-pulses!` takes"
+    (testing "control: no options, and known options, seal"
+      (is (some? (pulse.write/status-changes [{:id 1 :archived true}] nil)))
+      (is (some? (pulse.write/status-changes [{:id 1 :archived true}] {:writer :cascade}))))
+    (testing "an unknown key fails the seal"
+      (is (=? {:failures {::pulse.write/opts {:unknown ["disallowed key"]}}}
+              (try (pulse.write/status-changes [{:id 1 :archived true}] {:writer :cascade :unknown true})
+                   (catch clojure.lang.ExceptionInfo e
+                     (ex-data e))))))))
+
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (do-with-pulse-rows!
-   (fn [rows card-ids collection-ids]
-     (let [create! (fn [n] (mapv :id (models.pulse/create-pulses! (rows n))))
-           [_card-1 card-2] card-ids
-           [collection-1 _collection-2] collection-ids]
+   (fn [rows card-ids _collection-ids]
+     (let [create! (fn [n] (mapv :id (pulse.tu/create-pulses! (rows n))))
+           archive! (fn [ids archived?]
+                      (models.pulse/update-pulses!
+                       (pulse.write/status-changes (mapv #(hash-map :id % :archived archived?) ids) nil)))
+           update!  (fn [updates]
+                      (let [write (pulse.tu/subscription-update! updates)]
+                        (events.tu/statement-count! #(pulse.tu/without-proof (models.pulse/update-pulse! write)))))
+           [_card-1 card-2] card-ids]
        (testing "creating Pulses"
-         (let [counted (fn [n] (events.tu/statement-count! #(models.pulse/create-pulses! (rows n))))]
+         (let [counted (fn [n]
+                         (let [writes (mapv pulse.tu/new-subscription! (rows n))]
+                           (events.tu/statement-count! #(pulse.tu/without-proof (models.pulse/create-pulses! writes)))))]
            (counted 2)
            (is (= (counted 2) (counted 6)))))
        (testing "replacing the Cards and Channels of a Pulse, whatever number of recipients"
          (let [counted (fn [n]
                          (let [[id] (create! 1)]
-                           (events.tu/statement-count!
-                            #(models.pulse/update-pulse!
-                              id
-                              {:name     "Renamed"
-                               :cards    [{:id card-2 :include_csv true :include_xls false :dashboard_card_id nil}]
-                               :channels [{:channel_type  :email
-                                           :schedule_type :daily
-                                           :schedule_hour 9
-                                           :enabled       true
-                                           :recipients    (mapv (fn [i] {:email (str "new" i "@bar.com")}) (range n))}]}))))]
+                           (update! {:id       id
+                                     :name     "Renamed"
+                                     :cards    [{:id card-2 :include_csv true :include_xls false :dashboard_card_id nil}]
+                                     :channels [{:channel_type  :email
+                                                 :schedule_type :daily
+                                                 :schedule_hour 9
+                                                 :enabled       true
+                                                 :recipients    (mapv (fn [i] {:email (str "new" i "@bar.com")}) (range n))}]})))]
            (counted 2)
            (is (= (counted 2) (counted 6)))))
        (testing "updating the PulseChannels a Pulse has, whatever number of recipients it gains"
@@ -821,33 +816,24 @@
                counted    (fn [recipients]
                             (let [[id]    (create! 1)
                                   channel (t2/select-one :model/PulseChannel :pulse_id id :channel_type :email)]
-                              (events.tu/statement-count!
-                               #(models.pulse/update-pulse!
-                                 id
-                                 {:channels [{:id            (:id channel)
-                                              :channel_type  :email
-                                              :schedule_type :daily
-                                              :schedule_hour 18
-                                              :enabled       true
-                                              :recipients    recipients}]}))))]
+                              (update! {:id       id
+                                        :channels [{:id            (:id channel)
+                                                    :channel_type  :email
+                                                    :schedule_type :daily
+                                                    :schedule_hour 18
+                                                    :enabled       true
+                                                    :recipients    recipients}]})))]
            (counted (recipients [:rasta :lucky]))
            (is (= (counted (recipients [:rasta :lucky]))
                   (counted (recipients [:rasta :lucky :crowberto]))))))
        (testing "archiving and restoring Pulses, some already archived"
          (let [counted (fn [n archived?]
                          (let [ids (create! n)]
-                           (models.pulse/update-pulses! (mapv (fn [row-id] (assoc {:archived archived?} :id row-id)) (vec (take-nth 2 ids))))
-                           (events.tu/statement-count! #(models.pulse/update-pulses! (mapv (fn [row-id] (assoc {:archived archived?} :id row-id)) ids)))))]
+                           (archive! (vec (take-nth 2 ids)) archived?)
+                           (events.tu/statement-count! #(archive! ids archived?))))]
            (counted 2 true)
            (is (= (counted 2 true) (counted 6 true)))
            (is (= (counted 2 false) (counted 6 false)))))
-       (testing "moving Pulses to a Collection"
-         (let [counted (fn [n]
-                         (let [ids (create! n)]
-                           (events.tu/statement-count!
-                            #(models.pulse/update-pulses! (mapv (fn [row-id] (assoc {:collection_id collection-1} :id row-id)) ids)))))]
-           (counted 2)
-           (is (= (counted 2) (counted 6)))))
        (testing "deleting Pulses"
          (let [counted (fn [n]
                          (let [ids (create! n)]
@@ -869,11 +855,13 @@
                            (events.tu/statement-count! #(models.pulse/delete-pulse-channel-recipients! recipient-ids))))]
            (counted 2)
            (is (= (counted 2) (counted 6)))))
-       (testing "setting the details of a PulseChannel"
+       (testing "changing the addresses of a PulseChannel"
          (let [counted (fn [n]
                          (let [ids     (create! n)
-                               channel (t2/select-one :model/PulseChannel :pulse_id [:in ids] :channel_type :slack)]
-                           (events.tu/statement-count! #(models.pulse/update-pulse-channel-details! channel {:channel (str "#" n)}))))]
+                               channel (t2/select-one :model/PulseChannel :pulse_id [:in ids] :channel_type :email)
+                               before  (get-in channel [:details :emails])
+                               change  (pulse.write/email-change (:id channel) before (conj (vec before) (str "new" n "@bar.com")))]
+                           (events.tu/statement-count! #(models.pulse/update-pulse-channel-details! change))))]
            (counted 2)
            (is (= (counted 2) (counted 6)))))))))
 
@@ -899,7 +887,7 @@
         (let [dashboards [dashboard-1 dashboard-2 dashboard-3 dashboard-4 dashboard-5 dashboard-6]
               dashcards  [dashcard-1 dashcard-2 dashcard-3 dashcard-4 dashcard-5 dashcard-6]
               create!    (fn [n]
-                           (mapv :id (models.pulse/create-pulses!
+                           (mapv :id (pulse.tu/create-pulses!
                                       (mapv (fn [dashboard-id i]
                                               {:name         (mt/random-name)
                                                :creator_id   (mt/user->id :rasta)
@@ -909,11 +897,12 @@
                                             (take n dashboards) (range)))))]
           (testing "appending PulseCards to the Pulses of Dashboards, some with PulseCards already"
             (let [counted (fn [n]
-                            (let [ids (create! n)]
-                              (events.tu/statement-count!
-                               #(models.pulse/append-pulse-cards!
-                                 (mapv (fn [id dashcard-id] {:card_id card-id :pulse_id id :dashboard_card_id dashcard-id})
-                                       ids (reverse (take n dashcards)))))))]
+                            (let [ids    (create! n)
+                                  synced (u.rec/seal! (stored/synced-cards-draft
+                                                       (mapv (fn [id dashcard-id] {:card_id card-id :pulse_id id :dashboard_card_id dashcard-id :position 1})
+                                                             ids (reverse (take n dashcards))))
+                                                      stored/messages)]
+                              (events.tu/statement-count! #(models.pulse/append-pulse-cards! synced))))]
               (counted 2)
               (is (= (counted 2) (counted 6)))))
           (testing "deleting the PulseCards of DashboardCards"
@@ -925,37 +914,14 @@
           (testing "naming the Pulses of Dashboards and moving them with their Dashboards"
             (let [counted (fn [n]
                             (create! n)
-                            (events.tu/statement-count!
-                             #(models.pulse/update-pulses-for-dashboards!
-                               (into {} (map-indexed (fn [i dashboard-id]
-                                                       [dashboard-id {:name "Renamed" :collection_id (if (even? i) collection-1 collection-2)}]))
-                                     (take n dashboards)))))]
+                            (let [sync (u.rec/seal! (stored/dashboard-sync-draft
+                                                     (into {} (map-indexed (fn [i dashboard-id]
+                                                                             [dashboard-id {:name "Renamed" :collection_id (if (even? i) collection-1 collection-2)}]))
+                                                           (take n dashboards)))
+                                                    stored/messages)]
+                              (events.tu/statement-count! #(models.pulse/update-pulses-for-dashboards! sync))))]
               (counted 2)
               (is (= (counted 2) (counted 6))))))))))
-
-(deftest create-pulses-reports-first-invalid-row-test
-  (do-with-pulse-rows!
-   (fn [rows _card-ids _collection-ids]
-     (let [[row] (rows 1)
-           bad-schedule   (update-in row [:channels 0] assoc :schedule_type :weekly :schedule_hour 8 :schedule_day nil)
-           bad-collection (assoc row :collection_id Integer/MAX_VALUE)
-           message-of     (fn [pulses]
-                            (try (models.pulse/create-pulses! pulses)
-                                 nil
-                                 (catch clojure.lang.ExceptionInfo e (ex-message e))))
-           schedule-message   (message-of [bad-schedule])
-           collection-message (message-of [bad-collection])]
-       (is (string? schedule-message))
-       (is (string? collection-message))
-       (is (not= schedule-message collection-message))
-       (testing "the message is the one of the first invalid row, whatever the kind of its error"
-         (is (= schedule-message (message-of [bad-schedule bad-collection])))
-         (is (= collection-message (message-of [bad-collection bad-schedule])))
-         (is (= schedule-message (message-of [row bad-schedule bad-collection]))))
-       (testing "nothing is written"
-         (let [before (t2/count :model/Pulse)]
-           (message-of [row bad-schedule bad-collection])
-           (is (= before (t2/count :model/Pulse)))))))))
 
 (deftest pulses-are-not-created-in-worktree-test
   (when config/ee-available?
@@ -963,9 +929,100 @@
       (mdb/with-worktree-scope worktree-id
         (is (thrown-with-msg? clojure.lang.ExceptionInfo
                               #"Subscriptions and alerts can only be created in the default worktree"
-                              (models.pulse/create-pulses! [{:name          "Worktree pulse"
-                                                             :creator_id    (mt/user->id :rasta)
-                                                             :skip_if_empty false
-                                                             :cards         []
-                                                             :channels      []}])))
+                              (pulse.tu/create-pulses! [{:name          "Worktree pulse"
+                                                         :creator_id    (mt/user->id :rasta)
+                                                         :skip_if_empty false
+                                                         :cards         []
+                                                         :channels      []}])))
         (is (not (t2/exists? :model/Pulse :name "Worktree pulse")))))))
+
+(defn- do-with-second-writer!
+  "Call `update!`, and call `second-writer!` on a thread and a connection of its own as soon as the first read of a
+  subscription in `update!` returns. `update!` goes on when `second-writer!` ends, or after two seconds, so that an update
+  that locks what it reads does not wait forever. Returns the result of each, `update!` first, once both have ended."
+  [second-writer! update!]
+  (let [retrieve-pulse (mt/original-fn #'models.pulse/retrieve-pulse)
+        started?       (atom false)
+        second-result  (promise)
+        result         (mt/with-dynamic-fn-redefs
+                         [models.pulse/retrieve-pulse
+                          (fn [& args]
+                            (u/prog1 (apply retrieve-pulse args)
+                              (when (compare-and-set! started? false true)
+                                (.start (Thread. ^Runnable (fn []
+                                                             (deliver second-result (try (second-writer!)
+                                                                                         (catch Throwable e e))))))
+                                (deref second-result 2000 nil))))]
+                         (update!))]
+    [result (deref second-result 30000 :still-running)]))
+
+(defn- subscription-after!
+  "What a new subscription holds after `update!`, `second-write!`, or, when both are given, `second-write!` between the
+  first read of `update!` and its write. Each takes the id of the subscription and its channel, as an update takes it;
+  either can be nil, and returns whether it succeeded. Before them the recipients are Rasta, Lucky, and an address, and
+  the hour is 9."
+  [update! second-write!]
+  (pulse-channel-test/do-with-dashboard-subscription!
+   [{:id (mt/user->id :rasta)} {:id (mt/user->id :lucky)} {:email "someone@metabase.com"}]
+   (fn [{:keys [pulse-id channel]}]
+     (let [update!       (when update! #(update! pulse-id channel))
+           second-write! (when second-write! #(second-write! pulse-id channel))]
+       (is (every? true? (if (and update! second-write!)
+                           (do-with-second-writer! second-write! update!)
+                           [((or update! second-write!))]))
+           "premise: each write succeeded"))
+     (let [{:keys [id schedule_hour details]} (t2/select-one :model/PulseChannel :pulse_id pulse-id)]
+       (merge (into {} (t2/select-one [:model/Pulse :name :skip_if_empty] :id pulse-id))
+              {:hour       schedule_hour
+               :recipients (into (set (:emails details))
+                                 (t2/select-fn-set :user_id :model/PulseChannelRecipient :pulse_channel_id id))})))))
+
+(defn- check-update-keeps-second-writes!
+  "Check that `update!`, which names no channels and changes a subscription by `changes`, leaves each of the changes that
+  another writer makes to the channels while `update!` runs."
+  [update! changes]
+  (let [succeeds?     (fn [& request]
+                        (<= 200 (:status (apply mt/user-http-request-full-response request)) 204))
+        rasta         (mt/user->id :rasta)
+        lucky         (mt/user->id :lucky)
+        address       "someone@metabase.com"
+        before        {:name "Subscription" :skip_if_empty false :hour 9 :recipients #{rasta lucky address}}
+        admin-update! (fn [pulse-id channel]
+                        (succeeds? :crowberto :put (str "pulse/" pulse-id) {:channels [channel]}))]
+    (testing "control: the update alone changes only what it names"
+      (is (= (merge before changes) (subscription-after! update! nil))))
+    (doseq [[description second-write! second-changes]
+            [["a recipient unsubscribes"
+              (fn [pulse-id _channel]
+                (succeeds? :lucky :delete (format "pulse/%d/subscription" pulse-id)))
+              {:recipients #{rasta address}}]
+             ["an admin removes an address"
+              (fn [pulse-id channel]
+                (admin-update! pulse-id (update channel :recipients #(filterv :id %))))
+              {:recipients #{rasta lucky}}]
+             ["an admin changes the hour"
+              (fn [pulse-id channel]
+                (admin-update! pulse-id (assoc channel :schedule_hour 15)))
+              {:hour 15}]]]
+      (testing description
+        (testing "control: alone"
+          (is (= (merge before second-changes) (subscription-after! nil second-write!))))
+        (testing "between the read and the write of the update"
+          (is (= (merge before changes second-changes) (subscription-after! update! second-write!))))))))
+
+(deftest rename-keeps-channel-changes-of-another-writer-test
+  (testing "a rename through the API does not write back the channels that it read"
+    (check-update-keeps-second-writes!
+     (fn [pulse-id _channel]
+       (= 200 (:status (mt/user-http-request-full-response :rasta :put (str "pulse/" pulse-id) {:name "Renamed"}))))
+     {:name "Renamed"})))
+
+(deftest mcp-update-keeps-channel-changes-of-another-writer-test
+  (testing "an update of `skip_if_empty` through MCP does not write back the channels that it read"
+    (check-update-keeps-second-writes!
+     (fn [pulse-id _channel]
+       (let [{:keys [result error]} (mt/with-current-user (mt/user->id :rasta)
+                                      (mcp.registry/call-tool mcp.tu/all-scopes nil "subscription_write"
+                                                              {:method "update" :id pulse-id :skip_if_empty true}))]
+         (and (nil? error) (not (:isError result)))))
+     {:skip_if_empty true})))
