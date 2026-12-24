@@ -122,6 +122,8 @@ Static embeds (also called signed embeds) put a signed JWT in an iframe URL, lik
 
 Existing static embeds keep working. For items published with static embedding, the embed modal still offers **Use static embedding instead**. Their hash parameters are the same as the ones for public embeds, which are listed in [Appearance parameters](./public-links.md#appearance-parameters). To put filter values in the URL, see [Parameters in iframe embeds](./parameters.md#parameters-in-iframe-embeds).
 
+A static embed can't refresh its token. Once the token's expiration (`exp`) passes, the embed can't load fresh data until your server signs a new token and your page loads the iframe with it. Guest embeds can [fetch fresh tokens from your server](./guest-embedding.md#refreshing-or-initializing-the-jwt-from-your-server) once you set up a token endpoint.
+
 To migrate a static embed to a guest embed:
 
 - Keep your server-side signing code. The token payload (`resource`, `params`, and `exp`) is the same.
