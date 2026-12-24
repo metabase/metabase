@@ -68,12 +68,12 @@
 (deftest ^:parallel prompt-includes-sql-sections-when-permitted-test
   (let [rendered (render-internal-template all-yes-perms)]
     (testing "SQL section is included"
-      (is (re-find #"# Writing SQL" rendered)))))
+      (is (re-find #"(?m)^# SQL$" rendered)))))
 
 (deftest ^:parallel prompt-excludes-sql-sections-when-not-permitted-test
   (let [rendered (render-internal-template no-sql-perms)]
     (testing "SQL section is excluded"
-      (is (not (re-find #"# Writing SQL" rendered))))
+      (is (not (re-find #"(?m)^# SQL$" rendered))))
     (testing "explicit denial for SQL is included"
       (is (re-find #"You cannot write SQL" rendered)))
     (testing "denial suggests NLQ as alternative"
@@ -83,7 +83,7 @@
   (testing "SQL permission alone does not render SQL guidance when no SQL write tool is active
            (the tools are capability-gated, so the prompt must not cite tools/skills that are absent)"
     (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query"])]
-      (is (not (re-find #"# Writing SQL" rendered)))
+      (is (not (re-find #"(?m)^# SQL$" rendered)))
       (is (re-find #"You cannot write SQL" rendered)))))
 
 (deftest ^:parallel prompt-gates-nql-section-test
@@ -99,17 +99,25 @@
       (is (re-find #"offer to write SQL for them instead" without-nql)))))
 
 (deftest ^:parallel prompt-gates-other-tools-section-test
-  (let [with-other    (render-internal-template all-yes-perms)
+  (let [with-other    (render-internal-template all-yes-perms (conj active-sql-tool-names "write_dashboard"))
         without-other (render-internal-template
                        {:permission/metabot-sql-generation :yes
                         :permission/metabot-nlq            :yes
                         :permission/metabot-other-tools    :no})]
-    (testing "dashboard guidance included when permitted"
-      (is (re-find #"X-ray auto-generated dashboards" with-other)))
+    (testing "the internal prompt has no X-ray routing rule; the v2 text leaves it out"
+      (is (not (re-find #"X-ray auto-generated dashboards" with-other))))
     (testing "dashboard guidance excluded when not permitted"
       (is (not (re-find #"X-ray auto-generated dashboards" without-other))))
-    (testing "explicit denial for other tools is included when not permitted"
-      (is (re-find #"You cannot create dashboards or documents" without-other)))))
+    (testing "explicit denial for other tools is included only when not permitted"
+      (is (not (re-find #"You cannot create dashboards or documents" with-other)))
+      (is (re-find #"You cannot create dashboards or documents" without-other))))
+  (testing "a discovery-only user can X-ray only with other tools"
+    (let [discovery-perms {:permission/metabot-sql-generation :no
+                           :permission/metabot-nlq            :no}]
+      (is (re-find #"You can still X-ray"
+                   (render-internal-template (assoc discovery-perms :permission/metabot-other-tools :yes))))
+      (is (not (re-find #"You can still X-ray"
+                        (render-internal-template (assoc discovery-perms :permission/metabot-other-tools :no))))))))
 
 (deftest ^:parallel prompt-gates-query-tools-sections-test
   (let [with-queries    (render-internal-template all-yes-perms)
@@ -118,15 +126,15 @@
                           :permission/metabot-nlq            :no
                           :permission/metabot-other-tools    :yes})]
     (testing "query-focused sections included when NLQ or SQL is available"
-      ;; the grounding + MBQL-shape includes only render inside the query-tools branch
+      ;; the results and query-shape sections only render inside the query-tools branch
       (is (re-find #"you cannot see query results" with-queries))
-      (is (re-find #"MBQL shape rules" with-queries)))
+      (is (re-find #"# Query shape" with-queries)))
     (testing "query-focused sections excluded when neither NLQ nor SQL is available"
-      (is (not (re-find #"MBQL shape rules" without-queries)))
+      (is (not (re-find #"# Query shape" without-queries)))
       (is (re-find #"Discovery only" without-queries)))
     (testing "general sections remain even without query tools"
       (is (re-find #"data analysis assistant" without-queries))
-      (is (re-find #"Communicating with the user" without-queries))
+      (is (re-find #"\*\*Links:\*\*" without-queries))
       (is (re-find #"Finding data" without-queries)))
     (testing "explicit denial for query tools is included"
       (is (re-find #"You cannot build queries" without-queries)))
@@ -138,12 +146,12 @@
   (let [rendered (render-internal-template all-no-perms)]
     (testing "core prompt structure still renders"
       (is (re-find #"data analysis assistant" rendered))
-      (is (re-find #"Communicating with the user" rendered)))
+      (is (re-find #"\*\*Links:\*\*" rendered)))
     (testing "all gated sections are excluded"
-      (is (not (re-find #"MBQL shape rules" rendered)))
+      (is (not (re-find #"# Query shape" rendered)))
       (is (not (re-find #"Natural-language querying is your default" rendered)))
       (is (not (re-find #"X-ray auto-generated dashboards" rendered)))
-      (is (not (re-find #"# Writing SQL" rendered))))
+      (is (not (re-find #"(?m)^# SQL$" rendered))))
     (testing "denial messages are present"
       (is (re-find #"You cannot build queries" rendered))
       (is (re-find #"You cannot create dashboards or documents" rendered)))))
@@ -151,7 +159,7 @@
 (deftest ^:parallel defaults-to-no-permissions-when-unbound-test
   (testing "when *current-user-metabot-permissions* is nil, defaults exclude everything"
     (let [rendered (render-internal-template nil)]
-      (is (not (re-find #"MBQL shape rules" rendered)))
+      (is (not (re-find #"# Query shape" rendered)))
       (is (not (re-find #"Natural-language querying is your default" rendered)))
       (is (not (re-find #"X-ray auto-generated dashboards" rendered)))
       (is (re-find #"You cannot build queries" rendered))
@@ -303,9 +311,15 @@
       (let [rendered (render-template "internal.selmer" all-yes-perms)]
         (is (not (re-find #"NLQ only instruction" rendered)))))))
 
+(def ^:private v2-exempt-templates
+  "The query templates that leave out the save rule and the \"don't mention your tools\" rule. The v2 text of
+  internal.selmer leaves both out, by the decision of the change that made it the production prompt. Every build
+  result still gives the save rule ([[metabase.metabot.tools.shared.instructions/not-saved-instruction]])."
+  #{"internal.selmer"})
+
 (deftest ^:parallel every-query-prompt-has-the-save-rule-test
   (testing "every prompt that builds queries tells the model when it can say that something is saved"
-    (doseq [template query-templates]
+    (doseq [template (remove v2-exempt-templates query-templates)]
       (testing template
         (is (re-find #"Say that it is saved only when a tool result says that it was saved"
                      (render-template template all-yes-perms active-sql-tool-names)))))))
@@ -333,35 +347,32 @@
       (is (re-find #"The one exception is a card on the dashboard the user is viewing" rendered))))
   (testing "with run_query the model is told how to read results"
     (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
-      (is (re-find #"# You can see results only by running a query" rendered))
-      (is (re-find #"To read a saved question or model, run it with `run_query`" rendered))
-      (is (re-find #"Every call to `construct_notebook_query` takes `show_chart`" rendered))
-      (is (re-find #"Pass `show_chart: true` when the user asked to see the data" rendered))
+      (is (re-find #"# Running queries" rendered))
+      (is (re-find #"Run a query when your answer states a value" rendered))
+      (is (re-find #"Pass `show_chart: false` for lookups" rendered))
       (is (not (re-find #"you cannot see query results" rendered)))
       (is (not (re-find #"run_dashboard_card" rendered)))))
-  (testing "with run_query and the dashboard card runner, the model is told which one applies dashboard filters"
+  (testing "with run_query and the dashboard card runner, the prompt has no card text"
+    ;; The run_dashboard_card tool description says which tool applies the dashboard's filters.
     (let [rendered (render-internal-template all-yes-perms
                                              ["construct_notebook_query" "run_query" "run_dashboard_card"])]
-      (is (re-find #"\n\nTo read a card on the dashboard the user is viewing[^\n]*\n\n" rendered))
-      (is (re-find #"or a dashboard are not applied when you run its query with `run_query`" rendered)))))
+      (is (not (re-find #"To read a card on the dashboard the user is viewing" rendered)))
+      (is (not (re-find #"or a dashboard are not applied when you run its query with `run_query`" rendered))))))
 
 (deftest ^:parallel prompt-answers-questions-about-the-screen-from-it-test
   (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
-    (testing "with run_query, a request to analyze or explain what the user is viewing is answered from that query"
-      (is (re-find #"When the user asks you to analyze or explain what they are viewing" rendered))
-      (is (re-find #"answer from the query on their screen and don't build another one" rendered)))
+    (testing "with run_query, a request about what the user is viewing is answered from that query"
+      (is (re-find #"When the user asks about what they're viewing" rendered))
+      (is (re-find #"answer from the query on their screen rather than building another" rendered)))
     (testing "an answer from rows that were cut off says so and offers a query over all of them"
-      (is (re-find #"If only its first rows are shown, say that your answer covers only those rows" rendered))
-      (is (re-find #"offer a query that computes the answer over all of them" rendered)))
-    (testing "a chart that needs a measure the query lacks still gets a query that computes it"
-      (is (re-find #"a pie of a list with no numeric column, also gets a query that computes the measure" rendered))))
+      (is (re-find #"If you read only its first rows, say so and offer a query over all of them" rendered))))
   (testing "without run_query it can't read that query, so it is not told to"
     (is (not (re-find #"answer from the query on their screen"
                       (render-internal-template all-yes-perms ["construct_notebook_query"]))))))
 
 (deftest ^:parallel prompt-keeps-tools-out-of-answers-test
+  ;; internal.selmer is not in the list: see [[v2-exempt-templates]].
   (doseq [template ["embedding-next.selmer"
-                    "internal.selmer"
                     "natural-language-querying-fallback.selmer"
                     "natural-language-querying-only.selmer"]]
     (testing template
@@ -373,28 +384,25 @@
       (mt/with-temporary-setting-values [metabot-sql-execution-enabled? false]
         (let [rendered (render-internal-template all-yes-perms tools)]
           (is (re-find #"`run_query` runs notebook queries only" rendered))
-          (is (not (re-find #"Every call to [^.]*`create_sql_query`" rendered)))
-          (is (not (re-find #"write SQL with `create_sql_query` and run it" rendered))))))
+          (is (not (re-find #"then `run_query`" rendered))))))
     (testing "with SQL execution on the model is told to prefer the notebook and run SQL for shapes it can't express"
       (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
         (let [rendered (render-internal-template all-yes-perms tools)]
           (is (re-find #"Prefer a notebook query" rendered))
-          (is (re-find #"write SQL with `create_sql_query` and run it with `run_query`" rendered))
-          (is (re-find (re-pattern (str "Every call to `construct_notebook_query`, `create_sql_query`,"
-                                        " `edit_sql_query` or `replace_sql_query` takes `show_chart`"))
-                       rendered))
+          (is (re-find #"`create_sql_query`, then `run_query`" rendered))
+          (is (re-find #"Pass `show_chart: false` for lookups" rendered))
           (is (not (re-find #"notebook queries only" rendered)))
-          (is (re-find #"A count or total of 0 is a real answer" rendered)))))
+          (is (re-find #"No rows, or a 0" rendered)))))
     (testing "without the SQL tools the setting does not tell the model to write SQL"
       (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
         (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
           (is (re-find #"`run_query` runs notebook queries only" rendered))
-          (is (not (re-find #"write SQL with `create_sql_query`" rendered))))))
+          (is (not (re-find #"then `run_query`" rendered))))))
     (testing "without Metabot's SQL generation permission the setting does not tell the model to run SQL"
       (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
         (let [rendered (render-internal-template no-sql-perms tools)]
           (is (re-find #"`run_query` runs notebook queries only" rendered))
-          (is (not (re-find #"write SQL with `create_sql_query`" rendered))))))
+          (is (not (re-find #"then `run_query`" rendered))))))
     (testing "without the agent:sql:run scope the setting does not tell the model to run SQL"
       (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
         (binding [scope/*current-user-metabot-permissions* all-yes-perms
@@ -402,11 +410,14 @@
           (let [rendered (prompts/build-system-message-content
                           {:prompt-template "internal.selmer"} {} (zipmap tools (repeat nil)) [])]
             (is (re-find #"`run_query` runs notebook queries only" rendered))
-            (is (not (re-find #"write SQL with `create_sql_query`" rendered)))))))))
+            (is (re-find #"(?m)^# SQL$" rendered))
+            (is (not (re-find #"then `run_query`" rendered)))))))))
 
 (deftest every-results-template-follows-sql-execution-test
   (doseq [template query-templates
-          [sql-on? expected] [[true #"write SQL with `create_sql_query` and run it"]
+          [sql-on? expected] [[true (if (= "internal.selmer" template)
+                                      #"`create_sql_query`, then `run_query`"
+                                      #"write SQL with `create_sql_query` and run it")]
                               [false #"`run_query` runs notebook queries only"]]]
     (testing (str template ", SQL execution " (if sql-on? "on" "off"))
       (mt/with-temporary-setting-values [metabot-sql-execution-enabled? sql-on?]
@@ -445,16 +456,17 @@
       (testing "and with SQL execution on, the model is told to get values by writing SQL and running it"
         (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
           (let [rendered (render-internal-template all-yes-perms tools)]
-            (is (re-find #"# You can see results only by running a query" rendered))
+            (is (re-find #"# Running queries" rendered))
+            (is (re-find #"Run a query when your answer states a value" rendered))
             (is (re-find #"When the answer needs a value, write SQL with `create_sql_query` and run it with `run_query`"
                          rendered))
-            (is (re-find #"# Writing SQL" rendered))
+            (is (re-find #"(?m)^# SQL$" rendered))
             (is (re-find #"You cannot use natural language querying" rendered))
             (is (not (re-find #"construct_notebook_query" rendered)))
             (is (not (re-find #"source-card" rendered)))
             (is (not (re-find #"Prefer a notebook query" rendered)))
             (is (not (re-find #"notebook queries only" rendered)))
-            (is (not (re-find #"MBQL shape rules" rendered)))
+            (is (not (re-find #"# Query shape" rendered)))
             (is (not (re-find #"Natural-language querying is your default" rendered)))
             (is (re-find #"build one query for each database and run each one with `run_query`" rendered)))))
       (testing "and with SQL execution off, run_query can read nothing, so the model is told it can't see results"
@@ -466,8 +478,8 @@
             (is (not (re-find #"run_query" rendered)))))))))
 
 (deftest ^:parallel sample-value-rule-test
-  (testing "grounding snippet: every query template includes it (see every-query-prompt-has-the-save-rule-test)"
-    (let [rendered (render-template "internal.selmer" all-yes-perms active-sql-tool-names)]
+  (testing "grounding snippet, through embedding-next.selmer, one of the templates that include it"
+    (let [rendered (render-template "embedding-next.selmer" all-yes-perms active-sql-tool-names)]
       (testing "a group-by alone needs no read"
         (is (str/includes? rendered "A group-by alone needs no samples"))
         (is (not (str/includes? rendered "filter or group by a categorical field"))))
@@ -479,6 +491,12 @@
         (is (str/includes? rendered "don't pick by name resemblance"))
         (is (str/includes? rendered "a query that silently returns zero rows"))
         (is (str/includes? rendered "For numeric, date, or free-text fields")))))
+  (testing "internal.selmer: the v2 grounding text, as the evals measured it"
+    (let [rendered (render-template "internal.selmer" all-yes-perms active-sql-tool-names)]
+      (is (str/includes? rendered (str "Before you filter or group on a categorical literal, read that field's sample"
+                                       " values; a table read doesn't include them.")))
+      (is (str/includes? rendered "Numeric and date conditions need no check."))
+      (is (not (str/includes? rendered "A group-by alone needs no samples")))))
   (doseq [template ["natural-language-querying-only.selmer"
                     ;; https://github.com/metabase/metabase/pull/83372 deletes this template;
                     ;; drop it from the list then.
