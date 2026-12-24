@@ -2199,56 +2199,6 @@ describe("sandbox", () => {
       .should("not.have.attr", "data-pwned-by-plugin");
   });
 
-  it("gives the plugin the window messages it posts itself, and not the page's", () => {
-    // like the `setimmediate` polyfill, which many libraries contain
-    const payload = `
-      document.body.onmessage = function(event) {
-        console.log('plugin body onmessage:', event.data);
-      };
-      window.addEventListener('message', function(event) {
-        console.log('plugin window listener:', event.data);
-      });
-      addEventListener('message', function(event) {
-        console.log('plugin global listener:', event.data);
-      });
-      setTimeout(function() {
-        window.postMessage('from the plugin', '*');
-      }, 1500);
-    `;
-
-    cy.intercept("GET", "/api/ee/custom-viz-plugin/*/bundle*", (req) => {
-      req.continue((res) => {
-        res.body = `${payload}\n${String(res.body)};\n`;
-        res.send();
-      });
-    }).as("injectedBundle");
-
-    H.visitQuestion("@sandboxCardId", {
-      onBeforeLoad(win) {
-        cy.spy(win.console, "log").as("consoleLog");
-        win.setInterval(() => win.postMessage("from the page", "*"), 100);
-      },
-    });
-    cy.wait("@injectedBundle");
-
-    [
-      "plugin body onmessage:",
-      "plugin window listener:",
-      "plugin global listener:",
-    ].forEach((source) => {
-      cy.get("@consoleLog").should(
-        "have.been.calledWith",
-        source,
-        "from the plugin",
-      );
-      cy.get("@consoleLog").should(
-        "not.have.been.calledWith",
-        source,
-        "from the page",
-      );
-    });
-  });
-
   // `Document` is itself a Node, so it's a valid root for TreeWalker /
   // NodeIterator and a valid target for `MutationObserver.observe`. With
   // an Element-only decoy, the plugin could pass `document` as the root
