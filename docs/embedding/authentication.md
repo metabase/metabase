@@ -86,6 +86,8 @@ Update the config in your frontend code to point to your backend's authenticatio
 
 ## If your frontend and backend don't share a domain, you need to enable CORS
 
+By default, the SDK calls your backend's JWT endpoint from the browser, and sends your app's cookies with the request. If your frontend and your backend are on different domains, your backend needs to allow cross-origin requests (CORS) from your frontend, with credentials. Your Metabase needs CORS too: see [Allow your domain in CORS](#allow-your-domain-in-cors).
+
 You can add some middleware in your backend to handle cross-domain requests.
 
 ```js
@@ -293,7 +295,19 @@ If you want to embed Metabase in another domain (say, if Metabase is hosted at `
 
 ### Allow your domain in CORS
 
-Go to **Embedding hub** > **Security** and add your embedding domain under **Cross-Origin Resource Sharing (CORS)** (such as `https://*.example.com`).
+The SDK calls your Metabase from the browser. With JWT, the first call sends the JWT from your backend to Metabase in a `POST` request to `/auth/sso`. The browser blocks Metabase's responses unless your app's origin is in Metabase's CORS list. To add your app's origin:
+
+1. Go to _Embedding hub > Security_.
+2. Under **Cross-Origin Resource Sharing (CORS)**, add the origins of your app, separated by spaces, such as `https://app.example.com https://*.example.com`.
+
+Metabase matches your app's origin against each origin in the list like this:
+
+- **Protocol**: An origin without a protocol, like `app.example.com`, allows both `http` and `https`.
+- **Subdomains**: `*.example.com` allows each subdomain of `example.com`, but not `example.com` itself. To allow both, add both.
+- **Port**: Add the port only when your app's URL has one, like `https://app.example.com:8443`. To allow any port, use `:*`.
+- **Localhost**: Metabase allows `localhost` on any port, unless you set the [`MB_DISABLE_CORS_ON_LOCALHOST`](../configuring-metabase/environment-variables.md#mb_disable_cors_on_localhost) environment variable to `true`.
+
+On self-hosted Metabases, you can also set the origins with the [`MB_EMBEDDING_APP_ORIGINS_SDK`](../configuring-metabase/environment-variables.md#mb_embedding_app_origins_sdk) environment variable.
 
 ### Configure session cookies when testing locally
 
