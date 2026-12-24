@@ -44,6 +44,10 @@ import {
   startMockOidcServer,
   stopMockOidcServer,
 } from "./helpers/e2e-mock-oidc-tasks";
+import {
+  rememberRestoreTimeoutFromLogs,
+  reportRestoreTimeout,
+} from "./restore-diagnostics";
 
 const createBundler = require("@bahmutov/cypress-esbuild-preprocessor"); // This function is called when a project is opened or re-opened (e.g. due to the project's config changing)
 const coverageTask = require("@cypress/code-coverage/task");
@@ -246,6 +250,15 @@ const defaultConfig = {
     if (isCI) {
       installLogsPrinter(on, {
         printLogsToConsole: "never",
+        collectTestLogs(_context, messages) {
+          rememberRestoreTimeoutFromLogs(
+            messages,
+            config.testingType === "component"
+              ? config.expose.BACKEND_URL
+              : config.baseUrl,
+            BACKEND_PORT,
+          );
+        },
       });
     }
 
@@ -352,8 +365,10 @@ const defaultConfig = {
     process.env.CYPRESS_RETRIES = String(resolvedRetries);
 
     on("after:spec", async (spec, results) => {
-      // Report failures to ci-conductor mid-run (no-ops unless configured).
       if (isCI) {
+        reportRestoreTimeout(results, BACKEND_PORT);
+
+        // Report failures to ci-conductor mid-run (no-ops unless configured).
         // Reporting to ci-conductor must NEVER break the test run, so this is
         // a hard backstop around everything — extraction, payload build, and
         // the request. The reporter also handles its own errors internally.
