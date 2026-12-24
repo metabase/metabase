@@ -94,3 +94,11 @@ Here's an incomplete list of example functions:
 | MySQL    | `WEEKOFYEAR("2017-06-15")`                | The first day of the week is Monday and the first week of the year has more than 3 days. Alternative functions exist. |
 | BigQuery | `EXTRACT(WEEK FROM DATE ticreated_at)`    | Weeks numbered from 0. Dates before the first Sunday of the year are in week 0. Alternative functions exist.        |
 | Redshift | `DATE_PART(week, TIMESTAMP created_at)`   | ISO algorithm                                                                                                         |
+
+## Further reading
+
+- [Custom expressions](../expressions.md)
+- [List of expressions](../expressions-list.md)
+- [datetimeAdd](./datetimeadd.md)
+- [datetimeDiff](./datetimediff.md)
+- [Languages and localization](../../../configuring-metabase/localization.md)
