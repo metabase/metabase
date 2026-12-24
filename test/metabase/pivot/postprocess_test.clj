@@ -155,3 +155,51 @@
       (is (= [["" "Col X"]
               []]
              result)))))
+
+(deftest ^:parallel pivot-output-preserves-exact-decimal-groups-test
+  (let [cols [{:name "Account", :display_name "Account", :source :breakout, :base_type :type/Decimal}
+              {:name "Channel", :display_name "Channel", :source :breakout, :base_type :type/Text}
+              {:name "pivot-grouping", :display_name "pivot-grouping", :source :breakout, :base_type :type/Integer}
+              {:name "Total", :display_name "Total", :source :aggregation, :base_type :type/Integer}]
+        rows [[9007199254740993M "Online" 0 20]
+              [9007199254740992M "Online" 0 10]
+              [9007199254740993M "Store" 0 7]
+              [9007199254740992M "Store" 0 5]
+              [9007199254740993.00M nil 2 27]
+              [9007199254740992.00M nil 2 15]
+              [nil "Online" 1 30]
+              [nil "Store" 1 12]
+              [nil nil 3 42]]
+        formatters {:row-formatters [identity], :col-formatters [identity], :val-formatters [identity]}
+        output (fn [row-index col-index sort-order]
+                 (pivot.postprocess/build-pivot-output
+                  {:data {:cols cols, :rows rows}
+                   :settings {:pivot_table.column_split {:rows [(:name (nth cols row-index))]
+                                                         :columns [(:name (nth cols col-index))]
+                                                         :values ["Total"]}
+                              :column_settings {"[\"name\",\"Account\"]" {:pivot_table.column_sort_order sort-order}}}
+                   :format-rows? false
+                   :pivot-export-options {:pivot-rows [row-index], :pivot-cols [col-index], :pivot-measures [2]}}
+                  formatters))
+        normalize-row-labels (fn [grid]
+                               (mapv (fn [[label & values]]
+                                       (into [(if (number? label) (bigdec label) label)] values))
+                                     grid))]
+    (testing "Decimal account groups stay distinct and sort correctly on the row axis"
+      (is (= [["Account" "Online" "Store" "Row totals"]
+              [9007199254740992M 10 5 15]
+              [9007199254740993M 20 7 27]
+              ["Grand totals" 30 12 42]]
+             (normalize-row-labels (output 0 1 "ascending"))))
+      (is (= [["Account" "Online" "Store" "Row totals"]
+              [9007199254740993M 20 7 27]
+              [9007199254740992M 10 5 15]
+              ["Grand totals" 30 12 42]]
+             (normalize-row-labels (output 0 1 "descending")))))
+    (testing "Distinct account groups and subtotals are also preserved when pivoted to columns"
+      (let [[header & data] (output 1 0 "ascending")]
+        (is (= [["Channel" 9007199254740992M 9007199254740993M "Row totals"]
+                ["Online" 10 20 30]
+                ["Store" 5 7 12]
+                ["Grand totals" 15 27 42]]
+               (into [(mapv (fn [label] (if (number? label) (bigdec label) label)) header)] data)))))))
