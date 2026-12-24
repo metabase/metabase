@@ -211,15 +211,15 @@ describe("TableSection", () => {
         segments: [createMockSegment({ id: 1, name: "Active orders" })],
       });
 
+      expect(screen.getByText("Required filter")).toBeInTheDocument();
       expect(
-        screen.getByText("Required filter and default segment"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("combobox", { name: "Required field" }),
+        screen.getByRole("combobox", {
+          name: "Field that must be filtered on",
+        }),
       ).toBeDisabled();
       expect(
         screen.getByRole("button", {
-          name: "Default value (optional) No default value",
+          name: "Default filter (Recommended) No default filter",
         }),
       ).toBeDisabled();
       expect(
@@ -301,11 +301,11 @@ describe("TableSection", () => {
           }),
         });
 
+        expect(screen.getByText("Required filter")).toBeInTheDocument();
         expect(
-          screen.getByText("Required filter and default segment"),
-        ).toBeInTheDocument();
-        expect(
-          screen.getByRole("combobox", { name: "Required field" }),
+          screen.getByRole("combobox", {
+            name: "Field that must be filtered on",
+          }),
         ).toBeInTheDocument();
         expect(screen.getByText("Default segment")).toBeInTheDocument();
       },

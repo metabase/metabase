@@ -275,6 +275,35 @@
                                         {:data_sensitivity bad-value})))
           (is (nil? (:data_sensitivity (field-row field-id)))))))))
 
+(deftest update-field-required-filter-visibility-test
+  (testing "PUT /api/field/:id refuses hiding a Field that is its Table's required filter"
+    (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id)}
+                   :model/Field {field-id :id} {:table_id table-id :name "CREATED_AT" :base_type :type/DateTime}]
+      (mt/user-http-request :crowberto :put 200 (format "table/%d" table-id)
+                            {:required_filter_field_id field-id})
+      (doseq [visibility [:sensitive :retired]]
+        (testing (str "rejects visibility_type " (name visibility))
+          (is (= "This field is a required filter and cannot be hidden. Remove it as the required filter first."
+                 (mt/user-http-request :crowberto :put 400 (format "field/%d" field-id)
+                                       {:visibility_type visibility})))
+          (is (= :normal (:visibility_type (field-row field-id))))))
+      (testing "still allows details-only, normal, and non-visibility edits"
+        (is (= "details-only"
+               (:visibility_type (mt/user-http-request :crowberto :put 200 (format "field/%d" field-id)
+                                                       {:visibility_type :details-only}))))
+        (is (= "normal"
+               (:visibility_type (mt/user-http-request :crowberto :put 200 (format "field/%d" field-id)
+                                                       {:visibility_type :normal}))))
+        (is (= "Order Date"
+               (:display_name (mt/user-http-request :crowberto :put 200 (format "field/%d" field-id)
+                                                    {:display_name "Order Date"})))))
+      (testing "allows hiding again once the required filter is cleared"
+        (mt/user-http-request :crowberto :put 200 (format "table/%d" table-id)
+                              {:required_filter_field_id nil})
+        (is (= "sensitive"
+               (:visibility_type (mt/user-http-request :crowberto :put 200 (format "field/%d" field-id)
+                                                       {:visibility_type :sensitive}))))))))
+
 (deftest update-field-test-2
   (testing "PUT /api/field/:id"
     (testing "updating coercion strategies"

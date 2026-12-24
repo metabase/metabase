@@ -10,20 +10,26 @@ import type { FieldVisibilityType } from "metabase-types/api";
 
 interface Props extends Omit<SelectProps, "data" | "value" | "onChange"> {
   value: FieldVisibilityType;
+  isRequiredFilterField?: boolean;
   onChange: (value: FieldVisibilityType) => void;
 }
 
 export const FieldVisibilityPicker = ({
   comboboxProps,
   value,
+  isRequiredFilterField = false,
   onChange,
   ...props
 }: Props) => {
-  const data = getData();
+  const data = getData(isRequiredFilterField);
 
   const handleChange = (value: string) => {
     if (!isFieldVisibilityType(value)) {
       throw new Error("Unknown FieldVisibilityType. This should never happen");
+    }
+
+    if (isRequiredFilterField && value === "sensitive") {
+      return;
     }
 
     onChange(value);
@@ -63,12 +69,19 @@ export const FieldVisibilityPicker = ({
   );
 };
 
-function getData() {
-  return FIELD_VISIBILITY_TYPES.map((type) => ({
-    description: type.description,
-    label: type.name,
-    value: type.id,
-  }));
+function getData(isRequiredFilterField: boolean) {
+  return FIELD_VISIBILITY_TYPES.map((type) => {
+    const isDisabledSensitive =
+      isRequiredFilterField && type.id === "sensitive";
+    return {
+      description: isDisabledSensitive
+        ? t`This field is the table's required filter. Remove it as the required filter before hiding it.`
+        : type.description,
+      disabled: isDisabledSensitive,
+      label: type.name,
+      value: type.id,
+    };
+  });
 }
 
 function isFieldVisibilityType(value: string): value is FieldVisibilityType {
