@@ -369,7 +369,7 @@ export function FormulaDraftEditor({
                 isReviewing ? sqlConversion.changeProposed : ai.changeCode
               }
               indentWithTab={false}
-              tabMovesFocus={variant === "popover"}
+              tabMovesFocus
               autoCorrect="off"
               autoFocus={isCodeAutoFocused}
               onCreateEditor={insertInitialClause}

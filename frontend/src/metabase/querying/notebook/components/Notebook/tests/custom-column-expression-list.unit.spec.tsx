@@ -558,3 +558,43 @@ describe("Notebook > custom filter and summary editors > list of expressions", (
     ).not.toBeInTheDocument();
   });
 });
+
+describe("Notebook > custom column editor > keyboard", () => {
+  it("moves the focus from the formula to the list of expressions and to the action with Tab, and back with Shift+Tab, and opens the list from the keyboard", async () => {
+    await setup();
+    await typeText("1 + 2");
+
+    await userEvent.tab();
+    const listButton = screen.getByRole("button", { name: LIST_OPTION });
+    expect(listButton).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Run" })).toHaveFocus();
+    expect(getEditorValue()).toBe("1 + 2");
+
+    await userEvent.tab({ shift: true });
+    expect(listButton).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(getEditorView().contentDOM).toHaveFocus();
+
+    await userEvent.tab();
+    await userEvent.keyboard(" ");
+    expect(getPanel()).toBeInTheDocument();
+  });
+
+  it("applies a formula once from the keyboard after Run", async () => {
+    const { updateQuestion } = await setup();
+    await typeText("1 + 2");
+
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    const doneButton = await screen.findByRole("button", { name: "Done" });
+    expect(doneButton).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument(),
+    );
+    expect(updateQuestion).toHaveBeenCalledTimes(1);
+  });
+});
