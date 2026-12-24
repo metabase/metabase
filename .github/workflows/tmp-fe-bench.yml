@@ -1,0 +1,186 @@
+name: Temporary Same-VM Frontend Benchmark
+
+on:
+  push:
+    branches:
+      - uladzimirdev/tmp-fe-bench
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Same-VM ABBA EE Frontend Benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MB_EDITION: ee
+      INTERACTIVE: "false"
+      SKIP_LICENSES: "true"
+      EMIT_BUNDLE_STATS: "true"
+      INSTRUMENT_COVERAGE: "false"
+    steps:
+      - name: Check out code
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          fetch-depth: 10
+
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
+        with:
+          node-version: "22"
+
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+        with:
+          java-version: 25
+
+      - name: Hardware and toolchain info
+        run: |
+          lscpu | grep -E "Model name|CPU\(s\)|Thread|Core|Socket" || true
+          free -h
+          echo "node: $(node --version) bun: $(bun --version)"
+          java -version 2>&1 | head -n 3
+
+      - name: Build fixed version, translations, and CLJS once
+        run: |
+          set -euo pipefail
+          clojure -X:build:build/build-cli :edition :ee :steps '[:version :translations]'
+          bun run build-release:cljs
+          test -f resources/version.properties
+          test -f resources/frontend_client/app/locales/fr.json
+          test -f target/cljs_release/cljs.core.js
+
+      - name: Part 1 — Same-VM ABBA isolated EE build-release:js (master vs commit1 vs current)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess, time
+
+          COMMITS = {
+              "master": "4b6788247e159b2fcc59f5cfd5d1425e4eca5d9c",
+              "commit1": "8501bd40b7085cf72f8800f393535f0d36189b6c",
+              "current": "dcd0c64102114d02e33e90fb2e6040f702c61a86",
+          }
+          ORDER = ["master", "commit1", "current", "current", "commit1", "master"]
+          last_lock = None
+          results = []
+
+          def lock_hash():
+              return hashlib.sha256(pathlib.Path("bun.lock").read_bytes()).hexdigest()
+
+          def clean(warm: bool):
+              for p in [
+                  "resources/frontend_client/app/dist",
+                  "resources/frontend_client/app/embedding-sdk",
+                  "target/bundle-stats",
+                  ".babel_cache",
+              ] + ([] if warm else ["node_modules/.cache/font-subsets"]):
+                  shutil.rmtree(p, ignore_errors=True)
+              for s in [".js", ".js.gz", ".js.br"]:
+                  p = pathlib.Path(f"resources/frontend_client/app/embed{s}")
+                  if p.exists():
+                      p.unlink()
+
+          def run_one(label: str, warm: bool, rep: int):
+              clean(warm)
+              assert pathlib.Path("target/cljs_release/cljs.core.js").is_file()
+              assert pathlib.Path("resources/frontend_client/app/locales/fr.json").is_file()
+              assert pathlib.Path("resources/version.properties").is_file()
+              env = dict(
+                  os.environ,
+                  MB_EDITION="ee",
+                  EMIT_BUNDLE_STATS="true",
+                  INSTRUMENT_COVERAGE="false",
+                  WEBPACK_BUNDLE="production",
+                  COMPRESSION="true",
+                  SKIP_EMBEDDING_SDK="false",
+              )
+              t0 = time.monotonic()
+              p = subprocess.run(["bun", "run", "build-release:js"], env=env, capture_output=True, text=True)
+              dt = round(time.monotonic() - t0, 3)
+              if p.returncode != 0:
+                  print(p.stdout[-2000:])
+                  print(p.stderr[-2000:])
+                  raise SystemExit(p.returncode)
+              app = pathlib.Path("resources/frontend_client/app")
+              br_bytes = sum(f.stat().st_size for f in app.rglob("*.br") if f.is_file())
+              row = {"variant": label, "mode": "warm" if warm else "cold", "rep": rep, "js_s": dt, "br_bytes": br_bytes}
+              results.append(row)
+              print("PART1_ROW", json.dumps(row), flush=True)
+
+          seen = {"master": 0, "commit1": 0, "current": 0}
+          for label in ORDER:
+              seen[label] += 1
+              rep = seen[label]
+              subprocess.run(["git", "checkout", "--force", COMMITS[label]], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              lh = lock_hash()
+              if lh != last_lock:
+                  subprocess.run(["bun", "install", "--frozen-lockfile"], check=True, stdout=subprocess.DEVNULL)
+                  subprocess.run(["bun", "run", "patch-package"], check=True, stdout=subprocess.DEVNULL)
+                  last_lock = lh
+              run_one(label, warm=False, rep=rep)
+              run_one(label, warm=True, rep=rep)
+
+          print("\n=== PART 1 SUMMARY (SAME VM) ===", flush=True)
+          for mode in ["cold", "warm"]:
+              for label in ["master", "commit1", "current"]:
+                  vals = [r["js_s"] for r in results if r["variant"] == label and r["mode"] == mode]
+                  avg = round(sum(vals) / len(vals), 2)
+                  print(f"PART1_SUMMARY {mode:4s} {label:7s}: runs={vals} mean={avg}s", flush=True)
+          PY
+
+      - name: Part 2 — Same-VM full uberjar ./bin/build.sh with background AOT (commit1 vs current)
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, shutil, subprocess, time
+
+          COMMITS = {
+              "commit1": "8501bd40b7085cf72f8800f393535f0d36189b6c",
+              "current": "dcd0c64102114d02e33e90fb2e6040f702c61a86",
+          }
+          RUNS = [
+              ("commit1", False),
+              ("current", False),
+              ("current", True),
+              ("commit1", True),
+          ]
+          # Both commit1 and current share identical bun.lock (Rspack 2.3.7)
+          subprocess.run(["git", "checkout", "--force", COMMITS["current"]], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          subprocess.run(["bun", "install", "--frozen-lockfile"], check=True, stdout=subprocess.DEVNULL)
+          subprocess.run(["bun", "run", "patch-package"], check=True, stdout=subprocess.DEVNULL)
+
+          for label, warm in RUNS:
+              subprocess.run(["git", "checkout", "--force", COMMITS[label]], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              for p in [
+                  "target/classes",
+                  "target/uberjar",
+                  "target/cljs_release",
+                  ".shadow-cljs/builds/app/release",
+                  "resources/frontend_client/app/dist",
+                  "resources/frontend_client/app/embedding-sdk",
+                  "target/bundle-stats",
+                  ".babel_cache",
+              ] + ([] if warm else ["node_modules/.cache/font-subsets"]):
+                  shutil.rmtree(p, ignore_errors=True)
+              t0 = time.monotonic()
+              p = subprocess.run(["./bin/build.sh"], capture_output=True, text=True)
+              dt = round(time.monotonic() - t0, 2)
+              if p.returncode != 0:
+                  print(p.stdout[-3000:])
+                  print(p.stderr[-3000:])
+                  raise SystemExit(p.returncode)
+              out = p.stdout + "\n" + p.stderr
+              steps = dict(re.findall(r"Did (\w+) in (\d+) ms\.", out))
+              aot_m = re.search(r"compile \(ran in the background; ([^)]+)\)", out)
+              cljs_m = re.search(r"Build completed\. \([^,]+, [^,]+, [^,]+, ([0-9.]+)s\)", out)
+              row = {
+                  "variant": label,
+                  "mode": "warm_fonts" if warm else "cold_fonts",
+                  "total_build_sh_s": dt,
+                  "frontend_ms": int(steps.get("frontend", 0)),
+                  "uberjar_ms": int(steps.get("uberjar", 0)),
+                  "cljs_compile_s": float(cljs_m.group(1)) if cljs_m else None,
+                  "aot_note": aot_m.group(1) if aot_m else None,
+              }
+              print("PART2_ROW", json.dumps(row), flush=True)
+          PY
