@@ -249,10 +249,11 @@
                       ids))
 
 (mu/defn permission-preview-user-info
-  "The person and the admin of the preview with `token-hash`, or nil when there is none or it has expired. Also nil when
-  the person is an admin, is deactivated (a stand-in user is inactive and exempt), or has a tenant that can't sign in;
-  when the admin's Session is no longer live; or when the admin is no longer an admin. The person's fields are the ones
-  a Session's lookup returns, and `:previewing-admin-id` is the admin."
+  "The person and the admin of the preview with `token-hash`, or nil when there is none. Also nil when the person is an
+  admin, is deactivated (a stand-in user is inactive and exempt), or has a tenant that can't sign in; when the admin's
+  Session is no longer live; or when the admin is no longer an admin. The person's fields are the ones a Session's
+  lookup returns, `:previewing-admin-id` is the admin, and `:expires-at` is when the preview ends. An expired preview
+  is still returned: the caller compares `:expires-at` with its own clock, not the database's."
   [token-hash :- :string
    liveness   :- ::session.schema/liveness-params]
   ;; The admin's Session as an ordinary request looks it up, with the preview and the person it runs as joined on: the
@@ -260,7 +261,8 @@
   (t2/query-one
    (session.query/select-group-manager
     {:select    (conj (session.query/user-info-columns :person.id :person)
-                      [:preview.admin_user_id :previewing-admin-id])
+                      [:preview.admin_user_id :previewing-admin-id]
+                      [:preview.expires_at :expires-at])
      :from      [[(t2/table-name :model/Session) :session]]
      :join      [[(t2/table-name :model/PermissionPreviewSession) :preview] [:= :preview.admin_session_id :session.id]]
      :left-join (into (session.query/session-left-joins)
@@ -268,7 +270,6 @@
                        [:tenant :person_tenant]              [:= :person_tenant.id :person.tenant_id]])
      :where     (into [:and
                        [:= :preview.token_hash token-hash]
-                       [:> :preview.expires_at [:current-timestamp]]
                        ;; a stand-in user is inactive by design
                        [:or
                         [:= :person.is_active true]
