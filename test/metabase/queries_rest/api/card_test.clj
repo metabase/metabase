@@ -7541,8 +7541,34 @@
                                                   (lib/ref (returned-column base_query "CREATED_AT"))
                                                   :day-of-week)})))]
         (is (seq rows))
-        (is (every? (comp integer? first) rows))
+        ;; `==`, because Oracle returns the day as a decimal.
+        (is (every? #(and (number? %) (== % (long %))) (map first rows)))
         (is (<= 2 (count (distinct (map first rows))) 7))))))
+
+(deftest product-analysis-habit-breakout-value-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries :expressions :window-functions)
+    (testing "a Habit analysis puts a person in the group of their first order that has a value"
+      (let [{:keys [base_query] :as analysis} (orders-habit-analysis)
+            column   (fn [column-name] (returned-column base_query column-name))
+            orders   (mt/rows (qp/process-query
+                               (lib/with-fields base_query (map column ["USER_ID" "CREATED_AT" "DISCOUNT"]))))
+            expected (frequencies (for [[_person events] (group-by first orders)]
+                                    (->> events (sort-by second) (keep #(nth % 2)) first rounded)))
+            rows     (mt/rows (qp/process-query
+                               (lib.analysis/->mbql
+                                {:kind              :habit
+                                 :base-query        base_query
+                                 :columns.person    (:columns.person analysis)
+                                 :columns.timestamp (:columns.timestamp analysis)
+                                 :granularity       :day
+                                 :habit.values      :count
+                                 :breakout          (lib/ref (column "DISCOUNT"))})))]
+        (is (pos? (get expected nil 0)))
+        (is (= expected
+               (reduce (fn [sizes [group _periods people]]
+                         (update sizes (rounded group) (fnil + 0) (long people)))
+                       {}
+                       rows)))))))
 
 (deftest ^:parallel product-analysis-date-range-bounds-test
   (testing "the planner finds the bounds of the date ranges the API turns into conditions"

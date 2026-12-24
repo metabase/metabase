@@ -193,9 +193,9 @@
       (is (=? [:window {:lib/expression-name "breakout"}
                [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
                {:partition-by [[:field {} (:id (columns "USER_ID"))]]
-                :order-by [[[:is-null {} [:field {}
-                                          (:id (columns "DISCOUNT"))]] :asc]
-                           [[:field {} (:id (columns "CREATED_AT"))] :asc]]}]
+                :order-by [[[:case {} [[[:is-null {} [:field {} (:id (columns "DISCOUNT"))]] 1]] 0] :asc]
+                           [[:field {} (:id (columns "CREATED_AT"))] :asc]]
+                :frame {:type :rows, :start :unbounded-preceding, :end :current-row}}]
               (-> stage0 :expressions first))))
     (testing "breakouts in stage 1"
       (is (=? [:field {} "breakout"]
@@ -706,8 +706,14 @@
                                        [:window {:lib/expression-name "breakout"}
                                         [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
                                         {:partition-by [[:field {} (:id (columns "USER_ID"))]]
-                                         :order-by     [[[:is-null {} [:field {} (:id (columns "DISCOUNT"))]] :asc]
-                                                        [[:field {} (:id (columns "CREATED_AT"))] :asc]]}]]
+                                         :order-by     [[[:case {}
+                                                          [[[:is-null {} [:field {} (:id (columns "DISCOUNT"))]] 1]]
+                                                          0]
+                                                         :asc]
+                                                        [[:field {} (:id (columns "CREATED_AT"))] :asc]]
+                                         :frame        {:type  :rows
+                                                        :start :unbounded-preceding
+                                                        :end   :current-row}}]]
                          :filters     [[:expression {} "cohorts.start"]]}
                         {:breakout [[:field {} (:id (columns "USER_ID"))]
                                     [:field {} "breakout"]]}]}
