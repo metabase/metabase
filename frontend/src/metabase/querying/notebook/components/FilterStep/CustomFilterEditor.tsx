@@ -68,7 +68,7 @@ export function CustomFilterEditor({
       draftPreview={draftPreview}
       previewClauseType="filters"
       getDraftQuery={getDraftQuery}
-      updateQuery={updateQuery}
+      onApply={(_draft, { query }) => updateQuery(query)}
     />
   );
 }

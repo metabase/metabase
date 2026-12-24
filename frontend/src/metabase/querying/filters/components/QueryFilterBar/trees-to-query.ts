@@ -22,10 +22,16 @@ const treeToClause = (
   return Lib.expressionClause(tree.type, clauses);
 };
 
-const treeToClauses = (tree: FilterTree<Lib.FilterClause>) => {
-  const trees = tree.type === "and" ? tree.children : [tree];
-  return trees.map(treeToClause).filter((clause) => clause !== null);
-};
+/** The trees that become the top-level filters of a stage, in their order */
+export const getTopLevelTrees = (tree: FilterTree<Lib.FilterClause>) =>
+  (tree.type === "and" ? tree.children : [tree]).filter(
+    (child) => treeToClause(child) !== null,
+  );
+
+const treeToClauses = (tree: FilterTree<Lib.FilterClause>) =>
+  getTopLevelTrees(tree)
+    .map(treeToClause)
+    .filter((clause) => clause !== null);
 
 export const replaceStageFilters = (
   query: Lib.Query,

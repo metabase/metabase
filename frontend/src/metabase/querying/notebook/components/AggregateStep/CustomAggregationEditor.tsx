@@ -96,7 +96,7 @@ export function CustomAggregationEditor({
       draftPreview={draftPreview}
       previewClauseType="aggregation"
       getDraftQuery={getDraftQuery}
-      updateQuery={updateQuery}
+      onApply={(_draft, { query }) => updateQuery(query)}
     />
   );
 }
