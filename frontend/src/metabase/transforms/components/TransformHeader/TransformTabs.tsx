@@ -10,44 +10,45 @@ import {
   PLUGIN_TRANSFORMS_PYTHON,
 } from "metabase/plugins";
 import * as Urls from "metabase/urls";
-import type { Transform, TransformId } from "metabase-types/api";
+import type { Transform } from "metabase-types/api";
 
 type TransformTabsProps = {
   transform: Transform;
 };
 
 export const TransformTabs = ({ transform }: TransformTabsProps) => {
-  const tabs = getTabs(transform.id);
+  const tabs = getTabs(transform);
   return <PillTabNavigation tabs={tabs} />;
 };
 
-function getTabs(id: TransformId): PillTab[] {
-  const inspectUrl = Urls.transformInspect(id);
+function getTabs({ id, name }: Transform): PillTab[] {
+  const inspectUrl = Urls.transformInspect({ id, name });
   const tabs: PillTab[] = [
     {
       label: t`Definition`,
-      to: Urls.transform(id),
+      to: Urls.transform({ id, name }),
     },
     {
       label: t`Run`,
-      to: Urls.transformRun(id),
+      to: Urls.transformRun({ id, name }),
     },
     {
       label: t`Settings`,
-      to: Urls.transformSettings(id),
+      to: Urls.transformSettings({ id, name }),
     },
     {
       label: t`Indexes`,
-      to: Urls.transformIndexes(id),
+      to: Urls.transformIndexes({ id, name }),
     },
   ];
 
   if (PLUGIN_DATA_TESTING.isEnabled) {
-    const testListUrl = Urls.transformTestList(id);
+    const testListUrl = Urls.transformTestList({ id, name });
     tabs.push({
       label: t`Tests`,
       to: testListUrl,
-      isSelected: (pathname: string) => pathname.startsWith(testListUrl),
+      isSelected: (pathname: string) =>
+        Urls.stripSlugs(pathname).startsWith(Urls.stripSlugs(testListUrl)),
     });
   }
 
@@ -56,14 +57,15 @@ function getTabs(id: TransformId): PillTab[] {
       label: t`Inspect`,
       to: inspectUrl,
       isGated: !PLUGIN_TRANSFORMS_PYTHON.isEnabled,
-      isSelected: (pathname: string) => pathname.startsWith(inspectUrl),
+      isSelected: (pathname: string) =>
+        Urls.stripSlugs(pathname).startsWith(Urls.stripSlugs(inspectUrl)),
     });
   }
 
   if (PLUGIN_DEPENDENCIES.isEnabled) {
     tabs.push({
       label: t`Dependencies`,
-      to: Urls.transformDependencies(id),
+      to: Urls.transformDependencies({ id, name }),
     });
   }
 

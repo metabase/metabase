@@ -213,3 +213,11 @@ Currently, Metabase uses a single tile server per instance. You can't specify di
 If the relative locations of regions on the map aren't the main focus of your visualization, consider using a bar or row chart instead. For example, sales by state are often better represented as a row or bar chart rather than a region map.
 
 ![Bar chart as alternative to map](https://cdn.metabase.com/docs/f58b837f92a3ac3fcf74e9ef20d9371dc70138ef54df8ea235433133437378ba/map-alternative.png)
+
+## Further reading
+
+- [Country codes](./country-codes.md)
+- [Custom maps](../../configuring-metabase/custom-maps.md)
+- [Data types and semantic types](../../data-modeling/metadata/semantic-types.md)
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Troubleshooting question and dashboard visualizations](../../troubleshooting-guide/visualization.md)

@@ -232,12 +232,81 @@
     (is (=? {:status "failed", :results [{:file collection-path}]}
             (ts/post-archive 200 "lint" {collection-path (collection-file {:name 1})})))))
 
+(def ^:private copy-path "collections/main/z_copy.yaml")
+
+(def ^:private second-collection-file
+  (serialization/yaml-content {:name        "Second"
+                               :slug        "second"
+                               :entity_id   second-id
+                               :serdes/meta [{:model "Collection" :id second-id :label "second"}]}))
+
+(def ^:private duplicate-files
+  "Two files with the entity id `first-id`, and one file with `second-id`."
+  {collection-path                (collection-file {})
+   copy-path                      (collection-file {:name "Copy"})
+   "collections/main/second.yaml" second-collection-file})
+
+(deftest lint-duplicate-entity-test
+  (mt/with-premium-features #{:serialization}
+    (testing "two files with one entity id are two errors"
+      (is (=? {:status  "failed"
+               :summary {:errors 2 :warnings 0 :files 3}
+               :rules   {:duplicate-entity {:severity "error"}}
+               :results [{:rule_id "duplicate-entity" :file collection-path}
+                         {:rule_id "duplicate-entity" :file copy-path}]}
+              (ts/post-archive 200 "lint" duplicate-files))))
+    (testing "an entity that refers to the entity of two files is no error"
+      (let [child-path "collections/main/child.yaml"
+            table-path "databases/data/tables/orders.yaml"
+            database   (serialization/yaml-content {:name "Data" :serdes/meta [{:model "Database"}]})
+            referrers  {child-path (collection-file {:entity_id second-id :parent_id first-id})
+                        table-path (serialization/yaml-content {:name                    "orders"
+                                                                :db_id                   "Data"
+                                                                :active                  true
+                                                                :show_in_getting_started false
+                                                                :is_upload               false
+                                                                :field_order             "database"
+                                                                :data_authority          "unconfigured"
+                                                                :data_layer              "internal"
+                                                                :serdes/meta             [{:model "Table"}]})}
+            files      {collection-path            (collection-file {})
+                        copy-path                  (collection-file {:name "Copy"})
+                        "databases/data/data.yaml" database
+                        "databases/data/copy.yaml" database}
+            found      (fn [files]
+                         (set (map (juxt :rule_id :file) (:results (ts/post-archive 200 "lint" files)))))]
+        (is (= (set (for [path (keys files)] ["duplicate-entity" path]))
+               (found (merge files referrers))))
+        (testing ", and one that refers to an entity of no file is"
+          (is (= #{["missing-entity" child-path] ["missing-database" table-path]}
+                 (found referrers))))))))
+
+(deftest import-duplicate-entity-test
+  (testing "an import of two files of one entity fails, names both, and loads nothing"
+    (do-in-empty-app-db
+     (let [log (import-log 500 "?reindex=false" duplicate-files)]
+       (is (str/includes? log (str "Cannot import 2 file(s): " collection-path ", " copy-path)))
+       (is (not (t2/exists? :model/Collection :entity_id [:in [first-id second-id]]))))))
+  (testing "an import with `continue_on_error` loads neither file of the entity, and loads the rest"
+    (do-in-empty-app-db
+     (let [log (import-log 200 "?reindex=false&continue_on_error=true" duplicate-files)]
+       (is (str/includes? log (format "More than one file holds an entity: Collection \"%s\" is in %s, %s"
+                                      first-id collection-path copy-path)))
+       (is (not (t2/exists? :model/Collection :entity_id first-id)))
+       (is (t2/exists? :model/Collection :entity_id second-id))))))
+
 (deftest normalize-errors-test
   (mt/with-premium-features #{:serialization}
     (testing "files that do not read or do not match their schema"
       (doseq [text [(collection-file {:name 1}) "name: [" "name: First"]]
         (testing text
           (is (string? (ts/post-archive 422 "normalize" {collection-path text}))))))))
+
+(deftest normalize-duplicate-entity-test
+  (mt/with-premium-features #{:serialization}
+    (testing "normalize refuses two files of one entity, and names the entity"
+      (is (= (format "More than one file holds Collection \"%s\": %s" first-id collection-path)
+             (ts/post-archive 422 "normalize" duplicate-files))))))
 
 (deftest permissions-test
   (let [endpoints ["export" "import" "lint" "normalize"]]

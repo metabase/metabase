@@ -48,7 +48,7 @@ export function TableMeasures({ table }: TableMeasuresProps) {
             name={measure.name}
             description={measure.definition_description}
             icon="ruler"
-            href={Urls.dataStudioPublishedTableMeasure(table.id, measure.id)}
+            href={Urls.dataStudioPublishedTableMeasure(table.id, measure)}
           />
         )}
       />

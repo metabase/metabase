@@ -7,6 +7,7 @@ import { modelIconMap } from "metabase/common/utils/icon";
 import CS from "metabase/css/core/index.css";
 import S from "metabase/reference/components/Sidebar.module.css";
 import { SidebarItem } from "metabase/reference/components/SidebarItem";
+import * as Urls from "metabase/urls";
 
 const BaseSidebar = () => (
   <div className={S.sidebar}>
@@ -21,7 +22,7 @@ const BaseSidebar = () => (
     <ol className={CS.mx3}>
       <SidebarItem
         key="/reference/segments"
-        href="/reference/segments"
+        href={Urls.referenceSegments()}
         icon={modelIconMap.segment}
         name={t`Segments`}
       />

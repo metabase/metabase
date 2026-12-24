@@ -192,3 +192,11 @@ serdes/meta:
 - model: Card
 {% endraw %}
 ```
+
+## Further reading
+
+- [Query builder](./query-builder/editor.md)
+- [SQL editor](./native-editor/writing-sql.md)
+- [Visualization overview](./visualizations/visualizing-results.md)
+- [Introduction to dashboards](../dashboards/introduction.md)
+- [Collections](../exploration-and-organization/collections.md)

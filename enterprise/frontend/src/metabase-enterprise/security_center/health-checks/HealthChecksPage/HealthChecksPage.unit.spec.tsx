@@ -19,11 +19,7 @@ import {
 } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { Route } from "metabase/router";
-import type {
-  HealthCheck,
-  HealthCheckId,
-  HealthCheckItem,
-} from "metabase-types/api";
+import type { HealthCheck, HealthCheckId } from "metabase-types/api";
 import {
   createMockTokenFeatures,
   createMockUser,
@@ -339,93 +335,6 @@ describe("HealthChecksPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each<{
-    checkId: HealthCheckId;
-    item: HealthCheckItem;
-    actionName: string;
-    href: string;
-  }>([
-    {
-      checkId: "all-users-permissions",
-      item: {
-        status: "fail",
-        entity_type: "collection",
-        entity_id: "root",
-        entity_name: "Our analytics",
-      },
-      actionName: "Open permissions",
-      href: "/admin/permissions/collections/root",
-    },
-    {
-      checkId: "all-users-permissions",
-      item: {
-        status: "fail",
-        entity_type: "group",
-        entity_id: 1,
-        entity_name: "All Users",
-      },
-      actionName: "Open permissions",
-      href: "/admin/permissions/data/group/1",
-    },
-    {
-      checkId: "all-users-permissions",
-      item: {
-        status: "fail",
-        entity_type: "database",
-        entity_id: 3,
-        entity_name: "Warehouse",
-      },
-      actionName: "Open permissions",
-      href: "/admin/permissions/data/database/3",
-    },
-  ])(
-    "links a $item.status $item.entity_type of $checkId to its page",
-    async ({ checkId, item, actionName, href }) => {
-      await setup({
-        checks: [{ ...FAILING_CHECK, id: checkId, items: [item] }],
-      });
-      await showDetails(checkId);
-
-      const row = screen.getByTestId("health-check-item");
-      expect(
-        within(row).getByRole("link", { name: actionName }),
-      ).toHaveAttribute("href", href);
-      expect(
-        within(row).queryByRole("link", { name: item.entity_name }),
-      ).not.toBeInTheDocument();
-    },
-  );
-
-  it.each<{ name: string; checkId: HealthCheckId; item: HealthCheckItem }>([
-    {
-      name: "an object that passes",
-      checkId: "all-users-permissions",
-      item: {
-        status: "pass",
-        entity_type: "group",
-        entity_id: 1,
-        entity_name: "All Users",
-      },
-    },
-    {
-      name: "an object the check has no page for",
-      checkId: "encryption-secret-key",
-      item: {
-        status: "fail",
-        entity_type: "database",
-        entity_id: 1,
-        entity_name: "Warehouse",
-      },
-    },
-  ])("does not link $name", async ({ checkId, item }) => {
-    await setup({ checks: [{ ...FAILING_CHECK, id: checkId, items: [item] }] });
-    await showDetails(checkId);
-
-    const row = screen.getByTestId("health-check-item");
-    expect(within(row).getByText(item.entity_name ?? "")).toBeInTheDocument();
-    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
-  });
-
   it.each<{ checkId: HealthCheckId; href: string }>([
     { checkId: "https-site-url", href: "/admin/settings/general" },
     { checkId: "https-redirect", href: "/admin/settings/general" },
@@ -498,7 +407,6 @@ describe("HealthChecksPage", () => {
       checks: [
         {
           ...FAILING_CHECK,
-          id: "all-users-permissions",
           items: [
             createAllUsersItem("Can query Warehouse"),
             createAllUsersItem("Can query Analytics"),
@@ -506,16 +414,13 @@ describe("HealthChecksPage", () => {
         },
       ],
     });
-    await showDetails("all-users-permissions");
+    await showDetails(FAILING_CHECK.id);
 
     expect(
       screen
         .getAllByTestId("health-check-item")
         .map((item) => item.textContent),
-    ).toEqual([
-      "All UsersCan query WarehouseOpen permissions",
-      "All UsersCan query AnalyticsOpen permissions",
-    ]);
+    ).toEqual(["All UsersCan query Warehouse", "All UsersCan query Analytics"]);
   });
 
   it("re-checks all checks and shows the returned results", async () => {
@@ -634,19 +539,6 @@ describe("HealthChecksPage", () => {
   });
 
   describe("for a non-admin with the monitoring permission", () => {
-    const ALL_USERS_CHECK: HealthCheck = {
-      ...FAILING_CHECK,
-      id: "all-users-permissions",
-      items: [
-        {
-          status: "fail",
-          entity_type: "database",
-          entity_id: 3,
-          entity_name: "Warehouse",
-        },
-      ],
-    };
-
     it("shows the checks and who can fix a failing one", async () => {
       await setup({ checks: [FAILING_CHECK], isAdmin: false });
 
@@ -668,15 +560,6 @@ describe("HealthChecksPage", () => {
       expect(
         screen.queryByRole("link", { name: "Open settings" }),
       ).not.toBeInTheDocument();
-    });
-
-    it("hides the links on the items of a check", async () => {
-      await setup({ checks: [ALL_USERS_CHECK], isAdmin: false });
-      await showDetails("all-users-permissions");
-
-      const row = screen.getByTestId("health-check-item");
-      expect(within(row).getByText("Warehouse")).toBeInTheDocument();
-      expect(within(row).queryByRole("link")).not.toBeInTheDocument();
     });
   });
 });

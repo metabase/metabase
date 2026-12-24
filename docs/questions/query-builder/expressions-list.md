@@ -1130,4 +1130,11 @@ If you're using or maintaining a third-party database driver, check the [driver 
 
 Check out our tutorial on [custom expressions in the query builder](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/questions/custom-expressions) to learn more.
 
+## Further reading
+
+- [Custom expressions](./expressions.md)
+- [Filtering](./filters.md)
+- [Summarizing and grouping](./summarizing-and-grouping.md)
+- [Database feature support](../../databases/feature-support.md)
+
 [expressions]: ./expressions.md

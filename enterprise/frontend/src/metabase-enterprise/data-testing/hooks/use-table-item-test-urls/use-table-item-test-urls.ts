@@ -7,8 +7,8 @@ import type { DataTestId } from "metabase-types/api";
 
 import {
   TABLE_ITEMS,
-  type TableItemId,
   type TableItemKind,
+  type TableItemUrlOpts,
 } from "../../table-items";
 
 type TableItemTestRouteParams = {
@@ -20,28 +20,28 @@ type TableItemTestRouteParams = {
 export type TableItemTestUrls = {
   readonly location: "published-table" | "data-model";
   readonly itemListUrl: string;
-  readonly getItemUrl: (itemId: TableItemId) => string;
-  readonly getTestListUrl: (itemId: TableItemId) => string;
-  readonly getTestUrl: (itemId: TableItemId, testId: DataTestId) => string;
+  readonly getItemUrl: (item: TableItemUrlOpts) => string;
+  readonly getTestListUrl: (item: TableItemUrlOpts) => string;
+  readonly getTestUrl: (item: TableItemUrlOpts, testId: DataTestId) => string;
   readonly getTestRunsUrl: (
-    itemId: TableItemId,
+    item: TableItemUrlOpts,
     testId: DataTestId,
     params?: Urls.DataTestRunListParams,
   ) => string;
 };
 
 function getTestUrls(
-  getItemUrl: (itemId: TableItemId) => string,
+  getItemUrl: (item: TableItemUrlOpts) => string,
 ): Pick<
   TableItemTestUrls,
   "getItemUrl" | "getTestListUrl" | "getTestUrl" | "getTestRunsUrl"
 > {
   return {
     getItemUrl,
-    getTestListUrl: (itemId) => Urls.dataTestList(getItemUrl(itemId)),
-    getTestUrl: (itemId, testId) => Urls.dataTest(getItemUrl(itemId), testId),
-    getTestRunsUrl: (itemId, testId, params) =>
-      Urls.dataTestRuns(Urls.dataTest(getItemUrl(itemId), testId), params),
+    getTestListUrl: (item) => Urls.dataTestList(getItemUrl(item)),
+    getTestUrl: (item, testId) => Urls.dataTest(getItemUrl(item), testId),
+    getTestRunsUrl: (item, testId, params) =>
+      Urls.dataTestRuns(Urls.dataTest(getItemUrl(item), testId), params),
   };
 }
 
@@ -63,7 +63,7 @@ function getTableItemTestUrls(
     return {
       location: "published-table",
       itemListUrl: config.getPublishedListUrl(tableId),
-      ...getTestUrls((itemId) => config.getPublishedItemUrl(tableId, itemId)),
+      ...getTestUrls((item) => config.getPublishedItemUrl(tableId, item)),
     };
   }
 
@@ -83,7 +83,7 @@ function getTableItemTestUrls(
       ...tableParams,
       tab: config.dataModelTab,
     }),
-    ...getTestUrls((itemId) => config.getDataModelItemUrl(tableParams, itemId)),
+    ...getTestUrls((item) => config.getDataModelItemUrl(tableParams, item)),
   };
 }
 

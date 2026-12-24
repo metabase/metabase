@@ -6,6 +6,7 @@ import {
 } from "metabase/common/components/PillTabNavigation";
 import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { useLocation } from "metabase/router";
+import * as Urls from "metabase/urls";
 
 export type EntityDetailTabUrls = {
   definition: string;
@@ -29,7 +30,9 @@ export function EntityDetailTabs({ urls }: EntityDetailTabsProps) {
     {
       label: t`Revision history`,
       to: urls.revisions,
-      isSelected: location.pathname.startsWith(urls.revisions),
+      isSelected: Urls.stripSlugs(location.pathname).startsWith(
+        Urls.stripSlugs(urls.revisions),
+      ),
     },
   ];
 
@@ -37,7 +40,9 @@ export function EntityDetailTabs({ urls }: EntityDetailTabsProps) {
     tabs.push({
       label: t`Tests`,
       to: urls.tests,
-      isSelected: location.pathname.startsWith(urls.tests),
+      isSelected: Urls.stripSlugs(location.pathname).startsWith(
+        Urls.stripSlugs(urls.tests),
+      ),
     });
   }
 
@@ -45,7 +50,9 @@ export function EntityDetailTabs({ urls }: EntityDetailTabsProps) {
     tabs.push({
       label: t`Dependencies`,
       to: urls.dependencies,
-      isSelected: location.pathname.startsWith(urls.dependencies),
+      isSelected: Urls.stripSlugs(location.pathname).startsWith(
+        Urls.stripSlugs(urls.dependencies),
+      ),
     });
   }
 
