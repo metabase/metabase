@@ -438,7 +438,7 @@ Metabase runs plugin code in an isolated sandbox, so a visualization works only 
 - **Device and credential APIs**: clipboard, geolocation, camera and microphone, service workers, the Credentials and Permissions APIs, USB, Bluetooth, HID, serial, WebXR, and Web Share.
 - **Browser UI**: `window.open`, dialogs (`alert`, `confirm`, `prompt`, `print`), notifications, modal dialogs, fullscreen, and payment requests.
 - **Navigation and the rest of the app**: history changes, the host page's URL and referrer, and any DOM outside the plugin's own container.
-- **Page-wide events**: listening for typing, clipboard, `storage`, or `message` events on `window` or `document`. You can still listen for events on elements that your visualization creates. A library that needs `message` events while it loads, such as JSZip, stops your visualization from loading.
+- **Page-wide events**: listening for typing, clipboard, `storage`, or `message` events on `document`. You can still listen for events on elements that your visualization creates. On `window`, `message` events work, but your visualization only gets the messages that it posts itself, never the page's.
 - **Unsafe DOM and timing APIs**: `document.write`, `execCommand`, constructable stylesheets, raw HTML parsers (`DOMParser`, `setHTMLUnsafe`, `XSLTProcessor`), and resource-timing APIs that expose other requests the page has made.
 
 ### Custom visualizations in embeds
