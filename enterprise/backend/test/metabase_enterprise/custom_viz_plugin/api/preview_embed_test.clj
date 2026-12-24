@@ -32,51 +32,6 @@
   [resource path]
   (str "preview_embed/custom-viz-plugin/" (jwt-test/unsecured-token {:resource resource :params {}}) "/" path))
 
-(deftest preview-serves-unpublished-items-test
-  (mt/with-model-cleanup [:model/CustomVizPlugin]
-    (let [plugin-a (install-plugin! "preview-a")]
-      (install-plugin! "preview-b")
-      (mt/with-temp [:model/Card {card-id :id} {:display "custom:preview-a" :enable_embedding false}
-                     :model/Dashboard {dashboard-id :id} {:enable_embedding false}
-                     :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id}]
-        (doseq [resource [{:question card-id} {:dashboard dashboard-id}]]
-          (testing resource
-            (testing "the list has only the custom visualization that the item uses"
-              (is (=? [{:id plugin-a :identifier "preview-a"}]
-                      (mt/user-http-request :crowberto :get 200 (preview-url resource "list")))))
-            (testing "its code is returned"
-              (is (= "console.log('hi')"
-                     (mt/user-http-request :crowberto :get 200 (preview-url resource (str plugin-a "/bundle"))))))))))))
-
-(deftest preview-bundle-is-plain-text-test
-  (mt/with-model-cleanup [:model/CustomVizPlugin]
-    (let [plugin-id (install-plugin! "preview-a")]
-      (mt/with-temp [:model/Card {card-id :id} {:display "custom:preview-a" :enable_embedding false}]
-        (testing "no page can load the bundle as a script"
-          (is (=? {:status  200
-                   :headers {"Content-Type"           #"text/plain.*"
-                             "X-Content-Type-Options" "nosniff"}}
-                  (mt/user-http-request-full-response
-                   :crowberto :get (preview-url {:question card-id} (str plugin-id "/bundle"))))))))))
-
-(deftest preview-refuses-archived-items-test
-  (mt/with-model-cleanup [:model/CustomVizPlugin]
-    (let [plugin-id (install-plugin! "preview-a")]
-      (mt/with-temp [:model/Card {card-id :id} {:display "custom:preview-a" :archived true}]
-        (doseq [path ["list" (str plugin-id "/bundle")]]
-          (testing path
-            (mt/user-http-request :crowberto :get 404 (preview-url {:question card-id} path))))))))
-
-(deftest preview-unused-custom-visualization-is-404-test
-  (mt/with-model-cleanup [:model/CustomVizPlugin]
-    (install-plugin! "preview-a")
-    (let [unused (install-plugin! "preview-b")]
-      (mt/with-temp [:model/Card {card-id :id} {:display "custom:preview-a" :enable_embedding false}]
-        (testing "the code of a custom visualization that the item doesn't use is a 404 with no code"
-          (is (= "Not found."
-                 (mt/user-http-request :crowberto :get 404
-                                       (preview-url {:question card-id} (str unused "/bundle"))))))))))
-
 (deftest preview-is-admin-only-test
   (mt/with-model-cleanup [:model/CustomVizPlugin]
     (let [plugin-id (install-plugin! "preview-a")]

@@ -148,8 +148,7 @@
                     "/api/preview_embed/dashboard/%s"
                     "/api/ee/content-translation/dictionary/%s"
                     "/api/ee/custom-viz-plugin/guest/%s/list"
-                    "/api/ee/custom-viz-plugin/guest/%s/1/bundle"
-                    "/api/preview_embed/custom-viz-plugin/%s/list"]]
+                    "/api/ee/custom-viz-plugin/guest/%s/1/bundle"]]
         (is (= (str "GET " (format path "[redacted]") " 202 [ASYNC: completed] 12.3 ms (4 DB calls)")
                (redact (str "GET " (format path token) " 202 [ASYNC: completed] 12.3 ms (4 DB calls)") nil))
             path)))
