@@ -4,6 +4,7 @@
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.events.test-util :as events.tu]
    [metabase.notification.events.dashboard :as notification.events.dashboard]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -36,7 +37,7 @@
                                                                   :creator_id   (mt/user->id :crowberto)}
                                                                  props)]
     (doseq [row card-rows]
-      (t2/insert! :model/NotificationDashboardCard (assoc row :notification_dashboard_id nd-id)))
+      (notification.tu/without-proof (t2/insert! :model/NotificationDashboardCard (assoc row :notification_dashboard_id nd-id))))
     (f nd-id)))
 
 (deftest adding-dashcard-appends-card-test
@@ -136,13 +137,13 @@
   (let [dashboards (t2/insert-returning-instances! :model/Dashboard
                                                    (vec (repeatedly dashboard-count #(mt/with-temp-defaults :model/Dashboard))))
         card-id    (t2/insert-returning-pk! :model/Card (mt/with-temp-defaults :model/Card))
-        nds        (t2/insert-returning-instances! :model/NotificationDashboard
-                                                   (mapv (fn [{:keys [id]}] {:dashboard_id id}) dashboards))
-        nots       (t2/insert-returning-instances! :model/Notification
-                                                   (mapv (fn [{:keys [id]}] {:payload_type :notification/dashboard
-                                                                             :payload_id   id
-                                                                             :creator_id   (mt/user->id :crowberto)})
-                                                         nds))]
+        nds        (notification.tu/without-proof (t2/insert-returning-instances! :model/NotificationDashboard
+                                                                                  (mapv (fn [{:keys [id]}] {:dashboard_id id}) dashboards)))
+        nots       (notification.tu/without-proof (t2/insert-returning-instances! :model/Notification
+                                                                                  (mapv (fn [{:keys [id]}] {:payload_type :notification/dashboard
+                                                                                                            :payload_id   id
+                                                                                                            :creator_id   (mt/user->id :crowberto)})
+                                                                                        nds)))]
     (try
       (t2/insert! :model/DashboardCard (mapv (fn [{:keys [id]}]
                                                (assoc (mt/with-temp-defaults :model/DashboardCard)

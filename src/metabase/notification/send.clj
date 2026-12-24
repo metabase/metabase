@@ -9,7 +9,9 @@
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
+   [metabase.notification.permissions :as notification.permissions]
    [metabase.notification.settings :as notification.settings]
+   [metabase.request.core :as request]
    [metabase.task-history.core :as task-history]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -223,6 +225,14 @@
                                                     (notification.db/notification-dashboard-dashboard-id payload_id)
                                                     (:dashboard_id payload))))))
 
+(defn- dashboard-hidden-from-creator?
+  "Whether the hydrated `notification` is a dashboard notification whose creator cannot read its Dashboard. Its cards
+  run as the creator, but the name, description and text of the Dashboard are sent as they are."
+  [{:keys [payload_type creator_id] :as notification}]
+  (and (= :notification/dashboard payload_type)
+       (not (request/with-current-user creator_id
+              ((notification.permissions/payload-readable-fn [notification]) notification)))))
+
 (defmulti do-after-notification-sent
   "Runs after the handlers of a send, by `:payload_type`, also when the send was skipped or a message failed.
   `skipped?` is true when the send sent nothing and nothing failed: the payload gave a skip reason, or the handlers
@@ -300,25 +310,25 @@
                                                               (record-handlers update-map [:task_details :notification_handlers]))
                                            :on-fail-info    (fn [update-map _error]
                                                               (record-handlers update-map [:task_details :original-info :notification_handlers]))}
-            (let [archived?             (archived-dashboard? notification-info)
-                  hydrated-notification (-> (hydrate-notification notification-info)
+            (let [hydrated-notification (-> (hydrate-notification notification-info)
                                             ;; an inactive handler never sends. Remove it before the payload is built,
                                             ;; since an impl can tailor the execution to the handlers.
                                             (update :handlers #(some->> % (into [] (remove inactive-handler?))))
                                             (update :handlers models.notification/remove-disallowed-email-recipients))
                   handlers              (:handlers hydrated-notification)
                   _                     (vreset! history-handlers handlers)
-                  undeliverable?        (no-deliverable-handler? hydrated-notification)
+                  no-send-reason        (cond
+                                          (archived-dashboard? notification-info)                :archived
+                                          (no-deliverable-handler? hydrated-notification)        :no-recipients
+                                          (dashboard-hidden-from-creator? hydrated-notification) :no-access)
                   ;; :handlers stays on the info so payload impls can tailor execution to them
                   ;; (e.g. attachment-only dashboard subscriptions skip non-attached cards)
-                  notification-payload  (when-not (or archived? undeliverable?)
+                  notification-payload  (when-not no-send-reason
                                           (-> hydrated-notification
                                               notification.payload/notification-payload
                                               (dissoc :handlers)))
-                  payload-skip-reason   (cond
-                                          archived?      :archived
-                                          undeliverable? :no-recipients
-                                          :else          (notification.payload/skip-reason notification-payload))
+                  payload-skip-reason   (or no-send-reason
+                                            (notification.payload/skip-reason notification-payload))
                   ;; per handler, for a handler that has nothing worth sending although the others do
                   handler-skip-reasons  (when-not payload-skip-reason
                                           (mapv #(notification.payload/handler-skip-reason notification-payload %) handlers))

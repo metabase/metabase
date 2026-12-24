@@ -147,5 +147,4 @@
 (mu/defn deactivate-notifications-of-creator!
   "Deactivate the active Notifications created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
-  (models.notification/update-notifications! (mapv #(hash-map :id % :active false)
-                                                   (t2/select-pks-vec :model/Notification :creator_id user-id :active true))))
+  (models.notification/deactivate-notifications! (t2/select-pks-vec :model/Notification :creator_id user-id :active true)))

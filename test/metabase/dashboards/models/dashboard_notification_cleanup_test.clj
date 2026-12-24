@@ -39,7 +39,7 @@
                                                                                 :dashboard_tab_id tab-id
                                                                                 :card_id          card-id
                                                                                 :row 0 :col 0 :size_x 4 :size_y 4})
-        [notification]     (models.notification/create-notifications!
+        [notification]     (notification.tu/create-notifications!
                             [{:payload_type  :notification/dashboard
                               :creator_id    (mt/user->id :crowberto)
                               :payload       {:dashboard_id                      dashboard-id

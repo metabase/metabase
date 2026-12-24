@@ -28,6 +28,7 @@
    [metabase.users-rest.db :as users-rest.db]
    [metabase.users.core :as users]
    [metabase.users.models.user :as user]
+   [metabase.users.recipients :as users.recipients]
    [metabase.users.schema :as users.schema]
    [metabase.users.settings :as users.settings]
    [metabase.util :as u]
@@ -259,14 +260,14 @@
   {:paging [:limit :offset]}
   []
   ;; defining these functions so the branching logic below can be as clear as possible
-  (letfn [(all [] (let [filters {:tenant-filter (users/recipient-tenant-filter)
+  (letfn [(all [] (let [filters {:tenant-filter (users.recipients/recipient-tenant-filter)
                                  :sort          :last-name}]
                     {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)
                      :total  (users-rest.db/user-count filters)
                      :limit  (request/limit)
                      :offset (request/offset)}))
           (within-group [] (let [user-ids (user/same-groups-user-ids api/*current-user-id*)
-                                 filters  {:tenant-filter (users/recipient-tenant-filter)
+                                 filters  {:tenant-filter (users.recipients/recipient-tenant-filter)
                                            :user-ids      user-ids
                                            :sort          :last-name}]
                              {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)

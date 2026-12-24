@@ -7,8 +7,8 @@
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.users.core :as users]
    [metabase.users.models.user :as user]
+   [metabase.users.recipients :as users.recipients]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :test-users-personal-collections :notifications))
@@ -126,9 +126,9 @@
         (let [url          (str "notification/" notification-id)
               handler-id   (t2/select-one-pk :model/NotificationHandler :notification_id notification-id)
               group-ids    (fn [notification] (into #{} (comp (mapcat :recipients) (keep :permissions_group_id)) (:handlers notification)))]
-          (t2/insert! :model/NotificationRecipient
-                      [{:notification_handler_id handler-id :type :notification-recipient/group :permissions_group_id group-id}
-                       {:notification_handler_id handler-id :type :notification-recipient/group :permissions_group_id own-group-id}])
+          (notification.tu/without-proof (t2/insert! :model/NotificationRecipient
+                                                     [{:notification_handler_id handler-id :type :notification-recipient/group :permissions_group_id group-id}
+                                                      {:notification_handler_id handler-id :type :notification-recipient/group :permissions_group_id own-group-id}]))
           (let [notification (mt/user-http-request alice-id :get 200 url)]
             (is (= #{own-group-id} (group-ids notification)))
             (mt/user-http-request alice-id :put 200 url (dissoc notification :creator_id))
@@ -149,13 +149,13 @@
         (let [ids [same-id other-id internal-id caller-id]]
           (testing "a tenant caller sees only their own tenant"
             (mt/with-current-user caller-id
-              (is (= #{same-id caller-id} (users/visible-user-ids ids)))))
+              (is (= #{same-id caller-id} (users.recipients/visible-user-ids ids)))))
           (testing "an internal non-superuser sees only internal users"
             (mt/with-current-user internal-id
-              (is (= #{internal-id} (users/visible-user-ids ids)))))
+              (is (= #{internal-id} (users.recipients/visible-user-ids ids)))))
           (testing "a superuser sees everyone"
             (mt/with-test-user :crowberto
-              (is (= (set ids) (users/visible-user-ids ids))))))))))
+              (is (= (set ids) (users.recipients/visible-user-ids ids))))))))))
 
 (deftest tenant-user-unsubscribing-keeps-hidden-recipients-test
   (with-tenant-notification! [{:keys [alice-id dave-id jane-id notification-id]}]
@@ -187,7 +187,8 @@
                 (is (= "You cannot send to Slack."
                        (mt/user-http-request alice-id :post 403 "notification" (body card-id [slack]))))
                 (testing "control: an internal user creates it"
-                  (mt/user-http-request jane-id :post 200 "notification" (body internal-card-id [slack]))))
+                  (notification.tu/with-channel-fixtures [:channel/slack]
+                    (mt/user-http-request jane-id :post 200 "notification" (body internal-card-id [slack])))))
               (testing "POST /api/notification/send"
                 (is (= "You cannot send to Slack."
                        (mt/user-http-request alice-id :post 403 "notification/send" (body card-id [slack])))))

@@ -3,10 +3,10 @@
   (:require
    [medley.core :as m]
    [metabase.api.common :as api]
-   [metabase.notification.models :as models.notification]
+   [metabase.notification.permissions :as notification.permissions]
    [metabase.permissions.core :as perms]
-   [metabase.users.core :as users]
-   [metabase.users.models.user :as user]))
+   [metabase.users.models.user :as user]
+   [metabase.users.recipients :as users.recipients]))
 
 (set! *warn-on-reflection* true)
 
@@ -20,9 +20,9 @@
 
 (defn- hidden-recipient-fn
   "A predicate on a recipient from `recipients`: true when the current caller may not see it. User recipients follow
-  [[users/visible-user-ids]], group recipients [[group-restricted-caller?]], raw values are always visible."
+  [[users.recipients/visible-user-ids]], group recipients [[group-restricted-caller?]], raw values are always visible."
   [recipients]
-  (let [visible-user-ids (users/visible-user-ids (into [] (comp (keep :user_id) (distinct)) recipients))
+  (let [visible-user-ids (users.recipients/visible-user-ids (into [] (comp (keep :user_id) (distinct)) recipients))
         member-group-ids (when (group-restricted-caller?)
                            (user/group-ids api/*current-user-id*))]
     (fn hidden? [{:keys [user_id permissions_group_id] :as recipient}]
@@ -78,7 +78,7 @@
   [notifications]
   (if api/*is-superuser?*
     notifications
-    (let [readable? (models.notification/payload-readable-fn notifications)]
+    (let [readable? (notification.permissions/payload-readable-fn notifications)]
       (mapv (fn [notification]
               (if (readable? notification)
                 notification
@@ -107,25 +107,33 @@
   [notifications]
   (-> notifications assoc-caller-recipient-flags strip-unreadable-payloads hide-invisible-recipients trim-user-metadata))
 
-(defn restore-hidden-recipients
-  "`body`, the update of the hydrated `existing` notification, with back in the handlers that carry `:recipients` the
-  recipients of `existing` that [[hide-invisible-recipients]] hid from the current caller, so that a read followed by an
-  update does not delete them."
+(defn restore-omitted-recipients
+  "`body`, the update of the hydrated `existing` notification, with the recipients of `existing` that it leaves out
+  without a request to remove them:
+  - those of a handler that `body` names by id and gives no `:recipients`;
+  - those that [[hide-invisible-recipients]] hid from the current caller, in the handler that has the id of theirs. A
+    client may leave the ids out: the recipients of the stored handlers that no id names go to the first email handler
+    without an id, if any."
   [body existing]
-  (if api/*is-superuser?*
-    body
-    (let [hidden?        (hidden-recipient-fn (all-recipients [existing]))
-          id->hidden     (into {}
-                               (keep (fn [{:keys [id recipients]}]
-                                       (when-let [hidden (not-empty (filter hidden? recipients))]
-                                         [id (mapv #(select-keys % [:id :type :user_id :permissions_group_id :details]) hidden)])))
-                               (:handlers existing))]
-      (if (empty? id->hidden)
-        body
-        (m/update-existing body :handlers
-                           (fn [handlers]
-                             (mapv (fn [handler]
-                                     (if-let [hidden (and (contains? handler :recipients) (get id->hidden (:id handler)))]
-                                       (update handler :recipients #(into (vec %) hidden))
-                                       handler))
-                                   handlers)))))))
+  (let [stored       (:handlers existing)
+        hidden?      (if api/*is-superuser?* (constantly false) (hidden-recipient-fn (all-recipients [existing])))
+        hidden       #(filterv hidden? (:recipients %))
+        id->stored   (m/index-by :id stored)
+        named        (into #{} (keep :id) (:handlers body))
+        new-handler  (m/find-first #(and (nil? (:id %)) (= :channel/email (keyword (:channel_type %)))) (:handlers body))]
+    (m/update-existing body :handlers
+                       (partial mapv
+                                (fn [{:keys [id recipients] :as handler}]
+                                  (let [stored-handler (id->stored id)]
+                                    (cond
+                                      (and stored-handler (not (contains? handler :recipients)))
+                                      (assoc handler :recipients (:recipients stored-handler))
+
+                                      (identical? handler new-handler)
+                                      (assoc handler :recipients (into (vec recipients) (mapcat hidden) (remove (comp named :id) stored)))
+
+                                      stored-handler
+                                      (update handler :recipients #(into (vec %) (hidden stored-handler)))
+
+                                      :else
+                                      handler)))))))

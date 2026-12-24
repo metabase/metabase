@@ -12,6 +12,7 @@
    [metabase.channel.email :as email]
    [metabase.channel.email-test :as email-test]
    [metabase.channel.render.js.svg :as js.svg]
+   [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
@@ -19,12 +20,19 @@
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.send :as notification.send]
+   [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send :as notification.task.send]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
+   [metabase.notification.write :as notification.write]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.util.malli :as mu]
+   [metabase.util.recognitum :as u.rec]
+   [recognitum.core :as rek]
+   [toucan2.core :as t2])
+  (:import
+   (metabase.notification.write NotificationWrite)))
 
 (set! *warn-on-reflection* true)
 
@@ -134,12 +142,59 @@
 
 (def default-card-name "Card notification test card")
 
+(def goal-card
+  "Card attributes for a chart with a goal line, which a goal alert needs."
+  {:display                :line
+   :visualization_settings {:graph.show_goal true :graph.goal_value 10}})
+
+(defmacro without-proof
+  "Run `body` with the notification models open to writes that no sealed value proves, and with no schema enforced on
+  an argument: for a fixture, whose write has no actor and so does not seal, and for a test of a write function beneath
+  the sealed types."
+  [& body]
+  `(mu/disable-enforcement
+     (u.rec/with-unproven-write [:model/Notification :model/NotificationSubscription :model/NotificationHandler
+                                 :model/NotificationRecipient :model/NotificationCard :model/NotificationDashboard
+                                 :model/NotificationDashboardCard]
+       "a test fixture, or a test of a write function beneath the sealed types"
+       ~@body)))
+
+(defn- write-without-actor!
+  "A draft of the [[NotificationWrite]] that stores `notification`, a notification map in the API's shape, over
+  `existing`, the hydrated existing notification (nil on create). The checks of the stored notification run, and throw
+  when one fails; the draft has no actor, so it does not seal, and a write function takes it only inside
+  [[without-proof]]."
+  [notification existing]
+  (assoc (rek/draft NotificationWrite)
+         ::notification.write/stored   (u.rec/seal! (notification.stored/stored-notification-draft notification existing)
+                                                    notification.stored/messages)
+         ::notification.write/existing existing))
+
+(defn create-notifications!
+  "Create `notifications`, notification maps in the API's shape, each with its `:subscriptions` and `:handlers`, in one
+  write with no actor, and return the new Notifications in order. The checks of each stored notification run; the
+  checks of a user's write do not."
+  [notifications]
+  (let [writes (mapv #(write-without-actor! % nil) notifications)]
+    (without-proof (models.notification/create-notifications! writes))))
+
+(defn update-notification!
+  "Make `existing`, a hydrated notification, the notification `notification`, in the API's shape, with no actor."
+  [existing notification]
+  (let [write (write-without-actor! notification existing)]
+    (without-proof (models.notification/update-notification! write))))
+
+(defn set-active!
+  "Make the Notifications with `notification-ids` active or not."
+  [active? notification-ids]
+  (models.notification/update-notifications! (notification.write/status-changes active? notification-ids)))
+
 ;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-temp-notification
   "Create a temporary notification for testing."
   [{:keys [notification handlers subscriptions]} thunk]
-  (let [[notification] (models.notification/create-notifications! [(assoc notification :subscriptions subscriptions :handlers handlers)])]
+  (let [[notification] (create-notifications! [(assoc notification :subscriptions subscriptions :handlers handlers)])]
     (try
       (thunk (models.notification/hydrate-notification notification))
       (finally
@@ -185,6 +240,11 @@
   `(do-with-card-notification ~props (fn [~bindings] ~@body)))
 
 (def default-dashboard-name "Dashboard notification test dashboard")
+
+(def default-cron-subscription
+  "A daily subscription. A dashboard notification needs exactly one schedule, of a kind that the schedule picker shows."
+  {:type          :notification-subscription/cron
+   :cron_schedule "0 0 8 * * ? *"})
 
 (def ^:private notification-dashcard-option-keys
   [:include_csv :include_xls :format_rows :pivot_results])
@@ -235,7 +295,7 @@
                                  :payload_type :notification/dashboard
                                  :creator_id   (mt/user->id :crowberto)}
                                 notification)
-          :subscriptions subscriptions
+          :subscriptions (or (not-empty subscriptions) [default-cron-subscription])
           :handlers      handlers}
          thunk))))))
 
@@ -248,7 +308,8 @@
                      :dashcard               {:size_x 4}
                      :notification-dashboard {:skip_if_empty true}
                      :notification           {:creator_id 1}
-                     :subscriptions          []
+                     :subscriptions          [{:type          :notification-subscription/cron
+                                               :cron_schedule \"0 0 8 * * ? *\"}]
                      :handlers               []}]
 
   `:dashcards`, in place of `:card` and `:dashcard`, creates one Card and DashboardCard for each of its entries, each
@@ -257,11 +318,6 @@
   instead of creating one, with no dashcards unless `:dashcards` has some."
   [[bindings props] & body]
   `(do-with-dashboard-notification ~props (fn [~bindings] ~@body)))
-
-(def default-cron-subscription
-  "A cron subscription that never fires, for notifications sent by [[send-dashboard-notification!]]."
-  {:type          :notification-subscription/cron
-   :cron_schedule "0 0 0 1 1 ? 2099"})
 
 (defn email-handler
   "An email handler sending to `recipients`, each a User id or a raw email address, with the handler `details`
@@ -321,7 +377,8 @@
                                 (thunk)))
    :channel/slack (fn [thunk] (mt/with-temporary-setting-values [site-url  "https://testmb.com/"
                                                                  site-name "Metabase Test"]
-                                (mt/with-dynamic-fn-redefs [slack/upload-file! (fn [_file fname]
+                                (mt/with-dynamic-fn-redefs [channel.settings/slack-configured? (constantly true)
+                                                            slack/upload-file! (fn [_file fname]
                                                                                  {:url (format "https://uploaded.com/%s" fname)
                                                                                   :id  fname})]
                                   (thunk))))})

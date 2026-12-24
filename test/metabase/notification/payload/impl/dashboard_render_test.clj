@@ -725,7 +725,7 @@
                      :subscriptions          [notification.tu/default-cron-subscription]
                      :handlers               [(notification.tu/email-handler [(mt/user->id :rasta)])]}]
       (let [has-link? (fn [disable-links]
-                        (t2/update! :model/NotificationDashboard :id (:payload_id notification) {:disable_links disable-links})
+                        (notification.tu/without-proof (t2/update! :model/NotificationDashboard :id (:payload_id notification) {:disable_links disable-links}))
                         (->> (send-to-rasta! notification)
                              :message first :content
                              (re-find #"href=")

@@ -82,6 +82,9 @@
   :metabase/t2-implicit-pk                                   {:level :warning}
   :metabase/change-log-raw-write                             {:level :warning}
   :metabase/foreign-model-write                              {:level :warning}
+  ;; A `with-unproven-write` whose reason is not a literal string, or in a production namespace outside
+  ;; `:opening-namespaces`.
+  :metabase/unproven-write                                   {:level :error, :opening-namespaces #{}}
   ;; App-DB query hygiene: a value reaching a value slot unmarked, and a query written as
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under
   ;; `:config-in-ns`; flip it on globally once every `db.clj` has been converted.
@@ -860,6 +863,8 @@
    metabase.util.malli.registry/def                                                                                          hooks.metabase.util.malli.registry/def
    metabase.util.malli/defn                                                                                                  hooks.metabase.util.malli.defn/lint-defn
    metabase.util.malli/defn-                                                                                                 hooks.clojure.core.def/lint-dynamic
+   metabase.util.recognitum/with-unproven-write                                                                              hooks.metabase.toucan.proven-write/unproven-write-opening
+   metabase.util.recognitum.malli/defproven                                                                                  hooks.metabase.util.recognitum.malli/defproven
    metabase.util.match/match-one                                                                                             hooks.metabase.util.match/match-one
    metabase.util.match/match-many                                                                                            hooks.metabase.util.match/match-many
    metabase.util.match/match-all                                                                                             hooks.metabase.util.match/match-all
@@ -1054,6 +1059,7 @@
     :metabase/discourage-dynamic-vars                    {:level :off}
     :metabase/t2-query-namespace                         {:level :off}
     :metabase/foreign-model-write                        {:level :off}
+    :metabase/unproven-write                             {:level :off}
     :metabase/test-helpers-use-non-thread-safe-functions {:level :warning} ; more config in `.clj-kondo/config/test-helpers/config.edn`
     :discouraged-namespace                               {clojure.java.jdbc {:level :off}
                                                           next.jdbc         {:level :off}}

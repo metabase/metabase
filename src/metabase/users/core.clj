@@ -17,6 +17,4 @@
   fetch-user
   filter-clauses-without-paging
   invite-user!
-  maybe-set-user-group-memberships!
-  recipient-tenant-filter
-  visible-user-ids])
+  maybe-set-user-group-memberships!])

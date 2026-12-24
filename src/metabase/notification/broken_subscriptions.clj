@@ -170,7 +170,7 @@
                             :dashboard-name    (:name dashboard)
                             :dashboard-creator (select-keys creator [:first_name :last_name :email :common_name])}]
         (when (seq broken)
-          (models.notification/update-notifications! (mapv #(hash-map :id (:id %) :active false) broken))
+          (models.notification/deactivate-notifications! (mapv :id broken))
           (app-db/do-after-commit
            #(send-in-background!
              (fn []

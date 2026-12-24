@@ -506,7 +506,7 @@
                 :total 1}
                (find-stale-in col-id))
             "should not include cards in an active dashboard subscription")
-        (t2/update! :model/Notification :id (:id notification) {:active false})
+        (notification.tu/without-proof (t2/update! :model/Notification :id (:id notification) {:active false}))
         (is (= {:rows  [{:model :model/Card :id card-id} {:model :model/Card :id card-2-id}]
                 :total 2}
                (find-stale-in col-id))
@@ -574,7 +574,7 @@
               :total 0}
              (find-stale-in col-id))
           "should not include dashboards with an active subscription")
-      (t2/update! :model/Notification :id (:id notification) {:active false})
+      (notification.tu/without-proof (t2/update! :model/Notification :id (:id notification) {:active false}))
       (is (= {:rows  [{:model :model/Dashboard :id dash-id}]
               :total 1}
              (find-stale-in col-id))

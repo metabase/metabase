@@ -4,7 +4,7 @@
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.notification.models :as models.notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
@@ -279,7 +279,7 @@
   (let [card-ids      (t2/insert-returning-pks! :model/Card (card-rows n collection-id {}))
         dashboard-ids (t2/insert-returning-pks! :model/Dashboard (rows-in-collection :model/Dashboard n collection-id))
         document-ids  (t2/insert-returning-pks! :model/Document (rows-in-collection :model/Document n collection-id))]
-    (models.notification/create-notifications!
+    (notification.tu/create-notifications!
      (for [card-id card-ids]
        {:payload_type :notification/card
         :creator_id   (mt/user->id :crowberto)

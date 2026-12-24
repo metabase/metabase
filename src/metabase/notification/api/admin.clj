@@ -30,6 +30,7 @@
    [metabase.notification.api.notification :as notification-api]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -435,35 +436,17 @@
   (api/check-superuser)
   (api/check-404 (get-notification-detail id)))
 
-(defn- action->update-map
-  [action creator-id]
-  (case (keyword action)
-    :archive        {:active false}
-    :change-creator (do (api/check (integer? creator-id) [400 "creator_id required for change-creator"])
-                        ;; sends run as the creator
-                        (api/check (contains? (notification.db/active-users-by-id [creator-id]) creator-id)
-                                   [400 "creator_id must be an active user"])
-                        {:creator_id creator-id})))
-
-(defn- bulk-update!
-  "Apply `update-map` to all card and dashboard notifications in `ids` in a single SQL update. Returns the
-  hydrated before-state so the caller can drive post-commit side effects via
-  [[notification-api/publish-notification-updates!]]."
-  [update-map ids]
-  ;; Guard empty `ids`: `[:in :id []]` is degenerate SQL, and there's nothing to select/update or
-  ;; publish side effects for. (The endpoint schema also enforces `:min 1`.)
-  (if (empty? ids)
-    []
-    (let [before (-> (notification.db/admin-notifications ids)
-                     models.notification/hydrate-notification
-                     vec)]
-      (models.notification/update-notifications! (mapv #(assoc update-map :id (:id %)) before))
-      before)))
+(defn- bulk-changes
+  "The sealed changes that the bulk `action` makes to `notifications`, hydrated: `creator-id` is the new creator."
+  [action creator-id notifications]
+  (case action
+    "archive"        (notification.write/status-changes false (mapv :id notifications))
+    "change-creator" (do (api/check creator-id [400 "creator_id required for change-creator"])
+                         (notification.write/creator-changes notifications creator-id))))
 
 (api.macros/defendpoint :post "/bulk" :- ::bulk-response
-  "Bulk-archive or -change-creator a set of card and dashboard notifications. The per-notification `:active` flip goes
-  through `:model/Notification`'s `before-update` hook, which creates / tears down the Quartz
-  triggers. Recipient emails and `:event/notification-update` audit events are
+  "Bulk-archive or -change-creator a set of card and dashboard notifications. A new creator must be an
+  active user who can read what every one of the notifications sends. Recipient emails and `:event/notification-update` audit events are
   published via the shared [[notification-api/publish-notification-updates!]] helper so this
   endpoint's side-effect contract can't drift from `PUT /api/notification/:id`."
   [_route _query
@@ -473,11 +456,11 @@
     [:action           [:enum "archive" "change-creator"]]
     [:creator_id       {:optional true} ms/PositiveInt]]]
   (api/check-superuser)
-  (let [update-map (action->update-map action creator_id)
-        before     (bulk-update! update-map notification_ids)
-        after      (->> (notification.db/notifications-by-id (mapv :id before))
-                        models.notification/hydrate-notification
-                        (m/index-by :id))]
+  (let [before (vec (models.notification/hydrate-notification (notification.db/admin-notifications notification_ids)))
+        _      (models.notification/update-notifications! (bulk-changes action creator_id before))
+        after  (->> (notification.db/notifications-by-id (mapv :id before))
+                    models.notification/hydrate-notification
+                    (m/index-by :id))]
     (notification-api/publish-notification-updates!
      (for [b    before
            :let [a (get after (:id b))]

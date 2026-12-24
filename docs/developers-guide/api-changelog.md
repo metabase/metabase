@@ -12,7 +12,38 @@ summary: Breaking changes to the Metabase API, listed by release.
   another type than its `channel_type` (for example an HTTP channel under an email or Slack handler). They also return
   `400 Bad Request` for a new recipient its handler does not send to: an email handler takes users and email addresses
   (a raw value without `channel_id`), and a Slack handler takes only raw values that are not blank. On `PUT` the
-  recipient rule applies only to recipients without an `id`, so stored recipients can be sent back unchanged.
+  recipient rule applies only to recipients that the notification does not hold yet, so stored recipients can be sent
+  back unchanged.
+- `POST /api/notification`, `PUT /api/notification/:id` and `POST /api/notification/send` follow stricter rules, with no
+  deprecation period. An update is checked only on what it adds or changes, and on the users it names as recipients.
+
+  These requests now return `403 Forbidden`:
+  - A caller who is not a superuser names, as a recipient, a user outside their tenant (for an internal user, any tenant
+    user), or a sandboxed or impersonated caller names any user but themselves. An update that names such a user is
+    refused even when the user is a recipient already; to keep the user, leave them out. For these callers, an id that
+    belongs to no user gets the same answer. For a superuser, such an id is a `400`.
+  - A caller who may not write channels names a `channel_id` or an inline `channel` that the notification does not have.
+  - A caller who is not a superuser adds a permissions group as a recipient.
+
+  These requests now return `400 Bad Request`:
+  - An email or Slack handler that the request adds or changes has no recipient.
+  - A new recipient is a deactivated user. `POST /api/notification/send` leaves out such a user instead, when the caller
+    may see them.
+  - A Slack recipient is added while Slack is not configured.
+  - A new schedule fires more than once a minute, or never fires.
+  - A goal alert is on a question whose chart has no goal line, no saved goal value, or more than one series. An update
+    is checked when it changes the condition or the question.
+  - A handler's `template_id` is not the one it already has, also for a superuser. To reuse a template, send its content
+    in `template`. `POST /api/notification/send` still accepts a `template_id`.
+  - The request sets `internal_id`.
+  - A dashboard notification gets `parameters` without the `dashboard-subscription-filters` feature, or for a filter that
+    its dashboard does not have.
+  - A superuser makes someone the creator, also through `POST /api/notification/admin/bulk`, who is deactivated or cannot
+    view what the notification sends.
+
+  A request for a question, a dashboard or a new card that does not exist returns `404 Not Found`.
+- For a caller who is not a superuser, `recipient_id` and `creator_or_recipient_id` on `GET /api/notification` no longer
+  match a recipient whom the caller cannot see.
 - `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send` and
   `POST /api/notification/:id/send` return `403 Forbidden` when a sandboxed, impersonated or tenant user would send
   to Slack: a new Slack handler, a changed one (another channel, other recipients, or turned back on), an

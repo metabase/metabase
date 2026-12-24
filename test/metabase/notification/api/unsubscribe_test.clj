@@ -116,9 +116,9 @@
         (let [handler-id (-> notification :handlers first :id)
               addresses  #(t2/select-fn-vec (comp :value :details) :model/NotificationRecipient
                                             :notification_handler_id handler-id)]
-          (t2/insert! :model/NotificationRecipient {:notification_handler_id handler-id
-                                                    :type                    :notification-recipient/raw-value
-                                                    :details                 {:value email}})
+          (notification.tu/without-proof (t2/insert! :model/NotificationRecipient {:notification_handler_id handler-id
+                                                                                   :type                    :notification-recipient/raw-value
+                                                                                   :details                 {:value email}}))
           (is (= [email email] (addresses)))
           (let [token (:undo_token (api:unsubscribe 200 handler-id email))]
             (is (empty? (addresses)))
@@ -185,7 +185,7 @@
 (defn- legacy!
   "Mark the dashboard `notification` as migrated from the Pulse `pulse-id`."
   [notification pulse-id]
-  (t2/update! :model/NotificationDashboard :id (:payload_id notification) {:legacy_pulse_id pulse-id}))
+  (notification.tu/without-proof (t2/update! :model/NotificationDashboard :id (:payload_id notification) {:legacy_pulse_id pulse-id})))
 
 (defn- handler-emails [notification]
   (into {} (map (fn [{:keys [id]}]
@@ -315,9 +315,9 @@
           (legacy! notification 987654)
           (let [[h1 h2 :as handler-ids] (mapv :id (:handlers notification))
                 token                   (:undo_token (api:unsubscribe-pulse 200 987654 email))]
-            (t2/insert! :model/NotificationRecipient {:type                    :notification-recipient/raw-value
-                                                      :details                 {:value email}
-                                                      :notification_handler_id h2})
+            (notification.tu/without-proof (t2/insert! :model/NotificationRecipient {:type                    :notification-recipient/raw-value
+                                                                                     :details                 {:value email}
+                                                                                     :notification_handler_id h2}))
             (is (=? {:status "success"}
                     (mt/client :post 200 "notification/unsubscribe/undo" {:undo_token token})))
             (is (= {h1 #{email} h2 #{email}} (handler-emails notification)))

@@ -2043,7 +2043,8 @@
            metabase.notification.core
            metabase.notification.init
            metabase.notification.models
-           metabase.notification.payload.core}
+           metabase.notification.payload.core
+           metabase.notification.write}
    :uses #{analytics
            analytics.interface
            api
@@ -3555,6 +3556,7 @@
            metabase.users.init
            metabase.users.models.user
            metabase.users.models.user-parameter-value
+           metabase.users.recipients
            metabase.users.settings}
    :uses #{analytics
            api

@@ -92,7 +92,7 @@
 
 (deftest create-simple-card-notification-test
   (mt/with-model-cleanup [:model/Notification]
-    (mt/with-temp [:model/Card {card-id :id} {}]
+    (mt/with-temp [:model/Card {card-id :id} notification.tu/goal-card]
       (testing "card notification with 1 subscription and 2 handlers"
         (let [notification {:payload_type  "notification/card"
                             :active        true
@@ -136,7 +136,7 @@
 (deftest create-notification-send-you-were-added-email-test
   (mt/with-model-cleanup [:model/Notification]
     (notification.tu/with-channel-fixtures [:channel/email]
-      (mt/with-temp [:model/Card {card-id :id} {:name "My Card"}]
+      (mt/with-temp [:model/Card {card-id :id} (assoc notification.tu/goal-card :name "My Card")]
         (doseq [[send_condition expected_text] [["has_result" "whenever this question has any results"]
                                                 ["goal_above" "when this question meets its goal"]
                                                 ["goal_below" "when this question goes below its goal"]]]
@@ -216,19 +216,20 @@
 
 (deftest slack-recipient-persists-channel-id-and-name-test
   (testing "A Slack recipient's details persist both the display name and the immutable channel_id"
-    (mt/with-model-cleanup [:model/Notification]
-      (mt/with-temp [:model/Card {card-id :id} {}]
-        (let [notification {:payload_type "notification/card"
-                            :active       true
-                            :creator_id   (mt/user->id :crowberto)
-                            :payload      {:card_id card-id}
-                            :handlers     [{:channel_type :channel/slack
-                                            :recipients   [{:type    :notification-recipient/raw-value
-                                                            :details {:value "#work" :channel_id "C001"}}]}]}
-              created       (mt/user-http-request :crowberto :post 200 "notification" notification)
-              slack-details (-> created :handlers first :recipients first :details)]
-          (is (=? {:value "#work" :channel_id "C001"}
-                  slack-details)))))))
+    (notification.tu/with-channel-fixtures [:channel/slack]
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Card {card-id :id} {}]
+          (let [notification {:payload_type "notification/card"
+                              :active       true
+                              :creator_id   (mt/user->id :crowberto)
+                              :payload      {:card_id card-id}
+                              :handlers     [{:channel_type :channel/slack
+                                              :recipients   [{:type    :notification-recipient/raw-value
+                                                              :details {:value "#work" :channel_id "C001"}}]}]}
+                created       (mt/user-http-request :crowberto :post 200 "notification" notification)
+                slack-details (-> created :handlers first :recipients first :details)]
+            (is (=? {:value "#work" :channel_id "C001"}
+                    slack-details))))))))
 
 (deftest create-notification-invalid-cron-test
   (mt/with-model-cleanup [:model/Notification]
@@ -259,13 +260,14 @@
                                                                               :payload_type "notification/card"})
                    :creator_id))))
       (testing "a handler whose template has another channel type is a 400"
-        (mt/with-temp [:model/ChannelTemplate {slack-tmpl-id :id} {:channel_type :channel/slack}]
-          (is (= "Channel type and template type mismatch"
-                 (mt/user-http-request :crowberto :post 400 "notification"
-                                       {:payload      {:card_id card-id}
-                                        :payload_type "notification/card"
-                                        :handlers     [{:channel_type "channel/email"
-                                                        :template_id  slack-tmpl-id}]}))))))))
+        (is (= "Channel type and template type mismatch"
+               (mt/user-http-request :crowberto :post 400 "notification"
+                                     {:payload      {:card_id card-id}
+                                      :payload_type "notification/card"
+                                      :handlers     [{:channel_type "channel/email"
+                                                      :recipients   [{:type    "notification-recipient/user"
+                                                                      :user_id (mt/user->id :crowberto)}]
+                                                      :template     {:name "Slack" :channel_type "channel/slack"}}]})))))))
 
 (deftest notification-with-custom-template-test
   (mt/with-model-cleanup [:model/Notification]
@@ -387,7 +389,7 @@
 (deftest update-notification-test
   (mt/with-temp [:model/ChannelTemplate {tmpl-id :id} notification.tu/channel-template-email-with-handlebars-body]
     (notification.tu/with-card-notification
-      [notification {:card              {:dataset_query (mt/mbql-query users)}
+      [notification {:card              (assoc notification.tu/goal-card :dataset_query (mt/mbql-query users))
                      :notification_card {:creator_id (mt/user->id :crowberto)}
                      :subscriptions     [{:type          :notification-subscription/cron
                                           :cron_schedule "0 0 0 * * ?"
@@ -429,21 +431,22 @@
                       :user_id (mt/user->id :rasta)}]
                     (->> (update-notification (assoc @notification :handlers new-handlers))
                          :handlers (m/find-first #(= "channel/email" (:channel_type %))) :recipients (#(sort-by :type %)))))
-            (testing "can remove all recipients"
-              (is (= []
-                     (->> (update-notification (assoc @notification :handlers [(assoc existing-email-handler :recipients [])]))
-                          :handlers (m/find-first #(= "channel/email" (:channel_type %))) :recipients))))))
+            (testing "can't remove all recipients"
+              (is (= "An email or Slack handler needs at least one recipient."
+                     (mt/user-http-request :crowberto :put 400 (format "notification/%d" notification-id)
+                                           (assoc @notification :handlers [(assoc existing-email-handler :recipients [])])))))))
         (testing "can add new handler"
           (let [new-handler {:notification_id notification-id
                              :channel_type    :channel/slack
                              :recipients      [{:type    :notification-recipient/raw-value
                                                 :details {:value "#general"}}]}
                 new-handlers (conj (:handlers @notification) new-handler)]
-            (is (=? {:channel_type "channel/slack"
-                     :recipients   [{:type    "notification-recipient/raw-value"
-                                     :details {:value "#general"}}]}
-                    (->> (update-notification (assoc @notification :handlers new-handlers))
-                         :handlers (m/find-first #(= "channel/slack" (:channel_type %))))))))))))
+            (notification.tu/with-channel-fixtures [:channel/slack]
+              (is (=? {:channel_type "channel/slack"
+                       :recipients   [{:type    "notification-recipient/raw-value"
+                                       :details {:value "#general"}}]}
+                      (->> (update-notification (assoc @notification :handlers new-handlers))
+                           :handlers (m/find-first #(= "channel/slack" (:channel_type %)))))))))))))
 
 (deftest update-notification-audit-test
   (mt/with-model-cleanup [:model/Notification]
@@ -938,8 +941,8 @@
                 (testing "referencing an existing (system) template by id"
                   (testing "a non-admin who can view the card cannot"
                     (create! user 403 {:template_id system-template-id}))
-                  (testing "an admin can"
-                    (create! :crowberto 200 {:template_id system-template-id})))
+                  (testing "nor can an admin: a handler names only its own template"
+                    (create! :crowberto 400 {:template_id system-template-id})))
                 (testing "attaching an inline template"
                   (testing "a non-admin who can view the card cannot"
                     (create! user 403 {:template inline-template}))
@@ -1428,7 +1431,7 @@
     (mt/with-model-cleanup [:model/Notification]
       (notification.tu/with-channel-fixtures [:channel/email]
         (let [base-notification {:notification {:creator_id (mt/user->id :crowberto)}
-                                 :card         {:name "Test Card"}
+                                 :card         (assoc notification.tu/goal-card :name "Test Card")
                                  :handlers     [{:channel_type "channel/email"
                                                  :recipients   [{:type    :notification-recipient/user
                                                                  :user_id  (mt/user->id :rasta)}
@@ -1843,14 +1846,14 @@
   `dashcard-id` of the Dashboard `dashboard-id`, with an email handler to `recipient-id` when given, and return their
   ids."
   [n creator-id dashboard-id card-id dashcard-id & [recipient-id]]
-  (mapv :id (models.notification/create-notifications!
+  (mapv :id (notification.tu/create-notifications!
              (vec (repeat n {:payload_type  :notification/dashboard
                              :active        true
                              :creator_id    creator-id
                              :payload       {:dashboard_id                     dashboard-id
                                              :dashboard_subscription_dashcards [{:card_id           card-id
                                                                                  :dashboard_card_id dashcard-id}]}
-                             :subscriptions []
+                             :subscriptions [notification.tu/default-cron-subscription]
                              :handlers      (if recipient-id [(notification.tu/email-handler [recipient-id])] [])})))))
 
 (deftest list-dashboard-notifications-statement-count-test
@@ -2303,11 +2306,12 @@
 
 (deftest dashboard-notification-audit-test
   (when config/ee-available?
-    (mt/with-premium-features #{:audit-app}
+    (mt/with-premium-features #{:audit-app :dashboard-subscription-filters}
       (mt/with-model-cleanup [:model/Notification :model/AuditLog]
         (do-with-dashboard!
          nil
          (fn [dashboard-id dashcards]
+           (t2/update! :model/Dashboard :id dashboard-id {:parameters [{:id "p1" :type :category :name "P1" :slug "p1"}]})
            (let [params  [{:id "p1" :type "category" :value "x"}]
                  created (mt/user-http-request :crowberto :post 200 "notification"
                                                (assoc-in (dashboard-body dashboard-id dashcards)
@@ -2588,52 +2592,53 @@
              (send! 200 dashboard))))))))
 
 (deftest handler-channel-and-recipient-shape-test
-  (mt/with-model-cleanup [:model/Notification]
-    (mt/with-temp [:model/Channel {http-channel-id :id} {:type    :channel/http
-                                                         :details {:url "https://metabase.com/testhttp" :auth-method "none"}}
-                   :model/Card    {card-id :id}         {}]
-      (do-with-dashboard!
-       nil
-       (fn [dashboard-id dashcards]
-         (doseq [[kind base] {:card (card-body card-id) :dashboard (dashboard-body dashboard-id dashcards)}]
-           (testing kind
-             (let [email      (first (:handlers base))
-                   slack      {:channel_type "channel/slack"
-                               :recipients   [{:type "notification-recipient/raw-value" :details {:value "#general"}}]}
-                   with-email (fn [handler] (assoc base :handlers [(merge email handler)]))
-                   with-slack (fn [handler] (assoc base :handlers [(merge slack handler)]))
-                   recipient  (fn [r] (update-in base [:handlers 0 :recipients] conj r))
-                   bad-bodies {"an email handler naming an http channel" (with-email {:channel_id http-channel-id})
-                               "a slack handler naming an http channel"  (with-slack {:channel_id http-channel-id})
-                               "an email handler with an inline http channel"
-                               (with-email {:channel {:type "channel/http" :name "x" :active true
-                                                      :details {:url "https://metabase.com/x" :auth-method "none"}}})
-                               "a channel that does not exist"           (with-email {:channel_id Integer/MAX_VALUE})
-                               "a slack channel on an email handler"
-                               (recipient {:type "notification-recipient/raw-value" :details {:value "#general" :channel_id "C123"}})
-                               "a raw value that is not an email on an email handler"
-                               (recipient {:type "notification-recipient/raw-value" :details {:value "not-an-email"}})
-                               "a user on a slack handler"
-                               (with-slack {:recipients [{:type "notification-recipient/user" :user_id (mt/user->id :rasta)}]})
-                               "a blank raw value on a slack handler"
-                               (with-slack {:recipients [{:type "notification-recipient/raw-value" :details {:value " "}}]})}
-                   created    (mt/user-http-request :crowberto :post 200 "notification" base)
-                   url        (format "notification/%d" (:id created))]
-               (doseq [[desc body] bad-bodies]
-                 (testing desc
-                   (testing "POST"
-                     (mt/user-http-request :crowberto :post 400 "notification" body))
-                   (testing "PUT"
-                     (mt/user-http-request :crowberto :put 400 url (merge created (select-keys body [:handlers]))))
-                   (testing "POST /send sends nothing"
-                     (is (empty? (notification.tu/with-captured-channel-send!
-                                   (mt/user-http-request :crowberto :post 400 "notification/send" body)))))))
-               (testing "the notification is as it was"
-                 (is (=? {:handlers [{:channel_type "channel/email" :channel_id nil}]}
-                         (mt/user-http-request :crowberto :get 200 url))))
-               (testing "handlers that keep to their channel type are fine"
-                 (mt/user-http-request :crowberto :put 200 url
-                                       (assoc created :handlers [email slack])))))))))))
+  (notification.tu/with-channel-fixtures [:channel/slack]
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Channel {http-channel-id :id} {:type    :channel/http
+                                                           :details {:url "https://metabase.com/testhttp" :auth-method "none"}}
+                     :model/Card    {card-id :id}         {}]
+        (do-with-dashboard!
+         nil
+         (fn [dashboard-id dashcards]
+           (doseq [[kind base] {:card (card-body card-id) :dashboard (dashboard-body dashboard-id dashcards)}]
+             (testing kind
+               (let [email      (first (:handlers base))
+                     slack      {:channel_type "channel/slack"
+                                 :recipients   [{:type "notification-recipient/raw-value" :details {:value "#general"}}]}
+                     with-email (fn [handler] (assoc base :handlers [(merge email handler)]))
+                     with-slack (fn [handler] (assoc base :handlers [(merge slack handler)]))
+                     recipient  (fn [r] (update-in base [:handlers 0 :recipients] conj r))
+                     bad-bodies {"an email handler naming an http channel" (with-email {:channel_id http-channel-id})
+                                 "a slack handler naming an http channel"  (with-slack {:channel_id http-channel-id})
+                                 "an email handler with an inline http channel"
+                                 (with-email {:channel {:type "channel/http" :name "x" :active true
+                                                        :details {:url "https://metabase.com/x" :auth-method "none"}}})
+                                 "a channel that does not exist"           (with-email {:channel_id Integer/MAX_VALUE})
+                                 "a slack channel on an email handler"
+                                 (recipient {:type "notification-recipient/raw-value" :details {:value "#general" :channel_id "C123"}})
+                                 "a raw value that is not an email on an email handler"
+                                 (recipient {:type "notification-recipient/raw-value" :details {:value "not-an-email"}})
+                                 "a user on a slack handler"
+                                 (with-slack {:recipients [{:type "notification-recipient/user" :user_id (mt/user->id :rasta)}]})
+                                 "a blank raw value on a slack handler"
+                                 (with-slack {:recipients [{:type "notification-recipient/raw-value" :details {:value " "}}]})}
+                     created    (mt/user-http-request :crowberto :post 200 "notification" base)
+                     url        (format "notification/%d" (:id created))]
+                 (doseq [[desc body] bad-bodies]
+                   (testing desc
+                     (testing "POST"
+                       (mt/user-http-request :crowberto :post 400 "notification" body))
+                     (testing "PUT"
+                       (mt/user-http-request :crowberto :put 400 url (merge created (select-keys body [:handlers]))))
+                     (testing "POST /send sends nothing"
+                       (is (empty? (notification.tu/with-captured-channel-send!
+                                     (mt/user-http-request :crowberto :post 400 "notification/send" body)))))))
+                 (testing "the notification is as it was"
+                   (is (=? {:handlers [{:channel_type "channel/email" :channel_id nil}]}
+                           (mt/user-http-request :crowberto :get 200 url))))
+                 (testing "handlers that keep to their channel type are fine"
+                   (mt/user-http-request :crowberto :put 200 url
+                                         (assoc created :handlers [email slack]))))))))))))
 
 (deftest update-keeps-stored-recipient-of-the-wrong-kind-test
   (testing "a PUT that echoes a stored recipient its handler would not take as new still saves"
@@ -2641,9 +2646,9 @@
       (mt/with-temp [:model/Card {card-id :id} {}]
         (let [created (mt/user-http-request :crowberto :post 200 "notification" (card-body card-id))
               url     (format "notification/%d" (:id created))]
-          (t2/insert! :model/NotificationRecipient {:notification_handler_id (-> created :handlers first :id)
-                                                    :type                    :notification-recipient/raw-value
-                                                    :details                 {:value "not-an-email"}})
+          (notification.tu/without-proof (t2/insert! :model/NotificationRecipient {:notification_handler_id (-> created :handlers first :id)
+                                                                                   :type                    :notification-recipient/raw-value
+                                                                                   :details                 {:value "not-an-email"}}))
           (let [stored (mt/user-http-request :crowberto :get 200 url)]
             (is (= #{"not-an-email"} (into #{} (keep (comp :value :details)) (-> stored :handlers first :recipients))))
             (mt/user-http-request :crowberto :put 200 url stored)
@@ -2674,9 +2679,9 @@
                                        (-> created (update :handlers vec) (update-in [:handlers 0 :recipients] into [raw raw user])))
                  (is (= expected (recipients (get!)))))
                (testing "PUT echoing a stored duplicate removes it"
-                 (t2/insert! :model/NotificationRecipient {:notification_handler_id (-> created :handlers first :id)
-                                                           :type                    :notification-recipient/raw-value
-                                                           :details                 {:value "dup@metabase.com"}})
+                 (notification.tu/without-proof (t2/insert! :model/NotificationRecipient {:notification_handler_id (-> created :handlers first :id)
+                                                                                          :type                    :notification-recipient/raw-value
+                                                                                          :details                 {:value "dup@metabase.com"}}))
                  (is (= 2 (get (recipients (get!)) "dup@metabase.com")))
                  (mt/user-http-request :crowberto :put 200 url (get!))
                  (is (= expected (recipients (get!)))))))))))))

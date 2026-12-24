@@ -5,6 +5,7 @@
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.notification.write :as notification.write]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -44,12 +45,13 @@
                   undo             (fn [status token]
                                      (mt/client :post status "notification/unsubscribe/undo" {:undo_token token}))]
               (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
-                (testing "direct insert of a disallowed email fails"
-                  (is (thrown-with-msg?
-                       clojure.lang.ExceptionInfo
-                       #"The following email addresses are not allowed: .*"
-                       (t2/insert! :model/NotificationRecipient
-                                   (assoc (recipient disallowed-email) :notification_handler_id handler-id)))))
+                (testing "a create with a disallowed email fails"
+                  (is (= "The following email addresses are not allowed: cam@disallowed-domain.com"
+                         (mt/user-http-request :crowberto :post 403 "notification"
+                                               {:payload_type "notification/card"
+                                                :payload      {:card_id (-> notification :payload :card_id)}
+                                                :handlers     [{:channel_type "channel/email"
+                                                                :recipients   [(recipient disallowed-email)]}]}))))
                 (testing "Undo respects a domain allow-list added after the unsubscribe"
                   (is (= "The following email addresses are not allowed: cam@disallowed-domain.com"
                          (undo 403 disallowed-token)))
@@ -57,24 +59,25 @@
                   (is (=? {:status "success"} (undo 200 allowed-token)))
                   (is (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id)))))))))))
 
-(deftest validate-email-handlers!-test
-  (testing "validate-email-handlers! throws on disallowed raw external recipient"
-    (let [handler (fn [email] {:channel_type :channel/email
-                               :recipients   [{:type :notification-recipient/raw-value :details {:value email}}
-                                              {:type :notification-recipient/user :user {:email "someone@evil.com"}}]})]
-      (mt/with-premium-features #{:email-allow-list}
-        (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
-          (testing "throws for a disallowed external recipient"
-            (is (thrown-with-msg?
-                 clojure.lang.ExceptionInfo
-                 #"not allowed"
-                 (models.notification/validate-email-handlers! [(handler "attacker@evil.com")]))))
-          (testing "does not throw for an allowed external recipient (user recipients are never domain-checked)"
-            (is (nil? (models.notification/validate-email-handlers! [(handler "cam@metabase.com")]))))))
-      (testing "no-op without the :email-allow-list feature"
-        (mt/with-premium-features #{}
-          (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
-            (is (nil? (models.notification/validate-email-handlers! [(handler "attacker@evil.com")])))))))))
+(deftest allowed-domains-of-a-new-notification-test
+  (let [seal (fn [email]
+               (mt/with-test-user :crowberto
+                 (notification.write/new-notification
+                  {:payload_type :notification/testing
+                   :handlers     [{:channel_type :channel/email
+                                   :recipients   [{:type :notification-recipient/raw-value :details {:value email}}
+                                                  {:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}
+                  nil)))]
+    (mt/with-premium-features #{:email-allow-list}
+      (mt/with-temporary-setting-values [subscription-allowed-domains "example.com"]
+        (testing "throws for a disallowed external recipient"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not allowed" (seal "attacker@evil.com"))))
+        (testing "does not throw for an allowed external recipient (user recipients are never domain-checked)"
+          (is (some? (seal "cam@example.com"))))))
+    (testing "no-op without the :email-allow-list feature"
+      (mt/with-premium-features #{}
+        (mt/with-temporary-setting-values [subscription-allowed-domains "example.com"]
+          (is (some? (seal "attacker@evil.com"))))))))
 
 (deftest existing-notification-sends-to-recipients-on-allowed-domains-test
   (testing "recipient added before subscription-allowed-domains narrowed does not stop sending to allowed recipients"

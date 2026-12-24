@@ -6,7 +6,6 @@
    [metabase.channel.impl.http-test :as channel.http-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.config.core :as config]
-   [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -120,7 +119,7 @@
                    :model/Channel {other :id} (assoc default-test-channel :name (mt/random-name))]
       (let [handler (fn [channel-id] {:channel_type notification.tu/test-channel-type :channel_id channel-id})
             create! (fn [handlers & {:keys [active] :or {active true}}]
-                      (models.notification/create-notifications!
+                      (notification.tu/create-notifications!
                        [{:payload_type :notification/testing :active active :handlers handlers}]))
             usage   (fn [user status channel-id]
                       (mt/user-http-request user :get status (format "channel/%d/usage-info" channel-id)))]
@@ -148,13 +147,13 @@
                                                                 :notification {:active false}}]
           (notification.tu/with-dashboard-notification [in-trash {:dashboard-id trashed :dashcards []}]
             ;; inserted directly: the API rejects HTTP handlers on dashboard notifications
-            (t2/insert! :model/NotificationHandler
-                        (for [[notification active] [[subscription true] [subscription true] [disabled-handler false]
-                                                     [inactive true] [in-trash true]]]
-                          {:notification_id (:id notification)
-                           :channel_type    :channel/http
-                           :channel_id      chn
-                           :active          active}))
+            (notification.tu/without-proof (t2/insert! :model/NotificationHandler
+                                                       (for [[notification active] [[subscription true] [subscription true] [disabled-handler false]
+                                                                                    [inactive true] [in-trash true]]]
+                                                         {:notification_id (:id notification)
+                                                          :channel_type    :channel/http
+                                                          :channel_id      chn
+                                                          :active          active})))
             (let [subscriptions (fn [channel-id]
                                   (:dashboard_subscriptions
                                    (mt/user-http-request :crowberto :get 200

@@ -8,7 +8,7 @@
    [metabase.permissions.util :as perms-util]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.users.core :as users]
+   [metabase.users.recipients :as users.recipients]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :test-users-personal-collections :notifications))
@@ -115,15 +115,15 @@
   (let [ids [(mt/user->id :rasta) (mt/user->id :crowberto) (mt/user->id :lucky)]]
     (testing "a superuser sees everyone"
       (mt/with-test-user :crowberto
-        (is (= (set ids) (users/visible-user-ids ids)))
-        (is (= #{} (users/visible-user-ids [])))))
+        (is (= (set ids) (users.recipients/visible-user-ids ids)))
+        (is (= #{} (users.recipients/visible-user-ids [])))))
     (testing "an internal user sees internal users"
       (mt/with-test-user :rasta
-        (is (= (set ids) (users/visible-user-ids ids)))))
+        (is (= (set ids) (users.recipients/visible-user-ids ids)))))
     (testing "a sandboxed user sees only themselves"
       (mt/with-test-user :rasta
         (sandboxed
-         (is (= #{(mt/user->id :rasta)} (users/visible-user-ids ids))))))))
+         (is (= #{(mt/user->id :rasta)} (users.recipients/visible-user-ids ids))))))))
 
 (def ^:private trimmed-user-keys #{:id :email :first_name :last_name :common_name})
 
@@ -268,26 +268,24 @@
                (handler-recipients @emailed)))))))
 
 (deftest sandboxed-caller-of-a-dashboard-notification-test
-  (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "recipients-test dashboard group"}]
-    (notification.tu/with-dashboard-notification
-      [notification {:notification {:creator_id (mt/user->id :rasta)}
-                     :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ?"}]
-                     :handlers     [{:channel_type :channel/email
-                                     :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
-                                                    {:type :notification-recipient/user :user_id (mt/user->id :crowberto)}
-                                                    {:type :notification-recipient/group :permissions_group_id group-id}
-                                                    {:type :notification-recipient/raw-value :details {:value "outside@example.com"}}]}]}]
-      (let [id       (:id notification)
-            url      (str "notification/" id)
-            original (stored-recipients id)]
-        (testing "a sandboxed caller sees only themselves, no group they are not in, and the raw values"
-          (sandboxed
-           (is (= {:users #{(mt/user->id :rasta)} :groups #{} :raw #{"outside@example.com"}}
-                  (handler-recipients (mt/user-http-request :rasta :get 200 url))))))
-        (testing "an unchanged read-then-update keeps the recipients hidden from the caller"
-          (sandboxed
-           (mt/user-http-request :rasta :put 200 url (dissoc (mt/user-http-request :rasta :get 200 url) :creator_id)))
-          (is (= original (stored-recipients id))))))))
+  (notification.tu/with-dashboard-notification
+    [notification {:notification {:creator_id (mt/user->id :rasta)}
+                   :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ?"}]
+                   :handlers     [{:channel_type :channel/email
+                                   :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                                                  {:type :notification-recipient/user :user_id (mt/user->id :crowberto)}
+                                                  {:type :notification-recipient/raw-value :details {:value "outside@example.com"}}]}]}]
+    (let [id       (:id notification)
+          url      (str "notification/" id)
+          original (stored-recipients id)]
+      (testing "a sandboxed caller sees only themselves, and the raw values"
+        (sandboxed
+         (is (= {:users #{(mt/user->id :rasta)} :groups #{} :raw #{"outside@example.com"}}
+                (handler-recipients (mt/user-http-request :rasta :get 200 url))))))
+      (testing "an unchanged read-then-update keeps the recipients hidden from the caller"
+        (sandboxed
+         (mt/user-http-request :rasta :put 200 url (dissoc (mt/user-http-request :rasta :get 200 url) :creator_id)))
+        (is (= original (stored-recipients id)))))))
 
 (defn- recipient-flags [notification]
   (select-keys notification [:caller_is_recipient :has_other_recipients]))

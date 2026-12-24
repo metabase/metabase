@@ -38,11 +38,11 @@
             (let [captured-messages (atom [])]
               (with-redefs [channel/send! (fn [& args]
                                             (swap! captured-messages conj args))]
-                (let [[noti] (models.notification/create-notifications! [{:payload_type :notification/testing
-                                                                          :subscriptions [{:type :notification-subscription/cron
-                                                                                           :cron_schedule every-second}]
-                                                                          :handlers [{:channel_id chn-id
-                                                                                      :channel_type notification.tu/test-channel-type}]}])]
+                (let [[noti] (notification.tu/create-notifications! [{:payload_type :notification/testing
+                                                                      :subscriptions [{:type :notification-subscription/cron
+                                                                                       :cron_schedule every-second}]
+                                                                      :handlers [{:channel_id chn-id
+                                                                                  :channel_type notification.tu/test-channel-type}]}])]
                   (is (not-empty (u/poll {:thunk       (fn [] @captured-messages)
                                           :done?       seq
                                           :timeout-ms  2000
@@ -77,8 +77,7 @@
                    (t2/select-fn-set :task :model/TaskHistory :run_id (:id run) :task [:not= "channel-send"])))))))))
 
 (defn- dashboard-subscription []
-  {:subscriptions [{:type          :notification-subscription/cron
-                    :cron_schedule every-second}]
+  {:subscriptions [notification.tu/default-cron-subscription]
    :handlers      [{:channel_type :channel/email
                     :recipients   [{:type    :notification-recipient/user
                                     :user_id (mt/user->id :crowberto)}]}]})
@@ -183,17 +182,17 @@
                                                                            :dataset_query          (mt/native-query {:query "SELECT 1"})
                                                                            :visualization_settings {}
                                                                            :creator_id             (mt/user->id :crowberto)})
-                  [notification] (models.notification/create-notifications! [{:payload_type :notification/card
-                                                                              :payload      {:card_id (:id card)}
-                                                                              :creator_id   (mt/user->id :crowberto)
-                                                                              :subscriptions [{:type          :notification-subscription/cron
-                                                                                               :cron_schedule "0 0 0 1 1 ? 2099"}]
-                                                                              :handlers [{:channel_type :channel/email
-                                                                                          :recipients   [{:type    :notification-recipient/user
-                                                                                                          :user_id (mt/user->id :crowberto)}]}
-                                                                                         {:channel_type :channel/slack
-                                                                                          :recipients   [{:type    :notification-recipient/raw-value
-                                                                                                          :details {:value "#general"}}]}]}])
+                  [notification] (notification.tu/create-notifications! [{:payload_type :notification/card
+                                                                          :payload      {:card_id (:id card)}
+                                                                          :creator_id   (mt/user->id :crowberto)
+                                                                          :subscriptions [{:type          :notification-subscription/cron
+                                                                                           :cron_schedule "0 0 0 1 1 ? 2099"}]
+                                                                          :handlers [{:channel_type :channel/email
+                                                                                      :recipients   [{:type    :notification-recipient/user
+                                                                                                      :user_id (mt/user->id :crowberto)}]}
+                                                                                     {:channel_type :channel/slack
+                                                                                      :recipients   [{:type    :notification-recipient/raw-value
+                                                                                                      :details {:value "#general"}}]}]}])
                   release      (promise)]
               ;; `with-redefs`, not `mt/with-dynamic-fn-redefs`: the worker thread does not get the test's bindings
               (with-redefs [;; no card query: the query processor saves its `query` row later, on another thread, and
@@ -227,10 +226,10 @@
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp-scheduler!
       (task/init! ::task.notification/SendNotifications)
-      (let [[notification]          (models.notification/create-notifications! [{:payload_type :notification/testing
-                                                                                 :subscriptions [{:type :notification-subscription/cron
-                                                                                                  :cron_schedule "0 0 * 1/1 * ? *"}]
-                                                                                 :handlers []}])
+      (let [[notification]          (notification.tu/create-notifications! [{:payload_type :notification/testing
+                                                                             :subscriptions [{:type :notification-subscription/cron
+                                                                                              :cron_schedule "0 0 * 1/1 * ? *"}]
+                                                                             :handlers []}])
             subscription-id       (-> notification models.notification/hydrate-notification :subscriptions first :id)
             notification-triggers (notification.tu/send-notification-triggers subscription-id)]
         (testing "sanity check that it has triggers to begin with"
@@ -257,23 +256,23 @@
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp-scheduler!
       (task/init! ::task.notification/SendNotifications)
-      (let [[notification]          (models.notification/create-notifications! [{:payload_type :notification/testing
-                                                                                 :active       true
-                                                                                 :subscriptions [{:type :notification-subscription/cron
-                                                                                                  :cron_schedule "0 0 * 1/1 * ? *"}]
-                                                                                 :handlers []}])
+      (let [[notification]          (notification.tu/create-notifications! [{:payload_type :notification/testing
+                                                                             :active       true
+                                                                             :subscriptions [{:type :notification-subscription/cron
+                                                                                              :cron_schedule "0 0 * 1/1 * ? *"}]
+                                                                             :handlers []}])
             subscription-id       (-> notification models.notification/hydrate-notification :subscriptions first :id)
             notification-triggers (notification.tu/send-notification-triggers subscription-id)]
         (testing "sanity check that it has triggers to begin with"
           (is (not-empty notification-triggers)))
         (testing "skips triggers for inactive notifications"
           ;; Deactivate the notification
-          (t2/update! :model/Notification :id (:id notification) {:active false})
+          (notification.tu/without-proof (t2/update! :model/Notification :id (:id notification) {:active false}))
           (notification.task.send-trigger/init-send-notification-triggers!)
           (is (empty? (notification.tu/send-notification-triggers subscription-id))))
         (testing "recreates triggers when notification is reactivated"
           ;; Reactivate the notification
-          (t2/update! :model/Notification :id (:id notification) {:active true})
+          (notification.tu/without-proof (t2/update! :model/Notification :id (:id notification) {:active true}))
           (notification.task.send-trigger/init-send-notification-triggers!)
           (is (= notification-triggers (notification.tu/send-notification-triggers subscription-id))))))))
 
@@ -282,10 +281,10 @@
     (mt/with-temporary-setting-values [driver/report-timezone "UTC"]
       (mt/with-temp-scheduler!
         (task/init! ::task.notification/SendNotifications)
-        (let [[notification]    (models.notification/create-notifications! [{:payload_type :notification/testing
-                                                                             :subscriptions [{:type :notification-subscription/cron
-                                                                                              :cron_schedule "0 0 * 1/1 * ? *"}]
-                                                                             :handlers []}])
+        (let [[notification]    (notification.tu/create-notifications! [{:payload_type :notification/testing
+                                                                         :subscriptions [{:type :notification-subscription/cron
+                                                                                          :cron_schedule "0 0 * 1/1 * ? *"}]
+                                                                         :handlers []}])
               subscription-id (-> notification models.notification/hydrate-notification :subscriptions first :id)]
           (testing "sanity check that trigger exists with initial timezone"
             (let [triggers (notification.tu/send-notification-triggers subscription-id)]

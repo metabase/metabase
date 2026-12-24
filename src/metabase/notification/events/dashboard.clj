@@ -5,6 +5,7 @@
    [metabase.events.core :as events]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as notification.models]
+   [metabase.notification.write :as notification.write]
    [metabase.util.events :as u.events]
    [methodical.core :as methodical]))
 
@@ -50,7 +51,7 @@
       (let [dashcards (notification.db/dashcards-with-cards-for-dashboards (vec (distinct (map :dashboard-id existing))))
             nd-ids    (vec (distinct (map :notification-dashboard-id existing)))
             rows      (vec (new-dashboard-cards existing dashcards (notification.db/max-notification-dashboard-card-positions nd-ids)))]
-        (notification.models/append-dashboard-cards! rows)))))
+        (notification.models/append-dashboard-cards! (notification.write/appended-cards rows))))))
 
 (events/derive! :event/dashboard-update ::dashboard-notifications)
 

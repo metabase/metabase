@@ -15,11 +15,10 @@
    ;; Registers the tool the assertions below drive.
    [metabase.mcp.v2.tools.alert :as tools.alert]
    [metabase.metabot.scope :as metabot.scope]
-   [metabase.notification.api :as notification.api]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.users.core :as users]
+   [metabase.users.recipients :as users.recipients]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -540,7 +539,7 @@
                        :notification      {:creator_id (mt/user->id :crowberto)}
                        :notification-card {:send_condition :goal_above}
                        :handlers          []}]
-        (t2/update! :model/NotificationCard :id (:payload_id notification) {:card_id card-id})
+        (notification.tu/without-proof (t2/update! :model/NotificationCard :id (:payload_id notification) {:card_id card-id}))
         (testing "the fixture really stored a goal condition — with anything else stored, the
                   assertions below pass even against code that re-checks the goal on every update,
                   and this test guards nothing"
@@ -549,11 +548,11 @@
         (is (false? (:active (tool-result (call-tool! :crowberto v2.tu/all-scopes
                                                       (wire {:method "update" :id (:id notification)
                                                              :active false}))))))
-        (testing "setting the same condition again does re-check, and now fails"
+        (testing "control: setting a goal condition the alert does not have re-checks, and now fails"
           (is (re-find #"goal"
                        (tool-error (call-tool! :crowberto v2.tu/all-scopes
                                                (wire {:method "update" :id (:id notification)
-                                                      :condition {:type "goal_above"}}))))))))))
+                                                      :condition {:type "goal_below"}}))))))))))
 
 (deftest update-switches-channel-test
   (testing "GHY-4155: switching an email alert to slack replaces the handler outright"
@@ -914,7 +913,7 @@
                             "Insufficient scope to call tool: \"alert_write\".")))))
 
 (deftest update-sees-every-recipient-test
-  (testing "a caller who sees only some recipients: their update starts from the alert with all its recipients, not the filtered view"
+  (testing "a caller who sees only some recipients: their update keeps all the recipients, not only the filtered view"
     (mt/with-premium-features #{}
       (notification.tu/with-card-notification
         [notification {:card         {}
@@ -922,12 +921,42 @@
                        :handlers     [{:channel_type :channel/email
                                        :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
                                                       {:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}]
-        (let [sent (atom nil)
-              real (mt/original-fn #'notification.api/update-notification!)]
-          (mt/with-dynamic-fn-redefs [users/visible-user-ids (constantly #{(mt/user->id :rasta)})
-                                      notification.api/update-notification!
-                                      (fn [id body] (reset! sent body) (real id body))]
+        (mt/with-dynamic-fn-redefs [users.recipients/visible-user-ids (constantly #{(mt/user->id :rasta)})]
+          (tool-result (call-tool! :rasta v2.tu/all-scopes
+                                   (wire {:method "update" :id (:id notification) :active false}))))
+        (is (= #{(mt/user->id :rasta) (mt/user->id :crowberto)}
+               (t2/select-fn-set :user_id :model/NotificationRecipient
+                                 :notification_handler_id (-> notification :handlers first :id))))))))
+
+(deftest update-of-an-alert-the-caller-may-not-edit-is-not-found-test
+  (testing "an update of another user's alert gets the answer for an alert that does not exist, also when the update
+            fails a check that has a message of its own"
+    (notification.tu/with-card-notification
+      [notification {:notification {:creator_id (mt/user->id :crowberto)}
+                     :handlers     []}]
+      (let [answer #(str/replace (tool-error (call-tool! :rasta v2.tu/all-scopes (wire (assoc %2 :method "update" :id %1))))
+                                 #"\d+" "N")]
+        (doseq [change [{:active false} {:condition {:type "goal_above"}}]]
+          (is (= (answer Integer/MAX_VALUE change)
+                 (answer (:id notification) change))))))))
+
+(deftest non-admin-creator-updates-test
+  (testing "the creator of an alert who is not an admin can update it"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {:collection_id (t2/select-one-pk :model/Collection
+                                                                                 :personal_owner_id (mt/user->id :rasta))}]
+        (let [{id :id} (tool-result (call-tool! :rasta v2.tu/all-scopes
+                                                (wire {:method   "create"
+                                                       :card_id  card-id
+                                                       :schedule (daily-schedule 9)})))]
+          (testing "an update by the creator is written"
             (tool-result (call-tool! :rasta v2.tu/all-scopes
-                                     (wire {:method "update" :id (:id notification) :active false}))))
-          (is (= #{(mt/user->id :rasta) (mt/user->id :crowberto)}
-                 (into #{} (comp (mapcat :recipients) (keep :user_id)) (:handlers @sent)))))))))
+                                     (wire {:method "update" :id id :condition {:send_once true}})))
+            (is (true? (t2/select-one-fn :send_once :model/NotificationCard
+                                         :id (t2/select-one-fn :payload_id :model/Notification :id id)))))
+          (testing "control: a user who may not edit the alert is told it was not found, and nothing is written"
+            (is (re-find #"not found"
+                         (tool-error (call-tool! :lucky v2.tu/all-scopes
+                                                 (wire {:method "update" :id id :condition {:send_once false}})))))
+            (is (true? (t2/select-one-fn :send_once :model/NotificationCard
+                                         :id (t2/select-one-fn :payload_id :model/Notification :id id))))))))))

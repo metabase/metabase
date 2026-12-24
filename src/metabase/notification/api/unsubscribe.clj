@@ -8,6 +8,7 @@
    [metabase.events.core :as events]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
@@ -125,11 +126,8 @@
                             restored  (into [] (remove has-email) existing)]
                         (when (empty? restored)
                           (throw (ex-info (tru "Email already exist.") {:status-code 400})))
-                        (models.notification/create-notification-recipients!
-                         (mapv (fn [handler-id] {:type                    :notification-recipient/raw-value
-                                                 :details                 {:value email}
-                                                 :notification_handler_id handler-id})
-                               restored))
+                        (models.notification/restore-notification-recipients!
+                         (notification.write/recipient-restore email restored))
                         restored))]
     (doseq [handler-id restored]
       (events/publish-event! :event/notification-unsubscribe-undo-ex {:details {:email email}

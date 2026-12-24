@@ -259,7 +259,8 @@
             (testing "an archived subscription is listed last, as archived"
               (is (str/includes? out (str "- subscription id " (:id archived) " on dashboard "
                                           (quoting/quoted "Puffin dashboard") " (id " dash-id
-                                          "), archived, with no schedule\n  - no channels")))
+                                          "), archived, schedule: Run daily at 8 AM America/New_York (cron `0 0 8 * * ? *`)"
+                                          "\n  - no channels")))
               (is (< (str/index-of out (str "- subscription id " (:id subscription) " "))
                      (str/index-of out (str "- subscription id " (:id archived) " ")))))))))))
 

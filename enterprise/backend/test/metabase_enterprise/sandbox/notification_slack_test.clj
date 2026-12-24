@@ -47,7 +47,8 @@
     (notification.tu/with-notification-cleanup!
       (mt/with-temp [:model/Card {card-id :id} {}]
         (testing "control: the same user unsandboxed creates it"
-          (mt/user-http-request :rasta :post 200 "notification" (alert-body card-id [slack-handler])))
+          (notification.tu/with-channel-fixtures [:channel/slack]
+            (mt/user-http-request :rasta :post 200 "notification" (alert-body card-id [slack-handler]))))
         (sandboxed
          (is (= "You cannot send to Slack."
                 (mt/user-http-request :rasta :post 403 "notification" (alert-body card-id [slack-handler]))))
@@ -74,7 +75,8 @@
          (testing "a change elsewhere saves"
            (mt/user-http-request :rasta :put 200 url (update fetched :handlers
                                                              (fn [hs] (mapv #(if (= "channel/email" (:channel_type %))
-                                                                               (assoc % :recipients [])
+                                                                               (assoc % :recipients [{:type    :notification-recipient/raw-value
+                                                                                                      :details {:value "new@example.com"}}])
                                                                                %)
                                                                             hs)))))
          (testing "a new Slack handler is refused"
@@ -90,7 +92,8 @@
                                                                         {:type    :notification-recipient/raw-value
                                                                          :details {:value "#random"}})))))
         (testing "control: the same user unsandboxed adds a Slack handler"
-          (mt/user-http-request :rasta :put 200 url (update fetched :handlers conj slack-handler)))))))
+          (notification.tu/with-channel-fixtures [:channel/slack]
+            (mt/user-http-request :rasta :put 200 url (update fetched :handlers conj slack-handler))))))))
 
 (deftest reactivate-slack-handler-test
   (testing "PUT /api/notification/:id lets a sandboxed user turn a Slack handler off, but not back on"
