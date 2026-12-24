@@ -262,7 +262,8 @@
                         (fn [_agg-dim [breakout-dim]]
                           (let [monthly-breakout (-> (:column-ref breakout-dim)
                                                      (lib.options/with-options {:temporal-unit :month}))]
-                            [[:between {} monthly-breakout last-month-start last-month-end]]))))))
+                            [[:between {} monthly-breakout last-month-start last-month-end]
+                             [:>= {} [:field {} (meta/id :orders :subtotal)] 100]]))))))
 
 (deftest ^:parallel multiple-aggregations-multiple-breakouts-test
   (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
@@ -1096,3 +1097,91 @@
                                "2026-10-11"
                                "2026-10-11"]]}]
               (:stages (lib/drill-thru query drill)))))))
+
+(deftest ^:parallel underlying-records-metric-aggregation-filters-test
+  (let [total-col    (meta/field-metadata :orders :total)
+        discount-col (meta/field-metadata :orders :discount)
+        quantity-col (meta/field-metadata :orders :quantity)
+        category-col (meta/field-metadata :products :category)
+        mp           (lib.tu/mock-metadata-provider
+                      meta/metadata-provider
+                      {:cards    [{:id            1
+                                   :type          :metric
+                                   :name          "Big orders"
+                                   :database-id   (meta/id)
+                                   :dataset-query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                                      (lib/filter (lib/> total-col 100))
+                                                      (lib/aggregate (lib/count)))}
+                                  {:id            2
+                                   :type          :metric
+                                   :name          "Discounted big orders"
+                                   :database-id   (meta/id)
+                                   :dataset-query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                                      (lib/filter (lib/> total-col 100))
+                                                      (lib/filter (lib/> discount-col 0))
+                                                      (lib/aggregate (lib/count-where (lib/> quantity-col 1))))}
+                                  {:id            3
+                                   :type          :metric
+                                   :name          "Legacy filtered metric"
+                                   :database-id   (meta/id)
+                                   :dataset-query (lib.tu.macros/mbql-query orders
+                                                    {:aggregation [[:count]]
+                                                     :filter      [:>= $subtotal 50]})}
+                                  {:id            4
+                                   :type          :metric
+                                   :name          "Nested metric"
+                                   :database-id   (meta/id)
+                                   :dataset-query {:lib/type :mbql/query
+                                                   :database (meta/id)
+                                                   :stages   [{:lib/type     :mbql.stage/mbql
+                                                               :source-table (meta/id :orders)
+                                                               :filters      [(lib/> discount-col 0)]
+                                                               :aggregation  [[:metric {:lib/uuid "11111111-1111-1111-1111-111111111111"} 1]]}]}}
+                                  {:id            5
+                                   :type          :metric
+                                   :name          "Unfiltered orders"
+                                   :database-id   (meta/id)
+                                   :dataset-query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                                      (lib/aggregate (lib/count)))}]
+                       :measures [{:id         10
+                                   :table-id   (meta/id :orders)
+                                   :name       "High-quantity count"
+                                   :definition (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                                   (lib/aggregate (lib/count-where (lib/> quantity-col 5))))}]})
+        drill-filters (fn [aggregation]
+                        (let [query        (-> (lib/query mp (meta/table-metadata :orders))
+                                               (lib/aggregate aggregation)
+                                               (lib/breakout category-col))
+                              columns      (lib/returned-columns query)
+                              agg-column   (m/find-first #(= (:lib/source %) :source/aggregations) columns)
+                              breakout     (m/find-first :lib/breakout? columns)
+                              agg-dim      {:column agg-column, :column-ref (lib/ref agg-column), :value 42}
+                              breakout-dim {:column breakout, :column-ref (lib/ref breakout), :value "Doohickey"}
+                              context      (merge agg-dim {:row [agg-dim breakout-dim], :dimensions [breakout-dim]})
+                              drill        (m/find-first #(= (:type %) :drill-thru/underlying-records)
+                                                         (lib.drill-thru/available-drill-thrus query context))
+                              drilled      (lib.drill-thru/drill-thru query -1 nil drill)]
+                          (mapv #(lib/display-name drilled -1 %) (lib/filters drilled))))]
+    (testing "adds filters from a Metric aggregation (#90606)"
+      (is (= ["Category is Doohickey" "Total is greater than 100"]
+             (drill-filters (lib.metadata/metric mp 1)))))
+    (testing "adds multiple stage filters and inner conditional aggregation filter from a Metric"
+      (is (= ["Category is Doohickey"
+              "Total is greater than 100"
+              "Discount is greater than 0"
+              "Quantity is greater than 1"]
+             (drill-filters (lib.metadata/metric mp 2)))))
+    (testing "adds filters from a legacy-MBQL Metric definition"
+      (is (= ["Category is Doohickey" "Subtotal is greater than or equal to 50"]
+             (drill-filters (lib.metadata/metric mp 3)))))
+    (testing "adds filters transitively for nested Metric references"
+      (is (= ["Category is Doohickey"
+              "Discount is greater than 0"
+              "Total is greater than 100"]
+             (drill-filters (lib.metadata/metric mp 4)))))
+    (testing "adds no extra filters for an unfiltered Metric"
+      (is (= ["Category is Doohickey"]
+             (drill-filters (lib.metadata/metric mp 5)))))
+    (testing "adds inner conditional aggregation filter from a Measure aggregation"
+      (is (= ["Category is Doohickey" "Quantity is greater than 5"]
+             (drill-filters (lib.metadata/measure mp 10)))))))

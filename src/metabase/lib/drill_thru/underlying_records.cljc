@@ -38,7 +38,10 @@
    [metabase.lib.fe-util :as lib.fe-util]
    [metabase.lib.filter :as lib.filter]
    [metabase.lib.join :as lib.join]
+   [metabase.lib.measure :as lib.measure]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
+   [metabase.lib.metric :as lib.metric]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.drill-thru :as lib.schema.drill-thru]
@@ -190,6 +193,48 @@
      query
      filter-clauses)))
 
+(defn- aggregation-filters
+  "Extract filters implied by `aggregation`, such as the condition of `:sum-where`/`:count-where`/`:share` or the
+  filters of a `:metric`/`:measure` (and any conditional aggregation it wraps)."
+  ([query aggregation]
+   (aggregation-filters query aggregation #{}))
+  ([query aggregation seen-refs]
+   (when aggregation
+     (case (first aggregation)
+       ;; Fancy aggregations that filter the input - the filter is the last part of the aggregation.
+       (:sum-where :count-where :share)
+       [(last aggregation)]
+
+       :metric
+       (let [metric-id (nth aggregation 2 nil)
+             ref-key   [:metric metric-id]]
+         (when (and (pos-int? metric-id)
+                    (not= (:source-card (lib.util/query-stage query -1)) metric-id)
+                    (not (contains? seen-refs ref-key)))
+           (when-let [metric-meta (lib.metadata/metric query metric-id)]
+             (when-let [stage (lib.metric/metric-definition metric-meta)]
+               (concat (map lib.util/fresh-uuids (:filters stage))
+                       (map lib.util/fresh-uuids
+                            (aggregation-filters query
+                                                 (first (:aggregation stage))
+                                                 (conj seen-refs ref-key))))))))
+
+       :measure
+       (let [measure-id (nth aggregation 2 nil)
+             ref-key    [:measure measure-id]]
+         (when (and (pos-int? measure-id)
+                    (not (contains? seen-refs ref-key)))
+           (when-let [measure-meta (lib.metadata/measure query measure-id)]
+             (when-let [stage (lib.measure/measure-definition measure-meta)]
+               (concat (map lib.util/fresh-uuids (:filters stage))
+                       (map lib.util/fresh-uuids
+                            (aggregation-filters query
+                                                 (first (:aggregation stage))
+                                                 (conj seen-refs ref-key))))))))
+
+       ;; Default: no filters to add.
+       nil))))
+
 (defn drill-underlying-records
   "Drops aggregations, breakouts, orders, limits and field, then applies a filter for each of the dimensions (including
   for metrics, and aggregations that imply a filter like `:sum-where`).
@@ -214,16 +259,7 @@
         ;; Apply the filters derived from the aggregation.
         agg-filtered (reduce #(lib.filter/filter %1 -1 %2)
                              filtered
-                             ;; If we found an aggregation, check if it implies further filtering.
-                             ;; Simple aggregations like :sum don't add more filters; metrics or fancy aggregations like :sum-where do.
-                             (when aggregation
-                               (case (first aggregation)
-                                 ;; Fancy aggregations that filter the input - the filter is the last part of the aggregation.
-                                 (:sum-where :count-where :share)
-                                 [(last aggregation)]
-
-                                 ;; Default: no filters to add.
-                                 nil)))
+                             (aggregation-filters query aggregation))
         ;; A join with no `:fields` contributes no columns, so default it to `:all` (#48032).
         ;; Joins with explicit `:fields` keep the user's column selection (#69105).
         new-joins (mapv #(u/assoc-default % :fields :all)
