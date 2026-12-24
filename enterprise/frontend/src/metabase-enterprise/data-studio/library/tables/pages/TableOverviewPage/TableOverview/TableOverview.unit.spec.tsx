@@ -97,7 +97,7 @@ describe("TableOverview", () => {
       screen.getByRole("link", { name: "Open in query builder" }),
     ).toHaveAttribute("href", Urls.queryBuilderTable(ORDERS_ID, SAMPLE_DB_ID));
     expect(
-      screen.queryByRole("link", { name: "Configure table metadata" }),
+      screen.queryByRole("link", { name: "Set a default value" }),
     ).not.toBeInTheDocument();
     expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(0);
   });
@@ -124,7 +124,7 @@ describe("TableOverview", () => {
         Urls.queryBuilderTable(ORDERS_ID, SAMPLE_DB_ID),
       );
       expect(
-        screen.getByRole("link", { name: "Configure table metadata" }),
+        screen.getByRole("link", { name: "Set a default value" }),
       ).toHaveAttribute(
         "href",
         `/data-studio/data/database/${SAMPLE_DB_ID}/schema/${expectedSchemaSegment}/table/${ORDERS_ID}`,

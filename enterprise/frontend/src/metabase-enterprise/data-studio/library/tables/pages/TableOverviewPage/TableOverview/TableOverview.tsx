@@ -42,59 +42,60 @@ export function TableOverview({ table }: TableOverviewProps) {
     return resolved;
   }, [table.id, metadataProvider, buildQuestion]);
 
+  const defaultFilterName =
+    overviewQuery?.type === "query" ? overviewQuery.defaultFilterName : null;
+
   return (
-    <Flex flex={1} gap={0}>
-      <Flex direction="column" flex={1} mah={700} gap="xs">
-        {match(overviewQuery)
-          .with({ type: "needs-value" }, ({ query, violation }) => (
-            <Flex direction="column" className={S.emptyState}>
-              <RequiredFilterEmptyState
-                query={query}
-                violation={violation}
-                action={
-                  <Group gap="sm" justify="center">
-                    <Button
-                      component={ForwardRefLink}
-                      to={Urls.queryBuilderTable(table.id, table.db_id)}
-                      variant="light"
-                    >
-                      {t`Open in query builder`}
-                    </Button>
-                    {table.can_write && (
+    <Stack flex={1} gap="sm">
+      {defaultFilterName && (
+        <DefaultFilterNote filterName={defaultFilterName} />
+      )}
+      <Flex flex={1} gap={0}>
+        <Flex direction="column" flex={1} mah={700}>
+          {match(overviewQuery)
+            .with({ type: "needs-value" }, ({ query, violation }) => (
+              <Flex direction="column" className={S.emptyState}>
+                <RequiredFilterEmptyState
+                  query={query}
+                  violation={violation}
+                  action={
+                    <Group gap="sm" justify="center">
                       <Button
                         component={ForwardRefLink}
-                        to={Urls.dataStudioData({
-                          databaseId: table.db_id,
-                          schemaName: table.schema ?? "",
-                          tableId: table.id,
-                        })}
-                        variant="default"
+                        to={Urls.queryBuilderTable(table.id, table.db_id)}
+                        variant="light"
                       >
-                        {t`Configure table metadata`}
+                        {t`Open in query builder`}
                       </Button>
-                    )}
-                  </Group>
-                }
-              />
-            </Flex>
-          ))
-          .with({ type: "query" }, ({ card, defaultFilterName }) => (
-            <>
-              <Flex direction="column" flex={1} mih={0}>
-                <OverviewVisualization card={card} />
+                      {table.can_write && (
+                        <Button
+                          component={ForwardRefLink}
+                          to={Urls.dataStudioData({
+                            databaseId: table.db_id,
+                            schemaName: table.schema ?? "",
+                            tableId: table.id,
+                          })}
+                          variant="default"
+                        >
+                          {t`Set a default value`}
+                        </Button>
+                      )}
+                    </Group>
+                  }
+                />
               </Flex>
-              {defaultFilterName && (
-                <DefaultFilterNote filterName={defaultFilterName} />
-              )}
-            </>
-          ))
-          .with(undefined, () => null)
-          .exhaustive()}
+            ))
+            .with({ type: "query" }, ({ card }) => (
+              <OverviewVisualization card={card} />
+            ))
+            .with(undefined, () => null)
+            .exhaustive()}
+        </Flex>
+        <Stack flex="0 0 360px" className={S.descriptionSection} mah={700}>
+          <DescriptionSection table={table} />
+        </Stack>
       </Flex>
-      <Stack flex="0 0 360px" className={S.descriptionSection} mah={700}>
-        <DescriptionSection table={table} />
-      </Stack>
-    </Flex>
+    </Stack>
   );
 }
 
