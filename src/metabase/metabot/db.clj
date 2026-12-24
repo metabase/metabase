@@ -793,6 +793,20 @@
   [field-id :- ::lib.schema.id/field]
   (t2/select-one-fn :fingerprint :model/Field :id field-id))
 
+(mu/defn visible-columns-by-table :- [:map-of ::lib.schema.id/table [:sequential [:map [:id ::lib.schema.id/field]
+                                                                                  [:name :string]]]]
+  "A map of Table ID to the `:id` and `:name` of its active Fields that are neither sensitive nor retired, in field
+  position order, for `table-ids`. A table with no such Field has no entry."
+  [table-ids :- [:or [:set ::lib.schema.id/table] [:sequential ::lib.schema.id/table]]]
+  ;; Each table falls in one partition, so the order within a table holds across partitions.
+  (group-by :table_id
+            (mdb/select-batched #(t2/select [:model/Field :id :table_id :name]
+                                            :table_id [:in %]
+                                            :active true
+                                            :visibility_type [:not-in [:sensitive :retired]]
+                                            {:order-by [[:table_id :asc] [:position :asc] [:id :asc]]})
+                                table-ids)))
+
 (mu/defn field-table-ids
   "A map of Field ID to Table ID for `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]
@@ -1212,6 +1226,21 @@
   "The subset of `ids` that are archived Cards."
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched-set #(t2/select-fn-set :id :model/Card :id [:in %] :archived true) ids))
+
+(mu/defn native-model-ids-without-result-metadata
+  "The subset of `ids` that are native models with no stored result metadata, so their columns are unknown. SQL NULL,
+  the text `[]` and the text `null` count as no metadata."
+  [ids :- [:or [:set ::lib.schema.id/card] [:sequential ::lib.schema.id/card]]]
+  ;; Read the table, not the model, so the Card transforms leave the `result_metadata` text as stored.
+  (mdb/select-batched-set #(t2/select-fn-set :id [(t2/table-name :model/Card) :id]
+                                             {:where [:and
+                                                      [:in :id %]
+                                                      [:= :type "model"]
+                                                      [:= :query_type "native"]
+                                                      [:or
+                                                       [:= :result_metadata nil]
+                                                       [:in :result_metadata ["[]" "null"]]]]})
+                          ids))
 
 (mu/defn card-database-ids
   "A map of Card ID to Database ID for the Cards with `ids`."

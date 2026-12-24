@@ -46,16 +46,19 @@
               (remove nil?))
         references))
 
-(def ^:private find-database-id-step
-  {:uses #{"list_available_data_sources"}
-   :text "Call `list_available_data_sources` and retry with the `database_id` of a model that holds the data."})
+(def ^:private find-database-id-steps
+  [{:uses #{"search"}
+    :text "Call `search` and retry with the `database_id` of a metric or model that holds the data."}
+   {:uses #{"read_resource"}
+    :text (str "Read `metabase://databases` with `read_resource` and retry with the `database_id` of the database "
+               "that holds the data.")}])
 
 (tools/defrecoverable no-database-chosen!
   "The user did not `@`-mention a database, and the call did not set `database_id`."
   {:payload [:map {:closed true}]}
   [_]
   {:message  "No database was `@`-mentioned, so set `database_id` to the database that holds the data."
-   :recovery [find-database-id-step]})
+   :recovery find-database-id-steps})
 
 (tools/defrecoverable unmentioned-database!
   "The user `@`-mentioned several databases, and the call did not choose one of them."
@@ -74,7 +77,7 @@
    :status-code 404}
   [{:keys [database-id]}]
   {:message  (str "Database " database-id " was not found.")
-   :recovery [find-database-id-step]})
+   :recovery find-database-id-steps})
 
 (tools/defrecoverable chosen-database-without-sql-access!
   "The current user can read the database the call chose, but can't write SQL against it, for example because the user
@@ -83,7 +86,7 @@
    :status-code 403}
   [{:keys [database-id]}]
   {:message  (str "The user can't write SQL against database " database-id ".")
-   :recovery [find-database-id-step]})
+   :recovery find-database-id-steps})
 
 (defn- chosen-database-id
   "Return the ID of the database to collect the schema of.

@@ -303,6 +303,9 @@ or jargon that may be relevant to the user's questions. Glossary terms and defin
 {% if search_description %}
 {{search_description|safe}}
 {% endif %}
+{% if search_columns %}
+Columns: {{search_columns}}
+{% endif %}
 {% if search_collection_name %}
 Collection: {{search_collection_name}}
 {% endif %}

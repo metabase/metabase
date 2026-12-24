@@ -14,6 +14,9 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.memory :as memory]
+   [metabase.metabot.config :as metabot.config]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
@@ -142,6 +145,119 @@
         (is (= uris (mapv :uri resources)))
         (is (= [false true false false true] (mapv #(contains? % :error) resources)))
         (is (= 5 (count (re-seq #"<resource uri=" output))))))))
+
+(defn- turn-reader
+  "A function that reads URIs as the agent loop does during one turn: through `->entries`, with one
+  memory atom for every call. Call it again for a new turn."
+  []
+  (let [entries (binding [scope/*current-user-scope* #{"*"}]
+                  (metabot.tools/->entries [#'metabot.tools/read-resource-tool] (atom {}) nil :internal))
+        read-fn (:fn (get entries "read_resource"))]
+    (fn [& uris]
+      (read-fn {:uris (vec uris)}))))
+
+(defn- list-of-one
+  "A list result with one item named `item-name`, as `dispatch` returns it."
+  [item-name]
+  {:structured-output {:result-type :metabot-list :list-type :databases
+                       :items [{:type "database" :id 1 :name item-name :uri "metabase://database/1"}]
+                       :total 1 :page 1 :pages 1}})
+
+(defn- already-read-text
+  "The start of the error for a URI read again with the same output."
+  [uri]
+  (str "You already read `" uri "` in this turn, and its content has not changed."))
+
+(deftest ^:parallel repeated-identical-read-is-refused-test
+  (let [uri-a      "metabase://metric/82/dimensions/437"
+        uri-b      "metabase://metric/82/dimensions"
+        dispatched (atom [])]
+    (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [uri]
+                                                         (swap! dispatched conj uri)
+                                                         (list-of-one (str "Content of " uri)))]
+      (let [read-in-turn (turn-reader)]
+        (testing "the first and second identical reads return the content"
+          (doseq [n [1 2]]
+            (let [{:keys [output error]} (read-in-turn uri-a)]
+              (testing (str "read " n)
+                (is (nil? error))
+                (is (str/includes? output (str "Content of " uri-a)))
+                (is (not (str/includes? output "You already read")))))))
+        (testing "the third identical read returns the error and no content; another URI in the call still reads"
+          (reset! dispatched [])
+          (let [{:keys [output error]} (read-in-turn uri-a uri-b)]
+            (is (nil? error))
+            (is (str/includes? output (already-read-text uri-a)))
+            (is (str/includes? output "Use what it returned: build the chart or the answer now, or read another resource."))
+            (is (not (str/includes? output (str "Content of " uri-a))))
+            (is (str/includes? output (str "Content of " uri-b)))
+            (is (some #{uri-b} @dispatched))))
+        (testing "a fourth identical read, alone in its call, is a failed call with the same error"
+          (let [{:keys [output error]} (read-in-turn uri-a)]
+            (is (= :recoverable (:class error)))
+            (is (str/includes? output (already-read-text uri-a)))
+            (is (not (str/includes? output (str "Content of " uri-a)))))))
+      (testing "the same URI three times in one call: the third item is refused"
+        (let [{:keys [output]} ((turn-reader) uri-a uri-a uri-a)]
+          (is (= 2 (count (re-seq (re-pattern (str "Content of " uri-a)) output))))
+          (is (= 1 (count (re-seq #"You already read" output)))))))))
+
+(defn- start-turn!
+  "Start a turn of the internal Metabot as an admin, as the agent loop does, with `memory-atom` and the `state` of the
+  turns before. Return the turn's `read_resource` function."
+  [memory-atom state]
+  (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions
+            scope/*current-user-scope*               (scope/user-metabot-perms->scopes scope/all-yes-permissions)]
+    (let [{:keys [tools]} (#'agent/init-agent {:messages    [{:role :user :content "Show the dimensions"}]
+                                               :state       state
+                                               :metabot     (t2/select-one :model/Metabot
+                                                                           :entity_id metabot.config/internal-metabot-id)
+                                               :profile-id  :internal
+                                               :memory-atom memory-atom})
+          read-fn         (:fn (get tools "read_resource"))]
+      (fn [uri]
+        (read-fn {:uris [uri]})))))
+
+(deftest identical-read-count-starts-again-each-turn-test
+  (testing "a turn after one that reached the cap reads the URI again"
+    (let [uri         "metabase://metric/82/dimensions"
+          memory-atom (atom nil)]
+      (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [_uri] (list-of-one "Same"))]
+        (mt/with-test-user :crowberto
+          (let [read-in-turn-1 (start-turn! memory-atom nil)]
+            (dotimes [_ 2] (read-in-turn-1 uri))
+            (testing "turn 1 reaches the cap"
+              (is (str/includes? (:output (read-in-turn-1 uri)) (already-read-text uri)))))
+          (let [{:keys [output error]} ((start-turn! memory-atom (memory/get-state @memory-atom)) uri)]
+            (testing "turn 2, with the same memory atom and the state of turn 1, reads the URI"
+              (is (nil? error))
+              (is (str/includes? output "Same"))
+              (is (not (str/includes? output "You already read"))))))))))
+
+(deftest ^:parallel repeated-read-of-changed-content-is-never-refused-test
+  (let [uri   "metabase://document/7"
+        reads (atom 0)]
+    (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [_uri]
+                                                         (list-of-one (str "Version " (swap! reads inc))))]
+      (let [read-in-turn (turn-reader)]
+        (doseq [n (range 1 6)]
+          (testing (str "read " n)
+            (let [{:keys [output error]} (read-in-turn uri)]
+              (is (nil? error))
+              (is (str/includes? output (str "Version " n)))
+              (is (not (str/includes? output "You already read"))))))))))
+
+(deftest ^:parallel repeated-read-without-memory-is-not-counted-test
+  (testing "a call with no memory atom (no conversation) reads every time"
+    (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [_uri] (list-of-one "Same"))]
+      (dotimes [n 4]
+        (let [{:keys [output error]} (runtime/invoke (tools/entries [read-resource/read-resource-tool])
+                                                     {:profile-id :sql :metabot nil :user-scope api-scope/unrestricted
+                                                      :tool-names #{"read_resource"}}
+                                                     "read_resource" {:uris ["metabase://databases"]})]
+          (testing (str "read " (inc n))
+            (is (nil? error))
+            (is (str/includes? output "Same"))))))))
 
 (deftest very-long-failing-batches-test
   (doseq [n [6 30 1000 10000]]
@@ -349,6 +465,18 @@
                (:code (test-util/tool-failure read-resource/read-resource-tool
                                               {:uris ["metabase://table/99999999"]}
                                               #{"read_resource" "search"}))))))))
+
+(deftest ^:parallel a-read-of-table-zero-is-recoverable-test
+  (testing "the model sometimes guesses table id 0; the read fails as not found, so the turn goes on (BOT-2560)"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (doseq [uri ["metabase://table/0" "metabase://table/0/fields" "metabase://model/0/fields"
+                   "metabase://metric/0/dimensions"]]
+        (testing uri
+          (is (=? {:class :recoverable
+                   :code  :metabase.metabot.tools.core/all-items-failed}
+                  (test-util/tool-failure read-resource/read-resource-tool
+                                          {:uris [uri]}
+                                          #{"read_resource" "search"}))))))))
 
 (deftest ^:parallel a-recovery-step-naming-a-missing-tool-is-dropped-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -586,6 +714,96 @@
           (is (=? {:resources [{:error string?}]}
                   (read-uris
                    {:uris ["metabase://table/99999"]}))))))))
+
+(deftest read-resource-model-with-no-visible-columns-test
+  (testing "a model on a table the user cannot view shows none of its columns (BOT-2560)"
+    (mt/with-temp [:model/Card {model-id :id} {:type          :model
+                                               :name          "Orders model"
+                                               :collection_id nil
+                                               :dataset_query (let [mp (mt/metadata-provider)]
+                                                                (lib/query mp
+                                                                           (lib.metadata/table mp (mt/id :orders))))}]
+      (let [read-fields #(mt/with-test-user :rasta
+                           (read-uris {:uris [(str "metabase://model/" model-id "/fields")]}))
+            no-columns? (fn [output]
+                          (doseq [column ["SUBTOTAL" "PRODUCT_ID" "DISCOUNT"]]
+                            (is (not (str/includes? output column)))))]
+        (testing "with no view-data on the database, the read is refused as if the model did not exist"
+          (mt/with-no-data-perms-for-all-users!
+            (let [{[resource] :resources :keys [output]} (read-fields)]
+              (is (str/includes? (str (:error resource)) (str "Model " model-id " was not found")))
+              (no-columns? output))))
+        (testing "with view-data on another table only, the model reads with no columns and no error"
+          (mt/with-no-data-perms-for-all-users!
+            (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/view-data :unrestricted)
+            (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/create-queries :query-builder)
+            (let [{[resource] :resources :keys [output]} (read-fields)]
+              (is (nil? (:error resource)))
+              (is (=? {:id model-id :fields []} (get-in resource [:content :structured-output])))
+              (no-columns? output))))))))
+
+(deftest read-resource-model-without-column-metadata-test
+  (testing "/fields on a native model without stored result metadata is a recoverable error, not a dead end"
+    (let [query  (lib/native-query (mt/metadata-provider) "SELECT 42 AS QUOKKA")
+          card   (fn [card-type result-metadata]
+                   {:type            card-type
+                    :name            "Quokka card"
+                    :collection_id   nil
+                    :database_id     (mt/id)
+                    :dataset_query   query
+                    :result_metadata result-metadata})
+          read-1 (fn [uri]
+                   (let [{[resource] :resources :keys [output]} (read-uris {:uris [uri]})]
+                     [resource output]))]
+      (mt/with-temp [:model/Card {nil-model :id} (card :model nil)
+                     :model/Card {empty-model :id} (card :model [])
+                     :model/Card {live-model :id} (card :model [{:name         "QUOKKA"
+                                                                 :display_name "QUOKKA"
+                                                                 :base_type    :type/Integer}])
+                     :model/Card {null-model :id} (card :model nil)
+                     :model/Card {nil-question :id} (card :question nil)]
+        (t2/query {:update (t2/table-name :model/Card)
+                   :set    {:result_metadata "null"}
+                   :where  [:= :id null-model]})
+        (mt/with-test-user :crowberto
+          (testing "the stored forms are SQL NULL, the text [] and the text null"
+            (is (= [nil "[]" "null"]
+                   (map #(t2/select-one-fn :result_metadata (t2/table-name :model/Card) :id %)
+                        [nil-model empty-model null-model]))))
+          (doseq [model-id [nil-model empty-model null-model]]
+            (testing (str "model " model-id)
+              (let [[resource output] (read-1 (str "metabase://model/" model-id "/fields"))]
+                (is (str/includes? (str (:error resource))
+                                   (str "Model " model-id " has no column metadata, so its columns are unknown.")))
+                (is (str/includes? (str (:error resource)) "Choose another metric or model"))
+                (is (not (str/includes? (str output) "/fields/{field_id}"))))))
+          (testing "a native model with metadata lists its columns"
+            (let [[resource] (read-1 (str "metabase://model/" live-model "/fields"))]
+              (is (nil? (:error resource)))
+              (is (=? {:fields [{:name "QUOKKA"}]} (get-in resource [:content :structured-output])))))
+          (testing "the base read of a native model without metadata is not an error"
+            (let [[resource] (read-1 (str "metabase://model/" nil-model))]
+              (is (nil? (:error resource)))))
+          (testing "/fields on a native question without metadata is not an error"
+            (let [[resource] (read-1 (str "metabase://question/" nil-question "/fields"))]
+              (is (nil? (:error resource))))))))))
+
+(deftest read-resource-metric-dimensions-join-block-test
+  (testing "the dimensions of a metric with a join that has no foreign key hold the join to add"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card {metric-id :id}
+                     {:type          :metric
+                      :name          "Orders with reviews"
+                      :database_id   (mt/id)
+                      :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                         (lib/join (lib/join-clause
+                                                    (lib.metadata/table mp (mt/id :reviews))
+                                                    [(lib/= (lib.metadata/field mp (mt/id :orders :product_id))
+                                                            (lib.metadata/field mp (mt/id :reviews :product_id)))]))
+                                         (lib/aggregate (lib/count)))}]
+        (mt/with-test-user :crowberto
+          (let [{:keys [output]} (read-uris {:uris [(str "metabase://metric/" metric-id "/dimensions")]})]
+            (is (str/includes? output "require an explicit join"))))))))
 
 (deftest read-question-fields-of-one-physical-field-test
   (testing "Two breakouts of one field get different field IDs, and each one resolves to its own column"

@@ -979,10 +979,12 @@
 
    Metric results also identify the source to use with `[metric, {}, <portable_entity_id>]` in an aggregation.
    `base_table_fully_qualified_name` and `database_name` identify a table source; `source_card_portable_entity_id`
-   identifies a card source. `source_unavailable` means that no usable source can be offered."
+   identifies a card source. `source_unavailable` means that no usable source can be offered. `column_names`, when
+   present, renders as a `Columns:` line, with `column_names_more` counting the names left out."
   [{:keys [id type name description verified official curated in_library can_write data_layer collection weak_match
            database_id database_name database_engine database_schema portable_entity_id
-           base_table_portable_fk source_card_name source_card_portable_entity_id source_unavailable]}]
+           base_table_portable_fk source_card_name source_card_portable_entity_id source_unavailable
+           column_names column_names_more]}]
   (let [fqn (cond
               (#{"table" :table} type)
               (when name (fully-qualified-name database_schema name))
@@ -1017,6 +1019,9 @@
       :search_can_write can_write
       :search_data_layer (some-> data_layer clojure.core/name)
       :search_description (quoted-description description)
+      :search_columns (when (seq column_names)
+                        (str/join ", " (cond-> (vec column_names)
+                                         column_names_more (conj (str "and " column_names_more " more")))))
       :search_collection_name (:name collection)
       :search_database_id (when database_id (str database_id))
       :search_database_name database_name

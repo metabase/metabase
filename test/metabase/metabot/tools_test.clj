@@ -139,9 +139,12 @@
                     (profiles/get-tools-for-profile :document-generate-content
                                                     #{:permission-write-sql-queries}))]
     (is (map? tools))
-    (is (contains? tools "list_available_data_sources"))
+    (is (contains? tools "search")
+        "the model finds metrics and models with a bounded search (BOT-2560)")
+    (is (not (contains? tools "list_available_data_sources"))
+        "the list of every metric and model is gone: it grew past the provider's request limit (BOT-2560)")
     (is (contains? tools "read_resource")
-        "the model can find a database and its tables, which list_available_data_sources does not list")
+        "the model reads a hit's columns, and can find a database and its tables")
     (is (contains? tools "list_available_fields"))
     (is (contains? tools "get_field_values"))
     (is (contains? tools "document_construct_model_chart"))
