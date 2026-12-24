@@ -111,9 +111,9 @@
                             (when-let [error (get errors-by-attempt attempt)]
                               (throw error))))]
     (mt/with-dynamic-fn-redefs [redshift.tx/do-with-one-connection with-connection
-                               redshift.tx/unique-session-schema   (constantly "session")
-                               sql.tx/qualify-and-quote            (fn [_ role] (format "\"%s\"" role))
-                               jdbc/execute!                       execute]
+                                redshift.tx/unique-session-schema   (constantly "session")
+                                sql.tx/qualify-and-quote            (fn [_ role] (format "\"%s\"" role))
+                                jdbc/execute!                       execute]
       (let [error (try
                     ((get-method tx/drop-roles! :redshift) :redshift {} {"birder" {"\"shared\".\"birds\"" {}}} nil)
                     nil
