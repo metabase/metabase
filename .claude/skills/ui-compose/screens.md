@@ -30,6 +30,7 @@ The default page in Data Studio, Monitor and the Embedding Hub, and it shows up 
 - **The primary action** creates the thing the list holds. In Data Studio it's a default-variant `Button` labeled `New` with an `add` icon, and it opens a `Menu` when there's more than one kind to create. Match the sibling list's label and variant.
 - **Space the row** with `gap="lg"`.
 - A list has one toolbar row. Tabs go above it, never beside it.
+- **Tabs are for a few fixed views of the list** that people switch between often, like `All alerts`, `Failing` and `Ownerless` on `/monitor/notifications`. Anything a person combines with other criteria is a filter, in the Filter popover.
 
 **Drawer or detail page**
 
@@ -50,6 +51,7 @@ Both forms share these rules:
 - **It has a URL** when people would link to the item. The row navigates to `<list>/:id`, the same page component serves both routes, and closing navigates back to the list. Register both routes and add a URL helper for the item. See `frontend/src/metabase/monitor/tools/notifications/routes.tsx`.
 - **Previous and next buttons** step through the list without closing it.
 - **The body** is built from `SidebarSection`s, with a `DetailsTable` of `DetailsRow`s for facts and `SidebarCard` for free-form content. These are in `metabase/common/components/DetailSidebar`.
+- **A form in it** either saves as it changes or has Cancel and a submit button at the bottom, never both. See "A form in a drawer" in [forms.md](./forms.md).
 - Destructive actions confirm first. See [overlays.md](./overlays.md).
 
 **The `Sidesheet` form** uses `Sidesheet` from `metabase/common/components/Sidesheet`. Pass the item's name as `title`, and put previous, next and a `Menu` in `actions`, which sit beside the close button. It supplies the surface, the padding, the scrolling body and a pinned `footer` for a form's buttons. See "Side sheet" in [overlays.md](./overlays.md). For previous and next buttons in a sheet's `actions`, see `frontend/src/metabase/detail-view/components/DetailViewSidesheet/DetailViewSidesheet.tsx`, which has its own shell; use the shared `Sidesheet` for yours.
@@ -59,8 +61,8 @@ Both forms share these rules:
 - **The open row stays highlighted**: pass `selectedRowId` to `useTreeTableInstance`.
 - **The header row**: previous and next buttons on the left (`SidebarNavButton`), then on the right a `Menu` for more actions, any single frequent action as an `ActionIcon`, and Close. All are `ActionIcon size="lg"`.
 - **The title block**: a small secondary line that says what the item is, over `Title order={3}` with its name.
-- **The body**: one scrolling `Stack p="xl" gap="xl"`.
-- **The surface**: `background_page-primary`, with a `border-neutral` left border set in a CSS module.
+- **The body**: one scrolling `Stack p="xl" gap="xl"` that holds the header and then the sections, which sit in their own `Stack gap="xxl"`.
+- **The surface**: `background_page-primary`, with a `border-neutral` left border set in a CSS module. The Monitor reference sets its border with an inline `style`; don't copy that.
 - **In Monitor**, render it through `Sidebar` from `metabase/monitor/components/MonitorLayout/Sidebar`, which makes it resizable. See `frontend/src/metabase/monitor/tools/notifications/NotificationDetailSidebar/`.
 - **In Admin**, there's no shared panel yet. `enterprise/frontend/src/metabase-enterprise/caching/components/PolicySidePanel/PolicySidePanel.tsx` is the one to copy.
 
@@ -256,7 +258,12 @@ Data Studio, Monitor and the Embedding Hub share one shell, `AreaLayout` from `m
 - `frontend/src/metabase/transforms/components/JobEditor/JobEditor.tsx` with `frontend/src/metabase/transforms/pages/NewJobPage/NewJobPage.tsx`: a create and edit page. Editable title, Save and Cancel in the header, the body in `TitleSection` blocks.
 - `frontend/src/metabase/transforms/pages/TransformSettingsPage/TransformSettingsPage.tsx`: a detail page under a header with tabs.
 
-**Registering the page**: a route in `frontend/src/metabase/data-studio/routes.tsx` or the feature's own `routes.tsx`, an `AreaTab` in `frontend/src/metabase/data-studio/app/pages/DataStudioLayout/DataStudioLayout.tsx`, and a URL helper in `frontend/src/metabase/urls/data-studio.ts`.
+**Registering the page**:
+
+- A route in `frontend/src/metabase/data-studio/routes.tsx` or the feature's own `routes.tsx`.
+- An `AreaTab` in `frontend/src/metabase/data-studio/app/pages/DataStudioLayout/DataStudioLayout.tsx`.
+- A case in `getCurrentTab` in `frontend/src/metabase/data-studio/app/pages/DataStudioLayout/utils.ts`. Without it the nav highlights Guide while your page is open.
+- A URL helper in `frontend/src/metabase/urls/data-studio.ts`.
 
 ### Monitor
 
@@ -310,7 +317,12 @@ Monitor lists keep their search, filters, sort and page in the URL through `useU
 - `frontend/src/metabase/monitor/tools/components/TaskListPage/TaskListPage.tsx` with `TasksTable.tsx` beside it: a list filtered by selects, whose rows open a detail page.
 - `frontend/src/metabase/monitor/tools/components/TaskDetailsPage/TaskDetailsPage.tsx`: a detail page with a way back and a `MonitorPageContent` panel.
 
-**Registering the page**: a route in `frontend/src/metabase/monitor/routes.tsx`, an `AreaTab` in `frontend/src/metabase/monitor/components/MonitorLayout/MonitorLayout.tsx`, and a URL helper in `frontend/src/metabase/urls/monitor.ts`.
+**Registering the page**:
+
+- A route in `frontend/src/metabase/monitor/routes.tsx`.
+- An `AreaTab` in `frontend/src/metabase/monitor/components/MonitorLayout/MonitorLayout.tsx`, whose `onClick` calls `trackMonitorSectionClicked`.
+- The section's name in the `MonitorSection` type in `frontend/src/metabase/common/monitor/analytics.ts`. A new name is a new analytics value; see the analytics-events skill.
+- A URL helper in `frontend/src/metabase/urls/monitor.ts`.
 
 ### Embedding Hub
 
@@ -381,3 +393,11 @@ The shell gives you the app bar, the navbar and a scrolling `main`. There is no 
 - `frontend/src/metabase/detail-view/components/DetailViewPage/DetailViewPage.tsx`: an entity detail page with a header band, a main column and a right rail.
 
 The main app has no breadcrumbs, no settings cards and no page-level Save bar. An entity's info and settings open in a `Sidesheet`. See [overlays.md](./overlays.md).
+
+These pages are older than the rest of this skill, so take the frame from them and the parts from the other files:
+
+- **The frame**: reuse the sibling's CSS module classes for the page padding and the centered column, like `frontend/src/metabase/browse/components/BrowseContainer.module.css`. Its padding is off the spacing scale. Import the classes; don't retype the values, and don't use them outside the main app.
+- **The list**: `TreeTable` in a bordered card, per [tables.md](./tables.md). The browse pages use the legacy `ItemsTable`; don't start a new list with it.
+- **The toolbar**: the list page's row of search, `ListFilterPopover` and primary action. Don't copy `CollectionTypeFilter`.
+- **The empty state** for a page with nothing at all is full-page, and replaces the toolbar and the list. See [states.md](./states.md).
+

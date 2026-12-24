@@ -63,7 +63,8 @@ Don't use these for a new list:
 ## Row actions
 
 - **The whole row is the click target** for its main action: opening the drawer or the detail page.
-- **Other actions go in one ellipsis `Menu`** in the last column, with an empty header and a fixed width. Stop the click from reaching the row. See `ApiKeyActionsMenu` in `frontend/src/metabase/admin/settings/components/ApiKeys/ManageApiKeys.tsx`.
+- **Other actions go in one ellipsis `Menu`** in the last column, with an empty header and a fixed width. See `ApiKeyActionsMenu` in `frontend/src/metabase/admin/settings/components/ApiKeys/ManageApiKeys.tsx`.
+- **Keep the menu's clicks from the row**: call `stopPropagation` in the trigger's `onClick` and in `Menu.Dropdown`'s. When the row or the cell is inside a link, the trigger also calls `preventDefault`, or opening the menu follows the link. See `frontend/src/metabase/transforms/pages/TransformIndexesPage/TransformIndexTable/IndexRowMenu.tsx`.
 - **When the row opens a drawer**, put the actions in the drawer's header and leave the row clean, as `/monitor/notifications` does.
 - **Destructive actions** are last in the menu and confirm first.
 
@@ -85,7 +86,7 @@ Don't use these for a new list:
 - **First load**: `TreeTableSkeleton` inside the card, with `columnWidths` that roughly match the real columns.
 - **Refetch**: keep the rows and lay `LoadingOverlay` over them.
 - **Empty**: pass `emptyState`. Use different words for "nothing yet" and "nothing matched". See [states.md](./states.md) and [copy.md](./copy.md).
-- **Error**: replace the table inside the card with `LoadingAndErrorWrapper`, and keep the toolbar.
+- **Error**: replace the table inside the card with `LoadingAndErrorWrapper`, and keep the page header and the toolbar, as `/monitor/notifications` does. The Data Studio list pages return the wrapper in place of the whole page; don't copy that.
 
 ## When it isn't a table
 

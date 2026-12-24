@@ -70,7 +70,7 @@ Match the error to how much of the screen it breaks.
 
 | What failed | Show |
 | --- | --- |
-| The page's main query | `DelayedLoadingAndErrorWrapper` or `LoadingAndErrorWrapper` with `error`, inside the page frame |
+| The page's main query | `DelayedLoadingAndErrorWrapper` or `LoadingAndErrorWrapper` with `error`, inside the page frame. On a list page the header and the toolbar stay, and the wrapper takes the table's place |
 | The entity doesn't exist, or the person can't see it | `NotFound` or `Unauthorized` from `metabase/common/components/ErrorPages` |
 | One section of a page | The wrapper inside that section, so the rest of the page still works |
 | A form submit | `FormErrorMessage` beside the submit button, and field errors under the fields. See [forms.md](./forms.md) |

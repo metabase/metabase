@@ -27,7 +27,7 @@ The anatomy, the components and the reference screens are under "Drawer or detai
 - Body: `SidebarSection`s, `DetailsTable` and `SidebarCard` from `metabase/common/components/DetailSidebar`.
 - Docked, in Monitor: render it through `Sidebar` from `metabase/monitor/components/MonitorLayout/Sidebar`.
 - As a `Sidesheet`: see "Side sheet" below.
-- A short edit form can live in the drawer. Destructive actions confirm in a modal on top of it.
+- A short edit form can live in the drawer. See "A form in a drawer" in [forms.md](./forms.md). Destructive actions confirm in a modal on top of it.
 
 ## Modal
 
@@ -92,7 +92,7 @@ Use it for the thing the whole page is about, like a question's info or a dashbo
 - **An info panel** is one scrolling column of `SidebarSection`s from `metabase/common/components/DetailSidebar`, with a `DetailsTable` for facts.
 - **A settings panel** groups controls in `SidesheetCard`s, each with a `title`. A sheet that needs to drill in uses `SidesheetSubPage`.
 - **`actions`** are icon buttons beside the close button. **`footer`** is pinned under the scrolling body.
-- **Changes save as they're made.** A sheet with a form that could be lost passes `confirmClose`.
+- **Settings that are safe to change alone save as they're made.** Fields that are saved together are a form, with its buttons in `footer` and `confirmClose` while it's dirty. See "A form in a drawer" in [forms.md](./forms.md).
 - Don't build your own from `Modal.Root`.
 
 Reference: `frontend/src/metabase/query_builder/components/view/sidebars/QuestionInfoSidebar/QuestionInfoSidebar.tsx` for info, `frontend/src/metabase/dashboard/components/DashboardSettingsSidebar/DashboardSettingsSidebar.tsx` for settings.
@@ -105,7 +105,7 @@ Import `Popover` from `metabase/ui`.
 - **A list's filters** use `ListFilterPopover` from `metabase/common/components/ListFilterPopover`, which supplies the Filter button and the Clear filters and Apply footer. Don't build that popover again.
 - **Lay out the dropdown with a `Stack`** and scale-key padding. Let the content set the width, with a `miw` if it needs one.
 - **Use `position="bottom-start"` or `"bottom-end"`** to line it up with the trigger's edge.
-- Reference: `frontend/src/metabase/collections/components/CollectionContent/CollectionTypeFilter.tsx`.
+- Reference: `frontend/src/metabase/collections/components/CollectionContent/CollectionTypeFilter.tsx`, for the layout of a hand-built dropdown. It's a list filter that predates `ListFilterPopover`; a new list's filter uses `ListFilterPopover`, in the main app too.
 
 ## Menu
 
@@ -128,10 +128,13 @@ Import `Menu` from `metabase/ui`. Read `frontend/src/metabase/ui/components/over
 - **Up to ten static actions**, each a verb in sentence case, with an icon when its neighbors have one.
 - **Order**: common actions first, destructive ones last. Some menus color the destructive item with `c="feedback-negative"` and some don't; match the sibling screen.
 - **A row or a card has one ellipsis menu**, not a row of icon buttons. One frequent action can sit beside it as an `ActionIcon`.
+- **The trigger has an `aria-label` and no `Tooltip`.** The menu that opens says what it does, and a tooltip would sit on top of it.
+- **A menu in a table row** must keep its clicks from the row. See "Row actions" in [tables.md](./tables.md).
 
 ## Tooltip and hover card
 
-- **`Tooltip`** takes a short text `label`. Every `ActionIcon` gets one, with the same text as its `aria-label`. A disabled control gets one that says why.
+- **`Tooltip`** takes a short text `label`. A disabled control gets one that says why.
+- **An `ActionIcon` gets one when its icon could be misread**, like Run, Refresh or Duplicate, with the same text as its `aria-label`. Leave it off an ellipsis menu trigger, Close, and previous and next, where the `aria-label` is enough.
 - **`HoverCard`** holds a sentence or two that explains a label, a column or a value. Cap its width. Nothing in it should need a click.
 - Don't put anything a person needs in order to finish the task in either one. People on a keyboard or a touch screen may never see it.
 - Reference: `frontend/src/metabase/common/components/LabelWithInfo/LabelWithInfo.tsx`.
@@ -149,4 +152,5 @@ sendToast({ message: getErrorMessage(error, t`Couldn't delete the API key`), var
 - **Report a failed action** that has no form to show the error in, with `variant: "negative"`.
 - **Offer Undo** when the action can be reversed: pass `action`, and an `actionLabel` if "Undo" isn't the right word.
 - One toast per action. The options are the `Undo` type in `frontend/src/metabase/redux/store/undo.ts`.
+- `useToast` dispatches `addUndo`. Some reference screens dispatch `addUndo` themselves; use the hook in new code.
 - Admin settings that auto-save already toast "Changes saved" through `useAdminSetting`. Don't add a second one.
