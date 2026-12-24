@@ -2,6 +2,19 @@ import { getter } from "metabase/utils/scripts-sandbox/distortions-blocked-apis"
 
 type NativeFunction = (...args: unknown[]) => unknown;
 
+const PARENT_NODE_GETTER = getter(Node.prototype, "parentNode");
+const IS_CONNECTED_GETTER = getter(Node.prototype, "isConnected");
+
+/**
+ * Reads the parent with the browser's own function. A custom element has the
+ * plugin's class as its prototype, so `node.parentNode` can run the plugin's
+ * code.
+ */
+export function getParentNode(node: Node): Node | null {
+  const parent = PARENT_NODE_GETTER?.call(node);
+  return parent instanceof Node ? parent : null;
+}
+
 // Every way to get a node that is not inside another node yet, apart from the
 // ones that the sandbox blocks. Nodes made inside one of the plugin's nodes need
 // no entry.
@@ -11,6 +24,7 @@ const NODE_CREATORS = new Set<unknown>([
   Document.prototype.createTextNode,
   Document.prototype.createComment,
   Document.prototype.createDocumentFragment,
+  Document.prototype.createCDATASection,
   Document.prototype.importNode,
   DOMImplementation.prototype.createDocument,
   DOMImplementation.prototype.createHTMLDocument,
@@ -19,11 +33,17 @@ const NODE_CREATORS = new Set<unknown>([
   Range.prototype.extractContents,
   Text.prototype.splitText,
   getter(HTMLTemplateElement.prototype, "content"),
+  Audio,
   Comment,
   DocumentFragment,
   Image,
   Option,
   Text,
+  // `HTMLElement` and the others that the class of a custom element extends: they
+  // return the element before `createElement` or `new` does
+  ...Object.getOwnPropertyNames(window)
+    .filter((name) => /^HTML\w*Element$/.test(name))
+    .map((name): unknown => Reflect.get(window, name)),
 ]);
 
 const SURROUND_CONTENTS = Range.prototype.surroundContents;
@@ -48,7 +68,7 @@ export class PluginNodes {
         return true;
       }
       current =
-        current instanceof ShadowRoot ? current.host : current.parentNode;
+        current instanceof ShadowRoot ? current.host : getParentNode(current);
     }
     return false;
   }
@@ -94,7 +114,8 @@ export class PluginNodes {
         if (!(result instanceof Node)) {
           throw new Error("expected a node");
         }
-        return this.add(result);
+        // an element that is on the page already can be the host's
+        return IS_CONNECTED_GETTER?.call(result) ? result : this.add(result);
       },
     });
   }

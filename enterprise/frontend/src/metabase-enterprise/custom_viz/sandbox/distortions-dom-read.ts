@@ -1,7 +1,14 @@
 import { BLOCKED_TAGS } from "metabase/utils/scripts-sandbox";
+import { getter } from "metabase/utils/scripts-sandbox/distortions-blocked-apis";
 import type { CustomVizPluginId } from "metabase-types/api";
 
-import type { PluginNodes } from "./plugin-nodes";
+import { type PluginNodes, getParentNode } from "./plugin-nodes";
+
+// The properties of a custom element can run the plugin's code, so these are the
+// browser's own functions
+const CLOSEST = Element.prototype.closest;
+const NODE_NAME_GETTER = getter(Node.prototype, "nodeName");
+const NODE_TYPE_GETTER = getter(Node.prototype, "nodeType");
 
 // DOM scoping is custom-viz-specific: each custom-viz plugin renders inside
 // its own `<div data-plugin-sandbox="<id>">…</div>` container, and every Node
@@ -40,7 +47,10 @@ export function getSafeSandboxDomNode(
     }
 
     const selector = `[${PLUGIN_SANDBOX_ATTR}="${pluginId}"]`;
-    const isInContainer = Boolean(getOwnerElement(node)?.closest(selector));
+    const ownerElement = getOwnerElement(node);
+    const isInContainer = Boolean(
+      ownerElement && CLOSEST.call(ownerElement, selector),
+    );
     const isOwnOffPage = !document.contains(node) && pluginNodes.has(node);
 
     if (isInContainer || isOwnOffPage) {
@@ -55,17 +65,8 @@ export function getSafeSandboxDomNode(
 }
 
 function getOwnerElement(node: Node): Element | null {
-  if (node.nodeType === Node.ELEMENT_NODE) {
-    // Unjustified type cast. FIXME
-    return node as Element;
-  }
-
-  // text, comment, document fragment
-  if ("parentElement" in node) {
-    return node.parentElement;
-  }
-
-  return null;
+  const owner = node instanceof Element ? node : getParentNode(node);
+  return owner instanceof Element ? owner : null;
 }
 
 // `document.activeElement` crosses the membrane and would otherwise be
@@ -89,7 +90,7 @@ export function activeElementDistortion(pluginId: CustomVizPluginId) {
 export function isDomNode(obj: unknown): obj is Node {
   if (typeof obj === "object" && obj instanceof Node) {
     try {
-      return obj.nodeName !== undefined;
+      return NODE_NAME_GETTER?.call(obj) !== undefined;
     } catch (e) {
       return false;
     }
@@ -98,10 +99,12 @@ export function isDomNode(obj: unknown): obj is Node {
 }
 
 function createDecoyForNode(node: Node): Node {
-  switch (node.nodeType) {
+  switch (NODE_TYPE_GETTER?.call(node)) {
     case Node.ELEMENT_NODE: {
-      const tagName = node.nodeName.toLowerCase();
-      const decoyTag = BLOCKED_TAGS.has(tagName) ? "div" : tagName;
+      const tagName = String(NODE_NAME_GETTER?.call(node)).toLowerCase();
+      // a tag with a dash can be a custom element, whose code runs when it's made
+      const isPlainTag = !BLOCKED_TAGS.has(tagName) && !tagName.includes("-");
+      const decoyTag = isPlainTag ? tagName : "div";
       const decoy = document.createElement(decoyTag);
       decoy.setAttribute("data-plugin-sandbox-decoy", "true");
       decoy.setAttribute("id", "sandbox-decoy");

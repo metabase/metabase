@@ -1,5 +1,5 @@
 import { makeSandboxDistortionCallback } from "metabase/utils/scripts-sandbox";
-import { setter } from "metabase/utils/scripts-sandbox/distortions-blocked-apis";
+import { coerceToString } from "metabase/utils/scripts-sandbox/coerce";
 import {
   ADD_EVENT_LISTENER,
   GLOBAL_BLOCKED_EVENT_TYPES,
@@ -13,25 +13,16 @@ import {
   getSafeSandboxDomNode,
   isDomNode,
 } from "./distortions-dom-read";
+import { PluginMessages } from "./plugin-messages";
 import { PluginNodes } from "./plugin-nodes";
 
 // A custom visualization is a chart: it never needs the `message` events that
-// the host page receives.
+// the host page receives. On the window it gets its own instead, from
+// `PluginMessages`.
 const CUSTOM_VIZ_BLOCKED_EVENT_TYPES: ReadonlySet<string> = new Set([
   ...GLOBAL_BLOCKED_EVENT_TYPES,
   "message",
 ]);
-
-// `onmessage` on a body or frameset element sets the handler of the window, so
-// those setters must be blocked too.
-const ON_MESSAGE_SETTERS = new Set<unknown>(
-  [
-    setter(window, "onmessage"),
-    setter(Window.prototype, "onmessage"),
-    setter(HTMLBodyElement.prototype, "onmessage"),
-    setter(HTMLFrameSetElement.prototype, "onmessage"),
-  ].filter(Boolean),
-);
 
 /**
  * Custom-viz Near Membrane distortion callback.
@@ -40,7 +31,7 @@ const ON_MESSAGE_SETTERS = new Set<unknown>(
  *   1. Custom-viz-only DOM scoping (`getSafeSandboxDomNode`,
  *      `activeElementDistortion`) keyed on `data-plugin-sandbox=<pluginId>`.
  *   2. The block on global event listeners: the shared event types, and
- *      `message`.
+ *      `message`. On the window, `PluginMessages` stands in for `message`.
  *   3. The shared sandbox callback from `utils/scripts-sandbox`, which blocks
  *      network egress, sanitizes DOM mutations, and blocks dangerous element
  *      creates and the handler properties of the shared event types.
@@ -51,6 +42,7 @@ const ON_MESSAGE_SETTERS = new Set<unknown>(
 export function makeDistortionCallback(pluginId: CustomVizPluginId) {
   const sharedDistortion = makeSandboxDistortionCallback(`plugin ${pluginId}`);
   const pluginNodes = new PluginNodes();
+  const pluginMessages = new PluginMessages();
   const addEventListener = addEventListenerDistortion(
     `plugin ${pluginId}`,
     CUSTOM_VIZ_BLOCKED_EVENT_TYPES,
@@ -59,9 +51,14 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
   // like the browser, takes a call without a target as a call on the window
   function pluginAddEventListener(
     this: EventTarget | undefined,
-    ...args: Parameters<typeof addEventListener>
+    ...[type, listener, options]: Parameters<typeof addEventListener>
   ) {
-    return addEventListener.apply(this ?? window, args);
+    const target = this ?? window;
+    const eventType = coerceToString(type);
+    if (target === window && eventType === "message") {
+      return pluginMessages.addListener(listener, options);
+    }
+    return addEventListener.call(target, eventType, listener, options);
   }
 
   return function distortionCallback(value: object): object {
@@ -77,10 +74,9 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
       return pluginAddEventListener;
     }
 
-    if (ON_MESSAGE_SETTERS.has(value)) {
-      return function blockedOnMessageSetter() {
-        throw new Error(`[plugin ${pluginId}] blocked API call: set onmessage`);
-      };
+    const messageDistortion = pluginMessages.distort(value);
+    if (messageDistortion) {
+      return messageDistortion;
     }
 
     return pluginNodes.distort(value, sharedDistortion(value));
