@@ -5046,7 +5046,7 @@
            util
            util.config}
    :model-exports #{:model/SecurityAdvisory}
-   :model-imports #{:model/DataPermissions :model/Database :model/User}}
+   :model-imports #{:model/User}}
 
   enterprise/serialization
   {:team       "Data Apps"
