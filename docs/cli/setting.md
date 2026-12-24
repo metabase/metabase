@@ -11,10 +11,6 @@ Inspect and update settings.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
-Agent skills:
-
-- `mb skills get core`: setting get/set JSON value quoting
-
 `mb setting get` and `mb setting set` work on one key, and the server judges each call by that setting\'s own access rules.
 
 ## mb setting list
@@ -41,7 +37,7 @@ mb setting list --full --json --max-bytes 0
 
 Get a setting value by key.
 
-Returns `{ key, value }`. `value` is `null` for a setting at its default, and for one set by an environment variable.
+Returns `{ key, value }` for every type of setting. `value` is `null` for a setting at its default, and for one set by an environment variable.
 
 ```sh
 mb setting get <key> [flags]
@@ -62,7 +58,7 @@ mb setting get anon-tracking-enabled --json
 
 Set a setting value (parsed strictly as JSON).
 
-Pass `'"main"'` for the string `main`, `true` or `42` for a boolean or a number, and `null` to delete the stored value, which resets the setting to its default. Give the value once: as the positional, with `--file`, or on stdin. A value that isn\'t JSON, no value, or a positional together with `--file` is refused before any request (exit 2).
+Pass `'"main"'` for the string `main`, `true` or `42` for a boolean or a number, and `null` to delete the stored value, which resets the setting to its default. Give the value once: as the positional, with `--file`, or on stdin, which under `--api-key -` holds the key instead. A value that isn\'t JSON, no value, or a positional together with `--file` is refused before any request (exit 2).
 
 ```sh
 mb setting set <key> [value] [flags]

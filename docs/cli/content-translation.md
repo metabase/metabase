@@ -36,7 +36,7 @@ mb content-translation download --profile prod > translations.csv
 
 Replace the complete content translation dictionary from CSV.
 
-Uploads one complete dictionary and replaces every active content translation on the server. Keep the canonical full CSV in version control and download the current dictionary before replacing it. Metabase accepts dictionaries up to 1.5 MiB. Needs an admin credential.
+Uploads one complete dictionary and replaces every active content translation on the server, so never send only the rows you changed. Don\'t upload the four-row sample that an empty dictionary downloads as. Keep the canonical full CSV in version control and download the current dictionary before replacing it. Metabase accepts dictionaries up to 1.5 MiB. Needs an admin credential.
 
 ```sh
 mb content-translation upload [flags]
