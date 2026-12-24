@@ -74,10 +74,10 @@ export const Grid = ({
 
   const isEmpty = !dashboardHasCards || (dashboardHasCards && !tabHasCards);
 
-  // A refetch of a dashboard that's already open keeps its cards on screen,
-  // but shouldn't flash the empty state while it might be gaining cards.
-  const isRefetchingWhileEmpty = isLoadingWithoutCards && isEmpty;
-  const isLoading = !dashboard || isRefetchingWhileEmpty;
+  // A refetch of a dashboard that's already open (after cancelling an edit,
+  // say) takes the cards off screen until it lands, so nothing acts on cards
+  // that are about to be replaced.
+  const isLoading = !dashboard || isLoadingWithoutCards;
 
   const { sketch, rememberSketch } = useDashboardSketch(dashboardId);
   const sketchTabId = useSelector((state) =>

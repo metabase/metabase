@@ -682,6 +682,40 @@ describe("DashboardApp", () => {
         screen.queryByTestId("dashboard-skeleton-text"),
       ).not.toBeInTheDocument();
     });
+
+    it("draws the cards as a skeleton while a dashboard that's already open is fetched again", async () => {
+      const dashboard = createMockDashboard({
+        dashcards: [createMockHeadingDashboardCard({ id: 1, text: "Heading" })],
+      });
+      const refetch = defer();
+      const { dashboardId } = await setup({ dashboard });
+      expect(screen.getByTestId("dashcard")).toBeInTheDocument();
+
+      fetchMock.modifyRoute(`dashboard-store-${dashboardId}-get`, {
+        response: () => refetch.promise.then(() => dashboard),
+      });
+      // Cancelling an edit fetches the dashboard again
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      await userEvent.click(
+        within(screen.getByTestId("edit-bar")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+
+      // The cards are off screen, so nothing can act on them, and their
+      // skeletons stand where they were
+      expect(
+        await screen.findByTestId("dashboard-skeleton-text"),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("dashcard")).not.toBeInTheDocument();
+
+      refetch.resolve();
+
+      expect(await screen.findByTestId("dashcard")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("dashboard-skeleton-text"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("title and description", () => {
