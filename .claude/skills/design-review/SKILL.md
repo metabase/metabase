@@ -348,6 +348,8 @@ Saving follows one of two patterns:
 
 - **From the diff:** A `SettingsSection` with no `title`, or with `SETTINGS_CARD_TITLE_PROPS` or a `size` override
   in `titleProps`. A hand-styled bold `Text` standing in for a section title.
+- **Not a finding:** Saved values shown read-only for reference, such as an integration's connection details, even
+  when the only way to change one is to clear them all.
 
 ### Controls
 
