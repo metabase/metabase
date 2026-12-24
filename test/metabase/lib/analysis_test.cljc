@@ -1152,3 +1152,7 @@
         (is (nil? (error (assoc habit :display.colors {"series" color-name})))))
       (doseq [color-name ["#EF8C8C" "accent8" "core-brand"]]
         (is (=? {:display.colors some?} (error (assoc habit :display.colors {"series" color-name}))))))))
+
+(deftest ^:parallel basic-lifecycle-test
+  (let [analysis (assoc (make-analysis) :kind :lifecycle)]
+    (is (=? {} (analysis/->mbql analysis)))))
