@@ -51,7 +51,7 @@
     (let [orders    (add-table! db-id ["PUBLIC" "orders"] ["id" "user_id" "product_id" "scratch_id" "lead_id"])
           people    (add-table! db-id ["PUBLIC" "people"] ["id"])
           products  (add-table! db-id ["PUBLIC" "products"] ["id"] :active false)
-          scratch   (add-table! db-id ["mb__isolation_abc" "scratch"] ["id"])
+          scratch   (add-table! db-id ["mb__isolation__abc" "scratch"] ["id"])
           leads     (add-table! db-id ["SALES" "leads"] ["id"])]
       (doseq [[field target] [["user_id" (people "id")] ["product_id" (products "id")]
                               ["scratch_id" (scratch "id")] ["lead_id" (leads "id")]]]

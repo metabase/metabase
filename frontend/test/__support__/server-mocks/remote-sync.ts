@@ -159,3 +159,9 @@ export function setupRemoteSyncWorktreesEndpoint(
 export function setupRemoteSyncWorktreesEndpointError() {
   fetchMock.get("path:/api/ee/remote-sync/worktree", 500);
 }
+
+export function setupCreateRemoteSyncWorktreeEndpoint(
+  worktree: RemoteSyncWorktree,
+) {
+  fetchMock.post("path:/api/ee/remote-sync/worktree", worktree);
+}

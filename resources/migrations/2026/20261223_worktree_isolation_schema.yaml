@@ -1,0 +1,29 @@
+databaseChangeLog:
+  - changeSet:
+      id: h4vq8z
+      author: ranquild
+      comment: Add whether the transforms of a remote sync worktree write to a warehouse schema of its own
+      changes:
+        - addColumn:
+            tableName: remote_sync_worktree
+            columns:
+              - column:
+                  name: use_isolation_schema
+                  type: ${boolean.type}
+                  remarks: Whether the worktree was created with a warehouse schema of its own, which its transforms need to run
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: r6wk2p
+      author: ranquild
+      comment: Add the warehouse schema that the transforms of a remote sync worktree write to
+      changes:
+        - addColumn:
+            tableName: remote_sync_worktree
+            columns:
+              - column:
+                  name: isolation_schema
+                  type: varchar(254)
+                  remarks: The warehouse schema that transforms run in this worktree write to instead of the schemas of their targets, null when use_isolation_schema is false

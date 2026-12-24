@@ -431,12 +431,16 @@
   (present-worktree (t2/hydrate (api/read-check (remote-sync.db/worktree-by-id id)) :creator :users)))
 
 (api.macros/defendpoint :post "/worktree" :- ::remote-sync.schema/worktree
-  "Create a worktree checking out `branch`, a branch of the repository, empty until someone working in it pulls."
+  "Create a worktree checking out `branch`, a branch of the repository, empty until someone working in it pulls. With
+  `use_isolation_schema` its transforms can run, and write to `isolation_schema` in every database, a schema that is
+  created when a database has none of that name."
   [_route
    _query
-   {:keys [branch]} :- [:map {:closed true}
-                        [:branch ms/NonBlankString]]]
-  (let [worktree {:branch branch :creator_id api/*current-user-id*}]
+   {:keys [branch use_isolation_schema isolation_schema]} :- ::remote-sync.schema/create-worktree-request]
+  (let [worktree {:branch               branch
+                  :use_isolation_schema use_isolation_schema
+                  :isolation_schema     (when use_isolation_schema isolation_schema)
+                  :creator_id           api/*current-user-id*}]
     (api/create-check :model/RemoteSyncWorktree worktree)
     (check-configured)
     (check-worktrees-enabled)

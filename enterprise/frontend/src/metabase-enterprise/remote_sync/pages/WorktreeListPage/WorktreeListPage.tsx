@@ -92,7 +92,9 @@ function WorktreeList() {
             }
           >
             {isLoading ? (
-              <TreeTableSkeleton columnWidths={[0.3, 0.2, 0.2, 0.25, 0.05]} />
+              <TreeTableSkeleton
+                columnWidths={[0.25, 0.25, 0.15, 0.15, 0.15, 0.05]}
+              />
             ) : (
               <WorktreeTable
                 worktrees={nonDefaultWorktrees}

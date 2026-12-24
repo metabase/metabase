@@ -47,6 +47,19 @@ function getBranchColumn(): TreeTableColumnDef<WorktreeRow> {
   };
 }
 
+function getSchemaColumn(): TreeTableColumnDef<WorktreeRow> {
+  return {
+    id: "schema",
+    accessorKey: "isolation_schema",
+    header: t`Schema`,
+    enableSorting: true,
+    minWidth: 150,
+    cell: ({ row }) => (
+      <Ellipsified>{row.original.isolation_schema}</Ellipsified>
+    ),
+  };
+}
+
 function getCreatedByColumn(): TreeTableColumnDef<WorktreeRow> {
   return {
     id: "created-by",
@@ -102,6 +115,7 @@ export function getColumns(
 ): TreeTableColumnDef<WorktreeRow>[] {
   return [
     getBranchColumn(),
+    getSchemaColumn(),
     getCreatedByColumn(),
     getCreatedAtColumn(),
     getCheckedOutByColumn(),

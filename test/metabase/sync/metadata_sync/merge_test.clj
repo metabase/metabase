@@ -212,18 +212,18 @@
 
 (deftest workspace-schema-tables-are-not-retired-test
   (mt/with-temp [:model/Database {db-id :id}   {}
-                 :model/Table    {scratch :id} {:db_id db-id :schema "mb__isolation_abc_1" :name "public__orders"}]
+                 :model/Table    {scratch :id} {:db_id db-id :schema "mb__isolation__abc_1" :name "public__orders"}]
     (testing "the sender never sends a workspace's own schema, so a merge never retires a Table in it"
       (is (=? {:tables_retired 0} (merge! db-id [])))
       (is (=? {:active true} (t2/select-one :model/Table :id scratch))))))
 
 (deftest workspace-schema-entries-are-not-written-test
   (mt/with-temp [:model/Database {db-id :id}  {}
-                 :model/Table    {ws-out :id} {:db_id db-id :schema "mb__isolation_abc_1" :name "ws_out"
+                 :model/Table    {ws-out :id} {:db_id db-id :schema "mb__isolation__abc_1" :name "ws_out"
                                                :description "Workspace output"}]
     (testing "an entry in a workspace's own schema, which the sender never sends, is not written"
-      (merge! db-id [(assoc orders-entry :schema "mb__isolation_abc_1" :name "ws_out" :description "Overwritten")
-                     (assoc orders-entry :schema "mb__isolation_abc_1" :name "ws_new")])
+      (merge! db-id [(assoc orders-entry :schema "mb__isolation__abc_1" :name "ws_out" :description "Overwritten")
+                     (assoc orders-entry :schema "mb__isolation__abc_1" :name "ws_new")])
       (is (=? {:description "Workspace output" :active true} (t2/select-one :model/Table :id ws-out)))
       (is (nil? (t2/select-one :model/Table :db_id db-id :name "ws_new"))))
     (testing "the same entry in an ordinary schema is inserted"
