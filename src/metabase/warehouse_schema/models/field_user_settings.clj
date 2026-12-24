@@ -12,6 +12,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
@@ -188,6 +189,21 @@
           (update-or-insert-settings! field-id stored row changes)
           (throw e))))))
 
+(def ^:private disallowed-required-filter-visibility-types
+  #{:sensitive :retired})
+
+(mu/defn- check-required-filter-visibility :- :nil
+  "Throws a 400 when `settings` sets a `:visibility_type` that would hide a `field` currently configured as its
+  Table's required filter."
+  [{:keys [id], table-id :table_id} :- ::warehouse-schema.schema/field
+   settings                         :- (mut/dissoc ::warehouse-schema.schema/field.update :id)]
+  (when (and (contains? disallowed-required-filter-visibility-types
+                        (some-> (:visibility_type settings) keyword))
+             (= id (warehouse-schema.db/table-required-filter-field-id table-id)))
+    (throw (ex-info
+            (tru "This field is a required filter and cannot be hidden. Remove it as the required filter first.")
+            {:status-code 400}))))
+
 (mu/defn upsert-field-user-settings!
   "Record the user-settable Field columns present in `settings` as the user values of `field`: in its settings, and in
   its row outside a remote sync worktree, which reads them through the settings. A nil for a column without a set flag
@@ -197,6 +213,7 @@
   (let [settings (u/select-keys-when settings :present user-settings/user-settable-field-columns)]
     (when (seq settings)
       (t2/with-transaction [_conn]
+        (check-required-filter-visibility field settings)
         (let [writes  (remove-remappings-ended-by! {} field settings)
               changes (with-set-flags settings settings)
               {:keys [stored inserted]} (update-or-insert-settings!

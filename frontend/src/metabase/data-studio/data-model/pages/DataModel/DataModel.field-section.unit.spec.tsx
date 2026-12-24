@@ -757,6 +757,25 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       expect(preview.getByText("Tax")).toBeInTheDocument();
       expect(getDatasetSourceTableIds()).toEqual([ORDERS_ID]);
     });
+
+    it("disallows hiding a field that is the table's required filter", async () => {
+      await setup({
+        area,
+        tableId: ORDERS_ID,
+        fieldId: ORDERS.TAX,
+        tablePatch: { [ORDERS_ID]: { required_filter_field_id: ORDERS.TAX } },
+      });
+
+      await userEvent.click(getFieldVisibilityInput());
+      const dropdown = within(await screen.findByRole("listbox"));
+      const sensitiveOption = dropdown.getByRole("option", {
+        name: /Do not include/,
+      });
+      expect(sensitiveOption).toHaveAttribute("aria-disabled", "true");
+
+      await userEvent.click(sensitiveOption);
+      expect(getDataModelFieldUpdateRequests(ORDERS.TAX)).toHaveLength(0);
+    });
   });
 
   describe("filtering", () => {

@@ -203,7 +203,7 @@ const TableSectionBase = ({
 
               <TableAttributesEditSingle table={table} onUpdate={onUpdate} />
 
-              <TableSectionGroup title={t`Required filter and default segment`}>
+              <TableSectionGroup>
                 <TableRequiredFilterSettings
                   table={table}
                   disabled={readOnly}

@@ -12,7 +12,7 @@ import type {
   UpdateTableRequest,
 } from "metabase-types/api";
 
-import { isRelativeDateDefault, isRelativeDateField } from "./utils";
+import { canKeepRelativeDateDefault } from "./utils";
 
 type TableChanges = Omit<UpdateTableRequest, "id">;
 
@@ -120,17 +120,14 @@ function getFieldChangeUpdate(table: Table, field: Field | null) {
   const currentDefault = table.required_filter_default;
   const canKeepDefault =
     field !== null &&
-    currentField !== undefined &&
-    isRelativeDateField(currentField) &&
-    isRelativeDateField(field) &&
-    currentDefault != null &&
-    isRelativeDateDefault(currentDefault);
-  const changes: TableChanges = canKeepDefault
-    ? { required_filter_field_id: field.id }
-    : {
-        required_filter_field_id: field?.id ?? null,
-        required_filter_default: null,
-      };
+    canKeepRelativeDateDefault(currentField, field, currentDefault);
+  const changes: TableChanges =
+    canKeepDefault && field !== null
+      ? { required_filter_field_id: field.id }
+      : {
+          required_filter_field_id: field?.id ?? null,
+          required_filter_default: null,
+        };
   const successMessage =
     currentDefault != null && !canKeepDefault
       ? t`Required field updated and default value removed`
