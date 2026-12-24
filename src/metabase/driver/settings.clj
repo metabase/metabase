@@ -183,12 +183,12 @@
 (defsetting jdbc-data-warehouse-connection-pool-checkout-timeout-ms
   "Number of milliseconds a query will wait for a free data-warehouse connection once the c3p0 pool has hit
   [[jdbc-data-warehouse-max-connection-pool-size]] before giving up. Maps to c3p0's `checkoutTimeout`. `0` waits
-  indefinitely (the old, unbounded behavior); a positive value fails fast, which the query processor surfaces to the
-  frontend as an HTTP 503 (Service Unavailable) rather than letting the request queue grow without limit."
+  indefinitely; a positive value fails fast, which the query processor surfaces to the frontend as an HTTP 503 (Service
+  Unavailable) rather than letting the request queue grow without limit."
   :visibility :internal
   :export?    false
   :type       :integer
-  :default    0
+  :default    30000
   :audit      :getter
   :doc "When every data-warehouse connection is in use, additional queries wait for one to free up. This is the
   maximum time (in milliseconds) a query will wait before failing with a \"service unavailable\" (HTTP 503) error
