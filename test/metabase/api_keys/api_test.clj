@@ -313,7 +313,8 @@
 
 (deftest api-keys-can-be-updated-3
   (testing "A nonexistent API Key can't be updated"
-    (mt/user-http-request :crowberto :put 404 (format "api-key/%s/regenerate" (+ 13371337 (rand-int 100))))))
+    (is (= "Not found."
+           (mt/user-http-request :crowberto :put 404 "api-key/13371337" {:name "Renamed API Key"})))))
 
 (deftest api-keys-can-be-regenerated
   (testing "You can regenerate an API key"

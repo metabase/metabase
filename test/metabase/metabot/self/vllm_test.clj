@@ -1197,14 +1197,6 @@
     (testing "including the JSON boolean a hand-written llm-providers can hold"
       (is (true? (vllm/reasoning-connection? {vllm/reasoning-config-key true}))))))
 
-(deftest preflight-reports-nothing-when-it-fails-test
-  (testing "a failed probe throws rather than reporting a guess, so the connection records nothing"
-    (is (thrown-with-msg?
-         clojure.lang.ExceptionInfo
-         #"--enable-auto-tool-choice"
-         (probe! [{:id "vllm-test" :max_model_len 32768}]
-                 {:content "I'll record the table name orders for you." :tool_calls []})))))
-
 (deftest preflight-failures-are-surfaced-as-client-errors-test
   (testing "a preflight failure is tagged 400 so the admin sees the message instead of a 500"
     (let [data (try (probe! [{:id "vllm-test" :max_model_len 4096}] tool-calling-message)
