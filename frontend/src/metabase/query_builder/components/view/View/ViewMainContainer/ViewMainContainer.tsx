@@ -1,6 +1,6 @@
 import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { useCallback, useMemo } from "react";
+import { type ReactNode, useCallback, useMemo } from "react";
 import { useLatest } from "react-use";
 import { c } from "ttag";
 
@@ -188,6 +188,37 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
 
   const availableHeight = mainHeight ? mainHeight - footerHeight : undefined;
 
+  const handleAddRequiredFilter = canAddRequiredFilter
+    ? (filter: Lib.Filterable) =>
+        updateQuestion(
+          question.setQuery(Lib.filter(question.query(), 0, filter)),
+          { run: true },
+        )
+    : undefined;
+
+  const onRequiredFilterTriggerClick = canAddRequiredFilter
+    ? props.onOpenRequiredFilterPicker
+    : undefined;
+
+  const renderRequiredFilterMessage = (trigger: ReactNode) => {
+    if (onRequiredFilterTriggerClick) {
+      return c("{0} is a column name")
+        .jt`Pick a value for ${trigger} above to run this question`;
+    }
+    return c("{0} is a column name")
+      .jt`Add a filter on ${trigger} to run this question`;
+  };
+
+  const emptyStateMessage = requiredFilterViolation ? (
+    <RequiredFilterPrompt
+      query={question.query()}
+      violation={requiredFilterViolation}
+      onTriggerClick={onRequiredFilterTriggerClick}
+      onAddFilter={handleAddRequiredFilter}
+      message={renderRequiredFilterMessage}
+    />
+  ) : undefined;
+
   return (
     <Box
       component="main"
@@ -230,37 +261,7 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
             !isDirty && <HasResultsAlertPrompt question={question} />
           }
           errorAction={<FixSqlQueryButton />}
-          emptyStateMessage={
-            requiredFilterViolation ? (
-              <RequiredFilterPrompt
-                query={question.query()}
-                violation={requiredFilterViolation}
-                onTriggerClick={
-                  canAddRequiredFilter
-                    ? props.onOpenRequiredFilterPicker
-                    : undefined
-                }
-                onAddFilter={
-                  canAddRequiredFilter
-                    ? (filter) =>
-                        updateQuestion(
-                          question.setQuery(
-                            Lib.filter(question.query(), 0, filter),
-                          ),
-                          { run: true },
-                        )
-                    : undefined
-                }
-                message={(trigger) =>
-                  canAddRequiredFilter && props.onOpenRequiredFilterPicker
-                    ? c("{0} is a column name")
-                        .jt`Pick a value for ${trigger} above to run this question`
-                    : c("{0} is a column name")
-                        .jt`Add a filter on ${trigger} to run this question`
-                }
-              />
-            ) : undefined
-          }
+          emptyStateMessage={emptyStateMessage}
           editSummary={handleEditSummary}
           onUpdateQuestion={updateQuestion}
         />

@@ -692,6 +692,26 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     },
   );
 
+  const handleAddRequiredFilter = canAddRequiredFilter
+    ? (filter: Lib.Filterable) => {
+        void updateQuestion(
+          question.setQuery(Lib.filter(question.query(), 0, filter)),
+        );
+      }
+    : undefined;
+
+  const emptyStateMessage = requiredFilter?.violation ? (
+    <RequiredFilterPrompt
+      query={question.query()}
+      violation={requiredFilter.violation}
+      onAddFilter={handleAddRequiredFilter}
+      message={(trigger) =>
+        c("{0} is a column name")
+          .jt`Add a filter on ${trigger} to run this model`
+      }
+    />
+  ) : undefined;
+
   return (
     <>
       <EditBar
@@ -802,29 +822,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
                     )
                   }
                   errorAction={<FixSqlQueryButton />}
-                  emptyStateMessage={
-                    requiredFilter?.violation ? (
-                      <RequiredFilterPrompt
-                        query={question.query()}
-                        violation={requiredFilter.violation}
-                        onAddFilter={
-                          canAddRequiredFilter
-                            ? (filter) => {
-                                void updateQuestion(
-                                  question.setQuery(
-                                    Lib.filter(question.query(), 0, filter),
-                                  ),
-                                );
-                              }
-                            : undefined
-                        }
-                        message={(trigger) =>
-                          c("{0} is a column name")
-                            .jt`Add a filter on ${trigger} to run this model`
-                        }
-                      />
-                    ) : undefined
-                  }
+                  emptyStateMessage={emptyStateMessage}
                 />
               )}
             </DebouncedFrame>
