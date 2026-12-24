@@ -84,6 +84,15 @@
                     :filter (process-group-membership-filter group-membership-filter dn uid)})]
       (map :dn results))))
 
+(defn- single-attr-value
+  "Extract the first non-blank string from an LDAP attribute value, which `clj-ldap` returns as a string when
+  single-valued or as a collection when multi-valued."
+  [v]
+  (cond
+    (string? v) (when-not (str/blank? v) v)
+    (coll? v)   (some #(when (and (string? %) (not (str/blank? %))) %) v)
+    :else       v))
+
 (mu/defn ldap-search-result->user-info :- [:maybe UserInfo]
   "Convert the result "
   [ldap-connection               :- (ms/InstanceOfClass LDAPConnectionPool)
@@ -94,9 +103,10 @@
            sync-groups?]
     :as   settings}              :- LDAPSettings
    group-membership-filter       :- ms/NonBlankString]
-  (let [first-name (get result (u/lower-case-en first-name-attribute))
-        last-name  (get result (u/lower-case-en last-name-attribute))
-        email      (get result (u/lower-case-en email-attribute))]
+  (let [first-name (single-attr-value (get result (u/lower-case-en first-name-attribute)))
+        last-name  (single-attr-value (get result (u/lower-case-en last-name-attribute)))
+        email      (single-attr-value (get result (u/lower-case-en email-attribute)))
+        uid        (single-attr-value uid)]
     {:dn         dn
      :first-name first-name
      :last-name  last-name

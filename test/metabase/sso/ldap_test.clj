@@ -1,11 +1,15 @@
 (ns metabase.sso.ldap-test
   (:require
+   [clj-ldap.client]
    [clojure.test :refer :all]
+   [metabase.auth-identity.core :as auth-identity]
    [metabase.sso.ldap :as ldap]
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.sso.ldap.default-implementation :as default-impl]
+   [metabase.sso.providers.ldap]
    [metabase.sso.settings :as sso.settings]
-   [metabase.test :as mt])
+   [metabase.test :as mt]
+   [toucan2.core :as t2])
   (:import
    (com.unboundid.ldap.sdk DN LDAPConnectionPool)))
 
@@ -104,6 +108,59 @@
                 :groups     ["cn=Accounting,ou=Groups,dc=metabase,dc=com",
                              "cn=Engineering,ou=Groups,dc=metabase,dc=com"]}
                (ldap/find-user "sbrown20")))))))
+
+(deftest multi-valued-attributes-test
+  (testing "LDAP login succeeds when givenName, sn, mail, or uid contain multiple values (#90631)"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/User]
+        (ldap.test/with-ldap-server!
+          (ldap/with-ldap-connection [conn]
+            (clj-ldap.client/add conn "cn=Taro Yamada,ou=People,dc=metabase,dc=com"
+                                 {:objectClass  ["top" "person" "organizationalPerson" "inetOrgPerson"]
+                                  :cn           "Taro Yamada"
+                                  :uid          ["tyamada" "tyamada_alt"]
+                                  :givenName    ["太郎" "Taro"]
+                                  :sn           ["山田" "Yamada"]
+                                  :mail         ["taro.yamada@metabase.com" "taro.alt@metabase.com"]
+                                  :userPassword "secret"}))
+          (is (= {:dn         "cn=Taro Yamada,ou=People,dc=metabase,dc=com"
+                  :first-name "太郎"
+                  :last-name  "山田"
+                  :email      "taro.yamada@metabase.com"
+                  :groups     []}
+                 (ldap/find-user "tyamada")))
+          (let [result (auth-identity/login! :provider/ldap
+                                             {:username    "tyamada"
+                                              :password    "secret"
+                                              :device-info {:device_id          "test-device"
+                                                            :device_description "Test Device"
+                                                            :ip_address         "127.0.0.1"
+                                                            :embedded           false
+                                                            :token_exchange     false}})]
+            (is (true? (:success? result)))
+            (is (= {:first_name "太郎"
+                    :last_name  "山田"
+                    :email      "taro.yamada@metabase.com"}
+                   (select-keys (t2/select-one [:model/User :first_name :last_name :email]
+                                               :id (get-in result [:user :id]))
+                                [:first_name :last_name :email]))))))))
+  (testing "blank or empty multi-valued attributes are skipped cleanly"
+    (ldap.test/with-ldap-server!
+      (ldap/with-ldap-connection [conn]
+        (is (= {:dn         "cn=Taro Yamada,ou=People,dc=metabase,dc=com"
+                :first-name "Taro"
+                :last-name  nil
+                :email      "taro@metabase.com"
+                :groups     nil}
+               (default-impl/ldap-search-result->user-info
+                conn
+                {"dn"        "cn=Taro Yamada,ou=People,dc=metabase,dc=com"
+                 "uid"       #{"tyamada"}
+                 "givenname" [" " "Taro"]
+                 "sn"        []
+                 "mail"      #{"taro@metabase.com"}}
+                (assoc (ldap/ldap-settings) :sync-groups? false)
+                "(member={dn})")))))))
 
 ;; fetch-or-create-user-test removed - function ldap/fetch-or-create-user! no longer exists, moved to provider system
 
