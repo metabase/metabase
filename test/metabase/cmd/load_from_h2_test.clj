@@ -28,7 +28,7 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- do-load-from-h2-test! [db-name thunk]
+(defn- do-load-from-h2-test! [db-name {:keys [seed-snapshot?]} thunk]
   ;; enable this test in the REPL with something like (mt/set-test-drivers! #{:postgres})
   (mt/test-drivers #{:postgres :mysql}
     ;; create a Postgres/MySQL database named `dump-test` (destroying it if it already exists first) and then copy
@@ -43,15 +43,18 @@
       (tx/destroy-db! target-db-type db-def)
       (tx/create-db! target-db-type db-def)
       (mdb.connection/with-application-db (mdb.connection/application-db target-db-type target-data-source)
-        (initialize.db/load-snapshot-if-empty!)
+        (when seed-snapshot?
+          (initialize.db/load-snapshot-if-empty!))
         (load-from-h2/load-from-h2! h2-filename)
         (is (= 4
                (t2/count :model/Table)))
         (thunk)))))
 
 (deftest load-from-h2-test
+  ;; Keep one unseeded run per engine so importing into a brand-new empty database stays covered.
   (do-load-from-h2-test!
    "dump-test"
+   {:seed-snapshot? false}
    (fn []
      (testing "H2 connection details should not have been copied"
        (is (= {}
@@ -61,6 +64,7 @@
   (binding [copy/*copy-h2-database-details* true]
     (do-load-from-h2-test!
      "dump-test-2"
+     {:seed-snapshot? true}
      (fn []
        (testing "H2 connection details SHOULD have been copied"
          (is (=? {:db string?}
