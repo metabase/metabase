@@ -327,6 +327,29 @@ describe("PaletteResults", () => {
     expect(screen.queryByText("Settings - Setup")).not.toBeInTheDocument();
   });
 
+  it("should provide a link to MCP settings for admins", async () => {
+    setup({ query: "mcp", isAdmin: true });
+    expect(
+      await screen.findByRole("link", { name: "AI - MCP" }),
+    ).toHaveAttribute("href", "/admin/metabot/mcp");
+  });
+
+  it("should not provide a link to MCP settings when AI features are off", async () => {
+    setup({
+      query: "mcp",
+      isAdmin: true,
+      settings: { "ai-features-enabled?": false },
+    });
+    await waitForSearchToSettle();
+    expect(screen.queryByText("AI - MCP")).not.toBeInTheDocument();
+  });
+
+  it("should not provide a link to MCP settings for non-admins", async () => {
+    setup({ query: "mcp", isAdmin: false });
+    await waitForSearchToSettle();
+    expect(screen.queryByText("AI - MCP")).not.toBeInTheDocument();
+  });
+
   it("should provide links to admin pages for admins", async () => {
     setup({ query: "permi", isAdmin: true });
     expect(await screen.findByText("Admin")).toBeInTheDocument();

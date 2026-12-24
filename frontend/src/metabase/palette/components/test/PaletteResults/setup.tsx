@@ -189,6 +189,11 @@ export const commonSetup = ({
               path: "/admin/settings",
               key: "settings",
             },
+            {
+              getName: () => "AI",
+              path: "/admin/metabot",
+              key: "metabot",
+            },
           ],
         }),
       })
