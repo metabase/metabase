@@ -5,7 +5,6 @@ import type { To } from "metabase/router";
 import type { ColorName } from "metabase/ui/colors/types";
 import type { IconName, RecentItem } from "metabase-types/api";
 
-import { METABASE_DOCS_LABELS } from "./constants";
 import type { PaletteActionImpl } from "./types";
 
 export const processResults = (
@@ -21,10 +20,6 @@ export const processResults = (
   const search = processSection(t`Results`, groupedResults["search"]);
   const recent = processSection(t`Recents`, groupedResults["recent"]);
   const admin = processSection(t`Admin`, groupedResults["admin"]);
-  const docs = processSection(
-    METABASE_DOCS_LABELS.section,
-    groupedResults["docs"],
-  );
 
   if (!hasSearchTerm) {
     return [...recent];
@@ -36,7 +31,6 @@ export const processResults = (
     ...actions.slice(0, 6),
     ...admin,
     ...search,
-    ...docs,
   ];
 };
 

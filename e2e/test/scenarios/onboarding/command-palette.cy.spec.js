@@ -109,16 +109,12 @@ describe("command palette", () => {
         "Our analytics",
       );
 
-      cy.log("Should search entities and docs");
+      cy.log("Should search entities");
       H.commandPaletteInput().type("Orders, Count");
 
       cy.findByRole("option", { name: "Orders, Count" })
         .should("contain.text", "Our analytics")
         .should("contain.text", "The best question");
-
-      cy.findByText('Search Metabase\'s docs for "Orders, Count"').should(
-        "exist",
-      );
 
       // Since the command palette list is virtualized, we will search for a few
       // to ensure they're reachable
@@ -189,16 +185,6 @@ describe("command palette", () => {
       .findByRole("option", { name: "New collection" })
       .should("have.attr", "aria-selected", "true");
 
-    H.pressPageDown();
-    H.commandPalette()
-      .findByRole("option", { name: 'Search Metabase\'s docs for "New"' })
-      .should("have.attr", "aria-selected", "true");
-
-    H.pressPageUp();
-    H.commandPalette()
-      .findByRole("option", { name: "New collection" })
-      .should("have.attr", "aria-selected", "true");
-
     H.pressPageUp();
     H.commandPalette()
       .findByRole("option", { name: "New question" })
@@ -206,7 +192,7 @@ describe("command palette", () => {
 
     H.pressEnd();
     H.commandPalette()
-      .findByRole("option", { name: 'Search Metabase\'s docs for "New"' })
+      .findByRole("option", { name: "New collection" })
       .should("have.attr", "aria-selected", "true");
 
     H.pressHome();

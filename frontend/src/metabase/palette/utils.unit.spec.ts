@@ -71,7 +71,6 @@ describe("command palette utils", () => {
           createMockAction({ name: `admin ${index}`, section: "admin" }),
         ),
     ];
-    const testDoc = [createMockAction({ name: "doc action", section: "docs" })];
 
     it("should limit to 6 actions including header", () => {
       const result = processResults(testActions, true);
@@ -86,24 +85,14 @@ describe("command palette utils", () => {
       expect(
         processResults([...testActions, ...testRecent], true),
       ).toHaveLength(12);
-      expect(
-        processResults([...testRecent, ...testAdmin, ...testDoc], true),
-      ).toHaveLength(19);
-    });
-
-    it("should add a header to doc", () => {
-      expect(processResults([...testDoc], true)).toHaveLength(2);
+      expect(processResults([...testRecent, ...testAdmin], true)).toHaveLength(
+        17,
+      );
     });
 
     it("should enforce a specific order", () => {
       const results = processResults(
-        [
-          ...testSearch,
-          ...testDoc,
-          ...testAdmin,
-          ...testActions,
-          ...testRecent,
-        ],
+        [...testSearch, ...testAdmin, ...testActions, ...testRecent],
         true,
       );
 

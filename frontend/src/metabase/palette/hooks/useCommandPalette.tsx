@@ -18,8 +18,6 @@ import {
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useSelector } from "metabase/redux";
 import { queryToSearch } from "metabase/router";
-import { getDocsUrl } from "metabase/selectors/settings";
-import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
 import { getSettings, useSetting } from "metabase/settings";
 import { Icon, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -33,7 +31,7 @@ import {
   isRecentTableItem,
 } from "metabase-types/api";
 
-import { METABASE_DOCS_LABELS, getAdminSettingsSections } from "../constants";
+import { getAdminSettingsSections } from "../constants";
 import type { PaletteAction } from "../types";
 import { filterRecentItems } from "../utils";
 
@@ -45,7 +43,6 @@ export const useCommandPalette = ({
   locationQuery: SearchQuery;
 }) => {
   const getIcon = useGetIcon();
-  const showMetabaseLinks = useSelector(getShowMetabaseLinks);
   const { isVisible } = useKBar((s) => ({
     isVisible: s.visualState !== VisualState.hidden,
   }));
@@ -73,19 +70,6 @@ export const useCommandPalette = ({
   );
 
   const hasQuery = searchQuery.length > 0;
-
-  const docsUrl = useSelector((state) => getDocsUrl(state, {}));
-  const docsSearchUrl = useSelector((state) =>
-    debouncedSearchText
-      ? getDocsUrl(state, {
-          searchQuery: debouncedSearchText,
-          utm: {
-            utm_medium: "command-palette",
-            utm_campaign: "docs-search",
-          },
-        })
-      : null,
-  );
 
   const {
     currentData: searchResults,
@@ -116,33 +100,6 @@ export const useCommandPalette = ({
   }, [isVisible, refetchRecents, disabled]);
 
   const settingValues = useSelector(getSettings);
-
-  const docsAction = useMemo<PaletteAction[]>(() => {
-    const link = debouncedSearchText ? docsSearchUrl : docsUrl;
-    const ret: PaletteAction[] = [
-      {
-        id: "search_docs",
-        name: debouncedSearchText
-          ? METABASE_DOCS_LABELS.searchLabel(debouncedSearchText)
-          : METABASE_DOCS_LABELS.viewLabel,
-        section: "docs",
-        // Include search query in keywords so kbar always shows it
-        keywords: trimmedQuery,
-        icon: "document",
-        extra: {
-          href: link,
-        },
-      },
-    ];
-    return ret;
-  }, [debouncedSearchText, docsSearchUrl, docsUrl, trimmedQuery]);
-
-  const showDocsAction = showMetabaseLinks && hasQuery && !disabled;
-
-  useRegisterActions(showDocsAction ? docsAction : [], [
-    docsAction,
-    showDocsAction,
-  ]);
 
   const searchResultActions = useMemo<PaletteAction[]>(() => {
     if (disabled) {
