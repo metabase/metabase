@@ -10,10 +10,14 @@
    [clojurewerkz.quartzite.conversion :as qc]
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [metabase.channel.email.messages :as messages]
+   [metabase.channel.settings :as channel.settings]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
+   [metabase.pulse.write :as pulse.write]
+   [metabase.request.core :as request]
    [metabase.task-history.core :as task-history]
    [metabase.task.core :as task]
    [metabase.tracing.core :as tracing]
@@ -25,7 +29,21 @@
 
 ;;; ------------------------------------------------ Job: SendPulse ----------------------------------------------------
 
+(defn- creator-cannot-read-dashboard?
+  "Whether `pulse` has a dashboard that its creator, an active user, cannot read."
+  [{:keys [creator_id dashboard_id]}]
+  (boolean
+   (and dashboard_id
+        (pulse.db/user-active? creator_id)
+        (request/with-current-user creator_id
+          (not (pulse.write/may-read-dashboard? (pulse.db/dashboard dashboard_id)))))))
+
 (defn- send-pulse!
+  "Send the pulse `pulse-id` to its channels `channel-ids`. When its creator is an active user who cannot read its
+  dashboard, nothing of the dashboard is sent, and the creator is emailed: one who can archive the pulse by unsubscribing,
+  that they cannot read the dashboard, and any other, that the pulse is not sent. The second email is left out when
+  email is not configured, because the pulse may go to Slack alone. The access of a deactivated creator is not checked,
+  so the pulse is sent."
   [pulse-id channel-ids]
   (tracing/with-span :tasks "task.pulse.send" {:pulse/id            pulse-id
                                                :pulse/channel-count (count channel-ids)}
@@ -39,13 +57,26 @@
         (if (pulse.db/dashboard-archived? (:dashboard_id pulse))
           (log/debugf "Dashboard of Pulse %d is archived, Skipping." pulse-id)
           (task-history/with-task-run (some-> (pulse.send/pulse->task-run-info pulse) (assoc :auto-complete false))
-            (task-history/with-task-history {:task         "send-pulse"
-                                             :task_details {:pulse-id    pulse-id
-                                                            :channel-ids (seq channel-ids)}}
-              (log/debugf "Starting Pulse Execution: %d" pulse-id)
-              (pulse.send/send-pulse! pulse :channel-ids channel-ids :async? true)
-              (log/debugf "Finished Pulse Execution: %d" pulse-id)
-              :done)))
+            (let [unreadable? (creator-cannot-read-dashboard? pulse)
+                  notice?     (and unreadable? (models.pulse/unsubscribing-archives? pulse-id (:creator_id pulse)))
+                  skip-reason (when (and unreadable? (not notice?))
+                                "creator-cannot-read-dashboard")]
+              (task-history/with-task-history {:task         "send-pulse"
+                                               :task_details (cond-> {:pulse-id    pulse-id
+                                                                      :channel-ids (seq channel-ids)}
+                                                               skip-reason (assoc :skipped-reason skip-reason))}
+                (log/debugf "Starting Pulse Execution: %d" pulse-id)
+                (cond
+                  skip-reason (do
+                                (log/info "Skipping" {:pulse-id pulse-id :skip-reason skip-reason})
+                                (when (channel.settings/email-configured?)
+                                  (messages/send-subscription-not-sent-email!
+                                   (get-in pulse [:creator :email]) pulse-id (:name pulse))))
+                  notice?     (messages/send-unreadable-dashboard-subscription-email!
+                               (get-in pulse [:creator :email]) pulse-id (:disable_links pulse))
+                  :else       (pulse.send/send-pulse! pulse :channel-ids channel-ids :async? true))
+                (log/debugf "Finished Pulse Execution: %d" pulse-id)
+                :done))))
         (log/debugf "Pulse %d not found, Skipping." pulse-id))
       (catch Throwable e
         (log/errorf "Error sending Pulse %d to channel ids: %s: %s" pulse-id (str/join ", " channel-ids) (ex-message e))))))
@@ -61,7 +92,7 @@
                                              :email
                                              (empty? (get-in channel [:details :emails]))
                                              :slack
-                                             (empty? (get-in channel [:details :channel]))
+                                             (every? empty? ((juxt :channel :channel_id) (:details channel)))
                                              :http
                                              (nil? (:channel_id channel)))]
                                 (:id channel)))]

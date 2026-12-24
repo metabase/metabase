@@ -1018,6 +1018,7 @@ describe("issue 54603", () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsAdmin();
+    H.activateToken("pro-self-hosted");
 
     H.createDashboard({
       name: "Dashboard 54603",
@@ -1067,8 +1068,9 @@ describe("issue 54603", () => {
         channels: [
           {
             enabled: true,
-            channel_type: "slack",
+            channel_type: "email",
             schedule_type: "hourly",
+            recipients: [{ id: ADMIN_USER_ID }],
           },
         ],
         parameters: [FILTER_PARAMETER],

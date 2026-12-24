@@ -42,6 +42,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
@@ -756,8 +757,8 @@
                      :model/Dashboard  {dash :id}      {:collection_id parent-id, :name (named "dashboard")}]
         (mt/with-model-cleanup [:model/Card]
           (let [card-row                 {:creator_id             (mt/user->id :rasta)
-                                          :database_id            (mt/id)
-                                          :display                :table
+                                          :database_id (mt/id)
+                                          :display :table
                                           :visualization_settings {}
                                           :collection_id          parent-id
                                           :dataset_query          (lib/native-query (mt/metadata-provider) "select 1")}
@@ -1501,7 +1502,9 @@
                     (is (= nil (search-for-pulses pulse))))
                   (testing "Even as a dashboard subscription, the pulse is not found."
                     (mt/with-temp [:model/Dashboard dashboard {}]
-                      (t2/update! :model/Pulse :id (:id pulse) {:dashboard_id (:id dashboard)})
+                      (u.rec/with-unproven-write [:model/Pulse]
+                        "test setup: turns the pulse into a dashboard subscription"
+                        (t2/update! :model/Pulse :id (:id pulse) {:dashboard_id (:id dashboard)}))
                       (is (= nil (search-for-pulses pulse))))))))))))))
 
 (deftest filter-by-creator-test

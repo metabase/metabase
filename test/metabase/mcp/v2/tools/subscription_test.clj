@@ -13,6 +13,8 @@
    ;; Registers the tool the assertions below drive.
    [metabase.mcp.v2.tools.subscription :as tools.subscription]
    [metabase.permissions.core :as perms]
+   [metabase.pulse.core :as pulse]
+   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -308,7 +310,7 @@
                                                       :recipients   ["data-team"]}))))))
         (testing "a user id nobody has — named as the id it is, rather than surfacing as the FK
                   violation the insert would otherwise be"
-          (is (re-find #"No active user with id 13371337"
+          (is (re-find #"User 13371337 is not active"
                        (tool-error (call-tool! :crowberto v2.tu/all-scopes
                                                (wire {:method       "create"
                                                       :dashboard_id dash-id
@@ -347,6 +349,49 @@
                                           (set (map :id (-> result :channels first :recipients))))))))))]
           (statements 2)
           (is (= (statements 10) (statements 40))))))))
+
+(deftest create-reads-the-subscription-back-once-test
+  (testing "create answers with the subscription the write read back, and reads it no second time"
+    (mt/with-model-cleanup [:model/Pulse]
+      (mt/with-temp [:model/Card {card-id :id} {}
+                     :model/Dashboard {dash-id :id} {}
+                     :model/DashboardCard _ {:dashboard_id dash-id :card_id card-id}]
+        (let [n       (atom 0)
+              counted (fn [var-ref]
+                        (let [original (mt/original-fn var-ref)]
+                          (fn [& args] (swap! n inc) (apply original args))))
+              result  (mt/with-dynamic-fn-redefs [pulse/retrieve-pulse        (counted #'pulse/retrieve-pulse)
+                                                  models.pulse/retrieve-pulse (counted #'models.pulse/retrieve-pulse)]
+                        (tool-result (call-tool! :crowberto v2.tu/all-scopes
+                                                 (wire {:method       "create"
+                                                        :dashboard_id dash-id
+                                                        :schedule     {:schedule_type "hourly"}}))))]
+          (is (= 0 @n))
+          (is (= dash-id (:dashboard_id result))))))))
+
+(deftest update-reads-the-stored-subscription-once-before-the-write-test
+  (testing "update reads the stored subscription once before the write, for the tool's not-found check and the draft
+            alike, and once after it, for the answer"
+    (mt/with-temp [:model/Card {card-id :id} {}
+                   :model/Dashboard {dash-id :id} {}
+                   :model/DashboardCard _ {:dashboard_id dash-id :card_id card-id}
+                   :model/Pulse {pulse-id :id} {:name "weekly" :dashboard_id dash-id
+                                                :creator_id (mt/user->id :crowberto)}
+                   :model/PulseCard _ {:pulse_id pulse-id :card_id card-id}
+                   :model/PulseChannel _ {:pulse_id pulse-id :channel_type :email
+                                          :schedule_type :daily :schedule_hour 15}]
+      (let [n       (atom 0)
+            counted (fn [var-ref]
+                      (let [original (mt/original-fn var-ref)]
+                        (fn [& args] (swap! n inc) (apply original args))))
+            result  (mt/with-dynamic-fn-redefs [pulse/retrieve-pulse        (counted #'pulse/retrieve-pulse)
+                                                models.pulse/retrieve-pulse (counted #'models.pulse/retrieve-pulse)]
+                      (tool-result (call-tool! :crowberto v2.tu/all-scopes
+                                               (wire {:method        "update"
+                                                      :id            pulse-id
+                                                      :skip_if_empty true}))))]
+        (is (= 2 @n))
+        (is (true? (:skip_if_empty result)))))))
 
 ;;; ------------------------------------------------ schedules -----------------------------------------------------
 
@@ -813,6 +858,22 @@
                                                         (wire {:method "update" :id pulse-id :archived true})))
                                 (str pulse-id) "<id>"))))
           (is (false? (t2/select-one-fn :archived :model/Pulse :id pulse-id))))))))
+
+(deftest update-of-a-channel-stored-with-an-undeclared-key-test
+  (testing "the channel of a subscription can be edited when its stored details hold a key that the API no longer accepts"
+    (mt/with-temp [:model/Card {card-id :id} {}
+                   :model/Dashboard {dash-id :id} {}
+                   :model/Pulse {pulse-id :id} {:dashboard_id dash-id :creator_id (mt/user->id :crowberto)}
+                   :model/PulseCard _ {:pulse_id pulse-id :card_id card-id}
+                   :model/PulseChannel {pc-id :id} {:pulse_id pulse-id :channel_type :email
+                                                    :schedule_type :daily :schedule_hour 15}
+                   :model/PulseChannelRecipient _ {:pulse_channel_id pc-id :user_id (mt/user->id :crowberto)}]
+      (t2/update! :pulse_channel :id pc-id {:details (json/encode {:emails [] :include_pdf true :note "x"})})
+      (tool-result (call-tool! :crowberto v2.tu/all-scopes
+                               (wire {:method "update" :id pulse-id
+                                      :schedule {:schedule_type "daily" :schedule_hour 11}})))
+      (is (= {:schedule_hour 11 :details {:emails nil :include_pdf true}}
+             (mt/derecordize (t2/select-one [:model/PulseChannel :schedule_hour :details] :id pc-id)))))))
 
 (deftest a-schedule-field-the-type-ignores-is-a-teaching-error-test
   (testing "the pulse channel writer nils out a schedule field the type doesn't read, so

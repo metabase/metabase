@@ -24,6 +24,7 @@
    [metabase.mcp.v2.redaction :as redaction]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.resolve :as v2.resolve]
+   [metabase.mcp.v2.schedule :as mcp.schedule]
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
    [metabase.models.interface :as mi]
@@ -39,74 +40,11 @@
 
 ;;; -------------------------------------------------- schedule ----------------------------------------------------
 
-(def ^:private schedule-fields-used
-  "The schedule fields [[metabase.util.cron/schedule-map->cron-string]] reads, per schedule type.
-   Anything outside its type's set the compiler drops on the floor."
-  {"hourly"  #{:schedule_minute}
-   "daily"   #{:schedule_hour}
-   "weekly"  #{:schedule_hour :schedule_day}
-   "monthly" #{:schedule_hour :schedule_frame :schedule_day}})
-
-(def ^:private schedule-field-advice
-  "What to do instead, per field a schedule type doesn't read."
-  {:schedule_minute (message/raw "only an hourly schedule sends at a minute past the hour")
-   :schedule_hour   (message/raw (str "an hourly schedule sends every hour — use \"daily\", \"weekly\", "
-                                      "or \"monthly\" to send at one hour"))
-   :schedule_day    (message/raw (str "use \"weekly\", or \"monthly\" with \"schedule_frame\" \"first\" or \"last\", "
-                                      "to send on a weekday"))
-   :schedule_frame  (message/raw "only a monthly schedule sends on a frame of the month")})
-
-(defn- check-ignored-schedule-fields!
-  "Reject a schedule field the caller's `schedule_type` doesn't read. The cron compiler drops such
-   a field silently, so the alert would send on a schedule nobody asked for while the call reports
-   success — `{hourly, schedule_hour 9}` fires 24 times a day, not once at nine. Only a
-   non-nil value counts: the strict-client transform lists every property as required and spells
-   \"no value\" as null, so a filled-in null is an omission, not a request."
-  [{:keys [schedule_type] :as schedule}]
-  (let [used    (get schedule-fields-used schedule_type #{})
-        ignored (->> (keys schedule-field-advice)
-                     (filter #(some? (get schedule %)))
-                     (remove used)
-                     sort
-                     first)]
-    (when ignored
-      (common/throw-teaching-error
-       (message/msg ["%s %s schedule doesn't use %s, so it would be ignored — %s."]
-                    (message/raw (if (= "hourly" schedule_type) "An" "A"))
-                    schedule_type (name ignored) (schedule-field-advice ignored))))))
-
-(defn- check-schedule!
-  "Reject a schedule the cron compiler would mis-encode: one missing a field its type needs, or one
-   carrying a field its type doesn't read. The util would otherwise fill an omitted hour with
-   midnight and drop the surplus fields, silently picking a send time the caller never asked for,
-   and fail the other shapes as an opaque error. Kept in step with `subscription_write`'s check of
-   the same vocabulary, so an agent that has learned one tool's schedule has learned the other's."
-  [{:keys [schedule_type schedule_hour schedule_day schedule_frame] :as schedule}]
-  (letfn [(require! [v field explanation]
-            (when (nil? v)
-              (common/throw-teaching-error
-               (message/msg ["A %s schedule needs %s — %s."]
-                            schedule_type field explanation))))]
-    (case schedule_type
-      "hourly"  nil
-      "daily"   (require! schedule_hour "schedule_hour" (message/raw "the hour of the day to send, 0-23"))
-      "weekly"  (do (require! schedule_hour "schedule_hour" (message/raw "the hour of the day to send, 0-23"))
-                    (require! schedule_day "schedule_day" (message/raw "the day of the week, e.g. \"mon\"")))
-      "monthly" (do (require! schedule_hour "schedule_hour" (message/raw "the hour of the day to send, 0-23"))
-                    (require! schedule_frame "schedule_frame" (message/raw "\"first\", \"mid\", or \"last\""))
-                    (when (and (= "mid" schedule_frame) schedule_day)
-                      (common/throw-teaching-error
-                       (message/msg [(str "A monthly schedule with \"schedule_frame\" \"mid\" sends on the 15th, "
-                                          "so it cannot also take a \"schedule_day\" — drop \"schedule_day\", "
-                                          "or use \"schedule_frame\" \"first\" or \"last\" "
-                                          "to send on a particular weekday.")]))))))
-  (check-ignored-schedule-fields! schedule))
-
 (defn- schedule->cron
   "Compile a ScheduleMap to the cron string the notification API stores, once
-   [[check-schedule!]] has ruled out the shapes the util can't express."
+   [[metabase.mcp.v2.schedule/check-schedule!]] has ruled out the shapes the util can't express."
   [schedule]
-  (check-schedule! schedule)
+  (mcp.schedule/check-schedule! schedule)
   (try
     (u.cron/schedule-map->cron-string schedule)
     (catch Exception _

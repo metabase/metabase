@@ -6,8 +6,10 @@
    [metabase.app-db.core :as app-db]
    [metabase.channel.email.messages :as messages]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as pulse]
+   [metabase.pulse.write :as pulse.write]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
@@ -18,31 +20,29 @@
   - The name of the pulse
   - Which selected parameter values are broken
   - The user info for the creator of the pulse
-  - The users affected by the pulse
+  - The destinations of the pulse: each Slack channel by name, and each email channel by its number of subscribers
+    (user recipients and raw addresses) as `:subscriber-count`; an email channel with none is left out
   - The pulse's channels, hydrated with `:recipients`
-  `user-id->user` is the creator and recipient users by id, `channel-id->user-ids` the recipient user ids by channel
-  id."
+  `user-id->user` is the creator users by id, `channel-id->user-ids` the recipient user ids by channel id."
   [user-id->user channel-id->user-ids {bad-pulse-id :id pulse-name :name :keys [parameters creator_id]} channels]
   {:pulse-id       bad-pulse-id
    :pulse-name     pulse-name
    :bad-parameters parameters
    :pulse-creator  (user-id->user creator_id)
    :channels       channels
-   :affected-users (into []
+   :destinations   (into []
                          (comp
                           (filter #(contains? #{:email :slack} (:channel_type %)))
-                          (mapcat (fn [{pulse-channel-id  :id
-                                        channel-type      :channel_type
-                                        {:keys [channel]} :details}]
-                                    (case channel-type
-                                      :email (for [user-id (sort (channel-id->user-ids pulse-channel-id))
-                                                   :let    [{:keys [common_name] :as recipient} (user-id->user user-id)]
-                                                   :when   recipient]
-                                               (assoc recipient
-                                                      :notification-type channel-type
-                                                      :recipient common_name))
-                                      :slack [{:notification-type channel-type
-                                               :recipient         channel}]))))
+                          (keep (fn [{pulse-channel-id         :id
+                                      channel-type             :channel_type
+                                      {:keys [channel emails]} :details}]
+                                  (case channel-type
+                                    :email (let [n (+ (count (channel-id->user-ids pulse-channel-id)) (count emails))]
+                                             (when (pos? n)
+                                               {:notification-type channel-type
+                                                :subscriber-count  n}))
+                                    :slack {:notification-type channel-type
+                                            :recipient         channel}))))
                          channels)})
 
 (defn- broken-pulses
@@ -68,7 +68,7 @@
   of maps, each containing:
   - The pulse id that was broken
   - name and email data for the dashboard creator and pulse creator
-  - Affected recipient information
+  - The destinations of the pulse
   - Basic descriptive data on the affected dashboard, pulse, and parameters for use in downstream notifications"
   [dashboard-id original-dashboard-params]
   (when-some [broken-pulses (broken-pulses dashboard-id original-dashboard-params)]
@@ -84,10 +84,7 @@
                                  (-> (group-by :pulse_channel_id (pulse.db/pulse-channel-recipients-for-channels channel-ids))
                                      (update-vals #(map :user_id %)))
                                  {})
-          user-id->user        (pulse.db/users-names-and-emails-by-id
-                                (into (vec (distinct (keep :creator_id broken-pulses)))
-                                      (comp cat (distinct))
-                                      (vals channel-id->user-ids)))]
+          user-id->user        (pulse.db/users-names-and-emails-by-id (vec (distinct (keep :creator_id broken-pulses))))]
       (for [broken-pulse broken-pulses]
         (assoc
          (bad-pulse-notification-data user-id->user channel-id->user-ids broken-pulse
@@ -130,7 +127,7 @@
   (let [pulses (for [{:keys [pulse-id channels]} broken
                      :when (contains? readable-ids pulse-id)]
                  {:id pulse-id, :channels (filter :enabled channels)})]
-    (into {} (map (juxt :id :channels)) (pulse/maybe-filter-pulses-recipients pulses))))
+    (into {} (map (juxt :id :channels)) (pulse/maybe-filter-pulses-recipients (models.notification/current-viewer) pulses))))
 
 (defn- archived-subscription
   "What a caller may report about `broken-subscription`, from [[broken-subscription-data]], once it is archived.
@@ -199,8 +196,8 @@
                                                    channels
                                                    %)
                            broken)]
-    (pulse/update-pulses! (mapv #(hash-map :id (:pulse-id %) :archived true) broken))
     (when (seq broken)
+      (pulse/update-pulses! (pulse.write/status-changes (mapv #(hash-map :id (:pulse-id %) :archived true) broken) nil))
       ;; One background thread sends them in order, so a slow render or SMTP retry doesn't hold the committing
       ;; thread or its connection.
       (app-db/do-after-commit

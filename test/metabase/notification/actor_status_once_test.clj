@@ -1,10 +1,12 @@
 (ns metabase.notification.actor-status-once-test
-  "A write of an alert asks once per request whether its actor is sandboxed or impersonated."
+  "A write of an alert or a dashboard subscription asks once per request whether its actor is sandboxed or
+  impersonated."
   (:require
    [clojure.test :refer :all]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.alert]
+   [metabase.mcp.v2.tools.subscription]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -35,11 +37,13 @@
 (def ^:private schedule {:schedule_type "daily" :schedule_hour 9})
 
 (deftest one-status-question-per-write-request-test
-  (mt/with-model-cleanup [:model/Notification]
+  (mt/with-model-cleanup [:model/Notification :model/Pulse]
     (let [rasta-id (mt/user->id :rasta)
           coll-id  (t2/select-one-pk :model/Collection :personal_owner_id rasta-id)]
-      (mt/with-temp [:model/User {other-id :id} {}
-                     :model/Card {card-id :id}  {:collection_id coll-id}]
+      (mt/with-temp [:model/User          {other-id :id}    {}
+                     :model/Card          {card-id :id}     {:collection_id coll-id}
+                     :model/Dashboard     {dash-id :id}     {:collection_id coll-id}
+                     :model/DashboardCard {dashcard-id :id} {:dashboard_id dash-id :card_id card-id}]
         (testing "control: one direct call counts one"
           (is (= 1 (status-calls #(mt/with-current-user rasta-id (perms/sandboxed-or-impersonated-user?))))))
         (testing "alerts"
@@ -65,4 +69,29 @@
             (testing "MCP alert_write update"
               (is (= 1 (status-calls #(mcp-write! "alert_write" {:method   "update"
                                                                  :id       (:id @created)
-                                                                 :schedule (assoc schedule :schedule_hour 11)})))))))))))
+                                                                 :schedule (assoc schedule :schedule_hour 11)})))))))
+        (testing "dashboard subscriptions"
+          (let [channel {:enabled true :channel_type "email" :schedule_type "daily" :schedule_hour 9
+                         :recipients [{:id rasta-id} {:id other-id}]}
+                cards   [{:id card-id :include_csv false :include_xls false :dashboard_card_id dashcard-id}]
+                created (volatile! nil)]
+            (testing "POST /api/pulse"
+              (is (= 1 (status-calls #(vreset! created (mt/user-http-request :rasta :post 200 "pulse"
+                                                                             {:name         "status once"
+                                                                              :dashboard_id dash-id
+                                                                              :cards        cards
+                                                                              :channels     [channel]}))))))
+            (testing "PUT /api/pulse/:id"
+              (let [channel-id (-> @created :channels first :id)]
+                (is (= 1 (status-calls #(mt/user-http-request :rasta :put 200 (str "pulse/" (:id @created))
+                                                              {:cards    cards
+                                                               :channels [(assoc channel :id channel-id :schedule_hour 10)]}))))))
+            (testing "MCP subscription_write create"
+              (is (= 1 (status-calls #(mcp-write! "subscription_write" {:method       "create"
+                                                                        :dashboard_id dash-id
+                                                                        :schedule     schedule
+                                                                        :recipients   [rasta-id other-id]})))))
+            (testing "MCP subscription_write update"
+              (is (= 1 (status-calls #(mcp-write! "subscription_write" {:method   "update"
+                                                                        :id       (:id @created)
+                                                                        :schedule (assoc schedule :schedule_hour 11)})))))))))))

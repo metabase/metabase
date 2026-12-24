@@ -49,8 +49,9 @@
 
 (mr/def ::task-details.send-pulse
   [:map {:closed true}
-   [:pulse-id    ms/PositiveInt]
-   [:channel-ids [:maybe [:sequential ms/PositiveInt]]]])
+   [:pulse-id       ms/PositiveInt]
+   [:channel-ids    [:maybe [:sequential ms/PositiveInt]]]
+   [:skipped-reason {:optional true} :string]])
 
 (mr/def ::task-details.run-transforms
   [:map {:closed true}

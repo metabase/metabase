@@ -104,6 +104,11 @@
   []
   (str (site-url) "/account/notifications"))
 
+(defn subscription-unsubscribe-url
+  "URL where a user who is a recipient of the dashboard subscription `pulse-id` can unsubscribe from it."
+  [pulse-id]
+  (format "%s/pulse/%d/unsubscribe" (notification-management-url) pulse-id))
+
 (defn unsubscribe-url
   "URL for nonusers to unsubscribe from alerts"
   []

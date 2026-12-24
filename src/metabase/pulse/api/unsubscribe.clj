@@ -9,6 +9,7 @@
    [metabase.events.core :as events]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as models.pulse]
+   [metabase.pulse.write :as pulse.write]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
@@ -45,7 +46,7 @@
     (api/let-404 [pulse-channel (pulse.db/email-pulse-channel pulse-id)]
       (let [emails (get-in pulse-channel [:details :emails])]
         (if (some #{email} emails)
-          (models.pulse/update-pulse-channel-details! pulse-channel (update (:details pulse-channel) :emails #(remove #{email} %)))
+          (models.pulse/update-pulse-channel-details! (pulse.write/email-change (:id pulse-channel) emails (remove #{email} emails)))
           (throw (ex-info (tru "Email for pulse-id doesn''t exist.")
                           {:type        type
                            :status-code 400}))))
@@ -73,6 +74,6 @@
             (throw (ex-info (tru "Email for pulse-id already exists.")
                             {:type        type
                              :status-code 400}))
-            (models.pulse/update-pulse-channel-details! pulse-channel (update (:details pulse-channel) :emails conj email))))
+            (models.pulse/update-pulse-channel-details! (pulse.write/email-change (:id pulse-channel) emails (conj (vec emails) email)))))
         (events/publish-event! :event/subscription-unsubscribe-undo {:object {:email email}})
         {:status :success :title (:name (models.pulse/retrieve-notification pulse-id :archived false))}))))
