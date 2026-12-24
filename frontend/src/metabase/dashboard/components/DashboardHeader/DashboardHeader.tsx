@@ -4,6 +4,7 @@ import { t } from "ttag";
 
 import { useGetCollectionQuery } from "metabase/api";
 import { LeaveConfirmModal } from "metabase/common/components/LeaveConfirmModal";
+import { SkeletonSwap } from "metabase/common/components/Skeletons";
 import { canManageSubscriptions as canManageSubscriptionsSelector } from "metabase/current-user";
 import {
   cancelEditingDashboard,
@@ -11,6 +12,7 @@ import {
   setSidebar,
 } from "metabase/dashboard/actions";
 import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardSketch } from "metabase/dashboard/hooks/use-dashboard-sketch";
 import {
   getIsAdditionalInfoVisible,
   getIsDirty,
@@ -153,12 +155,14 @@ export const DashboardHeaderInner = ({ dashboard }: DashboardHeaderProps) => {
 
 export const DashboardHeader = () => {
   const { dashboard, dashboardId, titled } = useDashboardContext();
+  const { sketch } = useDashboardSketch(dashboardId);
 
-  if (!dashboard) {
-    return (
-      <DashboardHeaderSkeleton dashboardId={dashboardId} titled={titled} />
-    );
-  }
-
-  return <DashboardHeaderInner dashboard={dashboard} />;
+  return (
+    <SkeletonSwap
+      loading={!dashboard}
+      skeleton={<DashboardHeaderSkeleton sketch={sketch} titled={titled} />}
+    >
+      {dashboard && <DashboardHeaderInner dashboard={dashboard} />}
+    </SkeletonSwap>
+  );
 };

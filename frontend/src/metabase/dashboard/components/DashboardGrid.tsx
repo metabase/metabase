@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
-import type { ComponentType, ForwardedRef } from "react";
+import type { ComponentType, ForwardedRef, ReactNode } from "react";
 import { Component, forwardRef } from "react";
 import type { ConnectedProps } from "react-redux";
 import { t } from "ttag";
@@ -132,6 +132,8 @@ export type DashboardGridProps = {
   // public dashboard passes it explicitly
   width?: number;
   handleSetEditing?: (dashboard: Dashboard | null) => void;
+  /** Shown in the grid's place until it knows its width and can lay out. */
+  sizingPlaceholder?: ReactNode;
 } & Pick<FlexProps, "className" | "style" | "p">;
 
 type DashboardGridContext = {
@@ -643,7 +645,15 @@ class DashboardGridInner extends Component<
   }
 
   render() {
-    const { dashboard, width, forwardedRef, className, style, p } = this.props;
+    const {
+      dashboard,
+      width,
+      forwardedRef,
+      className,
+      style,
+      p,
+      sizingPlaceholder,
+    } = this.props;
     return (
       <Flex
         align="center"
@@ -663,7 +673,7 @@ class DashboardGridInner extends Component<
         }}
         p={p}
       >
-        {width > 0 ? this.renderGrid() : <div />}
+        {width > 0 ? this.renderGrid() : sizingPlaceholder}
         {this.renderReplaceCardModal()}
         {this.renderVisualizerModal()}
       </Flex>

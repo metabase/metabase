@@ -322,7 +322,6 @@ describe("scenarios > dashboard > auto-refresh", () => {
   });
 
   it("should re-run the card queries on auto-refresh (metabase#12578)", () => {
-    cy.clock(Date.now());
     H.createQuestionAndDashboard({
       questionDetails: {
         name: "Orders Count",
@@ -338,8 +337,13 @@ describe("scenarios > dashboard > auto-refresh", () => {
       H.visitDashboard(dashboard_id);
     });
 
-    // Without tick the dashboard header will not load
-    cy.tick(0);
+    // The header and cards fade in over their skeletons on timers, which a
+    // frozen clock would stop, so the dashboard has to be shown first
+    H.waitForDashcardsToLoad();
+    cy.findByTestId("dashboard-header-container")
+      .findByTestId("loading-indicator")
+      .should("not.exist");
+    cy.clock(Date.now());
     H.openDashboardMenu("Auto-refresh");
     H.popover().findByText("1 minute").click();
 

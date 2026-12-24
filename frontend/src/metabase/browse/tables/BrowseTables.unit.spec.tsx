@@ -48,7 +48,9 @@ describe("BrowseTables name-based schema permalinks", () => {
         initialRoute: "/browse/databases/Sales/schema/PUBLIC",
       });
 
-      expect(await screen.findByText("Orders")).toBeInTheDocument();
+      expect(
+        await screen.findByRole("link", { name: "Orders" }),
+      ).toBeInTheDocument();
       expect(router?.location.pathname).toBe(
         "/browse/databases/Sales/schema/PUBLIC",
       );
@@ -60,7 +62,9 @@ describe("BrowseTables name-based schema permalinks", () => {
         initialRoute: "/browse/databases/7-sales/schema/PUBLIC",
       });
 
-      expect(await screen.findByText("Orders")).toBeInTheDocument();
+      expect(
+        await screen.findByRole("link", { name: "Orders" }),
+      ).toBeInTheDocument();
     });
   });
 

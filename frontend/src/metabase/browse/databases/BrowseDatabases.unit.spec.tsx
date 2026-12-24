@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { setupDatabasesEndpoints } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
@@ -9,7 +10,8 @@ import {
 } from "__support__/ui";
 import { BrowseSchemas } from "metabase/browse/schemas/BrowseSchemas";
 import { Route } from "metabase/router";
-import type { Database } from "metabase-types/api";
+import { defer } from "metabase/utils/promise";
+import type { Database, ListDatabasesResponse } from "metabase-types/api";
 import {
   createMockDatabase,
   createMockTable,
@@ -41,6 +43,41 @@ describe("BrowseDatabases", () => {
     for (let i = 0; i < 10; i++) {
       expect(await screen.findByText(`Database ${i}`)).toBeInTheDocument();
     }
+  });
+
+  it("shows a skeleton in place of the database cards until the databases load", async () => {
+    const databases = mockDatabases.slice(0, 2);
+    const response: ListDatabasesResponse = {
+      data: databases,
+      total: databases.length,
+    };
+    const databasesGate = defer<void>();
+    setupDatabasesEndpoints(databases);
+    fetchMock.modifyRoute("database-list", {
+      response: async () => {
+        await databasesGate.promise;
+        return response;
+      },
+    });
+    renderWithProviders(<BrowseDatabases />, {
+      storeInitialState: createMockState({ currentUser: createMockUser() }),
+    });
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading...");
+    expect(screen.queryByTestId("database-browser")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Database 0" }),
+    ).not.toBeInTheDocument();
+
+    databasesGate.resolve();
+
+    expect(
+      await screen.findByRole("link", { name: "Database 0" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Database 1" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   describe("opening a database through the UI", () => {
@@ -115,7 +152,9 @@ describe("BrowseDatabases", () => {
         { isAdmin: true },
       );
 
-      await userEvent.click(await screen.findByText("Add a database"));
+      await userEvent.click(
+        await screen.findByRole("link", { name: /Add a database/ }),
+      );
 
       expect(router?.location.pathname).toBe("/admin/databases/create");
       const addDatabaseEvents = trackSimpleEvent.mock.calls.filter(

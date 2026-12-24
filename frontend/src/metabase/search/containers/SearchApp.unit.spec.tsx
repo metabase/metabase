@@ -106,6 +106,16 @@ const ROBERT = createMockUserListResult({
 const TWO_USERS = [BOBBY, ROBERT];
 const TEST_COLLECTION = createMockCollection();
 
+type SetupOpts = {
+  searchText: string;
+  searchFilters?: SearchFilters;
+  searchItems?: SearchResult[];
+  users?: UserListResult[];
+  hasContentVerification?: boolean;
+  nativeQueryContents?: ReadonlyMap<SearchResult["id"], string>;
+  waitForResults?: boolean;
+};
+
 const setup = async ({
   searchText,
   searchFilters = {},
@@ -113,14 +123,8 @@ const setup = async ({
   users = TEST_USER_LIST,
   hasContentVerification = false,
   nativeQueryContents,
-}: {
-  searchText: string;
-  searchFilters?: SearchFilters;
-  searchItems?: SearchResult[];
-  users?: UserListResult[];
-  hasContentVerification?: boolean;
-  nativeQueryContents?: ReadonlyMap<SearchResult["id"], string>;
-}) => {
+  waitForResults = true,
+}: SetupOpts) => {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({
       content_verification: hasContentVerification,
@@ -168,7 +172,9 @@ const setup = async ({
     },
   );
 
-  await waitForLoaderToBeRemoved();
+  if (waitForResults) {
+    await waitForLoaderToBeRemoved();
+  }
 
   return {
     router: checkNotNull(router),
@@ -235,6 +241,25 @@ describe("SearchApp", () => {
         searchApp.getByText("There weren't any results for your search."),
       ).toBeInTheDocument();
       expect(screen.queryByLabelText("pagination")).not.toBeInTheDocument();
+    });
+
+    it("shows a skeleton in place of the results until they load", async () => {
+      await setup({ searchText: "Card", waitForResults: false });
+
+      const searchApp = within(screen.getByTestId("search-app"));
+      expect(searchApp.getByRole("status")).toHaveTextContent("Loading...");
+      expect(
+        searchApp.queryByRole("heading", { name: "Test Card" }),
+      ).not.toBeInTheDocument();
+      expect(
+        searchApp.queryByText("Didn't find anything"),
+      ).not.toBeInTheDocument();
+
+      await waitForLoaderToBeRemoved();
+
+      expect(
+        searchApp.getByRole("heading", { name: "Test Card" }),
+      ).toBeInTheDocument();
     });
 
     it("renders search results when there is at least one result", async () => {

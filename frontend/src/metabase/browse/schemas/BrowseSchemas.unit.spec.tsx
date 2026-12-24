@@ -95,7 +95,9 @@ describe("BrowseSchemas name-based permalinks", () => {
         initialRoute: "/browse/databases/Sales",
       });
 
-      expect(await screen.findByText("Orders")).toBeInTheDocument();
+      expect(
+        await screen.findByRole("link", { name: "Orders" }),
+      ).toBeInTheDocument();
       expect(screen.queryByText("PUBLIC")).not.toBeInTheDocument();
     });
 

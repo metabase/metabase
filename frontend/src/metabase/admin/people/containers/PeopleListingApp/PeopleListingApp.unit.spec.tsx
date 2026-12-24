@@ -9,7 +9,11 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen } from "__support__/ui";
+import {
+  renderWithProviders,
+  screen,
+  waitForLoaderToBeRemoved,
+} from "__support__/ui";
 import type { EnterpriseSettings, Tenant, User } from "metabase-types/api";
 import {
   createMockGroup,
@@ -113,10 +117,12 @@ describe("people table", () => {
   it("should show group association when viewing internal users", async () => {
     setup();
 
-    expect(await screen.findByText("Name")).toBeInTheDocument();
-    expect(await screen.findByText("Email")).toBeInTheDocument();
-    expect(await screen.findByText("Groups")).toBeInTheDocument();
-    expect(await screen.findByText("Last Login")).toBeInTheDocument();
+    // The skeleton shows the same headers, so wait for the loaded table
+    await waitForLoaderToBeRemoved();
+    expect(screen.getByText("Name")).toBeInTheDocument();
+    expect(screen.getByText("Email")).toBeInTheDocument();
+    expect(screen.getByText("Groups")).toBeInTheDocument();
+    expect(screen.getByText("Last Login")).toBeInTheDocument();
   });
 });
 

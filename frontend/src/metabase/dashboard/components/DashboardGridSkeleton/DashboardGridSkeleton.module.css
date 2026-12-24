@@ -29,6 +29,8 @@
 
 .card {
   position: absolute;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   background-color: var(--mb-color-bg-dashboard-card);
   border: 1px solid var(--mb-color-border-neutral);
@@ -67,6 +69,26 @@
 
 .textContentHeading {
   font-size: 1.25rem;
+}
+
+/* A blank line keeps its room */
+.textLine {
+  min-height: 1.2em;
+}
+
+/* The room DashCard gives a card's title */
+.chartTitle {
+  flex: 0 0 auto;
+  padding: 0.625rem var(--mantine-spacing-sm) var(--mantine-spacing-xs);
+}
+
+.chart {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.padded {
+  padding: 0 var(--padding-2) var(--padding-2);
 }
 
 /* The grid's mobile breakpoint, MOBILE_BREAKPOINT. A container query can't read a custom property. */

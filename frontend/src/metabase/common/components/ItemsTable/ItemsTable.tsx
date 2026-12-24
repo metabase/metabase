@@ -29,13 +29,12 @@ const Item = ({
 export const ItemsTable = ({
   items,
   ItemComponent = Item,
-  withSkeleton = false,
   ...props
 }: {
   items: CollectionItem[];
   ItemComponent?: (props: ItemRendererProps) => JSX.Element;
 } & BaseItemsTableProps) => {
-  if (items.length === 0 && !withSkeleton) {
+  if (items.length === 0) {
     return (
       <Flex pos="relative" justify="center" align="center" m="lg" p="4rem">
         <PinDropZone variant="unpin" />
@@ -44,15 +43,9 @@ export const ItemsTable = ({
   }
 
   return (
-    // While it's a skeleton, its `LoadingAndErrorWrapper` announces the loading
     <div className={cx(CS.relative, S.container)}>
       <PinDropZone variant="unpin" />
-      <BaseItemsTable
-        items={items}
-        withSkeleton={withSkeleton}
-        {...props}
-        ItemComponent={ItemComponent}
-      />
+      <BaseItemsTable items={items} {...props} ItemComponent={ItemComponent} />
     </div>
   );
 };

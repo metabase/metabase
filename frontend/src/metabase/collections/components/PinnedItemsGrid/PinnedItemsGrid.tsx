@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import _ from "underscore";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import { usePinnedItemSketches } from "metabase/collections/components/CollectionContent/hooks";
 import { PinnedItemSortDropTarget } from "metabase/collections/components/PinnedItemSortDropTarget";
 import { CompactPinnedItemCard } from "metabase/common/collections/components/CompactPinnedItemCard";
 import PinDropZone from "metabase/common/collections/components/PinDropZone";
@@ -12,6 +13,7 @@ import type {
 } from "metabase/common/collections/types";
 import { isRootTrashCollection } from "metabase/common/collections/utils";
 import { canSelectItems } from "metabase/common/components/ItemsTable/utils";
+import { MeasuredSkeleton } from "metabase/common/components/Skeletons";
 import { ItemDragSource } from "metabase/common/components/dnd/ItemDragSource";
 import { Box, SimpleGrid, rem } from "metabase/ui";
 import type {
@@ -22,6 +24,7 @@ import type {
   Database,
 } from "metabase-types/api";
 
+import { PinnedItemsSample } from "./PinnedItemsSample";
 import { useIsShiftPressed } from "./use-is-shift-pressed";
 
 type Props = {
@@ -73,6 +76,24 @@ export function PinnedItemsGrid({
     const items = pinnedItemsData?.data ?? [];
     return _.sortBy(items, (item) => item.collection_position);
   }, [pinnedItemsData]);
+
+  const { pinnedSketches, rememberPinned } =
+    usePinnedItemSketches(collectionId);
+  const isLoading = showPinnedItems && pinnedItemsData === undefined;
+
+  useEffect(() => {
+    if (pinnedItemsData) {
+      rememberPinned(sortedItems);
+    }
+  }, [pinnedItemsData, sortedItems, rememberPinned]);
+
+  if (isLoading && pinnedSketches && pinnedSketches.length > 0) {
+    return (
+      <MeasuredSkeleton>
+        <PinnedItemsSample pinnedSketches={pinnedSketches} />
+      </MeasuredSkeleton>
+    );
+  }
 
   if (sortedItems.length === 0) {
     return (

@@ -51,7 +51,7 @@ import {
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import { dashboardReducers } from "../reducers";
-import { getLastSeenTabDashcards } from "../selectors";
+import { getLastSeenDashboardSketch } from "../selectors";
 
 import {
   fetchCardDataAction,
@@ -133,7 +133,9 @@ describe("fetchDashboard", () => {
 
       // The skeleton can draw the real layout while the dashboard still loads.
       await waitFor(() => {
-        expect(getLastSeenTabDashcards(store.getState(), 1)).toHaveLength(1);
+        expect(
+          getLastSeenDashboardSketch(store.getState(), 1)?.cards,
+        ).toHaveLength(1);
       });
       expect(store.getState().dashboard.dashboardId).toBeNull();
 

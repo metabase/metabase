@@ -1,10 +1,24 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import { useState } from "react";
 
 import { setupCollectionItemsEndpoint } from "__support__/server-mocks";
-import { fireEvent, renderWithProviders, screen, within } from "__support__/ui";
+import {
+  act,
+  fireEvent,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { Api } from "metabase/api";
 import type { OnToggleSelectedWithItem } from "metabase/common/collections/types";
-import type { Collection, CollectionItem } from "metabase-types/api";
+import { defer } from "metabase/utils/promise";
+import type {
+  Collection,
+  CollectionItem,
+  ListCollectionItemsResponse,
+} from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItem,
@@ -82,23 +96,52 @@ function CollectionSwitcher({
   );
 }
 
+type SetupOpts = {
+  items?: CollectionItem[];
+  collection?: Collection;
+  selected?: CollectionItem[];
+  onToggleSelected?: OnToggleSelectedWithItem;
+  /** Holds the pinned items until the returned `releasePinnedItems` is called */
+  holdPinnedItems?: boolean;
+};
+
+function holdPinnedItemsResponse(
+  collection: Collection,
+  items: CollectionItem[],
+) {
+  const gate = defer<void>();
+  const response: ListCollectionItemsResponse = {
+    data: items,
+    total: items.length,
+    models: null,
+    limit: null,
+    offset: null,
+  };
+  fetchMock.modifyRoute(`collection-${collection.id}-items`, {
+    response: async () => {
+      await gate.promise;
+      return response;
+    },
+  });
+  return gate;
+}
+
 function setup({
   items = defaultItems,
   collection = defaultCollection,
   selected = [],
   onToggleSelected = jest.fn(),
-}: {
-  items?: CollectionItem[];
-  collection?: Collection;
-  selected?: CollectionItem[];
-  onToggleSelected?: OnToggleSelectedWithItem;
-} = {}) {
+  holdPinnedItems = false,
+}: SetupOpts = {}) {
   mockOnCopy.mockReset();
   mockOnMove.mockReset();
 
   setupCollectionItemsEndpoint({ collection, collectionItems: items });
+  const pinnedItemsGate = holdPinnedItems
+    ? holdPinnedItemsResponse(collection, items)
+    : undefined;
 
-  return renderWithProviders(
+  const view = renderWithProviders(
     <PinnedItemsGrid
       collectionId={collection.id}
       collection={collection}
@@ -116,6 +159,8 @@ function setup({
       withDND: true,
     },
   );
+
+  return { ...view, releasePinnedItems: () => pinnedItemsGate?.resolve() };
 }
 
 describe("PinnedItemsGrid", () => {
@@ -300,5 +345,89 @@ describe("PinnedItemsGrid", () => {
     expect(
       screen.queryByTestId("pinned-item-checkbox"),
     ).not.toBeInTheDocument();
+  });
+
+  describe("while the pinned items load", () => {
+    async function releaseHeldPinnedItems(releasePinnedItems: () => void) {
+      await act(async () => {
+        releasePinnedItems();
+        await fetchMock.callHistory.flush();
+      });
+    }
+
+    async function waitForPinnedItemsRequest() {
+      await waitFor(() => {
+        expect(
+          fetchMock.callHistory.called(
+            `path:/api/collection/${defaultCollection.id}/items`,
+          ),
+        ).toBe(true);
+      });
+    }
+
+    it("draws a skeleton of the cards pinned when the collection was last seen", async () => {
+      const firstVisit = setup();
+      expect(await screen.findByTestId("pinned-items")).toBeInTheDocument();
+      firstVisit.unmount();
+
+      const { releasePinnedItems } = setup({ holdPinnedItems: true });
+
+      const skeleton = await screen.findByTestId("loading-indicator");
+      expect(skeleton).toHaveTextContent("Loading...");
+      expect(
+        within(skeleton).getAllByRole("link", { hidden: true }),
+      ).toHaveLength(defaultItems.length);
+      // the cards keep the items' layout, but not their names
+      expect(screen.queryByText(metricItem.name)).not.toBeInTheDocument();
+      expect(screen.queryByTestId("pinned-items")).not.toBeInTheDocument();
+
+      await releaseHeldPinnedItems(releasePinnedItems);
+
+      const section = within(await screen.findByTestId("pinned-items"));
+      expect(section.getByText(metricItem.name)).toBeInTheDocument();
+      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+    });
+
+    it("draws no skeleton for a collection it hasn't seen", async () => {
+      const { releasePinnedItems } = setup({ holdPinnedItems: true });
+      await waitForPinnedItemsRequest();
+
+      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("pinned-items")).not.toBeInTheDocument();
+
+      await releaseHeldPinnedItems(releasePinnedItems);
+
+      expect(await screen.findByTestId("pinned-items")).toBeInTheDocument();
+    });
+
+    it("draws no skeleton for a collection whose items were all unpinned when last seen", async () => {
+      const firstVisit = setup();
+      expect(await screen.findByTestId("pinned-items")).toBeInTheDocument();
+      setupCollectionItemsEndpoint({
+        collection: defaultCollection,
+        collectionItems: [],
+      });
+      act(() => {
+        firstVisit.store.dispatch(
+          Api.util.invalidateTags([
+            { type: "collection", id: `${defaultCollection.id}-items` },
+          ]),
+        );
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId("pinned-items")).not.toBeInTheDocument();
+      });
+      firstVisit.unmount();
+      fetchMock.callHistory.clear();
+
+      const { releasePinnedItems } = setup({ holdPinnedItems: true });
+      await waitForPinnedItemsRequest();
+
+      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+
+      await releaseHeldPinnedItems(releasePinnedItems);
+
+      expect(await screen.findByTestId("pinned-items")).toBeInTheDocument();
+    });
   });
 });
