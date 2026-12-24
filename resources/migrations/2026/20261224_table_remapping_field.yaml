@@ -1,0 +1,97 @@
+## Adds table_remapping_field: the columns of each copy in table_remapping, as Fields of the table it is a copy of.
+## v_worktree_field has the Fields of a table with a copy as active in the worktree when the copy has the column,
+## whatever the main app says.
+
+databaseChangeLog:
+  - changeSet:
+      id: d9rk5w
+      author: ranquild
+      comment: Add table_remapping_field
+      changes:
+        - createTable:
+            tableName: table_remapping_field
+            remarks: The columns of the copy of a warehouse table that SQL run in a remote sync worktree reads instead of the table
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: table_remapping_id
+                  type: int
+                  remarks: The copy that has the column
+                  constraints:
+                    nullable: false
+              - column:
+                  name: field_id
+                  type: int
+                  remarks: The field of the table that stands for the column
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: t3hq8z
+      author: ranquild
+      comment: Make a field unique in table_remapping_field in each copy
+      changes:
+        - addUniqueConstraint:
+            tableName: table_remapping_field
+            columnNames: table_remapping_id, field_id
+            constraintName: uq_table_remapping_field_table_remapping_id_field_id
+
+  - changeSet:
+      id: m6vb2x
+      author: ranquild
+      comment: Index table_remapping_field.field_id
+      changes:
+        - createIndex:
+            tableName: table_remapping_field
+            indexName: idx_table_remapping_field_field_id
+            columns:
+              - column:
+                  name: field_id
+
+  - changeSet:
+      id: y4gc7n
+      author: ranquild
+      comment: Delete the table_remapping_field rows of a copy with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping_field
+            baseColumnNames: table_remapping_id
+            referencedTableName: table_remapping
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_field_table_remapping_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: h8ps3j
+      author: ranquild
+      comment: Delete the table_remapping_field rows of a field with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping_field
+            baseColumnNames: field_id
+            referencedTableName: metabase_field
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_field_field_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: c5zt9e
+      author: ranquild
+      comment: Make the fields of a table with a copy active in v_worktree_field when the copy has them
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v5/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v4/worktree_field.sql
+            relativeToChangelogFile: true

@@ -134,21 +134,88 @@
            (remote-sync-worktree/delete-remote-sync-worktrees! [(mdb/worktree-id)] {:drop-schemas? false})
            (is (driver/schema-exists? driver/*driver* (mt/id) schema))))))))
 
+(defn- active-field-names [table-id]
+  (t2/select-fn-set :name :model/Field :table_id table-id :active true))
+
+(defn- table-question-columns
+  "The names of the columns that a question on all of the Table with `table-id` returns."
+  [table-id]
+  (let [mp (mt/metadata-provider)]
+    (into #{} (map :name) (mt/cols (qp/process-query (lib/query mp (lib.metadata/table mp table-id)))))))
+
 (deftest copy-of-existing-table-test
   (mt/test-drivers #{:postgres}
     (mt/dataset transforms-dataset/transforms-test
       (do-with-isolated-worktree!
        (fn [_schema]
-         (let [field-names #(t2/select-fn-set :name :model/Field :table_id (mt/id :transforms_products) :active true)
-               fields      (field-names)]
-           (mt/with-temp [:model/Transform transform (sql-transform "transforms_products"
-                                                                    "SELECT id, 1 AS extra FROM public.transforms_products WHERE id <= 5")]
-             (transforms.execute/execute! transform {:run-method :manual})
-             (is (= 5 (count-rows "transforms_products")))
-             (testing "main app table and its Fields are unchanged"
-               (is (= fields (field-names)))
+         (let [table-id    (mt/id :transforms_products)
+               main-fields #(mdb/with-default-worktree-scope
+                              (t2/select-fn-set (juxt :name :base_type) :model/Field :table_id table-id :active true))
+               before      (main-fields)]
+           (mt/with-temp [:model/Transform {id :id} (sql-transform "transforms_products"
+                                                                   "SELECT id::text AS id, 1 AS extra FROM public.transforms_products WHERE id <= 5")]
+             (let [run! (fn [sql]
+                          (t2/update! :model/Transform :id id {:source {:type  :query
+                                                                        :query (lib/native-query (mt/metadata-provider) sql)}})
+                          (transforms.execute/execute! (t2/select-one :model/Transform :id id) {:run-method :manual}))]
+               (transforms.execute/execute! (t2/select-one :model/Transform :id id) {:run-method :manual})
+               (is (= 5 (count-rows "transforms_products")))
+               (testing "worktree has the columns of the copy, with the new one and without the removed ones"
+                 (is (= #{"id" "extra"} (active-field-names table-id) (table-question-columns table-id))))
+               (testing "main app table and its Fields are unchanged, also after a sync"
+                 (sync/sync-database! (mt/id) {:scan :schema})
+                 (is (= before (main-fields)))
+                 (mdb/with-default-worktree-scope
+                   (is (= 16 (count-rows "transforms_products")))
+                   (is (= (into #{} (map first) before) (table-question-columns table-id)))))
+               (testing "column that the main app gets later is not one of the copy"
+                 (mt/with-model-cleanup [:model/Field]
+                   (t2/insert! :model/Field {:table_id table-id, :name "later", :base_type :type/Integer, :database_type "int4"})
+                   (is (= #{"id" "extra"} (table-question-columns table-id)))))
+               (testing "next run replaces the columns, and the type of one that the main app does not show"
+                 (let [extra-type #(t2/select-one-fn :base_type :model/Field :table_id table-id :name "extra")]
+                   (is (= :type/Integer (extra-type)))
+                   (run! "SELECT 'a'::text AS extra, 2 AS other")
+                   (is (= #{"extra" "other"} (active-field-names table-id) (table-question-columns table-id)))
+                   (is (= :type/Text (extra-type)))))))))))))
+
+(deftest worktrees-have-columns-of-their-own-copies-test
+  (mt/test-drivers #{:postgres}
+    (mt/dataset transforms-dataset/transforms-test
+      (let [run! (fn [sql]
+                   (mt/with-temp [:model/Transform transform (sql-transform "wt_shared" sql)]
+                     (transforms.execute/execute! transform {:run-method :manual})
+                     (t2/select-one-fn :target_table_id :model/Transform :id (:id transform))))]
+        (do-with-isolated-worktree!
+         (fn [_schema]
+           (let [table-id (run! "SELECT 1 AS id, 2 AS mine")]
+             (do-with-isolated-worktree!
+              (fn [_schema]
+                (is (= table-id (run! "SELECT 1 AS id, 2 AS theirs")))
+                (is (= #{"id" "theirs"} (active-field-names table-id) (table-question-columns table-id)))))
+             (is (= #{"id" "mine"} (active-field-names table-id) (table-question-columns table-id)))
+             (testing "main app shows none until the warehouse has the table"
                (mdb/with-default-worktree-scope
-                 (is (= 16 (count-rows "transforms_products"))))))))))))
+                 (is (= #{} (or (active-field-names table-id) #{})))
+                 (let [spec (driver/connection-spec driver/*driver* (driver.u/lib-database (mt/id)))]
+                   (try
+                     (driver/execute-raw-queries! driver/*driver* spec [["CREATE TABLE public.wt_shared AS SELECT 1 AS id, 2 AS mine"]])
+                     (sync/sync-database! (mt/id) {:scan :schema})
+                     (is (= #{"id" "mine"} (active-field-names table-id) (table-question-columns table-id)))
+                     (finally
+                       (driver/execute-raw-queries! driver/*driver* spec [["DROP TABLE IF EXISTS public.wt_shared"]])))))))))))))
+
+(deftest new-column-has-no-field-values-test
+  (mt/test-drivers #{:postgres}
+    (mt/dataset transforms-dataset/transforms-test
+      (do-with-isolated-worktree!
+       (fn [_schema]
+         (mt/with-temp [:model/Transform transform (sql-transform "transforms_products"
+                                                                  "SELECT id, 'a'::text AS extra FROM public.transforms_products")]
+           (transforms.execute/execute! transform {:run-method :manual})
+           (let [field-id (t2/select-one-pk :model/Field :table_id (mt/id :transforms_products) :name "extra")]
+             (is (=? {:values []} (mt/user-http-request :crowberto :get 200 (format "field/%d/values" field-id)
+                                                        (worktree.tu/worktree-request-options (mdb/worktree-id))))))))))))
 
 (deftest incremental-transform-test
   (mt/test-drivers #{:postgres}

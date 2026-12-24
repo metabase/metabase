@@ -70,7 +70,7 @@
                           (when-not (= :succeeded (:status result))
                             (throw (or (:error result) (ex-info "Transform failed" {:status (:status result)}))))
                           ;; before the checkpoint is saved, so a run whose copy no query knows is never appended to
-                          (transforms-base.u/record-copy! target)
+                          (transforms-base.u/record-new-copy! (:id db) target)
                           result))))]
                ;; Post-processing: sync, transform_id, events
                (transforms-base.u/complete-execution! transform {})))))

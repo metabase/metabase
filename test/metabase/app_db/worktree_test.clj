@@ -148,6 +148,8 @@
     :model/SqlParsingShadowDifference
     :model/SsoRelayState
     :model/SupportAccessGrantLog
+    ;; Its rows belong to a copy, which is of one worktree.
+    :model/TableRemappingField
     :model/TransformJob
     :model/TransformJobRun
     :model/UserKeyValue})

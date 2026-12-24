@@ -286,6 +286,42 @@
           (retire-fields! table db-metadata our-metadata)
           (sync-nested-field-instances! table db-metadata our-metadata))))))
 
+(mu/defn- existing-field :- [:maybe ::warehouse-schema.schema/field]
+  "The one of `fields` that stands for the column `field-metadata`, first of all one that is active in the main app."
+  [fields         :- [:maybe [:sequential ::warehouse-schema.schema/field]]
+   field-metadata :- ::sync.schema/table-metadata-field]
+  (->> fields
+       (filter #(= (common/canonical-name %) (common/canonical-name field-metadata)))
+       (sort-by (juxt (comp not :active) #(not= (:name %) (:name field-metadata))))
+       first))
+
+(mu/defn fields-of-copy! :- [:sequential ::warehouse-schema.schema/field]
+  "The Fields of `table`, active or not, that stand for the columns `db-metadata` of a copy of it, those of nested
+  columns too. A column without one gets an inactive Field, which the main app does not show."
+  ([table       :- ::warehouse-schema.schema/table
+    db-metadata :- [:set ::sync.schema/table-metadata-field]]
+   (fields-of-copy! table db-metadata (group-by :parent_id (sync.db/fields-of-tables [(u/the-id table)])) nil))
+
+  ([table             :- ::warehouse-schema.schema/table
+    db-metadata       :- [:set ::sync.schema/table-metadata-field]
+    parent-id->fields :- [:map-of common/ParentID [:sequential ::warehouse-schema.schema/field]]
+    parent-id         :- common/ParentID]
+   (let [columns     (remove-fields-with-too-long-names table db-metadata)
+         find-field  (partial existing-field (parent-id->fields parent-id))
+         missing     (remove find-field columns)
+         created-ids (when (seq missing)
+                       (mapv :id (sync.updates/create-fields! (for [row (new-field-rows table missing parent-id)]
+                                                                (assoc row :active false)))))
+         created     (when (seq created-ids)
+                       (sync.db/fields created-ids))]
+     (into []
+           (mapcat (fn [{:keys [nested-fields] :as column}]
+                     (let [field (or (find-field column) (existing-field created column))]
+                       (cond->> [field]
+                         (seq nested-fields)
+                         (into (fields-of-copy! table nested-fields parent-id->fields (u/the-id field)))))))
+           columns))))
+
 (def ^:private TableEntry
   "Schema for a Table being synced with the metadata of its Fields from the DB and from the app DB."
   [:map {:closed true}

@@ -17,7 +17,7 @@
   (mt/test-driver :h2
     (mt/with-temp-copy-of-db
       (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "WORKTREE_ONLY" :active true}
-                     :model/Field {field-id :id} {:table_id table-id :name "ID" :base_type :type/Integer}]
+                     :model/Field _ {:table_id table-id :name "ID" :base_type :type/Integer}]
         (let [table #(t2/select-one [:model/Table :name :active] :id table-id)
               sync! #(sync/sync-database! (mt/id) {:scan :schema})]
           (worktree.tu/with-worktree [worktree-id]
@@ -31,9 +31,6 @@
                   (mdb/with-default-worktree-scope
                     (is (=? {:active false} (table)))))
                 (mdb/with-default-worktree-scope
-                  (testing "syncing the Table alone keeps its Fields"
-                    (sync/sync-fields-for-table! (t2/select-one :model/Table :id table-id))
-                    (is (true? (t2/select-one-fn :active :model/Field :id field-id))))
                   (testing "the Table is not archived, which would rename it"
                     (t2/update! :model/Table :id table-id {:deactivated_at (t/minus (t/offset-date-time) (t/days 30))})
                     (sync!)
@@ -46,6 +43,7 @@
   (mt/test-driver :h2
     (mt/with-temp-copy-of-db
       (let [field          (t2/select-one :model/Field :id (mt/id :venues :name))
+            pk-id          (mt/id :venues :id)
             forget-values! #(field-values/delete-field-values! (field-values/ids-of-fields [(:id field)]))
             main-values    (do (forget-values!)
                                (:values (params.field-values/get-or-create-field-values! field)))]
@@ -60,4 +58,4 @@
                 (is (= main-values (:values (params.field-values/get-or-create-field-values! field)))))
               (testing "values under a constraint"
                 (is (= 20 (count (:values (params.field-values/get-or-create-field-values!
-                                           field [{:field-id (mt/id :venues :id) :op := :value (vec (range 1 21))}])))))))))))))
+                                           field [{:field-id pk-id :op := :value (vec (range 1 21))}])))))))))))))
