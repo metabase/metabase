@@ -904,6 +904,11 @@
   [table-id :- [:maybe ::lib.schema.id/table]]
   (t2/select-one :model/Table :id table-id))
 
+(mu/defn table-required-filter-field-id :- [:maybe ::lib.schema.id/field]
+  "The `:required_filter_field_id` of the Table with `table-id`, or nil."
+  [table-id :- ::lib.schema.id/table]
+  (t2/select-one-fn :required_filter_field_id :model/Table :id table-id))
+
 (mu/defn table-ids-of-database :- [:set ::lib.schema.id/table]
   "The ids of the Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]

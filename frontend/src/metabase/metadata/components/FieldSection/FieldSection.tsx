@@ -158,6 +158,7 @@ const FieldSectionBase = ({
           field={field}
           databaseId={table.db_id}
           disabled={readOnly}
+          isRequiredFilterField={table.required_filter_field_id === field.id}
           onTrackMetadataChange={onTrackMetadataChange}
         />
         <FormattingSection
