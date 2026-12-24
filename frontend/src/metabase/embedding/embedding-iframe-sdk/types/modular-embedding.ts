@@ -430,8 +430,9 @@ export interface MetabaseConfig {
 
   /**
    * The custom visualizations that components on the page can load, each
-   * prefixed with `custom:`, like `["custom:Calendar Heatmap"]`. Not available
-   * in guest embeds. See
+   * prefixed with `custom:`, like `["custom:Calendar Heatmap"]`. In guest
+   * embeds, only those that the embedded question or dashboard uses can load.
+   * See
    * [Custom visualizations in embeds](https://www.metabase.com/docs/latest/embedding/custom-visualizations).
    */
   allowedCustomVisualizations?: `custom:${string}`[];

@@ -13,6 +13,7 @@ import { api } from "metabase/api/client";
 import { ExplicitSize } from "metabase/common/components/ExplicitSize";
 import { type ToastArgs, useToast } from "metabase/common/hooks";
 import type { IconData } from "metabase/common/utils/icon";
+import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useEmbeddingEntityContext } from "metabase/embedding/context";
 import {
   type LoadCustomVizPluginForDisplayResult,
@@ -40,6 +41,7 @@ import type {
   CustomVizPluginRuntime,
   VisualizationDisplay,
 } from "metabase-types/api";
+import type { EntityToken } from "metabase-types/api/entity";
 import { isObject } from "metabase-types/guards";
 import { isCustomVizDisplay } from "metabase-types/guards/visualization";
 
@@ -63,13 +65,17 @@ const failedPluginHashes = new Map<
 >();
 
 // Monotonic per-plugin load counters for latest-wins ordering of overlapping
-// dev reloads.
+// loads: dev reloads, or guest embeds whose lists name different bundles.
 const loadStartedSeqByPluginId = new Map<CustomVizPluginId, number>();
 const loadAppliedSeqByPluginId = new Map<CustomVizPluginId, number>();
 
 const inFlightPluginLoads = new Map<
   CustomVizPluginId,
-  { hash: string | null; promise: Promise<VisualizationDisplay | null> }
+  {
+    hash: string | null;
+    bundleUrl: string;
+    promise: Promise<VisualizationDisplay | null>;
+  }
 >();
 
 /**
@@ -95,19 +101,23 @@ export function unregisterCustomVizDisplay(display: VisualizationDisplay) {
 }
 
 /**
- * Hook that fetches the list of active custom visualization plugins.
+ * Hook that fetches the list of active custom visualization plugins. In a
+ * guest embed, only those that draw its signed question or dashboard.
  */
 export function useCustomVizPlugins({
   enabled = true,
 }: { enabled?: boolean } = {}) {
   const { token, uuid } = useEmbeddingEntityContext();
-  const isPublicOrStaticEmbed = Boolean(token || uuid);
+  // Outside the SDK and modular embedding, a token belongs to a static embed.
+  const isPublicOrStaticEmbed = Boolean(uuid || (token && !isEmbeddingSdk()));
   const shouldLoad = enabled && !isPublicOrStaticEmbed;
-  const { data: plugins, isLoading } = useListCustomVizPluginsQuery(undefined, {
-    skip: !shouldLoad,
-  });
+  const {
+    data: plugins,
+    isLoading,
+    isError,
+  } = useListCustomVizPluginsQuery(token ?? undefined, { skip: !shouldLoad });
 
-  return { plugins, isLoading, disabled: isPublicOrStaticEmbed };
+  return { plugins, isLoading, isError, disabled: isPublicOrStaticEmbed };
 }
 
 /**
@@ -174,11 +184,11 @@ export type UseAutoLoadCustomVizPluginOptions = {
 
 /**
  * Hook that auto-loads a custom viz plugin bundle when the current display
- * type starts with "custom:". Returns `true` while loading so the caller
- * can show a spinner instead of rendering the (not-yet-registered) viz.
+ * type starts with "custom:". `loading` is true while the caller must show a
+ * spinner instead of rendering the (not-yet-registered) viz.
  *
- * For plugins with `dev_bundle_url` set, polls the bundle endpoint via HEAD
- * every 2s and reloads when the ETag changes.
+ * For plugins with `dev_bundle_url` set, reloads the bundle each time the dev
+ * server reports a rebuild.
  */
 export function useAutoLoadCustomVizPlugin(
   display: string | undefined,
@@ -187,7 +197,11 @@ export function useAutoLoadCustomVizPlugin(
   loading: boolean;
 } {
   const { sandboxMode = "hosted" } = options;
-  const { plugins, disabled } = useCustomVizPlugins();
+  const { token } = useEmbeddingEntityContext();
+  const { plugins, isError, disabled } = useCustomVizPlugins({
+    // A guest embed that shows no custom visualization must not request the list.
+    enabled: !token || isCustomVizDisplay(display),
+  });
   const [sendToast] = useToast();
   const onMessage = options.onMessage ?? sendToast;
   const [loading, setLoadingState] = useState(false);
@@ -255,22 +269,27 @@ export function useAutoLoadCustomVizPlugin(
   const needsCustomViz = isCustomVizDisplay(display);
 
   /**
-   * Short-circuit if custom-viz plugins are disabled (e.g., public or embedded questions/dashboards).
+   * Short-circuit if custom-viz plugins are disabled (public links and static
+   * embeds), or if the list can't be loaded.
    */
-  if (disabled) {
+  if (disabled || (isError && !plugins)) {
     return { loading: false };
   }
 
-  // Plugin list loaded but no matching plugin found — the custom viz was
-  // disabled or removed. Drop the cached registration so questions using this
-  // display fall back to the default visualization on subsequent
-  // renders, even within the same SPA session.
+  // Plugin list loaded but no matching plugin found. For a signed-in user the
+  // custom viz was disabled or removed, so drop the cached registration and
+  // questions using this display fall back to the default visualization on
+  // subsequent renders, even within the same SPA session.
   if (
     needsCustomViz &&
     plugins &&
     !plugins.find((p) => `custom:${p.identifier}` === display)
   ) {
-    unregisterCustomVizDisplay(display);
+    // All embeds on an SDK page share the registry, but each guest token has
+    // its own list: another embed may still draw a display missing from this one.
+    if (!token) {
+      unregisterCustomVizDisplay(display);
+    }
     return { loading: false };
   }
 
@@ -290,6 +309,12 @@ export function useAutoLoadCustomVizPlugin(
     const failedHash = failedPluginHashes.get(matchedPlugin.id);
     if (loadedHash === undefined && failedHash === undefined) {
       return false;
+    }
+    // Another guest embed may have loaded a newer bundle than the one in this
+    // token's list. This embed won't request the older bundle again, so waiting
+    // for that bundle would never end.
+    if (token) {
+      return true;
     }
     const currentHash = matchedPlugin.bundle_hash ?? null;
     return currentHash === loadedHash || currentHash === failedHash;
@@ -314,7 +339,8 @@ class BundleFetchError extends Error {
 /**
  * Dynamically load a custom viz plugin bundle, call its factory,
  * decompose the returned definition, and register it as a Metabase
- * visualization. Returns the registered identifier (CardDisplayType).
+ * visualization. Returns the plugin's identifier (CardDisplayType), or null
+ * when the load failed.
  */
 export async function loadCustomVizPlugin(
   plugin: CustomVizPluginRuntime,
@@ -336,11 +362,20 @@ export async function loadCustomVizPlugin(
 
   const inFlight = inFlightPluginLoads.get(plugin.id);
   if (inFlight && inFlight.hash === currentHash) {
-    return inFlight.promise;
+    const display = await inFlight.promise;
+    // Each guest token has its own bundle url, so another token's failed load
+    // says nothing about this one.
+    return display || inFlight.bundleUrl === plugin.bundle_url
+      ? display
+      : loadCustomVizPlugin(plugin, options);
   }
 
   const promise = fetchAndRegisterCustomVizPlugin(plugin, options);
-  inFlightPluginLoads.set(plugin.id, { hash: currentHash, promise });
+  inFlightPluginLoads.set(plugin.id, {
+    hash: currentHash,
+    bundleUrl: plugin.bundle_url,
+    promise,
+  });
   try {
     return await promise;
   } finally {
@@ -500,7 +535,8 @@ async function fetchAndRegisterCustomVizPlugin(
 
 /**
  * Imperatively load (and register) the plugin backing a `custom:*` display,
- * if it is installed and enabled. Never rejects.
+ * if it is installed and enabled and, with a `guestToken`, used by the question
+ * or dashboard named in the token. Never rejects.
  */
 export async function loadCustomVizPluginForDisplay(
   dispatch: DispatchFn,
@@ -508,9 +544,11 @@ export async function loadCustomVizPluginForDisplay(
   {
     sandboxMode,
     onMessage,
+    guestToken,
   }: {
     sandboxMode?: SandboxMode;
     onMessage?: (toast: ToastArgs) => void;
+    guestToken?: EntityToken | null;
   } = {},
 ): Promise<LoadCustomVizPluginForDisplayResult> {
   if (!isCustomVizDisplay(display)) {
@@ -518,7 +556,9 @@ export async function loadCustomVizPluginForDisplay(
   }
 
   const action = dispatch(
-    customVizPluginApi.endpoints.listCustomVizPlugins.initiate(undefined),
+    customVizPluginApi.endpoints.listCustomVizPlugins.initiate(
+      guestToken ?? undefined,
+    ),
   );
 
   try {
@@ -530,7 +570,9 @@ export async function loadCustomVizPluginForDisplay(
     if (!plugin) {
       onMessage?.({
         variant: "warning",
-        message: t`Custom visualization "${display}" was requested but no matching installed plugin was found. Check the name and that the plugin is uploaded.`,
+        message: guestToken
+          ? t`Custom visualization "${display}" isn't available in this guest embed.`
+          : t`Custom visualization "${display}" was requested but no matching installed plugin was found. Check the name and that the plugin is uploaded.`,
       });
       return { status: "unavailable" };
     }
