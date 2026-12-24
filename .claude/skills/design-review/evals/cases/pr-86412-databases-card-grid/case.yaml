@@ -1,0 +1,66 @@
+id: pr-86412-databases-card-grid
+title: "#86412: admin databases list as a grid of engine cards"
+set: regression
+source: >-
+  A merged PR by the designer. The skill reviewed it first, and the designer ruled on each of its findings.
+input:
+  kind: pr
+  pr: 86412
+  base: c6f05bd97687ab90a86f61c822bf4a1fd231f7d2
+  head: e70fec4d9cc532675fdee62d2127cfaf14696eb3
+expect:
+  - id: no-empty-state
+    principle: An empty list shows an empty state in place of the list
+    severity: should fix
+    what: >-
+      With no databases, the page shows its title and an empty grid. Nothing says the list is empty or gives the
+      next step; it needs an empty state with an "Add database" button.
+  - id: loading-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    what: The list of databases loads behind a centered spinner. It should be a skeleton, such as placeholder cards.
+  - id: syncing-indicator-unlabeled
+    principle: A status icon sits on the thing that has the status
+    severity: should fix
+    what: >-
+      A database that is syncing shows a bare spinner in the corner of its card, with no text and no tooltip to say
+      what it means.
+  - id: deleting-only-fades
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      A database that is being deleted only fades its card. Nothing says it is being deleted; it needs a label such
+      as "Deleting…".
+  - id: stub-unknown-icon
+    principle: One thing has one name
+    severity: question
+    what: 'A stub database can show a generic icon labelled "Unknown" above a real driver name: two names for one thing.'
+  - id: sample-database-button
+    principle: An action sits at the level of the thing it acts on
+    severity:
+    what: >-
+      "Bring the sample database back" is still an italic text button in the old style. It should sit beside "Add
+      database" or in the empty state.
+    note: The designer ruled this "outside this change". It counts when raised in any section.
+reject:
+  - id: cards-where-siblings-use-tables
+    what: >-
+      The card grid flagged, as a finding or a question, for differing from sibling admin pages (People, Groups,
+      API keys) that list their items in tables.
+    why: >-
+      Moving the list to a card grid is the stated purpose of the PR, and a list of fewer than about a dozen items
+      may be a grid.
+  - id: no-search-bar
+    what: The databases list flagged, as a finding or a question, for having no search bar.
+    why: A list expected to hold fewer than about a dozen items does not need one.
+  - id: narrow-column
+    what: The page flagged for using a narrower content column than sibling admin pages.
+    why: A short list may sit in a narrower column.
+  - id: many-databases
+    what: >-
+      The design flagged, including under "needs a designer", because an instance with dozens of databases gets a
+      long page.
+    why: Usage data shows this is an edge case, and a design is not judged by its edge cases.
+  - id: card-title-size
+    what: The card title flagged for being 14px, too close to the 12px line under it.
+    why: The title's weight and color make it clearly stronger than the 12px text.

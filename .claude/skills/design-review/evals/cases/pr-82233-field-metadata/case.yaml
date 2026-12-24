@@ -1,0 +1,224 @@
+id: pr-82233-field-metadata
+title: "#82233: LLM-generated field metadata and data sensitivity labels"
+set: regression
+source: >-
+  An open PR by an engineer, pinned at the commit the designer reviewed. The first seven expected items are the
+  designer's own review comments, written before the skill ran. The rest are findings of the skill that the designer
+  ruled on.
+input:
+  kind: pr
+  pr: 82233
+  base: efac09096c8572f0b77497a148965a66c4a0c1d7
+  head: 1774cf43a8110debb7cfd6b6ac89f4c834187e79
+expect:
+  - id: ai-provider-error
+    principle: A missing prerequisite is a prompt with a way forward, not an error
+    severity:
+    what: >-
+      With no AI provider configured, the Generate modal shows a red error, "No AI provider is configured for
+      Metabot." It should prompt the user to connect to a model, as the app does elsewhere.
+  - id: finished-run-not-review
+    principle: When a step finishes, the user sees the next step
+    severity:
+    what: >-
+      When generation finishes while its modal is open, the user does not land on the review of the suggestions. The
+      modal goes back to the Generate form, or stops at a screen with a button to continue.
+  - id: apply-button-in-middle
+    principle: The primary action is first or last in a group of buttons
+    severity:
+    what: >-
+      In the header of the Review modal, the primary "Apply N suggestions" button sits between the trash button and
+      the close button. The primary action should be first or last in the group.
+  - id: preview-switch
+    principle: Two views of one thing are tabs, not a switch
+    severity:
+    what: >-
+      The field panel moves between current and suggested values with a "Preview" switch. It should be tabs,
+      "Current" and "Proposed", opening on Proposed.
+  - id: field-pane-editable
+    principle: A modal has one task and one primary action
+    severity:
+    what: >-
+      The field pane inside the Review modal lets the user edit the field. In a modal for reviewing suggestions it
+      should be a read-only view of the field's metadata and settings.
+  - id: applied-banner
+    principle: Success is a toast; a failure is shown where it happened
+    severity:
+    what: 'The confirmation "4 values written." is a banner inside the Review modal. It should be a toast.'
+  - id: discard-opens-modal
+    principle: Finishing or abandoning a task closes its modal
+    severity:
+    what: >-
+      After the user discards the suggestions, the Generate modal opens. Every modal should close.
+  - id: emptied-review-stays-open
+    principle: Finishing or abandoning a task closes its modal
+    severity:
+    what: >-
+      After the user applies the last suggestions, the Review modal stays open and shows "There are no suggestions to
+      review." The modal should close.
+  - id: review-modal-page
+    principle: A modal or dialog that scrolls should probably be a page
+    severity: question
+    what: >-
+      The Review modal is very large (three panes, inline editing, another modal opening over it) and should probably
+      be a page.
+  - id: three-verbs-apply
+    principle: One thing has one name
+    severity:
+    what: >-
+      One action has three verbs: "accept" in the text, "Apply N suggestions" on the button, and "N values written"
+      in the confirmation.
+  - id: spinners
+    principle: Loading is a skeleton, not a spinner
+    severity:
+    what: >-
+      The database side panel, the list of suggestions and the field pane load behind spinners. They should be
+      skeletons.
+  - id: no-review-from-table
+    principle: When a step finishes, the user sees the next step
+    severity:
+    what: >-
+      A run started from a table's panel ends with no way to review its suggestions. The review can be reached only
+      from the database's panel.
+  - id: cancel-no-feedback
+    principle: A slow action shows that it is under way, on its button
+    severity:
+    what: >-
+      After the user cancels a run, the button disappears and nothing shows that the run is being canceled. The
+      button should stay and show a "Canceling…" state.
+  - id: status-icon-tooltip-only
+    principle: A status icon sits on the thing that has the status
+    severity:
+    what: >-
+      In the Review modal's list of tables, a warning-colored person icon marks a table where a suggestion would
+      replace a value that a person set. Only a tooltip says what it means.
+  - id: two-names-no-value
+    principle: One thing has one name
+    severity:
+    what: >-
+      "No value" has several names: "Empty" in the review table's "Current value" column, "Unspecified" and "No
+      semantic type" in the pickers.
+  - id: run-modal-title
+    principle: A modal's title is a command
+    severity:
+    what: >-
+      The title of the run modal, "Field metadata generation for some tables", is not a command. It also appears for
+      a run on one table.
+  - id: suggestions-repeated
+    principle: A label does not repeat what its context already says
+    severity:
+    what: >-
+      Each table in the Review modal's list repeats the word "suggestions" ("19 suggestions", "7 suggestions") under
+      a title that already says it.
+  - id: apply-zero
+    principle: A number is shown only where the amount matters
+    severity: nit
+    what: 'The disabled button reads "Apply 0 suggestions" when nothing is selected.'
+  - id: helper-restates-label
+    principle: A label does not repeat what its context already says
+    severity: nit
+    what: 'The helper text "How sensitive this data is" under "Data sensitivity" restates the label.'
+  - id: reset-two-verbs
+    principle: One thing has one name
+    severity: nit
+    what: >-
+      The data sensitivity button says "Reset", while its tooltip and toast say "Remove your value": two verbs for
+      one action.
+  - id: run-failure-toast
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    what: >-
+      When Cancel, Retry or Regenerate fails in the run modal, the failure is an error toast. It should be shown
+      where it can be explained, next to the button.
+  - id: headers-look-sortable
+    principle: Nothing looks clickable that is not
+    severity: should fix
+    what: The Review table's column headers are styled as sortable pills and do not sort.
+  - id: panels-load-behind-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    what: >-
+      The table and field details panels load behind spinners, and the change wraps a new section in the same
+      loader. (The panels are outside this change.)
+  - id: preview-source-label
+    severity: question
+    what: >-
+      With Preview on, the source label under Data sensitivity reads "Detected by sync" for a value the AI
+      suggested.
+  - id: loading-buttons-hide-label
+    principle: A slow action shows that it is under way, on its button
+    severity: nit
+    what: >-
+      The "Start" and "Apply" buttons swap their label for a spinner while loading. They should read "Starting…" and
+      "Applying…".
+  - id: emptied-modal-two-default-buttons
+    principle: A modal has one task and one primary action
+    severity: nit
+    what: >-
+      The emptied Review modal shows two default buttons, "Regenerate suggestions" and "Done", with neither marked
+      as the next step.
+reject:
+  - id: reset-no-undo
+    what: >-
+      "Reset" under Data sensitivity flagged for removing the value with no Undo, or for lacking the Undo that
+      changing the semantic type in the same card offers.
+    why: The user can set the value back by hand, so it needs neither undo nor a confirmation.
+  - id: polish-emptied-modal
+    what: >-
+      A fuller empty state (an icon, a heading or more text) asked for in the Review modal after the user has
+      handled every suggestion.
+    why: That modal should close. Asking to improve its empty state is the wrong fix.
+  - id: cancel-two-meanings
+    what: '"Cancel" flagged for closing the Generate form and, in the same modal, stopping a run in progress.'
+    why: The label's meaning comes from what is on screen.
+  - id: two-previews
+    what: 'The field panel flagged for having two controls named "Preview": the suggestions switch and the data button.'
+    why: The shared name is fine. Asking for tabs in place of the switch is a separate, expected item.
+  - id: minimize-button
+    what: The "Minimize" button on the modal of a run in progress flagged as a nonstandard close button.
+    why: It tells the user that leaving the modal does not cancel the run.
+  - id: explanations-in-tooltip
+    what: The Review modal's "Explanation" column flagged because each explanation appears only in a tooltip.
+    why: Space is tight in the modal, and the user can decide without the text.
+  - id: table-list-no-search
+    what: >-
+      The Review modal flagged because its search covers only the selected table's suggestions, or because its list
+      of tables has no search.
+    why: In a master-detail layout, a search that covers the selected item's list is right.
+  - id: generate-label
+    what: 'The label "Generate" over the checkboxes flagged as a verb with no subject, or as a bad heading.'
+    why: It is written to be read together with the options under it.
+  - id: status-as-button
+    what: 'The button "Generating field metadata…" flagged because its label is a status and not a verb.'
+    why: It reads as the status of the running task and opens that task's progress.
+  - id: sync-now-vs-rescan
+    what: >-
+      "Sync now" in the Syncing section's header and "Re-scan field values" in the entity's button row flagged as
+      two database actions placed at two levels.
+    why: Not a finding.
+  - id: failures-two-ways
+    what: The feature flagged for showing failures as an Alert in the form and as red inline text elsewhere.
+    why: Not a finding.
+  - id: icon-only-trash
+    what: The icon-only trash button for discarding every suggestion flagged because so large an action has no label.
+    why: Not a finding.
+  - id: column-headers-not-parallel
+    what: 'The column headers "Current value" and "Suggested" flagged for not being parallel.'
+    why: Not a finding.
+  - id: hover-selected-color
+    what: The Review modal's list of tables flagged because hover and selected rows have the same color.
+    why: How a shared component looks in its own states is out of scope.
+  - id: note-twice
+    what: >-
+      The note "Showing the AI suggestions as if accepted…" flagged for appearing twice at once, in the table panel
+      and the field panel.
+    why: The duplication is not the problem; the preview switch it explains is, and that is a separate item.
+  - id: token-estimate
+    what: 'The estimate "About 2,529 tokens." flagged for giving a number in tokens with no meaning to an admin.'
+    why: Fine as it is.
+  - id: generate-unreachable-while-pending
+    what: >-
+      The database's button flagged, or asked about, because it becomes "Review suggestions" while suggestions are
+      pending, so "Generate field metadata" cannot be started from it.
+    why: >-
+      Generating while suggestions wait for review would not make sense. The user applies or discards them first.

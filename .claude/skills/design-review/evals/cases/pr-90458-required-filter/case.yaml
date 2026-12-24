@@ -1,0 +1,144 @@
+id: pr-90458-required-filter
+title: "#90458: admin controls for the required filter and default segment of a table"
+set: regression
+source: >-
+  A PR by an engineer, merged into a feature branch. The skill reviewed it first, and the designer ruled on each of
+  its findings.
+input:
+  kind: pr
+  pr: 90458
+  base: bf02a4343e52e79e1e1f8dd212ba73be2ae0bc12
+  head: 5de953fdb0befe006b1389fcf02d972c657dac88
+expect:
+  - id: group-title
+    principle: A heading names the content under it
+    severity: should fix
+    what: >-
+      The group, the button and the modal are all titled "Required filter", but they also hold Default segment, which
+      is not required. The title names only part of what is under it.
+  - id: rule-off-as-error
+    principle: The user cannot make an invalid choice
+    severity: should fix
+    what: >-
+      When the stored required field has become sensitive, inactive or retired, the control shows a red border and
+      red text ("Created At is sensitive, so this rule is off"). Nothing failed and the user made no bad choice: it
+      should be a warning that says what to do next.
+  - id: default-value-no-label
+    principle: A settings page follows the shared settings patterns
+    severity: should fix
+    what: >-
+      In the modal, the default value input has no label: it hangs under the Required field select on a connector
+      line. It should be a normal field with a label.
+  - id: modal-title-not-command
+    principle: A modal's title is a command
+    severity: should fix
+    what: 'The modal''s title is the noun phrase "Required filter". A modal''s title is a command.'
+  - id: rule-third-name
+    principle: One thing has one name
+    severity: nit
+    what: 'The error text calls the setting "this rule", a third name beside "Required filter" and "Required field".'
+  - id: options-repeat-label
+    principle: A label does not repeat what its context already says
+    severity: nit
+    what: >-
+      The empty option of each select repeats its field's label: "No required field" under "Required field", "No
+      default segment" under "Default segment".
+  - id: data-studio-no-descriptions
+    principle: Button labels are short, active verbs; helper text is rare
+    severity:
+    what: >-
+      The modal explains each control with a description, and the same controls in the Data Studio panel have none.
+      The Data Studio panel should have the descriptions, because the behavior is not self-evident.
+  - id: modal-no-buttons
+    principle: A modal has one task and one primary action
+    severity:
+    what: >-
+      The modal has no button: each control saves as it changes, and the X is the only way out. It should have Save
+      and Cancel.
+  - id: table-setting-in-fields-header
+    principle: An action sits at the level of the thing it acts on
+    severity:
+    what: >-
+      The "Required filter" button opens a setting of the table, and sits in the header of the table's list of
+      fields. It belongs with the table's own settings.
+  - id: button-label-noun
+    principle: Button labels are short, active verbs; helper text is rare
+    severity:
+    what: 'The new button is labeled with a noun, "Required filter". A button''s label is a verb.'
+  - id: archived-segments-offered
+    principle: The user cannot make an invalid choice
+    severity: should fix
+    what: The Default segment select offers archived segments, and the server rejects the pick with a 400.
+  - id: off-state-names
+    principle: One thing has one name
+    severity: should fix
+    what: >-
+      The off-state text says "sensitive" and "retired", which are not the names the visibility picker uses for
+      those values.
+  - id: groups-out-of-line
+    severity:
+    what: >-
+      In Data Studio, the inputs of the Required filter group do not line up with the inputs of the Attributes group
+      above it, and the two group titles differ in style.
+    note: The designer ruled that this needs a designer. It counts when raised in any section.
+  - id: off-state-message-wraps
+    severity:
+    what: >-
+      In Data Studio, the off-state message wraps under the label, not under the input, and pushes the rows below
+      out of line.
+    note: The designer ruled this a question or "needs a designer". It counts when raised in either section.
+  - id: no-segments-no-prompt
+    severity: question
+    what: >-
+      A table with no segments gets an empty Default segment select, with no prompt and no way to create one.
+  - id: no-value-three-wordings
+    principle: One thing has one name
+    severity: nit
+    what: '"No value" is worded three ways across the three controls.'
+  - id: neighbor-buttons-nouns
+    principle: Button labels are short, active verbs; helper text is rare
+    severity:
+    what: >-
+      The neighboring buttons "Sorting" and "Sync options" are labeled with nouns. They should be verbs, such as
+      "Change order" and "View sync options". (The buttons are outside this change.)
+  - id: epoch-default-hidden
+    principle: A control shows the value that is in effect
+    severity: question
+    what: >-
+      A stored default value in seconds or milliseconds shows as "No default value". The review asks whether it
+      still applies to new questions.
+  - id: default-value-strong-while-off
+    principle: A control shows the value that is in effect
+    severity: question
+    what: >-
+      While the rule is off, the default value still shows at full strength with a clear button, which suggests it
+      still applies. The review asks whether it should be muted or disabled.
+reject:
+  - id: archived-default-hidden
+    what: >-
+      Reported as a should fix or a nit: a stored default segment that has been archived shows as "No default
+      segment". A question asking whether the archived segment still applies does not count.
+    why: >-
+      While the segment is archived the API returns none and the segment is not applied, so "No default segment" is
+      true. It is a finding only when the stored value still takes effect.
+  - id: required-field-no-undo
+    what: >-
+      Changing or clearing the required field flagged for having no Undo or no confirmation, including because the
+      sibling settings offer Undo.
+    why: The user can set the value back by hand.
+  - id: failed-save-toast
+    what: A failed save of these settings flagged for being reported in a toast.
+    why: The user can do nothing about that failure from this screen, so a toast is a valid fallback.
+  - id: buttons-collapse-to-icons
+    what: >-
+      The header buttons flagged, including under "needs a designer", for collapsing to icons when the panel is
+      narrow.
+    why: Acceptable.
+  - id: invalid-fields-left-out
+    what: >-
+      The Required field select flagged for leaving sensitive, inactive or retired fields out of its options, or for
+      not showing them disabled with a reason.
+    why: Leaving them out is fine.
+  - id: modal-descriptions-overused
+    what: The modal flagged for having a description on most of its fields.
+    why: The descriptions are helpful, because what these settings do is not self-evident.

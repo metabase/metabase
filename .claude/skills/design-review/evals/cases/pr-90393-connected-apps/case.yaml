@@ -1,0 +1,111 @@
+id: pr-90393-connected-apps
+title: "#90393: let users see and revoke their own OAuth grants"
+set: regression
+source: >-
+  An open PR by an engineer, pinned at the commit the skill reviewed; the branch has moved since. The first five
+  expected items are the designer's own review of one screenshot, written before reading the skill's output. The rest
+  are findings of the skill that the designer ruled on.
+notes: >-
+  The screenshot differs from the code at this commit: the revoke button is red text in the screenshot and a default
+  button in the code, and the permission line is open in the screenshot and collapsed in the code.
+input:
+  kind: pr
+  pr: 90393
+  base: 6d048bd0ed51062bebb7fe36cffe884688c733a5
+  head: b75bab2b6b1589998fff1b8383f85afde6024960
+  screenshots:
+    - file: screenshot.jpg
+      caption: >-
+        The Connected apps tab of account settings with three connected apps, taken from a build of this branch. The
+        revoke button and the permission line may differ from this commit.
+expect:
+  - id: card-title-prominence
+    principle: A card's title is the most prominent text on it
+    severity:
+    what: >-
+      The name of the app on each card does not look enough like a title: it is the size of the lines under it.
+  - id: timestamp-placement
+    principle: A supporting detail sits under the title or in the top-right corner
+    severity:
+    what: >-
+      "Connected December 16, 2026" is a supporting detail placed further down the card, under other content. It
+      belongs directly below the title or in the card's top-right corner.
+  - id: too-many-text-styles
+    principle: A card uses at most three text styles
+    severity: nit
+    what: The card uses too many different text sizes, colors and weights.
+  - id: unlabeled-permission-line
+    principle: Each value on a card says what it is
+    severity:
+    what: >-
+      The permission line ("See your Metabase content and data structure") has no label, and nothing says what kind
+      of fact it is.
+  - id: card-action-placement
+    principle: A card's actions sit along its bottom edge
+    severity:
+    what: >-
+      "Revoke access" sits in the top-right corner of the card. A card's single action belongs at the bottom left, or
+      full width across the bottom.
+  - id: revoke-failure-toast
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    what: >-
+      A failed revoke is reported in a toast. It is an expected failure that belongs to one card, so the message
+      should be on that card, beside its button.
+  - id: three-verbs-connect
+    principle: One thing has one name
+    severity: nit
+    what: 'One act has three verbs across the feature: "sign in", "connect" and "approve".'
+  - id: loading-button-hides-label
+    principle: A slow action shows that it is under way, on its button
+    severity: nit
+    what: >-
+      While a revoke is pending, the button shows a spinner in place of its label. The label should change (for
+      example to "Revoking…") with a small spinner at its left.
+  - id: page-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    what: The Connected apps page loads behind a spinner. It should be a skeleton.
+  - id: login-history-case
+    principle: Sentence case everywhere
+    severity:
+    what: >-
+      The neighboring tab "Login History" is in title case beside the new "Connected apps". It should be sentence
+      case. (The tab is outside this change.)
+  - id: login-history-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    what: >-
+      The neighboring Login History tab loads behind a spinner, not a skeleton. (The tab is outside this change.)
+  - id: permissions-behind-count
+    severity: question
+    what: >-
+      A card's permissions are hidden behind a count toggle ("1 permission"). The review asks whether they should be
+      listed in the open, with no count.
+  - id: list-search-question
+    principle: A list has a search bar
+    severity: question
+    what: >-
+      The review asks whether the Connected apps list needs a search bar, which depends on how many apps a user is
+      expected to have.
+reject:
+  - id: white-card-on-white-page
+    what: The cards flagged, or asked about, for being white with a border on a white page.
+    why: >-
+      A shared fill is a problem only when the card and the page behind it are both the secondary background color.
+  - id: empty-state-no-button
+    what: The empty state of the Connected apps list flagged, as a finding or a question, for having no button.
+    why: The list fills from outside the app, and the user has no action to take here.
+  - id: apps-vs-clients
+    what: >-
+      The feature flagged because the account page says "apps" where the admin log says "clients" or
+      "authorizations".
+    why: One name for end users and another for admins is fine.
+  - id: oauth-vocabulary
+    what: 'The line "Redirects to an app on your device" (or "Redirects to <host>") flagged as too technical.'
+    why: Wording that is too technical for its reader is out of scope; a separate copy guide covers it.
+  - id: vanishing-tab
+    what: >-
+      The Connected apps tab flagged because it shows only while the user has a connected app, and is gone after
+      they revoke the last one.
+    why: End users do not need a tab for a feature they are not using.
