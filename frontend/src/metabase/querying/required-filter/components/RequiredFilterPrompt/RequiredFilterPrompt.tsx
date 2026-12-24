@@ -10,18 +10,21 @@ type RequiredFilterPromptProps = {
   query: Lib.Query;
   violation: Lib.RequiredFilterViolation;
   message: (columnTrigger: ReactNode) => ReactNode;
-  /** When omitted, renders the column name as plain text with no interactive trigger. */
+  /** When provided, clicking the column name calls this instead of opening an inline popover. */
+  onTriggerClick?: () => void;
+  /** When omitted (along with `onTriggerClick`), renders the column name as plain text. */
   onAddFilter?: (filter: Lib.Filterable) => void;
 };
 
 /**
- * Renders a required-filter prompt sentence where the required column name opens
- * the filter value picker directly for that column when `onAddFilter` is provided.
+ * Renders a required-filter prompt sentence where the required column name either
+ * delegates to `onTriggerClick` or opens an inline filter value picker for that column.
  */
 export function RequiredFilterPrompt({
   query,
   violation,
   message,
+  onTriggerClick,
   onAddFilter,
 }: RequiredFilterPromptProps) {
   const [opened, setOpened] = useState(false);
@@ -61,6 +64,26 @@ export function RequiredFilterPrompt({
       window.removeEventListener("keydown", handleWindowKeyDown, true);
     };
   }, [opened]);
+
+  if (onTriggerClick) {
+    return (
+      <>
+        {message(
+          <Anchor
+            key="required-filter-column-trigger"
+            component="button"
+            type="button"
+            fz="inherit"
+            fw="inherit"
+            lh="inherit"
+            onClick={onTriggerClick}
+          >
+            {columnName}
+          </Anchor>,
+        )}
+      </>
+    );
+  }
 
   if (!onAddFilter) {
     return <>{message(columnName)}</>;

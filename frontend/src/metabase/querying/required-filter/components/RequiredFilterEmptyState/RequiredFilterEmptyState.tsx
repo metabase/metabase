@@ -10,8 +10,6 @@ import { getRequiredFilterMessage } from "../../utils";
 type RequiredFilterEmptyStateProps = {
   query: Lib.Query;
   violation: Lib.RequiredFilterViolation;
-  /** Overrides the default "no default value" message when shown for another reason (e.g. an earlier notebook step preview). */
-  message?: string;
   action?: ReactNode;
 };
 
@@ -19,7 +17,6 @@ type RequiredFilterEmptyStateProps = {
 export function RequiredFilterEmptyState({
   query,
   violation,
-  message,
   action,
 }: RequiredFilterEmptyStateProps) {
   return (
@@ -30,7 +27,7 @@ export function RequiredFilterEmptyState({
         }
         spacing="sm"
         title={t`This table needs a filter`}
-        message={message ?? getRequiredFilterMessage(query, violation)}
+        message={getRequiredFilterMessage(query, violation)}
       />
       {action}
     </Stack>

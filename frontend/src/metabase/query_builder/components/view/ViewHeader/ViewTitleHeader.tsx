@@ -79,6 +79,8 @@ interface ViewTitleHeaderProps {
   onCollapseFilters: () => void;
   isShowingQuestionInfoSidebar: boolean;
   onCloseQuestionInfo: () => void;
+  isRequiredFilterPickerOpen?: boolean;
+  onRequiredFilterPickerOpenChange?: (opened: boolean) => void;
 
   updateQuestion: (question: Question, opts?: { run?: boolean }) => void;
 
@@ -114,6 +116,8 @@ export function ViewTitleHeader({
   setQueryBuilderMode,
   isShowingQuestionInfoSidebar,
   onCloseQuestionInfo,
+  isRequiredFilterPickerOpen,
+  onRequiredFilterPickerOpenChange,
   className,
   style,
 }: ViewTitleHeaderProps): React.JSX.Element {
@@ -249,9 +253,15 @@ export function ViewTitleHeader({
             />
           ) : (
             <QuestionFiltersHeader
-              expanded={areFiltersExpanded}
+              expanded={
+                areFiltersExpanded || Boolean(requiredFilter?.violation)
+              }
               question={question}
               requiredFilter={requiredFilter}
+              isRequiredFilterPickerOpen={isRequiredFilterPickerOpen}
+              onRequiredFilterPickerOpenChange={
+                onRequiredFilterPickerOpenChange
+              }
               updateQuestion={updateQuestion}
             />
           ))}
