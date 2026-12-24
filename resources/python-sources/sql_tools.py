@@ -555,10 +555,11 @@ def _find_table_replacement(table_map, db, schema, table, quoted, unquoted_case=
         db, schema, table = (_stored_name(part, was_quoted, unquoted_case)
                              for part, was_quoted in zip((db, schema, table), quoted))
     # Most specific key first: (db, schema, table), then (None, schema, table), then (None, None, table).
-    # A key without a db matches a reference in any catalog; a key with one only matches that catalog.
+    # A key without a db matches a reference in any catalog; a key with one only matches that catalog, and a key with
+    # the db "" only a reference written without a catalog.
     # Each shape is tried as written before it is tried part by part, so an exact key always wins, and keys that
     # differ only in the case of an unquoted part answer nothing rather than one of them arbitrarily.
-    shapes = ((db, schema, table), (None, schema, table), (None, None, table))
+    shapes = ((db or "", schema, table), (None, schema, table), (None, None, table))
     for key in shapes:
         replacement = table_map.get(key)
         if replacement:
@@ -657,8 +658,9 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
         sql: SQL query string
         replacements_json: JSON-encoded map with keys:
             - schemas: {old_schema: new_schema}
-            - tables: list of [[{schema?, table}, new_name], ...]. A key without a schema matches the table in any
-              schema, and a key with the schema "" only a reference written without one.
+            - tables: list of [[{db?, schema?, table}, new_name], ...]. A key without a schema matches the table in any
+              schema, and a key with the schema "" only a reference written without one. The same holds for the db,
+              which is the catalog of a reference.
             - columns: list of [[{schema?, table?, column}, new_name], ...]
             - unquoted_case: "lower" or "exact", how the database reads an unquoted table name (see `_stored_name`).
               The keys of `tables` are then stored names, and match only the references that name them. Without it, an

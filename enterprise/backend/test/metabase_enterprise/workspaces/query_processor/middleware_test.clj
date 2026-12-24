@@ -601,6 +601,34 @@
         (is (not (re-find #"`ds`\.`orders`" rewritten))
             "the canonical dataset.table is gone")))))
 
+(defn- rewrite-for-database
+  "Phase 2 rewrite of `sql` on the Database `db-id`, with `remappings` as its remap rows."
+  [db-id remappings sql]
+  (mt/with-premium-features #{:workspaces}
+    (binding [ws.remapping/*remapping-store* (ws.remapping/map-store {db-id remappings})
+              driver/*driver*                (t2/select-one-fn :engine :model/Database :id db-id)]
+      (let [called-with (atom nil)
+            mock-qp     (fn [query _rff] (reset! called-with query) :ok)
+            wrapped     (#'ws.middleware/apply-workspace-sql-remapping mock-qp)]
+        (wrapped {:database db-id :qp/compiled {:query sql}} identity)
+        (get-in @called-with [:qp/compiled :query])))))
+
+(deftest phase-2-sqlserver-reference-in-another-catalog-test
+  (when (workspaces.tu/driver-loadable? :sqlserver)
+    (mt/with-temp [:model/Database {db-id :id} {:engine :sqlserver :details {:db "AnalyticsDB"}}]
+      (let [remappings {{:db "AnalyticsDB" :schema "dbo" :table "orders"}
+                        {:db "AnalyticsDB" :schema "ws_dbo" :table "dbo__orders"}}]
+        (testing "a reference in the catalog of the connection, or without a catalog, reads the copy"
+          (are [sql rewritten] (= rewritten (rewrite-for-database db-id remappings sql))
+            "SELECT * FROM dbo.orders"             "SELECT * FROM [ws_dbo].[dbo__orders]"
+            "SELECT * FROM AnalyticsDB.dbo.orders" "SELECT * FROM AnalyticsDB.[ws_dbo].[dbo__orders]"
+            "SELECT * FROM analyticsdb.dbo.orders" "SELECT * FROM analyticsdb.[ws_dbo].[dbo__orders]"))
+        (testing "a reference in another catalog is another table, and stays as written"
+          (are [sql] (= sql (rewrite-for-database db-id remappings sql))
+            "SELECT * FROM OtherDB.dbo.orders"
+            "SELECT * FROM OtherDB..orders"
+            "SELECT OtherDB.dbo.orders.id FROM OtherDB.dbo.orders"))))))
+
 (deftest phase-2-sqlserver-two-part-reference-test
   (when (workspaces.tu/driver-loadable? :sqlserver)
     (testing "SQL Server: a two-part `dbo.orders` reference is rewritten when the remapping carries the catalog"
