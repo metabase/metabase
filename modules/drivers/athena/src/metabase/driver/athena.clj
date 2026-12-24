@@ -22,7 +22,7 @@
    [metabase.util.log :as log]
    [metabase.util.performance :refer [some select-keys mapv empty? not-empty get-in]])
   (:import
-   (java.sql Connection DatabaseMetaData Date ResultSet Time Types)
+   (java.sql Connection DatabaseMetaData Date ResultSet SQLException Time Types)
    (java.time OffsetDateTime ZonedDateTime)
    (java.util UUID)))
 
@@ -774,12 +774,20 @@
 
     ;; The connection already names the Glue database. Listing schemas would scan the whole catalog.
     :else
-    (let [tables (tables-in-schema metadata dbname catalog dbname)]
-      ;; For some metastore failures, `.getTables` returns no rows but `.getSchemas` throws. Without the exception,
-      ;; sync would deactivate every table.
-      (when (empty? tables)
-        (list-schemas metadata catalog))
-      tables)))
+    (try
+      (let [tables (tables-in-schema metadata dbname catalog dbname)]
+        ;; For some metastore failures, `.getTables` returns no rows but `.getSchemas` throws. Without the exception,
+        ;; sync would deactivate every table.
+        (when (empty? tables)
+          (list-schemas metadata catalog))
+        tables)
+      (catch SQLException e
+        ;; In this version of the JDBC driver, `.getTables` throws if the Glue database does not exist. Such a database
+        ;; has no tables. Any other failure must still fail the sync.
+        (if (some #(= (u/lower-case-en (:table_schem %)) (u/lower-case-en dbname))
+                  (list-schemas metadata catalog))
+          (throw e)
+          #{})))))
 
 (defmethod driver/describe-database* :athena
   [driver database]

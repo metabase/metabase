@@ -166,6 +166,20 @@
         (is (thrown-with-msg? SQLException #"MetadataException"
                               (#'athena/fast-active-tables :athena failing-metadata details)))))))
 
+(deftest ^:parallel fast-active-tables-get-tables-throws-test
+  (let [metadata (reify DatabaseMetaData
+                   (getSchemas [_ _catalog _pattern]
+                     (schemas-result-set [["songbirds" "AwsDataCatalog"]])))]
+    (mt/with-dynamic-fn-redefs [athena/get-tables (fn [& _] (throw (SQLException. "MetadataException")))]
+      (testing "a configured database that does not exist has no tables, even if `.getTables` throws for it"
+        (is (= #{}
+               (#'athena/fast-active-tables :athena metadata {:catalog "AwsDataCatalog" :dbname "raptors"}))))
+      (testing "a failure to read the tables of a database that exists throws"
+        (doseq [dbname ["songbirds" "SONGBIRDS"]]
+          (is (thrown-with-msg? SQLException #"MetadataException"
+                                (#'athena/fast-active-tables :athena metadata
+                                                             {:catalog "AwsDataCatalog" :dbname dbname}))))))))
+
 (deftest ^:parallel fast-active-tables-lists-schemas-of-catalog-test
   (testing "without dbname, returns the tables of every schema of the catalog, and of no other catalog"
     (let [metadata (reify DatabaseMetaData
