@@ -8,7 +8,7 @@
    [metabase.global-system.mutable-component :as mc]
    [metabase.lib.core :as lib]
    [metabase.queries.models.card :as card]
-   [metabase.search.appdb.core]
+   [metabase.search.appdb.core :as search.appdb]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
@@ -16,13 +16,19 @@
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.permissions :as search.permissions]
+   [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
+   [metabase.search.worktree :as search.worktree]
+   [metabase.system.core :as system]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
+   [metabase.util.i18n :as i18n]
    [toucan2.connection :as t2.conn]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent Executors TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -110,7 +116,7 @@
   (let [results        (fn [rows] (for [[model id score] rows] {:model model, :id id, :score score}))
         merge-by-score (fn [xs ys]
                          (map (juxt :model :id)
-                              (#'metabase.search.appdb.core/merge-by-score (results xs) (results ys))))]
+                              (#'search.appdb/merge-by-score (results xs) (results ys))))]
     (testing "two lists, each best first, interleave best first"
       (is (= [["table" 1] ["card" 1] ["table" 2] ["card" 2] ["card" 3]]
              (merge-by-score [["card" 1 8] ["card" 2 4] ["card" 3 1]] [["table" 1 9] ["table" 2 5]]))))
@@ -131,6 +137,127 @@
           (events/publish-event! :event/setting-update {:details {:key :site-locale}})
           (is (not (realized? reindex-connectable))))
         (is (nil? (deref reindex-connectable 5000 ::timed-out)))))))
+
+(deftest ^:synchronized locale-change-coalesces-concurrent-reindexes-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (let [original-locale   (or (system/site-locale) "en")
+          [loc-a loc-b]     (take 2 (remove #{original-locale} ["en_US" "es_ES" "de"]))
+          executor          (Executors/newSingleThreadExecutor)
+          orig-reindex!     search.engine/reindex!
+          first-started     (promise)
+          release-first     (promise)
+          second-done       (promise)
+          in-flight         (atom 0)
+          max-concurrent    (atom 0)
+          total-reindexes   (atom 0)
+          worktree-requests (atom 0)
+          seen-locales      (atom [])]
+      (try
+        (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
+          (mc/with-bindings {@#'search.appdb/locale-reindex-executor-component executor
+                             @#'search.appdb/locale-reindex-queued-component   false}
+            (with-redefs [search.engine/reindex!
+                          (fn [& args]
+                            (if (identical? executor @@#'search.appdb/locale-reindex-executor-component)
+                              (let [active (swap! in-flight inc)
+                                    n      (swap! total-reindexes inc)]
+                                (swap! max-concurrent max active)
+                                (try
+                                  (swap! seen-locales conj (i18n/site-locale-string))
+                                  (when (= 1 n)
+                                    (deliver first-started true)
+                                    (deref release-first 5000 ::timed-out))
+                                  (finally
+                                    (swap! in-flight dec))))
+                              (apply orig-reindex! args)))]
+              (mt/with-dynamic-fn-redefs [search.worktree/request-index-builds!
+                                          (fn [& _]
+                                            (when (>= (swap! worktree-requests inc) 2)
+                                              (deliver second-done true)))]
+                (try
+                  (system/site-locale! loc-a)
+                  (is (true? (deref first-started 5000 ::timed-out)))
+                  (doseq [locale [loc-b loc-a loc-b loc-a original-locale]]
+                    (system/site-locale! locale))
+                  (deliver release-first true)
+                  (is (true? (deref second-done 5000 ::timed-out)))
+                  (.shutdown executor)
+                  (is (.awaitTermination executor 5 TimeUnit/SECONDS))
+                  (is (= 1 @max-concurrent))
+                  (is (= 2 @total-reindexes))
+                  (is (= 2 @worktree-requests))
+                  (is (= original-locale (last @seen-locales)))
+                  (finally
+                    (deliver release-first true)
+                    (.shutdownNow executor)
+                    (.awaitTermination executor 5 TimeUnit/SECONDS)))))))
+        (finally
+          (binding [search.ingestion/*disable-updates* true]
+            (system/site-locale! original-locale)))))))
+
+(deftest ^:synchronized locale-change-skips-disabled-and-noop-updates-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (let [test-thread       (Thread/currentThread)
+          orig-reindex!     search.engine/reindex!
+          other-locale      (if (= "de" (system/site-locale)) "es_ES" "de")
+          reindexes         (atom 0)
+          worktree-requests (atom 0)]
+      (with-redefs [search.engine/reindex! (fn [& args]
+                                             (if (identical? test-thread (Thread/currentThread))
+                                               (swap! reindexes inc)
+                                               (apply orig-reindex! args)))]
+        (mt/with-dynamic-fn-redefs [search.worktree/request-index-builds! (fn [& _] (swap! worktree-requests inc))]
+          (binding [search.ingestion/*force-sync* true]
+            (testing "disabled search updates skip locale-change reindexing"
+              (binding [search.ingestion/*disable-updates* true]
+                (mt/with-temporary-setting-values [site-locale other-locale]
+                  (is (zero? @reindexes))))
+              (is (zero? @reindexes))
+              (is (zero? @worktree-requests)))
+            (testing "no-op site-locale updates skip reindexing"
+              (events/publish-event! :event/setting-update
+                                     {:details {:key :site-locale :previous-value "en" :new-value "en"}})
+              (is (zero? @reindexes))
+              (is (zero? @worktree-requests)))
+            (testing "changed site-locale or events without previous-value still reindex"
+              (events/publish-event! :event/setting-update
+                                     {:details {:key :site-locale :previous-value "en" :new-value "de"}})
+              (events/publish-event! :event/setting-update
+                                     {:details {:key :site-locale}})
+              (is (= 2 @reindexes))
+              (is (= 2 @worktree-requests)))))))))
+
+(deftest ^:synchronized locale-change-rejected-submission-clears-queued-flag-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (let [shut-down     (doto (Executors/newSingleThreadExecutor) (.shutdown))
+          executor      (Executors/newSingleThreadExecutor)
+          orig-reindex! search.engine/reindex!
+          ran?          (promise)]
+      (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
+        (mc/with-bindings {@#'search.appdb/locale-reindex-queued-component false}
+          (testing "a rejected submission is logged and releases the queued claim"
+            (mc/with-bindings {@#'search.appdb/locale-reindex-executor-component shut-down}
+              (is (true? (mt/with-log-messages-for-level [messages [metabase.search.appdb.core :error]]
+                           (events/publish-event! :event/setting-update {:details {:key :site-locale}})
+                           (boolean (some #(re-find #"Failed to submit appdb search locale-change reindex"
+                                                    (:message %))
+                                          (messages))))))))
+          (testing "a subsequent locale change still submits and runs after a rejected submission"
+            (mc/with-bindings {@#'search.appdb/locale-reindex-executor-component executor}
+              (with-redefs [search.engine/reindex!
+                            (fn [& args]
+                              (if (identical? executor @@#'search.appdb/locale-reindex-executor-component)
+                                (deliver ran? true)
+                                (apply orig-reindex! args)))]
+                (mt/with-dynamic-fn-redefs [search.worktree/request-index-builds! (constantly nil)]
+                  (try
+                    (events/publish-event! :event/setting-update {:details {:key :site-locale}})
+                    (is (true? (deref ran? 5000 ::timed-out)))
+                    (.shutdown executor)
+                    (is (.awaitTermination executor 5 TimeUnit/SECONDS))
+                    (finally
+                      (.shutdownNow executor)
+                      (.awaitTermination executor 5 TimeUnit/SECONDS))))))))))))
 
 (deftest locale-change-in-a-worktree-reindexes-the-default-worktree-test
   (when (and config/ee-available? (contains? #{:mysql :postgres} (mdb/db-type)))

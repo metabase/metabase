@@ -8,6 +8,8 @@
    [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.models.interface :as mi]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.query :as appdb.query]
@@ -30,9 +32,11 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.quick-task :as quick-task]
    [methodical.core :as methodical])
   (:import
-   (java.time OffsetDateTime)))
+   (java.time OffsetDateTime)
+   (java.util.concurrent Executors ExecutorService)))
 
 ;; Register the multimethods for each specialization
 (comment
@@ -338,21 +342,68 @@
         (log/errorf "Error during reindexing: %s" (ex-message e)))
       (throw e))))
 
+(def ^:private locale-reindex-executor-component
+  (system/mutable-component-handle ::locale-reindex-executor (constantly nil)))
+
+(defn- locale-reindex-executor
+  ^ExecutorService []
+  (system/ensure-started! locale-reindex-executor-component
+                          #(Executors/newSingleThreadExecutor (u/thread-factory "search-locale-reindex-%d"))
+                          #(.shutdownNow ^ExecutorService %)))
+
+;; True while a locale-change reindex is queued and not yet started, so rapid site-locale writes collapse to one
+;; follow-up run instead of fanning out unbounded futures across locales.
+(def ^:private locale-reindex-queued-component
+  (system/mutable-component-handle ::locale-reindex-queued (constantly false)))
+
+(defn- claim-locale-reindex! []
+  (let [[was-queued?] (mc/reset-vals! locale-reindex-queued-component true)]
+    (not was-queued?)))
+
+(defn- clear-locale-reindex-queued! []
+  (mc/reset! locale-reindex-queued-component false))
+
+(defn- run-locale-reindex! []
+  (log/info "Reindexing appdb index because the site locale changed.")
+  ;; the index holds the default worktree's rows, whichever worktree the admin works in
+  (mdb/with-default-worktree-scope
+    (with-appdb-lease "locale-change reindex"
+      (fn [] (search.engine/reindex! :search.engine/appdb {})))
+    ;; An existing index in this locale missed writes made under the previous locale.
+    (search.worktree/request-index-builds! {:rebuild? true})))
+
+(defn- request-locale-reindex! []
+  (when (claim-locale-reindex!)
+    (try
+      (quick-task/submit-task-on!
+       (locale-reindex-executor)
+       {:timeout-ms Long/MAX_VALUE}
+       (fn []
+         (clear-locale-reindex-queued!)
+         (try
+           (run-locale-reindex!)
+           (catch InterruptedException _
+             (.interrupt (Thread/currentThread)))
+           (catch Throwable e
+             (when-not (search.lease/expected-abort? e)
+               (log/error e "Failed to reindex appdb search after site locale change"))))))
+      (catch Exception e
+        (clear-locale-reindex-queued!)
+        (log/error e "Failed to submit appdb search locale-change reindex")
+        nil))))
+
 (events/derive! :event/setting-update ::settings-changed-event)
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
   [_topic event]
   ;; Metadata is keyed by locale even on databases whose tokenization does not change with it.
-  (when (and (= :site-locale (-> event :details :key)) (supported-db? (mdb/db-type)))
-    (let [reindex! (fn []
-                     (log/info "Reindexing appdb index because the site locale changed.")
-                     ;; the index holds the default worktree's rows, whichever worktree the admin works in
-                     (mdb/with-default-worktree-scope
-                       (with-appdb-lease "locale-change reindex"
-                         (fn [] (search.engine/reindex! :search.engine/appdb {})))
-                       ;; An existing index in this locale missed writes made under the previous locale.
-                       (search.worktree/request-index-builds! {:rebuild? true})))]
+  (let [{setting-key :key, :keys [previous-value new-value] :as details} (:details event)]
+    (when (and (= :site-locale setting-key)
+               (not search.ingestion/*disable-updates*)
+               (or (not (contains? details :previous-value))
+                   (not= previous-value new-value))
+               (supported-db? (mdb/db-type)))
       (if search.ingestion/*force-sync*
-        (reindex!)
-        ;; The event fires inside the settings transaction, whose dynamic bindings a future would inherit.
-        (mdb/do-after-commit #(future (reindex!)))))))
+        (run-locale-reindex!)
+        ;; The event fires inside the settings transaction, whose dynamic bindings a background worker must not inherit.
+        (mdb/do-after-commit request-locale-reindex!)))))
