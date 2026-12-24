@@ -26,7 +26,10 @@ export { useIsNavigationHeld } from "./route-leave-guards";
  *
  * @see https://reactrouter.com/7.18.1/api/hooks/useBlocker
  */
-export function useRouteLeaveBlocker(shouldBlock: BlockerFunction): Blocker {
+export function useRouteLeaveBlocker(
+  shouldBlock: BlockerFunction,
+  { checksOwnRoute }: { checksOwnRoute?: () => boolean } = {},
+): Blocker {
   const id = useId();
   const basePath = useRoutePathname();
 
@@ -35,8 +38,15 @@ export function useRouteLeaveBlocker(shouldBlock: BlockerFunction): Blocker {
   // it would drop the guard for the moment a navigation could land in.
   const latestShouldBlock = useRef(shouldBlock);
   latestShouldBlock.current = shouldBlock;
+  const latestChecksOwnRoute = useRef(checksOwnRoute);
+  latestChecksOwnRoute.current = checksOwnRoute;
 
-  return useGuardedBlocker(id, latestShouldBlock, basePath);
+  return useGuardedBlocker(
+    id,
+    latestShouldBlock,
+    basePath,
+    latestChecksOwnRoute,
+  );
 }
 
 /**

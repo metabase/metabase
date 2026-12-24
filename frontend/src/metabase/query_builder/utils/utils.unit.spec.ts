@@ -3,6 +3,7 @@ import { createMockLocation } from "__support__/state";
 import { getNextId } from "__support__/utils";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import type { DraftQuestionBuilder } from "metabase/metadata-store";
+import { NavigationType } from "metabase/router";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
@@ -15,7 +16,11 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { getTableUrlForPristineQuestion, isNavigationAllowed } from ".";
+import {
+  getTableUrlForPristineQuestion,
+  isNavigationAllowed,
+  isQueryBuilderUrlUpdate,
+} from ".";
 
 const structuredQuery = Lib.createTestJsQuery(
   SAMPLE_PROVIDER,
@@ -748,5 +753,59 @@ describe("getTableUrlForPristineQuestion", () => {
     expect(
       getTableUrlForPristineQuestion(native, buildDraftQuestion),
     ).toBeNull();
+  });
+});
+
+describe("isQueryBuilderUrlUpdate", () => {
+  const card = createMockCard();
+  const currentState = { card, cardId: card.id, questionVisitId: "visit-1" };
+  const updateLocation = createMockLocation({
+    pathname: "/question/1",
+    state: { ...currentState },
+  });
+
+  it.each([NavigationType.Push, NavigationType.Replace])(
+    "accepts a %s that the builder made for the current card",
+    (historyAction) => {
+      expect(
+        isQueryBuilderUrlUpdate(updateLocation, historyAction, currentState),
+      ).toBe(true);
+    },
+  );
+
+  it("rejects Back and Forward to an entry of the same card", () => {
+    expect(
+      isQueryBuilderUrlUpdate(updateLocation, NavigationType.Pop, currentState),
+    ).toBe(false);
+  });
+
+  it("rejects an equal copy of the card, as an older entry has", () => {
+    const staleLocation = createMockLocation({
+      state: { ...currentState, card: { ...card } },
+    });
+    expect(
+      isQueryBuilderUrlUpdate(staleLocation, NavigationType.Push, currentState),
+    ).toBe(false);
+  });
+
+  it("rejects a link without builder state, or a state without a visit", () => {
+    expect(
+      isQueryBuilderUrlUpdate(
+        createMockLocation({ pathname: "/question" }),
+        NavigationType.Push,
+        currentState,
+      ),
+    ).toBe(false);
+    const stateWithoutVisit = { card };
+    expect(
+      isQueryBuilderUrlUpdate(
+        createMockLocation({ state: stateWithoutVisit }),
+        NavigationType.Push,
+        stateWithoutVisit,
+      ),
+    ).toBe(false);
+    expect(
+      isQueryBuilderUrlUpdate(updateLocation, NavigationType.Push, null),
+    ).toBe(false);
   });
 });

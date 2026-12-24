@@ -4,15 +4,18 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 
+import { useBeforeUnload } from "metabase/common/hooks/use-before-unload";
 import { OverlayStackItem } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
 import { CloseModal } from "../../../components/expressions/Editor/CloseModal";
+import { UnappliedNotebookDraftContext } from "../../unapplied-draft";
 
 import type {
   EditorFocusRequest,
@@ -83,11 +86,14 @@ export function NotebookEditorProvider({
     [activeEditor, runAfterDiscard, setIsDirty],
   );
 
+  const focusActiveEditor = useCallback(
+    () => setFocusRequest({ session: sessionRef.current }),
+    [],
+  );
+
   const handleKeepEditing = () => {
     setPendingAction(null);
-    if (activeEditor !== null) {
-      setFocusRequest({ session: activeEditor.session });
-    }
+    focusActiveEditor();
   };
 
   const handleDiscard = () => {
@@ -96,6 +102,21 @@ export function NotebookEditorProvider({
     closeEditor();
     action?.();
   };
+
+  const registerUnappliedDraft = useContext(UnappliedNotebookDraftContext);
+  useEffect(
+    () =>
+      registerUnappliedDraft?.({
+        hasChanges: () => isDirtyRef.current,
+        discard: closeEditor,
+        keepEditing: focusActiveEditor,
+        cancelPendingAction: () => setPendingAction(null),
+      }),
+    [registerUnappliedDraft, closeEditor, focusActiveEditor],
+  );
+  useBeforeUnload(
+    registerUnappliedDraft !== null && isDirty && activeEditor !== null,
+  );
 
   useHostDialogGuard({
     rootRef,

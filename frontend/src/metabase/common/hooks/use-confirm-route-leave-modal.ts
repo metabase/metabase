@@ -1,6 +1,10 @@
 import { useCallback } from "react";
 
-import { type Location, useRouteLeaveBlocker } from "metabase/router";
+import {
+  type Location,
+  type NavigationType,
+  useRouteLeaveBlocker,
+} from "metabase/router";
 
 import { useBeforeUnload } from "./use-before-unload";
 
@@ -13,7 +17,12 @@ interface UseConfirmLeaveModalInput {
   // against a render that has not committed the latest dirty state yet and slip
   // through unblocked (metabase#76382). A caller that reads its dirty state from
   // a live source (the redux store) at call time is immune to that race.
-  isBlocking?: (location: Location | undefined) => boolean;
+  isBlocking?: (
+    location: Location | undefined,
+    historyAction: NavigationType,
+  ) => boolean;
+  // Lets `isBlocking` also decide on destinations within the current route.
+  checksOwnRoute?: () => boolean;
 }
 
 interface UseConfirmLeaveModalResult {
@@ -38,13 +47,16 @@ export const useConfirmRouteLeaveModal = ({
   isEnabled,
   isLocationAllowed = BLOCK_EVERY_LOCATION,
   isBlocking,
+  checksOwnRoute,
 }: UseConfirmLeaveModalInput): UseConfirmLeaveModalResult => {
   useBeforeUnload(isEnabled);
 
-  const blocker = useRouteLeaveBlocker(({ nextLocation }) =>
-    isBlocking
-      ? isBlocking(nextLocation)
-      : isEnabled && !isLocationAllowed(nextLocation),
+  const blocker = useRouteLeaveBlocker(
+    ({ nextLocation, historyAction }) =>
+      isBlocking
+        ? isBlocking(nextLocation, historyAction)
+        : isEnabled && !isLocationAllowed(nextLocation),
+    { checksOwnRoute },
   );
 
   // The blocker holds the attempted navigation, so confirming resumes it and

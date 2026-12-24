@@ -21,6 +21,9 @@ interface Guard {
   // navigation leaves that route's subtree, so a guard with a base path does not
   // fire for destinations that stay under it.
   basePath?: string;
+  // Asked on each navigation. While it returns true, destinations under
+  // `basePath` reach `shouldBlock` too.
+  checksOwnRoute?: RefObject<(() => boolean) | undefined>;
 }
 
 function staysWithin(basePath: string | undefined, pathname: string): boolean {
@@ -40,8 +43,11 @@ function findBlockingGuard(
   args: BlockerArgs,
   answered: Set<string>,
 ): string | null {
-  for (const [id, { shouldBlock, basePath }] of guards) {
-    if (answered.has(id) || staysWithin(basePath, args.nextLocation.pathname)) {
+  for (const [id, { shouldBlock, basePath, checksOwnRoute }] of guards) {
+    const isExempt =
+      staysWithin(basePath, args.nextLocation.pathname) &&
+      !checksOwnRoute?.current?.();
+    if (answered.has(id) || isExempt) {
       continue;
     }
     if (shouldBlock.current?.(args)) {
@@ -246,6 +252,7 @@ export function useGuardedBlocker(
   id: string,
   shouldBlock: RefObject<BlockerFunction>,
   basePath: string | undefined,
+  checksOwnRoute?: RefObject<(() => boolean) | undefined>,
 ): Blocker {
   const context = useContext(RouteLeaveGuardsContext);
   const registerGuard = context?.registerGuard;
@@ -254,8 +261,8 @@ export function useGuardedBlocker(
   // synchronously before any use(Layout)Effect in new components runs, as they
   // can navigate themselves and would otherwise be blocked by this guard.
   useLayoutEffect(
-    () => registerGuard?.(id, { shouldBlock, basePath }),
-    [registerGuard, id, shouldBlock, basePath],
+    () => registerGuard?.(id, { shouldBlock, basePath, checksOwnRoute }),
+    [registerGuard, id, shouldBlock, basePath, checksOwnRoute],
   );
 
   return useMemo<Blocker>(() => {

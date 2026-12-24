@@ -22,8 +22,13 @@ import {
   getUser,
   getUserIsAdmin,
 } from "metabase/current-user";
+import { getIsWebApp } from "metabase/embedding/selectors";
 import { usePageTitleWithLoadingTime } from "metabase/hooks/use-page-title";
 import { VISUALIZATION_SLOW_TIMEOUT } from "metabase/querying/constants";
+import {
+  type UnappliedNotebookDraft,
+  UnappliedNotebookDraftContext,
+} from "metabase/querying/notebook/unapplied-draft";
 import { connect, useSelector, useStore } from "metabase/redux";
 import {
   editSummary,
@@ -33,6 +38,7 @@ import {
 import type { QueryBuilderUIControls, State } from "metabase/redux/store";
 import {
   type Location,
+  type NavigationType,
   useLocation,
   useNavigate,
   useNavigationType,
@@ -154,7 +160,7 @@ import {
   getZoomedObjectRowIndex,
   isResultsMetadataDirty,
 } from "../store/selectors";
-import { isNavigationAllowed } from "../utils";
+import { isNavigationAllowed, isQueryBuilderUrlUpdate } from "../utils";
 
 import { useCreateQuestion } from "./use-create-question";
 import { useRegisterQueryBuilderMetabotContext } from "./use-register-query-builder-metabot-context";
@@ -512,18 +518,58 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
   const isCallbackScheduledRef = useRef(isCallbackScheduled);
   isCallbackScheduledRef.current = isCallbackScheduled;
 
+  const isWebApp = useSelector(getIsWebApp);
+  const unappliedDraftRef = useRef<UnappliedNotebookDraft | null>(null);
+  const registerUnappliedDraft = useCallback(
+    (draft: UnappliedNotebookDraft) => {
+      unappliedDraftRef.current = draft;
+      return () => {
+        if (unappliedDraftRef.current === draft) {
+          unappliedDraftRef.current = null;
+        }
+      };
+    },
+    [],
+  );
+  const hasUnappliedDraft = useCallback(
+    () => unappliedDraftRef.current?.hasChanges() ?? false,
+    [],
+  );
+  const discardUnappliedDraft = useCallback(
+    () => unappliedDraftRef.current?.discard(),
+    [],
+  );
+  const handleLeaveConfirmOpenChange = useCallback((opened: boolean) => {
+    if (opened) {
+      unappliedDraftRef.current?.cancelPendingAction();
+    }
+  }, []);
+  const keepEditingUnappliedDraft = useCallback(() => {
+    if (hasUnappliedDraft()) {
+      unappliedDraftRef.current?.keepEditing();
+    }
+  }, [hasUnappliedDraft]);
+
   // Decide blocking from the store at call time, not from values captured in
   // render. React 19 can run a Back navigation against a render that has not
   // committed the freshly-dirtied question yet, so a render-captured decision
   // reads the question as clean and lets the navigation through without the
   // discard prompt (metabase#76382).
   const isBlocking = useCallback(
-    (location?: Location) => {
+    (location: Location | undefined, historyAction: NavigationType) => {
       const state = store.getState();
-      if (
-        !getShouldShowUnsavedChangesWarning(state) ||
-        isCallbackScheduledRef.current
-      ) {
+      if (isCallbackScheduledRef.current) {
+        return false;
+      }
+      // a draft lives only in the mounted editor, so only the builder's own URL sync keeps it
+      if (hasUnappliedDraft()) {
+        return !isQueryBuilderUrlUpdate(
+          location,
+          historyAction,
+          state.qb.currentState,
+        );
+      }
+      if (!getShouldShowUnsavedChangesWarning(state)) {
         return false;
       }
       return !isNavigationAllowed({
@@ -532,7 +578,7 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
         isNewQuestion: !getOriginalQuestion(state),
       });
     },
-    [store],
+    [store, hasUnappliedDraft],
   );
 
   const handleCmdEnter = () => {
@@ -544,7 +590,9 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
   useHotkeys([["mod+Enter", handleCmdEnter]], []);
 
   return (
-    <>
+    <UnappliedNotebookDraftContext.Provider
+      value={isWebApp ? registerUnappliedDraft : null}
+    >
       <View
         {...props}
         onChangeLocation={navigate}
@@ -566,8 +614,12 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
       <LeaveRouteConfirmModal
         isEnabled={shouldShowUnsavedChangesWarning && !isCallbackScheduled}
         isBlocking={isBlocking}
+        checksOwnRoute={hasUnappliedDraft}
+        onConfirm={discardUnappliedDraft}
+        onClose={keepEditingUnappliedDraft}
+        onOpenChange={handleLeaveConfirmOpenChange}
       />
-    </>
+    </UnappliedNotebookDraftContext.Provider>
   );
 }
 

@@ -5,6 +5,7 @@ export {
   type NavLinkRenderProps,
   matchPath,
   Navigate,
+  NavigationType,
   Outlet,
   Route,
   useInRouterContext,

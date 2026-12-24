@@ -4,9 +4,14 @@ import _ from "underscore";
 
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import type { DraftQuestionBuilder } from "metabase/metadata-store";
-import type { DatasetEditorTab, QueryBuilderMode } from "metabase/redux/store";
-import type { Location } from "metabase/router";
+import type {
+  DatasetEditorTab,
+  QueryBuilderMode,
+  QueryBuilderState,
+} from "metabase/redux/store";
+import { type Location, NavigationType } from "metabase/router";
 import * as Urls from "metabase/urls";
+import { isEmpty } from "metabase/utils/validate";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type {
@@ -204,6 +209,34 @@ export const isNavigationAllowed = ({
   }
 
   return true;
+};
+
+/**
+ * Whether `updateUrl` made this navigation for the current card, so the query builder
+ * keeps showing it. Back and Forward never count, because they restore an older entry.
+ */
+export const isQueryBuilderUrlUpdate = (
+  location: Location | undefined,
+  historyAction: NavigationType,
+  currentState: QueryBuilderState["currentState"],
+) => {
+  const visitId = currentState?.questionVisitId;
+  if (
+    historyAction === NavigationType.Pop ||
+    currentState === null ||
+    isEmpty(visitId)
+  ) {
+    return false;
+  }
+  const state: unknown = location?.state;
+  return (
+    typeof state === "object" &&
+    state !== null &&
+    "questionVisitId" in state &&
+    "card" in state &&
+    state.questionVisitId === visitId &&
+    state.card === currentState.card
+  );
 };
 
 const WRITABLE_MBQL_COLUMN_PROPERTIES = [
