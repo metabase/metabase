@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: "bun"
+    directories:
+      - "/"
+      - "/release"
+    schedule:
+      interval: "weekly"
+    # Keep this equal to or longer than `minimumReleaseAge` in bunfig.toml.
+    cooldown:
+      default-days: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
