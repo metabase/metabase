@@ -675,25 +675,26 @@
                        :name      (:name target)
                        :recorded? (:recorded? copy)}))))
 
-(mu/defn record-copy! :- :nil
-  "Make SQL in the current worktree read `target`, a result of [[redirect-target]] that a run has written, instead of the
-  table it is a copy of. Does nothing for a target that is no copy."
-  [{:keys [copy-of] :as target} :- ::transforms-base.schema/transform-target]
-  (when copy-of
-    (table-remapping/record-copy! (:table-id copy-of) (assoc (select-keys target [:schema :name])
-                                                             :recorded? (:recorded? copy-of))))
-  nil)
-
 (mu/defn- sync-target-copy! :- :metabase.warehouse-schema.schema/table
-  "The Table that `target`, a copy in a remote sync worktree, stands for, with the Fields of the copy when the warehouse
-  has no other table for it. A Table with a table of its own keeps the Fields the main app reads."
-  [{driver :engine :as database} :- ::lib.schema.metadata/database
-   {:keys [copy-of] :as target}  :- ::transforms-base.schema/transform-target]
-  (let [main-table (select-keys copy-of [:schema :name])
-        table      (ensure-target-table! database (merge target main-table))]
-    (when-not (driver/table-exists? driver database main-table)
-      (sync/sync-fields-from-copy! table (select-keys target [:schema :name])))
+  "Make SQL in the current worktree read `target`, a copy that a run has written, instead of the table it is a copy of,
+  and the worktree show the columns of the copy. Returns the Table that the copy stands for."
+  [database                     :- ::lib.schema.metadata/database
+   {:keys [copy-of] :as target} :- ::transforms-base.schema/transform-target]
+  (let [table (ensure-target-table! database (merge target (select-keys copy-of [:schema :name])))
+        copy  (select-keys target [:schema :name])]
+    (table-remapping/record-copy! (:id table)
+                                  (assoc copy :recorded? (:recorded? copy-of))
+                                  (sync/sync-fields-from-copy! table copy))
     table))
+
+(mu/defn record-new-copy! :- :nil
+  "Make SQL in the current worktree read `target`, a result of [[redirect-target]] that a run has written, instead of the
+  table it is a copy of. Does nothing for a target that is no copy, or a copy that SQL reads already."
+  [database-id                  :- ::lib.schema.id/database
+   {:keys [copy-of] :as target} :- ::transforms-base.schema/transform-target]
+  (when (and copy-of (not (:recorded? copy-of)))
+    (sync-target-copy! (driver.u/lib-database database-id) target))
+  nil)
 
 (mu/defn sync-target!
   "Sync target of a transform"

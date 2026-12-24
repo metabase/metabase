@@ -111,7 +111,7 @@
               (mdb/with-worktree-scope worktree-id
                 (search/build-worktree-index!)
                 (doseq [[table-id copy] {inactive-id "copy_1", active-id "copy_2"}]
-                  (table-remapping/record-copy! table-id {:schema "mb__isolation__1", :name copy, :recorded? false}))
+                  (table-remapping/record-copy! table-id {:schema "mb__isolation__1", :name copy, :recorded? false} #{}))
                 (testing "the worktree's index has the Table that is active only there"
                   (is (= #{(str inactive-id)}
                          (t2/select-fn-set :model_id (search.index/active-table)

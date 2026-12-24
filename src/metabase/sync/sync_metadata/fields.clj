@@ -41,6 +41,7 @@
   (:require
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.db :as sync.db]
    [metabase.sync.fetch-metadata :as fetch-metadata]
@@ -49,7 +50,6 @@
    [metabase.sync.sync-metadata.fields.sync-instances :as sync-instances]
    [metabase.sync.sync-metadata.fields.sync-metadata :as sync-metadata]
    [metabase.sync.util :as sync-util]
-   [metabase.table-remapping.core :as table-remapping]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -287,19 +287,23 @@
                      (sync-util/sync-schemas database))
           (sync! (fetch-metadata/fields-metadata database)))))))
 
-(mu/defn sync-fields-from-copy!
-  "Sync the Fields of `table`, which the warehouse has only a copy of, from the warehouse table that `copy` names."
+(mu/defn sync-fields-from-copy! :- [:set ::lib.schema.id/field]
+  "The ids of the Fields of `table` that stand for the columns of `copy`, a warehouse table that a remote sync worktree
+  reads instead of it. A column without a Field gets an inactive one, and the metadata of inactive Fields is updated
+  from the copy. Active Fields, which the main app shows, are left alone."
   [table :- ::warehouse-schema.schema/table
    copy  :- [:map {:closed true} [:schema :string] [:name :string]]]
-  (sync-util/with-error-handling (format "Error syncing Fields for Table ''%s''" (sync-util/name-for-logging table))
-    (let [database   (driver.u/lib-database (:db_id table))
-          copy-table (merge table copy)]
-      (sync-and-update! database table (-> (fetch-metadata/table-fields-metadata database copy-table)
-                                           (fetch-metadata/include-nested-fields-for-table database copy-table))))))
+  (let [database    (driver.u/lib-database (:db_id table))
+        copy-table  (merge table copy)
+        db-metadata (limit-fields-to-sync table (-> (fetch-metadata/table-fields-metadata database copy-table)
+                                                    (fetch-metadata/include-nested-fields-for-table database copy-table)))
+        fields      (sync-instances/fields-of-copy! table db-metadata)]
+    (sync-metadata/update-metadata! database table db-metadata
+                                    (fields.our-metadata/fields->our-metadata (into [] (remove :active) fields)))
+    (into #{} (map :id) fields)))
 
 (mu/defn sync-fields-for-table!
-  "Sync the Fields of `table` into the application database. A Table that the warehouse has no columns of, but a remote
-  sync worktree has a copy of, keeps the Fields it has."
+  "Sync the Fields of `table` into the application database."
   ([table :- ::warehouse-schema.schema/table]
    (sync-fields-for-table! (driver.u/lib-database (:db_id table)) table))
 
@@ -312,7 +316,4 @@
            ;; Also this should be a driver method, not a sql-jdbc.sync method
            db-metadata (fetch-metadata/include-nested-fields-for-table db-metadata database table)]
        {:total-fields   (count db-metadata)
-        :updated-fields (if (and (empty? db-metadata)
-                                 (contains? (table-remapping/remapped-table-ids (u/the-id database)) (u/the-id table)))
-                          0
-                          (sync-and-update! database table db-metadata))}))))
+        :updated-fields (sync-and-update! database table db-metadata)}))))

@@ -44,15 +44,34 @@
                     :group-by [:t.db_id :table_remapping.to_schema]
                     :order-by [[:t.db_id :asc]]})))
 
-(mu/defn remapping :- [:maybe [:map [:to_schema :string] [:to_table :string]]]
+(mu/defn remapping :- [:maybe [:map [:id pos-int?] [:to_schema :string] [:to_table :string]]]
   "The remapping of the Table with `table-id` in the current worktree, or nil."
   [table-id :- ::lib.schema.id/table]
   (t2/select-one :model/TableRemapping :table_id table-id))
 
-(mu/defn insert-remapping! :- :int
-  "Insert `row`, returning the number of rows inserted."
+(mu/defn insert-remapping! :- pos-int?
+  "Insert `row`, returning its id."
   [row :- ::table-remapping.schema/table-remapping.create]
-  (t2/insert! :model/TableRemapping row))
+  (t2/insert-returning-pk! :model/TableRemapping row))
+
+(mu/defn remapping-field-ids :- [:set ::lib.schema.id/field]
+  "The ids of the Fields of the columns of the copy with `remapping-id`."
+  [remapping-id :- pos-int?]
+  (or (t2/select-fn-set :field_id :model/TableRemappingField :table_remapping_id remapping-id) #{}))
+
+(mu/defn delete-remapping-fields! :- :nil
+  "Delete the rows of the Fields with `field-ids` from the copy with `remapping-id`."
+  [remapping-id :- pos-int?
+   field-ids    :- [:set ::lib.schema.id/field]]
+  (doseq [ids (partition-all 1000 field-ids)]
+    (t2/delete! :model/TableRemappingField :table_remapping_id remapping-id :field_id [:in ids])))
+
+(mu/defn insert-remapping-fields! :- :nil
+  "Insert a row for each of the Fields with `field-ids` in the copy with `remapping-id`."
+  [remapping-id :- pos-int?
+   field-ids    :- [:set ::lib.schema.id/field]]
+  (doseq [ids (partition-all 1000 field-ids)]
+    (t2/insert! :model/TableRemappingField (for [id ids] {:table_remapping_id remapping-id, :field_id id}))))
 
 (mu/defn active-table-names-in-schema :- [:set :string]
   "The set of those of `table-names` that name an active Table of the Database with `database-id` in `schema`."

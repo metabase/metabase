@@ -40,9 +40,9 @@
 
 (defenterprise record-copy!
   "Make SQL that runs in the current worktree read `_copy`, a result of [[copy-of-table]] that exists by now, instead of
-  the Table with `_table-id`. Does nothing for a copy that SQL reads already."
+  the Table with `_table-id`, whose Fields in the worktree are those with `_field-ids`, one for each column of the copy."
   metabase-enterprise.table-remapping.core
-  [_table-id _copy]
+  [_table-id _copy _field-ids]
   nil)
 
 (defenterprise remapped-table-ids

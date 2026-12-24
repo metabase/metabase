@@ -108,11 +108,11 @@
 
 (defenterprise record-copy!
   "Make SQL that runs in the current worktree read `copy` instead of the Table with `table-id`, which search in the
-  worktree finds from now on."
+  worktree finds from now on, and the Fields with `field-ids` those of the Table there."
   :feature :none
-  [table-id {:keys [schema recorded?] table-name :name}]
+  [table-id {:keys [schema recorded?] table-name :name} field-ids]
+  (table-remapping/save-table-remapping! {:table_id table-id, :to_schema schema, :to_table table-name} field-ids)
   (when-not recorded?
-    (table-remapping/create-table-remapping! {:table_id table-id, :to_schema schema, :to_table table-name})
     (search/bulk-update! [(t2/instance :model/Table {:id table-id})])))
 
 (mu/defn drop-isolation-schemas! :- :nil

@@ -180,7 +180,8 @@
              (json-in origin)))}))
 
 (def ^:private field-transforms
-  {:base_type          transform-field-base-type
+  {:active             mi/transform-boolean
+   :base_type          transform-field-base-type
    :effective_type     transform-field-effective-type
    :coercion_strategy  transform-field-coercion-strategy
    :semantic_type      transform-field-semantic-type
