@@ -1,5 +1,6 @@
 (ns metabase-enterprise.replacement.source-swap-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [medley.core :as m]
    [metabase-enterprise.dependencies.events]
@@ -10,7 +11,9 @@
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.query-processor :as qp]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -84,6 +87,31 @@
                                                   [:table (mt/id :orders)])
             (is (= "WITH x AS (SELECT * FROM \"PUBLIC\".\"ORDERS\") SELECT COUNT(*) FROM x"
                    (lib/raw-native-query (:dataset_query (t2/select-one :model/Card :id card-id)))))))))))
+
+(deftest ^:mb/driver-tests card-swap-source!-native-query-quoted-name-in-another-case-test
+  (testing "on SQL Server, which ignores case in a quoted name, a native card that quotes the table in another case reads
+           the new table after the swap"
+    (mt/test-driver :sqlserver
+      (mt/with-premium-features #{:dependencies}
+        (mt/with-test-user :rasta
+          (let [mp         (mt/metadata-provider)
+                other-case (fn [table-id]
+                             (let [{schema :schema table :name} (lib.metadata/table mp table-id)]
+                               (str "[" (u/upper-case-en schema) "].[" (u/upper-case-en table) "]")))
+                count-sql  (fn [table-id] (str "SELECT COUNT(*) FROM " (other-case table-id)))
+                row-count  (fn [query] (-> (qp/process-query query) mt/rows ffirst long))
+                reviews    (row-count (lib/native-query mp (count-sql (mt/id :reviews))))
+                orders     (:name (lib.metadata/table mp (mt/id :orders)))]
+            (testing "control: the name is quoted in another case than the stored one"
+              (is (not= orders (u/upper-case-en orders))))
+            (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/native-query mp (count-sql (mt/id :orders)))}]
+              (replacement.field-refs/upgrade-field-refs! [:card card-id])
+              (replacement.source-swap/swap-source! [:card card-id]
+                                                    [:table (mt/id :orders)]
+                                                    [:table (mt/id :reviews)])
+              (let [query (:dataset_query (t2/select-one :model/Card :id card-id))]
+                (is (not (str/includes? (lib/raw-native-query query) (u/upper-case-en orders))))
+                (is (= reviews (row-count query)))))))))))
 
 (deftest card-swap-source!-native-query-preserves-result-metadata-test
   (testing "swap-source! should preserve `:result_metadata` for native queries"

@@ -182,10 +182,11 @@
 
 (mu/defn replace-tables :- :string
   "`sql` reading from the temp tables of `replacements` instead of the tables they replace, and every other character
-  as written. A replaced table in FROM or a JOIN that has no alias takes its own name as its alias, quoted when the
-  database reserves the name, so a column qualified by the table's name still resolves; a qualifier that also names
-  the schema loses the schema. When `sql` writes a table that has no alias, no unaliased reference to a table of that
-  name in that statement gets an alias, and each column qualified by that name is qualified by the temp table's name.
+  as written. A table name, quoted or not, matches a table of `replacements` in any case. A replaced table in FROM or
+  a JOIN that has no alias takes its own name as its alias, quoted when the database reserves the name, so a column
+  qualified by the table's name still resolves; a qualifier that also names the schema loses the schema. When `sql`
+  writes a table that has no alias, no unaliased reference to a table of that name in that statement gets an alias,
+  and each column qualified by that name is qualified by the temp table's name.
 
   With `output-token`, every occurrence of it, whitespace inside its braces allowed, first becomes [[output-name]],
   string literals included.
@@ -206,10 +207,13 @@
     replacements :- ::table-replacements
     output-token :- [:maybe ::output-token]
     source-label :- [:maybe :string]]
+   ;; A test compares the tables it stands in for with those a query reads case aside (see
+   ;; `data-testing.u/fold-identifier`), so a name in any case, quoted or not, is replaced.
    (let [{swapped :sql :keys [reason detail]} (sql-tools/swap-tables driver
                                                                      (cond-> sql
                                                                        output-token (replace-output-token output-token))
-                                                                     replacements)]
+                                                                     replacements
+                                                                     {:name-case :insensitive})]
      (or swapped
          (throw (unreplaceable-reference reason detail source-label))))))
 

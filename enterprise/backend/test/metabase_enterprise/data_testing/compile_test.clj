@@ -234,6 +234,18 @@
     (is (= {:query "SELECT '?' AS \"?\", ? AS id /* ? */" :params ["x"]}
            (rewrite {:query "SELECT '?' AS \"?\", ? AS id /* ? */" :params ["x"]})))))
 
+(deftest replace-tables-matches-a-table-name-in-any-case-test
+  (testing "a table name in another case is replaced, quoted or not, as the test compares tables case aside"
+    (doseq [[driver sql expected] [[:postgres  "SELECT id FROM PUBLIC.Orders"         "SELECT id FROM mb_tmp AS Orders"]
+                                   [:postgres  "SELECT id FROM \"Public\".\"Orders\"" "SELECT id FROM \"mb_tmp\" AS \"Orders\""]
+                                   [:sqlserver "SELECT id FROM PUBLIC.Orders"         "SELECT id FROM mb_tmp AS Orders"]
+                                   [:sqlserver "SELECT id FROM [Public].[Orders]"     "SELECT id FROM [mb_tmp] AS [Orders]"]]]
+      (testing (str driver " " sql)
+        (is (= expected
+               (data-testing.compile/replace-tables driver sql
+                                                    {{:schema "public" :table "orders"}
+                                                     {:db nil :schema nil :table "mb_tmp"}})))))))
+
 (deftest replace-tables-refuses-a-reference-it-cannot-replace-in-the-text-test
   (let [refusal (fn [sql replacements]
                   (try
