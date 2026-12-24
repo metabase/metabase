@@ -2,6 +2,7 @@
   "What `POST /api/notification/send`, the send of an alert or a dashboard subscription that is not saved, must deliver.
   Each test asserts the correct behavior."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
@@ -25,20 +26,24 @@
   (body "notification/card" (merge {:send_condition "has_result" :send_once false} payload) handlers))
 
 (defn- emailed!
-  "The status of `request!`, a function that makes a request and returns its response, and the addresses that got an email."
-  [request!]
+  "The status of `request!`, a function that makes a request and returns its response, and the addresses that got an
+  email whose subject holds `title`, the name of the question or the dashboard that the request sends. Metabase sends
+  other emails in the background, such as \"You set up an alert\"."
+  [title request!]
   (let [status (volatile! nil)
         sent   (notification.tu/with-channel-fixtures [:channel/email]
                  (notification.tu/with-captured-channel-send!
                    (vreset! status (:status (request!)))))]
-    [@status (into #{} (mapcat :recipients) (:channel/email sent))]))
+    [@status (into #{}
+                   (comp (filter #(str/includes? (str (:subject %)) title)) (mapcat :recipients))
+                   (:channel/email sent))]))
 
 (deftest send-now-with-a-deactivated-recipient-test
   (testing "\"Send now\" sends to the active recipients, and to nobody else, after another recipient is deactivated"
     (mt/with-premium-features #{}
       (notification.tu/with-card-notification
-        [{{card-id :card_id} :payload} {}]
-        (mt/with-temp [:model/Dashboard     {dash-id :id}     {}
+        [{{card-id :card_id} :payload} {:card {:name "Orders by month"}}]
+        (mt/with-temp [:model/Dashboard     {dash-id :id}     {:name "Orders by month"}
                        :model/DashboardCard {dashcard-id :id} {:dashboard_id dash-id :card_id card-id}]
           (notification.tu/with-notification-cleanup!
             (doseq [[kind request-body] {"an alert"                 (partial alert-body {:card_id card-id})
@@ -57,29 +62,29 @@
                         send-now   #(request "notification/send" (request-body handlers))
                         send-saved #(request (format "notification/%d/send" id) {})]
                     (testing "control: with both recipients active, both get the email"
-                      (is (= [200 #{"rasta@metabase.com" other-email}] (emailed! send-now))))
+                      (is (= [200 #{"rasta@metabase.com" other-email}] (emailed! "Orders by month" send-now))))
                     (mt/user-http-request :crowberto :delete 200 (format "user/%d" other-id))
                     (testing "the send of the saved one"
-                      (is (= [200 #{"rasta@metabase.com"}] (emailed! send-saved))))
+                      (is (= [200 #{"rasta@metabase.com"}] (emailed! "Orders by month" send-saved))))
                     (testing "the send of the form"
-                      (is (= [200 #{"rasta@metabase.com"}] (emailed! send-now))))
+                      (is (= [200 #{"rasta@metabase.com"}] (emailed! "Orders by month" send-now))))
                     (testing "a send whose one recipient is deactivated emails nobody"
-                      (is (= #{} (second (emailed! #(request "notification/send"
-                                                             (request-body [{:channel_type "channel/email"
-                                                                             :recipients   [(user-recipient other-id)]}])))))))))))))))))
+                      (is (= #{} (second (emailed! "Orders by month" #(request "notification/send"
+                                                                               (request-body [{:channel_type "channel/email"
+                                                                                               :recipients   [(user-recipient other-id)]}])))))))))))))))))
 
 (deftest send-of-an-unsaved-send-once-alert-test
   (testing "POST /api/notification/send of an alert that is to be sent only once sends it, and answers that it did"
     (notification.tu/with-card-notification
-      [{{card-id :card_id} :payload} {}]
+      [{{card-id :card_id} :payload} {:card {:name "Orders by month"}}]
       (doseq [send-once? [false true]]
         (testing (str (when-not send-once? "control: ") "send_once " send-once?)
           (is (= [200 #{"crowberto@metabase.com"}]
-                 (emailed! #(mt/user-http-request-full-response
-                             :crowberto :post "notification/send"
-                             (alert-body {:card_id card-id :send_once send-once?}
-                                         [{:channel_type "channel/email"
-                                           :recipients   [(user-recipient (mt/user->id :crowberto))]}]))))))))))
+                 (emailed! "Orders by month" #(mt/user-http-request-full-response
+                                               :crowberto :post "notification/send"
+                                               (alert-body {:card_id card-id :send_once send-once?}
+                                                           [{:channel_type "channel/email"
+                                                             :recipients   [(user-recipient (mt/user->id :crowberto))]}]))))))))))
 
 (deftest unsaved-send-uses-a-stored-template-test
   (testing "POST /api/notification/send with the handler of a stored alert sends with that alert's template"
@@ -98,7 +103,8 @@
                           (->> (notification.tu/with-captured-channel-send!
                                  (mt/user-http-request :crowberto :post 200 "notification/send" (request handler)))
                                :channel/email
-                               (map :subject)))]
+                               (map :subject)
+                               (remove #{"You set up an alert"})))]
           (testing "control: without a template the email has the default subject"
             (is (not= ["Custom subject"] (subjects! recipient))))
           (testing "the handler as GET answers it"
@@ -115,7 +121,10 @@
         (doseq [[label settings] {"control: a chart with a saved goal value" (assoc settings :graph.goal_value 10)
                                   "a chart whose goal value nobody edited"   settings}]
           (testing label
-            (mt/with-temp [:model/Card {card-id :id} {:display :bar :dataset_query query :visualization_settings settings}]
+            (mt/with-temp [:model/Card {card-id :id} {:name                   "Orders by month"
+                                                      :display                :bar
+                                                      :dataset_query          query
+                                                      :visualization_settings settings}]
               (let [request          (alert-body {:card_id card-id :send_condition "goal_above"}
                                                  [{:channel_type "channel/email"
                                                    :recipients   [(user-recipient (mt/user->id :crowberto))]}])
@@ -123,7 +132,7 @@
                 (when (= 200 status)
                   (testing "it is accepted, so a send of it works"
                     (is (= [200 #{"crowberto@metabase.com"}]
-                           (emailed! #(mt/user-http-request-full-response :crowberto :post "notification/send" request))))))
+                           (emailed! "Orders by month" #(mt/user-http-request-full-response :crowberto :post "notification/send" request))))))
                 (is (contains? #{200 400} status))))))
         (testing "control: a chart with a saved goal value is accepted"
           (mt/with-temp [:model/Card {card-id :id} {:display                :bar
