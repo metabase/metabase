@@ -25,6 +25,7 @@ import {
   type DraftStep,
   type DraftSuggestion,
   findDraftStartingAt,
+  getExternalEditorRange,
   getTreeIndexAt,
   readDraft,
 } from "../../editor";
@@ -163,9 +164,13 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
         <AnchorTarget
           getRect={() =>
             match(view)
-              .with({ type: "externalEditor" }, ({ range }) =>
-                getRangeRect(editor, range),
-              )
+              .with({ type: "externalEditor" }, () => {
+                // read on each measure: the edited pill can be gone since the last render
+                const range = getExternalEditorRange(editor.state);
+                return range
+                  ? getRangeRect(editor, range)
+                  : editor.view.dom.getBoundingClientRect();
+              })
               .with({ type: "valuePicker" }, { type: "suggestionList" }, () =>
                 getCaretAnchorRect(editor),
               )

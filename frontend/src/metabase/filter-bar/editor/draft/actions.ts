@@ -143,14 +143,23 @@ export const pickColumn = (
   );
 };
 
-/** Opens an external editor in place of the draft at `range`. A pill being edited stays in the bar until the editor applies a filter. */
+/**
+ * Opens an external editor in place of the draft at `range`. A pill being edited stays in
+ * the bar until the editor applies a filter. With `editsDraftPill`, the editor edits that
+ * pill, otherwise it adds a new filter.
+ */
 export const pickExternalEditor = <F>(
   editor: Editor,
   range: Range,
   request: Omit<ExternalEditorRequest<F>, "pos" | "filter">,
+  { editsDraftPill = false }: { editsDraftPill?: boolean } = {},
 ) => {
   const { tr } = editor.state;
   const draft = findDraftStartingAt(tr.doc, range.from);
+  const editedPill =
+    editsDraftPill && draft && !isEmptyDraft(draft.node)
+      ? getEditedPill<F>(draft.node)
+      : null;
   editor.view.dispatch(
     draft
       ? exitDraft(editor, tr, draft, "rollback")
@@ -158,7 +167,11 @@ export const pickExternalEditor = <F>(
   );
   // the deletion can also remove `then`s left at the end of the document
   const pos = Math.min(range.from, editor.state.doc.content.size);
-  getContext<F>(editor).openExternalEditor({ ...request, pos });
+  getContext<F>(editor).openExternalEditor(editor, {
+    ...request,
+    filter: editedPill?.filter,
+    pos,
+  });
 };
 
 export const pickOperator = (
@@ -239,7 +252,7 @@ export const editPill = (
     if (!externalEditor) {
       return false;
     }
-    getContext(editor).openExternalEditor({
+    getContext(editor).openExternalEditor(editor, {
       editor: externalEditor,
       filter: token.filter,
       pos,

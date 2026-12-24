@@ -11,6 +11,7 @@ import {
   getNodeViewTreeIndex,
   getPillToken,
   hasErrorDecoration,
+  hasExternalEditorTargetDecoration,
   hasSelectionDecoration,
   isDraftNode,
   isTextDraft,
@@ -57,7 +58,10 @@ export const PillNodeView = (props: NodeViewProps) => {
   return (
     <NodeViewWrapper as="span" {...nodeClick}>
       <PillFrame
-        isSelected={hasSelectionDecoration(decorations)}
+        isSelected={
+          hasSelectionDecoration(decorations) ||
+          hasExternalEditorTargetDecoration(decorations)
+        }
         hasError={hasErrorDecoration(decorations)}
         isOpaqueContent={isOpaque}
         onRemove={handleRemove}
