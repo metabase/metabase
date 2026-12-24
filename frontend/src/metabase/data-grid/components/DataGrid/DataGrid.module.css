@@ -22,6 +22,20 @@
   scrollbar-gutter: stable;
 }
 
+/*
+ The scroll container takes keyboard focus (WCAG 2.4.7); a mouse click shows no
+ ring. The ring is an overlay on the parent because an outline on the container
+ itself is painted under its sticky header and pinned columns.
+ */
+.table:has(> .tableGrid:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border: 2px solid var(--mb-color-input-focus);
+  pointer-events: none;
+}
+
 .pinnedColumnsSection {
   flex-shrink: 0;
   position: sticky;
