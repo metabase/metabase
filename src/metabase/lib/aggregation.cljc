@@ -358,6 +358,29 @@
   [_query _stage-number _count-where _style]
   (i18n/tru "Count of rows matching condition"))
 
+(defmethod lib.metadata.calculation/display-name-method :filtered
+  [query stage-number [_filtered _opts aggregation condition] style]
+  (let [aggregation-name (lib.metadata.calculation/display-name query stage-number aggregation style)
+        opts             (lib.options/options aggregation)
+        named?           (or (:display-name opts) (:lib/expression-name opts))
+        arithmetic?      (lib.hierarchy/isa? (first aggregation) :metabase.lib.expression/infix-operator)]
+    (i18n/tru "{0} where {1}"
+              ;; the condition applies to every aggregation of an arithmetic expression, so the calculated name of
+              ;; one is in parentheses, as it is inside another expression. Without them, `Sum of Total ÷ Count
+              ;; where ...` reads as if only the count were filtered.
+              (cond->> aggregation-name
+                (and arithmetic? (not named?)) (lib.util/format "(%s)"))
+              (lib.metadata.calculation/display-name query stage-number condition style))))
+
+(defmethod lib.metadata.calculation/column-name-method :filtered
+  [query stage-number [_filtered _opts aggregation _condition]]
+  ;; the name in the metadata of the wrapped expression is the name of its result column.
+  ;; [[lib.metadata.calculation/column-name]] is something else for a `:metric` reference: a slug of the Metric's name.
+  (:name (lib.metadata.calculation/metadata query stage-number aggregation)))
+
+;;; the semantic type and formatting settings of a `:filtered` clause are those of the aggregation it wraps
+(lib.hierarchy/derive :filtered ::aggregation)
+
 (defmethod lib.metadata.calculation/metadata-method ::aggregation
   [query stage-number [_tag _opts first-arg :as clause]]
   (merge
@@ -375,6 +398,7 @@
 (lib.common/defop avg         [x])
 (lib.common/defop distinct    [x])
 (lib.common/defop distinct-where [expr condition])
+(lib.common/defop filtered    [aggregation condition])
 (lib.common/defop max         [x])
 (lib.common/defop median      [x])
 (lib.common/defop min         [x])

@@ -615,6 +615,27 @@
         [:min [:offset {:lib/uuid (str (random-uuid))} [:field 42] 1]]            "Offset"
         [:offset {:lib/uuid (str (random-uuid))} [:sum [:cum-sum [:field 42]]] 1] "CumulativeSum"))))
 
+(deftest ^:parallel diagnose-expression-filtered-aggregation-test
+  (let [query    (lib/query meta/metadata-provider (meta/table-metadata :orders))
+        total    (meta/field-metadata :orders :total)
+        cheap    #(lib/< total 100)
+        diagnose (fn [expr]
+                   (lib.expression/diagnose-expression query 0 :aggregation expr nil))]
+    (testing ":filtered can wrap anything that is a valid aggregation without it"
+      (are [expr] (nil? (diagnose expr))
+        (lib/filtered (lib/sum total) (cheap))
+        (lib/filtered (lib// (lib/sum total) (lib/count)) (cheap))
+        (lib/filtered (lib/cum-sum total) (cheap))
+        (lib/filtered (lib/filtered (lib/count) (cheap)) (lib/> total 10))
+        (lib/offset (lib/filtered (lib/sum total) (cheap)) -1)))
+    (testing "it does not make invalid nesting valid"
+      (are [expr culprit] (= (str "Embedding " culprit " in aggregation functions is not supported")
+                             (:message (diagnose expr)))
+        (lib/sum (lib/filtered (lib/count) (cheap)))            "Filtered"
+        (lib/filtered (lib/sum (lib/avg total)) (cheap))        "Average"
+        ;; the condition applies to rows, so it cannot hold an aggregation
+        (lib/filtered (lib/count) (lib/> (lib/sum total) 1000)) "Sum"))))
+
 (deftest ^:parallel diagnose-expression-cyclic-aggregation-tests
   (testing "self loop"
     (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
