@@ -67,12 +67,14 @@ const SAVED_CARD = createMockCard({
 
 type SetupOpts = {
   savedCard?: Card;
+  isIncomplete?: boolean;
   hasUnsavedChanges?: boolean;
   canWriteToCollections?: boolean;
 };
 
 const setup = ({
   savedCard,
+  isIncomplete = false,
   hasUnsavedChanges = false,
   canWriteToCollections = true,
 }: SetupOpts = {}) => {
@@ -86,6 +88,7 @@ const setup = ({
         savedCard,
         name: CARD.name,
         analysis: ANALYSIS,
+        isIncomplete,
         datasetQuery: DATASET_QUERY,
         display: CARD.display,
         vizSettings: { "graph.dimensions": ["periods"] },
@@ -115,6 +118,17 @@ const getRequestBodies = (method: "POST" | "PUT", urlSuffix: string) =>
   findRequestBodies({ method, urlSuffix });
 
 describe("useSaveAnalysis", () => {
+  it("doesn't save an analysis that still has setup to do", () => {
+    const { result } = setup({ isIncomplete: true });
+
+    expect(result.current.canSave).toBe(true);
+    expect(result.current.isSaveDisabled).toBe(true);
+
+    act(() => result.current.handleSave());
+
+    expect(result.current.saveModal).toBeUndefined();
+  });
+
   it("creates a card from the analysis, and opens it", async () => {
     const { result, router } = setup();
 

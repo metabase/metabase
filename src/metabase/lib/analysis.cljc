@@ -36,6 +36,11 @@
    [:name [:maybe :string]]
    [:conditions [:sequential {:min 1} ::lib.schema.expression/boolean]]])
 
+(mr/def ::color-name
+  "The name of a chart color in the palette, like \"accent0\" or \"accent-gray-light\"."
+  [:re {:error/message "must be the name of a palette color, like accent0"}
+   #"^accent(?:[0-7]|-gray)(?:-light|-dark)?$"])
+
 (mr/def ::analysis.common
   "What every kind of analysis has."
   [:map {:closed true}
@@ -48,8 +53,8 @@
    [:counting [:enum {:decode/normalize keyword} :person]]
    [:breakout {:optional true} [:maybe ::lib.schema/breakout]]
    [:drill {:optional true} [:maybe [:ref ::drill]]] ; never saved
-   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
-   ;; analysis's color slot.
+   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and palette colors by
+   ;; the analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
    [:display.colors {:optional true} [:map-of
                                       ;; The keys are color slot names like "series", so they are strings. The
@@ -57,7 +62,7 @@
                                       ;; with a picked color wouldn't match its own schema once it's read.
                                       {:decode/normalize #(cond-> % (map? %)
                                                                   (perf/update-keys lib.schema.common/normalize-string-key))}
-                                      :string :string]]])
+                                      :string [:ref ::color-name]]]])
 
 (mr/def ::analysis
   "An analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."
@@ -72,6 +77,18 @@
                [:granularity [:enum {:decode/normalize keyword} :day :week]]
                [:habit.active {:optional true} [:maybe [:ref ::event]]]
                [:habit.values [:enum {:decode/normalize keyword} :count :percent]]]]]
+   [:lifecycle [:merge
+                ::analysis.common
+                [:map {:closed true}
+                 [:kind [:= {:decode/normalize keyword} :lifecycle]]
+                 [:counting [:enum {:decode/normalize keyword} :person :session :event]]
+                 [:granularity [:enum {:decode/normalize keyword} :day :week :month]]
+                 ;; nil when the event table has no session column, so sessions can't be counted.
+                 [:columns.session {:optional true} [:maybe :string]]
+                 [:lifecycle.active {:optional true} [:maybe [:ref ::event]]]
+                 ;; The states the chart shows. The planner doesn't read it.
+                 [:lifecycle.shown [:sequential [:enum {:decode/normalize keyword}
+                                                 :new :returning :resurrected :dormant]]]]]]
    [:cohorts [:merge
               ::analysis.common
               [:map {:closed true}
@@ -94,23 +111,36 @@
    :display.colors   {}})
 
 (def ^:private defaults-by-kind
-  {:habit   {:granularity  :day
-             :habit.active nil
-             :habit.values :count}
-   :cohorts {:granularity                :week
-             :cohorts.start              nil
-             :cohorts.return             nil
-             :cohorts.return-rule        :exactly
-             :cohorts.show-empty-periods false
-             :cohorts.view               :table
-             :cohorts.lines              :each
-             :cohorts.x-axis             :since-start
-             :cohorts.values             :percent}})
+  {:habit     {:granularity  :day
+               :habit.active nil
+               :habit.values :count}
+   :lifecycle {:granularity      :week
+               :columns.session  nil
+               :lifecycle.active nil
+               :lifecycle.shown  [:new :returning :resurrected :dormant]}
+   :cohorts   {:granularity                :week
+               :cohorts.start              nil
+               :cohorts.return             nil
+               :cohorts.return-rule        :exactly
+               :cohorts.show-empty-periods false
+               :cohorts.view               :table
+               :cohorts.lines              :each
+               :cohorts.x-axis             :since-start
+               :cohorts.values             :percent}})
 
 (defn defaults
   "The settings a new analysis of `kind` starts with, apart from the ones that depend on its event table."
   [kind]
   (merge {:kind kind} common-defaults (get defaults-by-kind kind)))
+
+(defn default-date-range
+  "The date range a new analysis of `kind` starts with, as a condition on `timestamp-column`."
+  [kind timestamp-column]
+  (let [[value unit] (case kind
+                       :habit                [-90 :day]
+                       ;; They start by week, and the past 90 days usually starts and ends partway through one.
+                       (:lifecycle :cohorts) [-13 :week])]
+    (lib/relative-date-filter-clause timestamp-column value unit nil nil nil)))
 
 (defn- named [clause column-name]
   (lib.options/update-options clause assoc :name column-name))
@@ -330,9 +360,10 @@
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
 (def ^:private features-by-kind
-  {:habit   [:nested-queries :expressions :window-functions]
-   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime
-             :date-arithmetics/expression-amount]})
+  {:habit     [:nested-queries :expressions :window-functions]
+   :lifecycle [:nested-queries :expressions :window-functions]
+   :cohorts   [:stage-ctes :row-generators :window-functions :expressions/datetime
+               :date-arithmetics/expression-amount]})
 
 (defn required-features
   "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."

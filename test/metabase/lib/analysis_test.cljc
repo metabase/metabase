@@ -1058,13 +1058,45 @@
          {:date-range (lib/time-interval (filterable-column (:base-query analysis) "CREATED_AT") -30 :day)}
          analysis))
 
+(defn- make-lifecycle-analysis []
+  (-> (make-analysis)
+      (select-keys [:base-query :columns.person :columns.timestamp])
+      (assoc :kind :lifecycle)))
+
 (deftest ^:parallel defaults-test
-  (doseq [{:keys [kind] :as analysis} [(complete (make-analysis)) (complete (make-cohorts-analysis))]]
+  (doseq [{:keys [kind] :as analysis} (map complete [(make-analysis)
+                                                     (make-lifecycle-analysis)
+                                                     (make-cohorts-analysis)])]
     (testing (str "the defaults of " kind " only lack what depends on the event table")
       (is (nil? (mr/explain ::analysis/analysis
                             (merge (analysis/defaults kind)
                                    (select-keys analysis [:base-query :date-range
                                                           :columns.person :columns.timestamp]))))))))
+
+(deftest ^:parallel default-date-range-test
+  (let [base-query (orders-query)
+        created-at (filterable-column base-query "CREATED_AT")]
+    (doseq [[kind parts] {:habit     {:value -90, :unit :day}
+                          :lifecycle {:value -13, :unit :week}
+                          :cohorts   {:value -13, :unit :week}}]
+      (testing kind
+        (is (=? parts
+                (lib/relative-date-filter-parts base-query -1 (analysis/default-date-range kind created-at))))))))
+
+(deftest ^:parallel lifecycle-schema-test
+  (let [normalize (fn [analysis] (lib.normalize/normalize ::analysis/analysis analysis))
+        error     (fn [analysis] (me/humanize (mr/explain ::analysis/analysis (normalize analysis))))
+        lifecycle (complete (make-lifecycle-analysis))]
+    (testing "its settings are read from JS"
+      (is (=? {:kind :lifecycle, :counting :session, :lifecycle.shown [:new :dormant]}
+              (normalize {"kind" "lifecycle", "counting" "session", "lifecycle.shown" ["new" "dormant"]}))))
+    (testing "it can count people, sessions and events"
+      (doseq [counting ["person" "session" "event"]]
+        (is (nil? (error (assoc lifecycle :counting counting)))))
+      (is (=? {:counting [some?]} (error (assoc lifecycle :counting "company")))))
+    (testing "it can show any of the states, or none"
+      (is (nil? (error (assoc lifecycle :lifecycle.shown []))))
+      (is (=? {:lifecycle.shown some?} (error (assoc lifecycle :lifecycle.shown ["asleep"])))))))
 
 (deftest ^:parallel kind-test
   (let [normalize (fn [analysis] (lib.normalize/normalize ::analysis/analysis analysis))
@@ -1114,4 +1146,9 @@
       (doseq [analysis [habit cohorts]]
         (is (nil? (error (assoc analysis
                                 :display.settings {:graph.show_values true}
-                                :display.colors   {"series" "#EF8C8C"}))))))))
+                                :display.colors   {"series" "accent3"}))))))
+    (testing "a picked color is the name of a palette color"
+      (doseq [color-name ["accent0" "accent7-dark" "accent-gray" "accent-gray-light"]]
+        (is (nil? (error (assoc habit :display.colors {"series" color-name})))))
+      (doseq [color-name ["#EF8C8C" "accent8" "core-brand"]]
+        (is (=? {:display.colors some?} (error (assoc habit :display.colors {"series" color-name}))))))))
