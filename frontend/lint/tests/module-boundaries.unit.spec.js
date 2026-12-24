@@ -1,6 +1,6 @@
 import path from "path";
 
-import glob from "glob";
+import { globSync } from "glob";
 
 import { elements } from "../module-boundaries.mjs";
 import { TIERED_SHARED } from "../shared-tiers.mjs";
@@ -12,7 +12,7 @@ describe("module-boundaries elements", () => {
     const stale = elements
       .filter(
         (element) =>
-          glob.sync(element.pattern, {
+          globSync(element.pattern, {
             cwd: REPO_ROOT,
             dot: true,
             nodir: true,
