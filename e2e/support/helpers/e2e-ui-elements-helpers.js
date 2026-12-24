@@ -437,13 +437,32 @@ const moveDnDKitElementByGetter = (
 
   onBeforeDragEnd();
 
-  cy.document()
-    .trigger(up, {
-      force: true,
-      button: 0,
-      ...extraProps,
-    })
-    .wait(200);
+  cy.document().trigger(up, {
+    force: true,
+    button: 0,
+    ...extraProps,
+  });
+  waitForDnDKitClickGuardRemoval();
+};
+
+/**
+ * After a drop, dnd-kit stops the propagation of each document click for 50 ms, so a click in that window never
+ * reaches React. This sends clicks to the root element until one arrives. They do not bubble, so the app ignores them.
+ */
+const waitForDnDKitClickGuardRemoval = () => {
+  cy.document().should((doc) => {
+    const root = doc.documentElement;
+    const receivedClicks = [];
+    const handleClick = (event) => receivedClicks.push(event);
+
+    root.addEventListener("click", handleClick);
+    root.dispatchEvent(new doc.defaultView.MouseEvent("click"));
+    root.removeEventListener("click", handleClick);
+
+    expect(receivedClicks, "clicks that pass the dnd-kit guard").to.have.length(
+      1,
+    );
+  });
 };
 
 export const queryBuilderMain = () => {

@@ -404,33 +404,28 @@ describe("scenarios > dashboard > tabs", () => {
 
     cy.findByRole("tab", { name: "Tab 3" })
       .dblclick()
-      .type(`${longName}{enter}`)
-      .trigger("mousedown", { button: 0, force: true })
-      .trigger("mousemove", {
-        button: 0,
-        // You have to move the mouse at least 10 pixels to satisfy the
-        // activationConstraint: { distance: 10 } in the mouseSensor. If you
-        // remove that activationConstraint while still having the mouseSensor
-        // (required to make this pass), then the tests in
-        // DashboardTabs.unit.spec.tsx will fail.
-        clientX: 11,
-        clientY: 0,
-      })
-      .trigger("mousemove", {
-        button: 0,
-        clientX: 11,
-        clientY: 0,
-      })
-      // UI requires time to update, causes flakiness without the delay
-      .wait(100);
+      .type(`${longName}{enter}`);
+    cy.findByRole("tab", { name: longName })
+      .findByRole("textbox")
+      .should("be.disabled");
 
-    // After a drop, dnd-kit stops propagation of every document click until a
-    // 50ms setTimeout ends. A "Save" click in that window never reaches React.
-    // Run that timer on a fake clock so the click guard is gone before "Save".
-    cy.clock(Date.now(), ["setTimeout", "clearTimeout"]);
-    cy.findByRole("tab", { name: longName }).trigger("mouseup");
-    cy.tick(50);
-    cy.clock().invoke("restore");
+    cy.findByRole("tab", { name: "Tab 1" }).then(([firstTab]) => {
+      const initialLeft = firstTab.getBoundingClientRect().left;
+
+      H.moveDnDKitListElement("tab-button-input-wrapper", {
+        startIndex: 2,
+        dropIndex: 0,
+        useMouseEvents: true,
+        onBeforeDragEnd: () => {
+          // The first tab makes room only when the long tab is over it
+          cy.findByRole("tab", { name: "Tab 1" }).should(([firstTab]) => {
+            expect(firstTab.getBoundingClientRect().left).to.be.greaterThan(
+              initialLeft,
+            );
+          });
+        },
+      });
+    });
 
     // After the long tab is dragged, it is now in the first position. We need
     // to assert this before saving, to make sure the dragging animation
