@@ -35,10 +35,15 @@ export const createDraftSuggestion = <F>() => {
       .with(
         { type: "externalEditor" },
         ({ editor: externalEditor, targetTree }) =>
-          pickExternalEditor(editor, range, {
-            editor: externalEditor,
-            targetTree: targetTree ?? treeIndex,
-          }),
+          pickExternalEditor(
+            editor,
+            range,
+            {
+              editor: externalEditor,
+              targetTree: targetTree ?? treeIndex,
+            },
+            { editsDraftPill: true },
+          ),
       )
       .with({ type: "operator" }, ({ operator }) =>
         pickOperator(editor, range, operator),

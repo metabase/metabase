@@ -1,6 +1,6 @@
 import { Editor } from "@tiptap/core";
 
-import type { Token } from "../model";
+import { type Token, isPillToken } from "../model";
 import {
   AND,
   CLOSE,
@@ -15,12 +15,15 @@ import {
 } from "../test-utils";
 
 import {
+  documentToTokensWithPositions,
   getExternalEditorRange,
   getTreeIndexAt,
   normalizeDocument,
   placePill,
+  replaceDocument,
   tokensToContent,
 } from "./document";
+import { setExternalEditorTarget } from "./plugins/external-editor-target";
 
 const A = pill("A");
 const B = pill("B");
@@ -113,30 +116,72 @@ describe("document", () => {
     expect(getTreeIndexAt(editor.state.doc, pos)).toBe(treeIndex);
   });
 
-  describe("external editor range", () => {
-    const placeFromExternalEditor = (editor: Editor, filter?: string) =>
-      placePill(
-        editor,
-        getExternalEditorRange(editor, {
-          editor: "custom-expression",
+  describe("external editor target", () => {
+    const D = pill("D");
+
+    const openAt = (editor: Editor, pos: number, filter?: string) =>
+      editor.view.dispatch(
+        setExternalEditorTarget(editor.state.tr, {
+          pos,
           filter,
-          pos: 0,
-          targetTree: 0,
+          treeIndex: getTreeIndexAt(editor.state.doc, pos),
+          isLost: false,
         }),
-        C,
-        0,
       );
+
+    const getPillPos = (editor: Editor, filter: string) =>
+      documentToTokensWithPositions<string>(editor.state.doc)
+        .flat()
+        .find(({ token }) => isPillToken(token) && token.filter === filter)
+        ?.pos ?? -1;
+
+    const placeFromExternalEditor = (editor: Editor) => {
+      const range = getExternalEditorRange(editor.state);
+      expect(range).not.toBeNull();
+      if (range) {
+        placePill(editor, range, D, 0);
+      }
+    };
 
     it("replaces the edited pill", () => {
       const { editor } = setup({ tokensByTree: [[A, AND, B]] });
-      placeFromExternalEditor(editor, "A");
-      expect(getTokensByTree(editor)).toEqual([[C, AND, B]]);
+      openAt(editor, 0, "A");
+      placeFromExternalEditor(editor);
+      expect(getTokensByTree(editor)).toEqual([[D, AND, B]]);
     });
 
     it("adds a new filter before the pill at its position", () => {
       const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      openAt(editor, 0);
       placeFromExternalEditor(editor);
-      expect(getTokensByTree(editor)).toEqual([[C, A, AND, B]]);
+      expect(getTokensByTree(editor)).toEqual([[D, A, AND, B]]);
+    });
+
+    it("follows the edited pill when a filter is added before it", () => {
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      openAt(editor, getPillPos(editor, "B"), "B");
+      placePill(editor, { from: 0, to: 0 }, C, 0);
+      placeFromExternalEditor(editor);
+      expect(getTokensByTree(editor)).toEqual([[C, A, AND, D]]);
+    });
+
+    it("loses the edited pill when another pill takes its place", () => {
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      openAt(editor, 0, "A");
+      placePill(
+        editor,
+        { from: 0, to: editor.state.doc.nodeAt(0)?.nodeSize ?? 0 },
+        C,
+        0,
+      );
+      expect(getExternalEditorRange(editor.state)).toBeNull();
+    });
+
+    it("loses a new filter's position when the host replaces the document", () => {
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      openAt(editor, 0);
+      replaceDocument(editor, [[A, AND, B]]);
+      expect(getExternalEditorRange(editor.state)).toBeNull();
     });
   });
 });
