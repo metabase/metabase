@@ -4,6 +4,8 @@ import type {
 } from "../types/viewer-state";
 import { isExpressionEntry, isMetricEntry } from "../types/viewer-state";
 
+import type { DefinitionSource } from "./definition-sources";
+
 /**
  * A metric slot represents a single position in the formula where a metric
  * needs a dimension assignment.  Standalone metrics produce one slot each;
@@ -83,6 +85,17 @@ export function findExpressionTokenSlot(
   return slots.find(
     (s) => s.entityIndex === entityIndex && s.tokenPosition === tokenPosition,
   );
+}
+
+/** Find the slot corresponding to a `DefinitionSource` (standalone or expression token). */
+export function findSourceSlot(
+  slots: MetricSlot[],
+  source: Pick<DefinitionSource, "entity" | "entityIndex" | "token">,
+): MetricSlot | undefined {
+  const { entity, entityIndex, token } = source;
+  return token && isExpressionEntry(entity)
+    ? findExpressionTokenSlot(slots, entityIndex, entity.tokens.indexOf(token))
+    : findStandaloneSlot(slots, entityIndex);
 }
 
 /** Get all slots belonging to a given entity index. */

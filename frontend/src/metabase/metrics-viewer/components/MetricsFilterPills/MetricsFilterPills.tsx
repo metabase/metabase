@@ -12,6 +12,7 @@ import {
   getDefinitionSourceIcon,
   getDefinitionSourceName,
 } from "../../utils/definition-sources";
+import { isLockedRequiredFilter } from "../../utils/required-filter";
 
 import { MetricsFilterPillPopover } from "./MetricsFilterPillPopover";
 import { MetricsSegmentFilterPillPopover } from "./MetricsSegmentFilterPillPopover";
@@ -34,6 +35,7 @@ type FlattenedFilter = {
   metricName?: string;
   metricCount?: number;
   isSegment: boolean;
+  isLocked: boolean;
   segmentName?: string;
 };
 
@@ -103,7 +105,11 @@ export function MetricsFilterPills({
             onUpdate={(newFilter) =>
               handleUpdate(item.source, item.filter, newFilter)
             }
-            onRemove={() => handleRemove(item.source, item.filter)}
+            onRemove={
+              item.isLocked
+                ? undefined
+                : () => handleRemove(item.source, item.filter)
+            }
           />
         ),
       )}
@@ -150,6 +156,8 @@ function getFlatFilters(
           : undefined,
         metricCount: source.token?.occurrenceCount,
         isSegment,
+        isLocked:
+          !isSegment && isLockedRequiredFilter(source.definition, filter),
         segmentName,
       };
     });

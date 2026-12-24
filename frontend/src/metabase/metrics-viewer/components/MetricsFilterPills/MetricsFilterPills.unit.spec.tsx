@@ -16,6 +16,11 @@ jest.mock("metabase-lib/metric", () => ({
   removeClause: jest.fn(),
 }));
 
+jest.mock("metabase/metrics-viewer/utils/required-filter", () => ({
+  __esModule: true,
+  isLockedRequiredFilter: jest.fn(() => false),
+}));
+
 jest.mock("metabase/metrics-viewer/analytics", () => ({
   __esModule: true,
   trackMetricsViewerFilterRemoved: jest.fn(),
@@ -41,9 +46,13 @@ jest.mock("./MetricsFilterPillPopover", () => ({
     onRemove,
   }: {
     metricName?: string;
-    onRemove: () => void;
+    onRemove?: () => void;
   }) => (
-    <button data-testid="non-segment-pill" onClick={onRemove}>
+    <button
+      data-testid="non-segment-pill"
+      data-removable={onRemove ? "true" : "false"}
+      onClick={onRemove}
+    >
       {metricName ?? "filter-pill"}
     </button>
   ),
@@ -195,6 +204,9 @@ describe("MetricsFilterPills", () => {
       />,
     );
 
-    expect(screen.getByTestId("non-segment-pill")).toBeInTheDocument();
+    expect(screen.getByTestId("non-segment-pill")).toHaveAttribute(
+      "data-removable",
+      "true",
+    );
   });
 });

@@ -29,6 +29,7 @@ type DimensionFilterButtonProps = {
   filterDimension: DimensionMetadata;
   dimensionFilter?: DimensionFilterValue;
   allFilterDimensions?: DimensionMetadata[];
+  allowClear?: boolean;
   onChange: (value: DimensionFilterValue | undefined) => void;
 };
 
@@ -37,6 +38,7 @@ export function DimensionFilterButton({
   filterDimension,
   dimensionFilter,
   allFilterDimensions,
+  allowClear = true,
   onChange,
 }: DimensionFilterButtonProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -105,7 +107,7 @@ export function DimensionFilterButton({
           isNew={!reconstructedFilter}
           allFilterDimensions={allFilterDimensions}
           onSelect={handleSelect}
-          onClear={reconstructedFilter ? handleClear : undefined}
+          onClear={allowClear && reconstructedFilter ? handleClear : undefined}
         />
       </Popover.Dropdown>
     </Popover>

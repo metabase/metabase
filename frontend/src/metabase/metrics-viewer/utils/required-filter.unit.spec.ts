@@ -16,9 +16,11 @@ import {
   createMockTable,
 } from "metabase-types/api/mocks";
 
+import { findFilterDimensionById } from "./dimension-lookup";
 import {
   addRequiredFilter,
   getRequiredFilterViolation,
+  isLockedRequiredFilter,
   withRequiredFilterDefault,
 } from "./required-filter";
 
@@ -596,5 +598,105 @@ describe("withRequiredFilterDefault", () => {
     const { definition } = setup();
 
     expect(withRequiredFilterDefault(definition)).toBe(definition);
+  });
+});
+
+describe("isLockedRequiredFilter", () => {
+  const defaultValue: TableRequiredFilterDefault = {
+    type: "filter",
+    operator: "time-interval",
+    args: [-30, "day"],
+  };
+
+  it("locks the sole filter on a newer Measure's required field", () => {
+    const { definition } = setup({ defaultValue });
+    const withDefault = withRequiredFilterDefault(definition);
+    const [filter] = LibMetric.filters(withDefault);
+
+    expect(isLockedRequiredFilter(withDefault, filter)).toBe(true);
+  });
+
+  it("does not lock either filter when two filters cover the required field", () => {
+    const { definition, fieldId } = setup({ defaultValue });
+    const withDefault = withRequiredFilterDefault(definition);
+    const dim = checkNotNull(
+      findFilterDimensionById(withDefault, dimensionId(fieldId)),
+    );
+    const secondClause = LibMetric.relativeDateFilterClause({
+      dimension: dim,
+      value: -7,
+      unit: "day",
+      offsetValue: null,
+      offsetUnit: null,
+      options: {},
+    });
+    const withTwo = LibMetric.filter(withDefault, secondClause);
+    const [first, second] = LibMetric.filters(withTwo);
+
+    expect(isLockedRequiredFilter(withTwo, first)).toBe(false);
+    expect(isLockedRequiredFilter(withTwo, second)).toBe(false);
+  });
+
+  it("does not lock a filter on a non-required field", () => {
+    const { definition } = setup({ defaultValue });
+    const withDefault = withRequiredFilterDefault(definition);
+    const otherDim = checkNotNull(
+      findFilterDimensionById(withDefault, dimensionId(FIELDS.number.id)),
+    );
+    const otherClause = LibMetric.numberFilterClause({
+      operator: "=",
+      dimension: otherDim,
+      values: [42],
+    });
+    const withBoth = LibMetric.filter(withDefault, otherClause);
+    const [requiredFilter, otherFilter] = LibMetric.filters(withBoth);
+
+    expect(isLockedRequiredFilter(withBoth, requiredFilter)).toBe(true);
+    expect(isLockedRequiredFilter(withBoth, otherFilter)).toBe(false);
+  });
+
+  it("does not lock a filter on an older exempt Measure", () => {
+    const { definition, fieldId } = setup({
+      createdAt: BEFORE_RULE,
+      defaultValue,
+    });
+    const dim = checkNotNull(
+      findFilterDimensionById(definition, dimensionId(fieldId)),
+    );
+    const withFilter = LibMetric.filter(
+      definition,
+      LibMetric.relativeDateFilterClause({
+        dimension: dim,
+        value: -30,
+        unit: "day",
+        offsetValue: null,
+        offsetUnit: null,
+        options: {},
+      }),
+    );
+    const [filter] = LibMetric.filters(withFilter);
+
+    expect(isLockedRequiredFilter(withFilter, filter)).toBe(false);
+  });
+
+  it("does not lock when the table has no required filter rule", () => {
+    const { definition, fieldId } = setup({ hasRule: false });
+    const dim = checkNotNull(
+      findFilterDimensionById(definition, dimensionId(fieldId)),
+    );
+    const withFilter = LibMetric.filter(
+      definition,
+      LibMetric.relativeDateFilterClause({
+        dimension: dim,
+        value: -30,
+        unit: "day",
+        offsetValue: null,
+        offsetUnit: null,
+        options: {},
+      }),
+    );
+    const [filter] = LibMetric.filters(withFilter);
+
+    expect(isLockedRequiredFilter(withFilter, filter)).toBe(false);
   });
 });

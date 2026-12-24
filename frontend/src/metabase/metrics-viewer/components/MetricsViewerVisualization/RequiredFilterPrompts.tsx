@@ -7,16 +7,12 @@ import * as LibMetric from "metabase-lib/metric";
 
 import { trackMetricsViewerFilterAdded } from "../../analytics";
 import { useMetricsViewerContext } from "../../context";
-import { isExpressionEntry } from "../../types/viewer-state";
 import {
   applyDefinitionToFormulaEntities,
   getDefinitionSourceName,
   getDefinitionSources,
 } from "../../utils/definition-sources";
-import {
-  findExpressionTokenSlot,
-  findStandaloneSlot,
-} from "../../utils/metric-slots";
+import { findSourceSlot } from "../../utils/metric-slots";
 import {
   addRequiredFilter,
   getRequiredFilterViolation,
@@ -41,15 +37,7 @@ export function RequiredFilterPrompts({
 
   const prompts = getDefinitionSources(formulaEntities, definitions).flatMap(
     (source) => {
-      const { entity, entityIndex, token } = source;
-      const slot =
-        token && isExpressionEntry(entity)
-          ? findExpressionTokenSlot(
-              metricSlots,
-              entityIndex,
-              entity.tokens.indexOf(token),
-            )
-          : findStandaloneSlot(metricSlots, entityIndex);
+      const slot = findSourceSlot(metricSlots, source);
       const definition =
         slot && modifiedDefinitionsBySlotIndex.get(slot.slotIndex);
       const found = definition && getRequiredFilterViolation(definition);
