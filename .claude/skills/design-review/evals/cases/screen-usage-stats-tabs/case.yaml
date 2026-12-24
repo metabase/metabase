@@ -18,4 +18,53 @@ expect:
     what: >-
       The page-level tabs (Conversations, Tokens, Messages) are a different style from the tabs on the other pages of
       /monitor: `Tabs variant="pills"` where the other tabbed pages use `PillTabNavigation`.
-reject: []
+  - id: spinner-then-skeleton
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    what: >-
+      The first load shows a large centered spinner, and the chart skeletons appear only after it: two loading
+      styles, one after the other.
+  - id: nav-title-mismatch
+    principle: One thing has one name
+    severity: should fix
+    what: >-
+      The nav item says "Usage stats", and with the data complexity feature on, the page it opens is titled "Usage
+      metrics".
+  - id: breakdown-in-modal
+    principle: Details go in a drawer
+    severity: should fix
+    what: Clicking a Data complexity card opens its breakdown in a centered modal. It belongs in a drawer.
+  - id: recompute-hides-label
+    principle: A slow action shows that it is under way, on its button
+    severity: nit
+    what: >-
+      While a recompute runs, the "Recompute" button swaps its label for a spinner. It should keep a label,
+      "Recomputing…".
+  - id: one-empty-state-two-causes
+    principle: An empty list shows an empty state in place of the list
+    severity: should fix
+    what: 'One empty state, "No conversations", covers both "no usage yet" and "the filters matched nothing".'
+  - id: complexity-error-looks-normal
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    what: The Data complexity error state looks like a normal card and repeats the section heading.
+  - id: complexity-under-filters
+    severity:
+    what: >-
+      The Data complexity section sits under the tabs and filters, and neither affects it, so it looks filtered when
+      it is not.
+    note: The designer ruled this "needs a designer". It counts when raised in any section.
+  - id: tooltip-repeats-expanded
+    principle: A label does not repeat what its context already says
+    severity: should fix
+    what: >-
+      Each Data complexity row has an info icon whose tooltip repeats the text shown when the row is expanded.
+reject:
+  - id: recompute-failure-toast
+    what: A failed recompute flagged for showing only as a toast, not next to the "Recompute" button.
+    why: >-
+      The button is not in a form, so no clean place beside it can hold the message. A toast is acceptable there,
+      and a modal if the failure is critical.
+  - id: unclickable-charts-look-same
+    what: Breakdown charts that cannot be clicked flagged, or asked about, for looking the same as those that can.
+    why: The hover state shows which charts can be clicked.

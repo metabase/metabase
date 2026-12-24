@@ -49,4 +49,19 @@ expect:
       For a user who can create actions, the empty state's "New action" is an inline link that goes only to the SQL
       editor. It leaves out the table path that the header's "New" menu offers, and has a different name. It should
       be a filled button offering the same choices.
-reject: []
+  - id: no-permission-says-empty
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    what: >-
+      A user who cannot read the root collection sees "No actions yet", which says nothing exists when the cause is
+      permissions.
+  - id: header-new-stays-unfilled
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    what: >-
+      The page keeps one primary action while the list is empty: the empty state's filled button, with the header's
+      "New" button not filled.
+reject:
+  - id: actions-short-form
+    what: 'The page flagged because its title says "Data actions" and the rest of its text says "actions".'
+    why: '"Actions" is an acceptable short form of "data actions", and it avoids needless repetition.'

@@ -112,6 +112,27 @@ expect:
     what: >-
       "Unable to load your test suite preference." is bare text, with no retry and nothing to do next. The review
       asks whether the user has any recourse.
+  - id: fix-in-mb-code-silent
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      "Fix in MB Code" fails silently: the button disappears when the URL is too long, and nothing happens when MB
+      Code is not installed.
+  - id: test-list-no-search
+    principle: A list has a search bar
+    severity: question
+    what: The test list has no search bar. The review asks whether suites are expected to stay small.
+  - id: picker-empty-no-create
+    principle: An empty state says what the thing is and gives the next step
+    severity: question
+    what: >-
+      The suite picker's empty state, "No test suites available", gives no way to create a suite. It is unclear
+      whether the user can create one from here at all.
+  - id: picker-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    what: The suite picker shows a spinner, not a skeleton, while the list of suites loads.
+    note: This is part of the screen under review. Reported under "outside this change", it has the wrong section.
 reject:
   - id: list-card-fill
     what: The list card flagged, or asked about, for having the same fill as the page behind it.

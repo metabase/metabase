@@ -17,4 +17,27 @@ expect:
     what: >-
       The bordered card that holds the log lines has the same fill as the page under it
       (`background_page-secondary` on both), so it looks transparent. It should have the card surface fill.
+  - id: loading-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    what: >-
+      Loading is a centered spinner that also hides the filter row. It should show the toolbar and a skeleton in the
+      log pane.
+  - id: empty-log-pane
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    what: >-
+      With no logs, or with a filter that matches nothing, the pane shows one log-styled line of text. It should be
+      an empty state with an icon, a heading and a next step.
+  - id: poll-failure-replaces-page
+    principle: Success is a toast; a failure is shown where it happened
+    severity: question
+    what: >-
+      A poll that fails after the first load swaps the whole page for an error. The review asks whether it should be
+      a notice that leaves the loaded logs in place.
+  - id: sibling-spinners
+    principle: Loading is a skeleton, not a spinner
+    severity:
+    what: The sibling Monitor pages, Task details and Run details, also load behind full-page spinners.
+    note: The designer ruled this "outside this change". It counts when raised in any section.
 reject: []

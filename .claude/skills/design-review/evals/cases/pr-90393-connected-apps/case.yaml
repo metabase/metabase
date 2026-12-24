@@ -82,6 +82,12 @@ expect:
     what: >-
       A card's permissions are hidden behind a count toggle ("1 permission"). The review asks whether they should be
       listed in the open, with no count.
+  - id: list-search-question
+    principle: A list has a search bar
+    severity: question
+    what: >-
+      The review asks whether the Connected apps list needs a search bar, which depends on how many apps a user is
+      expected to have.
 reject:
   - id: white-card-on-white-page
     what: The cards flagged, or asked about, for being white with a border on a white page.

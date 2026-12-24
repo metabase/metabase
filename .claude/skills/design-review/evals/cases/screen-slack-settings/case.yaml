@@ -39,6 +39,54 @@ expect:
     principle: Sentence case everywhere
     severity:
     what: '"Download App Icon" is in title case. It should be "Download app icon".'
+  - id: bold-text-section-title
+    principle: A settings page follows the shared settings patterns
+    severity: should fix
+    what: >-
+      "Slack app icon" is bold text standing in for a section title, so it reads as a different level from the other
+      section's heading.
+  - id: loose-destructive-buttons
+    principle: A settings page follows the shared settings patterns
+    severity: should fix
+    what: >-
+      "Disconnect" and "Remove" are loose buttons, one on the status line and one alone at the bottom. They should
+      be titled action rows under their section's settings, and the destructive "Disconnect" should not come first
+      on the page.
+  - id: confirm-no-pending
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      Confirming Disconnect or Clear settings closes the dialog at once. The button shows no pending state, and a
+      failure shows nothing.
+  - id: two-filled-buttons
+    principle: A page has at most one primary action in any one state
+    severity: should fix
+    what: Two filled buttons show at once while Metabot is not yet configured.
+  - id: pointer-cursor-info-icon
+    principle: Nothing looks clickable that is not
+    severity: should fix
+    what: The info icon that shows the bot token on hover has a pointer cursor, and clicking it does nothing.
+  - id: labels-repeat-slack
+    principle: A label does not repeat what its context already says
+    severity: nit
+    what: 'Labels repeat "Slack" ("Slack app icon", "Slack bug report channel") on a page titled Slack.'
+  - id: stale-setup-description
+    severity: question
+    what: 'The section description still says "Add a few more details to unlock…" after the setup is complete.'
+  - id: token-two-names
+    principle: One thing has one name
+    severity: nit
+    what: >-
+      The token has two names: "Slack Bot OAuth Token" in the hover card and "Slack bot user OAuth token" in the
+      setup text.
+  - id: metabot-feature-names
+    principle: One thing has one name
+    severity: question
+    what: The Metabot feature has several names across the section title, the description, the switch and the dialog.
+  - id: own-ai-notice
+    principle: A missing prerequisite is a prompt with a way forward, not an error
+    severity: question
+    what: The page has its own "requires an AI model" notice where a shared one exists.
 reject:
   - id: playful-copy
     what: The line "Give your app all the bells and whistles." flagged as vague, nonsensical or unhelpful copy.
@@ -46,3 +94,12 @@ reject:
   - id: lone-filled-button
     what: The filled "Download App Icon" button flagged for being a primary button on a minor task.
     why: No other primary action competes with it on screen in this state.
+  - id: token-behind-info-icon
+    what: The bot token flagged for being shown only in a hover card on an info icon.
+    why: The token is reference information, and the info icon is an acceptable place for it.
+  - id: switch-label-sentence
+    what: 'The switch label "Let people chat with Metabot" flagged for being a sentence that does not name the setting.'
+    why: The label says what turning the switch on does.
+  - id: details-read-only
+    what: The connection details flagged because they are read-only and can be changed only by clearing them all.
+    why: They are there to inform.

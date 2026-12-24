@@ -101,6 +101,18 @@ expect:
     what: >-
       The neighboring buttons "Sorting" and "Sync options" are labeled with nouns. They should be verbs, such as
       "Change order" and "View sync options". (The buttons are outside this change.)
+  - id: epoch-default-hidden
+    principle: A control shows the value that is in effect
+    severity: question
+    what: >-
+      A stored default value in seconds or milliseconds shows as "No default value". The review asks whether it
+      still applies to new questions.
+  - id: default-value-strong-while-off
+    principle: A control shows the value that is in effect
+    severity: question
+    what: >-
+      While the rule is off, the default value still shows at full strength with a clear button, which suggests it
+      still applies. The review asks whether it should be muted or disabled.
 reject:
   - id: archived-default-hidden
     what: >-

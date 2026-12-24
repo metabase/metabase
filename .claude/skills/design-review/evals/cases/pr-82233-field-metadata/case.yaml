@@ -140,6 +140,23 @@ expect:
     what: >-
       The table and field details panels load behind spinners, and the change wraps a new section in the same
       loader. (The panels are outside this change.)
+  - id: preview-source-label
+    severity: question
+    what: >-
+      With Preview on, the source label under Data sensitivity reads "Detected by sync" for a value the AI
+      suggested.
+  - id: loading-buttons-hide-label
+    principle: A slow action shows that it is under way, on its button
+    severity: nit
+    what: >-
+      The "Start" and "Apply" buttons swap their label for a spinner while loading. They should read "Starting…" and
+      "Applying…".
+  - id: emptied-modal-two-default-buttons
+    principle: A modal has one task and one primary action
+    severity: nit
+    what: >-
+      The emptied Review modal shows two default buttons, "Regenerate suggestions" and "Done", with neither marked
+      as the next step.
 reject:
   - id: reset-no-undo
     what: >-
@@ -148,8 +165,8 @@ reject:
     why: The user can set the value back by hand, so it needs neither undo nor a confirmation.
   - id: polish-emptied-modal
     what: >-
-      A fuller empty state (icon, heading or button) asked for in the Review modal after the user has handled every
-      suggestion.
+      A fuller empty state (an icon, a heading or more text) asked for in the Review modal after the user has
+      handled every suggestion.
     why: That modal should close. Asking to improve its empty state is the wrong fix.
   - id: cancel-two-meanings
     what: '"Cancel" flagged for closing the Generate form and, in the same modal, stopping a run in progress.'
@@ -199,3 +216,9 @@ reject:
   - id: token-estimate
     what: 'The estimate "About 2,529 tokens." flagged for giving a number in tokens with no meaning to an admin.'
     why: Fine as it is.
+  - id: generate-unreachable-while-pending
+    what: >-
+      The database's button flagged, or asked about, because it becomes "Review suggestions" while suggestions are
+      pending, so "Generate field metadata" cannot be started from it.
+    why: >-
+      Generating while suggestions wait for review would not make sense. The user applies or discards them first.

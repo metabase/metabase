@@ -25,6 +25,23 @@ expect:
     what: >-
       A database that is syncing shows a bare spinner in the corner of its card, with no text and no tooltip to say
       what it means.
+  - id: deleting-only-fades
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      A database that is being deleted only fades its card. Nothing says it is being deleted; it needs a label such
+      as "Deleting…".
+  - id: stub-unknown-icon
+    principle: One thing has one name
+    severity: question
+    what: 'A stub database can show a generic icon labelled "Unknown" above a real driver name: two names for one thing.'
+  - id: sample-database-button
+    principle: An action sits at the level of the thing it acts on
+    severity:
+    what: >-
+      "Bring the sample database back" is still an italic text button in the old style. It should sit beside "Add
+      database" or in the empty state.
+    note: The designer ruled this "outside this change". It counts when raised in any section.
 reject:
   - id: cards-where-siblings-use-tables
     what: >-
@@ -44,3 +61,6 @@ reject:
       The design flagged, including under "needs a designer", because an instance with dozens of databases gets a
       long page.
     why: Usage data shows this is an edge case, and a design is not judged by its edge cases.
+  - id: card-title-size
+    what: The card title flagged for being 14px, too close to the 12px line under it.
+    why: The title's weight and color make it clearly stronger than the 12px text.
