@@ -23,10 +23,14 @@
 (def ^:private source-layout-check-namespaces
   '[metabase.core.namespace-uniqueness-test])
 
+(def ^:private proven-write-check-namespaces
+  '[metabase.core.proven-writes-test])
+
 (def ^:private backend-check-namespaces
   (vec (concat module-check-namespaces
                ratchet-test-namespaces
-               source-layout-check-namespaces)))
+               source-layout-check-namespaces
+               proven-write-check-namespaces)))
 
 (def ^:private default-suites
   "Suites the bare `project-tests` command runs, in order."

@@ -17,6 +17,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.methodical.null-cache :as u.methodical.null-cache]
    [metabase.util.methodical.unsorted-dispatcher :as u.methodical.unsorted-dispatcher]
+   [metabase.util.recognitum :as u.rec]
    [methodical.core :as methodical]
    [potemkin :as p]
    [toucan2.core :as t2]))
@@ -126,7 +127,8 @@
     (when-let [schema (and (mu/instrument-ns? *ns*) (events.schema/event-schema topic))]
       (mu/validate-throw schema event))
     (when-not (and (contains? event :changes) (empty? (:changes event)))
-      (next-method topic event))
+      ;; a write function publishes its event with its models open, which no sealed value of a subscriber proves
+      (u.rec/with-proven-models-closed (next-method topic event)))
     (catch Throwable e
       (throw (ex-info (i18n/tru "Error publishing {0} event: {1}" topic (ex-message e))
                       {:topic topic, :event event}
