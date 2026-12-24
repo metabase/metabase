@@ -133,6 +133,15 @@ export function ViewTitleHeader({
 
   const handleFocusFilters = () => filterBarRef.current?.focus();
 
+  // hiding the bar unmounts its formula editor, so a changed formula asks first
+  const handleCollapseFilters = () => {
+    if (filterBarRef.current) {
+      filterBarRef.current.runAfterEditorExit(collapseFilters);
+    } else {
+      collapseFilters();
+    }
+  };
+
   const handleExpandFilters = () => {
     // A collapsed bar is not mounted: render it now, so there is something to focus.
     flushSync(expandFilters);
@@ -227,7 +236,7 @@ export function ViewTitleHeader({
           isModelOrMetric={isModelOrMetric}
           areFiltersExpanded={areFiltersExpanded}
           onExpandFilters={handleExpandFilters}
-          onCollapseFilters={collapseFilters}
+          onCollapseFilters={handleCollapseFilters}
           onToggleFilters={toggleFilters}
           onFocusFilters={handleFocusFilters}
         />

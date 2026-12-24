@@ -4,12 +4,17 @@ export {
   getTreeIndexAt,
   normalizeDocument,
   placePill,
+  previewExternalEditorChange,
   readTokens,
   readTrees,
   tokensToContent,
   replaceDocument,
 } from "./document";
-export { commitDraftAtCaret, exitDraftAtCaret } from "./draft/actions";
+export {
+  commitDraftAtCaret,
+  editPill,
+  exitDraftAtCaret,
+} from "./draft/actions";
 export { handleNodeClick } from "./draft/click";
 export {
   findDraftAt,
@@ -43,6 +48,7 @@ export {
 } from "./plugins/error-highlight";
 export { hasSelectionDecoration } from "./plugins/selection-highlight";
 export {
+  getExternalEditorTarget,
   hasExternalEditorTargetDecoration,
   setExternalEditorTarget,
 } from "./plugins/external-editor-target";

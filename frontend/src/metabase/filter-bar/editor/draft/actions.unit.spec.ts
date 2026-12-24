@@ -396,6 +396,7 @@ describe("draft actions", () => {
       column: TIME,
       pos: 0,
       targetTree: 0,
+      isFromColumnList: true,
     };
 
     const getCaretStepRange = (editor: Editor) =>
@@ -591,6 +592,7 @@ describe("draft actions", () => {
         editor: "custom-expression",
         pos: 1,
         targetTree: 1,
+        isFromColumnList: true,
       });
     });
 
@@ -610,6 +612,7 @@ describe("draft actions", () => {
         filter,
         pos: 0,
         targetTree: 0,
+        isFromColumnList: true,
       });
     });
   });

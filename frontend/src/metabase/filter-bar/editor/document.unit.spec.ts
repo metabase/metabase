@@ -6,10 +6,13 @@ import {
   CLOSE,
   OPEN,
   OR,
+  and,
   createTestExtensions,
   editPillAt,
   findDraft,
   getTokensByTree,
+  leaf,
+  or,
   pill,
   type,
 } from "../test-utils";
@@ -20,6 +23,7 @@ import {
   getTreeIndexAt,
   normalizeDocument,
   placePill,
+  previewExternalEditorChange,
   replaceDocument,
   tokensToContent,
 } from "./document";
@@ -182,6 +186,29 @@ describe("document", () => {
       openAt(editor, 0);
       replaceDocument(editor, [[A, AND, B]]);
       expect(getExternalEditorRange(editor.state)).toBeNull();
+    });
+
+    it("previews a filter in an OR group without changing the document", () => {
+      const { editor } = setup({
+        tokensByTree: [[A, AND, OPEN, B, OR, C, CLOSE]],
+      });
+      openAt(editor, getPillPos(editor, "C"), "C");
+      expect(previewExternalEditorChange(editor.state, D, 0)).toEqual({
+        type: "ok",
+        tree: and(leaf("A"), or(leaf("B"), leaf("D"))),
+      });
+      expect(getTokensByTree(editor)).toEqual([
+        [A, AND, OPEN, B, OR, C, CLOSE],
+      ]);
+    });
+
+    it("previews a new filter after a pending OR", () => {
+      const { editor } = setup({ tokensByTree: [[A, OR]] });
+      openAt(editor, editor.state.doc.content.size);
+      expect(previewExternalEditorChange(editor.state, D, 0)).toEqual({
+        type: "ok",
+        tree: or(leaf("A"), leaf("D")),
+      });
     });
   });
 });

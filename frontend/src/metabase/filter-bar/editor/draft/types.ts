@@ -18,6 +18,7 @@ export type ExternalEditorRequest<F> = {
   column?: FilterColumn;
   pos: number;
   targetTree: number;
+  isFromColumnList?: boolean;
 };
 
 export type DraftStep = "column" | "operator" | "value";

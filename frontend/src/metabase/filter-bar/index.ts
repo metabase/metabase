@@ -9,6 +9,8 @@ export type {
   FilterBarProps,
   FilterBarTreeAdapter,
   FilterColumn,
+  ExternalEditorExitGuard,
+  ExternalEditorPreview,
   ExternalEditorProps,
   FilterTree,
   KeyHandler,

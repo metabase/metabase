@@ -55,6 +55,7 @@ const createTestContext = <F = string>(
     throw new Error("No adapter provided to createTestContext");
   },
   openExternalEditor: () => {},
+  runAfterExternalEditorExit: (_editor, action) => action(),
   onSuggestionChange: () => {},
   onValuePickerChange: () => {},
   onPopoverKeyDown: () => false,

@@ -61,13 +61,14 @@ type UseFormulaDraftOptions = {
   database: Pick<Database, "features"> | undefined;
   /**
    * The query with the draft in place of the edited clause, or `undefined` when that
-   * clause is gone. `initialFormula` is the formula of the edited clause.
+   * clause is gone. An error keeps the draft open and shows why it can't apply.
+   * `initialFormula` is the formula of the edited clause.
    */
   getDraftQuery: (
     query: Lib.Query,
     draft: FormulaDraft,
     initialFormula: string | undefined,
-  ) => FormulaDraftQuery | undefined;
+  ) => FormulaDraftQuery | ExpressionError | undefined;
   /**
    * Without a Run step, Done checks the formula against the current query and applies
    * it, so the action is Done for any non-empty text. Mod+Enter only checks the formula
@@ -243,6 +244,10 @@ export function useFormulaDraft({
       if (draft == null) {
         return null;
       }
+      if (isExpressionError(draft)) {
+        setError(draft);
+        return draft;
+      }
 
       const previewQuery =
         preview != null
@@ -338,6 +343,10 @@ export function useFormulaDraft({
     if (draftQuery == null) {
       onClose();
       return null;
+    }
+    if (isExpressionError(draftQuery)) {
+      setError(draftQuery);
+      return draftQuery;
     }
 
     setIsApplying(true);

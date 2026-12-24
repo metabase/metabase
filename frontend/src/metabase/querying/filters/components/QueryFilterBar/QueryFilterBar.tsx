@@ -1,6 +1,7 @@
 import { type Ref, useImperativeHandle } from "react";
 
 import { FilterBar } from "metabase/filter-bar";
+import { Box } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 
 import type { FilterBarLocation } from "./analytics";
@@ -8,6 +9,7 @@ import { useQueryFilterBar } from "./use-query-filter-bar";
 
 export type QueryFilterBarHandle = {
   focus: () => void;
+  runAfterEditorExit: (action: () => void) => void;
 };
 
 type QueryFilterBarProps = {
@@ -41,18 +43,32 @@ export const QueryFilterBar = ({
     onChange,
   });
 
-  useImperativeHandle(ref, () => ({ focus: () => barRef.current?.focus() }), [
-    barRef,
-  ]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => barRef.current?.focus(),
+      runAfterEditorExit: (action) => {
+        if (barRef.current) {
+          barRef.current.runAfterEditorExit(action);
+        } else {
+          action();
+        }
+      },
+    }),
+    [barRef],
+  );
 
   return (
-    <FilterBar
-      ref={barRef}
-      defaultValue={defaultValue}
-      adapter={adapter}
-      autoFocus={autoFocus}
-      focusHotkey={focusHotkey}
-      onChange={handleChange}
-    />
+    // the Bar asks before its own clicks discard a formula, so the formula's dialog ignores them
+    <Box display="contents" data-ignore-editor-clicks="true">
+      <FilterBar
+        ref={barRef}
+        defaultValue={defaultValue}
+        adapter={adapter}
+        autoFocus={autoFocus}
+        focusHotkey={focusHotkey}
+        onChange={handleChange}
+      />
+    </Box>
   );
 };

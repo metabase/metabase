@@ -35,6 +35,7 @@ import { DraftActionButton } from "./DraftActionButton";
 import { EditorFrame, type EditorFrameVariant } from "./EditorFrame";
 import { ErrorBar } from "./ErrorBar";
 import { ExpressionListButton } from "./ExpressionListButton";
+import { FormatButton } from "./FormatButton";
 import S from "./FormulaDraftEditor.module.css";
 import { ModeSwitch } from "./ModeSwitch";
 import { SqlConversionHint } from "./SqlConversionHint";
@@ -71,6 +72,7 @@ export type FormulaDraftEditorProps = {
   askAi?: { generation: AskAiGeneration; isNewClause: boolean };
   variant?: EditorFrameVariant;
   expressionListContainer?: HTMLElement | null;
+  hasFormatButton?: boolean;
   onCancel: () => void;
   onUnhandledEscape?: () => void;
   setHasPendingPrompt?: (hasPendingPrompt: boolean) => void;
@@ -89,6 +91,7 @@ export function FormulaDraftEditor({
   askAi,
   variant = "inline",
   expressionListContainer = null,
+  hasFormatButton = false,
   onCancel,
   onUnhandledEscape,
   setHasPendingPrompt,
@@ -313,6 +316,29 @@ export function FormulaDraftEditor({
     );
   }
   const hasExpressionListButton = hasExpressionList && !isAiMode;
+  const listButton = hasExpressionListButton && (
+    <ExpressionListButton
+      isOpen={expressionList.panelState !== null}
+      onToggle={expressionList.toggle}
+    />
+  );
+  const formatButton = hasFormatButton && !isAiMode && !isReviewing && (
+    <FormatButton
+      isDisabled={draft.action === "cancel" || draft.isApplying}
+      onFormat={draft.submit}
+    />
+  );
+  const actionButton = ai.isGenerating ? (
+    <StopGenerationButton ref={stopButtonRef} onStop={ai.stop} />
+  ) : (
+    <DraftActionButton
+      action={action}
+      isDisabled={draft.isApplying || isReviewing}
+      onCancel={onCancel}
+      onRun={handleRun}
+      onDone={handleDone}
+    />
+  );
 
   return (
     <EditorFrame
@@ -385,22 +411,18 @@ export function FormulaDraftEditor({
           mt="1.25rem"
           ml="auto"
         >
-          {hasExpressionListButton && (
-            <ExpressionListButton
-              isOpen={expressionList.panelState !== null}
-              onToggle={expressionList.toggle}
-            />
-          )}
-          {ai.isGenerating ? (
-            <StopGenerationButton ref={stopButtonRef} onStop={ai.stop} />
+          {/* in a popover, Tab from the code reaches Done before the tools */}
+          {variant === "popover" ? (
+            <>
+              {actionButton}
+              {listButton}
+              {formatButton}
+            </>
           ) : (
-            <DraftActionButton
-              action={action}
-              isDisabled={draft.isApplying || isReviewing}
-              onCancel={onCancel}
-              onRun={handleRun}
-              onDone={handleDone}
-            />
+            <>
+              {listButton}
+              {actionButton}
+            </>
           )}
         </Flex>
       </Flex>

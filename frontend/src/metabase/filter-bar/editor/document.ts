@@ -19,6 +19,7 @@ import {
   type TokensByTree,
   applyImplicitAnds,
   dropTrailingEmptyTrees,
+  emptyTree,
   isConnectorToken,
   isPillToken,
   isSameTokensByTree,
@@ -26,6 +27,7 @@ import {
   normalizeTokens,
   tokensToTrees,
 } from "../model";
+import type { ExternalEditorPreview } from "../types";
 
 import {
   connectorContent,
@@ -247,4 +249,25 @@ export const getExternalEditorRange = (state: EditorState): Range | null => {
   return node && token?.filter === target.filter
     ? { from: target.pos, to: target.pos + node.nodeSize }
     : null;
+};
+
+/** The tree that the open external editor would leave with `token` placed, without a dispatch */
+export const previewExternalEditorChange = <F>(
+  state: EditorState,
+  token: PillToken<F>,
+  targetTree: number,
+): ExternalEditorPreview<F> => {
+  const range = getExternalEditorRange(state);
+  if (!range) {
+    return { type: "target-lost" };
+  }
+  const transaction = state.tr;
+  insertPill(transaction, range, token, targetTree);
+  const { state: nextState } = state.applyTransaction(transaction);
+  const result = tokensToTrees(
+    applyImplicitAnds(documentToTokens<F>(nextState.doc)),
+  );
+  return result.type === "ok"
+    ? { type: "ok", tree: result.trees[targetTree] ?? emptyTree() }
+    : { type: "invalid" };
 };

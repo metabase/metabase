@@ -8,13 +8,25 @@ import {
   typeText,
 } from "__support__/filter-bar";
 import { createMockMetadata } from "__support__/metadata";
-import { setupDatabaseEndpoints } from "__support__/server-mocks";
-import { act, renderWithProviders, screen } from "__support__/ui";
+import {
+  setupDatabaseEndpoints,
+  setupUserMetabotPermissionsEndpoint,
+} from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type { CardDisplayType } from "metabase-types/api";
+import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
@@ -100,16 +112,21 @@ type SetupOpts = {
   isExpanded?: boolean;
   initialQuery?: Lib.Query;
   display?: CardDisplayType;
+  hasAi?: boolean;
 };
 
 const setup = async ({
   isExpanded = true,
   initialQuery = TEST_MULTISTAGE_QUERY,
   display = "table",
+  hasAi = false,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Lib.Query]>();
 
   setupDatabaseEndpoints(createSampleDatabase());
+  setupUserMetabotPermissionsEndpoint(
+    createMockUserMetabotPermissions({ "metabot-nlq": hasAi ? "yes" : "no" }),
+  );
 
   const WrappedFilterHeader = () => {
     const [query, setQuery] = useState(initialQuery);
@@ -137,7 +154,11 @@ const setup = async ({
     );
   };
 
-  renderWithProviders(<WrappedFilterHeader />);
+  renderWithProviders(<WrappedFilterHeader />, {
+    storeInitialState: createMockState({
+      settings: mockSettings({ "llm-mini-model-configured?": hasAi }),
+    }),
+  });
   await act(() => Promise.resolve());
 
   const getNextQuery = () => checkNotNull(onChange.mock.lastCall)[0];
@@ -179,6 +200,37 @@ describe("QuestionFilterBarHeader", () => {
       ["Count is greater than 50"],
       ["User → Source is Organic"],
     ]);
+  });
+
+  it("edits a filter of a later stage as a formula in place", async () => {
+    const { getNextQuery } = await setup();
+
+    const countPill = screen.getAllByTestId("filter-pill")[1];
+    await userEvent.click(within(countPill).getByText("Count"));
+    await userEvent.click(await screen.findByText("Custom expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).toHaveTextContent("[Count] > 5"));
+    await userEvent.clear(input);
+    await userEvent.type(input, "[[Count] > 50");
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+
+    expect(getFilterNames(getNextQuery())).toEqual([
+      ["Quantity is greater than 4"],
+      ["Count is greater than 50"],
+      ["User → Source is Organic"],
+    ]);
+  });
+
+  it("offers Ask AI for a new formula", async () => {
+    await setup({ hasAi: true });
+
+    await focusBar();
+    await userEvent.click(screen.getByText("Custom expression"));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Prompt for AI" }),
+    ).toBeInTheDocument();
   });
 
   it("should not offer the summaries for a pivot table", async () => {

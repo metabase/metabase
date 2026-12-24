@@ -78,12 +78,28 @@ export type ColumnGroup<F> = {
   sections: readonly ColumnSection<F>[];
 };
 
+/** Runs `exit` now, after the user confirms, or never. Without `ask`, only an unchanged editor exits. */
+export type ExternalEditorExitGuard = (
+  exit: () => void,
+  options: { ask: boolean },
+) => void;
+
+export type ExternalEditorPreview<F> =
+  | { type: "ok"; tree: FilterTree<F> }
+  | { type: "target-lost" }
+  | { type: "invalid" };
+
 export type ExternalEditorProps<F> = {
   editor: string;
   filter?: F;
   column?: FilterColumn;
+  /** The filters of the edited tree with `filter` in place, without changing the Bar */
+  previewChange: (filter: F) => ExternalEditorPreview<F>;
   onChange: (filter: F) => void;
   onClose: () => void;
+  /** Set when the editor was picked from the column list, to return to it */
+  onBack?: () => void;
+  exitGuard: Ref<ExternalEditorExitGuard>;
 };
 
 export type KeyHandler = (event: KeyboardEvent) => boolean;
@@ -123,6 +139,8 @@ export type FilterBarAdapter<F> = {
 export type FilterBarHandle<F> = {
   setValue: (trees: FilterTrees<F>) => void;
   focus: () => void;
+  /** Runs `action` once the open external editor, if any, exits, e.g. before the host hides the Bar */
+  runAfterEditorExit: (action: () => void) => void;
 };
 
 export type FilterBarProps<F> = {
