@@ -11,6 +11,7 @@
    [metabase.actions.models :as action]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.open-api :as open-api]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
@@ -33,8 +34,8 @@
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
-   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
@@ -363,6 +364,24 @@
 (defn- unsorted-search-request-data
   [& args]
   (map clean-result (apply search-request-data-with identity args)))
+
+(deftest search-policy-lookups-test
+  (mt/with-test-user :rasta
+    (let [calls (atom #{})
+          check (fn [policy] #(do (swap! calls conj policy) false))]
+      (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (check :impersonation)
+                                  perms-util/sandboxed-user?    (check :sandbox)
+                                  perms-util/routed-user?       (check :routing)]
+        (#'search.api/params->search-context {:models ["card" "dashboard"]})
+        (is (empty? @calls))
+        (doseq [params [{}
+                        {:models []}
+                        {:models ["card" "indexed-entity"]}
+                        {:models ["card"], :calculate_available_models true}
+                        {:models ["card"], :expected_result_type       "dashboard"}]]
+          (reset! calls #{})
+          (#'search.api/params->search-context params)
+          (is (= #{:impersonation :routing :sandbox} @calls) (str params)))))))
 
 (deftest context-param-test
   (testing "context is an enum parameter that defaults to :api"
@@ -698,7 +717,7 @@
                                                                                                                               :name "dashboard-count 0"}])]
         (mt/with-temp [:model/Dashboard {dash-id :id} {} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id}]
           ;; We do not synchronously update dashboard count
-          (search/reindex! {:async? false :in-place? true})
+          (search.tu/sync-reindex!)
           (testing "and the in-place engine, which serves when appdb is not supported, returns no query type"
             (is (= (sort-by :dashboardcard_count
                             (cond->> (cleaned-results dashboard-count-results)
@@ -731,44 +750,36 @@
 (deftest archived-permissions-test
   (testing "Users without perms for a collection can't see search results that were trashed from that collection"
     (let [search-name (random-uuid)
-          named       #(str search-name "-" %)]
-      (mt/with-temp [:model/Collection {parent-id :id} {} :model/Dashboard {dash :id} {:collection_id parent-id :name (named "dashboard")}]
+          named       #(str search-name "-" %)
+          results     (fn [user] (:data (mt/user-http-request user :get 200 "/search" :archived true :q search-name)))]
+      (mt/with-temp [:model/Collection {parent-id :id} {}
+                     :model/Dashboard  {dash :id}      {:collection_id parent-id, :name (named "dashboard")}]
         (mt/with-model-cleanup [:model/Card]
-          (let [[{card :id} {model :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                               :database_id (mt/id)
-                                                               :display :table
-                                                               :visualization_settings {}
-                                                               :collection_id parent-id :name (named "card")
-                                                               :dataset_query (lib/native-query (mt/metadata-provider) "select 1")} {:creator_id (mt/user->id :rasta)
-                                                                                                                                     :database_id (mt/id)
-                                                                                                                                     :display :table
-                                                                                                                                     :visualization_settings {}
-                                                                                                                                     :collection_id parent-id :type :model :name (named "model")
-                                                                                                                                     :dataset_query (lib/native-query (mt/metadata-provider) "select 1")}])]
+          (let [card-row                 {:creator_id             (mt/user->id :rasta)
+                                          :database_id            (mt/id)
+                                          :display                :table
+                                          :visualization_settings {}
+                                          :collection_id          parent-id
+                                          :dataset_query          (lib/native-query (mt/metadata-provider) "select 1")}
+                [{card :id} {model :id}] (card/create-cards! [(assoc card-row :name (named "card"))
+                                                              (assoc card-row :type :model :name (named "model"))])
+                expected                 #{["dashboard" dash] ["card" card] ["dataset" model]}]
             (mt/with-full-data-perms-for-all-users!
               (perms/revoke-collection-permissions! (perms/all-users-group) parent-id)
               (testing "sanity check: before archiving, we can't see these items"
-                (is (= [] (:data (mt/user-http-request :rasta :get 200 "/search"
-                                                       :archived true :q search-name)))))
+                (is (= [] (results :rasta))))
               (mt/user-http-request :crowberto :put 200 (str "dashboard/" (u/the-id dash)) {:archived true})
               (mt/user-http-request :crowberto :put 200 (str "card/" (u/the-id card)) {:archived true})
               (mt/user-http-request :crowberto :put 200 (str "card/" (u/the-id model)) {:archived true})
               (testing "after archiving, we still can't see these items"
-                (is (= [] (:data (mt/user-http-request :rasta :get 200 "/search"
-                                                       :archived true :q search-name)))))
-              (testing "an admin can see the items"
-                (is (= #{dash card model}
-                       (set (map :id (:data (mt/user-http-request :crowberto :get 200 "/search"
-                                                                  :archived true :q search-name)))))))
-              (testing "the collection ID is correct - the Trash ID"
-                (is (= #{(collection/trash-collection-id)}
-                       (set (map (comp :id :collection) (:data (mt/user-http-request :crowberto :get 200 "/search"
-                                                                                     :archived true :q search-name)))))))
+                (is (= [] (results :rasta))))
+              (testing "An admin sees all three items in the Trash"
+                (let [items (results :crowberto)]
+                  (is (= expected (into #{} (map (juxt :model :id)) items)))
+                  (is (= #{(collection/trash-collection-id)} (set (map (comp :id :collection) items))))))
               (testing "if we are granted permissions on the original collection, we can see the trashed items"
                 (perms/grant-collection-readwrite-permissions! (perms/all-users-group) parent-id)
-                (is (= #{dash card model}
-                       (set (map :id (:data (mt/user-http-request :rasta :get 200 "/search"
-                                                                  :archived true :q search-name))))))))))))))
+                (is (= expected (into #{} (map (juxt :model :id)) (results :rasta))))))))))))
 
 (deftest permissions-test
   (testing (str "Ensure that users without perms for the root collection don't get results NOTE: Segments and "
@@ -929,7 +940,7 @@
         (is (= (default-results-with-collection)
                (search-request-data :crowberto :q "test"))))))
   ;; TODO need to isolate these two tests properly, they're sharing  temp index
-  (search/reindex! {:async? false :in-place? true})
+  (search.tu/sync-reindex!)
   (testing "Basic search, should find 1 of each entity type and include bookmarks when available"
     (with-search-items-in-collection {:keys [card dashboard]} "test"
       (mt/with-temp [:model/CardBookmark      _ {:card_id (u/the-id card)
@@ -1102,6 +1113,12 @@
                 (is (= #{}
                        (into #{} (comp relevant-2 (map (juxt :name normalize)))
                              (search! "rom" :rasta))))))
+            (testing "Available models ignore the card filter but respect indexed entity visibility"
+              (let [params    [:q "fort" :models "card" :calculate_available_models true]
+                    available #(set (:available_models (make-search-request :crowberto params)))]
+                (is (contains? (available) "indexed-entity"))
+                (mt/with-dynamic-fn-redefs [perms-util/sandboxed-user? (constantly true)]
+                  (is (not (contains? (available) "indexed-entity"))))))
             (testing "Sandboxed, impersonated and routed users do not see indexed entities in search"
               (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (constantly true)]
                 (is (empty? (into #{} (comp relevant-1 (map :name)) (search! "fort")))))
@@ -1956,6 +1973,17 @@
                                                :include_model_counts true)]
             (is (= all-models (set (map name (keys (:model_counts response))))))
             (is (not (contains? response :model_counts_capped)))))
+        (testing "a search with exactly as many results as the cap is not capped, and one more result is"
+          (doseq [engine ["appdb" "in-place"]
+                  :let   [total (reduce + (vals (result-model-counts search-term :search_engine engine)))]
+                  [cap capped?] [[total false] [(dec total) true]]]
+            (testing (str engine ", cap " cap " of " total " results")
+              (with-redefs [search.config/*db-max-results* cap]
+                (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                     :search_engine engine :include_model_counts true)]
+                  (is (= cap (:total response)))
+                  (is (= capped? (boolean (:total_capped response))))
+                  (is (= capped? (boolean (:model_counts_capped response)))))))))
         (testing "at the cap, the counts are lower bounds and the types the cap left out are still listed"
           (with-redefs [search.config/*db-max-results* 2]
             (doseq [[engine context] [["appdb" "search-app"] ["appdb" "type-filter"] ["in-place" "search-app"]]]
@@ -1971,7 +1999,8 @@
               (with-redefs [search.engine/model-set (fn [_] (throw (ex-info "unexpected types query" {})))
                             search.config/*db-max-results* 1]
                 (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
-                                                     :models "card" :search_engine "appdb" :context "search-app")]
+                                                     :models ["card" "dashboard"] :search_engine "appdb"
+                                                     :context "search-app")]
                   (is (true? (:total_capped response)))
                   (is (not (contains? response :available_models))))))
             (testing "the type lookup ignores paging, which would otherwise turn off scoring and change the capped set"
@@ -2005,8 +2034,8 @@
                                       :search_engine "appdb" :context "type-filter"))))
       (testing "the in-place engine lists the types without running the search, and gives no counts"
         (let [models   (set (keys (result-model-counts search-term :search_engine "in-place")))
-              response (mt/with-dynamic-fn-redefs [search.impl/ranked-results
-                                                   (fn [_] (throw (ex-info "ran the ranked search" {})))]
+              ;; `results` is a multimethod, which `with-dynamic-fn-redefs` cannot proxy.
+              response (with-redefs [search.engine/results (fn [_] (throw (ex-info "ran the ranked search" {})))]
                          (mt/user-http-request :crowberto :get 200 "search" :q search-term
                                                :search_engine "in-place" :context "type-filter"))]
           (is (=? {:data [] :available_models #(= models (set %))} response))
@@ -2053,7 +2082,7 @@
           {named-action :action-id} {:type :implicit :name search-term}
           {query-action :action-id} {:type :query :dataset_query (mt/native-query {:query (format "delete from %s" search-term)})}]
           ;; TODO investigate why the actions don't get indexed automatically
-          (search/reindex! {:async? false :in-place? true})
+          (search.tu/sync-reindex!)
           (testing "by default do not search for native content"
             (is (= #{["card" mbql-card]
                      ["card" native-card-in-name]
@@ -2429,6 +2458,33 @@
                     :authority_level nil}
                    (:collection leaf-card-response)))))))))
 
+(deftest reset-contention-is-a-retryable-conflict-test
+  (doseq [busy [:search.engine/appdb :search.engine/semantic]]
+    (testing (str "a busy " (name busy) " lease")
+      (let [events (atom [])]
+        (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! events conj args))
+                                    search.engine/active-engines (constantly [:search.engine/semantic
+                                                                              :search.engine/appdb])
+                                    search/with-engine-lease (fn [engine _operation _thunk]
+                                                               {:acquired? (not= busy engine)})]
+          (is (= {:engine     (name busy)
+                  :error-code "search-index-busy"
+                  :message    "Another search index rebuild is running. Retry the reset after it finishes."}
+                 (mt/user-http-request :crowberto :post 409 "search/re-init")))
+          (is (not-any? (comp #{:metabase-api/unhandled-errors :metabase-search/index-error} first) @events)
+              "expected contention is not counted as an initialization or unhandled API error"))))))
+
+(deftest reset-open-api-declares-the-busy-response-test
+  (let [responses (get-in (open-api/open-api-spec search.api/routes "/api/search")
+                          [:paths "/api/search/re-init" :post :responses])]
+    (is (contains? responses "2XX"))
+    (is (= {:type       :object
+            :required   ["engine" "error-code" "message"]
+            :properties {"engine"     {:type :string}
+                         "error-code" {:type :string, :const "search-index-busy"}
+                         "message"    {:type :string}}}
+           (get-in responses ["409" :content "application/json" :schema])))))
+
 (deftest ^:synchronized force-reindex-test
   (when (search/supports-index?)
     (search.tu/with-temp-index-table
@@ -2701,7 +2757,7 @@
                                                         :table_id table-id
                                                         :dataset_query (let [mp (lib-be/application-database-metadata-provider db-id)]
                                                                          (lib/query mp (lib.metadata/table mp table-id)))}])]
-              (search/reindex! {:async? false :in-place? true})
+              (search.tu/sync-reindex!)
               (testing "Card should be visible in search before database deletion"
                 (let [search-results (mt/user-http-request :crowberto :get 200 "search" :q card-name)]
                   (is (some #(= (:id %) card-id) (:data search-results))
@@ -2914,7 +2970,7 @@
       (let [measure-name (mt/random-name)]
         (search.tu/with-temp-index-table
           (mt/with-temp [:model/Measure _ {:name measure-name}]
-            (search/reindex! {:async? false :in-place? true})
+            (search.tu/sync-reindex!)
             (is (=? [{:name measure-name :model "measure"}]
                     (search-request-data :crowberto :q measure-name
                                          :search_engine "appdb"
@@ -2938,7 +2994,7 @@
           (when (search/supports-index?)
             (testing "appdb engine"
               (search.tu/with-temp-index-table
-                (search/reindex! {:async? false :in-place? true})
+                (search.tu/sync-reindex!)
                 (let [rows (:data (mt/user-http-request :crowberto :get 200 "search"
                                                         :q table-name :models "table" :search_engine "appdb"))]
                   (is (seq rows))
@@ -2985,28 +3041,38 @@
             (search/reindex! {:async? false :in-place? true})
             (is (=? expected (search-request-data :rasta :q description :search_engine "appdb")))))))))
 
-(deftest search-in-worktree-test
-  (when config/ee-available?
-    (worktree.tu/with-worktree [worktree-id]
-      (mt/with-model-cleanup [:model/Card]
-        (let [search-term "Worktree search endpoint card"
-              opts        (worktree.tu/worktree-request-options worktree-id)
-              mp          (mt/metadata-provider)
-              card        {:name                   search-term
-                           :display                "table"
-                           :visualization_settings {}
-                           :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
-              main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
-              wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
-              found       (fn [& args]
-                            (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
-                                 :data
-                                 (filter (comp #{search-term} :name))
-                                 (into #{} (map :id))))]
-          (testing "search in worktree finds its content and not main app's"
-            (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
-          (testing "search in main app finds its content and not worktree's"
-            (is (= #{main-id} (found :q search-term :models "card")))))))))
+(deftest ^:synchronized search-in-worktree-test
+  (when (and config/ee-available? (search/supports-index?))
+    (worktree.tu/with-committed-worktree [worktree-id]
+      (mt/with-additional-premium-features #{:remote-sync}
+        (mdb/with-worktree-scope worktree-id
+          (remote-sync/ensure-built-ins!)
+          (search/build-worktree-index!))
+        (try
+          (search.tu/with-sync-search-indexing
+            (mt/with-model-cleanup [:model/Card]
+              (let [search-term "Worktree search endpoint card"
+                    opts        (worktree.tu/worktree-request-options worktree-id)
+                    mp          (mt/metadata-provider)
+                    card        {:name                   search-term
+                                 :display                "table"
+                                 :visualization_settings {}
+                                 :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
+                    main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
+                    wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
+                    found       (fn [& args]
+                                  (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
+                                       :data
+                                       (filter (comp #{search-term} :name))
+                                       (into #{} (map :id))))]
+                (testing "search in worktree finds its content and not main app's"
+                  (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
+                (testing "search in main app finds its content and not worktree's"
+                  (is (= #{main-id} (found :q search-term :models "card")))))))
+          (finally
+            ;; The fixture's temporary index tables have no metadata, so no sweep finds the worktree's.
+            (mdb/with-worktree-scope worktree-id
+              (some-> (search.index/active-table) search.db/drop-search-index-table-if-exists!))))))))
 
 (deftest ^:synchronized segment-created-by-filter-test
   (testing "Segments are filtered by their creator"
@@ -3068,18 +3134,20 @@
     (mt/with-temp [:model/Collection {read-only-id :id} {}
                    :model/Collection {writable-id :id} {}
                    :model/Dashboard {dashboard-id :id} {:name search-term, :collection_id read-only-id}
-                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}]
+                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}
+                   :model/Card {card-2-id :id} {:name search-term, :collection_id writable-id}]
       (perms/revoke-collection-permissions! (perms/all-users-group) read-only-id)
       (perms/grant-collection-read-permissions! (perms/all-users-group) read-only-id)
       (perms/grant-collection-readwrite-permissions! (perms/all-users-group) writable-id)
       (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
       (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+      (mt/user-http-request :crowberto :put 200 (str "card/" card-2-id) {:archived true})
       (doseq [engine (keyword-engines)]
         (testing (name engine)
           (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
                                                :search_engine (name engine) :archived true
                                                :calculate_available_models true)]
-            (is (= #{card-id} (set (map :id (:data response)))))
+            (is (= #{card-id card-2-id} (set (map :id (:data response)))))
             (with-redefs [search.config/*db-max-results* 1]
               (let [capped (mt/user-http-request :rasta :get 200 "search" :q search-term
                                                  :search_engine (name engine) :archived true

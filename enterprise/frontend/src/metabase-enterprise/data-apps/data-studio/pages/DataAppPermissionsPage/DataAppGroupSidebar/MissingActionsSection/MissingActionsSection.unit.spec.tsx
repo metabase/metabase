@@ -88,7 +88,7 @@ describe("MissingActionsSection", () => {
     await userEvent.click(within(section).getByText("Refund order"));
     expect(
       await screen.findByRole("menuitem", { name: /View action/ }),
-    ).toHaveAttribute("href", "/data-studio/actions/10");
+    ).toHaveAttribute("href", "/data-studio/actions/10-refund-order");
   });
 
   it.each([

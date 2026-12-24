@@ -65,7 +65,7 @@ function setup({
     card_id: 1,
     name: "Revenue ignores refunds",
   }),
-  initialRoute = Urls.dataStudioMetricTest(1, test.id),
+  initialRoute = Urls.dataStudioMetricTest({ id: 1 }, test.id),
   runError,
   isTransformsMeterLocked = false,
 }: SetupOpts = {}) {
@@ -144,7 +144,10 @@ describe("CardTestOverviewPage", () => {
     );
     expect(
       await screen.findByRole("link", { name: "Revenue" }),
-    ).toHaveAttribute("href", Urls.dataStudioMetricTestList(1));
+    ).toHaveAttribute(
+      "href",
+      Urls.dataStudioMetricTestList({ id: 1, name: "Revenue" }),
+    );
   });
 
   it("selects the Overview tab on a URL that carries the metric name", async () => {
@@ -182,7 +185,9 @@ describe("CardTestOverviewPage", () => {
   });
 
   it("shows the error when the test can't be loaded", async () => {
-    setup({ initialRoute: Urls.dataStudioMetricTest(1, MISSING_TEST_ID) });
+    setup({
+      initialRoute: Urls.dataStudioMetricTest({ id: 1 }, MISSING_TEST_ID),
+    });
 
     expect(await screen.findByText("No such test")).toBeInTheDocument();
   });
@@ -194,7 +199,7 @@ describe("CardTestOverviewPage", () => {
     });
     setup({
       test: createMockCardTest({ id: 2, card_id: 5 }),
-      initialRoute: Urls.dataStudioMetricTest(5, 2),
+      initialRoute: Urls.dataStudioMetricTest({ id: 5 }, 2),
     });
 
     expect(
@@ -204,7 +209,7 @@ describe("CardTestOverviewPage", () => {
   });
 
   it("shows a loading indicator while the test loads", async () => {
-    setup({ initialRoute: Urls.dataStudioMetricTest(1, SLOW_TEST_ID) });
+    setup({ initialRoute: Urls.dataStudioMetricTest({ id: 1 }, SLOW_TEST_ID) });
 
     expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
     expect(screen.queryByTestId("card-test-overview")).not.toBeInTheDocument();
@@ -217,7 +222,7 @@ describe("CardTestOverviewPage", () => {
     ).not.toHaveLength(0);
 
     act(() => {
-      router?.navigate(Urls.dataStudioMetricTest(1, SLOW_TEST_ID));
+      router?.navigate(Urls.dataStudioMetricTest({ id: 1 }, SLOW_TEST_ID));
     });
 
     expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
@@ -232,7 +237,7 @@ describe("CardTestOverviewPage", () => {
 
     act(() => {
       router?.navigate(
-        Urls.dataStudioMetricTest(SLOW_CARD_ID, SLOW_CARD_TEST_ID),
+        Urls.dataStudioMetricTest({ id: SLOW_CARD_ID }, SLOW_CARD_TEST_ID),
       );
     });
 
@@ -268,11 +273,11 @@ describe("CardTestOverviewPage", () => {
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "See all runs" })).toHaveAttribute(
       "href",
-      Urls.dataStudioMetricTestRuns(1, 2),
+      Urls.dataStudioMetricTestRuns({ id: 1 }, 2),
     );
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
-      Urls.dataStudioMetricTestRuns(1, 2),
+      Urls.dataStudioMetricTestRuns({ id: 1, name: "Revenue" }, 2),
     );
   });
 

@@ -13,6 +13,7 @@ import {
   setupPublicLinkRefusalEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupSearchEndpoints,
+  setupSettingsEndpoints,
   setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -44,6 +45,7 @@ import {
   createMockDashboardQueryMetadata,
   createMockDatabase,
   createMockParameter,
+  createMockSettingDefinition,
   createMockSettings,
   createMockTokenFeatures,
   createMockUser,
@@ -246,6 +248,12 @@ export function setupSharingMenuEmbedFlow({
     return 204;
   });
 
+  setupSettingsEndpoints([
+    createMockSettingDefinition({
+      key: "embedding-secret-key",
+      value: "**********ey",
+    }),
+  ]);
   setupUpdateSettingEndpoint();
   setupRecentViewsAndSelectionsEndpoints([], ["selections", "views"]);
   setupSearchEndpoints([]);

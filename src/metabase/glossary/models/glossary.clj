@@ -24,13 +24,6 @@
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
-(def GlossaryEntry
-  "Schema for a glossary entry."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:term       ::glossary.schema/glossary.term]
-   [:definition ::glossary.schema/glossary.definition]])
-
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
 (defn- glossary-writable?

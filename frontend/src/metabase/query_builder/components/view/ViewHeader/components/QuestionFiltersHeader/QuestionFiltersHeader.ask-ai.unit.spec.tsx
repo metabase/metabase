@@ -139,6 +139,16 @@ async function openCustomFilter() {
   return input;
 }
 
+async function replaceCode(input: HTMLElement, code: string) {
+  await userEvent.clear(input);
+  await userEvent.click(input);
+  await userEvent.paste(code);
+}
+
+function getGenerateCalls() {
+  return fetchMock.callHistory.calls("path:/api/custom-expression/generate");
+}
+
 async function askAi(prompt: string) {
   await userEvent.click(await screen.findByRole("radio", { name: "Ask AI" }));
   await userEvent.type(
@@ -273,6 +283,51 @@ describe("QuestionFiltersHeader > Ask AI in a custom filter pill", () => {
       "the total",
     );
     expect(input).toHaveValue("[Subtotal] + [Tax] > 100");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should show the code and its error when Done fails from an empty Ask AI prompt, and apply the fixed code once", async () => {
+    const { onChange, getFilterNames } = setup();
+    const input = await openCustomFilter();
+    await replaceCode(input, "[Total] +");
+
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: "Write an expression" }),
+    ).toBeChecked();
+    expect(input).toHaveValue("[Total] +");
+    expect(getGenerateCalls()).toHaveLength(0);
+    expect(onChange).not.toHaveBeenCalled();
+
+    await replaceCode(input, "[Total] > 300");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    expect(getFilterNames()).toEqual([
+      SIBLING_FILTER_NAME,
+      "Total is greater than 300",
+    ]);
+  });
+
+  it("should keep a sent prompt when Done fails in Ask AI mode", async () => {
+    const { onChange } = setup();
+    const input = await openCustomFilter();
+    await askAi("only big orders");
+    await replaceCode(input, "[Subtotal] +");
+
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(input).toHaveValue("[Subtotal] +");
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+    expect(screen.getByRole("textbox", { name: "Prompt for AI" })).toHaveValue(
+      "only big orders",
+    );
+    expect(getGenerateCalls()).toHaveLength(1);
     expect(onChange).not.toHaveBeenCalled();
   });
 

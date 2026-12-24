@@ -12,6 +12,51 @@
    [toucan2.core :as t2]
    [toucan2.pipeline :as t2.pipeline]))
 
+(deftest latest-suite-runs-breaks-start-time-tie-by-id-test
+  (let [start (t/instant)]
+    (mt/with-temp [:model/TestSuite    {suite-id :id} {}
+                   :model/TestSuiteRun {run-1 :id}    {:suite_id suite-id :start_time start}
+                   :model/TestSuiteRun {run-2 :id}    {:suite_id suite-id :start_time start}]
+      (testing "premise: the run inserted first has the smaller id"
+        (is (< run-1 run-2)))
+      (testing "of two runs that started at the same time, the newest is the one with the larger id"
+        (is (= [run-2] (mapv :id (data-testing.db/latest-suite-runs [suite-id]))))))))
+
+(deftest latest-suite-runs-keeps-one-run-of-each-suite-test
+  (let [start   (t/instant)
+        earlier (t/minus start (t/minutes 1))]
+    (mt/with-temp [:model/TestSuite    {suite-1 :id} {}
+                   :model/TestSuite    {suite-2 :id} {}
+                   :model/TestSuite    {suite-3 :id} {}
+                   :model/TestSuiteRun _             {:suite_id suite-1 :start_time start}
+                   :model/TestSuiteRun {tied :id}    {:suite_id suite-1 :start_time start}
+                   :model/TestSuiteRun _             {:suite_id suite-1 :start_time earlier}
+                   ;; shares the newest start of the first suite, so a query that mixes the suites' starts would keep it
+                   :model/TestSuiteRun _             {:suite_id suite-2 :start_time start}
+                   :model/TestSuiteRun {newest :id}  {:suite_id suite-2 :start_time (t/plus start (t/minutes 1))}]
+      (is (= {suite-1 [tied], suite-2 [newest]}
+             (update-vals (group-by :suite_id (data-testing.db/latest-suite-runs [suite-1 suite-2 suite-3]))
+                          #(mapv :id %)))))))
+
+(deftest latest-test-runs-keeps-one-run-of-each-test-test
+  (let [start   (t/instant)
+        earlier (t/minus start (t/minutes 1))
+        created #t "2025-01-01T00:00:00Z"]
+    (mt/with-temp [:model/Transform     {transform-id :id} {}
+                   :model/TransformTest {test-1 :id}       {:transform_id transform-id :created_at created}
+                   :model/TransformTest {test-2 :id}       {:transform_id transform-id :created_at created}
+                   :model/TransformTest {test-3 :id}       {:transform_id transform-id :created_at created}
+                   :model/DataTestRun   _                  {:test_id test-1 :start_time start}
+                   :model/DataTestRun   {tied :id}         {:test_id test-1 :start_time start}
+                   :model/DataTestRun   _                  {:test_id test-1 :start_time earlier}
+                   :model/DataTestRun   _                  {:test_id test-2 :start_time start}
+                   :model/DataTestRun   {newest :id}       {:test_id test-2 :start_time (t/plus start (t/minutes 1))}
+                   ;; a run from before the test was created belongs to a deleted test that had the same id
+                   :model/DataTestRun   _                  {:test_id test-3 :start_time #t "2024-01-01T00:00:00Z"}]
+      (is (= {test-1 [tied], test-2 [newest]}
+             (update-vals (group-by :test_id (data-testing.db/latest-test-runs :transform #{test-1 test-2 test-3}))
+                          #(mapv :id %)))))))
+
 (deftest ^:synchronized reads-over-partitions-test
   (let [later #(t/plus (t/instant) (t/minutes %))]
     (mt/with-temp [:model/Transform     {tf :id}     {}
@@ -25,7 +70,10 @@
                    :model/DataTestRun   _            {:test_id test3 :start_time (later 5)}
                    :model/TestSuite     {suite1 :id} {}
                    :model/TestSuite     {suite2 :id} {}
-                   :model/TestSuite     {suite3 :id} {}]
+                   :model/TestSuite     {suite3 :id} {}
+                   :model/TestSuiteRun  _            {:suite_id suite1 :start_time (later 1)}
+                   :model/TestSuiteRun  _            {:suite_id suite1 :start_time (later 2)}
+                   :model/TestSuiteRun  _            {:suite_id suite3 :start_time (later 3)}]
       (let [filters {:test-type :transform :test-ids #{test1 test2 test3}}]
         (testing "a page sorted and limited over partitions"
           (is (= (mapv :id (data-testing.db/test-runs filters 2 1))
@@ -38,6 +86,10 @@
         (testing "the newest run of each test over partitions"
           (is (= (set (map :id (data-testing.db/latest-test-runs :transform #{test1 test2 test3})))
                  (set (map :id (mt/with-partition-size 2 (data-testing.db/latest-test-runs :transform #{test1 test2 test3})))))))
+        (testing "the newest run of each suite over partitions"
+          (is (= 2 (count (data-testing.db/latest-suite-runs [suite1 suite2 suite3]))))
+          (is (= (set (data-testing.db/latest-suite-runs [suite1 suite2 suite3]))
+                 (set (mt/with-partition-size 2 (data-testing.db/latest-suite-runs [suite1 suite2 suite3]))))))
         (testing "rows locked in id order over partitions"
           (is (= (sort [suite1 suite2 suite3])
                  (mapv :id (data-testing.db/test-suites-for-update [suite3 suite1 suite2]))
@@ -133,6 +185,41 @@
          :around :default
          ::run-selects)))
     @selects))
+
+(deftest synced-card-and-transform-test-items-without-a-collection-test
+  (mt/with-temp [:model/Card          {card-id :id}           {:collection_id nil}
+                 :model/CardTest      {card-test-id :id}      {:card_id card-id}
+                 :model/Transform     {transform-id :id}      {:collection_id nil}
+                 :model/TransformTest {transform-test-id :id} {:transform_id transform-id}]
+    (testing "a card test on a card in no Collection is listed"
+      (is (=? [{:id card-test-id :card {:id card-id}}]
+              (data-testing.db/synced-card-test-items [card-test-id]))))
+    (testing "a transform test on a transform in no Collection is listed"
+      (is (=? [{:id transform-test-id :transform {:id transform-id}}]
+              (data-testing.db/synced-transform-test-items [transform-test-id]))))))
+
+(deftest synced-segment-and-measure-test-items-without-a-collection-test
+  (mt/with-temp [:model/Segment     {segment-id :id}      (data-testing.test-util/segment-on (mt/id :people) "Segment")
+                 :model/SegmentTest {segment-test-id :id} {:segment_id segment-id}
+                 :model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :people) "Measure")
+                 :model/MeasureTest {measure-test-id :id} {:measure_id measure-id}]
+    (let [segment-tests #(data-testing.db/synced-segment-test-items [segment-test-id])
+          measure-tests #(data-testing.db/synced-measure-test-items [measure-test-id])
+          segment-item  {:id segment-test-id :segment {:id segment-id :table {:id (mt/id :people)}}}
+          measure-item  {:id measure-test-id :measure {:id measure-id :table {:id (mt/id :people)}}}]
+      (mt/with-temp [:model/Collection        {collection-id :id} {}
+                     :model/TableUserSettings _                   {:table_id      (mt/id :people)
+                                                                   :is_published  true
+                                                                   :collection_id collection-id}]
+        (testing "control: the tests on a Table in a Collection are listed"
+          (is (=? [segment-item] (segment-tests)))
+          (is (=? [measure-item] (measure-tests)))))
+      (testing "premise: the Table is in no Collection"
+        (is (nil? (t2/select-one-fn :collection_id :model/Table :id (mt/id :people)))))
+      (testing "a segment test on a Table in no Collection is listed"
+        (is (=? [segment-item] (segment-tests))))
+      (testing "a measure test on a Table in no Collection is listed"
+        (is (=? [measure-item] (measure-tests)))))))
 
 (deftest ^:synchronized run-reads-do-not-select-the-result-test
   (mt/with-temp [:model/Transform     {transform-id :id} {}

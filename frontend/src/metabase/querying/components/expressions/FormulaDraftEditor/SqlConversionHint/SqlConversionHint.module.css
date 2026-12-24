@@ -1,0 +1,9 @@
+.code {
+  padding: 2px;
+  border-radius: 2px;
+  color: inherit;
+  font-family: var(--mb-default-monospace-font-family), monospace;
+  font-size: 10.5px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}

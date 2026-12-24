@@ -186,6 +186,17 @@ export const datasetApi = Api.injectEndpoints({
       providesTags: () => provideAdhocDatasetTags(),
       keepUnusedDataFor: 0,
     }),
+    getAdhocStatsQuery: builder.query<Dataset, JsonQuery>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/dataset/stats",
+        body,
+        noEvent: true,
+      }),
+      serializeQueryArgs: ({ queryArgs }) =>
+        Lib.canonicalizeLibUuids(queryArgs),
+      keepUnusedDataFor: 0,
+    }),
     getAdhocQueryMetadata: builder.query<CardQueryMetadata, DatasetQuery>({
       query: (body) => ({
         method: "POST",
@@ -233,6 +244,7 @@ export const {
   useLazyGetAdhocQueryQuery,
   useGetAdhocQueriesQuery,
   useGetAdhocPivotQueryQuery,
+  useLazyGetAdhocStatsQueryQuery,
   useGetAdhocQueryMetadataQuery,
   useLazyGetAdhocQueryMetadataQuery,
   useGetNativeDatasetQuery,

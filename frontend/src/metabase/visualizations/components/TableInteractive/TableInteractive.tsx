@@ -52,6 +52,7 @@ import { formatValue } from "metabase/value-formatting";
 import { createPlainCellFormatter } from "metabase/visualizations/lib/plain-cell-formatter";
 import type {
   ClickActionsMode,
+  OnUpdateVisualizationSettings,
   VisualizationProps,
 } from "metabase/visualizations/types";
 import {
@@ -135,7 +136,7 @@ interface TableProps extends VisualizationProps {
   getColumnTitle: (columnIndex: number) => string;
   getColumnSortDirection: (columnIndex: number) => OrderByDirection | undefined;
   renderTableHeader: HeaderCellWithColumnInfoProps["renderTableHeader"];
-  onUpdateVisualizationSettings: (settings: VisualizationSettings) => void;
+  onUpdateVisualizationSettings: OnUpdateVisualizationSettings;
   onZoomRow?: (rowIndex: number) => void;
   tableFooterExtraButtons?: React.ReactNode;
 }

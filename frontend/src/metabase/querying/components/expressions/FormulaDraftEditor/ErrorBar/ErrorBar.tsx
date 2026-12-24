@@ -1,12 +1,14 @@
+import type { ReactNode } from "react";
+
 import { Box } from "metabase/ui";
 
 import S from "./ErrorBar.module.css";
 
 type ErrorBarProps = {
-  message: string;
+  children: ReactNode;
 };
 
-export function ErrorBar({ message }: ErrorBarProps) {
+export function ErrorBar({ children }: ErrorBarProps) {
   return (
     <Box
       className={S.errorBar}
@@ -19,7 +21,7 @@ export function ErrorBar({ message }: ErrorBarProps) {
       fz="sm"
       lh="1.25rem"
     >
-      {message}
+      {children}
     </Box>
   );
 }

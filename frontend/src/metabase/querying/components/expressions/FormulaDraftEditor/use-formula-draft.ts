@@ -7,6 +7,7 @@ import {
   type ExpressionError,
   diagnoseAndCompile,
   format,
+  isExpressionError,
 } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
@@ -173,6 +174,24 @@ export function useFormulaDraft({
     ],
   );
 
+  /** The formula as Run shows it, or null when it doesn't compile in this step. */
+  const formatIfValid = useCallback(
+    async (source: string) => {
+      const result = compile(source);
+      if (result.error !== null) {
+        return null;
+      }
+      const [display] = await formatClause(
+        result.expressionClause,
+        query,
+        stageIndex,
+        source,
+      );
+      return display;
+    },
+    [compile, query, stageIndex],
+  );
+
   const handleSourceChange = useCallback((source: string) => {
     submissionRef.current += 1;
     setSource(source);
@@ -180,12 +199,15 @@ export function useFormulaDraft({
     setIsCleared(false);
   }, []);
 
-  /** Checks and formats the text. Returns the draft run, or `null` when it is stale or invalid. */
+  /**
+   * Checks and formats the text. Returns the draft run, the error of a formula that
+   * doesn't compile, or `null` when the run is stale or its clause is gone.
+   */
   const check = useCallback(
     async (
       source: string,
       generated?: { suggestedName?: string },
-    ): Promise<DraftRun | null> => {
+    ): Promise<DraftRun | ExpressionError | null> => {
       if (initialDraft == null) {
         return null;
       }
@@ -198,7 +220,7 @@ export function useFormulaDraft({
       const { error, expressionClause } = compile(source);
       if (error != null || expressionClause == null) {
         setError(error);
-        return null;
+        return error;
       }
 
       const [display, formula] = await formatClause(
@@ -246,10 +268,13 @@ export function useFormulaDraft({
   const run = useCallback(
     async (source: string, generated?: { suggestedName?: string }) => {
       const run = await check(source, generated);
-      if (run?.previewQuery != null) {
+      if (run === null || isExpressionError(run)) {
+        return false;
+      }
+      if (run.previewQuery != null) {
         draftPreview?.show(run.previewQuery);
       }
-      return run !== null;
+      return true;
     },
     [check, draftPreview],
   );
@@ -281,27 +306,28 @@ export function useFormulaDraft({
   const isUnchangedClause =
     initialClause !== undefined && initialDraft !== null && !isDirty;
 
-  const apply = useCallback(async () => {
+  /** Resolves to the error that stops Done when the formula doesn't compile, or to null. */
+  const apply = useCallback(async (): Promise<ExpressionError | null> => {
     if (isApplying || initialDraft == null) {
-      return;
+      return null;
     }
     if (isUnchangedClause) {
       draftPreview?.close();
       onClose();
-      return;
+      return null;
     }
 
     const checkedRun = hasRunStep
       ? getCurrentRun(source, lastRun)
       : await check(source);
-    if (checkedRun == null) {
-      return;
+    if (checkedRun === null || isExpressionError(checkedRun)) {
+      return checkedRun;
     }
     // the query can change after Run, so the formula is checked again against it
     const { error, expressionClause } = compile(checkedRun.source);
     if (error != null || expressionClause == null) {
       setError(error);
-      return;
+      return error;
     }
     const draft = {
       clause: expressionClause,
@@ -311,7 +337,7 @@ export function useFormulaDraft({
     const draftQuery = getDraftQuery(query, draft, initialDraft.formula);
     if (draftQuery == null) {
       onClose();
-      return;
+      return null;
     }
 
     setIsApplying(true);
@@ -324,6 +350,7 @@ export function useFormulaDraft({
     } finally {
       setIsApplying(false);
     }
+    return null;
   }, [
     isApplying,
     initialDraft,
@@ -407,6 +434,8 @@ export function useFormulaDraft({
     shortcutAction,
     draftName: lastRun?.name,
     onSourceChange: handleSourceChange,
+    compile,
+    formatIfValid,
     run: () => run(source),
     runGenerated,
     clear,

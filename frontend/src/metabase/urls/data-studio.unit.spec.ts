@@ -149,6 +149,14 @@ describe("urls > data-studio", () => {
       );
     });
 
+    it("should append a slug when the segment name is given", () => {
+      expect(
+        dataStudioDataModelSegment({ ...params, segmentName: "Big Orders" }),
+      ).toBe(
+        "/data-studio/data/database/1/schema/1:public/table/42/segments/123-big-orders",
+      );
+    });
+
     it("should encode schema name with special characters", () => {
       expect(
         dataStudioDataModelSegment({

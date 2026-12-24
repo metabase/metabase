@@ -124,7 +124,7 @@ function NewTransformPageBody({
 
   const handleCreate = (transform: Transform) => {
     isSavedRef.current = true;
-    navigate(Urls.transform(transform.id));
+    navigate(Urls.transform(transform));
   };
 
   const handleCancel = () => {

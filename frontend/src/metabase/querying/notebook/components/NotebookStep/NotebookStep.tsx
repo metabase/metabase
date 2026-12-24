@@ -13,6 +13,7 @@ import type {
   NotebookStepType,
 } from "../../types";
 import { hasEditableClause } from "../ExpressionStep/removed-dependents";
+import { useNotebookContext } from "../Notebook/context";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
 import { NotebookActionButton } from "./NotebookActionButton";
@@ -125,7 +126,15 @@ export function NotebookStep({
     closeEditor,
   ]);
 
-  const { title, color, Step, StepHeader } = getStepConfig(step.type);
+  const { FilterBarStep } = useNotebookContext();
+  const {
+    title,
+    color,
+    Step: DefaultStep,
+    StepHeader,
+  } = getStepConfig(step.type);
+  const Step =
+    step.type === "filter" && FilterBarStep ? FilterBarStep : DefaultStep;
 
   const canPreview = preview.previewQuery != null && !readOnly;
   const hasPreviewButton = !preview.isOpen && canPreview;

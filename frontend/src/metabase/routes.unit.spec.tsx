@@ -374,7 +374,9 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${dashboard.id}`),
+      expect(router?.location.pathname).toBe(
+        `/dashboard/${dashboard.id}-e-commerce-insights`,
+      ),
     );
     expect(await screen.findByText("dashboard app")).toBeInTheDocument();
     expect(

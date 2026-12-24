@@ -52,7 +52,7 @@ Tables published to the Library can't depend on any tables outside of the Librar
 
 To see a published table in Data Studio, go to **Data Studio > Semantic layer**, expand **Data** (and any subcollections), and click the table. The table's page has tabs for:
 
-- **Overview**: The table's description and attributes like its owner and source. On Metabase Cloud, or if your plan includes [usage analytics](../../usage-and-performance-tools/usage-analytics.md), the overview also shows who published the table and when.
+- **Overview**: The table's description and attributes like its owner and source. On Metabase Cloud, or if your plan includes [usage analytics](../../monitor/usage-analytics.md), the overview also shows who published the table and when.
 - **Fields**: The table's [field metadata](../metadata/metadata-editing.md).
 - **Segments**: [Segments](segments.md) defined on the table.
 - **Measures**: [Measures](measures.md) defined on the table.

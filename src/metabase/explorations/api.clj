@@ -905,7 +905,7 @@
       [[qp-result _] (ByteArrayInputStream. result-bytes)]
       (when qp-result
         (let [data (:data qp-result)]
-          (qp.pipeline/*reduce* rff
+          (qp.pipeline/*reduce* (qp.pipeline/count-success-rff rff false)
                                 (dissoc data :rows)
                                 (or (:rows data) [])))))))
 

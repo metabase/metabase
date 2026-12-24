@@ -1,6 +1,10 @@
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import type { RemoteSyncType, RemoteSyncWorktree } from "metabase-types/api";
+import type {
+  GitSyncMode,
+  RemoteSyncType,
+  RemoteSyncWorktree,
+} from "metabase-types/api";
 import {
   createMockRemoteSyncWorktree,
   createMockSettings,
@@ -11,6 +15,8 @@ import {
   getCanPush,
   getCurrentBranch,
   getIsCurrentWorktreeReadOnly,
+  getIsReadWrite,
+  getIsSyncUiVisible,
 } from "./selectors";
 
 const DEFAULT_WORKTREE = createMockRemoteSyncWorktree({
@@ -47,6 +53,14 @@ describe("remote sync selectors", () => {
       isBranchReadOnly: false,
       worktree: DEFAULT_WORKTREE,
       branch: "main",
+      isReadOnly: true,
+      canPush: false,
+    },
+    {
+      type: "read-only" as const,
+      isBranchReadOnly: false,
+      worktree: createMockRemoteSyncWorktree({ branch: "feature" }),
+      branch: "feature",
       isReadOnly: true,
       canPush: false,
     },
@@ -90,6 +104,39 @@ describe("remote sync selectors", () => {
       expect(getCurrentBranch(state)).toBe(branch);
       expect(getIsCurrentWorktreeReadOnly(state)).toBe(isReadOnly);
       expect(getCanPush(state)).toBe(canPush);
+      expect(getIsReadWrite(state)).toBe(type === "read-write");
+    },
+  );
+
+  it.each([
+    { mode: "git" as const, type: "read-only" as const, isVisible: true },
+    { mode: "git" as const, type: "read-write" as const, isVisible: true },
+    { mode: "folder" as const, type: "read-only" as const, isVisible: false },
+    { mode: "folder" as const, type: "read-write" as const, isVisible: false },
+  ])(
+    "sync UI visibility is $isVisible in $mode mode of $type instance with a branch setting",
+    ({
+      mode,
+      type,
+      isVisible,
+    }: {
+      mode: GitSyncMode;
+      type: RemoteSyncType;
+      isVisible: boolean;
+    }) => {
+      const state = createMockState({
+        currentUser: createMockUser({ is_superuser: true }),
+        settings: mockSettings(
+          createMockSettings({
+            "git-sync-enabled": true,
+            "git-sync-branch": "main",
+            "git-sync-mode": mode,
+            "git-sync-type": type,
+          }),
+        ),
+      });
+
+      expect(getIsSyncUiVisible(state)).toBe(isVisible);
     },
   );
 });

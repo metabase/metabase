@@ -11,8 +11,10 @@
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [toucan2.pipeline :as t2.pipeline])
   (:import
+   (java.util.concurrent TimeUnit)
    (java.util.concurrent.atomic AtomicLong)
    (java.util.concurrent.locks ReentrantLock)))
 
@@ -29,12 +31,13 @@
   (constantly :default))
 
 (defn- new-state
-  "A fresh settings cache state: an empty cache, an update-check clock that is due, and a restore lock."
+  "A fresh settings cache state for one application DB."
   []
   {:cache             (doto (atom nil)
                         (add-watch :call-on-change (fn [_key _ref old new]
                                                      (call-on-change old new))))
    :last-update-check (AtomicLong. 0)
+   :last-success      (volatile! nil) ; accessed only under the restore lock
    :restore-lock      (ReentrantLock.)})
 
 ;; Each application DB has its own cache, with its own update-check clock and restore lock, so a test that binds
@@ -153,6 +156,11 @@
   ([state]
    (core/get (cache state) settings-last-updated-key)))
 
+(mu/defn stored-marker :- [:maybe :string]
+  "Read the `settings-last-updated` marker from the application DB, or return nil if it is absent."
+  []
+  (settings.db/setting-value settings-last-updated-key))
+
 (defn- cache-out-of-date?
   "Whether the cache in `state` (by default, the state for the application DB this thread sees) needs a reload: it is
   not loaded, or the stored `settings-last-updated` marker differs from the cached one. An absent marker differs
@@ -165,7 +173,7 @@
       (or
        (not current-cache)
        (let [cached   (core/get current-cache settings-last-updated-key)
-             stored   (settings.db/setting-value settings-last-updated-key)
+             stored   (stored-marker)
              changed? (not= stored cached)]
          (log/trace "cached Settings marker:" (pr-str cached))
          (log/trace "stored Settings marker:" (pr-str stored))
@@ -190,28 +198,55 @@
     (restore-cache! state)
     true))
 
+(mu/defn- check-and-release! :- [:maybe :boolean]
+  [{:keys [^AtomicLong last-update-check last-success ^ReentrantLock restore-lock] :as state} :- :map
+   requested-at :- [:maybe :int]]
+  (try
+    (let [in-transaction? (mdb/in-transaction?)]
+      ;; A check started before this request may have missed the write that prompted it.
+      (when-not (and requested-at
+                     (not in-transaction?)
+                     (when-let [started-at @last-success]
+                       (pos? (unchecked-subtract (long started-at) (long requested-at)))))
+        (let [started-at (System/nanoTime)]
+          (.set last-update-check started-at)
+          (u/prog1 (if config/is-prod?
+                     (restore-if-out-of-date! state)
+                     (binding [t2.pipeline/*call-count-thunk* nil]
+                       (restore-if-out-of-date! state)))
+            (when-not in-transaction?
+              (vreset! last-success started-at))))))
+    (finally
+      (.unlock restore-lock))))
+
+(def ^:private force-restore-lock-timeout-ms 1000)
+
+(mu/defn force-restore-cache! :- [:enum :reloaded :unchanged :not-checked]
+  "Check the DB marker regardless of the refresh interval. Return `:reloaded` if this call reloads the cache or
+  `:unchanged` if the cache is current or another check satisfied this call while it waited. Return `:not-checked`
+  if the lock could not be acquired within one second or this thread already holds it. Defaults to the state for
+  the application DB this thread sees."
+  ([] (force-restore-cache! (current-state)))
+  ([{:keys [^ReentrantLock restore-lock] :as state} :- :map]
+   (let [requested-at (System/nanoTime)]
+     ;; Restoring the cache can run on-change handlers that read settings again.
+     (if (and (not (.isHeldByCurrentThread restore-lock))
+              (.tryLock restore-lock force-restore-lock-timeout-ms TimeUnit/MILLISECONDS))
+       (if (check-and-release! state requested-at) :reloaded :unchanged)
+       :not-checked))))
+
 (defn restore-cache-if-needed!
-  "Check whether the settings cache is out of date by reading the DB value of `settings-last-updated`, and reload the
-  cache if so. Called on every Setting read, so the check is throttled to run at most once per
-  `cache-update-check-interval-ms`; pass `:force-check? true` to skip that throttle and check now. Returns truthy when
-  a reload happened.
-  Pass `:state` to check a state the caller already holds, instead of the one for the application DB this thread sees.
+  "Check whether the settings cache is out of date and reload it if so. Return truthy only if a reload happened.
+  Ordinary checks are nonblocking and throttled by `cache-update-check-interval-ms`. Pass `:force-check? true` for
+  the bounded check in [[force-restore-cache!]], or `:state` to check a state the caller already holds.
   In dev and test its statements are left out of `t2/with-call-count`, so a hook that reads a Setting passes the hook
   statement guard of [[metabase.models.interface]]."
   [& {:keys [force-check? state]}]
-  (let [{:keys [^AtomicLong last-update-check ^ReentrantLock restore-lock] :as state} (or state (current-state))]
-    (when (or force-check? (time-for-another-update-check? last-update-check))
-      ;; There's a potential race condition here where two threads both call this at the exact same moment, and both
-      ;; get `true` from `cache-out-of-date?`, and then both simultaneously try to update the cache. Better to just add
-      ;; a quick lock here so only one of them does it, since waiting for the other thread to finish the task in
-      ;; progress is certainly quicker than starting the task ourselves from scratch.
-      (when-not (.isLocked restore-lock)
-        (when (.tryLock restore-lock)
-          (try
-            (.set last-update-check (System/nanoTime))
-            (if config/is-prod?
-              (restore-if-out-of-date! state)
-              (binding [t2.pipeline/*call-count-thunk* nil]
-                (restore-if-out-of-date! state)))
-            (finally
-              (.unlock restore-lock))))))))
+  (let [{:keys [last-update-check ^ReentrantLock restore-lock] :as state} (or state (current-state))]
+    (if force-check?
+      (when (= :reloaded (force-restore-cache! state))
+        true)
+      (when (and (time-for-another-update-check? last-update-check)
+                 (not (.isLocked restore-lock))
+                 (.tryLock restore-lock))
+        (check-and-release! state nil)))))

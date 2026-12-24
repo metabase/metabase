@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { type ComponentType, useRef } from "react";
 
 import type { DataPickerValue } from "metabase/common/components/Pickers/DataPicker";
 import { useDispatch } from "metabase/redux";
@@ -9,6 +9,7 @@ import type Question from "metabase-lib/v1/Question";
 import type {
   NotebookDataPickerOptions,
   NotebookQueryUpdateOptions,
+  NotebookStepProps,
 } from "../../types";
 import { NotebookEditorProvider } from "../NotebookEditorProvider";
 import { NotebookStepList } from "../NotebookStepList";
@@ -33,6 +34,7 @@ export type NotebookProps = {
   modelsFilterList?: DataPickerValue["model"][];
   dataPickerOptions?: NotebookDataPickerOptions;
   sidePanelContainer?: HTMLElement | null;
+  FilterBarStep?: ComponentType<NotebookStepProps>;
 };
 
 export const Notebook = ({
@@ -49,6 +51,7 @@ export const Notebook = ({
   modelsFilterList,
   dataPickerOptions,
   sidePanelContainer,
+  FilterBarStep,
 }: NotebookProps) => {
   const dispatch = useDispatch();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -65,6 +68,7 @@ export const Notebook = ({
     <NotebookProvider
       modelsFilterList={modelsFilterList}
       dataPickerOptions={dataPickerOptions}
+      FilterBarStep={FilterBarStep}
     >
       <NotebookEditorProvider
         rootRef={rootRef}

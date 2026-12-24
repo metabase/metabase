@@ -99,7 +99,10 @@ function setup({ run = RUN, runResponse = run, runError }: SetupOpts = {}) {
     />,
     {
       withRouter: true,
-      initialRoute: Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), run.id),
+      initialRoute: Urls.dataTestRun(
+        Urls.dataStudioMetricTest({ id: 1 }, 2),
+        run.id,
+      ),
     },
   );
 }
@@ -132,11 +135,17 @@ describe("CardTestRunPage", () => {
     ).getByTestId("data-studio-breadcrumbs");
     expect(
       await within(breadcrumbs).findByRole("link", { name: "Runs" }),
-    ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(1, 2));
+    ).toHaveAttribute(
+      "href",
+      Urls.dataStudioMetricTestRuns({ id: 1, name: "Revenue" }, 2),
+    );
     const page = screen.getByTestId("data-test-run");
     expect(
       await within(page).findByRole("link", { name: "Revenue" }),
-    ).toHaveAttribute("href", Urls.dataStudioMetric(1));
+    ).toHaveAttribute(
+      "href",
+      Urls.dataStudioMetric({ id: 1, name: "Revenue" }),
+    );
   });
 
   it("shows the run in the title and links the breadcrumbs to the test and its runs", async () => {
@@ -146,10 +155,16 @@ describe("CardTestRunPage", () => {
     const breadcrumbs = within(header).getByTestId("data-studio-breadcrumbs");
     expect(
       await within(breadcrumbs).findByRole("link", { name: "Refunds" }),
-    ).toHaveAttribute("href", Urls.dataStudioMetricTest(1, 2));
+    ).toHaveAttribute(
+      "href",
+      Urls.dataStudioMetricTest({ id: 1, name: "Revenue" }, 2),
+    );
     expect(
       within(breadcrumbs).getByRole("link", { name: "Runs" }),
-    ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(1, 2));
+    ).toHaveAttribute(
+      "href",
+      Urls.dataStudioMetricTestRuns({ id: 1, name: "Revenue" }, 2),
+    );
     expect(within(breadcrumbs).getByText(/^Run from /)).toBeInTheDocument();
     expect(within(header).getAllByText(/^Run from /)).toHaveLength(2);
   });
@@ -214,7 +229,7 @@ describe("CardTestRunPage", () => {
 
     act(() => {
       router?.navigate(
-        Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), SLOW_RUN.id),
+        Urls.dataTestRun(Urls.dataStudioMetricTest({ id: 1 }, 2), SLOW_RUN.id),
       );
     });
 

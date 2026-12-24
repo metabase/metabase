@@ -30,7 +30,6 @@ export type InlineExpressionEditorProps = {
   reportTimezone: string;
   draftPreview: NotebookStepDraftPreview | undefined;
   previewClauseType: Lib.ClauseType;
-  hasUnappliedName?: boolean;
   getDraftQuery: FormulaDraftOptions["getDraftQuery"];
   updateQuery: (query: Lib.Query) => Promise<void>;
   onDraftNameChange?: (name: string | undefined) => void;
@@ -50,7 +49,6 @@ export function InlineExpressionEditor({
   reportTimezone,
   draftPreview,
   previewClauseType,
-  hasUnappliedName = false,
   getDraftQuery,
   updateQuery,
   onDraftNameChange,
@@ -104,6 +102,7 @@ export function InlineExpressionEditor({
   });
 
   const [hasPendingPrompt, setHasPendingPrompt] = useState(false);
+  const hasUnappliedName = customName !== undefined;
   const isDirty = draft.isDirty || hasUnappliedName || hasPendingPrompt;
   useEffect(() => setIsDirty(isDirty), [isDirty, setIsDirty]);
   useEffect(() => {

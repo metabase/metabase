@@ -38,8 +38,3 @@
   "The name, id, public uuid, and model id of the unarchived Actions that are publicly shared."
   []
   (t2/select [:model/Action :name :id :public_uuid :model_id], :public_uuid [:not= nil], :archived false))
-
-(mu/defn database
-  "The Database with `database-id`, or nil."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select-one :model/Database :id database-id))
