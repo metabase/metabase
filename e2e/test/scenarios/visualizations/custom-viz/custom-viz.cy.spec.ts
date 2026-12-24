@@ -2293,7 +2293,7 @@ describe("sandbox", () => {
     cy.get("@consoleLog").should(
       "have.been.calledWith",
       "plugin treewalker(document) saw non-empty nodes:",
-      27,
+      29,
     );
 
     // The membrane swapped body for a detached decoy, so observation is
