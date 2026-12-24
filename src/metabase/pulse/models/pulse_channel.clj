@@ -6,7 +6,7 @@
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.notification.models :as notification.models]
+   [metabase.notification.delivery :as notification.delivery]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
@@ -87,7 +87,7 @@
     (let [raw-email-recipients (remove :id recipients)
           user-recipients      (filter :id recipients)
           emails               (concat emails (map :email raw-email-recipients))]
-      (notification.models/validate-email-domains! emails)
+      (notification.delivery/validate-email-domains! emails)
       ;; validate User `:id` & `:email` match up for User recipients. This is mostly to make sure people don't try to
       ;; be sneaky and pass in a valid User ID but different email so they can send test Pulses out to arbitrary email
       ;; addresses
@@ -113,7 +113,7 @@
   [[metabase-enterprise.advanced-config.settings/subscription-allowed-domains]] Setting."
   [{{:keys [emails]} :details :as pulse-channel}]
   (u/prog1 pulse-channel
-    (notification.models/validate-email-domains! (or emails []))))
+    (notification.delivery/validate-email-domains! (or emails []))))
 
 (t2/define-before-insert :model/PulseChannel
   [pulse-channel]

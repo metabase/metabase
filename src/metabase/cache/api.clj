@@ -8,6 +8,7 @@
    [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
    [metabase.request.core :as request]
+   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru trun]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -117,9 +118,14 @@
                                            [:model_id ::cache.schema/cache-config.model-id]
                                            [:strategy ::cache-strategy]]]
   (assert-valid-models model [model_id] (premium-features/enable-cache-granular-controls?))
-  (if-let [existing (first (cache.db/cache-configs-for model [model_id]))]
-    (api/update-check existing (cache-config/config->row config))
-    (api/create-check :model/CacheConfig (cache-config/config->row config)))
+  (let [existing (first (cache.db/cache-configs-for model [model_id]))
+        schedule (when (= :schedule (keyword (get-in config [:strategy :type])))
+                   (get-in config [:strategy :schedule]))]
+    (if existing
+      (api/update-check existing (cache-config/config->row config))
+      (api/create-check :model/CacheConfig (cache-config/config->row config)))
+    (when (and schedule (not= schedule (get-in existing [:config :schedule])))
+      (u.cron/check-schedule schedule)))
   {:id (cache-config/save-cache-config! config)})
 
 (api.macros/defendpoint :delete "/" :- :nil

@@ -7,6 +7,8 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.models :as models.notification]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.pulse.db :as pulse.db]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
@@ -17,6 +19,7 @@
 (defn- notification->pulse
   "Convert a notification to the legacy pulse structure for backward compatibility, with the `card` of its payload."
   [notification card]
+  (notification.recipients/check-filtered! notification)
   (let [subscription      (-> notification :subscriptions first)
         notification-card (-> notification :payload)]
     (merge
@@ -89,6 +92,7 @@
                         user_id
                         api/*current-user-id*)
         notifications (notification.api/list-notifications
+                       (models.notification/current-viewer)
                        {:payload_type   :notification/card
                         :legacy-user-id user-id
                         :legacy-active  (not archived)})
@@ -105,7 +109,11 @@
   "Fetch an alert by ID"
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (let [notification (api/read-check (notification.api/get-notification id))]
+  (let [notification (->> (notification.api/get-notification id)
+                          api/read-check
+                          vector
+                          (notification.recipients/visible-notifications (models.notification/current-viewer))
+                          first)]
     (notification->pulse notification (some-> notification :payload :card_id pulse.db/card))))
 
 (api.macros/defendpoint :delete "/:id/subscription" :- ::api/generic-204-no-content

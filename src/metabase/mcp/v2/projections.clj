@@ -16,6 +16,7 @@
   (:require
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
@@ -357,6 +358,7 @@
   "The projection row for `notification`, already hydrated and recipient-redacted. Both the
    `:concise` and `:detailed` `:alert` projections select from this shape."
   [notification]
+  (notification.recipients/check-filtered! notification)
   (m/remove-vals
    nil?
    {:id            (:id notification)

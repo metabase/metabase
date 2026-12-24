@@ -2,27 +2,26 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.notification.models-test]}}}}}}
   (:require
    [clojure.test :refer :all]
-   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.channel.rest.api.channel-test :as api.channel-test]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
-   [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
-   [metabase.models.interface :as mi]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.permissions.core :as perms]
+   [metabase.notification.write :as notification.write]
    [metabase.queries.models.card :as queries.card]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]
-   [toucan2.tools.with-temp :as t2.with-temp]))
+   [metabase.util.malli :as mu]
+   [recognitum.core :as rek]
+   [toucan2.core :as t2])
+  (:import
+   (metabase.notification.write CreatorChanges)))
 
 (def ^:private per-part-update-growth
   "The statements the update of a Notification adds for the 4 handlers between 2 and 6 when each handler gets its own
@@ -45,73 +44,120 @@
   {:type       :notification-subscription/system-event
    :event_name :event/card-create})
 
+(defn- refusal
+  "The message with which [[notification.stored/seal-stored-notification]] refuses `notification`; nil when it
+  seals."
+  [notification]
+  (try
+    (notification.stored/seal-stored-notification notification)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (ex-message e))))
+
+(defn- system-event-notification
+  "A system event notification with `subscriptions` and `handlers`."
+  [subscriptions handlers]
+  (assoc default-system-event-notification :subscriptions subscriptions :handlers handlers))
+
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                      Life cycle test                                            ;;
 ;; ------------------------------------------------------------------------------------------------;;
+
+(defn- own-refusal
+  "The status code and message of the `ExceptionInfo` that `thunk` throws with no schema enforced on an argument, as in
+  production, or `:no-throw`: what the function itself refuses."
+  [thunk]
+  (mu/disable-enforcement
+    (try (thunk) :no-throw
+         (catch clojure.lang.ExceptionInfo e
+           [(:status-code (ex-data e)) (ex-message e)]))))
+
+(deftest write-functions-take-sealed-values-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [actor        (models.notification/current-viewer)
+              body         {:payload_type  :notification/card
+                            :active        true
+                            :creator_id    (mt/user->id :crowberto)
+                            :payload       {:card_id card-id :send_condition :has_result}
+                            :subscriptions []
+                            :handlers      [{:channel_type :channel/email
+                                             :recipients   [{:type    :notification-recipient/user
+                                                             :user_id (mt/user->id :crowberto)}]}]}
+              create-draft (notification.write/write-draft actor body nil (:handlers body))
+              create       (notification.write/seal! create-draft)
+              existing     (models.notification/hydrate-notification (first (notification.tu/create-notifications! [body])))
+              update       (notification.write/seal! (notification.write/write-draft actor (assoc existing :active false) existing nil))
+              status       (notification.write/status-changes [{:id (:id existing) :active true}])
+              creator      (notification.write/creator-changes actor [existing] (mt/user->id :rasta))
+              handler-id   (:id (first (:handlers existing)))
+              restore      (notification.write/recipient-restore "a@example.com" handler-id)
+              a-write      "metabase.notification.write.NotificationWrite"
+              system       "metabase.notification.write.SystemNotification"
+              changes      "metabase.notification.write.CreatorChanges or metabase.notification.write.NotificationStatusChanges"
+              rows         #(mapv t2/count [:model/Notification :model/NotificationHandler :model/NotificationRecipient])
+              before       (rows)]
+          (testing "The write functions refuse with a 500 a plain map, a draft, and a sealed value of another type"
+            (doseq [[function type-names other]
+                    [[#(models.notification/create-notifications! [%]) (str a-write " or " system) status]
+                     [models.notification/update-notification! a-write status]
+                     [models.notification/update-notifications! changes update]
+                     [models.notification/restore-notification-recipient! "metabase.notification.write.RecipientRestore" status]]]
+              (testing type-names
+                (is (= [500 (str "Expected a sealed " type-names ", not a clojure.lang.PersistentArrayMap")]
+                       (own-refusal #(function {}))))
+                (is (= [500 (str "Expected a sealed " type-names ", not a draft: seal it with rek/seal")]
+                       (own-refusal #(function create-draft))))
+                (is (= [500 (str "Expected a sealed " type-names ", not a " (.getName (class other)))]
+                       (own-refusal #(function other))))))
+            (testing "a stored notification alone is not a write"
+              (is (= [500 (str "Expected a sealed " a-write " or " system ", not a metabase.notification.stored.StoredNotification")]
+                     (own-refusal #(models.notification/create-notifications! [(notification.write/stored create)])))))
+            (testing "a write of an existing notification does not create, and a write of a new one does not update"
+              (is (= [500 "Expected a write of a new notification, not of an existing one"]
+                     (own-refusal #(models.notification/create-notifications! [update]))))
+              (is (= [500 "Expected a write of an existing notification, not of a new one"]
+                     (own-refusal #(models.notification/update-notification! create)))))
+            (is (= before (rows))))
+          (testing "control: each function writes the sealed value of its type"
+            (is (=? [{:id pos-int?}] (models.notification/create-notifications! [create])))
+            (is (nil? (models.notification/update-notification! update)))
+            (is (false? (t2/select-one-fn :active :model/Notification :id (:id existing))))
+            (is (nil? (models.notification/update-notifications! status)))
+            (is (true? (t2/select-one-fn :active :model/Notification :id (:id existing))))
+            (is (nil? (models.notification/update-notifications! creator)))
+            (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id (:id existing))))
+            (is (nil? (models.notification/restore-notification-recipient! restore)))
+            (is (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id
+                            :type :notification-recipient/raw-value))))))))
+
+(deftest creator-changes-hold-sealed-changes-test
+  (mt/with-temp [:model/Notification {noti-id :id} {:payload_type :notification/card
+                                                    :payload_id   1337
+                                                    :creator_id   (mt/user->id :crowberto)}]
+    (let [change (mt/with-current-user (mt/user->id :crowberto)
+                   (rek/seal (notification.write/creator-change-draft (models.notification/current-viewer)
+                                                                      {:id noti-id :payload {:card_id nil}}
+                                                                      (mt/user->id :rasta))))]
+      (testing "a plain map among the creator changes fails the batch's check"
+        (is (thrown-with-msg? Exception #"failed 1 check"
+                              (rek/seal (assoc (rek/draft CreatorChanges) ::notification.write/changes [(into {} change)]))))
+        (is (= (mt/user->id :crowberto) (t2/select-one-fn :creator_id :model/Notification :id noti-id))))
+      (testing "control: the creator of a creator change is written"
+        (models.notification/update-notifications!
+         (rek/seal (assoc (rek/draft CreatorChanges) ::notification.write/changes [change])))
+        (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id noti-id)))))))
 
 (deftest notification-type-test
   (mt/with-model-cleanup [:model/Notification]
     (testing "success if :payload_type is supported"
       (is (some? (t2/select-one
                   :model/Notification
-                  :id (t2/insert-returning-pk! :model/Notification {:payload_type :notification/system-event})))))
+                  :id (:id (notification.tu/create-notification! {:payload_type :notification/system-event} [] []))))))
     (testing "failed if payload_type is invalid"
-      (is (thrown-with-msg? Exception #"Value does not match schema*"
-                            (t2/insert! :model/Notification {:payload_type :notification/not-existed}))))))
-
-(deftest disallow-update-notification-type-test
-  (testing "can't change notification payload"
-    (mt/with-temp [:model/Notification {noti-id :id} default-system-event-notification]
-      (is (thrown-with-msg?
-           java.lang.Exception
-           #"Update payload_type is not allowed."
-           (t2/update! :model/Notification :id noti-id {:payload_type :notification/card
-                                                        :payload_id   1337
-                                                        :creator_id   (mt/user->id :crowberto)})))))
-  (testing "can't change payload id"
-    (mt/with-temp [:model/Notification {noti-id :id} {:payload_type :notification/card
-                                                      :payload_id   1337
-                                                      :creator_id   (mt/user->id :crowberto)}]
-      (is (thrown-with-msg?
-           java.lang.Exception
-           #"Update payload_id is not allowed."
-           (t2/update! :model/Notification :id noti-id {:payload_id 1338})))))
-  (testing "superusers can change creator_id"
-    (mt/with-temp [:model/Notification {noti-id :id} {:payload_type :notification/card
-                                                      :payload_id   1337
-                                                      :creator_id   (mt/user->id :crowberto)}]
-      (mt/with-current-user (mt/user->id :crowberto)
-        (t2/update! :model/Notification :id noti-id {:creator_id (mt/user->id :rasta)}))
-      (is (= (mt/user->id :rasta)
-             (t2/select-one-fn :creator_id :model/Notification :id noti-id)))))
-  (testing "a plain update with no current user can change creator_id"
-    (mt/with-temp [:model/Notification {noti-id :id} {:payload_type :notification/card
-                                                      :payload_id   1337
-                                                      :creator_id   (mt/user->id :crowberto)}]
-      (t2/update! :model/Notification :id noti-id {:creator_id (mt/user->id :lucky)})
-      (is (= (mt/user->id :lucky)
-             (t2/select-one-fn :creator_id :model/Notification :id noti-id))))))
-
-(deftest update-check-creator-id-test
-  (notification.tu/with-card-notification
-    [{noti-id :id} {:notification {:creator_id (mt/user->id :rasta)}}]
-    (let [noti     (models.notification/hydrate-notification (t2/select-one :model/Notification :id noti-id))
-          reassign {:creator_id (mt/user->id :lucky)}]
-      (testing "non-superusers cannot reassign creator_id, not even the creator"
-        (mt/with-current-user (mt/user->id :rasta)
-          (is (thrown-with-msg? Exception #"You don't have permissions to do that."
-                                (api/update-check noti reassign)))))
-      (testing "superusers can reassign creator_id"
-        (mt/with-current-user (mt/user->id :crowberto)
-          (is (api/update-check noti reassign))))
-      (testing "echoing the unchanged creator_id is allowed for the creator"
-        (mt/with-current-user (mt/user->id :rasta)
-          (is (api/update-check noti {:creator_id (mt/user->id :rasta)})))))))
-
-(deftest subscription-schema-checks-cron-schedule-test
-  (let [subscription {:type :notification-subscription/cron :notification_id 1}]
-    (is (mr/validate ::models.notification/NotificationSubscription (assoc subscription :cron_schedule "0 * * * * ? *")))
-    (is (not (mr/validate ::models.notification/NotificationSubscription (assoc subscription :cron_schedule "not a cron"))))))
+      (is (re-find #"Invalid notification: payload_type"
+                   (str (refusal {:payload_type :notification/not-existed})))))))
 
 (deftest delete-notification-clean-up-payload-test
   (testing "cleanup :model/NotificationCard on delete"
@@ -128,17 +174,19 @@
     (notification.tu/with-notification-cleanup!
       (mt/with-temp [:model/Card {card-id :id} {:name          "alert cleanup test card"
                                                 :dataset_query (mt/mbql-query products {:aggregation [[:count]]})}]
-        (let [[active-notification]   (models.notification/create-notifications! [{:payload_type :notification/card
-                                                                                   :payload      {:card_id card-id}
-                                                                                   :creator_id   (mt/user->id :crowberto)
-                                                                                   :subscriptions []
-                                                                                   :handlers []}])
-              inactive-notification (first (models.notification/create-notifications! [{:payload_type :notification/card
-                                                                                        :payload      {:card_id card-id}
-                                                                                        :active       false
-                                                                                        :creator_id   (mt/user->id :crowberto)
-                                                                                        :subscriptions []
-                                                                                        :handlers []}]))]
+        (let [active-notification   (notification.tu/create-notification!
+                                     {:payload_type :notification/card
+                                      :payload      {:card_id card-id}
+                                      :creator_id   (mt/user->id :crowberto)}
+                                     []
+                                     [])
+              inactive-notification (notification.tu/create-notification!
+                                     {:payload_type :notification/card
+                                      :payload      {:card_id card-id}
+                                      :active       false
+                                      :creator_id   (mt/user->id :crowberto)}
+                                     []
+                                     [])]
           (testing "sanity: both notifications and notification cards exist"
             (is (t2/exists? :model/Notification :id (:id active-notification)))
             (is (t2/exists? :model/Notification :id (:id inactive-notification)))
@@ -151,44 +199,45 @@
             (is (not (t2/exists? :model/NotificationCard :card_id card-id)))))))))
 
 (deftest notification-subscription-type-test
-  (mt/with-temp [:model/Notification {n-id :id} {}]
+  (mt/with-model-cleanup [:model/Notification]
     (testing "success path"
-      (let [sub-id (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/system-event
-                                                                             :event_name      :event/card-create
-                                                                             :notification_id n-id})]
-        (is (some? (t2/select-one :model/NotificationSubscription :id sub-id)))))
+      (let [noti (notification.tu/create-notification! default-system-event-notification
+                                                       [{:type       :notification-subscription/system-event
+                                                         :event_name :event/card-create}]
+                                                       [])]
+        (is (some? (t2/select-one :model/NotificationSubscription :notification_id (:id noti))))))
     (testing "fail if type is system event but event-name is nil"
-      (is (thrown-with-msg? Exception #"Value does not match schema"
-                            (t2/insert! :model/NotificationSubscription {:type            :notification-subscription/system-event
-                                                                         :notification_id n-id}))))
+      (is (re-find #"not valid for its type"
+                   (str (refusal (system-event-notification [{:type :notification-subscription/system-event}] []))))))
     (testing "fail if type is cron but cron_schedule is nil"
-      (is (thrown-with-msg? Exception #"Value does not match schema"
-                            (t2/insert! :model/NotificationSubscription {:type            :notification-subscription/cron
-                                                                         :notification_id n-id}))))
+      (is (re-find #"not valid for its type"
+                   (str (refusal (system-event-notification [{:type :notification-subscription/cron}] []))))))
     (testing "fail if type is system event but has cron_schedule"
-      (is (thrown-with-msg? Exception #"Value does not match schema"
-                            (t2/insert! :model/NotificationSubscription {:type            :notification-subscription/system-event
-                                                                         :event_name      :event/card-create
-                                                                         :cron_schedule   "0 * * * * ? *"
-                                                                         :notification_id n-id}))))))
+      (is (re-find #"not valid for its type"
+                   (str (refusal (system-event-notification [{:type          :notification-subscription/system-event
+                                                              :event_name    :event/card-create
+                                                              :cron_schedule "0 * * * * ? *"}]
+                                                            []))))))))
 
 (deftest notification-subscription-event-name-test
-  (mt/with-temp [:model/Notification {n-id :id} {}]
+  (mt/with-model-cleanup [:model/Notification]
     (testing "success path"
       ;; we derive other keywords into this hierarchy
       ;; like ::api-events, :metabase.audit-app.events.audit-log/remote-sync-event, etc. This was non-deterministic
       ;; for a long time
       (let [random-event (first (filter (comp #{"event"} namespace)
                                         (events/descendants :metabase/event)))
-            sub-id (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/system-event
-                                                                             :event_name      random-event
-                                                                             :notification_id n-id})]
-        (is (some? (t2/select-one :model/NotificationSubscription :id sub-id)))))
+            noti         (notification.tu/create-notification! default-system-event-notification
+                                                               [{:type       :notification-subscription/system-event
+                                                                 :event_name random-event}]
+                                                               [])]
+        (is (some? (t2/select-one :model/NotificationSubscription :notification_id (:id noti))))))
     (testing "failed if type is invalid"
       (is (thrown-with-msg? Exception #"Must be a namespaced keyword under :event, got: :user-join"
-                            (t2/insert! :model/NotificationSubscription {:type           :notification-subscription/system-event
-                                                                         :event_name     :user-join
-                                                                         :notification_id n-id}))))))
+                            (notification.tu/create-notification! default-system-event-notification
+                                                                  [{:type       :notification-subscription/system-event
+                                                                    :event_name :user-join}]
+                                                                  []))))))
 
 (deftest create-notification!+hydration-keys-test
   (mt/with-model-cleanup [:model/Notification]
@@ -202,18 +251,21 @@
                    :model/PermissionsGroupMembership _ {:group_id (:id group)
                                                         :user_id (mt/user->id :lucky)}]
       (testing "create a notification with 2 subscriptions with 2 handlers that has 2 recipients"
-        (let [[noti] (models.notification/create-notifications! [(assoc default-system-event-notification :subscriptions [default-user-invited-subscription
-                                                                                                                          default-card-created-subscription] :handlers [{:channel_type (:type chn-1)
-                                                                                                                                                                         :channel_id   (:id chn-1)
-                                                                                                                                                                         :template_id  (:id tmpl)
-                                                                                                                                                                         :recipients   [{:type     :notification-recipient/user
-                                                                                                                                                                                         :user_id  (mt/user->id :rasta)}
-                                                                                                                                                                                        {:type                 :notification-recipient/group
-                                                                                                                                                                                         :permissions_group_id (:id group)}]}
-                                                                                                                                                                        {:channel_type (:type chn-1)
-                                                                                                                                                                         :channel_id   (:id chn-2)
-                                                                                                                                                                         :recipients   [{:type     :notification-recipient/user
-                                                                                                                                                                                         :user_id  (mt/user->id :crowberto)}]}])])]
+        (let [noti (notification.tu/create-notification!
+                    default-system-event-notification
+                    [default-user-invited-subscription
+                     default-card-created-subscription]
+                    [{:channel_type (:type chn-1)
+                      :channel_id   (:id chn-1)
+                      :template_id  (:id tmpl)
+                      :recipients   [{:type     :notification-recipient/user
+                                      :user_id  (mt/user->id :rasta)}
+                                     {:type                 :notification-recipient/group
+                                      :permissions_group_id (:id group)}]}
+                     {:channel_type (:type chn-1)
+                      :channel_id   (:id chn-2)
+                      :recipients   [{:type     :notification-recipient/user
+                                      :user_id  (mt/user->id :crowberto)}]}])]
           (testing "hydrate subscriptions"
             (is (=? [default-user-invited-subscription
                      default-card-created-subscription]
@@ -255,111 +307,112 @@
     (mt/with-model-cleanup [:model/Notification]
       (mt/with-temp [:model/Channel         chn-1   (assoc api.channel-test/default-test-channel :name "Channel 1")
                      :model/ChannelTemplate tmpl-1 {:channel_type (:type chn-1)}]
-        (let [[noti] (models.notification/create-notifications! [(assoc default-system-event-notification :subscriptions [default-user-invited-subscription] :handlers [{:channel_type (:type chn-1)
-                                                                                                                                                                         :channel_id   (:id chn-1)
-                                                                                                                                                                         :template_id  (:id tmpl-1)
-                                                                                                                                                                         :recipients   [{:type     :notification-recipient/user
-                                                                                                                                                                                         :user_id  (mt/user->id :rasta)}]}])])]
+        (let [noti (notification.tu/create-notification!
+                    default-system-event-notification
+                    [default-user-invited-subscription]
+                    [{:channel_type (:type chn-1)
+                      :channel_id   (:id chn-1)
+                      :template_id  (:id tmpl-1)
+                      :recipients   [{:type     :notification-recipient/user
+                                      :user_id  (mt/user->id :rasta)}]}])]
           (t2/delete! :model/ChannelTemplate :id (:id tmpl-1))
           (is (=? {:template_id nil} (t2/select-one :model/NotificationHandler :notification_id (:id noti)))))))))
 
-(deftest cross-check-channel-type-and-template-type-test
-  (testing "can't create a handler with a template that has different channel type"
-    (mt/with-temp [:model/Channel         chn-1  {:type    :channel/slack
-                                                  :details {:channel "#general"}}
-                   :model/ChannelTemplate tmpl-1 notification.tu/channel-template-email-with-handlebars-body]
-      (is (thrown-with-msg? Exception #"Channel type and template type mismatch"
-                            (first (models.notification/create-notifications! [{:payload_type :notification/testing :active true
-                                                                                :subscriptions []
-                                                                                :handlers [{:channel_type :channel/slack
-                                                                                            :channel_id   (:id chn-1)
-                                                                                            :template_id  (:id tmpl-1)
-                                                                                            :recipients   []}]}]))))))
-  (testing "can't update a handler with a template that has different channel type"
-    (mt/with-temp [:model/ChannelTemplate     slack-tmpl {:channel_type :channel/slack}
-                   :model/Notification        noti       {}
-                   :model/NotificationHandler handler    {:channel_type    :channel/slack
-                                                          :notification_id (:id noti)
-                                                          :template_id     (:id slack-tmpl)}]
-      (is (thrown-with-msg? Exception #"Channel type and template type mismatch"
-                            (let [existing (models.notification/hydrate-notification noti)]
-                              (models.notification/update-notification!
-                               (:id existing)
-                               (assoc existing :handlers [(-> (first (:handlers existing))
-                                                              (dissoc :channel)
-                                                              (assoc :id (:id handler)
-                                                                     :channel_type :channel/email))]))))))))
+(deftest system-notification-template-type-test
+  (testing "each template of a system notification is for its handler's channel type"
+    (let [seal (fn [channel-type]
+                 (own-refusal
+                  #(notification.write/system-notification
+                    (system-event-notification [] [{:channel_type channel-type
+                                                    :recipients   [{:type    :notification-recipient/user
+                                                                    :user_id (mt/user->id :rasta)}]
+                                                    :template     {:name         "Internal template"
+                                                                   :channel_type :channel/email
+                                                                   :details      {:type           "email/handlebars-resource"
+                                                                                  :subject        "Subject"
+                                                                                  :path           "new_user_invite"
+                                                                                  :recipient-type "cc"}}}]))))]
+      (testing "control: an email template of an email handler"
+        (is (= :no-throw (seal :channel/email))))
+      (is (= 400 (first (seal :channel/slack)))))))
 
 (deftest notification-recipient-types-test
-  (mt/with-temp [:model/Notification        {n-id :id}       {}
-                 :model/NotificationHandler {handler-id :id} {:notification_id n-id
-                                                              :channel_type    :channel/email}]
+  (mt/with-model-cleanup [:model/Notification]
     (let [insert! (fn [info]
-                    (t2/insert-returning-instance! :model/NotificationRecipient
-                                                   (merge {:notification_handler_id handler-id}
-                                                          info)))]
+                    (notification.tu/create-notification! default-system-event-notification
+                                                          []
+                                                          [{:channel_type :channel/email
+                                                            :recipients   [info]}]))
+          refused (fn [info]
+                    (str (refusal (system-event-notification [] [{:channel_type :channel/email
+                                                                  :recipients   [info]}]))))]
       (testing "notifciation-recipient/user"
         (testing "success with user_id"
           (is (some? (insert! {:type :notification-recipient/user
                                :user_id (mt/user->id :rasta)}))))
         (testing "fail without user_id"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type :notification-recipient/user}))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type :notification-recipient/user}))))
         (testing "fail if has group_id"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type                 :notification-recipient/user
-                                          :user_id              (mt/user->id :rasta)
-                                          :permissions_group_id 1}))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type                 :notification-recipient/user
+                                 :user_id              (mt/user->id :rasta)
+                                 :permissions_group_id 1}))))
         (testing "fail if has details"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type    :notification-recipient/user
-                                          :user_id (mt/user->id :rasta)
-                                          :details {:something :new}})))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type    :notification-recipient/user
+                                 :user_id (mt/user->id :rasta)
+                                 :details {:something :new}})))))
       (testing "notifciation-recipient/group"
         (testing "success with group_id"
           (is (some? (insert! {:type                 :notification-recipient/group
                                :permissions_group_id (t2/select-one-pk :model/PermissionsGroup)}))))
         (testing "fail without group_id"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type :notification-recipient/group}))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type :notification-recipient/group}))))
         (testing "fail if has user_id"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type                 :notification-recipient/group
-                                          :permissions_group_id (t2/select-one-pk :model/PermissionsGroup)
-                                          :user_id              1}))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type                 :notification-recipient/group
+                                 :permissions_group_id (t2/select-one-pk :model/PermissionsGroup)
+                                 :user_id              1}))))
         (testing "fail if has details"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type                 :notification-recipient/group
-                                          :permissions_group_id (t2/select-one-pk :model/PermissionsGroup)
-                                          :details              {:something :new}})))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type                 :notification-recipient/group
+                                 :permissions_group_id (t2/select-one-pk :model/PermissionsGroup)
+                                 :details              {:something :new}})))))
       (testing "notifciation-recipient/raw-value"
         (testing "success with value"
           (is (some? (insert! {:type    :notification-recipient/raw-value
                                :details {:value "ngoc@metabase.com"}}))))
         (testing "fail if details does not match schema"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type    :notification-recipient/raw-value
-                                          :details {:value "ngoc@metabase.com"
-                                                    :extra true}}))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type    :notification-recipient/raw-value
+                                 :details {:value "ngoc@metabase.com"
+                                           :extra true}}))))
         (testing "fail without value"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type :notification-recipient/raw-value}))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type :notification-recipient/raw-value}))))
         (testing "if has user_id"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type    :notification-recipient/raw-value
-                                          :user_id 1
-                                          :details {:value "ngoc@metabase.com"}}))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type    :notification-recipient/raw-value
+                                 :user_id 1
+                                 :details {:value "ngoc@metabase.com"}}))))
         (testing "if has permissions_group_id"
-          (is (thrown-with-msg? Exception #"Value does not match schema"
-                                (insert! {:type                 :notification-recipient/raw-value
-                                          :permissions_group_id 1
-                                          :details              {:value "ngoc@metabase.com"}}))))))))
+          (is (re-find #"not valid for its type"
+                       (refused {:type                 :notification-recipient/raw-value
+                                 :permissions_group_id 1
+                                 :details              {:value "ngoc@metabase.com"}}))))))))
+
+(defn- set-active!
+  "Set `:active` of the Notifications of `updates`, each an `:id` and its new `:active`."
+  [updates]
+  (models.notification/update-notifications! (notification.write/status-changes updates)))
 
 (defn- set-subscriptions!
   "Replace the subscriptions of the notification `noti-id` with `subscriptions` through its update."
   [noti-id subscriptions]
   (let [existing (models.notification/hydrate-notification (t2/select-one :model/Notification :id noti-id))]
-    (models.notification/update-notification! noti-id (assoc existing :subscriptions subscriptions) {:notifications [existing]})))
+    (notification.tu/update-notification! noti-id (assoc existing :subscriptions subscriptions))))
 
 (defn- create-cron-subscription!
   "Add a cron subscription to the notification `noti-id` through its update and return its id."
@@ -429,10 +482,10 @@
       (testing "sanity check that it has a trigger to begin with"
         (is (= 2 (count (notification.tu/notification-triggers id)))))
       (testing "disabled notification should remove triggers"
-        (models.notification/update-notifications! [{:id id :active false}])
+        (set-active! [{:id id :active false}])
         (is (empty? (notification.tu/notification-triggers id))))
       (testing "activate notification should restore triggers"
-        (models.notification/update-notifications! [{:id id :active true}])
+        (set-active! [{:id id :active true}])
         (is (= 2 (count (notification.tu/notification-triggers id))))))))
 
 (deftest v-alerts-schedule-type-test
@@ -454,6 +507,22 @@
                                    (:schedule_type (t2/select-one :v_alerts :entity_id (:id notification))))]
            (testing (str schedule-type " schedule with cron " cron-schedule "result" (t2/select-one :v_alerts :entity_id (:id notification)))
              (is (= schedule-type (get-schedule-type))))))))))
+
+(deftest ^:parallel not-null-columns-refuse-nil-test
+  (testing "a column the app DB declares NOT NULL refuses nil in a stored notification"
+    (let [passes? (fn [notification]
+                    (true? (rek/check (notification.stored/stored-notification-draft notification) rek/every)))
+          card    {:payload_type :notification/card :creator_id 1}]
+      (testing "control: an active notification, an active handler, and card settings with an id"
+        (is (passes? {:payload_type :notification/system-event :active true}))
+        (is (passes? (system-event-notification [] [{:channel_type :channel/email :active true}])))
+        (is (passes? (assoc card :payload {:id 1 :card_id 1 :send_condition :has_result :send_once false}))))
+      (testing "a notification whose active flag is nil"
+        (is (not (passes? {:payload_type :notification/system-event :active nil}))))
+      (testing "a handler whose active flag is nil"
+        (is (not (passes? (system-event-notification [] [{:channel_type :channel/email :active nil}])))))
+      (testing "card settings whose id is nil"
+        (is (not (passes? (assoc card :payload {:id nil :card_id 1 :send_condition :has_result :send_once false}))))))))
 
 (defn- notification-rows
   "`n` Notification rows that differ in what they hold: a Card or a system event payload, a cron or a system event
@@ -501,33 +570,38 @@
   (do-with-notification-rows!
    (fn [rows _card-id _channel-id]
      (testing "creating Notifications with parts of every kind"
-       (let [counted (fn [n] (events.tu/statement-count! #(models.notification/create-notifications! (rows n))))]
+       (let [counted (fn [n]
+                       (let [writes (mapv notification.tu/new-notification! (rows n))]
+                         (events.tu/statement-count!
+                          #(notification.tu/without-proof (models.notification/create-notifications! writes)))))]
          (counted 2)
          (is (= (counted 2) (counted 6)))))
      (testing "updating Notifications, some of them already inactive"
        (let [counted (fn [n]
-                       (let [ids (mapv :id (models.notification/create-notifications! (rows n)))]
-                         (models.notification/update-notifications! (mapv (fn [row-id] (assoc {:active false} :id row-id)) (vec (take-nth 2 ids))))
-                         (events.tu/statement-count! #(models.notification/update-notifications! (mapv (fn [row-id] (assoc {:active false} :id row-id)) ids)))))]
+                       (let [ids (mapv :id (notification.tu/create-notifications! (rows n)))]
+                         (set-active! (mapv (fn [row-id] (assoc {:active false} :id row-id)) (vec (take-nth 2 ids))))
+                         (let [changes (notification.write/status-changes (mapv (fn [row-id] (assoc {:active false} :id row-id)) ids))]
+                           (events.tu/statement-count! #(models.notification/update-notifications! changes)))))]
          (counted 2)
          (is (= (counted 2) (counted 6)))))
      (testing "reactivating Notifications, some of them already active"
        (let [counted (fn [n]
-                       (let [ids (mapv :id (models.notification/create-notifications! (rows n)))]
-                         (models.notification/update-notifications! (mapv (fn [row-id] (assoc {:active false} :id row-id)) ids))
-                         (models.notification/update-notifications! (mapv (fn [row-id] (assoc {:active true} :id row-id)) (vec (take-nth 2 ids))))
-                         (events.tu/statement-count! #(models.notification/update-notifications! (mapv (fn [row-id] (assoc {:active true} :id row-id)) ids)))))]
+                       (let [ids (mapv :id (notification.tu/create-notifications! (rows n)))]
+                         (set-active! (mapv (fn [row-id] (assoc {:active false} :id row-id)) ids))
+                         (set-active! (mapv (fn [row-id] (assoc {:active true} :id row-id)) (vec (take-nth 2 ids))))
+                         (let [changes (notification.write/status-changes (mapv (fn [row-id] (assoc {:active true} :id row-id)) ids))]
+                           (events.tu/statement-count! #(models.notification/update-notifications! changes)))))]
          (counted 2)
          (is (= (counted 2) (counted 6)))))
      (testing "deleting Notifications"
        (let [counted (fn [n]
-                       (let [ids (mapv :id (models.notification/create-notifications! (rows n)))]
+                       (let [ids (mapv :id (notification.tu/create-notifications! (rows n)))]
                          (events.tu/statement-count! #(models.notification/delete-notifications! ids))))]
          (counted 2)
          (is (= (counted 2) (counted 6)))))
      (testing "deleting NotificationRecipients"
        (let [counted (fn [n]
-                       (let [ids (mapv :id (models.notification/create-notifications! (rows n)))
+                       (let [ids (mapv :id (notification.tu/create-notifications! (rows n)))
                              recipient-ids (t2/select-pks-vec :model/NotificationRecipient
                                                               :notification_handler_id [:in (t2/select-pks-vec :model/NotificationHandler
                                                                                                                :notification_id [:in ids])])]
@@ -536,7 +610,7 @@
          (is (= (counted 2) (counted 6)))))
      (testing "deleting the NotificationRecipients of Users"
        (let [counted (fn [n]
-                       (models.notification/create-notifications! (rows n))
+                       (notification.tu/create-notifications! (rows n))
                        (events.tu/statement-count! #(models.notification/delete-notification-recipients-for-users!
                                                      [(mt/user->id :rasta) (mt/user->id :lucky)])))]
          (counted 2)
@@ -558,15 +632,17 @@
            cron          (fn [expression] {:type :notification-subscription/cron :cron_schedule expression})
            without-channels (fn [handlers] (mapv #(dissoc % :channel) handlers))
            counted       (fn [handler change n]
-                           (let [[created] (models.notification/create-notifications!
+                           (let [[created] (notification.tu/create-notifications!
                                             [{:payload_type  :notification/card
                                               :active        true
                                               :creator_id    (mt/user->id :crowberto)
                                               :payload       {:card_id card-id :send_condition :has_result :send_once false}
                                               :subscriptions (vec (repeat n (cron "0 0 8 * * ? *")))
                                               :handlers      (mapv handler (range n))}])
-                                 existing  (models.notification/hydrate-notification created)]
-                             (events.tu/statement-count! #(models.notification/update-notification! (:id existing) (change existing n) {:notifications [existing]}))))]
+                                 existing  (models.notification/hydrate-notification created)
+                                 write     (notification.tu/notification-update! (:id existing) (change existing n))]
+                             (events.tu/statement-count!
+                              #(notification.tu/without-proof (models.notification/update-notification! write)))))]
        (doseq [[part-kind handler change]
                [["removing subscriptions" slack-handler
                  (fn [existing _n] (assoc existing :subscriptions []))]
@@ -603,74 +679,9 @@
                  (fn [existing _n] (assoc existing :handlers []))]]]
          (testing part-kind
            (counted handler change 1)
-           (if (#{"changing the template of each handler" "changing the recipient of each handler"} part-kind)
+           (if (= "changing the recipient of each handler" part-kind)
              (is (<= (counted handler change 6) (+ (counted handler change 2) per-part-update-growth)))
              (is (= (counted handler change 1) (counted handler change 3))))))))))
-
-(deftest create-notifications-reports-first-invalid-row-test
-  (do-with-notification-rows!
-   (fn [rows _card-id _channel-id]
-     (let [[first-row second-row] (rows 2)
-           bad-subscription (assoc first-row :subscriptions [{:type :notification-subscription/cron :cron_schedule "not a cron"}])
-           bad-template     (update-in second-row [:handlers 0] #(-> % (dissoc :template) (assoc :template_id Integer/MAX_VALUE)))
-           message-of       (fn [rows]
-                              (try (models.notification/create-notifications! rows)
-                                   nil
-                                   (catch clojure.lang.ExceptionInfo e (ex-message e))))
-           subscription-message (message-of [bad-subscription])
-           template-message     (message-of [bad-template])]
-       (is (string? subscription-message))
-       (is (string? template-message))
-       (is (not= subscription-message template-message))
-       (testing "the message is the one of the first invalid row, whatever the kind of its error"
-         (is (= subscription-message (message-of [bad-subscription bad-template])))
-         (is (= template-message (message-of [bad-template bad-subscription])))
-         (is (= template-message (message-of [second-row bad-template bad-subscription]))))
-       (testing "nothing is written"
-         (let [before (t2/count :model/Notification)]
-           (message-of [first-row bad-template bad-subscription])
-           (is (= before (t2/count :model/Notification)))))))))
-
-(defn- update-call-count
-  "The number of statements it takes to ask whether rasta may deactivate `notifications`, which must be allowed."
-  [notifications]
-  (mt/with-test-user :rasta
-    (t2/with-call-count [call-count]
-      (is (true? (mi/can-update-each? :model/Notification notifications {:active false})))
-      (call-count))))
-
-(deftest can-update-each-test
-  (mt/with-non-admin-groups-no-root-collection-perms
-    (notification.tu/with-notification-cleanup!
-      (mt/with-model-cleanup [:model/Collection :model/Card]
-        (let [mp            (mt/metadata-provider)
-              coll-ids      (t2/insert-returning-pks! :model/Collection
-                                                      (repeatedly 41 #(t2.with-temp/with-temp-defaults :model/Collection)))
-              _             (doseq [coll-id (butlast coll-ids)]
-                              (perms/grant-collection-read-permissions! (perms/all-users-group) coll-id))
-              card-ids      (t2/insert-returning-pks! :model/Card
-                                                      (for [coll-id coll-ids]
-                                                        (merge (t2.with-temp/with-temp-defaults :model/Card)
-                                                               {:collection_id coll-id
-                                                                :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))})))
-              notifications (models.notification/create-notifications!
-                             (for [card-id card-ids]
-                               {:payload_type :notification/card
-                                :creator_id   (mt/user->id :rasta)
-                                :active       true
-                                :payload      {:card_id card-id :send_condition :has_result}}))
-              notifications (vec (t2/hydrate (t2/select :model/Notification :id [:in (map :id notifications)]
-                                                        {:order-by [[:id :asc]]})
-                                             :payload))
-              readable      (vec (butlast notifications))]
-          (testing "a batch with one Notification of a Card rasta cannot read is refused"
-            (mt/with-test-user :rasta
-              (is (false? (mi/can-update-each? :model/Notification (conj (subvec readable 0 3) (last notifications))
-                                               {:active false})))))
-          (testing "the question takes as many statements for 40 Notifications of Cards in 40 Collections as for 10"
-            (update-call-count (subvec readable 0 2))
-            (is (= (update-call-count (subvec readable 0 10))
-                   (update-call-count readable)))))))))
 
 (deftest notifications-are-not-created-in-worktree-test
   (when config/ee-available?
@@ -681,4 +692,4 @@
           (testing (:payload_type notification)
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                   #"Notifications can only be created in the default worktree"
-                                  (models.notification/create-notifications! [notification])))))))))
+                                  (notification.tu/create-notifications! [notification])))))))))

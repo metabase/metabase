@@ -5,6 +5,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :as routes.common]
    [metabase.api.util.handlers :as handlers]
+   [metabase.notification.api :as notification.api]
    ;; this router keeps mounting the deprecated pulse/alert routes until the notification APIs replace them
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.pulse.api.alert]
@@ -33,4 +34,4 @@
 
 (def ^{:arglists '([request respond raise])} alert-routes
   "`/api/alert` routes."
-  (api.macros/ns-handler 'metabase.pulse.api.alert))
+  (notification.api/+recipients-filtered (api.macros/ns-handler 'metabase.pulse.api.alert)))

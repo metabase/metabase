@@ -422,6 +422,11 @@
   [template-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/ChannelTemplate :id [:in %]) template-ids))
 
+(mu/defn channel-types
+  "A map of ID to `:type` for the Channels with `channel-ids`."
+  [channel-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched-map #(t2/select-fn->fn :id :type [:model/Channel :id :type] :id [:in %]) channel-ids))
+
 ;;; ---------------------------------------------- Task runs ----------------------------------------------
 
 (def ^:private admin-run-lookback-days
@@ -775,6 +780,16 @@
   a system-created notification without a creator)."
   [user-id :- [:maybe ::lib.schema.id/user]]
   (t2/select-one [:model/User :id :first_name :last_name :email] :id user-id))
+
+(mu/defn users-by-id
+  "A map of ID to User (`:id`, `:is_active`, `:is_superuser`, `:tenant_id`) for `user-ids`."
+  [user-ids :- [:sequential ::lib.schema.id/user]]
+  (mdb/select-batched-map #(t2/select-fn->fn :id identity [:model/User :id :is_active :is_superuser :tenant_id] :id [:in %]) user-ids))
+
+(mu/defn cards-by-id
+  "A map of ID to Card for `card-ids`."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/Card :id [:in %]) card-ids))
 
 (mu/defn active-users-by-id
   "A map of ID to active User for `user-ids`."

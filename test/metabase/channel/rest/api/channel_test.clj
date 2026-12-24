@@ -4,7 +4,6 @@
    [metabase.channel.core :as channel]
    [metabase.channel.impl.http-test :as channel.http-test]
    [metabase.config.core :as config]
-   [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -122,7 +121,7 @@
                    :model/PulseChannel _              {:pulse_id archived :channel_id chn :channel_type "http"}]
       (let [handler (fn [channel-id] {:channel_type notification.tu/test-channel-type :channel_id channel-id})
             create! (fn [handlers & {:keys [active] :or {active true}}]
-                      (models.notification/create-notifications!
+                      (notification.tu/create-notifications!
                        [{:payload_type :notification/testing :active active :handlers handlers}]))
             usage   (fn [user status channel-id]
                       (mt/user-http-request user :get status (format "channel/%d/usage-info" channel-id)))]

@@ -18,6 +18,7 @@
    [metabase.queries.core :as queries]
    [metabase.request.core :as request]
    [metabase.system.core :as system]
+   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [deferred-tru trs tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -112,13 +113,8 @@
                                  [:cron CronSchedule]]]
   (perms/check-has-application-permission :setting)
   (check-default-worktree)
-  (when cron
-    (when-not (and (string? cron)
-                   (org.quartz.CronExpression/isValidExpression cron)
-                   (str/ends-with? cron "*"))
-      (throw (ex-info (tru "Must be a valid cron string not specifying a year")
-                      {:status-code 400})))
-    (model-persistence.settings/persisted-model-refresh-cron-schedule! cron))
+  (u.cron/check-schedule cron {:year-allowed? false})
+  (model-persistence.settings/persisted-model-refresh-cron-schedule! cron)
   (task.persist-refresh/reschedule-refresh!)
   api/generic-204-no-content)
 

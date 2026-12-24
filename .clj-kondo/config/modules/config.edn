@@ -2047,9 +2047,12 @@
    :api  #{metabase.notification.api
            metabase.notification.card
            metabase.notification.core
+           metabase.notification.delivery
            metabase.notification.init
            metabase.notification.models
-           metabase.notification.payload.core}
+           metabase.notification.payload.core
+           metabase.notification.recipients
+           metabase.notification.write}
    :uses #{analytics
            analytics.interface
            api

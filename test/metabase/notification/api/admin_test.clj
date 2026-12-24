@@ -6,6 +6,9 @@
    [metabase.notification.api :as notification.api]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.test-util :as notification.tu]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -1001,11 +1004,38 @@
                    :model/Notification     n1              {:payload_type :notification/card
                                                             :payload_id   nc1
                                                             :creator_id   (mt/user->id :rasta)}]
+      ;; `with-temp` puts a User in no group, where `user/create-users!` puts it in All Users, through which it reads
+      ;; the alert's card; the new creator must be able to read it
+      (perms/allow-changing-all-users-group-members
+        (perms-group-membership/add-users-to-groups! [{:user new-owner :group (:id (perms/all-users-group))}]))
       (mt/user-http-request :crowberto :post 200 "notification/admin/bulk"
                             {:notification_ids [(:id n1)]
                              :action           "change-creator"
                              :creator_id       new-owner})
       (is (= new-owner (t2/select-one-fn :creator_id :model/Notification :id (:id n1)))))))
+
+(deftest bulk-change-owner-reads-no-card-again-test
+  (testing "POST /bulk with action=change-creator judges whether the new creator reads each card with the card the
+            endpoint hydrated, and reads no card again"
+    (mt/with-temp [:model/Card             {card-1 :id} {}
+                   :model/Card             {card-2 :id} {}
+                   :model/NotificationCard {nc1 :id}    {:card_id card-1}
+                   :model/NotificationCard {nc2 :id}    {:card_id card-2}
+                   :model/Notification     n1           {:payload_type :notification/card
+                                                         :payload_id   nc1
+                                                         :creator_id   (mt/user->id :crowberto)}
+                   :model/Notification     n2           {:payload_type :notification/card
+                                                         :payload_id   nc2
+                                                         :creator_id   (mt/user->id :crowberto)}]
+      (let [read     (atom 0)
+            original (mt/original-fn #'notification.db/cards-by-id)]
+        (mt/with-dynamic-fn-redefs [notification.db/cards-by-id (fn [& args] (swap! read inc) (apply original args))]
+          (mt/user-http-request :crowberto :post 200 "notification/admin/bulk"
+                                {:notification_ids [(:id n1) (:id n2)]
+                                 :action           "change-creator"
+                                 :creator_id       (mt/user->id :rasta)}))
+        (is (= 0 @read))
+        (is (= #{(mt/user->id :rasta)} (t2/select-fn-set :creator_id :model/Notification :id [:in [(:id n1) (:id n2)]])))))))
 
 (deftest bulk-change-owner-requires-owner-id-test
   (testing "POST /bulk with action=change-creator and no creator_id returns 400"
@@ -1581,13 +1611,13 @@
 ;; ---------------------------------------------------------------------------------------------
 
 (deftest put-creator-id-superuser-only-test
-  (testing "PUT /api/notification/:id: superusers can reassign owner; non-superusers get a 400"
+  (testing "PUT /api/notification/:id: superusers can reassign owner; non-superusers get a 403"
     (mt/with-temp [:model/Card             {card-id :id} {}
                    :model/NotificationCard {nc :id}      {:card_id card-id}
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :rasta)}]
-      (testing "non-superuser (the current owner) is forbidden from reassigning (403 from mi/can-update?)"
+      (testing "non-superuser (the current owner) is forbidden from reassigning (403 from the write's creator-change check)"
         (let [notification (mt/user-http-request :rasta :get 200 (format "notification/%d" nid))]
           (mt/user-http-request :rasta :put 403 (format "notification/%d" nid)
                                 (assoc notification :creator_id (mt/user->id :lucky)))
@@ -1777,7 +1807,7 @@
         (mt/with-temp [:model/Card {card-id :id} {}]
           (mt/with-test-user :crowberto
             (let [publish! (fn [n]
-                             (let [created (models.notification/create-notifications!
+                             (let [created (notification.tu/create-notifications!
                                             (vec (for [_ (range n)]
                                                    {:payload_type  :notification/card
                                                     :active        true

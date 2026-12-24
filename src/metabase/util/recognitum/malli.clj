@@ -55,18 +55,23 @@
                   ~result)))
      (meta clause))))
 
+(defn- clause-sections
+  "`[section x]` for each element `x` of `clauses`, where `section` is the last symbol before `x`, or nil."
+  [clauses]
+  (map vector (reductions (fn [s x] (if (symbol? x) x s)) nil clauses) clauses))
+
 (defn- rewrite-clauses
   "`clauses` with the shape-check clause of each field in `field->schema` merged with its schema, and with a shape
   check for each schema field that has none. `rek/defproven` takes one `rek/checks` section, so the added checks go
   into it, or into a new one at the front."
   [clauses field->schema]
-  (let [has-clause? (set (for [[section clause] (map vector (reductions (fn [s x] (if (symbol? x) x s)) nil clauses) clauses)
+  (let [has-clause? (set (for [[section clause] (clause-sections clauses)
                                :when (and (seq? clause) (checks-section? section))]
                            (first clause)))
         added       (for [[field schema] field->schema
                           :when (not (has-clause? field))]
                       `(~field [] ~(str "fits " (pr-str schema)) (schema-check ~schema ~field)))
-        rewritten   (for [[section x] (map vector (reductions (fn [s x] (if (symbol? x) x s)) nil clauses) clauses)]
+        rewritten   (for [[section x] (clause-sections clauses)]
                       (if (and (seq? x) (checks-section? section) (contains? field->schema (first x)))
                         (merge-shape-clause x (field->schema (first x)))
                         x))]

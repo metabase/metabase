@@ -18,7 +18,7 @@
    [metabase.util.malli.schema :as ms])
   (:import
    (java.util TimeZone)
-   (org.quartz CronTrigger CronExpression JobKey TriggerKey)))
+   (org.quartz CronTrigger JobKey TriggerKey)))
 
 (set! *warn-on-reflection* true)
 
@@ -39,15 +39,6 @@
    [:schedule            :string]
    [:timezone            :string]
    [:misfire-instruction :string]])
-
-(mu/defn validate-cron-expression :- :boolean
-  "Returns true if valid, false otherwise."
-  [expr :- :string]
-  (try
-    ;; throwing is its only mechanism:
-    (CronExpression/validateExpression expr)
-    true
-    (catch Exception _ false)))
 
 (mu/defn- job-key :- (ms/InstanceOfClass JobKey)
   [job-id :- ms/PositiveInt]

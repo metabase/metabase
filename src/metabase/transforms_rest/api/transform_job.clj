@@ -14,6 +14,7 @@
    [metabase.transforms.models.transform-job :as transform-job]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.util :as transforms.u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [deferred-tru LocalizedString]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -123,6 +124,7 @@
                                                                     (ms/enum-decode-keyword ui-display-types)]
                                                                    [:tag_ids {:optional true} [:sequential ms/PositiveInt]]]]
   (log/info "Creating transform job with schedule:" schedule)
+  (u.cron/check-schedule schedule)
   (when (seq tag_ids)
     (let [existing-tags (transforms-rest.db/existing-tag-ids tag_ids)]
       (api/check-400 (= (set tag_ids) existing-tags)
@@ -181,6 +183,8 @@
   (log/info "Updating transform job" job-id)
   (let [existing-job (t2/hydrate (transforms-rest.db/job job-id) :tag_ids)]
     (api/update-check (api/check-404 existing-job) (m/assoc-some nil :tag_ids tag-ids))
+    (when (and schedule (not= schedule (:schedule existing-job)))
+      (u.cron/check-schedule schedule))
     (when (seq tag-ids)
       (let [existing-tags (transforms-rest.db/existing-tag-ids tag-ids)]
         (api/check-400 (= (set tag-ids) existing-tags)

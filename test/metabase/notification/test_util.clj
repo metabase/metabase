@@ -12,6 +12,7 @@
    [metabase.channel.email :as email]
    [metabase.channel.email-test :as email-test]
    [metabase.channel.render.js.svg :as js.svg]
+   [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
@@ -19,11 +20,18 @@
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.send :as notification.send]
+   [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
+   [metabase.notification.write :as notification.write]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.util.malli :as mu]
+   [metabase.util.recognitum :as u.rec]
+   [recognitum.core :as rek]
+   [toucan2.core :as t2])
+  (:import
+   (metabase.notification.write NotificationWrite)))
 
 (set! *warn-on-reflection* true)
 
@@ -132,14 +140,99 @@
 
 (def default-card-name "Card notification test card")
 
+(def goal-card
+  "Card attributes for a chart with a goal line, which a goal alert needs."
+  {:display                :line
+   :visualization_settings {:graph.show_goal true :graph.goal_value 10}})
+
+(defmacro with-slack-channels
+  "Run `body` with Slack configured, and its channel cache holding the channels named in `channel-names` (such as
+  \"#general\"). An alert write refuses a Slack channel the cache does not hold."
+  [channel-names & body]
+  `(mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
+                               channel.settings/slack-cached-channels-and-usernames
+                               (constantly {:channels (mapv (fn [channel-name#]
+                                                              {:display-name channel-name#
+                                                               :name         (subs channel-name# 1)
+                                                               :id           (str "C-" (subs channel-name# 1))})
+                                                            ~channel-names)})]
+     ~@body))
+
+(defmacro without-proof
+  "Run `body` with the notification models open to writes that no sealed value proves, and with no schema enforced on
+  an argument: for a fixture, whose write has no actor and so does not seal, and for a test of a write function beneath
+  the sealed types."
+  [& body]
+  `(mu/disable-enforcement
+     (u.rec/with-unproven-write [:model/Notification :model/NotificationCard :model/NotificationSubscription
+                                 :model/NotificationHandler :model/NotificationRecipient]
+       "a test fixture, or a test of a write function beneath the sealed types"
+       ~@body)))
+
+(defn- write-without-actor!
+  "A draft of the [[NotificationWrite]] that stores `notification`, a notification map in the API's shape, over
+  `existing`, the hydrated existing notification (nil on create). The checks of the stored notification run, and throw
+  when one fails; the draft has no actor, so it does not seal, and a write function takes it only inside
+  [[without-proof]]."
+  [notification existing]
+  (assoc (rek/draft NotificationWrite)
+         ::notification.write/stored   (notification.stored/seal-stored-notification notification)
+         ::notification.write/existing existing))
+
+(defn new-notification!
+  "The write, with no actor, of the new notification `notification`, as [[write-without-actor!]] makes it."
+  [notification]
+  (write-without-actor! notification nil))
+
+(defn notification-update!
+  "The write, with no actor, that makes the Notification with `id` the notification `notification`, in the API's shape,
+  as [[write-without-actor!]] makes it."
+  [id notification]
+  (let [existing (models.notification/hydrate-notification (t2/select-one :model/Notification :id id))]
+    (write-without-actor! (assoc notification :id id :payload_id (:payload_id existing)) existing)))
+
+(defn create-notifications!
+  "Create `notifications`, notification maps in the API's shape, each with its `:subscriptions` and `:handlers`, in one
+  write with no actor, and return the new Notifications in order. The checks of each stored notification run; the
+  checks of a user's write do not."
+  [notifications]
+  (let [writes (mapv new-notification! notifications)]
+    (without-proof (models.notification/create-notifications! writes))))
+
+(defn create-notification!
+  "Create a notification from `notification`, `subscriptions` and `handlers` in the API's shape, through a write with
+  no actor, and return the new Notification."
+  [notification subscriptions handlers]
+  (first (create-notifications! [(assoc notification :subscriptions subscriptions :handlers handlers)])))
+
+(defn update-notification!
+  "Make the Notification with `id` the notification `notification`, as [[notification-update!]] reads it, with no
+  actor."
+  [id notification]
+  (let [write (notification-update! id notification)]
+    (without-proof (models.notification/update-notification! write))))
+
+(defn- plain-maps
+  "`recipients`, of one handler, as a vector of plain maps."
+  [recipients]
+  (mapv #(into {} %) recipients))
+
+(defn plain-recipients
+  "`notification`, hydrated, with every recipient a plain map and none removed. No check of a reader runs."
+  [notification]
+  (assoc notification :handlers
+         (mapv (fn [handler] (m/update-existing handler :recipients plain-maps))
+               (:handlers notification))))
+
 ;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-temp-notification
   "Create a temporary notification for testing."
   [{:keys [notification handlers subscriptions]} thunk]
-  (let [[notification] (models.notification/create-notifications! [(assoc notification :subscriptions subscriptions :handlers handlers)])]
+  (let [notification (create-notification! notification subscriptions handlers)]
     (try
-      (thunk (models.notification/hydrate-notification notification))
+      ;; tests send their notification back as a request body, and the JSON encoder refuses a recipient row
+      (thunk (plain-recipients (models.notification/hydrate-notification notification)))
       (finally
         (models.notification/delete-notifications! [(:id notification)])))))
 

@@ -7,11 +7,79 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms])
+   [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
+   [recognitum.core :as rek])
   (:import
+   (java.util Date)
    (org.quartz CronExpression)))
 
 (set! *warn-on-reflection* true)
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                                SCHEDULE CHECKS                                                 |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn fires-at-most-once-a-minute?
+  "Whether the valid Quartz cron string `cron` fires at most once a minute."
+  [cron]
+  ;; every other field has a granularity of a minute or coarser, so one second of the minute bounds the rate
+  (boolean (re-matches #"[0-5]?\d" (first (str/split (str/trim cron) #"\s+")))))
+
+(rek/defchecks schedule
+  "Checks of cron schedules: each is valid, fires, and fires at most once a minute."
+  [crons]
+  rek/checks
+  (cron-parses []
+    "each schedule is a valid Quartz cron string"
+    (u.rec/every-or-failing :crons #(and (string? %) (CronExpression/isValidExpression %)) crons))
+
+  (cron-fires [cron-parses]
+    "each schedule fires at some time in the future"
+    (u.rec/every-or-failing :crons #(some? (.getNextValidTimeAfter (CronExpression. (str %)) (Date.))) crons))
+
+  (cron-at-most-once-a-minute [cron-parses]
+    "each schedule fires at most once a minute"
+    (u.rec/every-or-failing :crons fires-at-most-once-a-minute? crons)))
+
+(def schedule-messages
+  "Translated messages for the checks of [[schedule]], by check id: each a fn of the check's failure data."
+  {::cron-parses                (fn [_] (i18n/tru "The schedule is not a valid cron expression."))
+   ::cron-fires                 (fn [_] (i18n/tru "The schedule never fires."))
+   ::cron-at-most-once-a-minute (fn [_] (i18n/tru "The schedule fires more than once a minute."))})
+
+(defn- names-a-year?
+  "Whether the cron string `cron` limits its fire times to some years."
+  [cron]
+  (let [fields (str/split (str/trim cron) #"\s+")]
+    (and (= 7 (count fields))
+         (not= "*" (peek fields)))))
+
+(rek/defproven CronSchedule [cron year-allowed?]
+  schedule
+  (crons [] [cron])
+
+  rek/checks
+  (cron [] (string? cron))
+  (year-allowed? [] (boolean? year-allowed?))
+
+  (no-year [metabase.util.cron/cron-parses]
+    "the schedule names no year, unless the value allows one"
+    (or year-allowed? (not (names-a-year? cron)))))
+
+(def ^:private cron-schedule-messages
+  (merge schedule-messages
+         (u.rec/shape-messages [CronSchedule])
+         {::no-year (fn [_] (i18n/tru "The schedule can''t name a year."))}))
+
+(defn check-schedule
+  "The [[CronSchedule]] of the cron string `cron`. Throws a 400 when `cron` does not parse, never fires, fires more than
+  once a minute, or names a year while `year-allowed?` (default true) is false."
+  ([cron]
+   (check-schedule cron {}))
+  ([cron {:keys [year-allowed?] :or {year-allowed? true}}]
+   (u.rec/seal! (assoc (rek/draft CronSchedule) ::cron cron ::year-allowed? year-allowed?)
+                cron-schedule-messages)))
 
 (mr/def ::CronScheduleString
   (mu/with-api-error-message

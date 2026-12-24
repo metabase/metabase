@@ -6,7 +6,6 @@
    in OSS `sandboxed-or-impersonated-user?` is always false."
   (:require
    [clojure.test :refer [deftest is testing]]
-   [metabase.api.common :as api]
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.redaction :as redaction]
    [metabase.models.interface :as mi]
@@ -15,12 +14,9 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private same-tenant-recipient
-  "A user recipient in the caller's tenant — the predefined test users all have a nil `tenant_id`."
-  {:type :notification-recipient/user :user_id 100 :user {:id 100 :tenant_id nil}})
-
-(def ^:private cross-tenant-recipient
-  {:type :notification-recipient/user :user_id 200 :user {:id 200 :tenant_id 42}})
+(def ^:private unknown-user-recipient
+  "A user recipient whose id no user has."
+  {:type :notification-recipient/user :user_id Integer/MAX_VALUE})
 
 (def ^:private email-recipient
   "A raw email address: no `user_id`, so no tenant to compare against."
@@ -51,14 +47,6 @@
    :payload      {:card_id card-id}
    :handlers     [{:id 10 :channel_type :channel/email :recipients recipients}]})
 
-(defn- as-tenant-caller
-  "Run `thunk` with the current user belonging to tenant `tenant-id`. The predefined test users are all
-   tenantless, and the tenant filter only engages for a caller who has one."
-  [tenant-id thunk]
-  (let [me @api/*current-user*]
-    (binding [api/*current-user* (delay (assoc me :tenant_id tenant-id))]
-      (thunk))))
-
 (defn- visible-user-ids
   [notification]
   (->> (redaction/redact-notification notification)
@@ -67,22 +55,38 @@
        :recipients
        (mapv :user_id)))
 
+(defn- user-recipient
+  "A user recipient with its hydrated `:user`."
+  [user-id tenant-id]
+  {:type :notification-recipient/user :user_id user-id :user {:id user-id :tenant_id tenant-id}})
+
 (deftest redact-notification-hides-cross-tenant-recipients-test
-  (testing "GHY-4219: a caller who belongs to a tenant sees only that tenant's user recipients, while raw
-            email recipients — which have no tenant — always survive. Same rule as /api/pulse."
-    (mt/with-temp [:model/Card {card-id :id} {}]
-      (let [notification (card-notification card-id
-                                            [same-tenant-recipient
-                                             cross-tenant-recipient
-                                             email-recipient])]
-        (mt/with-test-user :rasta
-          (testing "a tenantless caller sees every recipient, as before tenants existed"
-            (is (= [100 200 nil] (visible-user-ids notification))))
-          (testing "a tenant caller sees only its own tenant"
-            (as-tenant-caller 42 #(is (= [200 nil] (visible-user-ids notification))))))
-        (testing "a superuser sees every recipient"
-          (mt/with-test-user :crowberto
-            (is (= [100 200 nil] (visible-user-ids notification)))))))))
+  ;; the rule reads the recipients' users from the app DB, so they must exist, and a tenant user needs a tenant: EE only
+  (mt/when-ee-evailable
+   (testing "GHY-4219: a non-superuser sees only the user recipients of their own tenant (for a tenantless caller,
+            the tenantless users), while raw email recipients, which have no tenant, always survive. Same rule as
+            /api/pulse."
+     (mt/with-premium-features #{:tenants}
+       (mt/with-temp [:model/Tenant {tenant-id :id} {:name "MCP redaction T0" :slug "mcp-redaction-t0"}
+                      :model/User   {caller-id :id} {:tenant_id tenant-id}
+                      :model/User   {same-id :id}   {}
+                      :model/User   {cross-id :id}  {:tenant_id tenant-id}
+                      :model/Card   {card-id :id}   {}]
+         (let [recipients   [(user-recipient same-id nil)
+                             (user-recipient cross-id tenant-id)
+                             email-recipient]
+               notification (card-notification card-id recipients)]
+           (mt/with-test-user :rasta
+             (testing "a tenantless caller sees only tenantless user recipients"
+               (is (= [same-id nil] (visible-user-ids notification)))))
+           (testing "a tenant caller sees only its own tenant"
+             ;; a tenant user cannot read the card, so the payload-readable strip would remove every list
+             (mt/with-current-user caller-id
+               (is (= [cross-id nil] (visible-user-ids (testing-notification
+                                                        [{:id 10 :channel_type :channel/email :recipients recipients}]))))))
+           (testing "a superuser sees every recipient"
+             (mt/with-test-user :crowberto
+               (is (= [same-id cross-id nil] (visible-user-ids notification)))))))))))
 
 (deftest deactivated-recipient-tenant-is-looked-up-test
   ;; Tenants are enterprise-only: :model/Tenant is not on the OSS classpath, so guard the body out
@@ -106,9 +110,9 @@
            (mt/with-current-user caller-id
              (testing "a tenant caller keeps the same-tenant deactivated recipient and drops the other"
                (is (= [same-id nil] (visible-user-ids notification)))))
-           (testing "a tenantless caller sees every recipient, as before tenants existed"
+           (testing "a tenantless caller sees neither tenant's deactivated recipient"
              (mt/with-test-user :rasta
-               (is (= [same-id other-id nil] (visible-user-ids notification)))))))))))
+               (is (= [nil] (visible-user-ids notification)))))))))))
 
 (defn- email-handler
   [handler-id recipients]
@@ -134,23 +138,22 @@
             out of the window entirely. The recipient ids need not resolve to real users: only the
             shape of the lookup is under test."
     (mt/with-test-user :rasta
-      (as-tenant-caller
-       42
-       (fn []
-         ;; The first redaction pays one-off caching the sandbox check does; leave it out of the
-         ;; measured counts.
-         (redaction-query-count [(email-handler 10 [email-recipient])])
-         (testing "one handler: the same queries however many recipients need looking up"
-           (is (= (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2]))])
-                  (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3 4 5 6]))]))))
-         (testing "handlers share the one lookup rather than each running their own"
-           (is (= (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
-                                          (email-handler 11 [email-recipient])])
-                  (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
-                                          (email-handler 11 (deactivated-recipients [4 5 6]))]))))))
-      (testing "a tenantless caller does not run the tenant filter, so it needs no lookup at all"
-        (is (= (redaction-query-count [(email-handler 10 [email-recipient])])
-               (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3 4 5 6]))])))))))
+      ;; The first redaction that judges a user recipient pays one-off caching the sandbox check does; leave it out
+      ;; of the measured counts.
+      (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2]))])
+      (testing "one handler: the same queries however many recipients need looking up"
+        (is (= (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2]))])
+               (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3 4 5 6]))]))))
+      (testing "handlers share the one lookup rather than each running their own"
+        (is (= (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
+                                       (email-handler 11 [email-recipient])])
+               (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
+                                       (email-handler 11 (deactivated-recipients [4 5 6]))]))))
+      (testing "a superuser sees every recipient, so it needs no lookup at all"
+        (mt/with-test-user :crowberto
+          (redaction-query-count [(email-handler 10 [email-recipient])])
+          (is (= (redaction-query-count [(email-handler 10 [email-recipient])])
+                 (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3 4 5 6]))]))))))))
 
 (defn- handlers-with-recipients
   "The hydrated-and-redacted handlers of the persisted notification `notification-id`, as the
@@ -223,18 +226,16 @@
     (mt/with-temp [:model/Card {card-id :id} {}]
       (mt/with-test-user :rasta
         (testing "filtered to empty projects as an empty list"
-          ;; A tenant caller, so the cross-tenant recipient is filtered rather than shown.
-          (as-tenant-caller 99
-                            (fn []
-                              (let [handler (-> (card-notification card-id [cross-tenant-recipient])
-                                                redaction/redact-notification
-                                                projections/notification-row
-                                                :handlers
-                                                first)]
-                                (is (contains? handler :recipients))
-                                (is (= [] (:recipients handler)))))))
+          ;; No user has the recipient's id, so the filter hides it rather than showing it.
+          (let [handler (-> (card-notification card-id [unknown-user-recipient])
+                            redaction/redact-notification
+                            projections/notification-row
+                            :handlers
+                            first)]
+            (is (contains? handler :recipients))
+            (is (= [] (:recipients handler)))))
         (testing "stripped projects without the key at all"
-          (let [handler (-> (card-notification card-id [same-tenant-recipient])
+          (let [handler (-> (card-notification card-id [unknown-user-recipient])
                             ;; What `redact-notification` does when the caller cannot read the
                             ;; payload; done by hand here so the assertion needs no extra fixture.
                             (update :handlers (partial mapv #(dissoc % :recipients)))

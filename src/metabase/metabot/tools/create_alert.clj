@@ -13,6 +13,8 @@
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.metabot.util :as metabot.u]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.models :as models.notification]
+   [metabase.notification.write :as notification.write]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]))
 
@@ -71,18 +73,20 @@
   (do-with-refusal
    ::no-alert-permission
    (tru "You don''t have permission to create alerts.")
-   #(notification.api/create-notification!
-     {:payload_type  :notification/card
-      :active        true
-      :creator_id    api/*current-user-id*
-      :payload       {:card_id        card-id
-                      :send_condition send-condition
-                      :send_once      send-once}
-      :subscriptions [{:type          :notification-subscription/cron
-                       :cron_schedule (schedule->cron schedule)}]
-      :handlers      [{:channel_type :channel/slack
-                       :recipients   [{:type    :notification-recipient/raw-value
-                                       :details {:value channel}}]}]})))
+   #(-> {:payload_type  :notification/card
+         :active        true
+         :creator_id    api/*current-user-id*
+         :payload       {:card_id        card-id
+                         :send_condition send-condition
+                         :send_once      send-once}
+         :subscriptions [{:type          :notification-subscription/cron
+                          :cron_schedule (schedule->cron schedule)}]
+         :handlers      [{:channel_type :channel/slack
+                          :recipients   [{:type    :notification-recipient/raw-value
+                                          :details {:value channel}}]}]}
+        (notification.api/create-draft (models.notification/current-viewer))
+        notification.write/seal!
+        notification.api/create-notification!)))
 
 (def schedule-schema
   "Schedule schema shared with create-dashboard-subscription tool.

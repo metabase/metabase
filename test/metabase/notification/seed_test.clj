@@ -5,6 +5,7 @@
    [metabase.channel.template.handlebars :as handlebars]
    [metabase.notification.models :as models.notification]
    [metabase.notification.seed :as notification.seed]
+   [metabase.notification.write :as notification.write]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [metabase.util.match :as match]
@@ -81,10 +82,15 @@
                            :subscriptions [{:type       :notification-subscription/system-event
                                             :event_name :event/user-invited}]
                            :handlers      [{:active       true
-                                            :channel_type :channel/metabase-test
+                                            :channel_type :channel/email
                                             :channel_id   nil
+                                            ;; a seeded notification sends one of Metabase's internal templates
                                             :template     {:name         template-name
-                                                           :channel_type :channel/metabase-test}
+                                                           :channel_type :channel/email
+                                                           :details      {:type           "email/handlebars-resource"
+                                                                          :subject        "Welcome"
+                                                                          :path           "new_user_invite"
+                                                                          :recipient-type "cc"}}
                                             :recipients   []}]}]
     (mt/with-model-cleanup [:model/Notification]
       (is (= :create (#'notification.seed/sync-notification! test-notification)))
@@ -129,3 +135,37 @@
       (is (= :replace (check-change (assoc-in test-notification [:handlers 0 :active] not)))))
     (testing ":replace if recipients changed"
       (is (= :replace (check-change (update-in test-notification [:handlers 0 :recipients] conj {:type :notification-recipient/user :user_id 2})))))))
+
+(defn- failed-checks
+  "The ids of the checks of [[notification.write/SystemNotification]] that `notification` fails, or nil."
+  [notification]
+  (try
+    (notification.write/system-notification notification)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (set (keys (:failures (ex-data e)))))))
+
+(deftest system-notification-test
+  (let [seeds        @@#'notification.seed/default-notifications
+        user-invited (first seeds)]
+    (testing "control: every seeded notification is a system notification"
+      (doseq [notification seeds]
+        (testing (:internal_id notification)
+          (is (nil? (failed-checks notification))))))
+    (testing "a notification with what only a user's write has is not"
+      (testing "a creator"
+        (is (= #{::notification.write/no-creator}
+               (failed-checks (assoc user-invited :creator_id (mt/user->id :rasta))))))
+      (testing "a template of a user's write"
+        (is (= #{::notification.write/internal-templates}
+               (failed-checks (assoc-in user-invited [:handlers 0 :template :details]
+                                        {:type "email/handlebars-text" :subject "Hi" :body "Hello"})))))
+      (testing "no handler"
+        (is (= #{::notification.write/internal-templates}
+               (failed-checks (assoc user-invited :handlers []))))))
+    (testing "a notification whose payload is not a system event is not"
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (is (= #{::notification.write/system-event}
+               (failed-checks (assoc user-invited
+                                     :payload_type :notification/card
+                                     :payload      {:card_id card-id}))))))))

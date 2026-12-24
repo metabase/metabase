@@ -9,17 +9,26 @@
    [metabase.channel.email.messages :as messages]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :refer [personal-collection-id]]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.api.notification :as api.notification]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.notification.write :as notification.write]
    [metabase.permissions.core :as perms]
+   [metabase.request.db :as request.db]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.util.malli :as mu]
+   [metabase.util.recognitum :as u.rec]
+   [recognitum.core :as rek]
+   [toucan2.core :as t2])
+  (:import
+   (metabase.notification.write CreatorChanges)))
 
 (use-fixtures :once (fixtures/initialize :test-users-personal-collections :notifications))
 
@@ -84,9 +93,92 @@
     (is (= "Not found."
            (mt/user-http-request :crowberto :get (format "notification/%d" Integer/MAX_VALUE))))))
 
-(deftest create-simple-card-notification-test
+(defn- refusal
+  "The status code and message of the `ExceptionInfo` that `thunk` throws with no schema enforced on an argument, as in
+  production, or `:no-throw`."
+  [thunk]
+  (mu/disable-enforcement
+    (try (thunk) :no-throw
+         (catch clojure.lang.ExceptionInfo e
+           [(:status-code (ex-data e)) (ex-message e)]))))
+
+(deftest write-functions-take-sealed-writes-test
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp [:model/Card {card-id :id} {}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [actor  (models.notification/current-viewer)
+              body   {:payload_type  :notification/card
+                      :creator_id    (mt/user->id :crowberto)
+                      :payload       {:card_id card-id}
+                      :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
+                      :handlers      [{:channel_type :channel/email
+                                       :recipients   [{:type    :notification-recipient/user
+                                                       :user_id (mt/user->id :crowberto)}]}]}
+              draft  (api.notification/create-draft body actor)
+              create (u.rec/seal! draft notification.write/messages)]
+          (testing "a draft of a write, or a sealed value of another write type, is refused with a 500"
+            (is (= [500 "Expected a sealed metabase.notification.write.NotificationWrite, not a draft: seal it with rek/seal"]
+                   (refusal #(api.notification/create-notification! draft))
+                   (refusal #(api.notification/send-unsaved-notification! draft))))
+            (is (= [500 "Expected a sealed metabase.notification.write.NotificationWrite, not a metabase.notification.write.CreatorChanges"]
+                   (refusal #(api.notification/create-notification!
+                              (rek/seal (assoc (rek/draft CreatorChanges) ::notification.write/changes []))))))
+            (is (not (t2/exists? :model/NotificationCard :card_id card-id))))
+          (testing "a write of a new notification is refused as an update"
+            (is (= [500 "Expected a write of an existing notification, not of a new one"]
+                   (refusal #(api.notification/update-notification! create))))
+            (is (not (t2/exists? :model/NotificationCard :card_id card-id))))
+          (let [created (testing "control: the sealed write is created"
+                          (u/prog1 (api.notification/create-notification! create)
+                            (is (= card-id (-> <> :payload :card_id)))))
+                update  (u.rec/seal! (api.notification/update-draft body (api.notification/get-notification (:id created)) actor) notification.write/messages)]
+            (testing "a write of an existing notification is refused as a create and as an unsaved send"
+              (is (= [500 "Expected a write of a new notification, not of an existing one"]
+                     (refusal #(api.notification/create-notification! update))))
+              (is (= [500 "Expected a write of a new notification, not of an existing one"]
+                     (refusal #(api.notification/send-unsaved-notification! update))))
+              (is (= 1 (t2/count :model/NotificationCard :card_id card-id))))))))))
+
+(deftest update-keeps-columns-another-writer-changed-test
+  (testing "An update writes only the columns it changes: a change that another writer commits after the update read
+            the notification, and before it writes, stays"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (let [actor   (models.notification/current-viewer)
+                body    {:payload_type  :notification/card
+                         :active        true
+                         :creator_id    (mt/user->id :crowberto)
+                         :payload       {:card_id card-id}
+                         :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
+                         :handlers      [{:channel_type :channel/email
+                                          :recipients   [{:type    :notification-recipient/user
+                                                          :user_id (mt/user->id :crowberto)}]}]}
+                create! #(:id (api.notification/create-notification!
+                               (u.rec/seal! (api.notification/create-draft body actor) notification.write/messages)))
+                columns #(t2/select-one-fn (juxt :active :creator_id) :model/Notification :id %)]
+            (testing "a status write deactivates the notification while an update gives it another creator"
+              (let [id     (create!)
+                    update (api.notification/update-draft (assoc body :creator_id (mt/user->id :rasta)) (api.notification/get-notification id) actor)]
+                (models.notification/update-notifications! (notification.write/status-changes [{:id id :active false}]))
+                (is (= [false (mt/user->id :crowberto)] (columns id)))
+                (api.notification/update-notification! (notification.write/seal! update))
+                (is (= [false (mt/user->id :rasta)] (columns id)))))
+            (testing "a creator change gives the notification another creator while an update deactivates it"
+              (let [id     (create!)
+                    update (api.notification/update-draft (assoc body :active false) (api.notification/get-notification id) actor)]
+                (models.notification/update-notifications!
+                 (notification.write/creator-changes actor
+                                                     [(models.notification/hydrate-notification
+                                                       (t2/select-one :model/Notification :id id))]
+                                                     (mt/user->id :rasta)))
+                (is (= [true (mt/user->id :rasta)] (columns id)))
+                (api.notification/update-notification! (notification.write/seal! update))
+                (is (= [false (mt/user->id :rasta)] (columns id)))))))))))
+
+(deftest create-simple-card-notification-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} notification.tu/goal-card]
       (testing "card notification with 1 subscription and 2 handlers"
         (let [notification {:payload_type  "notification/card"
                             :active        true
@@ -130,7 +222,7 @@
 (deftest create-notification-send-you-were-added-email-test
   (mt/with-model-cleanup [:model/Notification]
     (notification.tu/with-channel-fixtures [:channel/email]
-      (mt/with-temp [:model/Card {card-id :id} {:name "My Card"}]
+      (mt/with-temp [:model/Card {card-id :id} (assoc notification.tu/goal-card :name "My Card")]
         (doseq [[send_condition expected_text] [["has_result" "whenever this question has any results"]
                                                 ["goal_above" "when this question meets its goal"]
                                                 ["goal_below" "when this question goes below its goal"]]]
@@ -211,18 +303,19 @@
 (deftest slack-recipient-persists-channel-id-and-name-test
   (testing "A Slack recipient's details persist both the display name and the immutable channel_id"
     (mt/with-model-cleanup [:model/Notification]
-      (mt/with-temp [:model/Card {card-id :id} {}]
-        (let [notification {:payload_type "notification/card"
-                            :active       true
-                            :creator_id   (mt/user->id :crowberto)
-                            :payload      {:card_id card-id}
-                            :handlers     [{:channel_type :channel/slack
-                                            :recipients   [{:type    :notification-recipient/raw-value
-                                                            :details {:value "#work" :channel_id "C001"}}]}]}
-              created       (mt/user-http-request :crowberto :post 200 "notification" notification)
-              slack-details (-> created :handlers first :recipients first :details)]
-          (is (=? {:value "#work" :channel_id "C001"}
-                  slack-details)))))))
+      (notification.tu/with-slack-channels ["#work"]
+        (mt/with-temp [:model/Card {card-id :id} {}]
+          (let [notification {:payload_type "notification/card"
+                              :active       true
+                              :creator_id   (mt/user->id :crowberto)
+                              :payload      {:card_id card-id}
+                              :handlers     [{:channel_type :channel/slack
+                                              :recipients   [{:type    :notification-recipient/raw-value
+                                                              :details {:value "#work" :channel_id "C001"}}]}]}
+                created       (mt/user-http-request :crowberto :post 200 "notification" notification)
+                slack-details (-> created :handlers first :recipients first :details)]
+            (is (=? {:value "#work" :channel_id "C001"}
+                    slack-details))))))))
 
 (deftest create-notification-invalid-cron-test
   (mt/with-model-cleanup [:model/Notification]
@@ -253,13 +346,15 @@
                                                                               :payload_type "notification/card"})
                    :creator_id))))
       (testing "a handler whose template has another channel type is a 400"
-        (mt/with-temp [:model/ChannelTemplate {slack-tmpl-id :id} {:channel_type :channel/slack}]
-          (is (= "Channel type and template type mismatch"
-                 (mt/user-http-request :crowberto :post 400 "notification"
-                                       {:payload      {:card_id card-id}
-                                        :payload_type "notification/card"
-                                        :handlers     [{:channel_type "channel/email"
-                                                        :template_id  slack-tmpl-id}]}))))))))
+        (is (= "The template doesn't exist, or it is for a different channel than the destination."
+               (mt/user-http-request :crowberto :post 400 "notification"
+                                     {:payload      {:card_id card-id}
+                                      :payload_type "notification/card"
+                                      :handlers     [{:channel_type "channel/email"
+                                                      :recipients   [{:type    "notification-recipient/user"
+                                                                      :user_id (mt/user->id :crowberto)}]
+                                                      :template     {:name         "Slack template"
+                                                                     :channel_type "channel/slack"}}]})))))))
 
 (deftest notification-with-custom-template-test
   (mt/with-model-cleanup [:model/Notification]
@@ -381,7 +476,7 @@
 (deftest update-notification-test
   (mt/with-temp [:model/ChannelTemplate {tmpl-id :id} notification.tu/channel-template-email-with-handlebars-body]
     (notification.tu/with-card-notification
-      [notification {:card              {:dataset_query (mt/mbql-query users)}
+      [notification {:card              (assoc notification.tu/goal-card :dataset_query (mt/mbql-query users))
                      :notification_card {:creator_id (mt/user->id :crowberto)}
                      :subscriptions     [{:type          :notification-subscription/cron
                                           :cron_schedule "0 0 0 * * ?"
@@ -423,10 +518,10 @@
                       :user_id (mt/user->id :rasta)}]
                     (->> (update-notification (assoc @notification :handlers new-handlers))
                          :handlers (m/find-first #(= "channel/email" (:channel_type %))) :recipients (#(sort-by :type %)))))
-            (testing "can remove all recipients"
-              (is (= []
-                     (->> (update-notification (assoc @notification :handlers [(assoc existing-email-handler :recipients [])]))
-                          :handlers (m/find-first #(= "channel/email" (:channel_type %))) :recipients))))))
+            (testing "cannot remove all recipients of an email handler"
+              (mt/user-http-request :crowberto :put 400 (format "notification/%d" notification-id)
+                                    (assoc @notification :handlers [(assoc existing-email-handler :recipients [])]))
+              (is (= 2 (t2/count :model/NotificationRecipient :notification_handler_id (:id existing-email-handler)))))))
         (testing "can add new handler"
           (let [new-handler {:notification_id notification-id
                              :channel_type    :channel/slack
@@ -533,7 +628,7 @@
           (put! :crowberto 200 {:creator_id (mt/user->id :lucky)})
           (is (= (mt/user->id :lucky)
                  (t2/select-one-fn :creator_id :model/Notification :id notification-id))))
-        (testing "non-superuser cannot reassign owner — even the current owner (403 from mi/can-update?)"
+        (testing "non-superuser cannot reassign owner — even the current owner (403 from the write's creator-change check)"
           (put! :lucky 403 {:creator_id (mt/user->id :rasta)})
           (is (= (mt/user->id :lucky)
                  (t2/select-one-fn :creator_id :model/Notification :id notification-id))))
@@ -602,27 +697,28 @@
                                                                                                :breakout    [$category]})}]
     (notification.tu/with-channel-fixtures [:channel/email :channel/slack]
       (testing "send to all handlers"
-        (is (=? {:channel/email [{:message    (mt/malli=? some?)
-                                  :recipients ["crowberto@metabase.com"]}]
-                 :channel/slack [{:blocks  (mt/malli=? some?)
-                                  :channel "#general"}]
-                 :channel/http  [{:body (mt/malli=? some?)}]}
-                (notification.tu/with-captured-channel-send!
-                  (mt/user-http-request :crowberto :post 200 "notification/send"
-                                        {:handlers [{:channel_type :channel/email
-                                                     :recipients   [{:type    :notification-recipient/user
-                                                                     :user_id (mt/user->id :crowberto)}]}
-                                                    {:channel_type :channel/slack
-                                                     :recipients   [{:type    :notification-recipient/raw-value
-                                                                     :details {:value "#general"}}]}
-                                                    {:channel_type :channel/http
-                                                     :channel_id   http-channel-id}]
-                                         :payload_type :notification/card
-                                         :payload      {:card_id card-id
-                                                        :send_condition :has_result
-                                                        :send_once false}
-                                         :subscriptions [{:type          :notification-subscription/cron
-                                                          :cron_schedule "0 0 0 * * ?"}]}))))))
+        (notification.tu/with-slack-channels ["#general"]
+          (is (=? {:channel/email [{:message    (mt/malli=? some?)
+                                    :recipients ["crowberto@metabase.com"]}]
+                   :channel/slack [{:blocks  (mt/malli=? some?)
+                                    :channel "#general"}]
+                   :channel/http  [{:body (mt/malli=? some?)}]}
+                  (notification.tu/with-captured-channel-send!
+                    (mt/user-http-request :crowberto :post 200 "notification/send"
+                                          {:handlers [{:channel_type :channel/email
+                                                       :recipients   [{:type    :notification-recipient/user
+                                                                       :user_id (mt/user->id :crowberto)}]}
+                                                      {:channel_type :channel/slack
+                                                       :recipients   [{:type    :notification-recipient/raw-value
+                                                                       :details {:value "#general"}}]}
+                                                      {:channel_type :channel/http
+                                                       :channel_id   http-channel-id}]
+                                           :payload_type :notification/card
+                                           :payload      {:card_id card-id
+                                                          :send_condition :has_result
+                                                          :send_once false}
+                                           :subscriptions [{:type          :notification-subscription/cron
+                                                            :cron_schedule "0 0 0 * * ?"}]})))))))
     (testing "links disabled/enabled based on x-metabase-client header"
       (let [notification-body {:handlers [{:channel_type :channel/email
                                            :recipients   [{:type    :notification-recipient/user
@@ -888,8 +984,8 @@
                 (testing "referencing an existing (system) template by id"
                   (testing "a non-admin who can view the card cannot"
                     (create! user 403 {:template_id system-template-id}))
-                  (testing "an admin can"
-                    (create! :crowberto 200 {:template_id system-template-id})))
+                  (testing "nor can an admin: a handler can name only its own template"
+                    (create! :crowberto 400 {:template_id system-template-id})))
                 (testing "attaching an inline template"
                   (testing "a non-admin who can view the card cannot"
                     (create! user 403 {:template inline-template}))
@@ -1347,7 +1443,7 @@
     (mt/with-model-cleanup [:model/Notification]
       (notification.tu/with-channel-fixtures [:channel/email]
         (let [base-notification {:notification {:creator_id (mt/user->id :crowberto)}
-                                 :card         {:name "Test Card"}
+                                 :card         (assoc notification.tu/goal-card :name "Test Card")
                                  :handlers     [{:channel_type "channel/email"
                                                  :recipients   [{:type    :notification-recipient/user
                                                                  :user_id  (mt/user->id :rasta)}
@@ -1470,6 +1566,41 @@
               (is (= (into #{"user@example.com" "rasta@metabase.com"} (map :email) users)
                      (:bcc six))))))))))
 
+(defn- times-restriction-asked
+  "How many times `thunk` asks whether a sandbox or a connection impersonation applies to the current user."
+  [thunk]
+  (let [asked    (atom 0)
+        original (mt/original-fn #'perms/sandboxed-or-impersonated-user?)]
+    (mt/with-dynamic-fn-redefs [perms/sandboxed-or-impersonated-user? (fn [] (swap! asked inc) (original))]
+      (thunk))
+    @asked))
+
+(deftest actor-is-read-only-for-a-check-that-needs-it-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (let [body (fn [user-id]
+                   {:payload_type  "notification/card"
+                    :payload       {:card_id card-id :send_condition "has_result"}
+                    :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 9 * * ? *"}]
+                    :handlers      [{:channel_type "channel/email"
+                                     :recipients   [{:type "notification-recipient/user" :user_id user-id}]}]})]
+        (testing "a non-admin's create that adds another user asks once whether a sandbox or an impersonation applies,
+                  for the write's check and the response's filter alike"
+          (is (= 1 (times-restriction-asked
+                    #(mt/user-http-request :rasta :post 200 "notification" (body (mt/user->id :lucky)))))))
+        (testing "a non-admin's create that adds only themselves never asks"
+          (is (= 0 (times-restriction-asked
+                    #(mt/user-http-request :rasta :post 200 "notification" (body (mt/user->id :rasta)))))))
+        (testing "an admin's read of an alert reads no row of the admin and never asks"
+          (let [id    (:id (mt/user-http-request :crowberto :post 200 "notification" (body (mt/user->id :rasta))))
+                read! #(mt/user-http-request :crowberto :get 200 (format "notification/%d" id))
+                row   (request.db/current-user (mt/user->id :crowberto))]
+            (read!)
+            (is (= (events.tu/real-statement-count! read!)
+                   (mt/with-dynamic-fn-redefs [request.db/current-user (constantly row)]
+                     (events.tu/real-statement-count! read!))))
+            (is (= 0 (times-restriction-asked read!)))))))))
+
 (deftest validate-email-domains-test
   (mt/when-ee-evailable
    (mt/with-premium-features #{:email-allow-list}
@@ -1490,14 +1621,14 @@
                                                     :details {:value "ngoc@example.com"}}]}]]
              (testing "on creation"
                (testing "fail if recipients does not match allowed domains"
-                 (is (= "The following email addresses are not allowed: ngoc@metabase.com, ngoc@metaba.be"
+                 (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                         (mt/user-http-request :crowberto :post 403 "notification" (assoc notification :handlers failed-handlers)))))
                (testing "success if recipients matches allowed domains"
                  (mt/user-http-request :crowberto :post 200 "notification" (assoc notification :handlers success-handlers))))
              (testing "on update"
                (notification.tu/with-card-notification [notification {}]
                  (testing "fail if recipients does not match allowed domains"
-                   (is (= "The following email addresses are not allowed: ngoc@metabase.com, ngoc@metaba.be"
+                   (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                           (mt/user-http-request :crowberto :put 403 (format "notification/%d" (:id notification))
                                                 (assoc notification :handlers failed-handlers)))))
                  (testing "success if recipients matches allowed domains"
@@ -1505,7 +1636,7 @@
                                          (assoc notification :handlers success-handlers)))))
              (testing "on send test"
                (testing "fail if recipients does not match allowed domains"
-                 (is (= "The following email addresses are not allowed: ngoc@metabase.com, ngoc@metaba.be"
+                 (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                         (mt/user-http-request :crowberto :post 403 "notification/send"
                                               (assoc notification :handlers failed-handlers)))))
                (testing "success if recipients matches allowed domains"

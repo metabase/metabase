@@ -181,6 +181,42 @@
                                                      {:schedule "invalid"})]
                   (is (=? {:errors {:schedule some?}} response)))))))))))
 
+(deftest schedule-must-fire-at-most-once-a-minute-test
+  (testing "POST and PUT /api/transform-job refuse a cron that fires more than once a minute or never fires: the
+            first runs the job every second, the second never runs it"
+    (mt/with-model-cleanup [:model/TransformJob]
+      (mt/with-premium-features #{:transforms-basic}
+        (let [stored-schedule #(t2/select-one-fn :schedule :model/TransformJob :id %)
+              job-count       #(t2/count :model/TransformJob :name [:in ["Every second" "Never"]])
+              {job-id :id}    (mt/user-http-request :crowberto :post 200 "transform-job"
+                                                    {:name "Daily" :schedule "0 0 3 * * ?"})]
+          (testing "premise: a daily schedule is stored"
+            (is (= "0 0 3 * * ?" (stored-schedule job-id))))
+          (testing "control: a schedule once a minute is accepted"
+            (mt/user-http-request :crowberto :put 200 (str "transform-job/" job-id) {:schedule "0 * * * * ?"})
+            (is (= "0 * * * * ?" (stored-schedule job-id))))
+          (testing "POST refuses a cron that fires every second, and stores no job"
+            (is (= "The schedule fires more than once a minute."
+                   (mt/user-http-request :crowberto :post 400 "transform-job"
+                                         {:name "Every second" :schedule "* * * * * ?"}))))
+          (testing "POST refuses a cron whose only date is in the past, and stores no job"
+            (is (= "The schedule never fires."
+                   (mt/user-http-request :crowberto :post 400 "transform-job"
+                                         {:name "Never" :schedule "0 0 0 1 1 ? 2020"}))))
+          (is (zero? (job-count)))
+          (testing "PUT refuses a cron that fires every second, and the stored schedule stays"
+            (is (= "The schedule fires more than once a minute."
+                   (mt/user-http-request :crowberto :put 400 (str "transform-job/" job-id) {:schedule "* * * * * ?"})))
+            (is (= "0 * * * * ?" (stored-schedule job-id)))))))))
+
+(deftest update-with-the-stored-schedule-test
+  (testing "PUT /api/transform-job/:id accepts the stored schedule sent back, whatever it is, and checks any other"
+    (mt/with-premium-features #{:transforms-basic}
+      (mt/with-temp [:model/TransformJob {job-id :id} {:schedule "* * * * * ?" :active false}]
+        (let [put! (fn [status body] (mt/user-http-request :crowberto :put status (str "transform-job/" job-id) body))]
+          (is (=? {:name "Renamed"} (put! 200 {:name "Renamed" :schedule "* * * * * ?"})))
+          (is (= "The schedule fires more than once a minute." (put! 400 {:schedule "*/2 * * * * ?"}))))))))
+
 (deftest update-job-active-test
   (testing "PUT /api/transform-job/:id can toggle the active flag"
     (mt/with-premium-features #{:advanced-permissions :transforms-basic}

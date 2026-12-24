@@ -28,6 +28,8 @@
    [metabase.notification.api.notification :as notification-api]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.recipients :as notification.recipients]
+   [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -247,7 +249,10 @@
         page-rows    (notification.db/admin-notifications-page base-filters limit offset)
         total        (or (notification.db/admin-notifications-count base-filters) 0)
         decorated    (decorate-runs page-rows)
-        hydrated     (models.notification/hydrate-notification (mapv #(apply dissoc % admin-list-keys) decorated))]
+        hydrated     (->> decorated
+                          (mapv #(apply dissoc % admin-list-keys))
+                          models.notification/hydrate-notification
+                          (notification.recipients/visible-notifications (models.notification/current-viewer)))]
     {:data    (mapv (fn [notification row]
                       (splice-creator-active (merge notification (select-keys row admin-list-keys))))
                     hydrated
@@ -387,8 +392,11 @@
   for a missing or non-card notification."
   [id]
   (when-let [row (notification.db/admin-notification-detail-row id)]
-    (let [decorated     (-> (models.notification/hydrate-notification [(apply dissoc row admin-list-keys)])
-                            first
+    (let [shown         (->> [(apply dissoc row admin-list-keys)]
+                             models.notification/hydrate-notification
+                             (notification.recipients/visible-notifications (models.notification/current-viewer))
+                             first)
+          decorated     (-> shown
                             (merge (select-keys row admin-list-keys))
                             splice-creator-active)
           check-history (check-history-for-notification id)
@@ -416,9 +424,8 @@
                         {:creator_id creator-id})))
 
 (defn- bulk-update!
-  "Apply `update-map` to all card-type notifications in `ids` in a single SQL update. Returns the
-  hydrated before-state so the caller can drive post-commit side effects via
-  [[notification-api/publish-notification-updates!]]."
+  "Apply `update-map` to all card-type notifications in `ids`. Returns their hydrated state from before the update.
+  Throws a 400, and changes nothing, when `update-map` names a creator who fails a check for one of them."
   [update-map ids]
   ;; Guard empty `ids`: `[:in :id []]` is degenerate SQL, and there's nothing to select/update or
   ;; publish side effects for. (The endpoint schema also enforces `:min 1`.)
@@ -427,15 +434,17 @@
     (let [before (-> (notification.db/card-notifications ids)
                      models.notification/hydrate-notification
                      vec)]
-      (models.notification/update-notifications! (mapv #(assoc update-map :id (:id %)) before))
+      (models.notification/update-notifications!
+       (if-let [creator-id (:creator_id update-map)]
+         (notification.write/creator-changes (models.notification/current-viewer) before creator-id)
+         (notification.write/status-changes (mapv #(assoc update-map :id (:id %)) before))))
       before)))
 
 (api.macros/defendpoint :post "/bulk" :- ::bulk-response
-  "Bulk-archive or -change-creator a set of notifications. The per-notification `:active` flip goes
-  through `:model/Notification`'s `before-update` hook, which creates / tears down the Quartz
-  triggers. Recipient emails and `:event/notification-update` audit events are
-  published via the shared [[notification-api/publish-notification-updates!]] helper so this
-  endpoint's side-effect contract can't drift from `PUT /api/notification/:id`."
+  "Archive a set of card notifications, or give all of them another creator. Only an admin may.
+  `creator_id` must be an active user who can view the question of each of the notifications. Otherwise the answer is a
+  400, and no notification changes. Archiving removes the send triggers of the notifications. Sends the emails and
+  publishes the `:event/notification-update` events that `PUT /api/notification/:id` does."
   [_route _query
    {:keys [notification_ids action creator_id]} :-
    [:map {:closed true}

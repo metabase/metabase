@@ -10,7 +10,6 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.core :as notification]
-   [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.payload.execute :as notification.payload.execute]
    [metabase.notification.send :as notification.send]
@@ -18,6 +17,7 @@
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [ring.util.codec :as codec]
    [toucan2.core :as t2]))
 
@@ -708,7 +708,9 @@
           (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification)))))}))
     (testing "if the goal is met, notification is sent then archived"
       ;; flip the condition so the goal is met now
-      (t2/update! :model/NotificationCard :id (get-in notification [:payload :id]) {:send_condition :goal_above})
+      (u.rec/with-unproven-write [:model/NotificationCard]
+        "test setup: makes the goal met before the send"
+        (t2/update! :model/NotificationCard :id (get-in notification [:payload :id]) {:send_condition :goal_above}))
       (notification.tu/test-send-notification!
        (t2/select-one :model/Notification :id (:id notification))
        {:channel/email
@@ -846,11 +848,12 @@
     (notification.tu/with-notification-cleanup!
       (mt/with-temp [:model/Card {card-id :id} {:name          notification.tu/default-card-name
                                                 :dataset_query (mt/mbql-query products {:aggregation [[:count]]})}]
-        (let [[notification] (models.notification/create-notifications! [{:payload_type :notification/card
-                                                                          :payload      {:card_id card-id}
-                                                                          :creator_id   (mt/user->id :crowberto)
-                                                                          :subscriptions []
-                                                                          :handlers [@notification.tu/default-email-handler]}])]
+        (let [notification (notification.tu/create-notification!
+                            {:payload_type :notification/card
+                             :payload      {:card_id card-id}
+                             :creator_id   (mt/user->id :crowberto)}
+                            []
+                            [@notification.tu/default-email-handler])]
           (testing "sanity: notification is active"
             (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification)))))
           ;; Simulate an orphaned notification: delete the NotificationCard directly.

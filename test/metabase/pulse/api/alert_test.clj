@@ -48,7 +48,8 @@
       (update :channels #(sort-by :channel_type %))))
 
 (deftest wrapper-get-alert-test
-  (mt/with-temp [:model/Channel {chn-id :id} notification.tu/default-can-connect-channel]
+  (mt/with-temp [:model/Channel {chn-id :id} {:type    :channel/http
+                                              :details {:url "https://example.com/webhook" :auth-method "none"}}]
     (notification.tu/with-card-notification
       [notification {:notification-card {:send_condition :goal_above
                                          :send_once      true}
@@ -196,7 +197,7 @@
           (let [list-ids #(set (map :id (mt/user-http-request user :get 200 "alert")))
                 count-of (fn [n]
                            (let [created (mt/with-test-user :rasta
-                                           (models.notification/create-notifications!
+                                           (notification.tu/create-notifications!
                                             (vec (for [_ (range n)]
                                                    {:payload_type  :notification/card
                                                     :active        true

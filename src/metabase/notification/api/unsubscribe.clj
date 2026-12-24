@@ -9,6 +9,7 @@
    [metabase.events.core :as events]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
@@ -79,9 +80,8 @@
       (let [recipients         (notification.db/raw-value-recipients-for-handler notification-handler-id)
             matching-recipient (m/find-first #(= email (-> % :details :value)) recipients)]
         (if-not matching-recipient
-          (models.notification/create-notification-recipients! [{:type                    :notification-recipient/raw-value
-                                                                 :details                 {:value email}
-                                                                 :notification_handler_id notification-handler-id}])
+          (models.notification/restore-notification-recipient!
+           (notification.write/recipient-restore email notification-handler-id))
           (throw (ex-info (tru "Email already exist.") {:status-code 400})))))
     (events/publish-event! :event/notification-unsubscribe-undo-ex {:details {:email email}
                                                                     :object {:id notification-handler-id}})

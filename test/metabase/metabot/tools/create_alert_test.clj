@@ -38,7 +38,10 @@
 
 (deftest creates-an-alert-test
   (mt/with-model-cleanup [:model/Notification]
-    (mt/with-temp [:model/Card {card-id :id} {:name "Revenue"}]
+    ;; a goal alert needs a goal line on the card's chart
+    (mt/with-temp [:model/Card {card-id :id} {:name                   "Revenue"
+                                              :display                :line
+                                              :visualization_settings {:graph.goal_value 10}}]
       (with-slack-channels
         (mt/with-current-user (mt/user->id :rasta)
           (let [{:keys [output error]} (create-alert (assoc (daily-alert card-id)

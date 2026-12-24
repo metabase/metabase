@@ -49,13 +49,37 @@
                        [(:id db) :schedule]))))))
   (testing "Prevents setting a year value"
     (with-setup! db
-      (let [bad-schedule "0 0 0/12 * * ? 1995"]
-        (is (= "Must be a valid cron string not specifying a year"
+      (testing "a past year: the schedule never fires"
+        (is (= "The schedule never fires."
                (mt/user-http-request :crowberto :post 400 "persist/set-refresh-schedule"
-                                     {:cron bad-schedule})))
-        (is (= default-cron
-               (get-in (task.persist-refresh/job-info-by-db-id)
-                       [(:id db) :schedule])))))))
+                                     {:cron "0 0 0/12 * * ? 1995"}))))
+      (testing "a future year"
+        (is (= "The schedule can't name a year."
+               (mt/user-http-request :crowberto :post 400 "persist/set-refresh-schedule"
+                                     {:cron "0 0 0/12 * * ? 2099"}))))
+      (is (= default-cron
+             (get-in (task.persist-refresh/job-info-by-db-id)
+                     [(:id db) :schedule]))))))
+
+(deftest refresh-schedule-must-fire-at-most-once-a-minute-test
+  (testing "POST /api/persist/set-refresh-schedule refuses a cron that fires more than once a minute or never fires:
+            the first refreshes every persisted model every second, the second never refreshes them"
+    (with-setup! db
+      (mt/with-temporary-setting-values [:persisted-model-refresh-cron-schedule default-cron]
+        (let [post!            (fn [status cron]
+                                 (mt/user-http-request :crowberto :post status "persist/set-refresh-schedule" {:cron cron}))
+              trigger-schedule #(get-in (task.persist-refresh/job-info-by-db-id) [(:id db) :schedule])]
+          (testing "premise: the database refreshes on the default schedule"
+            (is (= default-cron (trigger-schedule))))
+          (testing "control: a schedule once a minute is accepted"
+            (post! 204 "0 * * * * ? *")
+            (is (= "0 * * * * ? *" (trigger-schedule))))
+          (testing "a cron that fires every second is refused, and the schedule stays"
+            (is (= "The schedule fires more than once a minute." (post! 400 "* * * * * ? *")))
+            (is (= "0 * * * * ? *" (trigger-schedule))))
+          (testing "a cron that names no year and never fires (the 30th of February) is refused, and the schedule stays"
+            (is (= "The schedule never fires." (post! 400 "0 0 0 30 2 ? *")))
+            (is (= "0 * * * * ? *" (trigger-schedule)))))))))
 
 (deftest persisted-info-by-id-test
   (with-setup! db

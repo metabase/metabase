@@ -5,6 +5,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.write :as notification.write]
    [metabase.pulse.models.pulse :as pulse]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
@@ -158,5 +159,6 @@
 (mu/defn deactivate-notifications-of-creator!
   "Deactivate the active Notifications created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
-  (models.notification/update-notifications! (mapv #(hash-map :id % :active false)
-                                                   (t2/select-pks-vec :model/Notification :creator_id user-id :active true))))
+  (models.notification/update-notifications!
+   (notification.write/status-changes (mapv #(hash-map :id % :active false)
+                                            (t2/select-pks-vec :model/Notification :creator_id user-id :active true)))))

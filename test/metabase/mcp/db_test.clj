@@ -1,76 +1,17 @@
 (ns metabase.mcp.db-test
   (:require
-   [clojure.test :refer [are deftest is testing use-fixtures]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase.auth-identity.models.auth-identity :as models.auth-identity]
    [metabase.mcp.db :as mcp.db]
    [metabase.session.models.session :as models.session]
    [metabase.session.query :as session.query]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.malli.fn :as mu.fn]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
-
-(deftest ^:parallel user-id->tenant-id-refuses-non-integer-ids-test
-  (testing "the ids are spliced into an `[:in …]` clause, and HoneySQL renders a non-numeric element as SQL
-            rather than binding it as a parameter — so a string, a raw form or a nested query reaching this
-            fn is an injection vector, not merely a type error. The guard refuses everything that is not an
-            integer id, and refuses it before any SQL is built."
-    (testing "the argument schema refuses them first in dev and test"
-      (are [ids] (thrown-with-msg? clojure.lang.ExceptionInfo
-                                   #"Invalid input"
-                                   (mcp.db/user-id->tenant-id ids))
-        [[:raw "1) OR 1=1 --"]]
-        [1 2 "3"]
-        nil))
-    ;; `mu/defn` checks nothing in prod, so the guard is what refuses these there.
-    (binding [mu.fn/*enforce* false]
-      (testing "a collection carrying anything but integers"
-        (are [ids] (thrown-with-msg? clojure.lang.ExceptionInfo
-                                     #"user ids must be a collection of integers"
-                                     (mcp.db/user-id->tenant-id ids))
-          ["1"]
-          [:1]
-          [nil]
-          [1.5]
-          [1M]
-          ;; the shapes HoneySQL reads as syntax rather than as a value: a vector is a function call
-          ;; (`[:raw …]` renders verbatim, `[:inline …]` inlines a literal), a map is a subquery, and a
-          ;; keyword is an identifier. These are the injection vectors the guard exists for.
-          [[:raw "1) OR 1=1 --"]]
-          [[:inline "1) OR 1=1 --"]]
-          [{:select [:id] :from [(t2/table-name :model/User)]}]
-          ['user_id]
-          ;; one bad element among good ones is still refused
-          [1 2 "3"]))
-      (testing "a value that is not a collection at all"
-        (are [ids] (thrown-with-msg? clojure.lang.ExceptionInfo
-                                     #"user ids must be a collection of integers"
-                                     (mcp.db/user-id->tenant-id ids))
-          1
-          "1"
-          nil
-          :ids))
-      (testing "the offending values ride ex-data rather than the message, so nothing caller-controlled
-                lands in a log line"
-        (is (= {:invalid ["1"]}
-               (select-keys (ex-data (try (mcp.db/user-id->tenant-id [1 "1"])
-                                          (catch clojure.lang.ExceptionInfo e e)))
-                            [:invalid])))))))
-
-(deftest user-id->tenant-id-test
-  (testing "integer ids are accepted and resolved to their tenants"
-    (let [rasta     (mt/user->id :rasta)
-          crowberto (mt/user->id :crowberto)]
-      (is (= {rasta nil crowberto nil}
-             (mcp.db/user-id->tenant-id [rasta crowberto])))))
-  (testing "an empty collection asks nothing of the database — `[:in ()]` is not valid SQL"
-    (are [ids] (= {} (mcp.db/user-id->tenant-id ids))
-      []
-      #{})))
 
 (defn- get-or-create-core-session!
   [key-hashed user-id]
@@ -109,7 +50,6 @@
         read-all  (fn []
                     {:fields  (mcp.db/active-visible-fields-for-tables table-ids)
                      :tables  (set (map :id (mcp.db/active-tables-by-ids table-ids)))
-                     :tenants (mcp.db/user-id->tenant-id user-ids)
                      :users   (mcp.db/active-user-ids user-ids)})
         single    (read-all)
         partition-reads (fn [] (mt/with-partition-size 2

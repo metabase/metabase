@@ -234,15 +234,20 @@
     cause :- [:maybe (ms/InstanceOfClass Throwable)]]
    (ex-info (message/render msg) (assoc data ::message msg) cause)))
 
-(defn throw-teaching-error
-  "Throw a caller-facing `ex-info` for `msg`, a message or a string: a complete sentence naming the fix. `data` is
-   merged over `{:status-code 400}`. A message is thrown as a [[message-ex-info]]; a string is the exception message.
-   Surfaced to the MCP client as `isError` content by [[->mcp-error-content]]."
-  ([msg] (throw-teaching-error msg nil))
+(defn teaching-error
+  "A caller-facing `ex-info` for `msg`, a message or a string: a complete sentence naming the fix. `data` is merged
+   over `{:status-code 400}`. A message gives a [[message-ex-info]]; a string is the exception message. Surfaced to
+   the MCP client as `isError` content by [[->mcp-error-content]]."
+  ([msg] (teaching-error msg nil))
   ([msg data]
    (if (message/message? msg)
-     (throw (message-ex-info msg (merge {:status-code 400} data)))
-     (throw (ex-info msg (merge {:status-code 400} data))))))
+     (message-ex-info msg (merge {:status-code 400} data))
+     (ex-info msg (merge {:status-code 400} data)))))
+
+(defn throw-teaching-error
+  "Throw the [[teaching-error]] for `msg` and `data`."
+  ([msg] (throw (teaching-error msg)))
+  ([msg data] (throw (teaching-error msg data))))
 
 (def ^:private not-found-nouns
   "The server text naming each model keyword's entity type in a not-found error."
@@ -269,16 +274,21 @@
                                ::error-code     error-code-invalid-request
                                ::required-scope required-scope})))
 
-(defn throw-not-found
-  "Throw the collapsed not-found teaching error for `model`, a server-declared model keyword, and the caller's `id`.
+(defn not-found-error
+  "The collapsed not-found teaching error for `model`, a server-declared model keyword, and the caller's `id`.
    Deliberately identical for \"doesn't exist\" and \"exists but not readable\", so responses never form an
    existence oracle across the permission boundary."
   [model id]
-  (throw-teaching-error (message/msg ["%s %s not found — it may not exist, or you may not have access to it."]
-                                     ;; A keyword missing from the map is quoted, like any value not known to be ours.
-                                     (get not-found-nouns model (name model))
-                                     id)
-                        {:status-code 404}))
+  (teaching-error (message/msg ["%s %s not found — it may not exist, or you may not have access to it."]
+                               ;; A keyword missing from the map is quoted, like any value not known to be ours.
+                               (get not-found-nouns model (name model))
+                               id)
+                  {:status-code 404}))
+
+(defn throw-not-found
+  "Throw the [[not-found-error]] for `model` and `id`."
+  [model id]
+  (throw (not-found-error model id)))
 
 (defn- status-code->error-code
   [status-code]
