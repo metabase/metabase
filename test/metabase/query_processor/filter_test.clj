@@ -31,17 +31,6 @@
                 {:filter   [:and [:< $id 24] [:> $id 20] [:!= $id 22]]
                  :order-by [[:asc $id]]})))))))
 
-(deftest ^:parallel and-test-2
-  (mt/test-drivers (mt/normal-drivers)
-    (testing ":and, :<, :>, :!="
-      (is (= [[21 "PizzaHacker"          58 37.7441 -122.421 2]
-              [23 "Taqueria Los Coyotes" 50 37.765  -122.42  2]]
-             (mt/formatted-rows
-              :venues
-              (mt/run-mbql-query venues
-                {:filter   [:and [:< $id 24] [:> $id 20] [:!= $id 22]]
-                 :order-by [[:asc $id]]})))))))
-
 (deftest ^:parallel filter-by-false-test
   (mt/test-drivers (mt/normal-drivers)
     (testing (str "Check that we're checking for non-nil values, not just logically true ones. There's only one place "

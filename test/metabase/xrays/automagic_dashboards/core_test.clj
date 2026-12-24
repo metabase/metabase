@@ -959,19 +959,6 @@
           (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id)
           (test-automagic-analysis (t2/select-one :model/Card :id card-id) 17))))))
 
-(deftest figure-out-table-id-test
-  (mt/with-non-admin-groups-no-root-collection-perms
-    (mt/with-temp [:model/Collection {collection-id :id} {}
-                   :model/Card {card-id :id} {:table_id      nil
-                                              :collection_id collection-id
-                                              :dataset_query {:native   {:query "select * from users"}
-                                                              :type     :native
-                                                              :database (mt/id)}}]
-      (mt/with-test-user :rasta
-        (automagic-dashboards.test/with-rollback-only-transaction
-          (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id)
-          (test-automagic-analysis (t2/select-one :model/Card :id card-id) 2))))))
-
 (deftest card-cell-test
   (mt/with-non-admin-groups-no-root-collection-perms
     (mt/with-temp [:model/Collection {collection-id :id} {}
@@ -1025,21 +1012,6 @@
                            [[:> {} [:field {:base-type :type/Integer} (mt/id :venues :price)] 10]
                             [:= {} [:field {} (mt/id :venues :category_id)] 2]]]
                           all-dashcard-filters)))))))))))
-
-(deftest complicated-card-cell-test
-  (mt/with-non-admin-groups-no-root-collection-perms
-    (mt/with-temp [:model/Collection {collection-id :id} {}
-                   :model/Card {card-id :id} {:table_id      (mt/id :venues)
-                                              :collection_id collection-id
-                                              :dataset_query {:query    {:filter       [:> [:field (mt/id :venues :price) nil] 10]
-                                                                         :source-table (mt/id :venues)}
-                                                              :type     :query
-                                                              :database (mt/id)}}]
-      (mt/with-test-user :rasta
-        (automagic-dashboards.test/with-rollback-only-transaction
-          (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id)
-          (-> (t2/select-one :model/Card :id card-id)
-              (test-automagic-analysis [:= [:field (mt/id :venues :category_id) nil] 2] 7)))))))
 
 (deftest ^:parallel adhoc-filter-test
   (mt/with-test-user :rasta

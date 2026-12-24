@@ -87,15 +87,6 @@
     :expected    {:type   :drill-thru/column-filter
                   :column {:name "PRODUCT_ID"}}}))
 
-(deftest ^:parallel returns-column-filter-test-8
-  (lib.drill-thru.tu/test-returns-drill
-   {:drill-type  :drill-thru/column-filter
-    :click-type  :header
-    :query-type  :aggregated
-    :column-name "PRODUCT_ID"
-    :expected    {:type   :drill-thru/column-filter
-                  :column {:name "PRODUCT_ID"}}}))
-
 (deftest ^:parallel returns-column-filter-test-9
   (lib.drill-thru.tu/test-returns-drill
    {:drill-type  :drill-thru/column-filter
