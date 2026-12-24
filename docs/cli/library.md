@@ -15,10 +15,9 @@ Every command on this page needs `library` (v59+, token library).
 
 Agent skills:
 
-- `mb skills get core`: publish tables to the Library
 - `mb skills get data-workflow`: which tables are worth publishing
 
-Only admins and data analysts can curate the Library: Curate permission on a collection isn\'t enough to publish tables. To see which tables are published, run `mb table list --published-only`.
+Tables in the Library\'s Data collection lead data pickers and rank up in search. Metrics in its Metrics collection lead navigation, search and the query builder. Only admins and data analysts can curate the Library: Curate permission on a collection isn\'t enough to publish tables. To see which tables are published, run `mb table list --published-only`, which needs `tableListPublishedFilter` (v63+).
 
 ## The Library holds trusted tables and metrics
 
@@ -60,9 +59,9 @@ mb library create --json
 
 ## mb library publish
 
-Publish tables (and their upstream dependencies) to the Library Data collection.
+Publish tables (and the tables their display values come from) to the Library Data collection.
 
-Sets each selected table and every upstream table it depends on into the Library Data collection, so they appear first in data pickers and rank up in search. The Library Data collection is resolved automatically (and the Library is created if it doesn\'t exist yet). Select with \--table-ids, \--db-ids, or \--schemas (each schema id is \"&lt;db-id>:&lt;schema>\", e.g. 1:public); the filters are combined. On a server with `remoteSyncFlagsAnyCollection` (up to v65, token remote_sync), publishing does not add the Library to the git-sync scope: on an instance with remote sync configured, run `mb git-sync add-collection <library-id>` with the Library root\'s id, so exports carry the published tables\' metadata and the rest of the Library. A newer server always syncs the Library.
+Sets each selected table, and recursively every table that its foreign keys take display values from, into the Library Data collection, so they appear first in data pickers and rank up in search. The Library Data collection is resolved automatically (and the Library is created if it doesn\'t exist yet). Select with \--table-ids, \--db-ids, or \--schemas (each schema id is \"&lt;db-id>:&lt;schema>\", e.g. 1:public); the filters are combined. Needs an admin or a data analyst with write and query permission on every table it changes; without that the server answers 403 and publishes no table. On a server with `remoteSyncFlagsAnyCollection` (up to v65, token remote_sync), publishing does not add the Library to the git-sync scope: on an instance with remote sync configured, run `mb git-sync add-collection <library-id>` with the Library root\'s id, so exports carry the published tables\' metadata and the rest of the Library. A newer server always syncs the Library.
 
 The selection is every table that any filter names.
 
@@ -88,9 +87,9 @@ mb library publish --schemas 1:public,1:analytics
 
 ## mb library unpublish
 
-Unpublish tables (and their downstream dependents) from the Library.
+Unpublish tables (and the tables that take display values from them) from the Library.
 
-Clears the Library collection for each selected table and recursively for every downstream table that depends on it. Select with \--table-ids, \--db-ids, or \--schemas (each schema id is \"&lt;db-id>:&lt;schema>\", e.g. 1:public); the filters are combined.
+Clears the Library collection for each selected table and recursively for every table whose foreign keys take display values from it. Select with \--table-ids, \--db-ids, or \--schemas (each schema id is \"&lt;db-id>:&lt;schema>\", e.g. 1:public); the filters are combined. Needs an admin or a data analyst with write and query permission on every table it changes; without that the server answers 403 and changes nothing.
 
 The selection is every table that any filter names.
 

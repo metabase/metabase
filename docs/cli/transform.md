@@ -134,6 +134,8 @@ mb transform update 1 --file patch.json --skip-validate
 
 Delete a transform by id.
 
+To fix a failing transform, use `mb transform update <id>` instead: it keeps the transform\'s id and `entity_id`, which deleting and creating it again doesn\'t. This command keeps the output table. To drop the table, run `mb transform delete-table <id>` first.
+
 ```sh
 mb transform delete <id> [flags]
 ```

@@ -17,6 +17,8 @@ Agent skills:
 
 - `mb skills get data-test`: test a transform, question, model, metric, segment, measure or action
 
+`--id` names the entity under test for `list` and `create`, as &lt;type>:&lt;id>, such as transform:5, the test for `get`, `update`, `delete`, `run` and `runs`, as &lt;type>-test:&lt;id>, such as transform-test:7, and the entity a `coverage` report starts from, as &lt;type>:&lt;id>, such as data-app:1 or card:12. `<type>` is transform, card, segment, measure or action, and for `coverage` any type `mb dependency graph` takes. `create` returns the test\'s numeric `id`; write it as `<type>-test:<id>` for the other commands. No `mb test` command takes a test id as a positional argument; `get-run` takes a run id, not a test id, as one. The commands of an entity under test take its id only as a positional argument, never through `--id`: `mb transform get 5`, `mb card get 12`, `mb segment get 3`. `runs`, `get-run` and `coverage` need `dataTestRuns` (v66+, token transforms-testing). A bare `list` leaves out a type the server is too old to test, and fails on a server that cannot test transforms.
+
 ## mb test list
 
 List data tests of every type.
