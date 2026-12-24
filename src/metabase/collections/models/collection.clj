@@ -388,7 +388,8 @@
   []
   (if (remote-sync/current-worktree-read-only?)
     (let [synced-namespaces (remote-synced-namespaces {:library-synced?    (remote-sync/library-synced?)
-                                                       :transforms-synced? (remote-sync/transforms-synced?)})]
+                                                       :transforms-synced? (or (mdb/non-default-worktree?)
+                                                                               (remote-sync/transforms-synced?))})]
       (fn [{collection-namespace :namespace, :keys [is_remote_synced]}]
         (not (or (contains? synced-namespaces (some-> collection-namespace keyword))
                  (boolean is_remote_synced)))))
@@ -1788,19 +1789,20 @@
   [{:keys [location]} ancestors]
   (some->> location location-path->parent-id (get ancestors)))
 
-(defn- worktree-root?
+(defn- writable-worktree-root?
   "Whether `row`, a new Collection with no `parent`, is at the root of the default or shared tenant namespace in a
-  remote sync worktree other than the default one."
+  remote sync worktree other than the default one, whose synced content isn't read-only."
   [row parent]
   (and (nil? parent)
        (contains? #{nil (name shared-tenant-ns)} (some-> (:namespace row) name))
-       (mdb/non-default-worktree?)))
+       (mdb/non-default-worktree?)
+       (not (remote-sync/current-worktree-read-only?))))
 
 (defn- inherited-columns
   "The `namespace`, `type` and `is_remote_synced` columns `row` gets where it leaves them unset: the first two from
   its `parent`, `type` only when `parent` is a section of the library, and `is_remote_synced` from its `parent`, or
   true for a root Collection of the default or shared tenant namespace in a remote sync worktree other than the
-  default one."
+  default one, unless that worktree is read-only."
   [row parent]
   (cond-> {}
     (and parent (nil? (:namespace row)) (:namespace parent))
@@ -1812,7 +1814,7 @@
     (and parent (nil? (:is_remote_synced row)))
     (assoc :is_remote_synced (boolean (:is_remote_synced parent)))
 
-    (and (nil? (:is_remote_synced row)) (worktree-root? row parent))
+    (and (nil? (:is_remote_synced row)) (writable-worktree-root? row parent))
     (assoc :is_remote_synced true)))
 
 (defn- check-namespace-columns
@@ -2186,15 +2188,6 @@
                                :collection-namespace collection-namespace
                                :response/keys        #{:allowed-namespaces :collection-namespace}})))))))
 
-(defn check-collection-for
-  "Throws unless the Collection of `row`, if any, can hold `model`, is in an allowed namespace, and is not archived
-  unless `row` is."
-  [model {:keys [collection_id archived]}]
-  (when-let [parent (content-parent collection_id)]
-    (check-allowed-content model parent)
-    (check-collection-namespace model parent)
-    (check-collection-not-archived archived parent)))
-
 (def ^:private blocked-content-types
   "The `:type` of the Collections that hold no ordinary content, which a check of the content put in a Collection looks
   at: the library, its Data and its Metrics."
@@ -2411,19 +2404,6 @@
                                               api/*is-superuser?*)
                                           (:archived item)
                                           (get can-write [(t2/model item) (:id item)]))))))))
-
-;;;; ------------------------------------------------- Search ----------------------------------------------------------
-
-(defn is-library-collection?
-  "Return true if the given collection ID corresponds to a collection in the library."
-  [collection-id]
-  (when collection-id
-    (pos-int? (collections.db/collection-count-of-types collection-id (vec library-collection-types)))))
-
-(defn collections-in-namespace
-  "Return all collections in the given namespace."
-  [namespace]
-  (collections.db/collections-in-namespace (name namespace)))
 
 ;;; ---------------------------------------------- SerDes dependencies -------------------------------------------------
 

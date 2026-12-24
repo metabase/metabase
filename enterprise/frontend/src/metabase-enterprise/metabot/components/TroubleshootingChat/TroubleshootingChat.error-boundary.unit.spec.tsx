@@ -64,7 +64,9 @@ describe("TroubleshootingChat error boundary", () => {
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(
-      await screen.findByRole("heading", { name: "Troubleshoot with Doc" }),
+      await screen.findByRole("heading", {
+        name: "Get help from an AI assistant",
+      }),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("The troubleshooting chat could not load."),

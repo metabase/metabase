@@ -53,7 +53,7 @@ export const TransformPaneHeaderActions = (props: Props) => {
   const isPythonTransform = source.type === "python";
 
   if (!readOnly && !isPythonTransform && !isNative && !isEditMode) {
-    return <EditDefinitionButton transformId={transform.id} />;
+    return <EditDefinitionButton transform={transform} />;
   }
 
   if (!isEditMode && isNative) {

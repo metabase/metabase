@@ -6,6 +6,7 @@ import { ResizableBox } from "react-resizable";
 import { useWindowSize } from "react-use";
 
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
+import { getIsWebApp } from "metabase/embedding/selectors";
 import {
   Notebook,
   type NotebookProps,
@@ -18,6 +19,7 @@ import { setNotebookNativePreviewSidebarWidth } from "../../../../actions";
 import { getUiControls } from "../../../../store/selectors";
 import { canShowNativePreview } from "../../ViewHeader/utils";
 
+import { FilterBarStep } from "./FilterBarStep";
 import { NotebookAiFormulaGeneratorProvider } from "./NotebookAiFormulaGeneratorProvider";
 import S from "./NotebookContainer.module.css";
 import { NotebookNativePreview } from "./NotebookNativePreview";
@@ -47,6 +49,8 @@ export const NotebookContainer = ({
   const [shouldShowNotebook, setShouldShowNotebook] = useState(isOpen);
   const [sidePanelContainer, setSidePanelContainer] =
     useState<HTMLDivElement | null>(null);
+  const isFilterBarEnabled = useSelector(getIsWebApp);
+  const hasFilterBar = isFilterBarEnabled && !readOnly;
   const { width: windowWidth } = useWindowSize();
   const { ref: containerRef, width: containerWidth } = useElementSize();
 
@@ -166,6 +170,7 @@ export const NotebookContainer = ({
               setQueryBuilderMode={setQueryBuilderMode}
               hasVisualizeButton={hasVisualizeButton}
               sidePanelContainer={sidePanelContainer}
+              FilterBarStep={hasFilterBar ? FilterBarStep : undefined}
             />
           </NotebookAiFormulaGeneratorProvider>
         </Box>

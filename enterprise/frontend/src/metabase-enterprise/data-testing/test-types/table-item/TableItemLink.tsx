@@ -26,7 +26,7 @@ function TableItemLink({ kind, itemId }: TableItemLinkProps) {
   return (
     <Group gap="sm" wrap="nowrap">
       <FixedSizeIcon name={modelIconMap[kind]} c="core-brand" />
-      <Anchor component={ForwardRefLink} to={urls.getItemUrl(item.id)}>
+      <Anchor component={ForwardRefLink} to={urls.getItemUrl(item)}>
         {item.name}
       </Anchor>
     </Group>

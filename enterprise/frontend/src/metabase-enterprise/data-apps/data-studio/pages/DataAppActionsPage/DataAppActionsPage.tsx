@@ -27,9 +27,7 @@ export function DataAppActionsPage() {
         app={app}
         model="action"
         emptyMessage={t`No actions yet`}
-        getItemUrl={(actionId) =>
-          Urls.dataStudioDataAppAction(app.slug, actionId)
-        }
+        getItemUrl={(action) => Urls.dataStudioDataAppAction(app.slug, action)}
       />
     </PageContainer>
   );

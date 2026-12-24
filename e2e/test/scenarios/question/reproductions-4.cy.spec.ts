@@ -353,6 +353,7 @@ describe("issue 45063", () => {
   }
 
   beforeEach(() => {
+    H.mockFullAppEmbedding();
     H.restore();
     cy.signInAsAdmin();
   });

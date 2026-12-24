@@ -232,7 +232,8 @@
     (str/join
      "\n"
      (concat
-      [(str "Accounts whose email or name contains " (str/join " or " (map doctor.common/quoted-name texts))
+      [(str "Accounts whose email or name contains the `query` of the call"
+            (when (next texts) " or its part before the `@`")
             " (" (count users) (when more? " shown") "):")]
       (if (seq users)
         (mapcat #(account-lines % facts) users)
@@ -398,7 +399,9 @@
                        "with a new certificate when its old one expires. So when SAML sign-in fails since about "
                        "that date, that new certificate is the most likely cause, and the admin saves the current "
                        "certificate of the identity provider in Metabase. A refused signature shows as \"SAML "
-                       "response validation failed\" in the logs and on the sign-in page")))
+                       "response validation failed\" in the logs and on the sign-in page. When a tenant or group "
+                       "message follows \"SAML response validation failed:\" in the logs, the signature passed, so "
+                       "the certificate is not the cause")))
            "set, but Metabase cannot read it as an X.509 certificate"))))
 
 (defn- synced-group-mappings

@@ -39,7 +39,7 @@ describe("documents", () => {
     H.entityPickerModalItem(1, "First collection").click();
     H.entityPickerModal().findByRole("button", { name: "Select" }).click();
 
-    cy.location("pathname").should("eq", "/document/1");
+    cy.location("pathname").should("match", /^\/document\/1(-test-document)?$/);
     H.documentSaveButton().should("not.exist");
 
     cy.reload();
@@ -417,7 +417,9 @@ describe("documents", () => {
         cy.findByLabelText("Back to Foo Document").click();
 
         cy.get("@documentId").then((id) =>
-          cy.location("pathname").should("equal", `/document/${id}`),
+          cy
+            .location("pathname")
+            .should("match", new RegExp(`^/document/${id}(-[^/]+)?$`)),
         );
 
         H.getDocumentCard("Orders, Count, Grouped by Created At (year)").should(
@@ -431,7 +433,9 @@ describe("documents", () => {
         cy.findByLabelText("Back to Foo Document").click();
 
         cy.get("@documentId").then((id) =>
-          cy.location("pathname").should("equal", `/document/${id}`),
+          cy
+            .location("pathname")
+            .should("match", new RegExp(`^/document/${id}(-[^/]+)?$`)),
         );
       });
     });

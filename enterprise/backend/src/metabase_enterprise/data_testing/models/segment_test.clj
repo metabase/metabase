@@ -119,6 +119,7 @@
 (defmethod data-testing.models/saved-test-spec :model/SegmentTest [_model]
   {:test-type                :segment
    :subject-key              :segment_id
+   :table-subject-model      :model/Segment
    :subject                  data-testing.db/segment
    :subjects                 data-testing.db/segments-by-ids
    :database-id              segment-database-id

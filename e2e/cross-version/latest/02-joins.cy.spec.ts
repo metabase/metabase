@@ -16,19 +16,25 @@ describe("Cross-version questions - joins", () => {
     X.joinTables("Orders", "Products");
 
     cy.log("-- Filter on the joined table --");
-    H.getNotebookStep("filter")
-      .findByText("Add filters to narrow your answer")
-      .click();
-    H.popover().within(() => {
-      cy.findByRole("heading", { name: "Products" }).click();
-      cy.findByLabelText("Price").click();
-    });
+    X.addNotebookFilter({
+      filterBarFilter: {
+        column: "Price",
+        operator: "greater than or equal to",
+        values: ["50"],
+      },
+      addLegacyFilter: () => {
+        H.popover().within(() => {
+          cy.findByRole("heading", { name: "Products" }).click();
+          cy.findByLabelText("Price").click();
+        });
 
-    H.popover().within(() => {
-      cy.findByLabelText("Filter operator").should("have.text", "Between");
-      cy.findByPlaceholderText("Min").type("0");
-      cy.findByPlaceholderText("Min").type("50").blur();
-      cy.button("Add filter").click();
+        H.popover().within(() => {
+          cy.findByLabelText("Filter operator").should("have.text", "Between");
+          cy.findByPlaceholderText("Min").type("0");
+          cy.findByPlaceholderText("Min").type("50").blur();
+          cy.button("Add filter").click();
+        });
+      },
     });
 
     cy.log("-- Add aggregation --");

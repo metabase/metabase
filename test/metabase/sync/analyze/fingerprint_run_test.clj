@@ -1,6 +1,9 @@
 (ns metabase.sync.analyze.fingerprint-run-test
   (:require
+   [clojure.core.async :as a]
    [clojure.test :refer :all]
+   [metabase.driver.util :as driver.u]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -132,3 +135,53 @@
      (fn []
        (fingerprint-run/give-up! :catalog other-table "odd")
        (is (= {:result true} (call #(fingerprint-run/off? :catalog 8))))))))
+
+(deftest a-slow-call-of-a-caller-without-a-slow-fraction-stays-on-test
+  (mt/with-temporary-setting-values [fingerprint-driver-timeout-seconds 1]
+    (fingerprint-run/do-with-run
+     (fn []
+       (testing "a call that takes more than a tenth of the limit, for a caller with no :slow-fraction, gives its result"
+         (is (= {:result {:fields {}}}
+                (fingerprint-run/call-with-time-limit :sample table "The better sample"
+                                                      #(do (Thread/sleep 300) {:fields {}})
+                                                      {:slow-fraction nil}))))
+       (testing "and stays on"
+         (is (false? (fingerprint-run/off? :sample 7))))))))
+
+(deftest ^:parallel an-exception-the-caller-rethrows-is-thrown-test
+  (fingerprint-run/do-with-run
+   (fn []
+     (testing "an Exception that :rethrow? accepts is thrown"
+       (is (thrown-with-msg? java.net.ConnectException #"refused"
+                             (fingerprint-run/call-with-time-limit
+                              :sample table "The better sample" #(throw (java.net.ConnectException. "refused"))
+                              {:rethrow? #(instance? java.net.ConnectException %)}))))
+     (testing "and does not turn the kind off"
+       (is (false? (fingerprint-run/off? :sample 7)))))))
+
+(deftest a-timed-out-call-is-canceled-test
+  (mt/with-temporary-setting-values [fingerprint-driver-timeout-seconds 1]
+    (let [chan (promise)]
+      (fingerprint-run/do-with-run
+       (fn []
+         (is (nil? (call #(do (deliver chan qp.pipeline/*canceled-chan*)
+                              (try (Thread/sleep 5000) (catch InterruptedException _))
+                              {:fields {}}))))))
+      (testing "the call runs with a cancel channel, and the time limit puts a value on it"
+        (is (some? (a/poll! (deref chan 2000 nil))))))))
+
+(deftest supports?-is-asked-once-per-run-test
+  (let [asked (atom 0)]
+    (mt/with-dynamic-fn-redefs [driver.u/supports? (fn [_driver _feature _database] (swap! asked inc) true)]
+      (testing "within a run, once for each driver, feature and Database"
+        (fingerprint-run/do-with-run
+         (fn []
+           (dotimes [_ 3]
+             (is (true? (fingerprint-run/supports? :h2 :table-statistics 7 {:id 7}))))
+           (is (true? (fingerprint-run/supports? :h2 :table-statistics 8 {:id 8})))))
+        (is (= 2 @asked)))
+      (testing "outside a run, at each call"
+        (reset! asked 0)
+        (dotimes [_ 2]
+          (fingerprint-run/supports? :h2 :table-statistics 7 {:id 7}))
+        (is (= 2 @asked))))))

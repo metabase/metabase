@@ -6,6 +6,7 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
@@ -81,7 +82,9 @@ export const JobListPage = () => {
                 : t`Last run`}{" "}
               <DateTime value={row.original.last_run.start_time} />
             </Ellipsified>
-          ) : null,
+          ) : (
+            <EmptyCell>{t`Never run`}</EmptyCell>
+          ),
       },
       {
         id: "status",

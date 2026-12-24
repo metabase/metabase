@@ -11,9 +11,10 @@
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.lib.util :as lib.util]
    [metabase.models.interface :as mi]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [empty?]]))
+   [metabase.util.performance :as perf :refer [empty?]]))
 
 (set! *warn-on-reflection* true)
 
@@ -23,6 +24,10 @@
     :mbql/query      (lib.schema.common/normalize-map-no-kebab-case query)
     (:query :native) (mbql.normalize/normalize query)
     (lib.schema.common/normalize-map-no-kebab-case query)))
+
+(defn- rethrow-interruption! [error]
+  (when-let [interrupted (perf/some #(when (instance? InterruptedException %) %) (u/full-exception-chain error))]
+    (throw interrupted)))
 
 (mu/defn normalize-query :- [:maybe
                              [:multi {:dispatch (comp boolean empty?)}
@@ -81,6 +86,7 @@
     ;; Normalization failed. Degrade to {} so bad stored data can't break callers,
     ;; but in strict mode (saving) rethrow rather than persist a query we couldn't parse.
     (fn [e]
+      (rethrow-interruption! e)
       (when strict?
         (throw e))
       (log/errorf "Error normalizing query: %s" (ex-message e))
@@ -119,6 +125,7 @@
              normalize-query
              lib/prepare-after-deserialization)))
      (fn [e]
+       (rethrow-interruption! e)
        (log/errorf "Error deserializing dataset_query from app DB: %s" (ex-message e))
        {}))))
 

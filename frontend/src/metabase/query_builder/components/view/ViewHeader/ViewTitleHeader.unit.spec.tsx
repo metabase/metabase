@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 import type { ComponentProps } from "react";
 import _ from "underscore";
 
+import { getEditor, getPillTexts } from "__support__/filter-bar";
 import { renderWithRegisterActionsSpy } from "__support__/kbar";
 import {
   createMockMetadata,
@@ -16,7 +17,14 @@ import {
 import { setupGetUserKeyValueEndpoint } from "__support__/server-mocks/user-key-value";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { fireEvent, renderWithProviders, screen, within } from "__support__/ui";
+import {
+  act,
+  fireEvent,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
 import MetabaseSettings from "metabase/utils/settings";
@@ -450,6 +458,10 @@ function setupSavedNative(props: Partial<SetupOpts> = {}) {
   };
 }
 
+afterEach(() => {
+  delete window.overrideIsWithinIframe;
+});
+
 describe("ViewTitleHeader", () => {
   const TEST_CASE = {
     SAVED_GUI_QUESTION: {
@@ -514,8 +526,7 @@ describe("ViewTitleHeader", () => {
         });
 
         it("does not offer to modify a query when a user doesn't have data permissions", () => {
-          setup({ card, database: null });
-          expect(screen.queryByText("Filter")).not.toBeInTheDocument();
+          setup({ card, database: null, queryBuilderMode: "view" });
           expect(
             screen.queryByTestId("filters-visibility-control"),
           ).not.toBeInTheDocument();
@@ -556,7 +567,9 @@ describe("ViewTitleHeader", () => {
             card,
             queryBuilderMode: "view",
           });
-          expect(screen.getByText("Filter")).toBeInTheDocument();
+          expect(
+            screen.getByTestId("filters-visibility-control"),
+          ).toBeInTheDocument();
         });
 
         it("offers to summarize query results", () => {
@@ -589,12 +602,16 @@ describe("ViewTitleHeader", () => {
 
         it("does not offer to filter query results in notebook mode", () => {
           setup({ card, queryBuilderMode: "notebook" });
-          expect(screen.queryByText("Filter")).not.toBeInTheDocument();
+          expect(
+            screen.queryByTestId("filters-visibility-control"),
+          ).not.toBeInTheDocument();
         });
 
         it("does not offer to filter query in detail view", () => {
-          setup({ card, isObjectDetail: true });
-          expect(screen.queryByText("Filter")).not.toBeInTheDocument();
+          setup({ card, isObjectDetail: true, queryBuilderMode: "view" });
+          expect(
+            screen.queryByTestId("filters-visibility-control"),
+          ).not.toBeInTheDocument();
         });
 
         it("does not offer to summarize query results in notebook mode", () => {
@@ -640,8 +657,10 @@ describe("ViewTitleHeader", () => {
 
       describe(questionType, () => {
         it("does not offer to filter query results", () => {
-          setup({ card });
-          expect(screen.queryByText("Filter")).not.toBeInTheDocument();
+          setup({ card, queryBuilderMode: "view" });
+          expect(
+            screen.queryByTestId("filters-visibility-control"),
+          ).not.toBeInTheDocument();
         });
 
         it("does not offer to summarize query results", () => {
@@ -791,12 +810,14 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
     const card = getAdHocQuestionCard(FILTERED_GUI_QUESTION);
 
     it("shows all filters by default", () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
       expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
       expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
     });
 
     it("hides filters while the formula bar is open and restores them on close", async () => {
+      const pillTexts = ["Total<50", "Taxnot empty"];
       const { viewTitleHeaderProps, storeInitialState } = buildSetup({
         card,
         queryBuilderMode: "view",
@@ -808,25 +829,21 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
         </FormulaBarSlotProvider>,
         { withRouter: true, storeInitialState },
       );
-      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
-      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(pillTexts));
 
       await userEvent.click(
         screen.getByRole("button", { name: "Open formula" }),
       );
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual([]);
 
       await userEvent.click(
         screen.getByRole("button", { name: "Close formula" }),
       );
-      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
-      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(pillTexts));
     });
 
     it("can collapse and expand filters", async () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
 
       fireEvent.click(screen.getByTestId("filters-visibility-control"));
@@ -848,10 +865,7 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
       expect(
         screen.queryByTestId("filters-visibility-control"),
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
     });
 
     it("hides the close notebook editor for brand new questions", () => {
@@ -895,13 +909,11 @@ describe("View Header | Saved GUI question", () => {
       expect(
         screen.getByTestId("filters-visibility-control"),
       ).toBeInTheDocument();
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
     });
 
     it("can collapse and expand filters", () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
 
       fireEvent.click(screen.getByTestId("filters-visibility-control"));
@@ -923,13 +935,11 @@ describe("View Header | Saved GUI question", () => {
       expect(
         screen.queryByTestId("filters-visibility-control"),
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
     });
 
     it("keeps custom columns that use aggregations when removing a filter from the previous stage (metabase#13857, metabase#14193)", async () => {
+      window.overrideIsWithinIframe = true;
       const { updateQuestion } = setup({
         card: getSavedGUIQuestionCard(FILTERED_MULTI_STAGE_GUI_QUESTION),
         queryBuilderMode: "view",
@@ -1314,5 +1324,204 @@ describe("View Header | Summarize sidebar entry point", () => {
     await pressSummarizeKey();
 
     expect(editSummary).not.toHaveBeenCalled();
+  });
+});
+
+describe("View Header | Legacy filters in embedding", () => {
+  const FILTERED_CARD = getAdHocQuestionCard(FILTERED_GUI_QUESTION);
+
+  beforeEach(() => {
+    window.overrideIsWithinIframe = true;
+  });
+
+  it("does not offer to filter an archived question", () => {
+    setup({
+      card: getSavedGUIQuestionCard({
+        ...FILTERED_GUI_QUESTION,
+        archived: true,
+      }),
+      queryBuilderMode: "view",
+    });
+    expect(
+      screen.queryByTestId("question-filter-header"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("filters-visibility-control"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show filters in notebook mode", () => {
+    setup({ card: FILTERED_CARD, queryBuilderMode: "notebook" });
+    expect(screen.queryByText("Total is less than 50")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+  });
+
+  it("shows filters of a saved question collapsed by default", () => {
+    setup({
+      card: getSavedGUIQuestionCard(FILTERED_GUI_QUESTION),
+      queryBuilderMode: "view",
+    });
+    expect(
+      screen.getByTestId("filters-visibility-control"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Total is less than 50")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+  });
+
+  it("hides filters while the formula bar is open and restores them on close", async () => {
+    const { viewTitleHeaderProps, storeInitialState } = buildSetup({
+      card: FILTERED_CARD,
+      queryBuilderMode: "view",
+    });
+    renderWithProviders(
+      <FormulaBarSlotProvider>
+        <FormulaBarControls />
+        <ViewTitleHeader {...viewTitleHeaderProps} />
+      </FormulaBarSlotProvider>,
+      { withRouter: true, storeInitialState },
+    );
+    expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+    expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Open formula" }));
+    expect(screen.queryByText("Total is less than 50")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Close formula" }),
+    );
+    expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+    expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+  });
+});
+
+describe("View Header | Filter bar", () => {
+  const FILTER_COUNT = 2;
+
+  const setupFilterBar = async ({ card }: Pick<SetupOpts, "card">) => {
+    setupWithKBar({ card, queryBuilderMode: "view" });
+    await act(() => Promise.resolve());
+  };
+
+  const getFilterButton = () =>
+    screen.getByTestId("filters-visibility-control");
+  const clickFilterButton = () => userEvent.click(getFilterButton());
+  const pressFilterKey = () => userEvent.keyboard("f");
+
+  const setupTracking = () =>
+    jest.spyOn(Analytics, "trackSimpleEvent").mockClear();
+
+  const getOpenedEvents = (
+    trackSimpleEvent: ReturnType<typeof setupTracking>,
+  ) =>
+    trackSimpleEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ event }) => event === "filter_bar_opened");
+
+  const OPEN_CASES = [
+    { name: "the button", open: clickFilterButton },
+    { name: "the F key", open: pressFilterKey },
+  ];
+
+  it("shows an open bar without the focus for an unsaved question", async () => {
+    await setupFilterBar({ card: getAdHocQuestionCard() });
+
+    expect(getFilterButton()).toHaveTextContent("Hide filters");
+    expect(getEditor()).not.toHaveFocus();
+  });
+
+  it.each(OPEN_CASES)(
+    "opens a bar with no filters with the focus from $name",
+    async ({ open }) => {
+      await setupFilterBar({ card: getSavedGUIQuestionCard() });
+      expect(getFilterButton()).toHaveTextContent(/^Filter$/);
+
+      await open();
+
+      expect(getFilterButton()).toHaveTextContent("Hide filters");
+      expect(getEditor()).toHaveFocus();
+    },
+  );
+
+  it.each(OPEN_CASES)(
+    "opens a bar with filters without the focus from $name",
+    async ({ open }) => {
+      await setupFilterBar({
+        card: getSavedGUIQuestionCard(FILTERED_GUI_QUESTION),
+      });
+      expect(getFilterButton()).toHaveTextContent("Show filters");
+
+      await open();
+
+      expect(getFilterButton()).toHaveTextContent("Hide filters");
+      expect(getPillTexts()).toHaveLength(FILTER_COUNT);
+      expect(getEditor()).not.toHaveFocus();
+    },
+  );
+
+  it("focuses an open bar from the F key", async () => {
+    await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });
+
+    await pressFilterKey();
+
+    expect(getPillTexts()).toHaveLength(FILTER_COUNT);
+    expect(getEditor()).toHaveFocus();
+  });
+
+  it("toggles a bar without the focus from Shift+F", async () => {
+    await setupFilterBar({ card: getSavedGUIQuestionCard() });
+
+    await userEvent.keyboard("{Shift>}F{/Shift}");
+
+    expect(getFilterButton()).toHaveTextContent("Hide filters");
+    expect(getEditor()).not.toHaveFocus();
+
+    await userEvent.keyboard("{Shift>}F{/Shift}");
+
+    expect(getFilterButton()).toHaveTextContent(/^Filter$/);
+  });
+
+  it.each([
+    { name: "the button", open: clickFilterButton, source: "filter_button" },
+    { name: "the F key", open: pressFilterKey, source: "keyboard_shortcut" },
+    {
+      name: "Shift+F",
+      open: () => userEvent.keyboard("{Shift>}F{/Shift}"),
+      source: "keyboard_shortcut",
+    },
+  ])("tracks opening a bar from $name", async ({ open, source }) => {
+    const trackSimpleEvent = setupTracking();
+    const card = getSavedGUIQuestionCard();
+    await setupFilterBar({ card });
+
+    await open();
+
+    expect(getOpenedEvents(trackSimpleEvent)).toEqual([
+      {
+        event: "filter_bar_opened",
+        triggered_from: source,
+        target_id: card.id,
+      },
+    ]);
+  });
+
+  it("does not track focusing or collapsing an open bar", async () => {
+    const trackSimpleEvent = setupTracking();
+    await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });
+
+    await pressFilterKey();
+    await clickFilterButton();
+
+    expect(getFilterButton()).toHaveTextContent("Show filters");
+    expect(getOpenedEvents(trackSimpleEvent)).toEqual([]);
+  });
+
+  it("collapses an open bar from the button", async () => {
+    await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });
+
+    await clickFilterButton();
+
+    expect(getFilterButton()).toHaveTextContent("Show filters");
+    expect(getPillTexts()).toHaveLength(0);
   });
 });

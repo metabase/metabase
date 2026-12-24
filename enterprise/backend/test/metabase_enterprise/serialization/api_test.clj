@@ -108,6 +108,27 @@
      (testing "an id that is not one"
        (is (=? {:errors {:collection string?}} (export 400 {:collection "short"})))))))
 
+(deftest export-full-field-values-only-test
+  (testing "An export with list values takes the full FieldValues of a Field, never its advanced ones"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [params   {:field_values true :all_collections false :settings false}
+           path     (first field-values-files)
+           field-id (t2/select-one-pk :model/Field :name "status")
+           expected (get (exported-files params) path)]
+       (is (str/includes? expected "type: full")
+           "premise: the file holds the full FieldValues")
+       ;; The advanced FieldValues are the newer row, which an export reads last.
+       (t2/insert! :model/FieldValues {:field_id field-id :type :advanced :hash_key "sandbox" :values ["closed"]})
+       (is (= #{[:full false] [:advanced true]}
+              (t2/select-fn-set (juxt :type (comp some? :hash_key)) :model/FieldValues :field_id field-id))
+           "premise: the Field has its full FieldValues and advanced ones")
+       (let [files (exported-files params)]
+         (testing "the file of the Field holds the full FieldValues"
+           (is (= expected (get files path))))
+         (testing "no file holds advanced FieldValues"
+           (is (= [] (filter #(re-find #"hash_key|type: advanced" (val %)) files)))))))))
+
 (deftest export-dirname-test
   (mt/with-premium-features #{:serialization}
     (let [params {:all_collections false :data_model false :settings false}]
@@ -176,6 +197,34 @@
              (is (= expected @calls))))))
      (is (t2/exists? :model/Collection :entity_id first-id)))))
 
+(defn- field-values-file
+  "The text of a file of FieldValues of the Field `status` of [[insert-entities!]], with the keys `extra`."
+  [extra]
+  (serialization/yaml-content (merge {:field_id    ["Data" "public" "orders" "status"]
+                                      :values      ["closed"]
+                                      :serdes/meta [{:model "FieldValues"}]}
+                                     extra)))
+
+(deftest import-advanced-field-values-test
+  (testing "An import skips the advanced FieldValues that older exports hold, and loads the full ones"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [field-id     (t2/select-one-pk :model/Field :name "status")
+           path         "databases/data/schemas/public/tables/orders/fields/status___fieldvalues.yaml"
+           field-values #(t2/select-fn-set (juxt :type :values) :model/FieldValues :field_id field-id)]
+       (doseq [hash-key ["first" "second"]]
+         (testing (str "advanced FieldValues with the hash key " hash-key)
+           (import-log 200 "?reindex=false" {path (field-values-file {:type "advanced" :hash_key hash-key})})
+           (is (= #{[:full ["open"]]} (field-values)))))
+       (testing "full FieldValues"
+         (import-log 200 "?reindex=false" {path (field-values-file {:type "full"})})
+         (is (= #{[:full ["closed"]]} (field-values))))
+       (testing "FieldValues without a type, which are full"
+         ;; Their ref has no type, so they would not update the full FieldValues that the Field has.
+         (t2/delete! :model/FieldValues :field_id field-id)
+         (import-log 200 "?reindex=false" {path (field-values-file {:values ["pending"]})})
+         (is (= #{[:full ["pending"]]} (field-values))))))))
+
 (deftest lint-status-test
   (mt/with-premium-features #{:serialization}
     (is (=? {:status "passed", :results []}
@@ -183,12 +232,81 @@
     (is (=? {:status "failed", :results [{:file collection-path}]}
             (ts/post-archive 200 "lint" {collection-path (collection-file {:name 1})})))))
 
+(def ^:private copy-path "collections/main/z_copy.yaml")
+
+(def ^:private second-collection-file
+  (serialization/yaml-content {:name        "Second"
+                               :slug        "second"
+                               :entity_id   second-id
+                               :serdes/meta [{:model "Collection" :id second-id :label "second"}]}))
+
+(def ^:private duplicate-files
+  "Two files with the entity id `first-id`, and one file with `second-id`."
+  {collection-path                (collection-file {})
+   copy-path                      (collection-file {:name "Copy"})
+   "collections/main/second.yaml" second-collection-file})
+
+(deftest lint-duplicate-entity-test
+  (mt/with-premium-features #{:serialization}
+    (testing "two files with one entity id are two errors"
+      (is (=? {:status  "failed"
+               :summary {:errors 2 :warnings 0 :files 3}
+               :rules   {:duplicate-entity {:severity "error"}}
+               :results [{:rule_id "duplicate-entity" :file collection-path}
+                         {:rule_id "duplicate-entity" :file copy-path}]}
+              (ts/post-archive 200 "lint" duplicate-files))))
+    (testing "an entity that refers to the entity of two files is no error"
+      (let [child-path "collections/main/child.yaml"
+            table-path "databases/data/tables/orders.yaml"
+            database   (serialization/yaml-content {:name "Data" :serdes/meta [{:model "Database"}]})
+            referrers  {child-path (collection-file {:entity_id second-id :parent_id first-id})
+                        table-path (serialization/yaml-content {:name                    "orders"
+                                                                :db_id                   "Data"
+                                                                :active                  true
+                                                                :show_in_getting_started false
+                                                                :is_upload               false
+                                                                :field_order             "database"
+                                                                :data_authority          "unconfigured"
+                                                                :data_layer              "internal"
+                                                                :serdes/meta             [{:model "Table"}]})}
+            files      {collection-path            (collection-file {})
+                        copy-path                  (collection-file {:name "Copy"})
+                        "databases/data/data.yaml" database
+                        "databases/data/copy.yaml" database}
+            found      (fn [files]
+                         (set (map (juxt :rule_id :file) (:results (ts/post-archive 200 "lint" files)))))]
+        (is (= (set (for [path (keys files)] ["duplicate-entity" path]))
+               (found (merge files referrers))))
+        (testing ", and one that refers to an entity of no file is"
+          (is (= #{["missing-entity" child-path] ["missing-database" table-path]}
+                 (found referrers))))))))
+
+(deftest import-duplicate-entity-test
+  (testing "an import of two files of one entity fails, names both, and loads nothing"
+    (do-in-empty-app-db
+     (let [log (import-log 500 "?reindex=false" duplicate-files)]
+       (is (str/includes? log (str "Cannot import 2 file(s): " collection-path ", " copy-path)))
+       (is (not (t2/exists? :model/Collection :entity_id [:in [first-id second-id]]))))))
+  (testing "an import with `continue_on_error` loads neither file of the entity, and loads the rest"
+    (do-in-empty-app-db
+     (let [log (import-log 200 "?reindex=false&continue_on_error=true" duplicate-files)]
+       (is (str/includes? log (format "More than one file holds an entity: Collection \"%s\" is in %s, %s"
+                                      first-id collection-path copy-path)))
+       (is (not (t2/exists? :model/Collection :entity_id first-id)))
+       (is (t2/exists? :model/Collection :entity_id second-id))))))
+
 (deftest normalize-errors-test
   (mt/with-premium-features #{:serialization}
     (testing "files that do not read or do not match their schema"
       (doseq [text [(collection-file {:name 1}) "name: [" "name: First"]]
         (testing text
           (is (string? (ts/post-archive 422 "normalize" {collection-path text}))))))))
+
+(deftest normalize-duplicate-entity-test
+  (mt/with-premium-features #{:serialization}
+    (testing "normalize refuses two files of one entity, and names the entity"
+      (is (= (format "More than one file holds Collection \"%s\": %s" first-id collection-path)
+             (ts/post-archive 422 "normalize" duplicate-files))))))
 
 (deftest permissions-test
   (let [endpoints ["export" "import" "lint" "normalize"]]
@@ -248,3 +366,16 @@
                   "all_collections" false, "data_model" false, "settings" false, "field_values" false
                   "error_count" 0, "success" true, "error_message" nil}
                  (event))))))))
+
+(deftest import-field-values-without-type-test
+  (testing "An import of FieldValues without a type updates the full FieldValues of their Field"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [field-id (t2/select-one-pk :model/Field :name "status")]
+       (import-log 200 "?reindex=false"
+                   {(first field-values-files)
+                    (serialization/yaml-content {:field_id    ["Data" "public" "orders" "status"]
+                                                 :values      ["closed"]
+                                                 :serdes/meta [{:model "FieldValues"}]})})
+       (is (= [[:full ["closed"]]]
+              (t2/select-fn-vec (juxt :type :values) :model/FieldValues :field_id field-id)))))))

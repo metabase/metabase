@@ -2072,6 +2072,12 @@ function(bin) {
   limit even for wide-breakout pivots. Above this threshold, we fall back to `$unionWith`."
   10000)
 
+(defn- limit-stage [limit]
+  ;; MongoDB requires a positive $limit. An always-false match preserves the pipeline projections.
+  (if (zero? limit)
+    {$match {$expr {$eq [1 0]}}}
+    {$limit limit}))
+
 (defn- effective-pivot-limit
   "Smallest row-count ceiling we can confirm for `query`'s pivot output: the MBQL stage `:limit` and/or
   `:constraints :max-results`, whichever is tighter. Returns `nil` when neither is set."
@@ -2118,6 +2124,15 @@ function(bin) {
         mbql->native-rec
         :query)))
 
+(defn- pivot-axis-indices [pivot non-remap-breakouts]
+  (let [index (into {} (map-indexed (fn [i breakout] [(lib.options/uuid breakout) i])) non-remap-breakouts)]
+    [(mapv index (:rows pivot)) (mapv index (:columns pivot))]))
+
+(defn- pivot-projections [n-breakouts projected-fields]
+  (into [] cat [(map first (take n-breakouts projected-fields))
+                [lib.pivot/pivot-grouping-column-name]
+                (map first (drop n-breakouts projected-fields))]))
+
 (mu/defn- handle-pivot :- ::compiled-pipeline
   "Compile the last stage's `:pivot` clause into either a `$facet`-based single-pass pipeline or a
   `$unionWith`-based multi-pass pipeline, picked by comparing the effective row ceiling to
@@ -2137,15 +2152,12 @@ function(bin) {
         non-remap         (pivot.common/non-remap-positions breakouts)
         orig->new         (pivot.common/remap-original->new-field-positions breakouts)
         non-remap-bos     (mapv breakouts non-remap)
-        nr-idx-by-uuid    (into {} (map-indexed (fn [i b] [(lib.options/uuid b) i])) non-remap-bos)
-        rows-idx          (mapv nr-idx-by-uuid (:rows pivot))
-        cols-idx          (mapv nr-idx-by-uuid (:columns pivot))
-        combos            (pivot.common/breakout-combinations
-                           (count non-remap-bos)
-                           rows-idx
-                           cols-idx
-                           (get pivot :show-row-totals    true)
-                           (get pivot :show-column-totals true))
+        [rows-idx cols-idx] (pivot-axis-indices pivot non-remap-bos)
+        combos            (pivot.common/breakout-combinations (count non-remap-bos)
+                                                              rows-idx
+                                                              cols-idx
+                                                              (:show-row-totals pivot)
+                                                              (:show-column-totals pivot))
         n-breakouts       (count breakouts)
         full-projections  (vec (breakouts-and-ags->projected-fields query stage-number))
         breakout-projs    (subvec full-projections 0 n-breakouts)
@@ -2194,10 +2206,7 @@ function(bin) {
         tail-stages       (cond-> [{$sort outer-sort}]
                             effective-limit (conj {$limit effective-limit}))
         pivot-stages      (into shape-stages tail-stages)
-        projections       (into breakout-aliases
-                                cat
-                                [[lib.pivot/pivot-grouping-column-name]
-                                 (map first agg-projs)])]
+        projections       (pivot-projections n-breakouts full-projections)]
     (-> pipeline-ctx
         (assoc :projections projections)
         (update :query into pivot-stages))))
@@ -2383,7 +2392,7 @@ function(bin) {
   (let [limit (lib/current-limit query stage-number)]
     (if-not limit
       pipeline-ctx
-      (update pipeline-ctx :query conj {$limit limit}))))
+      (update pipeline-ctx :query conj (limit-stage limit)))))
 
 ;;; ------------------------------------------------------ page ------------------------------------------------------
 
@@ -2411,18 +2420,29 @@ function(bin) {
   ([query        :- ::lib.schema/query
     stage-number :- :int
     pipeline-ctx :- ::compiled-pipeline]
-   (reduce (mu/fn :- ::compiled-pipeline
-             [pipeline-ctx :- ::compiled-pipeline
-              f            :- ifn?]
-             (f query stage-number pipeline-ctx))
-           pipeline-ctx
-           [#'handle-joins
-            #'handle-filters
-            #'handle-breakout+aggregation
-            #'handle-order-by
-            #'handle-fields
-            #'handle-limit
-            #'handle-page])))
+   (if-let [pivot (when (= 0 (effective-pivot-limit query stage-number))
+                    (:pivot (lib.util/query-stage query stage-number)))]
+     ;; The pivot can exceed the facet size limit before any trailing stage drops the rows.
+     (let [breakouts           (vec (lib/breakouts query stage-number))
+           non-remap-breakouts (mapv breakouts (pivot.common/non-remap-positions breakouts))
+           [rows-idx cols-idx] (pivot-axis-indices pivot non-remap-breakouts)
+           projected-fields    (breakouts-and-ags->projected-fields query stage-number)]
+       (pivot.common/validate-breakout-combinations! (count non-remap-breakouts) rows-idx cols-idx)
+       (-> pipeline-ctx
+           (assoc :projections (pivot-projections (count breakouts) projected-fields))
+           (update :query conj (limit-stage 0))))
+     (reduce (mu/fn :- ::compiled-pipeline
+               [pipeline-ctx :- ::compiled-pipeline
+                f            :- ifn?]
+               (f query stage-number pipeline-ctx))
+             pipeline-ctx
+             [#'handle-joins
+              #'handle-filters
+              #'handle-breakout+aggregation
+              #'handle-order-by
+              #'handle-fields
+              #'handle-limit
+              #'handle-page]))))
 
 (defn- log-aggregation-pipeline [form]
   (when-not driver-api/*disable-qp-logging*

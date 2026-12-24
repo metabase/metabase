@@ -74,7 +74,10 @@ export function TransformRunItem({ transformRun }: TransformRunItemProps) {
               <Box c="text-secondary">•</Box>
               <Anchor
                 component={ForwardRefLink}
-                to={Urls.transform(transformId)}
+                to={Urls.transform({
+                  id: transformId,
+                  name: transformRun.transform_name ?? undefined,
+                })}
                 target="_blank"
                 lh="inherit"
                 fz="inherit"
