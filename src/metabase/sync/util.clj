@@ -29,6 +29,8 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.realize :as t2.realize])
   (:import
+   (java.io InterruptedIOException)
+   (java.nio.channels ClosedByInterruptException)
    (java.sql SQLTransientConnectionException)
    (java.time.temporal Temporal)))
 
@@ -280,6 +282,18 @@
   (if (fatal-exception? result)
     (throw result)
     result))
+
+(defn vm-error-or-interrupt?
+  "Whether `e` is a Throwable after which this thread should not go on to the next table: a `VirtualMachineError` (such
+  as out of memory) or an interrupt in its chain, or any Throwable while the thread's interrupt flag is set."
+  [e]
+  (boolean (and (instance? Throwable e)
+                (or (.isInterrupted (Thread/currentThread))
+                    (some #(or (instance? VirtualMachineError %)
+                               (instance? InterruptedException %)
+                               (instance? InterruptedIOException %)
+                               (instance? ClosedByInterruptException %))
+                          (u/full-exception-chain e))))))
 
 (defmacro with-error-handling
   "Execute `body` in a way that catches and logs any Exceptions thrown, and returns the exception itself if they do so.
