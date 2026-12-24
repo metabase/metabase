@@ -438,7 +438,7 @@ function readFromFull(full: CSSStyleDeclaration, key: PropertyKey): unknown {
 }
 
 function installPublicStyleSheetFlushHooks(window: Jsdom.DOMWindow): void {
-  const docSheetsDescriptor = Object.getOwnPropertyDescriptor(
+  const docSheetsDescriptor = Reflect.getOwnPropertyDescriptor(
     window.Document.prototype,
     "styleSheets",
   );
@@ -446,14 +446,14 @@ function installPublicStyleSheetFlushHooks(window: Jsdom.DOMWindow): void {
     const originalGetter = docSheetsDescriptor.get;
     Object.defineProperty(window.Document.prototype, "styleSheets", {
       ...docSheetsDescriptor,
-      get(this: Document): unknown {
+      get(this: Document): StyleSheetList {
         flushDocumentStyles(this);
         return originalGetter.call(this);
       },
     });
   }
 
-  const styleSheetDescriptor = Object.getOwnPropertyDescriptor(
+  const styleSheetDescriptor = Reflect.getOwnPropertyDescriptor(
     window.HTMLStyleElement.prototype,
     "sheet",
   );
@@ -461,7 +461,7 @@ function installPublicStyleSheetFlushHooks(window: Jsdom.DOMWindow): void {
     const originalGetter = styleSheetDescriptor.get;
     Object.defineProperty(window.HTMLStyleElement.prototype, "sheet", {
       ...styleSheetDescriptor,
-      get(this: HTMLStyleElement): unknown {
+      get(this: HTMLStyleElement): CSSStyleSheet | null {
         flushSingleStyleWrapper(this);
         return originalGetter.call(this);
       },
