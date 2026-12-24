@@ -22,7 +22,7 @@
    [metabase.util.log :as log]
    [metabase.util.performance :refer [some select-keys mapv empty? not-empty get-in]])
   (:import
-   (java.sql Connection DatabaseMetaData Date ResultSet Time Types)
+   (java.sql Connection DatabaseMetaData Date ResultSet SQLException Time Types)
    (java.time OffsetDateTime ZonedDateTime)
    (java.util UUID)))
 
@@ -734,25 +734,60 @@
                                                (map inc (range (.getColumnCount table-types-meta))))))))]
           [columns rows])))))
 
+(defn- table-sync-metadata
+  [table schema dbname]
+  (let [remarks (:remarks table)]
+    {:name        (:table_name table)
+     :schema      (when-not (seq dbname) schema)
+     :description (when-not (str/blank? remarks)
+                    remarks)}))
+
+(defn- tables-in-schema
+  [metadata schema catalog dbname]
+  (into #{}
+        (map #(table-sync-metadata % schema dbname))
+        (get-tables metadata schema catalog)))
+
+(defn- list-schemas
+  "The `:table_schem` and `:table_catalog` of each schema in `catalog`, or in every catalog if `catalog` is nil.
+  Throws if the metastore fails."
+  [^DatabaseMetaData metadata catalog]
+  (with-open [rs (if catalog (.getSchemas metadata catalog "%") (.getSchemas metadata))]
+    ;; it seems like `table_catalog` is ALWAYS `AwsDataCatalog`. `table_schem` seems to correspond to the Database name,
+    ;; at least for stuff we create with the test data extensions?? :thinking_face:
+    (set (cond->> (jdbc/metadata-result rs)
+           catalog (filter #(= (:table_catalog %) catalog))))))
+
 (defn- fast-active-tables
   "Required because we're calling our own custom private get-tables method to support Athena."
   [driver ^DatabaseMetaData metadata {:keys [catalog dbname]}]
   ;; TODO: Catch errors here so a single exception doesn't fail the entire schema
   ;; Also we're creating a set here, so even if we set "ProxyAPI", we'll miss dupe database names
-  (with-open [rs (if catalog (.getSchemas metadata catalog "%") (.getSchemas metadata))]
-    ;; it seems like `table_catalog` is ALWAYS `AwsDataCatalog`. `table_schem` seems to correspond to the Database name,
-    ;; at least for stuff we create with the test data extensions?? :thinking_face:
-    (let [all-schemas (set (cond->> (jdbc/metadata-result rs)
-                             catalog (filter #(= (:table_catalog %) catalog))
-                             dbname  (filter #(= (:table_schem %) dbname))))
-          schemas     (set/difference all-schemas (sql-jdbc.sync/excluded-schemas driver))]
-      (set (for [schema schemas
-                 table  (get-tables metadata (:table_schem schema) (:table_catalog schema))]
-             (let [remarks (:remarks table)]
-               {:name        (:table_name table)
-                :schema      (when-not dbname (:table_schem schema))
-                :description (when-not (str/blank? remarks)
-                               remarks)}))))))
+  (cond
+    (empty? dbname)
+    (into #{}
+          (mapcat #(tables-in-schema metadata (:table_schem %) (:table_catalog %) dbname))
+          (set/difference (list-schemas metadata catalog) (sql-jdbc.sync/excluded-schemas driver)))
+
+    (contains? (sql-jdbc.sync/excluded-schemas driver) dbname)
+    #{}
+
+    ;; The connection already names the Glue database. Listing schemas would scan the whole catalog.
+    :else
+    (try
+      (let [tables (tables-in-schema metadata dbname catalog dbname)]
+        ;; For some metastore failures, `.getTables` returns no rows but `.getSchemas` throws. Without the exception,
+        ;; sync would deactivate every table.
+        (when (empty? tables)
+          (list-schemas metadata catalog))
+        tables)
+      (catch SQLException e
+        ;; In this version of the JDBC driver, `.getTables` throws if the Glue database does not exist. Such a database
+        ;; has no tables. Any other failure must still fail the sync.
+        (if (some #(= (u/lower-case-en (:table_schem %)) (u/lower-case-en dbname))
+                  (list-schemas metadata catalog))
+          (throw e)
+          #{})))))
 
 (defmethod driver/describe-database* :athena
   [driver database]
@@ -761,8 +796,13 @@
    database
    nil
    (fn [^Connection conn]
-     (let [metadata (.getMetaData conn)]
-       {:tables (fast-active-tables driver metadata (driver.conn/effective-details database))}))))
+     (let [metadata (.getMetaData conn)
+           details  (driver.conn/effective-details database)
+           details  (cond-> details
+                      (and (not (str/blank? (:dbname details)))
+                           (str/blank? (:catalog details)))
+                      (assoc :catalog (.getCatalog conn)))]
+       {:tables (fast-active-tables driver metadata details)}))))
 
 (defmethod sql.qp/format-honeysql :athena
   [driver honeysql-form]
