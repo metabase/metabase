@@ -136,8 +136,8 @@
     (count ids)))
 
 (mu/defn preview-attributes :- [:maybe users.schema/UserAttributes]
-  "The attribute values picked for the preview with `id`, nil when none were. Throws a 404 unless the preview runs as
-  the User `user-id` and the admin `admin-user-id` started it. An expired preview still answers."
+  "The attribute values picked for the preview with `id`, nil when the start gave none. Throws a 404 unless the preview
+  runs as the User `user-id` and the admin `admin-user-id` started it. An expired preview still answers."
   [id            :- ms/PositiveInt
    user-id       :- ::lib.schema.id/user
    admin-user-id :- ::lib.schema.id/user]

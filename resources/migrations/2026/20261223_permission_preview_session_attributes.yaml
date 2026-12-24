@@ -10,4 +10,4 @@ databaseChangeLog:
               - column:
                   name: attributes
                   type: ${text.type}
-                  remarks: The attribute values, as JSON, that the admin picked for a group preview; null when none were picked, as for every user preview
+                  remarks: The attribute values, as JSON, that the admin picked for a group preview; null when the start gave none, as for every user preview

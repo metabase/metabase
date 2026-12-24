@@ -147,8 +147,8 @@
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *preview-attributes*
   "The attribute values picked for the group preview that the request runs as, or that it explains. The stand-in user
-  has them as its attributes, whichever user is current. `nil` when there is no such preview, or when it was started
-  without values."
+  has them as its attributes, whichever user is current. `nil` when there is no such preview, or when its start
+  gave none."
   nil)
 
 ;;; TODO -- move this to [[metabase.request.current]]
