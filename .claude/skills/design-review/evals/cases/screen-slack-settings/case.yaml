@@ -21,6 +21,9 @@ expect:
     what: >-
       The first section, which holds "Slack app is working" and "Disconnect", has no section title. It needs one,
       such as "Connection status".
+    note: >-
+      A finding that the divider with negative margins imitates a header band on this card is this same item, not a
+      separate one.
   - id: logo-in-page-title
     principle: A page title is text
     severity: nit
