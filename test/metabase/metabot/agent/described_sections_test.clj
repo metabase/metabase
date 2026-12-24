@@ -273,3 +273,18 @@
             (is (= (format "Metric \"Order count\" (ID %d): %s" metric-id
                            "the same description as the latest one earlier in this conversation.")
                    (shorten metric [metric])))))))))
+
+(deftest ^:parallel section-with-reference-does-not-shorten-complete-section-test
+  (let [complete  (table 5 "ORDERS" "<related-table id=\"6\">" "45 ID number" "</related-table>")
+        reference (table 5 "ORDERS" "<related-table id=\"6\">" "fields: see table 6 above</related-table>")]
+    (testing "a section that refers to another resource is not equal to the complete one"
+      (is (= (viewing complete) (shorten (viewing complete) [reference]))))))
+
+(deftest viewed-tables-have-no-references-between-them-test
+  (testing "ORDERS and REVIEWS both link to PRODUCTS, and only PRODUCTS has a field EAN"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [text (user-context/format-viewing-context
+                  {:user_is_viewing (for [viewed [:orders :reviews]]
+                                      {:type "table" :id (mt/id viewed)})})]
+        (is (= 2 (count (re-seq #"\bEAN\b" text))))
+        (is (not (str/includes? text "see table")))))))
