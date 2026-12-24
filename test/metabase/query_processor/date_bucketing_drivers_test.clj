@@ -12,12 +12,14 @@
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
    [metabase.query-processor.date-bucketing-test :as date-bucketing-test]
    ;; reads the provider that mt/with-metadata-provider binds in the ambient store
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.test-util :as qp.test-util]
    [metabase.test :as mt]
+   [metabase.test.data.dataset-definitions :as defs]
    [metabase.test.data.interface :as tx]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -894,3 +896,73 @@
                                        ;; without time zone.
                                        [:? [:or "T" #"\s"] "00:00:00" [:? "Z"]])
                            (first (mt/first-row (qp/process-query query))))))))))))))
+
+(deftest ^:mb/report-timezone-parallel date-bucketed-values-through-aggregation-test
+  (mt/test-drivers (into #{}
+                         (remove qp.test-util/tz-shifted-driver-bug?)
+                         (mt/normal-drivers-with-feature :nested-queries :set-timezone))
+    ;; no daylight saving, and a negative offset: a date taken as midnight UTC falls on the day before
+    (mt/with-report-timezone-id! "America/Phoenix"
+      (let [mp       (mt/metadata-provider)
+            orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+            col      (fn [query column-name]
+                       (lib.tu.notebook/find-col-with-spec query (lib/visible-columns query) {} {:name column-name}))
+            user-id  (mt/format-name "user_id")
+            ;; each person's first and last orders, at `unit`
+            people   (fn [unit]
+                       (let [query (-> orders
+                                       (lib/aggregate (lib/count))
+                                       (lib/breakout (col orders user-id))
+                                       (lib/breakout (lib/with-temporal-bucket (col orders (mt/format-name "created_at"))
+                                                       unit))
+                                       lib/append-stage)
+                             truncated (col query (mt/format-name "created_at"))]
+                         (-> query
+                             (lib/aggregate (lib/min truncated))
+                             (lib/aggregate (lib/max truncated))
+                             (lib/breakout (col query user-id))
+                             lib/append-stage)))
+            ;; the same, from the dataset definition: user ID -> [first last]
+            expected (let [{:keys [table-definitions]} (tx/get-dataset-definition defs/test-data)
+                           {:keys [field-definitions rows]} (m/find-first (comp #{"orders"} :table-name)
+                                                                          table-definitions)
+                           field-index (into {} (map-indexed (fn [i {:keys [field-name]}] [field-name i]))
+                                             field-definitions)]
+                       (fn [unit]
+                         (-> (group-by #(nth % (field-index "user_id")) rows)
+                             (update-vals (fn [person-rows]
+                                            (let [dates (for [row person-rows]
+                                                          (u.date/truncate {:start-of-week :sunday}
+                                                                           (-> (nth row (field-index "created_at"))
+                                                                               (t/with-zone-same-instant "America/Phoenix")
+                                                                               t/local-date)
+                                                                           unit))]
+                                              [(apply t/min dates) (apply t/max dates)]))))))
+            ->date   (comp t/local-date u.date/parse str)]
+        (doseq [unit [:week :month :quarter :year]]
+          (testing (str "orders bucketed by " unit)
+            (let [query (people unit)]
+              (testing "first orders re-bucketed by week"
+                (is (= (->> (vals (expected unit))
+                            (map #(u.date/truncate {:start-of-week :sunday} (first %) :week))
+                            frequencies
+                            (sort-by key))
+                       (mt/formatted-rows
+                        [->date int]
+                        (qp/process-query (-> query
+                                              (lib/aggregate (lib/count))
+                                              (lib/breakout (lib/with-temporal-bucket (col query "min") :week))))))))
+              (when (driver/database-supports? driver/*driver* :datetime-diff (mt/db))
+                (testing "weeks between first and last orders"
+                  (let [query (lib/expression query "weeks" (lib/expression-clause
+                                                             :datetime-diff
+                                                             [(col query "min") (col query "max") :week]
+                                                             nil))]
+                    (is (= (sort (for [[person [first-date last-date]] (expected unit)]
+                                   [person (quot (t/time-between first-date last-date :days) 7)]))
+                           (mt/formatted-rows
+                            [int int]
+                            (qp/process-query (-> query
+                                                  (lib/with-fields [(col query user-id)
+                                                                    (lib/expression-ref query "weeks")])
+                                                  (lib/order-by (col query user-id)))))))))))))))))
