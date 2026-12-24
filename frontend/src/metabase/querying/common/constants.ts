@@ -54,3 +54,10 @@ export const DATE_PICKER_DIRECTIONS = [
   "current" as const,
   "future" as const,
 ];
+
+export const BOOLEAN_FILTER_VALUES = [
+  "true" as const,
+  "false" as const,
+  "is-null" as const,
+  "not-null" as const,
+];

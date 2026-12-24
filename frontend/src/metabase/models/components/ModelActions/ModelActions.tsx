@@ -20,7 +20,13 @@ function ModelActions({ model, shouldShowActionsUI }: Props) {
           {jt`Actions for ${(
             <Group key="group" gap="xxs">
               <Icon name="model" size={24} />
-              <Link variant="brand" to={Urls.model({ id: model.id() })}>
+              <Link
+                variant="brand"
+                to={Urls.model({
+                  id: model.id(),
+                  name: model.displayName() ?? undefined,
+                })}
+              >
                 {model.displayName()}
               </Link>
             </Group>

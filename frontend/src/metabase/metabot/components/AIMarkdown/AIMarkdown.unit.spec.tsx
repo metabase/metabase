@@ -120,7 +120,7 @@ describe("AIMarkdown", () => {
     {
       href: "metabase://metric/456",
       kind: "token",
-      resolvedHref: "/metric/456",
+      resolvedHref: "/metric/456-arr",
     },
     { href: "/table/5", kind: "token", resolvedHref: "/table/5-orders" },
   ])("renders $href as a smart $kind", async ({ href, kind, resolvedHref }) => {

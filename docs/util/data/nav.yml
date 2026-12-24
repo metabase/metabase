@@ -408,8 +408,7 @@ categories:
         url: "embedding/ai-agent-resources"
 
   - name: "Administration"
-  - name: "Administration"
-     url: "administration/start"
+    url: "administration/start"
     pages:
       - name: "Installation"
         url: "installation-and-operation/start"

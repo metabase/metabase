@@ -51,3 +51,10 @@ A bound can also come from your data: hover over the **Min** or **Max** field of
 Metabase gets a bound from another question each time it loads the chart. It runs that question without dashboard filters, so a filter changes the number, but not its bounds. People who view the chart need permission to view the source, or Metabase treats the bound as empty for them. On public links, and in guest embeds, everyone who views the chart gets the bound, unless the embed's token sets a value for any parameter. A locked parameter often keeps each customer to their own data, but Metabase runs the source without it, so in that case Metabase treats every bound from another question as empty.
 
 ![Number color](https://cdn.metabase.com/docs/c335ee460284acf88ab8d1a96dfcd96dadd7161e51163f4a718beb2a360c8a9f/number-colors.png)
+
+## Further reading
+
+- [Trend charts](./trend.md)
+- [Gauge charts](./gauge.md)
+- [Progress bars](./progress-bar.md)
+- [Formatting values on a chart](./visualization-settings/formatting.md)

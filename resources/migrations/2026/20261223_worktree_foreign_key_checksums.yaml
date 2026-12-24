@@ -1,0 +1,13 @@
+## ge00l6, l3sz1n and ks9hno accept any checksum when upgrading, but older v66 builds do not know the rewritten ones.
+## On rollback, let the older build recalculate the checksums of these changesets.
+
+databaseChangeLog:
+  - changeSet:
+      id: rk5w2n
+      author: ranquild
+      comment: Allow rollback to v66 builds from before the worktree foreign keys of large log tables were rewritten
+      changes:
+        - empty: {}
+      rollback:
+        - sql:
+            sql: UPDATE DATABASECHANGELOG SET MD5SUM = NULL WHERE ID IN ('ge00l6', 'l3sz1n', 'ks9hno')

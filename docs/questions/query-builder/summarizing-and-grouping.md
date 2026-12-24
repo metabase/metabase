@@ -280,3 +280,11 @@ To turn the pivot table off, click the **pivot table** icon again. The columns i
 The pivot table icon shows up only if your database supports pivot tables, and only when you're summarizing the last step of the query.
 
 ![Building a pivot table in the summarize sidebar](https://cdn.metabase.com/docs/c82c4fb830c23a834472f2312c0cc58de6e6c0e4ca8e2b73de57bb87950c4bf4/summarize-sidebar-pivot.png)
+
+## Further reading
+
+- [Custom expressions](./expressions.md)
+- [Filtering](./filters.md)
+- [Cumulative count and sum](./expressions/cumulative.md)
+- [Pivot tables](../visualizations/pivot-table.md)
+- [Metrics](../../data-modeling/semantic-layer/metrics.md)

@@ -6,6 +6,7 @@
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.models.remote-sync-object :as models.remote-sync-object]
    [metabase-enterprise.dependencies.settings :as deps.settings]
+   [metabase.app-db.core :as mdb]
    [metabase.dependencies.core :as dependencies]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
@@ -93,10 +94,11 @@
     (+ (count unsynced) (count statuses))))
 
 (mu/defn synced-filter-opts :- ::remote-sync.schema/synced-filter-opts
-  "The options that make the clauses of every model select what remote sync syncs now, to read once and pass to all."
+  "The options that make the clauses of every model select what remote sync syncs now, to read once and pass to all;
+  a worktree other than the default one syncs every transform."
   []
   {:library-synced?    (remote-sync/library-synced?)
-   :transforms-synced? (remote-sync/transforms-synced?)})
+   :transforms-synced? (or (mdb/non-default-worktree?) (remote-sync/transforms-synced?))})
 
 (mu/defn export-remote-sync-objects! :- ms/IntGreaterThanOrEqualToZero
   "Export up to `batch-size` rows remote sync syncs whose RemoteSyncObject counts a write, is missing or was exported by

@@ -80,7 +80,7 @@ describe("SegmentList", () => {
       screen.getByRole("listitem", { name: "High Value" }),
     ).toHaveAttribute(
       "href",
-      "/data-studio/data/database/1/schema/1:PUBLIC/table/1/segments/1",
+      "/data-studio/data/database/1/schema/1:PUBLIC/table/1/segments/1-high-value",
     );
   });
 });

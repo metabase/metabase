@@ -17,7 +17,13 @@ export const SdkThemeProviderWithStore = ({
   const BundleSdkThemeProviderWithStore =
     getWindow()?.METABASE_EMBEDDING_SDK_BUNDLE?.SdkThemeProviderWithStore;
 
-  if (!BundleSdkThemeProviderWithStore || !reduxStore) {
+  // Rendering the children before the store exists would mount the app outside
+  // the bundle's provider, and React would remount it when the provider arrives.
+  if (!reduxStore) {
+    return null;
+  }
+
+  if (!BundleSdkThemeProviderWithStore) {
     return <>{children}</>;
   }
 
