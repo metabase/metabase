@@ -15,14 +15,11 @@ Every command on this page takes the [output](start.md#output-flags), [profile](
 
 Agent skills:
 
-- `mb skills get core`: the database traversal ladder and schema sync
 - `mb skills get data-workflow`: model a raw database into clean tables
 
-## Walk a database from tables to fields
+To explore a database, start with `mb db get <db-id> --include tables`, the compact table map. Pick the relevant tables, then fetch their fields one table at a time with `mb table fields <table-id>`. When the answer outgrows the `--max-bytes` cap, the error names the narrower command to run.
 
-Start with [`mb db get <db-id> --include tables`](#mb-db-get), the compact table map. Pick the relevant tables, then fetch their fields one table at a time with [`mb table fields <table-id>`](table.md#mb-table-fields). When the answer outgrows the `--max-bytes` cap, the error names the next command down the ladder.
-
-On a warehouse with hundreds of tables, traverse by schema ([`mb db schemas <db-id>`](#mb-db-schemas), then [`mb db schema-tables <db-id> <schema>`](#mb-db-schema-tables)), or find tables by name with [`mb search <term> --models table --db-id <db-id>`](search.md).
+On a warehouse with hundreds of tables, go by schema (`mb db schemas <db-id>`, then `mb db schema-tables <db-id> <schema>`), or find tables by name with `mb search <term> --models table --db-id <db-id> --limit 10`.
 
 ## mb db list
 
@@ -125,9 +122,7 @@ mb db schema-tables 1 public --json
 
 Trigger a manual schema sync for a database.
 
-Queues an async schema sync and returns immediately. Pass \--wait to poll the database until its initial_sync_status reports `complete` (a database that has already finished its initial sync returns at once). To wait for a specific newly-materialized transform table to register, prefer `mb transform run <id> --sync`.
-
-Prints `{ id, status: "ok" }`, plus `initial_sync_status` with `--wait`.
+Queues an async schema sync and returns immediately with `{ id, status: "ok" }`, which doesn\'t mean the sync is done. Pass \--wait to poll the database until its initial_sync_status reports `complete` (a database that has already finished its initial sync returns at once) and add `initial_sync_status` to the output. To wait for a specific newly-materialized transform table to register, prefer `mb transform run <id> --sync`.
 
 ```sh
 mb db sync-schema <id> [flags]

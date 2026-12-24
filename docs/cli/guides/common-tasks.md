@@ -26,7 +26,7 @@ A command uses the profile its `--profile` names, else the one `MB_PROFILE` name
 
 ## Set up an AI agent
 
-Log in, then install the metabase-cli skill, as [Use the CLI with an AI agent](https://www.metabase.com/docs/latest/installation-and-operation/metabase-cli#use-the-cli-with-an-ai-agent) shows. The skill sends the agent to [`mb skills get core`](../skills.md#mb-skills-get) first, which covers flags, output, request bodies and every command group.
+Log in, then install the metabase-cli skill, as [Use the CLI with an AI agent](https://www.metabase.com/docs/latest/installation-and-operation/metabase-cli#use-the-cli-with-an-ai-agent) shows. The skill sends the agent to [`mb skills get core`](../skills.md#mb-skills-get) first, which covers flags, output, request bodies and how to find each command's own rules.
 
 Dashboards, questions, transforms and their tests are built from JSON bodies that are long to write by hand, so ask the agent for them, such as a dashboard of this month's signups by plan. The agent reads the bundled skill for each task, such as `dashboard` for a dashboard's layout, filters and tabs. [`mb skills list`](../skills.md#mb-skills-list) lists the skills the server can use:
 

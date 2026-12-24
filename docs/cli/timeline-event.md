@@ -11,9 +11,7 @@ Manage timeline events; list with `mb timeline events`.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
-Agent skills:
-
-- `mb skills get core`: required event fields and timeline collection scoping
+Events belong to a timeline, and there\'s no `mb timeline-event list`: list them with `mb timeline events <timeline-id>`. `mb timeline --help` says which charts draw them.
 
 ## mb timeline-event get
 
@@ -38,7 +36,7 @@ mb timeline-event get 1 --json
 
 Create a timeline event from JSON.
 
-The JSON body needs `name`, `timestamp` (ISO 8601), `timezone` (IANA name like UTC or America/New_York), `time_matters` (true when the time of day is significant, false when only the date is), and `timeline_id`; optional fields: `description`, `icon` (star|cake|mail|warning|bell|cloud, default: the timeline\'s icon).
+The JSON body needs `name`, `timestamp` (ISO 8601), `timezone` (IANA name like UTC or America/New_York), `time_matters` (true when the time of day is significant, false when only the date is), and `timeline_id` (create the timeline first: none is created for you); optional fields: `description`, `icon` (star|cake|mail|warning|bell|cloud, default: the timeline\'s icon).
 
 On a server with `timelineExtendedIcons` (v64+), `icon` also takes `mail_at`, `info`, `note` and `event`.
 
@@ -104,6 +102,8 @@ mb timeline-event archive 1 --json
 ## mb timeline-event delete
 
 Permanently delete a timeline event by id.
+
+You can\'t undo this. To keep the event restorable, use `mb timeline-event archive`.
 
 ```sh
 mb timeline-event delete <id> [flags]
