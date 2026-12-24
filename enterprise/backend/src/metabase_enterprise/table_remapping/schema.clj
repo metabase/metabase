@@ -18,3 +18,9 @@
    [:table_id  ::lib.schema.id/table]
    [:to_schema :string]
    [:to_table  :string]])
+
+(mr/def ::isolation-schema
+  "A schema that holds copies of a worktree, and the Database it is in."
+  [:map {:closed true}
+   [:database_id ::lib.schema.id/database]
+   [:to_schema   :string]])

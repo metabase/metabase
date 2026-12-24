@@ -10,6 +10,7 @@
    [metabase-enterprise.remote-sync.task.auto-import :as auto-import]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase-enterprise.table-remapping.core :as table-remapping]
    [metabase-enterprise.transforms-python.models.python-library :as python-library]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
@@ -993,6 +994,14 @@
           (testing "default worktree content is untouched"
             (is (t2/exists? :model/Card :id main-card-id))
             (is (t2/exists? :model/Collection :id main-collection-id))))))))
+
+(deftest delete-worktree-schema-param-test
+  (let [dropped (atom [])]
+    (mt/with-dynamic-fn-redefs [table-remapping/drop-isolation-schemas! (fn [ids] (swap! dropped into ids) nil)]
+      (doseq [[params drops?] {[] false, [:drop-isolation-schema true] true}]
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+          (apply mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id) params)
+          (is (= drops? (contains? (set @dropped) worktree-id))))))))
 
 (deftest create-branch-refuses-names-git-cannot-use-test
   (remote-sync.tu/with-repository [url]

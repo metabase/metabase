@@ -1408,6 +1408,18 @@
                       (sql-string-literal (str "CREATE SCHEMA " (quote-schema schema) ";")))]]]
     (driver/execute-raw-queries! driver conn-spec sql)))
 
+(defmethod driver/drop-schema-if-exists! :sqlserver
+  [driver conn-spec schema]
+  (let [schema-literal (sql-string-literal schema)]
+    (driver/execute-raw-queries!
+     driver conn-spec
+     [[(str "DECLARE @sql NVARCHAR(MAX) = N''; "
+            "SELECT @sql += N'DROP TABLE ' + QUOTENAME(SCHEMA_NAME(schema_id)) + N'.' + QUOTENAME(name) + N'; ' "
+            "FROM sys.tables WHERE schema_id = SCHEMA_ID(" schema-literal "); "
+            "IF SCHEMA_ID(" schema-literal ") IS NOT NULL "
+            "SET @sql += " (sql-string-literal (str "DROP SCHEMA " (quote-schema schema) ";")) "; "
+            "EXEC(@sql);")]])))
+
 (defmethod driver/rename-table! :sqlserver
   [_driver db-id old-table-name new-table-name]
   (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]

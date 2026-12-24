@@ -521,6 +521,26 @@
          (testing "the dropped temp table is gone"
            (is (thrown? Exception (select-all-on-connection conn table 10)))))))))
 
+(deftest drop-schema-if-exists-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table :schemas)
+    (let [conn-spec     (driver/connection-spec driver/*driver* (driver.u/lib-database (mt/id)))
+          schema        (str driver.u/workspace-isolated-prefix (u/lower-case-en (mt/random-name)))
+          create-table! #(driver/execute-raw-queries! driver/*driver* conn-spec
+                                                      [(driver/compile-transform driver/*driver*
+                                                                                 {:query        {:query "SELECT 1 AS x"}
+                                                                                  :output-table (keyword schema "t")})])
+          drop!         #(driver/drop-schema-if-exists! driver/*driver* conn-spec schema)]
+      (try
+        (driver/create-schema-if-needed! driver/*driver* conn-spec schema)
+        (create-table!)
+        (testing "schema is dropped with the table in it, so it can't have tables"
+          (drop!)
+          (is (thrown? Exception (create-table!))))
+        (testing "missing schema is not an error"
+          (drop!))
+        (finally
+          (drop!))))))
+
 (deftest ^:parallel deps-ignores-invalid-drivers-test
   (is (= #{}
          (driver/native-query-deps ::mock-no-deps-driver nil nil))))

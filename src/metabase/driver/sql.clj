@@ -316,6 +316,11 @@
     (keyword schema table-name)
     (keyword table-name)))
 
+(defmethod driver/drop-schema-if-exists! :sql
+  [driver conn-spec schema]
+  (driver/execute-raw-queries! driver conn-spec
+                               [[(format "DROP SCHEMA IF EXISTS %s CASCADE" (sql.u/quote-name driver :schema schema))]]))
+
 (defmethod driver/drop-transform-target! [:sql :table]
   [driver database target]
   ;; driver/drop-table! takes table-name as a string, but the :sql-jdbc implementation uses

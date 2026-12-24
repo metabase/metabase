@@ -280,7 +280,8 @@
   (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
   (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
     (if (and (contains? settings :git-sync-url) (str/blank? (:git-sync-url settings)))
-      (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
+      (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees))
+                                                              {:drop-schemas? false})
           (run! #(setting/set! % nil) [:git-sync-url :git-sync-token :git-sync-branch
                                        :git-sync-branch-read-only :git-sync-mark-official])
           (collections/clear-remote-synced-collection!))

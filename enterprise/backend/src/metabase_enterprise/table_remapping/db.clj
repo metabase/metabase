@@ -35,6 +35,15 @@
                    {:join  [[(t2/table-name :model/Table) :t] [:= :t.id :table_remapping.table_id]]
                     :where [:and [:= :table_remapping.worktree_id worktree-id] [:= :t.active false]]})))
 
+(mu/defn isolation-schemas :- [:sequential ::table-remapping.schema/isolation-schema]
+  "The schemas that hold the copies of the current worktree, one for each Database that has some."
+  []
+  (mapv #(into {} %)
+        (t2/select [:model/TableRemapping [:t.db_id :database_id] :table_remapping.to_schema]
+                   {:join     [[(t2/table-name :model/Table) :t] [:= :t.id :table_remapping.table_id]]
+                    :group-by [:t.db_id :table_remapping.to_schema]
+                    :order-by [[:t.db_id :asc]]})))
+
 (mu/defn remapping :- [:maybe [:map [:to_schema :string] [:to_table :string]]]
   "The remapping of the Table with `table-id` in the current worktree, or nil."
   [table-id :- ::lib.schema.id/table]

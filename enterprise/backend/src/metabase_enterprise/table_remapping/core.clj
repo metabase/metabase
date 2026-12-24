@@ -8,6 +8,7 @@
    [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
    [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
@@ -16,6 +17,7 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -112,6 +114,18 @@
   (when-not recorded?
     (table-remapping/create-table-remapping! {:table_id table-id, :to_schema schema, :to_table table-name})
     (search/bulk-update! [(t2/instance :model/Table {:id table-id})])))
+
+(mu/defn drop-isolation-schemas! :- :nil
+  "Drop the schemas that the transforms of the worktrees with `worktree-ids` wrote to, with everything in them, in each
+  Database where the worktrees have copies of tables. Throws when a schema can't be dropped."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (doseq [worktree-id                     worktree-ids
+          {:keys [database_id to_schema]} (app-db/with-worktree-scope worktree-id
+                                            (table-remapping.db/isolation-schemas))
+          :let                            [{driver :engine :as database} (driver.u/lib-database database_id)]]
+    (app-db/with-default-worktree-scope
+      (driver.conn/with-write-connection
+        (driver/drop-schema-if-exists! driver (driver/connection-spec driver database) to_schema)))))
 
 (defenterprise remapped-table-ids
   "The ids of the Tables of the Database with `database-id` that have a copy in any worktree."

@@ -4,6 +4,7 @@
   (:require
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
+   [metabase-enterprise.table-remapping.core :as table-remapping]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
@@ -121,8 +122,13 @@
     created))
 
 (mu/defn delete-remote-sync-worktrees! :- :nil
-  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
-  [worktree-ids :- [:sequential ms/PositiveInt]]
+  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them. With
+  `:drop-schemas?`, first drops the schemas their transforms wrote to, and throws, deleting no worktree, when one can't
+  be dropped."
+  [worktree-ids            :- [:sequential ms/PositiveInt]
+   {:keys [drop-schemas?]} :- [:map {:closed true} [:drop-schemas? :boolean]]]
+  (when drop-schemas?
+    (table-remapping/drop-isolation-schemas! worktree-ids))
   (remote-sync.db/delete-worktrees! worktree-ids))
 
 (mu/defn check-out-worktree! :- :nil
