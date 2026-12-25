@@ -51,6 +51,11 @@
     ([_] init)
     ([_ _] (reduced init))))
 
+(def ^:private nil-hash
+  "The hash of NULL in [[cardinality]]. `(hash nil)` is 0, as is the hash of a zero number, so NULL gets a value that
+  `clojure.core/hash`, which returns an int, never returns."
+  Long/MIN_VALUE)
+
 (defn- cardinality
   "Transducer that sketches cardinality using DataSketches' HyperLogLog implementation."
   ([] (HllSketch. 16))
@@ -58,7 +63,8 @@
   ([^HllSketch acc x]
    ;; Hashing is implemented in this way to ensure better overlap with results that the previously used
    ;; HyperLogLogPlus implementation produced.
-   (let [h (cond (string? x) (MurmurHash2/hash64 ^String x)
+   (let [h (cond (nil? x) nil-hash
+                 (string? x) (MurmurHash2/hash64 ^String x)
                  (bytes? x) (MurmurHash2/hash64 ^bytes x (alength ^bytes x))
                  :else (hash x))]
      (.update acc ^long h)
