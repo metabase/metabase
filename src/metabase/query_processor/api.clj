@@ -117,14 +117,19 @@
           (qp/process-query (assoc query :info info) rff))))))
 
 (defn- run-userland-query
-  [query request options]
-  (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
-  (run-streaming-query
-   (-> query
-       (dissoc :cache-strategy)
-       (update-in [:middleware :js-int-to-string?] (fnil identity true))
-       qp/userland-query-with-default-constraints)
-   options))
+  "Run `query` from a client as a userland query. `middleware` holds the middleware options that the server sets;
+  options from the client outside the userland allowlist are dropped."
+  ([query request options]
+   (run-userland-query query request options nil))
+  ([query request options middleware]
+   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
+   (run-streaming-query
+    (-> query
+        (dissoc :cache-strategy)
+        (update-in [:middleware :js-int-to-string?] (fnil identity true))
+        qp/userland-query-with-default-constraints
+        (update :middleware merge middleware))
+    options)))
 
 (api.macros/defendpoint :post "/"
   :- ::qp.streaming/query-result-response
@@ -140,15 +145,19 @@
   :- ::qp.streaming/query-result-response
   "Run a stats query the same way as `POST /api/dataset`: the same body, the same response format and the same
   permissions. Does not use the cache. Records the run with the `filter-stats` context, and does not count it as a
-  view of its source table or card."
+  view of its source table or card. Does not remap values: a remapped column returns only its raw values, without
+  the column of display values."
   {:scope api-scope/data-app}
   [_route-params
    _query-params
    query :- ::lib-be.schema/maybe-legacy-or-internal-query
    request]
-  (run-userland-query query request {:context             :filter-stats
-                                     :publish-table-read? false
-                                     :record-source-card? false}))
+  (run-userland-query query
+                      request
+                      {:context             :filter-stats
+                       :publish-table-read? false
+                       :record-source-card? false}
+                      {:disable-remaps? true}))
 
 ;;; ----------------------------------- Downloading Query Results in Other Formats -----------------------------------
 

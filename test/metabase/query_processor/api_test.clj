@@ -509,6 +509,37 @@
                  :error       nil}
                 (query-execution query :filter-stats)))))))
 
+(defn- count-by-category-query []
+  (let [mp          (mt/metadata-provider)
+        query       (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        category-id (m/find-first #(= "CATEGORY_ID" (:name %)) (lib/breakoutable-columns query))]
+    (-> query
+        (lib/aggregate (lib/count))
+        (lib/breakout category-id)
+        (lib/limit 2)
+        (dissoc :lib/metadata))))
+
+(defn- check-stats-without-remaps []
+  (let [query (count-by-category-query)]
+    (testing "POST /api/dataset returns the display values"
+      (is (= 3 (count (get-in (mt/user-http-request :rasta :post 202 "dataset" query) [:data :cols])))))
+    (testing "POST /api/dataset/stats returns only the raw values"
+      (let [stats (mt/user-http-request :rasta :post 202 "dataset/stats" query)]
+        (is (= ["CATEGORY_ID" "count"]
+               (map :name (get-in stats [:data :cols]))))
+        (is (= [[2 8] [3 2]]
+               (get-in stats [:data :rows])))))))
+
+(deftest stats-query-remapped-column-test
+  (doseq [[remap-type remap-to] {"a column remapped to another column" (mt/id :categories :name)
+                                 "a column with custom display values" {2 "American", 3 "Artisan"}}]
+    (testing remap-type
+      (qp.store/with-metadata-provider (lib.tu/remap-metadata-provider
+                                        (mt/metadata-provider)
+                                        (mt/id :venues :category_id)
+                                        remap-to)
+        (check-stats-without-remaps)))))
+
 (deftest stats-query-prometheus-test
   (testing "POST /api/dataset/stats is counted apart from the other queries"
     (mt/with-prometheus-system! [_ system]
