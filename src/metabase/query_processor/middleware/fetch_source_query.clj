@@ -61,19 +61,17 @@
                  card-id
                  (ddl.i/schema-name {:id (:database-id card)} (system/site-uuid))
                  (:table-name persisted-info)))
-    (letfn [(clear-qp-owned-keys [query]
+    (letfn [(update-qp-owned-keys [query]
               (lib.walk/walk query
-                             (fn [_query _path-type _path stage-or-join]
-                               (apply dissoc stage-or-join qp-owned-stage-keys))))
-            ;; The CTEs end up apart from the stages of the Card, so their stages have to tell where they are from too.
-            ;; The stages of a join are never marked, since they stay in a stage that is.
-            (mark-cte-stages [query]
-              (lib.walk/walk query
-                             (fn [_query path-type path stage]
-                               (when (and (= path-type :lib.walk/stage)
-                                          (= (first path) :ctes)
-                                          (not-any? #{:joins} path))
-                                 (assoc stage :qp/stage-is-from-source-card card-id)))))
+                             (fn [_query path-type path stage-or-join]
+                               (cond-> (apply dissoc stage-or-join qp-owned-stage-keys)
+                                 ;; The CTEs end up apart from the stages of the Card, so their stages have to tell
+                                 ;; where they are from too. The stages of a join are never marked, since they stay in
+                                 ;; a stage that is.
+                                 (and (= path-type :lib.walk/stage)
+                                      (= (first path) :ctes)
+                                      (not-any? #{:joins} path))
+                                 (assoc :qp/stage-is-from-source-card card-id)))))
             (update-stages [stages]
               (if (empty? stages)
                 stages
@@ -104,8 +102,7 @@
                           ;; `:lib/uuid`s, a card getting joined twice creates duplicate UUID errors! This safely
                           ;; re-rolls all the `:lib/uuid`s on the card's query so they won't collide.
                           lib.util/fresh-uuids-preserving-refs
-                          clear-qp-owned-keys
-                          mark-cte-stages)
+                          update-qp-owned-keys)
                 ;; Stage-tagging is pipeline-only; set-operation outer queries have no `:stages`, and updating
                 ;; unconditionally would set `:stages nil` while `:set-operation` is also present, breaking the
                 ;; schema.

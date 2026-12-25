@@ -291,7 +291,8 @@
     opts)))
 
 (mr/def ::spliced-query
-  "What [[splice-queries]] puts in the place of a stage. Only its `:stages` and `:ctes` are used."
+  "What the function passed to [[splice-queries]] returns: the `:stages` replace a stage, and the `:ctes` go to the
+  root query. Other keys are ignored."
   [:map
    {:closed false, :description "query-like map with :stages"}
    [:stages [:sequential {:min 1} ::lib.schema/stage]]
@@ -302,13 +303,16 @@
 
     (f query path stage) => query-or-nil
 
-  for every stage. When it returns a query, the `:stages` of that query replace the stage, and its `:ctes` are added
-  after those of `query` itself, where every stage can read them.
+  for every stage of `query`. When it returns a query, the `:stages` of that query replace the stage, and its `:ctes`
+  are added after those of `query` itself, where every stage can read them. `f` is not called for the stages it returns,
+  nor for those of the CTEs that come with them. To process those too, splice again.
+
+  The query that `f` gets has the stages and CTEs spliced in so far, and may be invalid during the walk.
 
   The queries that `f` returns must not share `:lib/uuid`s with each other or with `query`,
   see [[lib.util/fresh-uuids-preserving-refs]]."
   [query :- ::lib.schema/query
-   f     :- [:=> [:cat ::lib.schema/query ::path ::lib.schema/stage] [:maybe ::spliced-query]]]
+   f     :- [:=> [:cat :map ::path ::lib.schema/stage] [:maybe ::spliced-query]]]
   (let [spliced-ctes (volatile! [])
         add-ctes     (fn [query]
                        (cond-> query

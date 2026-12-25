@@ -398,8 +398,9 @@
                    (when (and (= path-type :lib.walk/stage)
                               (not-any? #{:joins} path))
                      (cond-> (assoc stage :query-permissions/sandboxed-table table-id)
-                       ;; TODO (QUE-1524): only `table-id` should count outside of CTEs too. Until then, the Sandbox
-                       ;; of another Table is not applied when `sandbox-query` starts from that Table.
+                       ;; TODO (Tamas 2026-12-25) -- only `table-id` should count outside of CTEs too. Until then, the
+                       ;; Sandbox of another Table is not applied when `sandbox-query` starts from that Table
+                       ;; (QUE-1524).
                        (if (= (first path) :ctes)
                          (= (:source-table stage) table-id)
                          (:source-table stage))
@@ -408,14 +409,14 @@
 (mu/defn- apply-sandbox-to-stage :- [:and
                                      ::lib.walk/spliced-query
                                      ::lib.schema.util/unique-uuids]
-  "Apply a Sandbox to a `stage`, returning a query with the replacement stages and the CTEs they read."
+  "Apply a Sandbox to a `stage`, returning the replacement stages and the CTEs that the query of the Sandbox declares."
   [query                            :- ::lib.schema/query
    path                             :- ::lib.walk/path
    {:keys [source-table] :as stage} :- ::lib.schema/stage
    sandbox                          :- ::sandbox]
   (let [sandbox-query      (sandbox->query query sandbox)
         sandbox-query      (project-only-columns-from-original-table query sandbox-query sandbox)
-        ;; The new `:lib/uuid`s also make sure that `query` can't have a CTE that is taken for one of the Sandbox.
+        ;; The new `:lib/uuid`s also make sure that no CTE of `query` has the `:lib/uuid` of a CTE of the Sandbox.
         {new-source-stages :stages
          ctes              :ctes} (-> (select-keys sandbox-query [:stages :ctes])
                                       (mark-sandboxed-stages source-table)
@@ -509,8 +510,8 @@
       (seq sandboxes) (update ::details merge (into {} (map (juxt :table_id sandbox->details-entry)) sandboxes)))))
 
 (mu/defn- apply-sandboxes :- ::query-with-details
-  "Replace `:source-table` entries that refer to Tables for which we have applicable Sandboxes with `:source-query`
-  entries from their Sandboxes."
+  "Replace each stage that reads a Table with an applicable Sandbox with the stages of the Sandbox's query, and add the
+  CTEs of that query to those of `query`. Stages that an earlier pass marked with `::sandbox?` stay as they are."
   [query             :- ::lib.schema/query
    table-id->sandbox :- [:map-of ::lib.schema.id/table ::sandbox]]
   ;; replace stages that have `:source-table` key and a matching entry in `table-id->sandbox`, but do not have
