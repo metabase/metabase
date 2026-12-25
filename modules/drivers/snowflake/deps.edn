@@ -18,6 +18,10 @@
                                                    ;; declared directly by snowflake-jdbc-thin since 4.3.x, but only
                                                    ;; its Azure stage client uses it, with the transport excluded above.
                                                    io.projectreactor.netty/reactor-netty-core
+                                                   ;; DirectPath xDS (`google-c2p://`) is only used by gRPC GCS
+                                                   ;; clients, while Snowflake JDBC uses HTTP GCS access only.
+                                                   io.grpc/grpc-googleapis
+                                                   io.grpc/grpc-xds
                                                    ;; pinned in and resolved from /deps.edn
                                                    com.fasterxml.jackson.core/jackson-core
                                                    com.fasterxml.jackson.core/jackson-databind
