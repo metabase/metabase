@@ -139,7 +139,6 @@
   "The `:entity-ref` of CustomVizPlugins: the identifier exactly as it is, since cards save it in their display, so a
   plugin under another case of it, or with other surrounding whitespace, is another plugin."
   [entity]
-  ;; the default ref trims it
   (:identifier entity))
 
 (defn rows-by-refs

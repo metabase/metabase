@@ -412,14 +412,14 @@ describe("scenarios > home > custom homepage", () => {
       H.goToMainApp();
       cy.location("pathname").should(
         "equal",
-        `/dashboard/${ORDERS_DASHBOARD_ID}`,
+        `/dashboard/${ORDERS_DASHBOARD_ID}-orders-in-a-dashboard`,
       );
 
       cy.log("Do a page refresh and test dashboard header");
       cy.visit("/");
       cy.location("pathname").should(
         "equal",
-        `/dashboard/${ORDERS_DASHBOARD_ID}`,
+        `/dashboard/${ORDERS_DASHBOARD_ID}-orders-in-a-dashboard`,
       );
 
       cy.findByLabelText("Edit dashboard").click();
@@ -476,7 +476,7 @@ describe("scenarios > home > custom homepage", () => {
       });
       cy.location("pathname").should(
         "equal",
-        `/dashboard/${ORDERS_DASHBOARD_ID}`,
+        `/dashboard/${ORDERS_DASHBOARD_ID}-orders-in-a-dashboard`,
       );
 
       cy.findByRole("status").within(() => {
@@ -607,13 +607,16 @@ describe("scenarios > home > custom homepage", () => {
       cy.get("@runDashCardQuery.all").should("have.length", 1);
       cy.location("pathname").should(
         "equal",
-        `/dashboard/${ORDERS_DASHBOARD_ID}`,
+        `/dashboard/${ORDERS_DASHBOARD_ID}-orders-in-a-dashboard`,
       );
 
       cy.visit("/collection/root");
       H.navigationSidebar().should("be.visible");
       cy.findByTestId("main-logo-link").click();
-      cy.location("pathname").should("eq", `/dashboard/${ORDERS_DASHBOARD_ID}`);
+      cy.location("pathname").should(
+        "eq",
+        `/dashboard/${ORDERS_DASHBOARD_ID}-orders-in-a-dashboard`,
+      );
       H.dashboardGrid().should("be.visible");
       H.navigationSidebar().should("be.visible");
     });

@@ -2,9 +2,10 @@ import type { ReactNode } from "react";
 import { jt, t } from "ttag";
 
 import { useGetDatabaseQuery } from "metabase/api";
+import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Link } from "metabase/common/components/Link";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
-import { useHasTokenFeature } from "metabase/common/hooks";
+import { useDocsUrl, useHasTokenFeature } from "metabase/common/hooks";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import { RunStatus } from "metabase/transforms/components/RunStatus";
@@ -23,7 +24,10 @@ function isWritableConnectionRefusal(
   testType: DataTestType,
   refusal: DataTestDatabaseRefusal,
 ) {
-  return refusal.error_code === `${testType}-test.shared-write-login`;
+  return (
+    testType === "action" &&
+    refusal.error_code === "action-test.shared-write-login"
+  );
 }
 
 function WritableConnectionLink({ databaseId }: { databaseId: DatabaseId }) {
@@ -42,32 +46,51 @@ function WritableConnectionLink({ databaseId }: { databaseId: DatabaseId }) {
 }
 
 type DataTestRunSectionProps = {
-  lastRun: DataTestRun | null;
-  databaseRefusal: DataTestDatabaseRefusal | null;
+  lastRun: Pick<DataTestRun, "status" | "end_time"> | null;
+  label?: string;
+  databaseRefusal?: DataTestDatabaseRefusal | null;
   description: string;
+  neverRunMessage?: string;
   runsUrl: string;
   runButton: ReactNode;
-  testType: DataTestType;
+  testType?: DataTestType;
 };
 
 export function DataTestRunSection({
   lastRun,
-  databaseRefusal,
+  label = t`Run this test`,
+  databaseRefusal = null,
   description,
+  neverRunMessage = t`This test hasn't been run before.`,
   runsUrl,
   runButton,
   testType,
 }: DataTestRunSectionProps) {
   const isAdmin = useSelector(getUserIsAdmin);
   const hasWritableConnection = useHasTokenFeature("writable_connection");
-  const canSetUpWritableConnection =
-    isAdmin &&
-    hasWritableConnection &&
+  const isWritableRefusal =
     databaseRefusal !== null &&
+    testType !== undefined &&
     isWritableConnectionRefusal(testType, databaseRefusal);
+  const canSetUpWritableConnection =
+    isAdmin && hasWritableConnection && isWritableRefusal;
+  const { url: prerequisitesDocsUrl, showMetabaseLinks: showPrerequisites } =
+    useDocsUrl("data-modeling/tools/tests", {
+      anchor: "prerequisites-and-permissions-for-tests",
+    });
+  const {
+    url: writableConnectionDocsUrl,
+    showMetabaseLinks: showWritableConnection,
+  } = useDocsUrl("databases/writable-connection");
+  const docsUrl = isWritableRefusal
+    ? writableConnectionDocsUrl
+    : prerequisitesDocsUrl;
+  const showMetabaseLinks = isWritableRefusal
+    ? showWritableConnection
+    : showPrerequisites;
 
   return (
-    <TitleSection label={t`Run this test`} description={description}>
+    <TitleSection label={label} description={description}>
       {databaseRefusal !== null && (
         <Alert
           m="xl"
@@ -85,12 +108,18 @@ export function DataTestRunSection({
               />
             </>
           )}
+          {showMetabaseLinks && (
+            <>
+              {" "}
+              <ExternalLink href={docsUrl}>{t`Learn more`}</ExternalLink>
+            </>
+          )}
         </Alert>
       )}
       <Group p="xl" justify="space-between">
         <RunStatus
           run={getRunStatusInfo(lastRun)}
-          neverRunMessage={t`This test hasn't been run before.`}
+          neverRunMessage={neverRunMessage}
           runInfo={
             <Anchor component={Link} to={runsUrl} lh="inherit">
               {t`See all runs`}

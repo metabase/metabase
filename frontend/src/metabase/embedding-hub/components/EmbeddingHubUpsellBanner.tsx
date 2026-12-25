@@ -1,7 +1,7 @@
 import { t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellBanner } from "metabase/common/components/upsells/components";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 
 type Props = {
   title: string;
@@ -10,7 +10,7 @@ type Props = {
 };
 
 export function EmbeddingHubUpsellBanner({ title, campaign, location }: Props) {
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
   });

@@ -55,7 +55,7 @@ const TABLE_ITEM_TEST_ROUTES = [
     description: "segment tests of a published table",
     routes: getPublishedTableSegmentTestRoutes(),
     parentPath: "/data-studio/library/tables",
-    itemUrl: Urls.dataStudioPublishedTableSegment(42, 3),
+    itemUrl: Urls.dataStudioPublishedTableSegment(42, { id: 3 }),
     listPage: PublishedTableSegmentTestListPage,
     overviewPage: SegmentTestOverviewPage,
     runsPage: SegmentTestRunsPage,
@@ -78,7 +78,7 @@ const TABLE_ITEM_TEST_ROUTES = [
     description: "measure tests of a published table",
     routes: getPublishedTableMeasureTestRoutes(),
     parentPath: "/data-studio/library/tables",
-    itemUrl: Urls.dataStudioPublishedTableMeasure(42, 3),
+    itemUrl: Urls.dataStudioPublishedTableMeasure(42, { id: 3 }),
     listPage: PublishedTableMeasureTestListPage,
     overviewPage: MeasureTestOverviewPage,
     runsPage: MeasureTestRunsPage,
@@ -128,14 +128,14 @@ describe("data test routes", () => {
       description: "a transform test",
       routes: getTransformTestRoutes(),
       parentPath: "/data-studio/transforms",
-      runUrl: Urls.dataTestRun(Urls.transformTest(1, 2), 7),
+      runUrl: Urls.dataTestRun(Urls.transformTest({ id: 1 }, 2), 7),
       routePath: ":transformId/tests/:testId/runs/:runId",
     },
     {
       description: "a metric test",
       routes: getMetricTestRoutes(),
       parentPath: "/data-studio/library/metrics",
-      runUrl: Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), 7),
+      runUrl: Urls.dataTestRun(Urls.dataStudioMetricTest({ id: 1 }, 2), 7),
       routePath: ":cardId/tests/:testId/runs/:runId",
     },
     {
@@ -143,7 +143,7 @@ describe("data test routes", () => {
       routes: getPublishedTableSegmentTestRoutes(),
       parentPath: "/data-studio/library/tables",
       runUrl: Urls.dataTestRun(
-        Urls.dataTest(Urls.dataStudioPublishedTableSegment(42, 3), 2),
+        Urls.dataTest(Urls.dataStudioPublishedTableSegment(42, { id: 3 }), 2),
         7,
       ),
       routePath: ":tableId/segments/:segmentId/tests/:testId/runs/:runId",
@@ -172,7 +172,7 @@ describe("data test routes", () => {
       routes: getPublishedTableMeasureTestRoutes(),
       parentPath: "/data-studio/library/tables",
       runUrl: Urls.dataTestRun(
-        Urls.dataTest(Urls.dataStudioPublishedTableMeasure(42, 3), 2),
+        Urls.dataTest(Urls.dataStudioPublishedTableMeasure(42, { id: 3 }), 2),
         7,
       ),
       routePath: ":tableId/measures/:measureId/tests/:testId/runs/:runId",
@@ -200,7 +200,7 @@ describe("data test routes", () => {
       description: "an action test",
       routes: getActionTestRoutes(),
       parentPath: "/data-studio/actions",
-      runUrl: Urls.dataTestRun(Urls.dataStudioActionTest(1, 2), 7),
+      runUrl: Urls.dataTestRun(Urls.dataStudioActionTest({ id: 1 }, 2), 7),
       routePath: ":actionId/tests/:testId/runs/:runId",
     },
   ])(
@@ -241,9 +241,12 @@ describe("test fixture routes", () => {
 
   it.each([
     { url: Urls.dataStudioTestFixtures(), path: "test-fixtures" },
-    { url: Urls.dataStudioTestFixture(7), path: "test-fixtures/:fixtureId" },
     {
-      url: Urls.dataStudioTestFixtureTests(7),
+      url: Urls.dataStudioTestFixture({ id: 7 }),
+      path: "test-fixtures/:fixtureId",
+    },
+    {
+      url: Urls.dataStudioTestFixtureTests({ id: 7 }),
       path: "test-fixtures/:fixtureId/tests",
     },
   ])("has a page for $url", ({ url, path }) => {
@@ -252,8 +255,11 @@ describe("test fixture routes", () => {
 
   it.each([
     { url: Urls.dataStudioTestFixtures(), Page: TestFixtureListPage },
-    { url: Urls.dataStudioTestFixture(7), Page: TestFixturePage },
-    { url: Urls.dataStudioTestFixtureTests(7), Page: TestFixtureTestsPage },
+    { url: Urls.dataStudioTestFixture({ id: 7 }), Page: TestFixturePage },
+    {
+      url: Urls.dataStudioTestFixtureTests({ id: 7 }),
+      Page: TestFixtureTestsPage,
+    },
   ])("loads $Page.name for $url", async ({ url, Page }) => {
     const [{ lazy }] = getFixturePagesForUrl(url);
 

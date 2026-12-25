@@ -1,9 +1,9 @@
+import { useDefaultUpsellFlow } from "metabase/common/components/upsells";
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
-import { useDefaultUpsellFlow } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
 import { Stack } from "metabase/ui";
 import type { TokenFeature } from "metabase-types/api";
 

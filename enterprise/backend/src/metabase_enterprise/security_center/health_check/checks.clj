@@ -8,11 +8,9 @@
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
-   [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.health-check.notification-channels :as notification-channels]
    [metabase-enterprise.security-center.health-check.util :as health-check.util]
    [metabase.config.core :as config]
-   [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.security-center.schema :as security-center.schema]
    [metabase.session.core :as session]
@@ -146,7 +144,7 @@
    :title             (deferred-tru "People should sign in with SSO")
    :description       (deferred-tru "SSO lets your identity provider enforce MFA.")
    :remediation       (deferred-tru "Turn on SAML, OIDC or JWT.")
-   :docs-page         "people-and-groups/start"
+   :docs-page         "authentication/start"
    :docs-anchor       "sso-for-metabase-pro-and-enterprise-plans"
    :requires-restart? false
    :applicable?       (constantly true)
@@ -166,7 +164,7 @@
    :title             (deferred-tru "Users should be provisioned with SCIM")
    :description       (deferred-tru "Without SCIM, people who leave your identity provider keep their Metabase accounts.")
    :remediation       (deferred-tru "Turn on SCIM user provisioning in Admin settings.")
-   :docs-page         "people-and-groups/user-provisioning"
+   :docs-page         "authentication/user-provisioning"
    :requires-restart? false
    :applicable?       premium-features/enable-scim?
    :run               (fn []
@@ -180,7 +178,7 @@
    :title             (deferred-tru "Two-factor authentication should be required")
    :description       (deferred-tru "A stolen password alone is enough to sign in.")
    :remediation       (deferred-tru "Require 2FA for password and LDAP login.")
-   :docs-page         "people-and-groups/two-factor-authentication"
+   :docs-page         "authentication/two-factor-authentication"
    :requires-restart? false
    ;; Metabase 2FA covers password and LDAP login only, so the check is hidden when both are off.
    :applicable?       (fn []
@@ -191,37 +189,6 @@
                         [(health-check.util/pass-or-fail (session/mfa-required?)
                                                          (tru "2FA is required")
                                                          (tru "2FA is not required"))])})
-
-(def ^:private all-users-permissions
-  {:id                :all-users-permissions
-   :severity          :medium
-   :title             (deferred-tru "All Users should have limited permissions")
-   :description       (deferred-tru "Everyone who signs in gets the permissions of All Users.")
-   :remediation       (deferred-tru "Remove Curate on Our analytics and query access to every database from All Users.")
-   :docs-page         "permissions/introduction"
-   :docs-anchor       "key-points-regarding-permissions"
-   :requires-restart? false
-   :applicable?       (constantly true)
-   :run               (fn []
-                        (let [{group-id :id, group-name :name} (perms/all-users-group)
-                              root-permission (get-in (perms/graph nil #{:root} #{group-id}) [:groups group-id :root])
-                              databases       (security-center.db/group-queryable-databases group-id)]
-                          (into [(assoc (health-check.util/pass-or-fail (not= :write root-permission)
-                                                                        (tru "All Users can''t curate Our analytics")
-                                                                        (tru "All Users can curate Our analytics"))
-                                        :entity_type :collection
-                                        :entity_id   "root"
-                                        :entity_name (tru "Our analytics"))]
-                                (if (empty? databases)
-                                  [(assoc (health-check.util/item :pass (tru "All Users can''t query any database"))
-                                          :entity_type :group
-                                          :entity_id   group-id
-                                          :entity_name group-name)]
-                                  (for [{db-id :id, db-name :name} databases]
-                                    (assoc (health-check.util/item :fail (tru "All Users can query {0}" db-name))
-                                           :entity_type :database
-                                           :entity_id   db-id
-                                           :entity_name db-name))))))})
 
 (mr/def ::major-version-support
   "One entry of the version feed's `major_version_support`, as far as the supported-version check reads it. Open, so a
@@ -289,7 +256,7 @@
    :title             (deferred-tru "Security Center notifications should be delivered")
    :description       (deferred-tru "If no email or Slack notification gets through, nobody hears about new advisories.")
    :remediation       (deferred-tru "Set up email or Slack for Security Center notifications, and fix the settings of any channel that fails.")
-   :docs-page         "installation-and-operation/security-center"
+   :docs-page         "security/security-center"
    :docs-anchor       "get-notified-about-security-issues"
    :requires-restart? false
    :applicable?       (constantly true)
@@ -311,7 +278,6 @@
     :sso-login                 sso-login
     :scim-provisioning         scim-provisioning
     :mfa-required              mfa-required
-    :all-users-permissions     all-users-permissions
     :notification-channels     notification-channels
     :supported-version         supported-version}))
 

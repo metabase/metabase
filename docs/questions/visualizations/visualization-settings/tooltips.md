@@ -61,3 +61,10 @@ Some charts have their own tooltips, and you can't add columns to them:
 - [Pin maps](../map.md): the other columns in the pin's row. Only maps that use the marker pin type have tooltips.
 
 You can't turn tooltips off, or make the tooltips on a line or bar chart show only the series you hover over. Charts sent in [dashboard subscriptions](../../../dashboards/subscriptions.md) and [alerts](../../alerts.md) don't have tooltips, so Metabase always shows the [legend](./legend.md) on those charts.
+
+## Further reading
+
+- [Series and display settings](./series.md)
+- [Chart legends](./legend.md)
+- [Formatting values on a chart](./formatting.md)
+- [Drill-through](../drill-through.md)

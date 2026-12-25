@@ -144,7 +144,7 @@ describe("scenarios > visualizations > pie chart", () => {
     });
 
     cy.findByTestId("qb-filters-panel").within(() => {
-      cy.findByText("Count is equal to 2661").should("be.visible");
+      H.filterPill("Count = 2661").should("be.visible");
     });
 
     cy.go("back");
@@ -176,7 +176,7 @@ describe("scenarios > visualizations > pie chart", () => {
     });
 
     cy.findByTestId("qb-filters-panel").within(() => {
-      cy.findByText("Count is equal to 603").should("be.visible");
+      H.filterPill("Count = 603").should("be.visible");
     });
   });
 

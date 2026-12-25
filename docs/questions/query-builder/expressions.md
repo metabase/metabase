@@ -118,6 +118,14 @@ See a full list of [expressions][expression-list].
 
 For a tutorial on expressions, see [Custom expressions in the query builder][custom-expressions].
 
+## Further reading
+
+- [List of expressions](./expressions-list.md)
+- [Filtering](./filters.md)
+- [Summarizing and grouping](./summarizing-and-grouping.md)
+- [Metrics](../../data-modeling/semantic-layer/metrics.md)
+- [Segments](../../data-modeling/semantic-layer/segments.md)
+
 [aggregations]: ./expressions-list.md#aggregations
 [custom-expressions]: https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/questions/custom-expressions
 [expression-list]: ./expressions-list.md

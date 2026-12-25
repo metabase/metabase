@@ -125,7 +125,7 @@ describe("csv uploads", () => {
         payload: {
           id: now,
           uploadMode: UploadMode.create,
-          modelId: 3,
+          cardId: 3,
         },
       });
 
@@ -164,7 +164,7 @@ describe("csv uploads", () => {
         type: UPLOAD_FILE_END,
         payload: {
           id: now,
-          modelId: 3,
+          cardId: 3,
           uploadMode: UploadMode.append,
         },
       });
@@ -204,7 +204,7 @@ describe("csv uploads", () => {
         type: UPLOAD_FILE_END,
         payload: {
           id: now,
-          modelId: 3,
+          cardId: 3,
           uploadMode: UploadMode.replace,
         },
       });

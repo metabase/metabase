@@ -159,3 +159,11 @@ Every series on a row chart displays as bars, and all series share one value axi
 ## Series on box plots
 
 A box plot draws every series as boxes, so you can't change a series' display type or set line options. On box plots, you can rename, recolor, reorder, and hide series, set each series' [Y-axis position](#choose-y-axis-for-the-series), and [turn off values](#show-or-hide-values-for-one-series) for a series. For the box plot's own value options, see [Box plots](../box-plot.md#show-values).
+
+## Further reading
+
+- [Chart axes](./axes.md)
+- [Chart legends](./legend.md)
+- [Formatting values on a chart](./formatting.md)
+- [Line, bar, area, and row charts](../line-bar-and-area-charts.md)
+- [Charts with multiple series](../../../dashboards/multiple-series.md)

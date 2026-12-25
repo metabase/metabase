@@ -53,7 +53,7 @@ export const getEntityUrl = (
   match(entityType)
     .with("database", () => Urls.viewDatabase(entityId))
     .with("card", () => Urls.card({ id: entityId, name: entityName }))
-    .with("dashboard", () => Urls.dashboard({ id: entityId }))
+    .with("dashboard", () => Urls.dashboard({ id: entityId, name: entityName }))
     .exhaustive();
 
 export const getTaskRunStatusColor = (status: TaskRunStatus): BadgeColor =>

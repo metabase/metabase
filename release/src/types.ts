@@ -11,7 +11,6 @@ export interface CacheType {
   completedSteps?: string[];
   slackMessageId?: string;
   slackBlocks?: Record<string, any>[];
-  milestoneId?: number;
   slackChannelId?: string;
   preReleaseActionId?: number;
 }
@@ -63,22 +62,9 @@ export type Issue = {
   html_url: string;
   body: string;
   pull_request?: { html_url: string }; // only present on PRs
-  milestone?: Milestone;
   labels: string | { name?: string }[];
   assignee: null | { login: string };
   created_at: string;
-};
-
-export type Milestone = {
-  url: string;
-  html_url: string;
-  labels_url: string;
-  id: number;
-  node_id: string;
-  number: number;
-  state: "open" | "closed";
-  title: string;
-  description: string | null;
 };
 
 export type Tag = {

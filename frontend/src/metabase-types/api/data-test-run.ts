@@ -3,12 +3,14 @@ import type { DatabaseId } from "./database";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
 import type { UserId, UserInfo } from "./user";
 
-export type DataTestType =
-  | "transform"
-  | "card"
-  | "segment"
-  | "action"
-  | "measure";
+export const DATA_TEST_TYPES = [
+  "transform",
+  "card",
+  "segment",
+  "action",
+  "measure",
+] as const;
+export type DataTestType = (typeof DATA_TEST_TYPES)[number];
 export type DataTestId = number;
 export type DataTestRunId = number;
 
@@ -35,8 +37,10 @@ export type DataTestRun = {
 
 export type DataTestRunUser = Pick<
   UserInfo,
-  "id" | "email" | "first_name" | "last_name" | "common_name"
->;
+  "id" | "email" | "first_name" | "last_name"
+> & {
+  common_name?: string | null;
+};
 
 export type DataTestRunWithUser = DataTestRun & {
   initiated_by_user: DataTestRunUser | null;

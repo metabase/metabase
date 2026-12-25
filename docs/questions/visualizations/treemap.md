@@ -88,9 +88,18 @@ In chart settings, click the **Data** tab to configure the chart's groupings and
 
 In chart settings, click the **Display** tab to show or hide labels and values. You can toggle **Show parent labels**, **Show parent values**, **Show leaf labels**, and **Show leaf values**.
 
+To choose how many decimal places the percentages show, set **Number of decimal places**. If you leave it empty, Metabase picks the number of decimal places for you.
+
 ## Limitations and alternatives
 
 - Treemaps display a single metric grouped by one or two dimensions. If your query returns more than one metric, the treemap uses the metric you select in the **Value** slot.
 - When a query returns more than two dimensions, the treemap uses the dimensions in the **Grouping** and **Sub-grouping** slots and combines any unused dimensions into each leaf. A treemap doesn't nest beyond two levels.
 - When one leaf is far larger than the other leaves, the small leaves can become too small to see or select.
 - Treemaps favor part-to-whole comparison. To compare category values against each other, use a [bar chart](./line-bar-and-area-charts.md), or use a [pie chart](./pie-or-donut-chart.md) for a small number of categories.
+
+## Further reading
+
+- [Pie and sunburst charts](./pie-or-donut-chart.md)
+- [Sankey charts](./sankey.md)
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Summarizing and grouping](../query-builder/summarizing-and-grouping.md)

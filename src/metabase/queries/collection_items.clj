@@ -37,9 +37,9 @@
       (assoc :fully_parameterized (fully-parameterized? (select-keys row [:dataset_query])))))
 
 (defn- assoc-based-on-upload
-  "Assoc `:based_on_upload` onto each of the model `rows` that is based on an upload."
+  "Assoc `:based_on_upload` onto each of the model or question `rows` that is based on an upload."
   [rows]
-  (let [id->table-id (based-on-upload/models-based-on-upload
+  (let [id->table-id (based-on-upload/cards-based-on-upload
                       (map #(select-keys % based-on-upload/based-on-upload-input-keys) rows))]
     (map #(m/assoc-some % :based_on_upload (id->table-id (:id %))) rows)))
 
@@ -59,11 +59,12 @@
     (map card-row-after-hydrate $)))
 
 (defn hydrate
-  "The `rows` of saved questions or metrics of the collection items listing as the API shows them."
+  "The `rows` of metrics of the collection items listing as the API shows them."
   [_collection _opts rows]
   (hydrate-cards rows false))
 
-(defn hydrate-models
-  "The `rows` of models of the collection items listing as the API shows them, with the upload each is based on."
+(defn hydrate-uploadable
+  "The `rows` of saved questions or models of the collection items listing as the API shows them, with the upload each
+  is based on."
   [_collection _opts rows]
   (hydrate-cards rows true))

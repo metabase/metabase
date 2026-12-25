@@ -319,7 +319,9 @@ describe("metric pages", () => {
     const overviewPage = within(
       await screen.findByTestId("metric-overview-page"),
     );
-    expect(router?.location.pathname).toBe(`/metric/${CARD_ID}/overview`);
+    expect(router?.location.pathname).toBe(
+      `/metric/${CARD_ID}-renamed-metric/overview`,
+    );
     expect(await overviewPage.findByText("By Created At")).toBeInTheDocument();
 
     await userEvent.click(
@@ -330,7 +332,9 @@ describe("metric pages", () => {
     const queryEditor = within(
       await screen.findByTestId("metric-query-editor"),
     );
-    expect(router?.location.pathname).toBe(`/metric/${CARD_ID}/query`);
+    expect(router?.location.pathname).toBe(
+      `/metric/${CARD_ID}-renamed-metric/query`,
+    );
     expect(
       within(await queryEditor.findByTestId("step-data-0-0")).getByText(
         "Orders",
@@ -355,7 +359,7 @@ describe("metric pages", () => {
       }),
     );
     expect(await screen.findByTestId("metric-about-page")).toBeInTheDocument();
-    expect(router?.location.pathname).toBe(`/metric/${CARD_ID}`);
+    expect(router?.location.pathname).toBe(`/metric/${CARD_ID}-renamed-metric`);
   });
 
   it("discards unsaved definition changes on leaving (metabase#32037), cancels them, and saves them", async () => {
@@ -386,7 +390,7 @@ describe("metric pages", () => {
       leaveModal.getByRole("button", { name: "Discard changes" }),
     );
     expect(await screen.findByTestId("metric-about-page")).toBeInTheDocument();
-    expect(router?.location.pathname).toBe(`/metric/${CARD_ID}`);
+    expect(router?.location.pathname).toBe(`/metric/${CARD_ID}-orders-count`);
 
     await userEvent.click(
       within(screen.getByTestId("metric-header")).getByRole("tab", {

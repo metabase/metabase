@@ -77,3 +77,10 @@ Formatting the result as a percentage doesn't show it as a percentage of the gau
 - Metabase doesn't support setting alerts for when a metric moves from one region of the gauge chart to another. Consider using a [progress bar](./progress-bar.md) to create an alert when your metric reaches a certain value.
 
 - Gauge charts don't support breakouts. Depending on your use case, consider using a [bar chart with a goal line](./visualization-settings/goal-lines.md).
+
+## Further reading
+
+- [Progress bars](./progress-bar.md)
+- [Number charts](./numbers.md)
+- [Trend charts](./trend.md)
+- [Goal lines](./visualization-settings/goal-lines.md)
