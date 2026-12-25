@@ -227,6 +227,16 @@ describe("suggestFields", () => {
       expect(await getLabels("coalesce([|")).toHaveLength(8);
     });
 
+    it("should suggest text and number columns for the column of DistinctIf, and only number columns for the column of SumIf", async () => {
+      const distinctIfLabels = await getLabels("DistinctIf([|");
+      expect(distinctIfLabels).toHaveLength(8);
+      expect(distinctIfLabels).toEqual(
+        expect.arrayContaining(["Category", "Price"]),
+      );
+      expect(await getLabels("DistinctIf([Category], [|")).toHaveLength(8);
+      expect(await getLabels("SumIf([|")).toEqual(["ID", "Price", "Rating"]);
+    });
+
     it("should suggest no column for an argument that must be typed out", async () => {
       expect(
         await getLabels("datetimeDiff([Created At], [Created At], [|"),

@@ -49,15 +49,14 @@ export function CustomAggregationEditor({
   );
 
   const getDraftQuery = useCallback(
-    (query: Lib.Query, { clause }: FormulaDraft) => {
+    (query: Lib.Query, { clause, suggestedName }: FormulaDraft) => {
       if (isClauseRemoved) {
         return undefined;
       }
       if (editedAggregation === undefined) {
+        const name = draftName ?? suggestedName;
         const namedClause =
-          draftName !== undefined
-            ? Lib.withExpressionName(clause, draftName)
-            : clause;
+          name !== undefined ? Lib.withExpressionName(clause, name) : clause;
         return { query: Lib.aggregate(query, stageIndex, namedClause) };
       }
       const { displayName, isNamed } = Lib.displayInfo(

@@ -1,9 +1,12 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { act, fireEvent, screen, waitFor, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
+
+import type { AiFormulaResult } from "../../AiFormulaGeneratorProvider";
 
 import {
   CLOSE_MODAL_TITLE,
@@ -429,35 +432,89 @@ describe("Notebook > custom summary pills from the keyboard", () => {
 });
 
 describe("Notebook > custom summary editor > Ask AI", () => {
-  it("should ask AI for a summary, and add it with the groupings on Done", async () => {
+  function getLastPreviewRequestBody() {
+    const call = fetchMock.callHistory.lastCall("path:/api/dataset", {
+      method: "POST",
+    });
+    return String(call?.options.body);
+  }
+
+  async function answerAverageTotal(
+    answerAi: (result: AiFormulaResult) => Promise<void>,
+    name: string,
+  ) {
+    await askAi("average order total");
+    await answerAi({
+      status: "generated",
+      expression: "Sum([Total]) / Count()",
+      name,
+    });
+  }
+
+  async function applyNewSummary() {
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+  }
+
+  it("should ask AI for a summary, and add it with its suggested name and the groupings on Done", async () => {
     const { query, aiRequests, answerAi, getUpdatedQuery } = setup({
       hasAi: true,
     });
-
     await userEvent.click(
-      within(getSummarizeStep()).getAllByLabelText("add icon")[0],
+      within(getSummarizeStep()).getByTestId("step-preview-button"),
     );
-    await userEvent.click(await screen.findByText("Custom Expression"));
-    await askAi("average order total");
+
+    await openNewClause(getSummarizeStep());
+    await answerAverageTotal(answerAi, "Average total");
     expect(aiRequests).toEqual([
       expect.objectContaining({
         mode: "aggregation",
         prompt: "average order total",
       }),
     ]);
-    await answerAi({
-      status: "generated",
-      expression: "Sum([Total]) / Count()",
-      name: "Average total",
-    });
-    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(getLastPreviewRequestBody()).toContain('"Average total"'),
+    );
+    await applyNewSummary();
 
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     const originalNames = getClauseNames(query);
     const updatedNames = getClauseNames(getUpdatedQuery());
-    expect(updatedNames.aggregations).toHaveLength(
-      originalNames.aggregations.length + 1,
-    );
+    expect(updatedNames.aggregations).toEqual([
+      ...originalNames.aggregations,
+      "Average total",
+    ]);
     expect(updatedNames.breakouts).toEqual(originalNames.breakouts);
+  });
+
+  it("should keep the name that the user gives a new summary over the name that AI suggests", async () => {
+    const { query, answerAi, getUpdatedQuery } = setup({ hasAi: true });
+
+    await openNewClause(getSummarizeStep());
+    await userEvent.dblClick(
+      within(getSummarizeStep()).getByText("New summary"),
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename New summary" }),
+      "Order average{Enter}",
+    );
+    await answerAverageTotal(answerAi, "Average total");
+    await applyNewSummary();
+
+    expect(getClauseNames(getUpdatedQuery()).aggregations).toEqual([
+      ...getClauseNames(query).aggregations,
+      "Order average",
+    ]);
+  });
+
+  it("should name a new summary after its formula when AI suggests a blank name", async () => {
+    const { answerAi, getUpdatedQuery } = setup({ hasAi: true });
+
+    await openNewClause(getSummarizeStep());
+    await answerAverageTotal(answerAi, "  ");
+    await applyNewSummary();
+
+    const updatedQuery = getUpdatedQuery();
+    const newSummary = checkNotNull(Lib.aggregations(updatedQuery, 0).at(-1));
+    expect(Lib.displayInfo(updatedQuery, 0, newSummary).isNamed).toBeFalsy();
   });
 });

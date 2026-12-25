@@ -215,7 +215,7 @@ const AGGREGATION = defineClauses(
       args: () => [
         {
           name: t`column`,
-          type: "number",
+          type: "expression",
           description: t`The column to count distinct values in.`,
           example: dimension(t`Customer ID`),
         },

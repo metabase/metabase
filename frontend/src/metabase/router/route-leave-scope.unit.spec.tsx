@@ -70,3 +70,39 @@ describe("route-scoped leave hook", () => {
     expect(screen.getByTestId("location")).toHaveTextContent("/section/a");
   });
 });
+
+function OwnRouteLayout() {
+  const { pathname } = useLocation();
+  const blocker = useRouteLeaveBlocker(() => true, {
+    checksOwnRoute: () => true,
+  });
+  return (
+    <div>
+      <span data-testid="location">{pathname}</span>
+      <span data-testid="blocker">{blocker.state}</span>
+      <Outlet />
+    </div>
+  );
+}
+
+describe("route-scoped leave hook that checks its own route", () => {
+  it("holds navigation that stays within the guarded route", async () => {
+    renderWithProviders(
+      <Route path="/">
+        <Route path="section" element={<OwnRouteLayout />}>
+          <Route path="a" element={<span data-testid="a">a</span>} />
+          <Route path="b" element={<span data-testid="b">b</span>} />
+        </Route>
+      </Route>,
+      { withRouter: true, initialRoute: "/section/a" },
+    );
+    expect(await screen.findByTestId("a")).toBeInTheDocument();
+
+    act(() => {
+      navigate("/section/b");
+    });
+
+    expect(await screen.findByTestId("blocker")).toHaveTextContent("blocked");
+    expect(screen.getByTestId("location")).toHaveTextContent("/section/a");
+  });
+});

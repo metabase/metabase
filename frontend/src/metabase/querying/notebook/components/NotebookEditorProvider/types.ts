@@ -13,10 +13,13 @@ export type NotebookEditor = {
   session: number;
 };
 
+export type EditorFocusRequest = { session: number };
+
 export type NotebookEditorContextValue = {
   activeEditor: NotebookEditor | null;
   isDirty: boolean;
   isDiscardPending: boolean;
+  focusRequest: EditorFocusRequest | null;
   openEditor: (
     stepId: NotebookStep["id"],
     target: NotebookEditorTarget,

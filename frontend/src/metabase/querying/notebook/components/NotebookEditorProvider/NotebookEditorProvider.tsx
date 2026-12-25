@@ -4,17 +4,21 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 
+import { useBeforeUnload } from "metabase/common/hooks/use-before-unload";
 import { OverlayStackItem } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
 import { CloseModal } from "../../../components/expressions/Editor/CloseModal";
+import { UnappliedNotebookDraftContext } from "../../unapplied-draft";
 
 import type {
+  EditorFocusRequest,
   NotebookEditor,
   NotebookEditorContextValue,
   NotebookEditorTarget,
@@ -43,6 +47,9 @@ export function NotebookEditorProvider({
   const [activeEditor, setActiveEditor] = useState<NotebookEditor | null>(null);
   const [isDirty, setIsDirtyState] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const [focusRequest, setFocusRequest] = useState<EditorFocusRequest | null>(
+    null,
+  );
   // event handlers read the latest value before React renders again
   const isDirtyRef = useRef(false);
   const sessionRef = useRef(0);
@@ -79,12 +86,37 @@ export function NotebookEditorProvider({
     [activeEditor, runAfterDiscard, setIsDirty],
   );
 
+  const focusActiveEditor = useCallback(
+    () => setFocusRequest({ session: sessionRef.current }),
+    [],
+  );
+
+  const handleKeepEditing = () => {
+    setPendingAction(null);
+    focusActiveEditor();
+  };
+
   const handleDiscard = () => {
     const action = pendingAction;
     setPendingAction(null);
     closeEditor();
     action?.();
   };
+
+  const registerUnappliedDraft = useContext(UnappliedNotebookDraftContext);
+  useEffect(
+    () =>
+      registerUnappliedDraft?.({
+        hasChanges: () => isDirtyRef.current,
+        discard: closeEditor,
+        keepEditing: focusActiveEditor,
+        cancelPendingAction: () => setPendingAction(null),
+      }),
+    [registerUnappliedDraft, closeEditor, focusActiveEditor],
+  );
+  useBeforeUnload(
+    registerUnappliedDraft !== null && isDirty && activeEditor !== null,
+  );
 
   useHostDialogGuard({
     rootRef,
@@ -99,6 +131,7 @@ export function NotebookEditorProvider({
       activeEditor,
       isDirty,
       isDiscardPending,
+      focusRequest,
       openEditor,
       closeEditor,
       setIsDirty,
@@ -109,6 +142,7 @@ export function NotebookEditorProvider({
       activeEditor,
       isDirty,
       isDiscardPending,
+      focusRequest,
       openEditor,
       closeEditor,
       setIsDirty,
@@ -123,7 +157,7 @@ export function NotebookEditorProvider({
       <OverlayStackItem opened={isDirty && activeEditor != null} />
       {pendingAction != null && (
         <CloseModal
-          onKeepEditing={() => setPendingAction(null)}
+          onKeepEditing={handleKeepEditing}
           onDiscardChanges={handleDiscard}
         />
       )}
