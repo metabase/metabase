@@ -307,8 +307,8 @@
         ;; but no data perms, they should stll be able to trigger a sync of field values. This is fine because we don't
         ;; return any actual field values from this API. (#21764)
         result (request/as-admin
-                 (field-values/create-or-update-full-field-values! field))]
-    ;; a scan that fails leaves the existing FieldValues untouched, so reporting success would give the
+                 (field-values/rescan-field-values! field))]
+    ;; a scan that fails leaves the full FieldValues untouched, so reporting success would give the
     ;; caller no way at all to tell it happened. The underlying error is already in the server logs.
     (api/check (not= ::field-values/fv-fetch-failed result)
                [500 (i18n/tru "Failed to scan field values. Check the server logs for the underlying error.")]))
