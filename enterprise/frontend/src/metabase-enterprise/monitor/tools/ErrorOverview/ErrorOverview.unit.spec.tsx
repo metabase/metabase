@@ -652,11 +652,11 @@ describe("ErrorOverview", () => {
 
     await screen.findByTestId("erroring-question");
     const link = screen.getByRole("link");
-    expect(link).toHaveAttribute("href", "/question/42");
+    expect(link).toHaveAttribute("href", "/question/42-question-42");
 
     await userEvent.click(link);
     await waitFor(() => {
-      expect(router?.location.pathname).toBe("/question/42");
+      expect(router?.location.pathname).toBe("/question/42-question-42");
     });
   });
 
@@ -681,7 +681,7 @@ describe("ErrorOverview", () => {
     await userEvent.keyboard("{ArrowDown}{Enter}");
 
     await waitFor(() => {
-      expect(router?.location.pathname).toBe("/question/42");
+      expect(router?.location.pathname).toBe("/question/42-question-42");
     });
   });
 

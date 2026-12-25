@@ -7,12 +7,10 @@
   starting point instead of replaying every changeset from `v00.00-000`.
 
   Two things differ from a fresh install, on purpose.
-  Every changelog row carries the same [[deployment-id]] and [[executed-at]], so that regenerating an unchanged
-  snapshot writes an unchanged file.
-  And there is no `databasechangelog_version`: whatever loads the snapshot backfills its version from the `vNN.`
-  changeset ids, the way it would for an install from before version tracking.
-  That backfill only works while every changeset up to the boundary has a `vNN.` id, so a boundary past the first
-  version-less changeset needs the snapshot to carry its version rows instead.
+  Every changelog row carries deterministic `deployment_id` and [[executed-at]] values, so that regenerating an
+  unchanged snapshot writes an unchanged file.
+  Snapshots whose boundary is a legacy `vNN.` changeset omit `databasechangelog_version` so the loader backfills from
+  those ids; snapshots whose boundary is version-less carry their `databasechangelog_version` rows directly.
 
   The test classpath holds SHA256SUMS and a `meta.edn` for each version, under `app_db_snapshots/<version>/`:
 
@@ -184,7 +182,8 @@
     (java.time.OffsetDateTime/parse executed-at)))
 
 (def deployment-id
-  "The `deployment_id` every changelog row in a snapshot carries, in place of the random one Liquibase gives each run.
+  "The `deployment_id` a snapshot stamps in place of the random one Liquibase gives each run: every changelog row on a
+  legacy `vNN.` snapshot, and the version-less rows on a version-tracked snapshot (whose legacy rows keep `mjrNNN`).
   It fits the column's 10 characters."
   "snapshot")
 
@@ -254,13 +253,15 @@
     (vec (jdbc/result-set-seq rs))))
 
 (def ^:private drop-changelog-tables
-  "Statements dropping the changelog tables, unquoted and upper-case so that every DB resolves them."
+  "Statements dropping the changelog and version-tracking tables, unquoted and upper-case so that every DB resolves them."
   ;; Anything that opens Liquibase against a connection, [[changesets]] included, creates the changelog tables as a
   ;; side effect, before a single changeset has run. The snapshot carries its own copies, complete with the rows saying
   ;; what has already been applied, so the empty ones have to go first. H2, MySQL and MariaDB store the names
   ;; upper-case, and Postgres folds the unquoted names down to the lower-case ones it stores.
   ["DROP TABLE IF EXISTS DATABASECHANGELOG"
-   "DROP TABLE IF EXISTS DATABASECHANGELOGLOCK"])
+   "DROP TABLE IF EXISTS DATABASECHANGELOGLOCK"
+   "DROP TABLE IF EXISTS DATABASECHANGELOG_VERSION"
+   "DROP TABLE IF EXISTS DATABASECHANGELOG_FIRST_RUN"])
 
 (def ^:private mysql-family
   "Flavors reached through the MySQL driver, and the only ones [[session-guards]] relaxes anything for."

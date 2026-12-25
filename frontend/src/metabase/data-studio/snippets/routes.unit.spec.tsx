@@ -75,7 +75,7 @@ function setup({ folders, snippets, initialSnippet }: SetupOpts) {
     <Route path="data-studio">{getDataStudioSnippetRoutes()}</Route>,
     {
       withRouter: true,
-      initialRoute: Urls.dataStudioSnippet(initialSnippet.id),
+      initialRoute: Urls.dataStudioSnippet(initialSnippet),
       storeInitialState: createMockState({
         settings: mockSettings({
           "token-features": createMockTokenFeatures({

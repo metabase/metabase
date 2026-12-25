@@ -1,7 +1,7 @@
 import { t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellCard } from "metabase/common/components/upsells/UpsellCard";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getSetting, hasAnySsoFeature } from "metabase/settings";
 import { Box, List } from "metabase/ui";
@@ -11,7 +11,7 @@ export const UpsellSSO = ({ location }: { location: string }) => {
   const tokenFeatures = useSelector((state) =>
     getSetting(state, "token-features"),
   );
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
   });

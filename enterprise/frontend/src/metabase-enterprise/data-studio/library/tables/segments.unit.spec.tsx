@@ -165,7 +165,10 @@ describe("published table segment pages", () => {
     expect(await screen.findByText("Segment created")).toBeInTheDocument();
     await waitFor(() => {
       expect(getPathname()).toBe(
-        Urls.dataStudioPublishedTableSegment(ORDERS_ID, NEW_SEGMENT_ID),
+        Urls.dataStudioPublishedTableSegment(ORDERS_ID, {
+          id: NEW_SEGMENT_ID,
+          name: "Premium Orders",
+        }),
       );
     });
     expect(
@@ -198,7 +201,7 @@ describe("published table segment pages", () => {
 
   it("goes back through the collection breadcrumbs, opens a segment from the list, and returns to the list after removing it", async () => {
     const { getPathname, requests } = setup({
-      initialRoute: Urls.dataStudioPublishedTableSegment(ORDERS_ID, SEGMENT.id),
+      initialRoute: Urls.dataStudioPublishedTableSegment(ORDERS_ID, SEGMENT),
       segments: [OTHER_SEGMENT, SEGMENT],
     });
 
@@ -219,7 +222,7 @@ describe("published table segment pages", () => {
     );
     await waitFor(() => {
       expect(getPathname()).toBe(
-        Urls.dataStudioPublishedTableSegment(ORDERS_ID, SEGMENT.id),
+        Urls.dataStudioPublishedTableSegment(ORDERS_ID, SEGMENT),
       );
     });
     expect(

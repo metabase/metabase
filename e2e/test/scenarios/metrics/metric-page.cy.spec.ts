@@ -103,7 +103,10 @@ describe("scenarios > metrics > metric page", () => {
       cy.button("Duplicate").click();
     });
     cy.wait("@createCard").then(({ response }) => {
-      cy.location("pathname").should("eq", `/metric/${response?.body.id}`);
+      cy.location("pathname").should(
+        "eq",
+        `/metric/${response?.body.id}-orders-count-copy`,
+      );
     });
     H.MetricPage.aboutPage()
       .findByDisplayValue("Orders count copy")

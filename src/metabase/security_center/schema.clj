@@ -107,7 +107,7 @@
   [:enum
    :supported-version :encryption-secret-key :session-secret-key :legacy-startup-encryption
    :https-site-url :https-redirect :sso-login :scim-provisioning :mfa-required
-   :all-users-permissions :notification-channels])
+   :notification-channels])
 
 (def health-check-statuses
   "Every status a health check can have. `:unknown` means the check could not tell."

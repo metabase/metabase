@@ -19,6 +19,7 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
@@ -265,17 +266,11 @@
                          (setting/env-var-name :llm-providers))
                     {:status-code 400}))))
 
-(defn- refresh-settings!
-  "Pull in the setting changes another instance has committed, before reading the connection list.
-
-  The whole list lives in one setting, and settings are cached in process, so an instance only learns about
-  another's edit when its cache next polls — once a minute. Until then it answers a page load with a list that
-  predates the edit, and it decides whether an edit is allowed against that same list: a connection another
-  instance has just deleted still looks present, and the type it belonged to still reports itself as connected.
-
-  Costs the one query that reads `settings-last-updated`, unless something has actually changed."
+(mu/defn- refresh-settings! :- :nil
+  "Check for settings changes from another instance. Throw a 503 if the check could not run."
   []
-  (setting/restore-cache-if-needed! :force-check? true))
+  (when (= :not-checked (setting/force-restore-cache!))
+    (throw (ex-info (tru "Settings are temporarily unavailable. Try again shortly.") {:status-code 503}))))
 
 (defn- without-blank-values
   "Drop `config` entries whose value is blank. The form clears a field it hid by sending an empty string — switching

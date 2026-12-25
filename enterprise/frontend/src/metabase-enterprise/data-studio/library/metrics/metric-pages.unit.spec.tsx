@@ -427,7 +427,9 @@ describe("metric pages (EE)", () => {
         name: "Dependencies",
       }),
     );
-    expect(router?.location.pathname).toBe(`/metric/${CARD_ID}/dependencies`);
+    expect(router?.location.pathname).toBe(
+      `/metric/${CARD_ID}-orders-count/dependencies`,
+    );
     const graph = within(await screen.findByTestId("dependency-graph"));
     await waitFor(() => {
       expect(
@@ -531,7 +533,7 @@ describe("metric pages (EE)", () => {
 
       const aboutPage = within(await screen.findByTestId("metric-about-page"));
       expect(router?.location.pathname).toBe(
-        `/data-studio/library/metrics/${NEW_CARD_ID}`,
+        `/data-studio/library/metrics/${NEW_CARD_ID}-total-revenue`,
       );
       // breadcrumbs + header
       await waitFor(() => {
@@ -558,7 +560,7 @@ describe("metric pages (EE)", () => {
         }),
       );
       expect(router?.location.pathname).toBe(
-        `/data-studio/library/metrics/${NEW_CARD_ID}/query`,
+        `/data-studio/library/metrics/${NEW_CARD_ID}-total-revenue/query`,
       );
       expect(
         await within(await screen.findByTestId("step-data-0-0")).findByText(
@@ -762,7 +764,7 @@ describe("metric pages (EE)", () => {
       });
       await waitFor(() => {
         expect(router?.location.pathname).toBe(
-          `/data-studio/library/metrics/${NEW_CARD_ID}`,
+          `/data-studio/library/metrics/${NEW_CARD_ID}-orders-count-duplicate`,
         );
       });
       const aboutPage = within(await screen.findByTestId("metric-about-page"));

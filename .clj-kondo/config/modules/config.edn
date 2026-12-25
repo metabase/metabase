@@ -2772,6 +2772,7 @@
            metabase.search.index-health
            metabase.search.ingestion
            metabase.search.init
+           metabase.search.lease
            metabase.search.scoring
            metabase.search.spec
            metabase.search.task.search-index}
@@ -5045,7 +5046,7 @@
            util
            util.config}
    :model-exports #{:model/SecurityAdvisory}
-   :model-imports #{:model/DataPermissions :model/Database :model/User}}
+   :model-imports #{:model/User}}
 
   enterprise/serialization
   {:team       "Data Apps"

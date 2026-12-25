@@ -1,13 +1,13 @@
 import { jt, t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellCard } from "metabase/common/components/upsells/UpsellCard";
 import { useHasTokenFeature } from "metabase/common/hooks/use-has-token-feature";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Box } from "metabase/ui";
 
 export const UpsellCacheConfig = ({ location }: { location: string }) => {
   const campaign = "cache-granular-controls";
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
     feature: "cache_granular_controls",
