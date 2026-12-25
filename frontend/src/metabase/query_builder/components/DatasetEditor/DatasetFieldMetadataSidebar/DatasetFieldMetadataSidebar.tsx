@@ -428,7 +428,7 @@ function DatasetFieldMetadataSidebarInner({
                     icon={<Icon name="info" />}
                     data-testid="model-index-alert"
                   >
-                    {t`Searching for individual records won't be supported in a future release, because it can search at most ${formatNumber(MAX_INDEXED_RECORDS)} records of a model. Use a question with a dropdown filter instead: pick a value from the list to see its record.`}
+                    {t`Record search covers at most ${formatNumber(MAX_INDEXED_RECORDS)} records of a model. To find any record, use a question with a dropdown filter: pick a value from the list to see its record.`}
                   </Alert>
                 </Stack>
               )}
