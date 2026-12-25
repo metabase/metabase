@@ -110,7 +110,7 @@
             (testing "each preview sees the rows of its own value"
               (is (= (category-venue-count 2) (preview-venue-count (:token first-preview))))
               (is (= (category-venue-count 3) (preview-venue-count (:token second-preview)))))
-            (testing "explaining a question reads each preview's own value, though the stand-in is inactive"
+            (testing "explaining a question reads each preview's own value"
               (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-count-query nil)}]
                 (doseq [[preview value] [[first-preview "2"] [second-preview "3"]]]
                   (is (=? {:segment ["sandboxed"]
@@ -125,6 +125,8 @@
             (is (=? {:error #".*requires user attribute.*"}
                     (as-preview (:token preview) :post 400 "dataset" (venues-count-query nil))))))))))
 
+;; Explain access takes the preview's id from the request, so the server must check it: the admin must have started that
+;; preview, and it must run as the user being explained. Otherwise the explanation would use another preview's values.
 (deftest explain-takes-only-the-admins-own-preview-of-the-user-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
                  :model/PermissionsGroup {other-group-id :id} {}
