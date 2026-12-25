@@ -33,7 +33,7 @@ describe("ModelActionsAlert", () => {
     setup();
 
     expect(
-      screen.getByText(/Use data actions instead of model actions/),
+      screen.getByText(/Data actions work without a model/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
