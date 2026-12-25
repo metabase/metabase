@@ -753,3 +753,22 @@
         (archive-call-count (subvec actions 0 2))
         (is (= (archive-call-count (subvec actions 0 10))
                (archive-call-count actions)))))))
+
+(deftest hydrate-model-and-collection-statement-count-test
+  (testing "hydrating models and collections, the roots included, runs as many statements for many actions as for few"
+    (mt/with-temp [:model/Card       {card-1 :id} {:type :model}
+                   :model/Card       {card-2 :id} {:type :model}
+                   :model/Card       {card-3 :id} {:type :model}
+                   :model/Collection {coll-1 :id} {:namespace "data-actions"}
+                   :model/Collection {coll-2 :id} {:namespace "data-actions"}]
+      (mt/with-test-user :rasta
+        (let [actions    (fn [model-ids collection-ids]
+                           (for [[model-id collection-id] (concat (map #(vector % nil) model-ids)
+                                                                  (map #(vector nil %) collection-ids))]
+                             (t2/instance :model/Action {:model_id model-id, :collection_id collection-id})))
+              statements (fn [rows]
+                           (t2/with-call-count [call-count]
+                             (doall (action/hydrate-model-and-collection rows))
+                             (call-count)))]
+          (is (= (statements (actions [card-1] [nil coll-1]))
+                 (statements (actions [card-1 card-2 card-3] [nil nil nil coll-1 coll-2])))))))))

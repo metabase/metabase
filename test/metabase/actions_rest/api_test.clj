@@ -1026,7 +1026,7 @@
                     (t2/select-one-fn :parameter_mappings :model/DashboardCard :id dashcard-id)))))))))
 
 (deftest list-actions-model-and-collection-test
-  (testing "GET /api/action returns each action with its model and its collection, null when it has none"
+  (testing "GET /api/action returns each action with its model and its collection, or the root of its namespace"
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-temp [:model/Collection {model-coll-id :id} {:name "Model collection"}
                      :model/Collection {data-coll-id :id}  {:name "Data actions folder" :namespace "data-actions"}]
@@ -1036,16 +1036,20 @@
                                               :collection_id model-coll-id
                                               :dataset_query (table-query :categories)}
                             {of-model :action-id} {:type :query}]
-            (let [in-folder (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action data-coll-id)))
-                  at-root   (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil)))
-                  by-id     (m/index-by :id (mt/user-http-request :crowberto :get 200 "action"))]
-              (is (=? {:model      {:id model-id :name "Listed model"}
-                       :collection {:id model-coll-id :name "Model collection"}}
-                      (get by-id of-model)))
-              (is (=? {:model nil :collection {:id data-coll-id :name "Data actions folder"}}
-                      (get by-id in-folder)))
-              (is (=? {:model nil :collection nil}
-                      (get by-id at-root))))))))))
+            (mt/with-actions [_ {:type :model :dataset_query (table-query :categories)}
+                              {of-root-model :action-id} {:type :query}]
+              (let [in-folder (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action data-coll-id)))
+                    at-root   (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil)))
+                    by-id     (m/index-by :id (mt/user-http-request :crowberto :get 200 "action"))]
+                (is (=? {:model      {:id model-id :name "Listed model"}
+                         :collection {:id model-coll-id :name "Model collection"}}
+                        (get by-id of-model)))
+                (is (=? {:model nil :collection {:id data-coll-id :name "Data actions folder"}}
+                        (get by-id in-folder)))
+                (is (=? {:model {:collection_id nil} :collection {:id "root" :name "Our analytics"}}
+                        (get by-id of-root-model)))
+                (is (=? {:model nil :collection {:id "root" :name "Data actions" :namespace "data-actions"}}
+                        (get by-id at-root)))))))))))
 
 (deftest archiving-directly-test
   (testing "archiving an action through the API marks it as archived directly, and unarchiving clears that"

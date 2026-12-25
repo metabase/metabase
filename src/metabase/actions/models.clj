@@ -642,6 +642,12 @@
       (actions.db/cards-by-id model-ids))
    :model_id))
 
+(defn hydrate-model-and-collection
+  "`actions` with their `:model`, nil for an Action without one, and their `:collection`, the root Collection of the
+  Action's namespace when it is in no Collection."
+  [actions]
+  (actions.db/add-root-collections (t2/hydrate actions :model :collection)))
+
 (defn- map-assoc-database-enable-actions
   "Adds a boolean field `:database-enabled-actions` to each action according to the `database-enable-actions` setting for
    the action's database."
