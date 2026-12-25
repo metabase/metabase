@@ -8,6 +8,7 @@ import {
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCommentEndpoints,
+  setupDatabasesEndpoints,
   setupDocumentEndpoints,
   setupDocumentErrorEndpoint,
   setupTimelinesEndpoints,
@@ -65,6 +66,7 @@ interface SetupOpts {
 }
 
 const setup = ({ canWrite = true, withCardEmbed = false }: SetupOpts = {}) => {
+  setupDatabasesEndpoints([]);
   setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupDocumentEndpoints(
@@ -114,6 +116,7 @@ const setupDocumentError = ({ status }: { status: number }) => {
 };
 
 const setupNewDocument = () => {
+  setupDatabasesEndpoints([]);
   setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupTimelinesEndpoints([]);

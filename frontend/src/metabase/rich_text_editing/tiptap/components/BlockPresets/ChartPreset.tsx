@@ -32,19 +32,14 @@ type NewQuestionType = NewQuestionOption["value"];
 interface ChartPresetProps {
   preset: BlockPreset;
   editor: Editor;
-  useNewQuestionOptions: (opts: { enabled: boolean }) => NewQuestionOption[];
+  newQuestionOptions: NewQuestionOption[];
   newQuestionModals: NewQuestionModals;
 }
 
-/**
- * The chart preset: a button that opens the chart picker of the "/" command
- * menu (recent and found charts, "New chart", "Browse all") and adds the
- * selected chart to the end of the document.
- */
 export const ChartPreset = ({
   preset,
   editor,
-  useNewQuestionOptions,
+  newQuestionOptions,
   newQuestionModals,
 }: ChartPresetProps) => {
   const host = useEditorHost();
@@ -58,7 +53,6 @@ export const ChartPreset = ({
     useState<NewQuestionType | null>(null);
   const [newQuestionTypeIndex, setNewQuestionTypeIndex] = useState(0);
   const newQuestionTypeListRef = useRef<HTMLDivElement>(null);
-  const newQuestionOptions = useNewQuestionOptions({ enabled: isPicking });
 
   const stopPicking = useCallback(() => {
     setIsPicking(false);

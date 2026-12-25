@@ -16,10 +16,12 @@ export const DocumentBlockPresets = ({ editor }: { editor: Editor }) => {
     [canUseMetabot, metabotName],
   );
 
+  const newQuestionOptions = useNewQuestionOptions();
+
   return (
     <BlockPresets
       editor={editor}
-      useNewQuestionOptions={useNewQuestionOptions}
+      newQuestionOptions={newQuestionOptions}
       newQuestionModals={NEW_QUESTION_MODALS}
       metabotCommand={metabotCommand}
     />

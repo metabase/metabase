@@ -41,11 +41,6 @@ const getPresetGroups = (): BlockPresetGroup[] => [
   { key: "code", commands: ["codeBlock"] },
 ];
 
-/**
- * The presets of the row below the document content. Each preset takes its
- * options from the "/" command menu, so the names and icons stay the same in
- * both places, and a command that the host does not allow gives no preset.
- */
 export function getBlockPresets(
   capabilities: EditorCapabilities,
 ): BlockPreset[] {

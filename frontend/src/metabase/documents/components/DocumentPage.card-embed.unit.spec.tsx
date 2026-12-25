@@ -9,6 +9,7 @@ import {
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCommentEndpoints,
+  setupDatabasesEndpoints,
   setupDocumentEndpoints,
   setupTimelinesEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -220,6 +221,8 @@ const setupDocumentPage = ({ cards }: SetupOpts) => {
   const metadata = createMockCardQueryMetadata({
     databases: [createSampleDatabase()],
   });
+
+  setupDatabasesEndpoints([]);
 
   setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);

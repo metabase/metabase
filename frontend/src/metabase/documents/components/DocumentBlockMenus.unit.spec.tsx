@@ -4,6 +4,7 @@ import { setupMockIntersectionObserver } from "__support__/intersection-observer
 import {
   setupBookmarksEndpoints,
   setupCommentEndpoints,
+  setupDatabasesEndpoints,
   setupDocumentEndpoints,
   setupTimelinesEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -65,6 +66,7 @@ describe("document block menus", () => {
 
   async function setup({ comments = [] }: SetupOpts = {}) {
     mockSettings({ "site-url": SITE_URL });
+    setupDatabasesEndpoints([]);
     setupUserMetabotPermissionsEndpoint();
     setupBookmarksEndpoints([]);
     setupDocumentEndpoints(

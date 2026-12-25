@@ -296,16 +296,18 @@ export const Editor: React.FC<EditorProps> = React.memo(
             }}
           >
             <EditorContent data-testid="document-content" editor={editor} />
-            {editable && <DocumentBlockPresets editor={editor} />}
 
             {editable && (
-              <EditorBubbleMenu
-                editor={editor}
-                disallowedNodes={BUBBLE_MENU_DISALLOWED_NODES}
-                disallowedFullySelectedNodes={
-                  BUBBLE_MENU_DISALLOWED_FULLY_SELECTED_NODES
-                }
-              />
+              <>
+                <DocumentBlockPresets editor={editor} />
+                <EditorBubbleMenu
+                  editor={editor}
+                  disallowedNodes={BUBBLE_MENU_DISALLOWED_NODES}
+                  disallowedFullySelectedNodes={
+                    BUBBLE_MENU_DISALLOWED_FULLY_SELECTED_NODES
+                  }
+                />
+              </>
             )}
             <Box pos="absolute" top={0} left={0} w="100%">
               <Box className={S.editorContentInner} pos="relative">

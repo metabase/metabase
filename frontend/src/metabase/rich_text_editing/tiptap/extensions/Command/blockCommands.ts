@@ -63,7 +63,7 @@ function selectLastParagraph(chain: ChainedCommands): ChainedCommands {
 /**
  * Adds the block of `command` as the last block of the document and puts the
  * cursor in it. An empty last paragraph becomes the new block, so that no
- * blank line stays above it. The change is one undo step.
+ * blank line stays above it.
  */
 export function appendBlock(editor: Editor, command: BlockCommand): boolean {
   const chain = hasEmptyLastParagraph(editor)
@@ -80,8 +80,7 @@ export function appendBlock(editor: Editor, command: BlockCommand): boolean {
 
 /**
  * Adds an empty Metabot block as the last block of the document and puts the
- * cursor in it. An empty last paragraph becomes the new block. The change is
- * one undo step.
+ * cursor in it. An empty last paragraph becomes the new block.
  */
 export function appendMetabotBlock(editor: Editor): boolean {
   const { doc } = editor.state;
@@ -104,7 +103,7 @@ export function appendMetabotBlock(editor: Editor): boolean {
 
 /**
  * Adds a chart as the last block of the document, with one empty paragraph
- * after it that gets the cursor. The change is one undo step.
+ * after it that gets the cursor.
  */
 export function appendCardEmbed(
   editor: Editor,

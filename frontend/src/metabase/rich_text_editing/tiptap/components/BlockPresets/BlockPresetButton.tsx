@@ -19,7 +19,6 @@ export const BlockPresetButton = forwardRef<
       ref={ref}
       aria-label={preset.label}
       {...rest}
-      // Menu.Target and Popover.Target pass their own class name to the button.
       className={cx(S.button, className)}
     >
       {preset.icon ? (

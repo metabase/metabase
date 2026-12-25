@@ -25,24 +25,14 @@ import { type BlockPreset, getBlockPresets } from "./utils";
 
 export interface BlockPresetsProps {
   editor: Editor;
-  /**
-   * Gives the kinds of new chart that the user can create. With `enabled`
-   * false it must not load data: the row is on the page all the time, and the
-   * options are necessary only while the chart picker is open.
-   */
-  useNewQuestionOptions: (opts: { enabled: boolean }) => NewQuestionOption[];
+  newQuestionOptions: NewQuestionOption[];
   newQuestionModals: NewQuestionModals;
-  /** With a value, the row has a button that adds a Metabot block. */
   metabotCommand?: MetabotCommandConfig | null;
 }
 
-/**
- * A row of buttons below the editor content. Each button adds a block of the
- * "/" command menu to the end of the document.
- */
 export const BlockPresets = ({
   editor,
-  useNewQuestionOptions,
+  newQuestionOptions,
   newQuestionModals,
   metabotCommand,
 }: BlockPresetsProps) => {
@@ -77,7 +67,7 @@ export const BlockPresets = ({
           key={preset.key}
           preset={preset}
           editor={editor}
-          useNewQuestionOptions={useNewQuestionOptions}
+          newQuestionOptions={newQuestionOptions}
           newQuestionModals={newQuestionModals}
         />
       );

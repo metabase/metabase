@@ -12,6 +12,7 @@ import {
   setupCreateBookmarkEndpoint,
   setupCreateDocumentEndpoint,
   setupCreateDocumentErrorEndpoint,
+  setupDatabasesEndpoints,
   setupDocumentErrorEndpoint,
   setupEntityRevisionsEndpoint,
   setupLibraryEndpoints,
@@ -92,6 +93,7 @@ const setup = ({
   documents = [createDocument()],
   holdUpdatesUntil,
 }: SetupOpts = {}) => {
+  setupDatabasesEndpoints([]);
   setupUserMetabotPermissionsEndpoint();
   setupLibraryEndpoints();
   setupBookmarksEndpoints([]);

@@ -10,15 +10,8 @@ import { getHasDatabaseWithJsonEngine } from "metabase/databases/utils/predicate
 import { useSelector } from "metabase/redux";
 import type { NewQuestionOption } from "metabase/rich_text_editing/tiptap/extensions/Command/types";
 
-interface UseNewQuestionOptionsOpts {
-  /** When false, the hook does not load the databases. */
-  enabled?: boolean;
-}
-
-export const useNewQuestionOptions = ({
-  enabled = true,
-}: UseNewQuestionOptionsOpts = {}): NewQuestionOption[] => {
-  const { data } = useListDatabasesQuery(undefined, { skip: !enabled });
+export const useNewQuestionOptions = (): NewQuestionOption[] => {
+  const { data } = useListDatabasesQuery();
   const databases = useMemo(() => data?.data ?? [], [data]);
   const hasDatabaseWithJsonEngine = getHasDatabaseWithJsonEngine(databases);
   const hasDataAccess = useSelector(canUserCreateQueries);

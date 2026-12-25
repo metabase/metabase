@@ -100,7 +100,6 @@ const setup = ({
   metabotCommand = null,
 }: SetupOpts = {}) => {
   let editor: Editor | null = null;
-  const useNewQuestionOptions = () => newQuestionOptions;
 
   setupRecentViewsEndpoints(RECENT_ITEMS);
   setupSearchEndpoints(SEARCH_ITEMS);
@@ -119,7 +118,7 @@ const setup = ({
         <EditorContent editor={instance} />
         <BlockPresets
           editor={instance}
-          useNewQuestionOptions={useNewQuestionOptions}
+          newQuestionOptions={newQuestionOptions}
           newQuestionModals={NEW_QUESTION_MODALS}
           metabotCommand={metabotCommand}
         />
