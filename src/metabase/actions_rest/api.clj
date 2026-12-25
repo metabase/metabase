@@ -9,6 +9,7 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.data-apps.core :as data-apps]
    [metabase.eid-translation.core :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -24,7 +25,8 @@
 (api.macros/defendpoint :get "/" :- [:sequential ::actions.schema/action]
   "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional
   `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions
-  of that type."
+  of that type. Each action has its `model`, null for an action without one, and its `collection`, which can be the root
+  collection."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [model-id archived]
@@ -38,7 +40,7 @@
                     {:type action-type, :model-id model-id, :archived archived})
         actions    (when (seq action-ids)
                      (actions/select-actions-for-ids action-ids))]
-    (t2/hydrate (mi/readable actions) :creator :can_write)))
+    (actions.models/hydrate-model-and-collection (t2/hydrate (mi/readable actions) :creator :can_write))))
 
 (api.macros/defendpoint :get "/public" :- [:sequential ::actions.schema/action]
   "Fetch a list of Actions with public UUIDs. These actions are publicly-accessible *if* public sharing is enabled."
@@ -114,6 +116,22 @@
                              :action_id      id
                              :num_parameters (count parameters)})
     action))
+
+(api.macros/defendpoint :post "/:id/convert" :- ::actions.schema/action
+  "Take an Action out of its model into the data actions Collection with `collection_id`, or the data actions root when
+  it is nil, and update the dashboard cards that show it. `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id [:or ::actions.schema/id ms/NanoIdString]]]
+   _query-params
+   {:keys [collection_id]} :- [:map {:closed true}
+                               [:collection_id [:maybe ms/PositiveInt]]]]
+  (let [id     (eid-translation/->id-or-404 :model/Action id-or-entity-id)
+        action (api/write-check :model/Action id)]
+    (api/update-check action {:model_id nil :collection_id collection_id})
+    (t2/with-transaction [_conn]
+      (actions.models/convert-action! action collection_id)
+      (doto (actions/select-action :id id)
+        dashboard/convert-action-dashcards!))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;

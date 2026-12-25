@@ -1408,7 +1408,7 @@
                (testing context
                  (is (= all-cards (found :context context))))))
            (testing "Pickers, other contexts and requests without one leave them out"
-             (doseq [context ["data-picker" "entity-picker" "embedding-setup" "model-migration"]]
+             (doseq [context ["data-picker" "entity-picker" "embedding-setup"]]
                (testing context
                  (is (= #{} (found :context context)))))
              (is (= #{} (found))))

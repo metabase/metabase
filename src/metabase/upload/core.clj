@@ -15,7 +15,7 @@
   current-database]
  [metabase.upload.based-on-upload
   based-on-upload-input-keys
-  models-based-on-upload]
+  cards-based-on-upload]
  [metabase.upload.impl
   can-create-upload?
   create-csv-upload!

@@ -345,7 +345,7 @@ describe("QuestionActions", () => {
       based_on_upload: UPLOAD_TABLE_ID,
     });
 
-    it("should warn before uploading when other models are based on the same uploaded table", async () => {
+    it("should warn before uploading when other models or questions are based on the same uploaded table", async () => {
       setup({
         card: uploadModelCard,
         cardsBasedOnUploadTable: [
@@ -358,9 +358,14 @@ describe("QuestionActions", () => {
           }),
           createCard({
             id: 3,
-            name: "Another duplicate",
-            type: "model",
+            name: "Another question",
+            type: "question",
             based_on_upload: UPLOAD_TABLE_ID,
+          }),
+          createCard({
+            id: 4,
+            name: "A metric",
+            type: "metric",
           }),
         ],
       });
@@ -368,19 +373,19 @@ describe("QuestionActions", () => {
       await waitForCardsBasedOnUploadTable();
 
       await userEvent.click(
-        screen.getByRole("button", { name: "Upload data to this model" }),
+        screen.getByRole("button", { name: "Upload data" }),
       );
       const appendMenuItem = await screen.findByRole("menuitem", {
-        name: /Append data to this model/,
+        name: /Append data/,
       });
       await waitFor(() => expect(appendMenuItem).toBeEnabled());
       await userEvent.click(appendMenuItem);
 
       const modal = await screen.findByRole("dialog", {
-        name: "Upload data to this model?",
+        name: "Upload data?",
       });
       expect(
-        within(modal).getByText(/Original model, Another duplicate/),
+        within(modal).getByText(/with Original model, Another question\./),
       ).toBeInTheDocument();
     });
 
@@ -393,10 +398,10 @@ describe("QuestionActions", () => {
       await waitForCardsBasedOnUploadTable();
 
       await userEvent.click(
-        screen.getByRole("button", { name: "Upload data to this model" }),
+        screen.getByRole("button", { name: "Upload data" }),
       );
       const appendMenuItem = await screen.findByRole("menuitem", {
-        name: /Append data to this model/,
+        name: /Append data/,
       });
       await waitFor(() => expect(appendMenuItem).toBeEnabled());
       await userEvent.click(appendMenuItem);

@@ -4,6 +4,7 @@ import type {
   Card,
   CardId,
   CardQueryMetadata,
+  CardType,
   CollectionItem,
   DashboardId,
   Dataset,
@@ -208,6 +209,14 @@ export function setupCardsForTableEndpoint(
   fetchMock.get({
     url: "path:/api/card",
     query: { f: "table", model_id: tableId },
+    response: cards,
+  });
+}
+
+export function setupCardsByTypeEndpoint(type: CardType, cards: Card[]) {
+  fetchMock.get({
+    url: "path:/api/card",
+    query: { type },
     response: cards,
   });
 }
