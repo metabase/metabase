@@ -148,6 +148,7 @@ jobs:
         shell: bash
         env:
           CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
+          CYPRESS_justInTimeCompile: "false"
           SPECS: ${{ env.specs }}
           # record video for re-runs of previously failed specs
           CYPRESS_VIDEO: ${{ env.specs && 'true' || 'false' }}
@@ -378,6 +379,7 @@ jobs:
         shell: bash
         env:
           CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
+          CYPRESS_justInTimeCompile: "false"
           SPECS: ${{ env.specs }}
           # record video for re-runs of previously failed specs
           CYPRESS_VIDEO: ${{ env.specs && 'true' || 'false' }}
