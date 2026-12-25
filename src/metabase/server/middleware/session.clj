@@ -382,7 +382,7 @@
   *  `*preview-attributes*`             attribute values picked for the group preview that sent the request, or nil"
   [handler]
   (fn [request respond raise]
-    ;; Bound apart from the current user, so that a nested user switch keeps the values.
+    ;; Kept out of `do-with-current-user`: a nested `with-current-user` or `as-admin` would reset it to nil.
     (binding [api/*preview-attributes* (:preview-attributes request)]
       (with-current-user-for-request request
         (handler request respond raise)))))

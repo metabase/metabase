@@ -142,8 +142,8 @@
   nil)
 
 ;; TODO (Kelvin 2026-12-23) -- move this to [[metabase.request.current]]
-;; Dynamic because a user's attributes are computed wherever the user is loaded, also inside a nested user switch, where
-;; no caller knows of the preview.
+;; Dynamic because a user's attributes are computed wherever the user is loaded, also inside a nested
+;; `with-current-user`, where no caller knows of the preview.
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *preview-attributes*
   "The attribute values picked for the group preview that the request runs as, or that it explains. The stand-in user
