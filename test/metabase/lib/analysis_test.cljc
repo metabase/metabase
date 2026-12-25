@@ -324,6 +324,22 @@
              :granularity         :week
              :cohorts.return-rule :exactly)))
 
+(def ^:private lifecycle-features
+  (set (analysis/required-features :lifecycle)))
+
+(def ^:private lifecycle-metadata-provider
+  "A database with the features a Lifecycle analysis needs."
+  (meta/updated-metadata-provider update :features into lifecycle-features))
+
+(defn- make-lifecycle-analysis []
+  (-> (make-analysis)
+      (select-keys [:columns.person :columns.timestamp])
+      (assoc :kind        :lifecycle
+             :base-query  (lib/query lifecycle-metadata-provider
+                                     (lib.metadata/table lifecycle-metadata-provider (meta/id :orders)))
+             :counting    :person
+             :granularity :week)))
+
 (def ^:private absent (symbol "nil #_\"key is not present.\""))
 
 (deftest ^:parallel cohorts-test
@@ -534,14 +550,6 @@
       (is (=? {:status-code 400, :missing-features seq}
               (try (analysis/->mbql analysis) nil
                    (catch #?(:clj Exception :cljs js/Error) e (ex-data e))))))))
-
-(deftest ^:parallel required-features-test
-  (testing "Cohorts needs the features its plan is built on"
-    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :date-arithmetics/expression-amount}
-           (set (analysis/required-features :cohorts)))))
-  (testing "Habit needs its stages, its events and the windows of its percent and breakout"
-    (is (= #{:nested-queries :expressions :window-functions}
-           (set (analysis/required-features :habit))))))
 
 (deftest ^:parallel cohorts-events-test
   (let [base      (cohorts-orders-query)
@@ -1040,7 +1048,7 @@
                     (:date-range (analysis/with-typed-date-range analysis))))))))))
 
 (deftest ^:parallel role-columns-test
-  (doseq [analysis        [(make-analysis) (make-cohorts-analysis)]
+  (doseq [analysis        [(make-analysis) (make-cohorts-analysis) (make-lifecycle-analysis)]
           [role message] {:columns.timestamp #"Couldn't find the Event time column"
                           :columns.person    #"Couldn't find the Person column"}
           :let           [analysis (assoc analysis role "column-unique-key-v1$NOT_A_COLUMN")]]
@@ -1059,12 +1067,39 @@
          analysis))
 
 (deftest ^:parallel defaults-test
-  (doseq [{:keys [kind] :as analysis} [(complete (make-analysis)) (complete (make-cohorts-analysis))]]
+  (doseq [{:keys [kind] :as analysis} (map complete [(make-analysis)
+                                                     (make-lifecycle-analysis)
+                                                     (make-cohorts-analysis)])]
     (testing (str "the defaults of " kind " only lack what depends on the event table")
       (is (nil? (mr/explain ::analysis/analysis
                             (merge (analysis/defaults kind)
                                    (select-keys analysis [:base-query :date-range
                                                           :columns.person :columns.timestamp]))))))))
+
+(deftest ^:parallel default-date-range-test
+  (let [base-query (orders-query)
+        created-at (filterable-column base-query "CREATED_AT")]
+    (doseq [[kind parts] {:habit     {:value -90, :unit :day}
+                          :lifecycle {:value -13, :unit :week}
+                          :cohorts   {:value -13, :unit :week}}]
+      (testing kind
+        (is (=? parts
+                (lib/relative-date-filter-parts base-query -1 (analysis/default-date-range kind created-at))))))))
+
+(deftest ^:parallel lifecycle-schema-test
+  (let [normalize (fn [analysis] (lib.normalize/normalize ::analysis/analysis analysis))
+        error     (fn [analysis] (me/humanize (mr/explain ::analysis/analysis (normalize analysis))))
+        lifecycle (complete (make-lifecycle-analysis))]
+    (testing "its settings are read from JS"
+      (is (=? {:kind :lifecycle, :counting :session, :lifecycle.shown [:new :dormant]}
+              (normalize {"kind" "lifecycle", "counting" "session", "lifecycle.shown" ["new" "dormant"]}))))
+    (testing "it can count people, sessions and events"
+      (doseq [counting ["person" "session" "event"]]
+        (is (nil? (error (assoc lifecycle :counting counting)))))
+      (is (=? {:counting [some?]} (error (assoc lifecycle :counting "company")))))
+    (testing "it can show any of the states, or none"
+      (is (nil? (error (assoc lifecycle :lifecycle.shown []))))
+      (is (=? {:lifecycle.shown some?} (error (assoc lifecycle :lifecycle.shown ["asleep"])))))))
 
 (deftest ^:parallel kind-test
   (let [normalize (fn [analysis] (lib.normalize/normalize ::analysis/analysis analysis))
@@ -1114,4 +1149,78 @@
       (doseq [analysis [habit cohorts]]
         (is (nil? (error (assoc analysis
                                 :display.settings {:graph.show_values true}
-                                :display.colors   {"series" "#EF8C8C"}))))))))
+                                :display.colors   {"series" "accent3"}))))))
+    (testing "a picked color is the name of a palette color"
+      (doseq [color-name ["accent0" "accent7-dark" "accent-gray" "accent-gray-light"]]
+        (is (nil? (error (assoc habit :display.colors {"series" color-name})))))
+      (doseq [color-name ["#EF8C8C" "accent8" "core-brand"]]
+        (is (=? {:display.colors some?} (error (assoc habit :display.colors {"series" color-name}))))))))
+
+(deftest ^:parallel lifecycle-test
+  (let [{:keys [base-query] :as analysis} (make-lifecycle-analysis)
+        column      #(filterable-column base-query %)
+        past-weeks  (lib/time-interval (column "CREATED_AT") -13 :week)
+        big-order   {:name "Big order", :conditions [(lib/> (column "TOTAL") 100)]}
+        ;; The test tables have no sessions, so an order's product stands in for one.
+        session-key (column/column-unique-key (m/find-first #(= "PRODUCT_ID" (:name %))
+                                                            (lib/returned-columns base-query)))]
+    (doseq [[description settings] {"people"             {}
+                                    "events"             {:counting :event}
+                                    "sessions"           {:counting :session, :columns.session session-key}
+                                    "in a date range"    {:date-range past-weeks}
+                                    "of an active event" {:lifecycle.active big-order}
+                                    "with a breakout"    {:breakout   (lib/ref (column "DISCOUNT"))
+                                                          :date-range past-weeks}}
+            granularity            [:day :week :month]
+            :let                   [query (analysis/->mbql (merge analysis settings {:granularity granularity}))]]
+      (testing (str description ", by " (name granularity))
+        (is (mr/validate ::lib.schema/query query))
+        (testing "is marked as an analysis, which has a row limit of its own"
+          (is (= :lifecycle (:product-analysis query))))
+        (testing "reads the events twice when CTEs are inlined, as ClickHouse does"
+          (is (= 2 (table-reads query))))
+        (testing "returns the columns the chart looks up by name, with the unit of the period"
+          (is (=? (cond->> [{:name "period", :lib/temporal-unit granularity} {:name "state"} {:name "value"}]
+                    (:breakout settings) (cons {:name "breakout"}))
+                  (lib/returned-columns query))))))
+    (testing "sessions can't be counted without a session column"
+      (doseq [session-key [nil "column-unique-key-v1$NOT_A_COLUMN"]]
+        (is (=? {:status-code 400}
+                (try (analysis/->mbql (assoc analysis :counting :session, :columns.session session-key)) nil
+                     (catch #?(:clj Exception :cljs js/Error) e (ex-data e)))))))))
+
+(deftest ^:parallel lifecycle-drill-test
+  (let [{:keys [base-query] :as analysis} (make-lifecycle-analysis)
+        analysis    (assoc analysis :breakout (lib/ref (filterable-column base-query "DISCOUNT")))
+        result-key  (comp column/column-unique-key
+                          (m/index-by :name (lib/returned-columns (analysis/->mbql analysis))))
+        drill       (fn [dimensions] {:type :actors, :dimensions dimensions})
+        cell        (drill [{:column (result-key "breakout"), :value 5}
+                            {:column (result-key "period"), :value "2026-01-04T00:00:00Z"}
+                            {:column (result-key "state"), :value "dormant"}])
+        people-cols ["ADDRESS" "EMAIL" "PASSWORD" "NAME" "CITY" "LONGITUDE" "STATE"
+                     "SOURCE" "BIRTH_DATE" "ZIP" "LATITUDE" "CREATED_AT"]]
+    (testing (str "a drill returns the person first, then what the planner knows about them, "
+                  "then their row in the people table")
+      (let [query (analysis/->mbql (assoc analysis :drill cell))]
+        (is (mr/validate ::lib.schema/query query))
+        (is (= (into ["USER_ID" "breakout" "period" "state"] people-cols)
+               (map :name (lib/returned-columns query))))
+        (testing "and reads the events no more often than the chart"
+          (is (= 2 (table-reads query))))))
+    (testing "counting events, it also lists how many of them each person adds to the bar"
+      (is (= (into ["USER_ID" "breakout" "period" "state" "events"] people-cols)
+             (map :name (lib/returned-columns (analysis/->mbql (assoc analysis :counting :event, :drill cell)))))))
+    (testing "a drill whose column isn't one the people have throws an exception"
+      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"names a column the analysis doesn't have"
+                            (analysis/->mbql (assoc analysis :drill (drill [{:column (result-key "value"), :value 3}]))))))))
+
+(deftest ^:parallel lifecycle-unsupported-database-test
+  (doseq [features (cons #{} (map #(disj lifecycle-features %) lifecycle-features))
+          :let [mp       (meta/updated-metadata-provider assoc :features features)
+                analysis (assoc (make-lifecycle-analysis)
+                                :base-query (lib/query mp (lib.metadata/table mp (meta/id :orders))))]]
+    (testing (str "a database with only " features " refuses lifecycle")
+      (is (=? {:status-code 400, :missing-features seq}
+              (try (analysis/->mbql analysis) nil
+                   (catch #?(:clj Exception :cljs js/Error) e (ex-data e))))))))

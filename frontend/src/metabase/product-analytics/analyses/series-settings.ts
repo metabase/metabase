@@ -1,6 +1,8 @@
 import { t } from "ttag";
 
 import { color } from "metabase/ui/colors";
+import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
+import type { AnalysisDisplayInfo } from "metabase-lib/analysis";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type { VisualizationSettings } from "metabase-types/api";
 
@@ -11,38 +13,40 @@ const SERIES_COLOR_NAME = "accent0";
 /** The key of the one color a chart with a single series lets the user pick. */
 const SERIES_COLOR_KEY = "series";
 
+/** Chart settings for a palette color, which follow the active palette. */
+export const getColorSettings = (
+  colorName: MetabaseAccentColorKey,
+): { color: string; color_name: MetabaseAccentColorKey } => ({
+  color: color(colorName),
+  color_name: colorName,
+});
+
+type PickedColors = AnalysisDisplayInfo["display.colors"];
+
 /**
- * The color of a single series: the one the user picked. Without one, the one
- * color product analytics charts share, rather than one hashed from the
- * series's name; the color name keeps it following the active palette.
+ * The color of a single series. Unless the user picked a color, every product
+ * analytics chart uses the same default, instead of a color based on the
+ * series's name.
  */
-const getSeriesColor = (
-  colors: Record<string, string>,
-): { color: string; color_name?: string } => {
-  const pickedColor = colors[SERIES_COLOR_KEY];
-  return pickedColor !== undefined
-    ? { color: pickedColor }
-    : { color: color(SERIES_COLOR_NAME), color_name: SERIES_COLOR_NAME };
-};
+const getSeriesColorName = (colors: PickedColors): MetabaseAccentColorKey =>
+  colors[SERIES_COLOR_KEY] ?? SERIES_COLOR_NAME;
 
 /** A metric as a chart's single series, in the series's color. */
 export const getSeriesSettings = (
   metric: string,
   title: string,
-  colors: Record<string, string>,
+  colors: PickedColors,
 ): Pick<VisualizationSettings, "series_settings"> => ({
   series_settings: {
-    [metric]: { title, ...getSeriesColor(colors) },
+    [metric]: { title, ...getColorSettings(getSeriesColorName(colors)) },
   },
 });
 
 /** The color slot of a chart with a single series. */
-export const getSeriesColorSlot = (
-  colors: Record<string, string>,
-): ColorSlot => ({
+export const getSeriesColorSlot = (colors: PickedColors): ColorSlot => ({
   key: SERIES_COLOR_KEY,
   label: t`Color`,
-  color: getSeriesColor(colors).color,
+  colorName: getSeriesColorName(colors),
 });
 
 /** Axis titles, in place of the result's column names. */

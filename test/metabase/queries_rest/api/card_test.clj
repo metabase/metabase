@@ -6696,6 +6696,11 @@
 (defn- column-key [query column-name]
   (lib.metadata.column/column-unique-key (returned-column query column-name)))
 
+(defn- analysis-drivers
+  "The drivers that say they can run analyses of `kind`."
+  [kind]
+  (apply mt/normal-drivers-with-feature (lib.analysis/required-features kind)))
+
 (defn- orders-habit-analysis
   "A Habit analysis of the orders table, as a request sends it."
   []
@@ -6819,8 +6824,8 @@
             display        {:display.settings {:graph.show_values true
                                                :graph.goal_value  5
                                                :column_settings   {column-setting {:number_style "percent"}}}
-                            :display.colors   {:series "#EF8C8C"
-                                               :step.0 "#509EE3"}}
+                            :display.colors   {:series "accent3"
+                                               :step.0 "accent1"}}
             analysis       (merge (orders-habit-analysis) display)
             display-of     (fn [card]
                              (select-keys (:product_analysis card) (keys display)))
@@ -6845,10 +6850,10 @@
           (mt/user-http-request :crowberto :put 200 card-url
                                 {:product_analysis (apply dissoc analysis (keys display))})
           (is (= {} (fetch-display))))
-        (testing "a color that isn't a string is dropped"
+        (testing "a color that isn't in the palette is dropped"
           (mt/user-http-request :crowberto :put 200 card-url
-                                {:product_analysis (assoc analysis :display.colors {:series 1, :step.0 "#509EE3"})})
-          (is (= {:step.0 "#509EE3"} (:display.colors (fetch-display)))))
+                                {:product_analysis (assoc analysis :display.colors {:series "#EF8C8C", :step.0 "accent1"})})
+          (is (= {:step.0 "accent1"} (:display.colors (fetch-display)))))
         (testing "they don't change the card's query"
           (is (=? {:status "completed"}
                   (mt/user-http-request :crowberto :post 202 (str card-url "/query")))))))))
@@ -6866,9 +6871,9 @@
     (mt/with-model-cleanup [:model/Card]
       (let [card-id  (create-analysis-card! (assoc (orders-habit-analysis)
                                                    :display.settings {:graph.show_values true}
-                                                   :display.colors   {:series "#EF8C8C"}))
+                                                   :display.colors   {:series "accent3"}))
             analysis (t2/select-one-fn :product_analysis :model/Card :id card-id)]
-        (is (= {"series" "#EF8C8C"} (:display.colors analysis)))
+        (is (= {"series" "accent3"} (:display.colors analysis)))
         (is (nil? (mr/explain :metabase.lib.analysis/analysis analysis)))))))
 
 (deftest run-product-analysis-without-its-person-column-test
@@ -6902,7 +6907,7 @@
     (mt/with-model-cleanup [:model/Card]
       (let [first-analysis (assoc (orders-habit-analysis)
                                   :display.settings {:graph.show_values true}
-                                  :display.colors   {:series "#EF8C8C"})
+                                  :display.colors   {:series "accent3"})
             card-id        (create-analysis-card! first-analysis)
             first-name     (t2/select-one-fn :name :model/Card :id card-id)
             first-revision (t2/select-one :model/Revision :model "Card" :model_id card-id {:order-by [[:id :asc]]})]
@@ -6911,7 +6916,7 @@
                                :product_analysis (assoc (orders-habit-analysis)
                                                         :granularity      "week"
                                                         :display.settings {:graph.show_values false}
-                                                        :display.colors   {:series "#000000"})})
+                                                        :display.colors   {:series "accent5"})})
         (mt/user-http-request :crowberto :post 200 "revision/revert"
                               {:entity "card" :id card-id :revision_id (:id first-revision)})
         (testing "a revert restores the card's name"
@@ -6924,7 +6929,7 @@
                    :columns.person    (:columns.person first-analysis)
                    :columns.timestamp (:columns.timestamp first-analysis)
                    :display.settings  {:graph.show_values true}
-                   :display.colors    {"series" "#EF8C8C"}}
+                   :display.colors    {"series" "accent3"}}
                   (t2/select-one-fn :product_analysis :model/Card :id card-id))))
         (testing "the restored analysis runs"
           (is (=? {:status "completed"}
@@ -7015,9 +7020,7 @@
           retained))]))
 
 (deftest product-analysis-cohorts-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime
-                                                   :date-arithmetics/expression-amount)
+  (mt/test-drivers (analysis-drivers :cohorts)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [base-query (:base_query (orders-cohorts-analysis))
@@ -7162,9 +7165,7 @@
                                              :product_analysis (assoc (orders-cohorts-analysis) :granularity "year"))))))))))
 
 (deftest product-analysis-cohorts-row-limit-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime
-                                                   :date-arithmetics/expression-amount)
+  (mt/test-drivers (analysis-drivers :cohorts)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [card-id     (create-analysis-card! (orders-cohorts-analysis))
@@ -7221,9 +7222,7 @@
                     (is (apply >= (map (comp month-number first) all-cells)))))))))))))
 
 (deftest product-analysis-cohorts-table-id-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime
-                                                   :date-arithmetics/expression-amount)
+  (mt/test-drivers (analysis-drivers :cohorts)
     (mt/with-model-cleanup [:model/Card]
       (let [card-id (create-analysis-card! (orders-cohorts-analysis))]
         (testing "a saved Cohorts analysis is on its events table, though its query starts at a row generator"
@@ -7274,9 +7273,7 @@
 
 (deftest product-analysis-cohorts-future-events-test
   (testing "events in the future, like a simulation's, are analyzed like those in the past"
-    (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                     :expressions/datetime
-                                                     :date-arithmetics/expression-amount)
+    (mt/test-drivers (analysis-drivers :cohorts)
       (let [orders-query (:base_query (orders-cohorts-analysis))
             column       (fn [column-name] (returned-column orders-query column-name))
             orders       (mt/rows (qp/process-query
@@ -7312,9 +7309,7 @@
                  (cells {:date-range bounded, :cohorts.show-empty-periods true}))))))))
 
 (deftest product-analysis-cohorts-drill-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime
-                                                   :date-arithmetics/expression-amount)
+  (mt/test-drivers (analysis-drivers :cohorts)
     (let [base-query (:base_query (orders-cohorts-analysis))
           state      (fn [return-rule date-range drill]
                        (orders-cohorts-state {:cohorts.return-rule return-rule
@@ -7379,9 +7374,7 @@
             (is (== retained (count people)))))))))
 
 (deftest product-analysis-cohorts-by-date-timezone-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime
-                                                   :date-arithmetics/expression-amount)
+  (mt/test-drivers (analysis-drivers :cohorts)
     (doseq [timezone    ["UTC" "America/Los_Angeles" "Asia/Tokyo"]
             ;; ClickHouse can't run a Cohorts analysis by week or month in a report timezone: it truncates to a `Date`,
             ;; which the driver then tries to convert to that timezone.
@@ -7450,9 +7443,7 @@
        (/ retained (count observed))])))
 
 (deftest product-analysis-cohorts-breakout-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime
-                                                   :date-arithmetics/expression-amount)
+  (mt/test-drivers (analysis-drivers :cohorts)
     (let [base-query  (:base_query (orders-cohorts-analysis))
           column      (fn [column-name] (returned-column base-query column-name))
           state       (fn [return-rule breakout drill]
@@ -7526,7 +7517,7 @@
           (is (= people (reduce + (vals sizes)))))))))
 
 (deftest product-analysis-habit-extraction-breakout-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries :expressions :window-functions)
+  (mt/test-drivers (analysis-drivers :habit)
     (testing "a Habit analysis broken out by the day of the week runs, with the days as integers"
       (let [{:keys [base_query] :as analysis} (orders-habit-analysis)
             rows (mt/rows (qp/process-query
@@ -7546,7 +7537,7 @@
         (is (<= 2 (count (distinct (map first rows))) 7))))))
 
 (deftest product-analysis-habit-breakout-value-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries :expressions :window-functions)
+  (mt/test-drivers (analysis-drivers :habit)
     (testing "a Habit analysis puts a person in the group of their first order that has a value"
       (let [{:keys [base_query] :as analysis} (orders-habit-analysis)
             column   (fn [column-name] (returned-column base_query column-name))
@@ -7569,6 +7560,356 @@
                          (update sizes (rounded group) (fnil + 0) (long people)))
                        {}
                        rows)))))))
+
+(defn- orders-lifecycle-analysis
+  "A Lifecycle analysis of the orders table by month, as a request sends it."
+  []
+  (-> (orders-habit-analysis)
+      (dissoc :habit.values)
+      (assoc :kind            "lifecycle"
+             :granularity     "month"
+             :lifecycle.shown ["new" "returning" "resurrected" "dormant"])))
+
+(defn- period-start
+  "The first day of the period of `granularity` that `date` is in. Weeks start on Sunday."
+  [date granularity]
+  (case granularity
+    :day   date
+    :week  (t/adjust date :previous-or-same-day-of-week :sunday)
+    :month (t/adjust date :first-day-of-month)))
+
+(defn- shown-group
+  "The group of a person with `events`: the value of the first one that has one in the periods shown, or else of the
+  last one before them."
+  [events]
+  (let [{:keys [shown before]} (group-by :side (sort-by :timestamp (filter (comp some? :value) events)))]
+    (:value (or (first shown) (last before)))))
+
+(defn- expected-lifecycle
+  "The result a Lifecycle analysis has for `orders`, rows of person, timestamp and a value, as a map of
+  `[group period state]` to the amount. This works it out in memory, without the planner.
+
+  `start` and `end` are the first and the last day of the range, if it has them. `amount` is what the values of a
+  person's orders in one period add to the bar, and `group?` whether the value is a breakout's."
+  [orders granularity {:keys [start end amount group?] :or {amount (constantly 1)}}]
+  (let [next-period  #(u.date/add % granularity 1)
+        before?      #(boolean (and start (not (t/after? (next-period %) start))))
+        after?       #(boolean (and end (t/after? % end)))
+        shown?       #(not (or (before? %) (after? %)))
+        events       (for [[person timestamp value] orders
+                           :let [period (period-start (t/local-date (subs timestamp 0 10)) granularity)]]
+                       {:person person, :timestamp timestamp, :value value, :period period
+                        :side   (cond (before? period) :before, (after? period) :after, :else :shown)})
+        last-period  (apply t/max (map :period events))]
+    (->> (for [[_person events]     (group-by :person events)
+               :let                 [by-period (into (sorted-map) (group-by :period events))
+                                     amount-in #(amount (map :value (by-period %)))
+                                     group     (when group? (shown-group events))]
+               [previous period nxt] (partition 3 1 (concat [nil] (keys by-period) [nil]))
+               [period state amount] [[period
+                                       (cond
+                                         (nil? previous)                   "new"
+                                         (= (next-period previous) period) "returning"
+                                         :else                             "resurrected")
+                                       (amount-in period)]
+                                      (when (and (not= nxt (next-period period))
+                                                 (t/before? period last-period))
+                                        [(next-period period) "dormant" (- (amount-in period))])]
+               :when                (and period (shown? period))]
+           {[group period state] amount})
+         (apply merge-with +))))
+
+(defn- comparable-lifecycle
+  "`rows` of a Lifecycle analysis as [[expected-lifecycle]] has them. A group that is a number is [[rounded]], and one
+  that is a time is a date."
+  [rows]
+  (into {}
+        (for [row rows
+              :let [[value state period group] (reverse row)]]
+          [[(if (string? group) (t/local-date (subs group 0 10)) (rounded group))
+            (t/local-date (subs period 0 10))
+            state]
+           (long value)])))
+
+(deftest product-analysis-lifecycle-test
+  (mt/test-drivers (analysis-drivers :lifecycle)
+    (mt/with-full-data-perms-for-all-users!
+      (mt/with-model-cleanup [:model/Card]
+        (let [base-query (:base_query (orders-lifecycle-analysis))
+              column     (fn [column-name] (returned-column base-query column-name))
+              created-at (column "CREATED_AT")
+              orders-of  (fn [query column-name]
+                           (mt/rows (qp/process-query
+                                     (lib/with-fields query (map column ["USER_ID" "CREATED_AT" column-name])))))
+              orders     (orders-of base-query "PRODUCT_ID")
+              run        (fn [settings]
+                           (let [card-id (create-analysis-card! (merge (orders-lifecycle-analysis) settings))]
+                             (:data (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id)))))
+              result     (comp comparable-lifecycle :rows run)
+              mid-period {:start (t/local-date "2018-02-14"), :end (t/local-date "2018-07-18")}]
+          (doseq [granularity [:day :week :month]]
+            (testing (str "by " (name granularity))
+              (is (= (expected-lifecycle orders granularity {})
+                     (result {:granularity (name granularity)})))
+              (testing "a period only partly in the range counts everyone active in it"
+                (is (= (expected-lifecycle orders granularity mid-period)
+                       (result {:granularity (name granularity)
+                                :date_range  (lib/between created-at "2018-02-14" "2018-07-18")}))))
+              (testing "the period tells its unit, which the chart steps by"
+                (is (=? [{:name #"(?i)period", :unit (name granularity)}
+                         {:name #"(?i)state"}
+                         {:name #"(?i)value"}]
+                        (:cols (run {:granularity (name granularity)})))))))
+          (testing "the rows are in the order of their period"
+            (let [periods (map first (:rows (run {})))]
+              (is (= (sort periods) periods))))
+          (testing "a range that is open on a side"
+            (is (= (expected-lifecycle orders :month {:start (t/local-date "2018-02-15")})
+                   (result {:date_range (lib/> created-at "2018-02-14")})))
+            (is (= (expected-lifecycle orders :month {:end (t/local-date "2018-02-14")})
+                   (result {:date_range (lib/< created-at "2018-02-15")})))
+            (testing "at a time of day"
+              (is (= (expected-lifecycle orders :month {:start (t/local-date "2018-02-28")})
+                     (result {:date_range (lib/> (lib/with-temporal-bucket created-at :minute) "2018-02-28T10:30")})))))
+          (testing "the states the chart hides are in the result too"
+            (is (= (expected-lifecycle orders :month {})
+                   (result {:lifecycle.shown ["new"]}))))
+          (testing "nobody is dormant after the last period anyone was active in"
+            (let [cells (keys (result {}))]
+              (is (= (apply t/max (for [[_group period state] cells, :when (not= state "dormant")] period))
+                     (apply t/max (map second cells))))))
+          (testing "a period nobody did anything in has the people who went quiet, and the one after it has no rows"
+            (let [gappy (lib/filter base-query (lib/or (lib/< created-at "2018-01-01")
+                                                       (lib/>= created-at "2018-04-01")))
+                  cells (result {:base_query gappy})]
+              (is (= (expected-lifecycle (orders-of gappy "PRODUCT_ID") :month {})
+                     cells))
+              (is (= {"2018-01-01" #{"dormant"}, "2018-04-01" #{"new" "resurrected"}}
+                     (-> (group-by (comp str second) (keys cells))
+                         (select-keys ["2018-01-01" "2018-02-01" "2018-03-01" "2018-04-01"])
+                         (update-vals #(into #{} (map peek) %)))))))
+          (testing "only the active event counts"
+            (is (= (expected-lifecycle (filter #(> (nth % 2) 4) (orders-of base-query "QUANTITY")) :month {})
+                   (result {:lifecycle.active {:name "Big order", :conditions [(lib/> (column "QUANTITY") 4)]}}))))
+          (testing "counting events"
+            (is (= (expected-lifecycle orders :month (assoc mid-period :amount count))
+                   (result {:counting "event", :date_range (lib/between created-at "2018-02-14" "2018-07-18")}))))
+          (testing "counting sessions, with an order's product in place of one"
+            (is (= (expected-lifecycle orders :month {:amount (comp count distinct)})
+                   (result {:counting "session", :columns.session (column-key base-query "PRODUCT_ID")}))))
+          (testing "rows without a person are left out"
+            (let [nameless (-> base-query
+                               (lib/expression "person" (lib/case [[(lib/> (column "QUANTITY") 2) (column "USER_ID")]]))
+                               lib/append-stage)]
+              (is (= (expected-lifecycle (filter #(> (nth % 2) 2) (orders-of base-query "QUANTITY")) :month {})
+                     (result {:base_query        nameless
+                              :date_range        (lib/time-interval (returned-column nameless "CREATED_AT") -100 :year)
+                              :columns.person    (column-key nameless "person")
+                              :columns.timestamp (column-key nameless "CREATED_AT")}))))))))))
+
+(deftest product-analysis-lifecycle-breakout-test
+  (mt/test-drivers (analysis-drivers :lifecycle)
+    (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)
+          column     (fn [column-name] (returned-column base_query column-name))
+          created-at (column "CREATED_AT")
+          result     (fn [settings]
+                       (mt/rows (qp/process-query
+                                 (lib.analysis/->mbql
+                                  (merge {:kind              :lifecycle
+                                          :counting          :person
+                                          :base-query        base_query
+                                          :columns.person    (:columns.person analysis)
+                                          :columns.timestamp (:columns.timestamp analysis)
+                                          :granularity       :month
+                                          :breakout          (lib/ref (column "DISCOUNT"))}
+                                         settings)))))
+          all-orders (mt/rows (qp/process-query
+                               (lib/with-fields base_query
+                                 (map column ["USER_ID" "CREATED_AT" "DISCOUNT" "QUANTITY"]))))
+          ;; Orders as [[expected-lifecycle]] takes them, with the group that `group-of` gives for each.
+          in-groups  (fn [group-of orders]
+                       (for [[person timestamp :as order] orders]
+                         [person timestamp (group-of order)]))
+          discount   (fn [[_person _timestamp discount]] (rounded discount))
+          date       (fn [[_person timestamp]] (t/local-date (subs timestamp 0 10)))
+          orders     (in-groups discount all-orders)]
+      (doseq [granularity [:day :week :month]
+              :let        [expected (expected-lifecycle orders granularity
+                                                        {:start  (t/local-date "2018-02-14")
+                                                         :end    (t/local-date "2018-07-18")
+                                                         :group? true})
+                           rows     (result {:granularity granularity
+                                             :date-range  (lib/between created-at "2018-02-14" "2018-07-18")})]]
+        (testing (str "by " (name granularity)
+                      ", a person is in the group of their first value in the range, or else the last one before it")
+          (is (= expected (comparable-lifecycle rows)))
+          (testing "one group is the people without a value"
+            (is (contains? (into #{} (map first) (keys expected)) nil)))
+          (testing "the groups add up to the result without a breakout"
+            (is (= (expected-lifecycle orders granularity {:start (t/local-date "2018-02-14")
+                                                           :end   (t/local-date "2018-07-18")})
+                   (reduce (fn [acc [[_group & cell] value]]
+                             (update acc (into [nil] cell) (fnil + 0) value))
+                           {}
+                           (comparable-lifecycle rows)))))))
+      (testing "without a date range, a person is in the group of their first value"
+        (doseq [[description breakout group-of]
+                [["a column" (lib/ref (column "DISCOUNT")) discount]
+                 ["a month"
+                  (lib/with-temporal-bucket (lib/ref created-at) :month)
+                  #(period-start (date %) :month)]
+                 ["a day of the week, from Sunday"
+                  (lib/with-temporal-bucket (lib/ref created-at) :day-of-week)
+                  #(rounded (inc (mod (t/as (date %) :day-of-week) 7)))]
+                 ["a bin"
+                  (lib/with-binning (lib/ref (column "QUANTITY")) {:strategy :num-bins, :num-bins 10})
+                  (fn [[_person _timestamp _discount quantity]] (rounded (* 10 (quot (long quantity) 10))))]]]
+          (testing (str "broken out by " description)
+            (is (= (expected-lifecycle (in-groups group-of all-orders) :month {:group? true})
+                   (comparable-lifecycle (result {:breakout breakout})))))))
+      (testing "only the active event gives a person their group"
+        (is (= (expected-lifecycle (in-groups discount (filter #(> (nth % 3) 4) all-orders)) :month {:group? true})
+               (comparable-lifecycle
+                (result {:lifecycle.active {:name "Big order", :conditions [(lib/> (column "QUANTITY") 4)]}}))))))))
+
+(deftest product-analysis-lifecycle-drill-test
+  (mt/test-drivers (analysis-drivers :lifecycle)
+    (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)
+          state (fn [settings]
+                  (merge {:kind              :lifecycle
+                          :counting          :person
+                          :base-query        base_query
+                          :columns.person    (:columns.person analysis)
+                          :columns.timestamp (:columns.timestamp analysis)
+                          :granularity       :month}
+                         settings))]
+      (doseq [[description settings] {"people"              {:date-range (lib/between (returned-column base_query "CREATED_AT")
+                                                                                      "2018-02-14" "2018-07-18")}
+                                      "people, by week"     {:granularity :week}
+                                      "events"              {:counting :event}
+                                      "people, broken out"  {:breakout (lib/ref (returned-column base_query "QUANTITY"))}}
+              :let                   [cells-query (lib.analysis/->mbql (state settings))
+                                      columns     (map :name (lib/returned-columns cells-query))
+                                      cells       (mt/rows (qp/process-query cells-query))]
+              lifecycle-state        ["new" "returning" "resurrected" "dormant"]
+              :let                   [cell       (last (filter #(= lifecycle-state (peek (pop (vec %)))) cells))
+                                      dimensions (for [[column-name value] (butlast (map vector columns cell))]
+                                                   {:column (column-key cells-query column-name), :value value})
+                                      result     (qp/process-query
+                                                  (lib.analysis/->mbql
+                                                   (state (assoc settings
+                                                                 :drill {:type :actors, :dimensions dimensions}))))
+                                      column-of  (fn [column-name]
+                                                   (let [i (u/index-of #(= column-name (u/upper-case-en (:name %)))
+                                                                       (mt/cols result))]
+                                                     (map #(nth % i) (mt/rows result))))]]
+        (testing (str "counting " description ", a drill into " lifecycle-state " lists the people in the bar")
+          (is (some? cell))
+          (is (apply distinct? (column-of "USER_ID")))
+          (if (= (:counting settings) :event)
+            (is (== (last cell) (reduce + (column-of "EVENTS"))))
+            (is (== (abs (last cell)) (count (mt/rows result))))))))))
+
+(deftest product-analysis-lifecycle-timezone-test
+  (mt/test-drivers (disj (analysis-drivers :lifecycle)
+                         ;; It can't run an analysis by week or month in a report timezone: it truncates to a `Date`,
+                         ;; which the driver then tries to convert to that timezone.
+                         :clickhouse)
+    (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)]
+      (doseq [timezone    ["America/Los_Angeles" "Asia/Tokyo"]
+              granularity [:day :week :month]]
+        (testing (str "by " (name granularity) " in " timezone)
+          (mt/with-report-timezone-id! timezone
+            (let [orders (mt/rows (qp/process-query
+                                   (lib/with-fields base_query (map #(returned-column base_query %)
+                                                                    ["USER_ID" "CREATED_AT" "PRODUCT_ID"]))))
+                  rows   (mt/rows (qp/process-query
+                                   (lib.analysis/->mbql
+                                    {:kind              :lifecycle
+                                     :counting          :person
+                                     :base-query        base_query
+                                     ;; The clocks in Los Angeles change on March 10.
+                                     :date-range        (lib/between (returned-column base_query "CREATED_AT")
+                                                                     "2019-02-01" "2019-04-30")
+                                     :columns.person    (:columns.person analysis)
+                                     :columns.timestamp (:columns.timestamp analysis)
+                                     :granularity       granularity})))]
+              (is (= (expected-lifecycle orders granularity {:start (t/local-date "2019-02-01")
+                                                             :end   (t/local-date "2019-04-30")})
+                     (comparable-lifecycle rows))))))))))
+
+(deftest product-analysis-lifecycle-relative-date-range-test
+  (mt/test-drivers (analysis-drivers :lifecycle)
+    (testing "a range relative to now, with events before, in and after it"
+      (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)
+            today      (t/local-date (t/zone-id "UTC"))
+            ;; The orders are from 2016 to 2020.
+            base-query (-> base_query
+                           (lib/expression "recent" (lib/datetime-add (returned-column base_query "CREATED_AT")
+                                                                      (- (t/as today :year) 2018)
+                                                                      :year))
+                           lib/append-stage)
+            column     (fn [column-name] (returned-column base-query column-name))
+            orders     (mt/rows (qp/process-query
+                                 (lib/with-fields base-query (map column ["USER_ID" "recent" "PRODUCT_ID"]))))]
+        (doseq [granularity [:day :week :month]
+                :let        [this-period (period-start today granularity)]
+                [description date-range range-of-days]
+                [["the past 3 periods"
+                  (lib/time-interval (column "recent") -3 granularity)
+                  {:start (u.date/add this-period granularity -3), :end (t/minus this-period (t/days 1))}]
+                 ["the past 30 days"
+                  (lib/time-interval (column "recent") -30 :day)
+                  {:start (t/minus today (t/days 30)), :end (t/minus today (t/days 1))}]
+                 ["this period"
+                  (lib/time-interval (column "recent") :current granularity)
+                  {:start this-period, :end this-period}]]]
+          (testing (str "by " (name granularity) ", " description)
+            (is (= (expected-lifecycle orders granularity range-of-days)
+                   (comparable-lifecycle
+                    (mt/rows (qp/process-query
+                              (lib.analysis/->mbql
+                               {:kind              :lifecycle
+                                :counting          :person
+                                :base-query        base-query
+                                :date-range        date-range
+                                :columns.person    (:columns.person analysis)
+                                :columns.timestamp (column-key base-query "recent")
+                                :granularity       granularity}))))))))))))
+
+(deftest product-analysis-lifecycle-date-column-test
+  (mt/test-drivers (analysis-drivers :lifecycle)
+    (testing "the Event time column can be a date, and the Person column a string"
+      (let [mp         (mt/metadata-provider)
+            base-query (lib/query mp (lib.metadata/table mp (mt/id :people)))
+            column     (fn [column-name] (returned-column base-query column-name))
+            people     (mt/rows (qp/process-query
+                                 (lib/with-fields base-query (map column ["STATE" "BIRTH_DATE" "ID"]))))]
+        (doseq [granularity [:day :week :month]]
+          (testing (str "by " (name granularity))
+            (is (= (expected-lifecycle people granularity {:start (t/local-date "1980-02-14")
+                                                           :end   (t/local-date "1981-07-18")})
+                   (comparable-lifecycle
+                    (mt/rows (qp/process-query
+                              (lib.analysis/->mbql
+                               {:kind              :lifecycle
+                                :counting          :person
+                                :base-query        base-query
+                                :date-range        (lib/between (column "BIRTH_DATE") "1980-02-14" "1981-07-18")
+                                :columns.person    (column-key base-query "STATE")
+                                :columns.timestamp (column-key base-query "BIRTH_DATE")
+                                :granularity       granularity}))))))))))))
+
+(deftest product-analysis-lifecycle-unsupported-database-test
+  (mt/test-drivers (mt/normal-driver-select {:-features [:stage-ctes]})
+    (mt/with-model-cleanup [:model/Card]
+      (testing "a database without what Lifecycle needs refuses it when the analysis is saved"
+        (is (= "This database doesn't support this kind of analysis."
+               (mt/user-http-request :crowberto :post 400 "card"
+                                     (-> (card-with-name-and-query (mt/random-name) {})
+                                         (dissoc :dataset_query)
+                                         (assoc :type             "product-analysis"
+                                                :product_analysis (orders-lifecycle-analysis))))))))))
 
 (deftest ^:parallel product-analysis-date-range-bounds-test
   (testing "the planner finds the bounds of the date ranges the API turns into conditions"

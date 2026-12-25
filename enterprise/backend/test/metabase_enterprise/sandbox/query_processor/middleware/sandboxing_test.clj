@@ -22,9 +22,11 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
+   [metabase.lib.util :as lib.util]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.cache-test :as cache-test]
    [metabase.query-processor.middleware.permissions :as qp.perms]
@@ -279,6 +281,114 @@
           (is (= [(mt/id :venues)]
                  (sandboxed-tables (lib/wrap-as-cte (lib/union-all [(just-id venues) (just-id checkins)])
                                                     "events")))))))))
+
+(defn- venues-query-sandbox-def
+  "A sandbox on VENUES that reads them with `query`, and returns those whose PRICE equals the user's login attribute
+  `price`, which is 1."
+  [query]
+  {:gtaps      {:venues {:query      query
+                         :remappings {:price ["dimension" [:field (mt/id :venues :price) nil]]}}}
+   :attributes {"price" "1"}})
+
+(defn- venues-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+
+(defn- queries-of-venues
+  "Queries that return one row for each venue, by what they read."
+  []
+  (let [venues  (venues-query)
+        id      (comp first lib/returned-columns)
+        join-on (fn [query joined]
+                  (lib/join query (-> (lib/join-clause joined [(lib/= (id query) (id joined))] :inner-join)
+                                      (lib/with-join-fields :none))))
+        mp      (lib.tu/mock-metadata-provider
+                 (mt/metadata-provider)
+                 {:cards [{:id 1, :name "Venues", :database-id (mt/id), :dataset-query venues}
+                          {:id 2, :name "CTE", :database-id (mt/id), :dataset-query (lib/wrap-as-cte venues "a")}]})
+        card    #(lib/query mp (lib.metadata/card mp %))]
+    {"the table"                                       venues
+     "the table joined to itself"                      (join-on venues venues)
+     "the table in a CTE named like the sandbox's CTE" (lib/wrap-as-cte venues "a")
+     "the table in a union"                            (lib/wrap-as-cte (lib/union [venues venues]) "a")
+     "a card"                                          (card 1)
+     "a card joined to itself"                         (join-on (card 1) (card 1))
+     "a card whose query declares a CTE"               (card 2)}))
+
+(deftest sandbox-query-with-ctes-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :left-join], :+parent :sql})
+    (testing "a sandbox can have a query that declares CTEs (QUE-1512)"
+      (met/with-gtaps! (venues-query-sandbox-def (reduce lib/wrap-as-cte (venues-query) ["a" "b"]))
+        (doseq [[label query] (queries-of-venues)]
+          (testing (str "when the user's query reads " label)
+            (is (= 22 (count (mt/rows (qp/process-query query)))))))
+        (testing "the CTEs of a sandbox are not mixed up with CTEs of the user's query that have the same :lib/uuid"
+          (let [card-id       (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues))
+                sandbox-query (t2/select-one-fn :dataset_query :model/Card :id card-id)
+                one-venue     (select-keys (lib/limit (venues-query) 1) [:lib/type :stages])
+                ctes          (mapv #(assoc % :query (lib.util/fresh-uuids one-venue))
+                                    (lib/ctes sandbox-query))]
+            (is (= 2 (count ctes)))
+            (is (= 22 (count (mt/rows (qp/process-query (assoc (venues-query) :ctes ctes))))))))))))
+
+(deftest sandbox-query-with-ctes-permissions-test
+  (testing "it makes no difference to permissions whether a sandbox reads its table in a CTE (QUE-1512)"
+    (letfn [(source-ids [sandbox-query-fn]
+              (met/with-gtaps! (venues-query-sandbox-def (sandbox-query-fn (venues-query)))
+                (update-vals (queries-of-venues)
+                             #(update-vals (query-perms/query->source-ids (qp.preprocess/preprocess %))
+                                           (fn [ids]
+                                             (if (= ids #{(mt/id :venues)}) :venues ids))))))]
+      (let [without-cte (source-ids identity)]
+        (is (= {:table-ids :venues, :table-query-ids :venues} (get without-cte "the table")))
+        (is (= {:table-ids :venues, :card-ids #{1}} (get without-cte "a card")))
+        (is (= {:table-ids :venues, :table-query-ids :venues} (get without-cte "the table in a union")))
+        (is (= without-cte (source-ids #(lib/wrap-as-cte % "a"))))
+        (is (= without-cte (source-ids #(lib/wrap-as-cte (lib/union [% %]) "a"))))))))
+
+(defn- venues-joining-categories-cte
+  "Queries of VENUES that inner join a CTE that reads CATEGORIES, by where they declare the CTE."
+  []
+  (let [venues     (venues-query)
+        mp         (mt/metadata-provider)
+        categories (lib/wrap-as-cte (lib/query mp (lib.metadata/table mp (mt/id :categories))) "c")
+        with-cte   (assoc venues :ctes (lib/ctes categories))
+        cte        (last (lib/ctes with-cte))
+        join-on    (fn [query joined id]
+                     (lib/join query (-> (lib/join-clause joined
+                                                          [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                                  id)]
+                                                          :inner-join)
+                                         (lib/with-join-fields :none))))]
+    {"the query" (join-on with-cte cte (first (lib/returned-columns with-cte cte)))
+     "the join"  (join-on venues categories (first (lib/returned-columns categories)))}))
+
+(deftest sandbox-with-cte-on-another-sandboxed-table-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :left-join], :+parent :sql})
+    (testing "a sandboxed table is still sandboxed when the sandbox of another table reads it in a CTE"
+      (doseq [declared-in ["the query" "the join"]]
+        (testing (str "the CTE is declared in " declared-in)
+          (met/with-gtaps! {:gtaps      {:venues     {:query (get (venues-joining-categories-cte) declared-in)}
+                                         :categories {:remappings
+                                                      {:cat ["dimension" [:field (mt/id :categories :id) nil]]}}}
+                            :attributes {"cat" "50"}}
+            (is (= 10 (count (mt/rows (qp/process-query (venues-query))))))))))))
+
+(deftest sandbox-with-cte-on-table-without-query-permissions-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :left-join], :+parent :sql})
+    (testing "a sandbox reads a table in a CTE, and the user has no permissions to query that table"
+      (doseq [declared-in ["the query" "the join"]]
+        (testing (str "the CTE is declared in " declared-in)
+          (met/with-gtaps! {:gtaps {:venues {:query (get (venues-joining-categories-cte) declared-in)}}}
+            (testing "the user can query the sandboxed table"
+              (is (= 100 (count (mt/rows (qp/process-query (venues-query)))))))
+            (testing "the user's own query can't read the other table"
+              (doseq [[label query] (update-keys (venues-joining-categories-cte) #(str "in a CTE declared in " %))]
+                (testing label
+                  (is (thrown-with-msg?
+                       clojure.lang.ExceptionInfo
+                       #"You do not have permissions to run this query"
+                       (qp/process-query query))))))))))))
 
 (deftest middleware-native-query-test
   (testing "Make sure the middleware does the correct transformation given the GTAPs we have"

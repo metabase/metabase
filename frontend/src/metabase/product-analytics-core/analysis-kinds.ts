@@ -21,6 +21,7 @@ export const getAnalysisKindInfo = (
   match(kind)
     .returnType<AnalysisKindInfo>()
     .with("habit", () => ({ kind, name: t`Habit`, icon: "history" }))
+    .with("lifecycle", () => ({ kind, name: t`Lifecycle`, icon: "refresh" }))
     .with("cohorts", () => ({ kind, name: t`Cohort retention`, icon: "grid" }))
     .exhaustive();
 

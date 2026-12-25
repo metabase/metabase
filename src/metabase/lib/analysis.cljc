@@ -12,6 +12,7 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.lib.types.isa :as lib.types.isa]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -36,6 +37,11 @@
    [:name [:maybe :string]]
    [:conditions [:sequential {:min 1} ::lib.schema.expression/boolean]]])
 
+(mr/def ::color-name
+  "The name of a chart color in the palette, like \"accent0\" or \"accent-gray-light\"."
+  [:re {:error/message "must be the name of a palette color, like accent0"}
+   #"^accent(?:[0-7]|-gray)(?:-light|-dark)?$"])
+
 (mr/def ::analysis.common
   "What every kind of analysis has."
   [:map {:closed true}
@@ -48,8 +54,8 @@
    [:counting [:enum {:decode/normalize keyword} :person]]
    [:breakout {:optional true} [:maybe ::lib.schema/breakout]]
    [:drill {:optional true} [:maybe [:ref ::drill]]] ; never saved
-   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
-   ;; analysis's color slot.
+   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and palette colors by
+   ;; the analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
    [:display.colors {:optional true} [:map-of
                                       ;; The keys are color slot names like "series", so they are strings. The
@@ -57,7 +63,7 @@
                                       ;; with a picked color wouldn't match its own schema once it's read.
                                       {:decode/normalize #(cond-> % (map? %)
                                                                   (perf/update-keys lib.schema.common/normalize-string-key))}
-                                      :string :string]]])
+                                      :string [:ref ::color-name]]]])
 
 (mr/def ::analysis
   "An analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."
@@ -72,6 +78,18 @@
                [:granularity [:enum {:decode/normalize keyword} :day :week]]
                [:habit.active {:optional true} [:maybe [:ref ::event]]]
                [:habit.values [:enum {:decode/normalize keyword} :count :percent]]]]]
+   [:lifecycle [:merge
+                ::analysis.common
+                [:map {:closed true}
+                 [:kind [:= {:decode/normalize keyword} :lifecycle]]
+                 [:counting [:enum {:decode/normalize keyword} :person :session :event]]
+                 [:granularity [:enum {:decode/normalize keyword} :day :week :month]]
+                 ;; nil when the event table has no session column, so sessions can't be counted.
+                 [:columns.session {:optional true} [:maybe :string]]
+                 [:lifecycle.active {:optional true} [:maybe [:ref ::event]]]
+                 ;; The states the chart shows. The planner doesn't read it.
+                 [:lifecycle.shown [:sequential [:enum {:decode/normalize keyword}
+                                                 :new :returning :resurrected :dormant]]]]]]
    [:cohorts [:merge
               ::analysis.common
               [:map {:closed true}
@@ -94,23 +112,36 @@
    :display.colors   {}})
 
 (def ^:private defaults-by-kind
-  {:habit   {:granularity  :day
-             :habit.active nil
-             :habit.values :count}
-   :cohorts {:granularity                :week
-             :cohorts.start              nil
-             :cohorts.return             nil
-             :cohorts.return-rule        :exactly
-             :cohorts.show-empty-periods false
-             :cohorts.view               :table
-             :cohorts.lines              :each
-             :cohorts.x-axis             :since-start
-             :cohorts.values             :percent}})
+  {:habit     {:granularity  :day
+               :habit.active nil
+               :habit.values :count}
+   :lifecycle {:granularity      :week
+               :columns.session  nil
+               :lifecycle.active nil
+               :lifecycle.shown  [:new :returning :resurrected :dormant]}
+   :cohorts   {:granularity                :week
+               :cohorts.start              nil
+               :cohorts.return             nil
+               :cohorts.return-rule        :exactly
+               :cohorts.show-empty-periods false
+               :cohorts.view               :table
+               :cohorts.lines              :each
+               :cohorts.x-axis             :since-start
+               :cohorts.values             :percent}})
 
 (defn defaults
   "The settings a new analysis of `kind` starts with, apart from the ones that depend on its event table."
   [kind]
   (merge {:kind kind} common-defaults (get defaults-by-kind kind)))
+
+(defn default-date-range
+  "The date range a new analysis of `kind` starts with, as a condition on `timestamp-column`."
+  [kind timestamp-column]
+  (let [[value unit] (case kind
+                       :habit                [-90 :day]
+                       ;; They start by week, and the past 90 days usually starts and ends partway through one.
+                       (:lifecycle :cohorts) [-13 :week])]
+    (lib/relative-date-filter-clause timestamp-column value unit nil nil nil)))
 
 (defn- named [clause column-name]
   (lib.options/update-options clause assoc :name column-name))
@@ -282,17 +313,29 @@
                            visible)]
     (lib/with-fields query -1 kept)))
 
-(defn- add-breakout-window [query breakout person-column timestamp-column]
+(defn- breakout-values
+  "`breakout`, a breakout, as the plain column its values are in, without any temporal bucket or binning."
+  [breakout]
+  (-> breakout (lib/with-temporal-bucket nil) (lib/with-binning nil) lib/fresh-uuids))
+
+(defn- first-value-order
+  "The order that has the first row with a value of `breakout`, by `timestamp-column`, before any other."
+  [breakout timestamp-column]
+  ;; Not a bare `is-null`: SQL Server and Oracle can't sort by a condition.
+  [[(lib/case [[(lib/is-null (breakout-values breakout)) 1]] 0) :asc]
+   [(lib/ref timestamp-column) :asc]])
+
+(defn- add-first-breakout-value
+  "Adds an expression called \"breakout\" to `query`: in every row of a person, the first value of `breakout` among
+  that person's rows, in the order of `order-by`. Appends a stage, so that what follows can use it as a column."
+  [query breakout person-column order-by]
   ;; Any temporal bucket or binning on `breakout` should applied downstream where the actors stage groups by the
   ;; window's column, not inside the "breakout" expression.
-  (let [raw (-> breakout (lib/with-temporal-bucket nil) (lib/with-binning nil))
-        window (lib/window (lib/first-value raw)
+  (let [window (lib/window (lib/first-value (breakout-values breakout))
                            {:partition-by [(lib/ref person-column)]
-                            ;; Not a bare `is-null`: SQL Server and Oracle can't sort by a condition.
-                            :order-by [[(lib/case [[(lib/is-null (lib/fresh-uuids raw)) 1]] 0) :asc]
-                                       [(lib/ref timestamp-column) :asc]]
+                            :order-by     order-by
                             ;; Redshift has no default frame for an ordered window.
-                            :frame {:type :rows, :start :unbounded-preceding, :end :current-row}})]
+                            :frame        {:type :rows, :start :unbounded-preceding, :end :current-row}})]
     (-> query
         (lib/expression "breakout" window)
         (lib/append-stage))))
@@ -311,10 +354,10 @@
 (defn- add-breakout [query column-name source-ref]
   (lib/breakout query (breakout-column query column-name source-ref)))
 
-(defn- applied-again
-  "`source-ref`, a breakout, for a column that already holds its values: a stage before has broken out by it. A
-  truncation, like `:month`, gives the same values again and tells the result's readers the column's unit. An
-  extraction, like `:day-of-week`, gives integers, which it can't be taken from again, so it is left off."
+(defn- remove-extraction-bucket
+  "`source-ref`, a breakout, without its temporal bucket when that is an extraction, like `:day-of-week`. For breaking
+  out by a column that a stage before has bucketed already: an extraction can't be taken again from the integers it
+  gave. A truncation, like `:month`, stays: it gives the same values again and tells the result's readers the unit."
   [source-ref]
   (cond-> source-ref
     (contains? lib.schema.temporal-bucketing/datetime-integer-extraction-units
@@ -330,9 +373,11 @@
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
 (def ^:private features-by-kind
-  {:habit   [:nested-queries :expressions :window-functions]
-   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime
-             :date-arithmetics/expression-amount]})
+  {:habit     [:nested-queries :expressions :window-functions]
+   :lifecycle [:stage-ctes :set-operations/union-all :window-functions :expressions/datetime :date-arithmetics
+               :datetime-diff]
+   :cohorts   [:stage-ctes :row-generators :window-functions :expressions/datetime
+               :date-arithmetics/expression-amount]})
 
 (defn required-features
   "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."
@@ -378,8 +423,8 @@
   (let [{:keys [date-range timestamp-column person-column]} (resolve-inputs analysis)
         actors-query (-> (in-date-range base-query date-range)
                          (event-rows "habit.active" habit-active)
-                         (cond-> breakout (add-breakout-window breakout person-column
-                                                               timestamp-column))
+                         (cond-> breakout (add-first-breakout-value breakout person-column
+                                                                    (first-value-order breakout timestamp-column)))
                          (lib/aggregate (named (lib/distinct
                                                 (lib/with-temporal-bucket timestamp-column granularity))
                                                "periods"))
@@ -388,7 +433,7 @@
                          lib/append-stage)]
     (if drill
       (drill->mbql actors-query drill)
-      (let [breakout      (some-> breakout applied-again)
+      (let [breakout      (some-> breakout remove-extraction-bucket)
             percent-group (if breakout
                             [(lib/ref (breakout-column actors-query "breakout" breakout))]
                             [])]
@@ -506,8 +551,8 @@
     (lib/fresh-uuids bound)))
 
 (defn- observed-until
-  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]]: the last moment a
-  Cohorts analysis observes, unless its data ends earlier. It can be after now, like in a simulation's data."
+  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]]: the last moment an
+  analysis observes, unless its data ends earlier. It can be after now, like in a simulation's data."
   [{:keys [end]}]
   (lib/+ (range-moment end) (lib/interval -1 :second)))
 
@@ -599,7 +644,7 @@
   `breakout` in the first of their start events that has one, or nil when none has."
   [base-query person-column timestamp-column start breakout]
   (-> (event-rows base-query "cohorts.start" start)
-      (add-breakout-window breakout person-column timestamp-column)
+      (add-first-breakout-value breakout person-column (first-value-order breakout timestamp-column))
       (lib/breakout person-column)
       (add-breakout "breakout" breakout)))
 
@@ -788,7 +833,7 @@
         (lib/aggregate (named (lib// (lib/sum returned) (lib/count)) "retention"))
         ;; [[cohort-groups]] has put the breakout's binning on the groups. It can't go on again: a binning needs the
         ;; field's fingerprint, which the group lost on its way through the joins.
-        (add-breakout "cohort" (lib/with-binning (applied-again breakout) nil))
+        (add-breakout "cohort" (lib/with-binning (remove-extraction-bucket breakout) nil))
         (lib/breakout offset))))
 
 (defn- cohort-drill->mbql
@@ -866,6 +911,196 @@
                                  ;; oldest first.
                                  :newest-first? (not= view :curves))))
           (analysis-result :cohorts)))))
+
+(defn- one-sided-bounds
+  "The bounds of `date-range`, a condition on a temporal column of `query`, like [[date-range-bounds]] has them, but for
+  a range that is open on a side, which has no `:start` or no `:end`."
+  [query date-range]
+  (when-let [{:keys [operator with-time?]} (lib/specific-date-filter-parts query -1 date-range)]
+    (let [[_operator _options _column moment] date-range]
+      (case operator
+        :> {:start (lib/+ (lib/datetime moment) (lib/interval 1 (if with-time? :minute :day)))}
+        :< {:end moment}
+        nil))))
+
+(defn- range-conditions
+  "Conditions for where `period`, a column with the first moment of a period of `granularity`, lies to the date range
+  with the bounds `range-bounds`, as a map: it ends `:before` the range or `:not-before` it, and it starts `:after` the
+  range or `:not-after` it. Without the ones for a side the range is open on."
+  [period {:keys [start end], :as range-bounds} granularity]
+  (let [;; Its last moment, or its last day when the events only have dates. Not the first one after it: `>` a relative
+        ;; moment of a unit, like this week, is `>=` the unit after it.
+        until (lib/interval -1 (if (lib.types.isa/date-without-time? period) :day :second))
+        last-moment #(lib/+ (lib/datetime-add period 1 granularity) (lib/fresh-uuids until))]
+    (cond-> {}
+      start (assoc :before     (lib/< (last-moment) (range-moment start))
+                   :not-before (lib/>= (last-moment) (range-moment start)))
+      ;; Against the last moment of the range, not the first one after it: SQLite compares dates as strings, and a
+      ;; day comes before its own midnight.
+      end   (assoc :after      (lib/> period (observed-until range-bounds))
+                   :not-after  (lib/<= period (observed-until range-bounds))))))
+
+(defn- shown-conditions
+  "The [[range-conditions]] for a part of `period` to be in the date range: the result has a row for it only then."
+  [period range-bounds granularity]
+  (keep (range-conditions period range-bounds granularity) [:not-before :not-after]))
+
+(defn- shown-value-order
+  "The order that has the first row with a value of `breakout`, by `timestamp-column`, in the periods that are shown
+  before any other, then the last row with one before those periods."
+  [breakout timestamp-column range-bounds granularity]
+  (if (perf/empty? range-bounds)
+    (first-value-order breakout timestamp-column)
+    (let [period                 (lib/with-temporal-bucket timestamp-column granularity)
+          {:keys [before after]} (range-conditions period range-bounds granularity)
+          [shown & more]         (shown-conditions period range-bounds granularity)]
+      [[(lib/case (cond-> [[(lib/is-null (breakout-values breakout)) 2]]
+                    after  (conj [after 3])
+                    before (conj [before 1]))
+          0)
+        :asc]
+       ;; The same in every row that isn't shown, so the next one orders those.
+       [(lib/case [[(if more (apply lib/and shown more) shown) (lib/ref timestamp-column)]]) :asc]
+       [(lib/ref timestamp-column) :desc]])))
+
+(defn- session-column
+  "The Session column of a Lifecycle `analysis`. Throws when the base query lacks it."
+  [{:keys [base-query] session-column-key :columns.session}]
+  (or (some->> session-column-key (column/column-with-unique-key base-query))
+      (throw (ex-info (i18n/tru "Couldn''t find the Session column")
+                      {:status-code 400, :column session-column-key}))))
+
+(defn- lifecycle-amount
+  "What a Lifecycle `analysis` counts, as the aggregation of a person's events in a period that they add to a bar, or
+  nil when they add 1, for themselves."
+  [{:keys [counting] :as analysis}]
+  (case counting
+    :person  nil
+    :session (named (lib/distinct (session-column analysis)) "sessions")
+    :event   (named (lib/count) "events")))
+
+(defn- lifecycle-activity
+  "A row per person and period they were active in, from all the events of `analysis`, also those out of its date
+  range, with the columns person, `breakout` when it has a breakout, the period, and its [[lifecycle-amount]]
+  when it has one, in that order."
+  [{:keys [base-query granularity breakout] active :lifecycle.active, :as analysis}
+   {:keys [timestamp-column person-column]}
+   range-bounds]
+  (let [amount (lifecycle-amount analysis)]
+    (-> (event-rows base-query "lifecycle.active" active)
+        (lib/filter (lib/not-null person-column))
+        (cond-> breakout (add-first-breakout-value
+                          breakout person-column
+                          (shown-value-order breakout timestamp-column range-bounds granularity))
+                amount   (lib/aggregate amount))
+        (lib/breakout person-column)
+        (cond-> breakout (add-breakout "breakout" breakout))
+        (lib/breakout (lib/with-temporal-bucket timestamp-column granularity)))))
+
+(defn- lifecycle-columns
+  "The columns of `query`, a stage that reads the [[lifecycle-activity]] of `analysis`, as a map: `:person`, `:group`,
+  `:period` and `:amount`, of those it has, and `:more`, the columns added to them."
+  [query analysis]
+  (let [has-amount?       (some? (lifecycle-amount analysis))
+        [person & others] (lib/returned-columns query)
+        [group others]    (if (:breakout analysis) [(first others) (rest others)] [nil others])
+        [period & others] others
+        [amount more]     (if has-amount? [(first others) (rest others)] [nil others])]
+    {:person person, :group group, :period period, :amount amount, :more more}))
+
+(defn- lifecycle-window
+  "`function`, a window function, over the active periods of each person, in their order."
+  [function {:keys [person period]}]
+  (lib/window function {:partition-by [(lib/ref person)]
+                        :order-by     [[(lib/ref period) :asc]]}))
+
+(defn- lifecycle-states
+  "The person, their group when there is one, and `period`, `state` and `amount`, expressions, of each row of `query`,
+  whose [[lifecycle-columns]] are `columns`. The amount is named as in `columns`, or \"amount\" without one there."
+  [query {:keys [person group], :as columns} {:keys [period state amount]}]
+  (let [amount-name (:name (:amount columns) "amount")
+        query       (-> query
+                        (lib/expression "period" period)
+                        (lib/expression "state" state)
+                        (lib/expression amount-name amount))]
+    (lib/with-fields query (concat [person]
+                                   (when group [group])
+                                   (map #(lib/expression-ref query %) ["period" "state" amount-name])))))
+
+(defn- active-states
+  "The [[lifecycle-states]] of the periods in `activity`, the [[lifecycle-activity]] of `analysis`: a person is new in
+  the first period they were active in, returning when they were active in the period before too, and otherwise
+  resurrected."
+  [activity {:keys [granularity] :as analysis}]
+  (let [{:keys [period] :as columns} (lifecycle-columns activity analysis)
+        query (-> activity
+                  (lib/expression "previous" (lifecycle-window (lib/lag period) columns))
+                  lib/append-stage)
+        {:keys [period amount], [previous] :more, :as columns} (lifecycle-columns query analysis)]
+    (lifecycle-states query columns
+                      {:period period
+                       ;; By the number of periods between, not by the date one period on: SQLite's dates are strings,
+                       ;; and it writes one it added to in another format.
+                       :state  (lib/case [[(lib/is-null previous) "new"]
+                                          [(lib/= (periods-between previous period granularity) 1) "returning"]]
+                                 "resurrected")
+                       ;; Subtracting, like the dormant states do, gives both the same type: a count is unsigned in
+                       ;; ClickHouse, which can't sum a union of signed and unsigned numbers.
+                       :amount (if amount (lib/- amount 0) 1)})))
+
+(defn- dormant-states
+  "The [[lifecycle-states]] of the periods a person went quiet in, from `activity`, the [[lifecycle-activity]] of
+  `analysis`: the period after each one they were active in, when they weren't active in it. The amount is that of the
+  period they were active in, as a negative number.
+
+  Nobody has gone quiet in a period after the last one anyone was active in: the data has just ended."
+  [activity {:keys [granularity] :as analysis}]
+  (let [{:keys [period] :as columns} (lifecycle-columns activity analysis)
+        query (-> activity
+                  (lib/expression "next" (lifecycle-window (lib/lead period) columns))
+                  (lib/expression "last" (lib/window (lib/max period) {}))
+                  lib/append-stage)
+        {:keys [period amount], [next-period last-period] :more, :as columns} (lifecycle-columns query analysis)]
+    (-> query
+        (lib/filter (lib/or (lib/is-null next-period)
+                            (lib/> (periods-between period next-period granularity) 1)))
+        (lib/filter (lib/< period last-period))
+        (lifecycle-states columns
+                          {:period (lib/datetime-add period 1 granularity)
+                           :state  "dormant"
+                           :amount (if amount (lib/- 0 amount) -1)}))))
+
+(defmethod ->mbql :lifecycle
+  [{:keys [base-query granularity counting breakout drill] :as analysis}]
+  (let [{:keys [date-range] :as inputs} (resolve-inputs analysis)
+        range-bounds (when date-range
+                       (or (date-range-bounds base-query date-range)
+                           (one-sided-bounds base-query date-range)))
+        activity     (as-cte (lifecycle-activity analysis inputs range-bounds) "actor_periods")
+        states       (lib/wrap-as-cte (lib/union-all [(active-states activity analysis)
+                                                      (dormant-states activity analysis)])
+                                      "lifecycle")
+        [person & columns]          (lib/returned-columns states)
+        [group period state amount] (cond->> columns (not breakout) (cons nil))
+        ;; Truncated again, which tells the result's readers the unit, and gives the periods of all states one format
+        ;; in SQLite, whose dates are strings.
+        period       (lib/with-temporal-bucket period granularity)
+        states       (reduce lib/filter states (shown-conditions period range-bounds granularity))]
+    (if drill
+      (-> states
+          (lib/with-fields (concat [person]
+                                   (when group [group])
+                                   [period state]
+                                   ;; Counting people, everyone in a bar adds the same to it.
+                                   (when (not= counting :person) [amount])))
+          lib/append-stage
+          (drill->mbql drill))
+      (-> states
+          (lib/aggregate (named (lib/sum amount) "value"))
+          (cond-> breakout (add-breakout "breakout" (remove-extraction-bucket breakout)))
+          (lib/breakout period)
+          (lib/breakout state)
+          (analysis-result :lifecycle)))))
 
 (defn validate!
   "Returns `analysis`, or throws when it doesn't match the schema or its date range isn't a [[date-range?]]. Its base

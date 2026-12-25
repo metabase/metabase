@@ -388,18 +388,18 @@ describe("useAnalysis", () => {
 
   it("derives the chart settings with the picked colors, and gives the color slots", () => {
     const { result } = setup({
-      changes: { "display.colors": { series: "#EF8C8C" } },
+      changes: { "display.colors": { series: "accent3" } },
     });
 
     expect(
       result.current.analysisVizSettings?.derivedSettings.series_settings
         ?.people,
-    ).toMatchObject({ color: "#EF8C8C" });
+    ).toMatchObject({ color_name: "accent3" });
     expect(result.current.vizSettings?.series_settings?.people).toMatchObject({
-      color: "#EF8C8C",
+      color_name: "accent3",
     });
     expect(result.current.colorSlots).toEqual([
-      { key: "series", label: "Color", color: "#EF8C8C" },
+      { key: "series", label: "Color", colorName: "accent3" },
     ]);
   });
 

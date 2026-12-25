@@ -3,7 +3,6 @@
   (:refer-clojure :exclude [not-empty select-keys])
   (:require
    [medley.core :as m]
-   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema :as lib.schema]
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf :refer [not-empty select-keys]]))
@@ -37,8 +36,14 @@
     (walk query-like)
     (persistent! @acc)))
 
-(defn- compute-transitive-cte-deps
-  [outer-query cte]
+(mu/defn transitive-cte-deps :- [:set :string]
+  "The set of CTE `:lib/uuid`s that `cte`'s body transitively references via `:source-cte`, resolved against the CTEs
+  declared on `outer-query`. Does not include `cte` itself; assumes the CTE graph is acyclic."
+  [outer-query :- ::lib.schema/query
+   cte         :- [:ref ::lib.schema/cte-definition]]
+  ;; Don't cache this by the `:lib/uuid` of `cte`: preprocessing changes what a body reads, for example when it replaces
+  ;; a `:source-card`, and the CTE keeps its `:lib/uuid`.
+  ;;
   ;; `frontier` is kept as a persistent set throughout and only extended via `into`, so sibling expansions that both
   ;; discover the same dependency fuse into one entry. Combined with the `(remove seen')` filter, each uuid is
   ;; dequeued and expanded exactly once.
@@ -52,28 +57,6 @@
                  seen')
           (recur frontier seen')))
       seen)))
-
-(mu/defn transitive-cte-deps :- [:set :string]
-  "The set of CTE `:lib/uuid`s that `cte`'s body transitively references via `:source-cte`, resolved against the CTEs
-  declared on `outer-query`. Does not include `cte` itself; assumes the CTE graph is acyclic.
-
-  Memoized by `:lib/uuid` on the query's metadata provider cache when it supports [[CachedMetadataProvider]] with a
-  cache."
-  [outer-query :- ::lib.schema/query
-   cte         :- [:ref ::lib.schema/cte-definition]]
-  (let [mp         (:lib/metadata outer-query)
-        cacheable? (and mp (lib.metadata.protocols/cached-metadata-provider-with-cache? mp))
-        ;; CTE bodies are immutable once created and `:lib/uuid` identifies each one globally, so the result is stable
-        ;; across every call that sees the same CTE.
-        cache-key  [::transitive-cte-deps (:lib/uuid cte)]
-        cached     (when cacheable?
-                     (lib.metadata.protocols/cached-value mp cache-key ::miss))]
-    (if (and cacheable? (not= cached ::miss))
-      cached
-      (let [deps (compute-transitive-cte-deps outer-query cte)]
-        (when cacheable?
-          (lib.metadata.protocols/cache-value! mp cache-key deps))
-        deps))))
 
 (mu/defn query-for-cte-body :- ::lib.schema/query
   "A workable query whose shape is the body of `cte` executed in the scope of `outer-query`. Carries forward only the

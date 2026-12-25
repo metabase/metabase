@@ -66,7 +66,8 @@
         counts          (map count cols-per-branch)]
     (when-not (apply = counts)
       (throw (ex-info (i18n/tru "Set-operation branches must return the same number of columns.")
-                      {:counts counts})))
+                      {:counts counts
+                       :names (map (partial map :name) cols-per-branch)})))
     (doseq [[position cols] (map-indexed vector (apply map vector cols-per-branch))
             :let [effective-types (map :effective-type cols)]]
       (when-not (apply = effective-types)
@@ -105,7 +106,7 @@
                     (let [uuids (lib.schema.util/collect-uuids query-like)]
                       [(into taken uuids)
                        (conj acc (cond-> query-like
-                                   (perf/some taken uuids) lib.util/fresh-uuids-preserving-aggregation-refs))]))
+                                   (perf/some taken uuids) lib.util/fresh-uuids-preserving-refs))]))
                   [#{} []]
                   query-likes)))
 
