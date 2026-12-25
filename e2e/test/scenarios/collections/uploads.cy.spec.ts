@@ -17,7 +17,7 @@ type UploadMode = "append" | "replace";
 
 describe("CSV Uploading", { tags: ["@external", "@actions"] }, () => {
   beforeEach(() => {
-    cy.intercept("POST", "/api/dataset").as("dataset");
+    cy.intercept("POST", "/api/card/*/query").as("cardQuery");
   });
 
   it("Can upload a CSV file to an empty postgres schema", () => {
@@ -328,9 +328,9 @@ function uploadFileToCollection(testFile: TestFile) {
     cy.findByTestId("status-root-container")
       .findByText("Start exploring")
       .click();
-    cy.wait("@dataset");
+    cy.wait("@cardQuery");
 
-    cy.url().should("include", "/model/");
+    cy.url().should("include", "/question/");
     H.tableInteractive();
   }
 }
@@ -377,12 +377,12 @@ function uploadToExisting({
   cy.intercept("POST", "/api/table/*/append-csv").as("appendCSV");
   cy.intercept("POST", "/api/table/*/replace-csv").as("replaceCSV");
 
-  // assumes we're already looking at an uploadable model page
+  // assumes we're already looking at an uploadable question or model page
   cy.findByTestId("qb-header").icon("upload").click();
 
   const uploadOptions = {
-    append: "Append data to this model",
-    replace: "Replace all data in this model",
+    append: "Append data",
+    replace: "Replace all data",
   };
 
   const uploadEndpoints = {

@@ -642,6 +642,12 @@
       (actions.db/cards-by-id model-ids))
    :model_id))
 
+(defn hydrate-model-and-collection
+  "`actions` with their `:model`, nil for an Action without one, and their `:collection`, the root Collection of the
+  Action's namespace when it is in no Collection."
+  [actions]
+  (actions.db/add-root-collections (t2/hydrate actions :model :collection)))
+
 (defn- map-assoc-database-enable-actions
   "Adds a boolean field `:database-enabled-actions` to each action according to the `database-enable-actions` setting for
    the action's database."
@@ -863,7 +869,7 @@
      :action     action
      :changes    changes
      :model-id   (:model_id action)
-     :placement? (boolean (and (:model_id action) (changed-any? [:collection_id :type])))
+     :placement? (boolean (and (:model_id action) (changed-any? [:collection_id :type :model_id])))
      :placed?    (changed-any? [:collection_id :type :model_id :archived :public_uuid :parameters])}))
 
 (defn- check-update
@@ -873,22 +879,16 @@
   (let [model-card (get cards model-id)
         collection (when placed? (collection-of collections action))]
     (when (and model-id
-               (contains? changes :collection_id)
+               (some #(contains? changes %) [:collection_id :model_id])
                (not= (:collection_id action) (:collection_id model-card)))
       (throw (model-collection-error)))
     (when (and (implicit? action) model-id (contains? changes :type))
       (check-model-card model-card)
       (check-query-supports-implicit-actions (get queries model-id)))
-    (when (contains? changes :collection_id)
+    (when (some #(contains? changes %) [:collection_id :model_id])
       (check-collection-content action collection))
     (when placed?
       (check-data-app-action action (collection-namespace collection)))))
-
-(defn- check-model-unchanged
-  "Throws a 400 when the update in `context` changes the model of its Action."
-  [{:keys [changes]}]
-  (when (contains? changes :model_id)
-    (throw (ex-info (tru "An action''s model can''t be changed.") {:status-code 400}))))
 
 (defn- detail-updates
   "The writes of the details that `rows`, updates of the stored Actions `stored`, change as
@@ -951,13 +951,28 @@
     {:updates  updates
      :contexts (mapv #(update-context (get stored (:id %)) %) action-rows)}))
 
+(defn- check-detached-implicit-tables
+  "Throws a 400 for each of `rows`, updates of the `stored` Actions, that takes the model of an implicit Action away
+  without giving it a Table, unless `opts` has `:writer :import`, whose Table comes with the ImplicitAction row written
+  after the Action."
+  [stored rows opts]
+  (doseq [row   rows
+          :when (not= :import (:writer opts))
+          :let  [before (get stored (:id row))]]
+    (when (and (implicit? (merge before row))
+               (:model_id before)
+               (contains? row :model_id)
+               (nil? (:model_id row))
+               (nil? (:table_id row)))
+      (throw (ex-info (tru "An implicit action needs a table.") {:status-code 400})))))
+
 (defn- check-action-updates
   "Throw unless every one of `contexts`, updates of stored Actions, satisfies these rules, unless `opts` has
   `:writer :cascade`:
 
+  - an Action of a model is in its model's Collection
   - an Action that moves or changes type fits the model Card and the Collection it goes to
-  - an Action in a data app Collection is one a data app may hold
-  - the model of an Action does not change, unless `opts` has a `:writer`"
+  - an Action in a data app Collection is one a data app may hold"
   [contexts opts]
   (when-not (= :cascade (:writer opts))
     (let [cards       (placements-of (map :action (filter :placement? contexts)))
@@ -967,9 +982,7 @@
                             contexts)
           queries     (if (seq query-ids) (actions.db/card-queries query-ids) {})
           collections (collections-of (map :action (filter :placed? contexts)))]
-      (run! #(check-update % cards queries collections) contexts)))
-  (when (nil? (:writer opts))
-    (run! check-model-unchanged contexts)))
+      (run! #(check-update % cards queries collections) contexts))))
 
 (defn- write-action-updates!
   "Writes the `contexts` and details `updates` of the `stored` Actions, deletes the DashboardCards of those that are
@@ -1001,6 +1014,7 @@
                          (concat (actions.db/query-actions (mapv :id batch))
                                  (actions.db/implicit-actions (mapv :id batch)))))
         planned  (update-action-contexts stored details batch)]
+    (check-detached-implicit-tables stored batch opts)
     (check-action-updates (:contexts planned) opts)
     (write-action-updates! stored planned opts)))
 
@@ -1020,6 +1034,18 @@
                         (if (= :import (:writer opts)) (mapv :id rows) [])
                         opts)))
    nil))
+
+(mu/defn convert-action! :- :nil
+  "Take `action` out of its model into the data actions Collection with `collection-id`, nil for the root: an implicit
+  Action gets its model's Table."
+  [{:keys [id model_id] :as action} :- ::actions.schema/action
+   collection-id                    :- [:maybe ::lib.schema.id/collection]]
+  (when-not model_id
+    (throw (ex-info (tru "Only an action of a model can be converted.") {:status-code 400})))
+  (update-actions! [(cond-> {:id id :model_id nil :collection_id collection-id}
+                      (implicit? action)
+                      (assoc :table_id (:table-id (query/query->database-and-table-ids
+                                                   (:dataset_query (get (actions.db/cards-by-id [model_id]) model_id))))))]))
 
 (mu/defn update-action! :- :nil
   "Apply `changes`, the columns of the Action with `id` and those of its details, in one transaction, publishing one

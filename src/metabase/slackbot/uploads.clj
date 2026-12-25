@@ -80,7 +80,7 @@
 
 (defn- upload-file!
   "Upload one CSV or TSV file.
-  Returns `:filename`, `:model-id`, and `:model-name` on success, or `:filename` and a safe `:error` on failure."
+  Returns `:filename`, `:card-id`, and `:card-name` on success, or `:filename` and a safe `:error` on failure."
   [client {:keys [db schema-name table-prefix]} {:keys [name filetype url_private] :as file}]
   (if-let [size-error (file-size-error file)]
     (do
@@ -100,11 +100,11 @@
                          :schema-name   schema-name
                          :table-prefix  table-prefix
                          :collection-id nil})]
-            (log/infof "[slackbot] File uploaded: model_id=%s" (:id result))
+            (log/infof "[slackbot] File uploaded: card_id=%s" (:id result))
             (count-files! "success" 1)
-            {:filename   name
-             :model-id   (:id result)
-             :model-name (:name result)})
+            {:filename  name
+             :card-id   (:id result)
+             :card-name (:name result)})
           (finally
             (io/delete-file temp-file true))))
       (catch Exception e
@@ -170,15 +170,15 @@
   "A Metabot message describing successful uploads."
   [successes]
   (if (= 1 (count successes))
-    (let [{:keys [filename model-id model-name]} (first successes)]
-      (format "I uploaded %s as the %s model %s (ID %d). I can help you query it."
-              filename (appearance/application-name) model-name model-id))
-    (format "I uploaded these files as %s models: %s. I can help you query them."
+    (let [{:keys [filename card-id card-name]} (first successes)]
+      (format "I uploaded %s as the %s question %s (ID %d). I can help you query it."
+              filename (appearance/application-name) card-name card-id))
+    (format "I uploaded these files as %s questions: %s. I can help you query them."
             (appearance/application-name)
             (str/join ", " (map #(format "%s as %s (ID %d)"
                                          (:filename %)
-                                         (:model-name %)
-                                         (:model-id %))
+                                         (:card-name %)
+                                         (:card-id %))
                                 successes)))))
 
 (defn- failed-files-message
@@ -200,7 +200,7 @@
 (defn- build-upload-history
   "Metabot messages describing what became of each attached file."
   [{:keys [results skipped remote]}]
-  (let [successes (filter :model-id results)
+  (let [successes (filter :card-id results)
         failures  (filter :error results)]
     (cond-> []
       (seq successes)

@@ -166,6 +166,7 @@
            api-scope
            api.eid-translation
            collections
+           dashboards
            data-apps
            lib.schema
            models
@@ -975,7 +976,8 @@
                     :model/DashboardCard
                     :model/Field
                     :model/ModerationReview
-                    :model/Query}}
+                    :model/Query
+                    :model/Table}}
 
   data-apps
   {:team       "Data Apps"

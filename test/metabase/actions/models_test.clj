@@ -327,14 +327,28 @@
         (is (= {:model_id other-id :collection_id other-coll}
                (t2/select-one [:model/Action :model_id :collection_id] :id action-id)))))))
 
-(deftest action-update-cannot-change-model-test
-  (testing "the update function refuses to move an action to another model"
+(deftest action-update-changes-model-test
+  (testing "the update function moves an action to another model"
     (mt/with-temp [:model/Card {other-id :id} {:type :model :dataset_query (table-query :categories)}]
-      (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
+      (mt/with-actions [_                   {:type :model :dataset_query (table-query :categories)}
                         {:keys [action-id]} {:type :query}]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"model can't be changed"
-                              (action/update-action! action-id {:model_id other-id} nil)))
-        (is (= model-id (t2/select-one-fn :model_id :model/Action :id action-id)))))))
+        (action/update-action! action-id {:model_id other-id} nil)
+        (is (= other-id (t2/select-one-fn :model_id :model/Action :id action-id)))))))
+
+(deftest model-given-to-data-action-test
+  (testing "an action given a model must go in the model's collection, whoever writes it"
+    (mt/with-temp [:model/Collection {actions-coll :id} {:namespace "data-actions"}
+                   :model/Card       {model-id :id}     {:type :model :dataset_query (table-query :categories)}
+                   :model/Action     {action-id :id}    {:name          "Data action"
+                                                         :type          :query
+                                                         :model_id      nil
+                                                         :collection_id actions-coll}]
+      (doseq [writer [nil :import]]
+        (testing (str "writer " (pr-str writer))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A model's action goes in the model's collection"
+                                (action/update-actions! [{:id action-id :model_id model-id}] (when writer {:writer writer}))))
+          (is (= {:model_id nil :collection_id actions-coll}
+                 (t2/select-one [:model/Action :model_id :collection_id] :id action-id))))))))
 
 (deftest exclude-non-required-pks-from-create-implicit-action
   (one-off-dbs/with-blank-db
@@ -739,3 +753,22 @@
         (archive-call-count (subvec actions 0 2))
         (is (= (archive-call-count (subvec actions 0 10))
                (archive-call-count actions)))))))
+
+(deftest hydrate-model-and-collection-statement-count-test
+  (testing "hydrating models and collections, the roots included, runs as many statements for many actions as for few"
+    (mt/with-temp [:model/Card       {card-1 :id} {:type :model}
+                   :model/Card       {card-2 :id} {:type :model}
+                   :model/Card       {card-3 :id} {:type :model}
+                   :model/Collection {coll-1 :id} {:namespace "data-actions"}
+                   :model/Collection {coll-2 :id} {:namespace "data-actions"}]
+      (mt/with-test-user :rasta
+        (let [actions    (fn [model-ids collection-ids]
+                           (for [[model-id collection-id] (concat (map #(vector % nil) model-ids)
+                                                                  (map #(vector nil %) collection-ids))]
+                             (t2/instance :model/Action {:model_id model-id, :collection_id collection-id})))
+              statements (fn [rows]
+                           (t2/with-call-count [call-count]
+                             (doall (action/hydrate-model-and-collection rows))
+                             (call-count)))]
+          (is (= (statements (actions [card-1] [nil coll-1]))
+                 (statements (actions [card-1 card-2 card-3] [nil nil nil coll-1 coll-2])))))))))

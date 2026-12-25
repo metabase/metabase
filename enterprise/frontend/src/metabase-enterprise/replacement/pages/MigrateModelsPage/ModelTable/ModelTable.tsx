@@ -6,32 +6,32 @@ import {
   TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
-import type { SearchResult } from "metabase-types/api";
+import type { Card } from "metabase-types/api";
 
 import { getColumnWidths, getColumns } from "./utils";
 
 type ModelTableProps = {
-  searchResults: SearchResult[];
+  models: Card[];
   isLoading?: boolean;
-  onSelect: (result: SearchResult) => void;
+  onSelect: (model: Card) => void;
 };
 
 export function ModelTable({
-  searchResults,
+  models,
   isLoading = false,
   onSelect,
 }: ModelTableProps) {
   const columns = useMemo(() => getColumns(), []);
 
   const handleRowActivate = useCallback(
-    (row: Row<SearchResult>) => onSelect(row.original),
+    (row: Row<Card>) => onSelect(row.original),
     [onSelect],
   );
 
-  const treeTableInstance = useTreeTableInstance<SearchResult>({
-    data: searchResults,
+  const treeTableInstance = useTreeTableInstance<Card>({
+    data: models,
     columns,
-    getNodeId: (result) => String(result.id),
+    getNodeId: (model) => String(model.id),
     onRowActivate: handleRowActivate,
   });
 
