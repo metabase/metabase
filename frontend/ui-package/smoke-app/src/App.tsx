@@ -1,4 +1,5 @@
 /* eslint-disable i18next/no-literal-string -- smoke app, not translated */
+import { Tooltip as NativeTooltip, TextInput } from "@mantine/core";
 import {
   Box,
   Button,
@@ -62,22 +63,36 @@ export const App = () => {
       : undefined;
   return (
     <MetabaseUIProvider
+      scoped={params.has("scoped")}
       colorScheme={colorScheme}
       fontFamily={
-        colorScheme === "dark"
+        params.get("font") ??
+        (colorScheme === "dark"
           ? (params.get("dark-font") ?? undefined)
-          : undefined
+          : undefined)
       }
       theme={
-        highOverlay
-          ? {
-              other: { popover: { zIndex: 9999 } },
-              components: tooltipOverride,
-            }
-          : undefined
+        params.has("host-dark")
+          ? { defaultRadius: "xl" }
+          : highOverlay
+            ? {
+                other: { popover: { zIndex: 9999 } },
+                components: tooltipOverride,
+              }
+            : undefined
       }
     >
       <Stack p="lg" gap="xl" data-testid="page">
+        {params.has("scoped") && (
+          <NativeTooltip label="Native tooltip" opened>
+            <TextInput
+              label="Scoped input"
+              styles={{
+                input: { borderRadius: "var(--mantine-radius-default)" },
+              }}
+            />
+          </NativeTooltip>
+        )}
         <Group>
           <Button variant="filled" data-testid="button-filled">
             Filled

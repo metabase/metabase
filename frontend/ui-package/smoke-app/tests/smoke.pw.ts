@@ -245,6 +245,71 @@ for (const scheme of SCHEMES) {
   });
 }
 
+test("scoped mode keeps theme and overlay changes out of the host page", async ({
+  page,
+}) => {
+  await page.goto("/?scoped&theme-controls&high-overlay");
+  const html = page.locator("html");
+  const body = page.locator("body");
+  const outside = () =>
+    body.evaluate((element) => ({
+      margin: getComputedStyle(element).margin,
+      background: getComputedStyle(element).backgroundColor,
+      brand: getComputedStyle(element).getPropertyValue(
+        "--mb-color-core-brand",
+      ),
+    }));
+  const host = await outside();
+  expect(host).toEqual({
+    margin: "8px",
+    background: "rgba(0, 0, 0, 0)",
+    brand: "",
+  });
+
+  const scope = page.locator("[data-metabase-ui-scope]");
+  await expect(scope).toHaveAttribute("data-mantine-color-scheme", "light");
+  const lightBackground = await scope.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  await page.getByRole("button", { name: "Change provider scheme" }).click();
+  await expect(scope).toHaveAttribute("data-mantine-color-scheme", "dark");
+  expect(await html.getAttribute("data-mantine-color-scheme")).toBeNull();
+  expect(await outside()).toEqual(host);
+  await expect(scope).not.toHaveCSS("background-color", lightBackground);
+  await expect(scope).not.toHaveCSS("background-color", host.background);
+
+  await page.getByTestId("open-modal").click();
+  const dialog = scope.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const select = dialog.getByLabel("Modal select");
+  await select.click();
+  await scope.getByRole("option", { name: "Alpha" }).click();
+  await expect(select).toHaveValue("Alpha");
+  await expect(
+    scope.getByRole("tooltip", { name: "Tooltip label" }),
+  ).toBeVisible();
+});
+
+test("a scoped provider honors its own theme and native tooltips on a dark host", async ({
+  page,
+}) => {
+  await page.goto("/?scoped");
+  const input = page.getByRole("textbox", { name: "Scoped input" });
+  await expect(input).toBeVisible();
+  const background = await input.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+
+  await page.goto("/?scoped&host-dark&font=monospace");
+  const scope = page.locator("[data-metabase-ui-scope]");
+  await expect(input).toHaveCSS("background-color", background);
+  await expect(input).toHaveCSS("font-family", "monospace");
+  await expect(input).toHaveCSS("border-top-left-radius", "24px");
+  await expect(
+    scope.getByRole("tooltip", { name: "Native tooltip" }),
+  ).toBeVisible();
+});
+
 test("a portalled Select can be used inside a custom modal layer", async ({
   page,
 }) => {
