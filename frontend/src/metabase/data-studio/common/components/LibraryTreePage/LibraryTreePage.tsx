@@ -15,7 +15,9 @@ import type {
   LibrarySectionType,
   TreeItem,
 } from "metabase/data-studio/common/types";
+import { getTreeRowHref } from "metabase/data-studio/common/utils";
 import { useSelector } from "metabase/redux";
+import { useNavigate } from "metabase/router";
 import {
   Card,
   Flex,
@@ -80,6 +82,7 @@ export function LibraryTreePage({
   emptyStateActions,
   getTrashMessage,
 }: LibraryTreePageProps) {
+  const navigate = useNavigate();
   const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const { treeTableInstance, allRows, emptyMessage } =
     useLibraryTreeTableInstance({
@@ -157,14 +160,31 @@ export function LibraryTreePage({
                     onHeaderCheckboxClick={onSelectAllClick}
                     headerCheckboxAriaLabel={t`Select all`}
                     emptyState={<ListEmptyState label={emptyMessage} />}
-                    onRowClick={(row) => {
+                    onRowClick={(row, event) => {
                       if (row.original.model === "empty-state") {
                         return;
                       }
                       if (row.getCanExpand()) {
                         row.toggleExpanded();
+                        return;
                       }
-                      // Leaf navigation is handled by the name link in the cell
+
+                      const isInteractiveClick =
+                        event.target instanceof Element &&
+                        event.target.closest("a, button, input") != null;
+                      const isModifiedClick =
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.altKey ||
+                        event.shiftKey;
+                      const href = getTreeRowHref(row);
+                      if (
+                        href != null &&
+                        !isInteractiveClick &&
+                        !isModifiedClick
+                      ) {
+                        navigate(href);
+                      }
                     }}
                     isChildrenLoading={isChildrenLoading}
                   />
