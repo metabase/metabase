@@ -65,21 +65,16 @@
               (lib.walk/walk query
                              (fn [_query path-type path stage-or-join]
                                (cond-> (apply dissoc stage-or-join qp-owned-stage-keys)
-                                 ;; The CTEs end up apart from the stages of the Card, so their stages have to tell
-                                 ;; where they are from too. The stages of a join are never marked, since they stay in
-                                 ;; a stage that is.
+                                 ;; This is for detecting circular refs below, and is later used as part of
+                                 ;; permissions enforcement. The stages of a join are not marked, since they stay in a
+                                 ;; stage that is.
                                  (and (= path-type :lib.walk/stage)
-                                      (= (first path) :ctes)
                                       (not-any? #{:joins} path))
                                  (assoc :qp/stage-is-from-source-card card-id)))))
             (update-stages [stages]
               (if (empty? stages)
                 stages
                 (let [stages        (fix-mongodb-first-stage stages)
-                      stages        (for [stage stages]
-                                      ;; This is for detecting circular refs below, and is later used as part of
-                                      ;; permissions enforcement
-                                      (assoc stage :qp/stage-is-from-source-card card-id))
                       ;; TODO (Cam 2026-02-25) Check if attaching the metadata is even necessary anymore
                       card-metadata (into []
                                           (remove :remapped-from)

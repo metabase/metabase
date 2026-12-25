@@ -301,11 +301,11 @@
 (mu/defn splice-queries :- ::lib.schema/query
   "Replace stages of `query`, at any depth, with whole queries. `f` is invoked like
 
-    (f query path stage) => query-or-nil
+    (f query path stage) => spliced-query-or-nil
 
-  for every stage of `query`. When it returns a query, the `:stages` of that query replace the stage, and its `:ctes`
-  are added after those of `query` itself, where every stage can read them. `f` is not called for the stages it returns,
-  nor for those of the CTEs that come with them. To process those too, splice again.
+  for every stage of `query`. When it returns a [[::spliced-query]], the `:stages` of that replace the stage, and its
+  `:ctes` are added after those of `query` itself, where every stage can read them. `f` is not called for the stages it
+  returns, nor for those of the CTEs that come with them. To process those too, splice again.
 
   The query that `f` gets has the stages and CTEs spliced in so far, and may be invalid during the walk.
 

@@ -387,17 +387,19 @@
                                 fields))))
 
 (defn- mark-sandboxed-stages
-  "Mark the stages of `sandbox-query`, the query of a Sandbox on the Table with `table-id`, as such. Adds `::sandbox?`
-  to the ones that a second pass, after adding JOINs, must not process again.
-
-  Joins are not marked: they stay in a stage that is, and the Tables they read can have Sandboxes of their own. So can
-  the other Tables that a CTE reads."
+  "Set `:query-permissions/sandboxed-table` to `table-id` in every stage of `sandbox-query`, the query of a Sandbox on
+  the Table with `table-id`, except in the stages of joins. Adds `::sandbox?` to those of them that a second pass, after
+  adding JOINs, must not process again."
   [sandbox-query table-id]
   (lib.walk/walk sandbox-query
                  (fn [_query path-type path stage]
+                   ;; Joins stay in a stage that is marked, and the Tables they read can have Sandboxes of their own.
                    (when (and (= path-type :lib.walk/stage)
                               (not-any? #{:joins} path))
                      (cond-> (assoc stage :query-permissions/sandboxed-table table-id)
+                       ;; A stage of a CTE that reads another Table gets no `::sandbox?`, because that Table can have a
+                       ;; Sandbox of its own.
+                       ;;
                        ;; TODO (Tamas 2026-12-25) -- only `table-id` should count outside of CTEs too. Until then, the
                        ;; Sandbox of another Table is not applied when `sandbox-query` starts from that Table
                        ;; (QUE-1524).
@@ -510,8 +512,9 @@
       (seq sandboxes) (update ::details merge (into {} (map (juxt :table_id sandbox->details-entry)) sandboxes)))))
 
 (mu/defn- apply-sandboxes :- ::query-with-details
-  "Replace each stage that reads a Table with an applicable Sandbox with the stages of the Sandbox's query, and add the
-  CTEs of that query to those of `query`. Stages that an earlier pass marked with `::sandbox?` stay as they are."
+  "Make each stage that reads a Table with an applicable Sandbox read the Sandbox's query instead: put the stages of
+  that query before the stage, and add its CTEs to those of `query`. Stages that an earlier pass marked with
+  `::sandbox?` stay as they are."
   [query             :- ::lib.schema/query
    table-id->sandbox :- [:map-of ::lib.schema.id/table ::sandbox]]
   ;; replace stages that have `:source-table` key and a matching entry in `table-id->sandbox`, but do not have
