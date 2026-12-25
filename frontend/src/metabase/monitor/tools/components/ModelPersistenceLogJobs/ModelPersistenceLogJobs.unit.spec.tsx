@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "__support__/ui";
+import * as Urls from "metabase/urls";
 import type { ModelCacheRefreshStatus } from "metabase-types/api";
 import { getMockModelCacheInfo } from "metabase-types/api/mocks/models";
 
@@ -52,7 +53,12 @@ describe("ModelPersistenceLogJobs", () => {
 
     await setup({ logs: [info] });
 
-    expect(await screen.findByText("Customer")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "Customer" }),
+    ).toHaveAttribute(
+      "href",
+      Urls.model({ id: info.card_id, name: info.card_name }),
+    );
     expect(screen.getByText("Growth")).toBeInTheDocument();
   });
 

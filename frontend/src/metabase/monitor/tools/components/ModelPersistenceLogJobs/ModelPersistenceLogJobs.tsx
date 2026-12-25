@@ -158,7 +158,17 @@ function getColumns(
       enableSorting: true,
       sortDescFirst: false,
       accessorFn: (job) => job.card_name,
-      cell: ({ row }) => <Ellipsified>{row.original.card_name}</Ellipsified>,
+      cell: ({ row }) => {
+        const { card_id, card_name } = row.original;
+        return (
+          <Link
+            to={Urls.model({ id: card_id, name: card_name })}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Ellipsified>{card_name}</Ellipsified>
+          </Link>
+        );
+      },
     },
     {
       id: "collection",

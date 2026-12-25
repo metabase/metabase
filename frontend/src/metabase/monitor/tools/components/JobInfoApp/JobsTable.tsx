@@ -2,12 +2,14 @@ import type { Row } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
+import { Link } from "metabase/common/components/Link";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
 import { useNavigate } from "metabase/router";
 import {
   Ellipsified,
   LoadingOverlay,
+  type RenderRowLink,
   TreeTable,
   type TreeTableColumnDef,
   TreeTableSkeleton,
@@ -19,6 +21,10 @@ import type { Job } from "metabase-types/api";
 const COLUMN_WIDTHS = [0.34, 0.33, 0.33];
 
 type JobRow = Job & { id: string };
+
+const renderRowLink: RenderRowLink<JobRow> = (row, props) => (
+  <Link to={Urls.monitorJobTriggers(row.original.key)} {...props} />
+);
 
 type JobsTableProps = {
   isFetching: boolean;
@@ -62,7 +68,7 @@ export const JobsTable = ({ isFetching, isLoading, jobs }: JobsTableProps) => {
             ariaLabel={t`Jobs`}
             emptyState={<MonitorEmptyState label={t`No results`} />}
             getRowProps={() => ({ "data-testid": "job" })}
-            onRowClick={handleRowActivate}
+            renderRowLink={renderRowLink}
           />
         </>
       )}

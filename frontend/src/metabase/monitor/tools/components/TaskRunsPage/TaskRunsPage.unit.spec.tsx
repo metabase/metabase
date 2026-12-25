@@ -136,6 +136,11 @@ describe("TaskRunsPage", () => {
     });
 
     const row = await screen.findByTestId("task-run");
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(row.closest("a")).toHaveAttribute(
+      "href",
+      Urls.monitorTaskRunDetails(55),
+    );
     await userEvent.click(row);
 
     expect(router?.location.pathname).toBe(Urls.monitorTaskRunDetails(55));

@@ -566,6 +566,11 @@ describe("TaskListPage", () => {
     });
 
     const row = await screen.findByTestId("task");
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(row.closest("a")).toHaveAttribute(
+      "href",
+      Urls.monitorTaskDetails(123),
+    );
     await userEvent.click(row);
 
     expect(router?.location.pathname).toBe(Urls.monitorTaskDetails(123));

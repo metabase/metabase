@@ -5,7 +5,7 @@ import type {
   SortingState,
   Updater,
 } from "@tanstack/react-table";
-import { type MouseEvent, useCallback, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
@@ -92,16 +92,6 @@ export const ErroringQuestionsTable = ({
     [navigate],
   );
 
-  const handleRowClick = useCallback(
-    (row: Row<ErroringCard>, event: MouseEvent) => {
-      const isModifiedClick = event.metaKey || event.shiftKey;
-      if (!isModifiedClick) {
-        handleRowActivate(row);
-      }
-    },
-    [handleRowActivate],
-  );
-
   const handleSortingChange = useCallback(
     (updater: Updater<SortingState>) => {
       const newSortingState =
@@ -156,7 +146,6 @@ export const ErroringQuestionsTable = ({
             emptyState={<MonitorEmptyState label={t`No results`} />}
             getRowProps={() => ({ "data-testid": "erroring-question" })}
             renderRowLink={renderRowLink}
-            onRowClick={handleRowClick}
           />
         </>
       )}

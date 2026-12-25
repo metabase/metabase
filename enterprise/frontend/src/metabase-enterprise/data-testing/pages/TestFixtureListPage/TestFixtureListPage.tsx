@@ -3,12 +3,13 @@ import { useCallback, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
+import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useNavigate } from "metabase/router";
-import type { TreeTableColumnDef } from "metabase/ui";
+import type { RenderRowLink, TreeTableColumnDef } from "metabase/ui";
 import {
   Card,
   Ellipsified,
@@ -39,6 +40,10 @@ export function TestFixtureListPage() {
     </PageContainer>
   );
 }
+
+const renderRowLink: RenderRowLink<TestFixture> = (row, props) => (
+  <Link to={Urls.dataStudioTestFixture(row.original)} {...props} />
+);
 
 type TestFixtureTableProps = {
   fixtures: TestFixture[];
@@ -89,7 +94,7 @@ function TestFixtureTable({ fixtures }: TestFixtureTableProps) {
             )
           }
           ariaLabel={t`Test fixtures`}
-          onRowClick={handleRowActivate}
+          renderRowLink={renderRowLink}
         />
       </Card>
     </Stack>

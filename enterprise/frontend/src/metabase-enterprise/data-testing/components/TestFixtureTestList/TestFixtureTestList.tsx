@@ -3,11 +3,12 @@ import { useCallback, useMemo } from "react";
 import { P, match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
+import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { modelIconMap } from "metabase/common/utils/icon";
 import { useNavigate } from "metabase/router";
-import type { TreeTableColumnDef } from "metabase/ui";
+import type { RenderRowLink, TreeTableColumnDef } from "metabase/ui";
 import {
   Card,
   Ellipsified,
@@ -43,6 +44,11 @@ export function TestFixtureTestList({ fixtureId }: TestFixtureTestListProps) {
 
   return <TestFixtureTestTable fixtureTests={data} />;
 }
+
+const renderRowLink: RenderRowLink<TestFixtureTest> = (row, props) => {
+  const url = getTestUrl(row.original);
+  return url !== undefined ? <Link to={url} {...props} /> : props.children;
+};
 
 type TestFixtureTestTableProps = {
   fixtureTests: TestFixtureTests;
@@ -86,7 +92,7 @@ function TestFixtureTestTable({ fixtureTests }: TestFixtureTestTableProps) {
           }
           ariaLabel={t`Tests that use this fixture`}
           isRowDisabled={(row) => getTestUrl(row.original) === undefined}
-          onRowClick={handleRowActivate}
+          renderRowLink={renderRowLink}
         />
       </Card>
       {tests.length > 0 && unreadableCount > 0 && (
