@@ -718,6 +718,7 @@ The Query Source column on the [Query log](#query-log) model takes one of:
 - embedded-question
 - embedded-xlsx-download
 - exploration
+- filter-stats
 - json-download
 - map-tiles
 - metabot
