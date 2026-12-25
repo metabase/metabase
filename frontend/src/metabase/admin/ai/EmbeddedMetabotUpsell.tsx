@@ -1,14 +1,14 @@
 import { t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellCard } from "metabase/common/components/upsells/UpsellCard";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Text } from "metabase/ui";
 
 export function EmbeddedMetabotUpsell() {
   const campaign = "embedded-metabot";
   const location = "metabot-settings";
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
   });

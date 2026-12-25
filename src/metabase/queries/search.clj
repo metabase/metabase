@@ -19,7 +19,7 @@
   (when (= query_type "native")
     (let [query      ((:out lib-be/transform-query) dataset_query)
           query-text (:native (lib/query-stage query 0))]
-      (when query-text
+      (when (string? query-text)
         (subs query-text 0 (min (count query-text) search/max-searchable-value-length))))))
 
 (defn- base-search-spec
@@ -34,8 +34,9 @@
                                                           :where  [:= (u/qualified-key (t2/table-name :model/DashboardCard) :card_id) :this.id]}
                   :database-id          true
                   :last-viewed-at       :last_used_at
-                  :native-query         {:fn maybe-extract-native-query
-                                         :fields [:dataset_query :query_type]}
+                  :native-query         {:fn             maybe-extract-native-query
+                                         :fields         [:dataset_query :query_type]
+                                         :omit-on-error? true}
                   :official-collection  [:= "official" :collection.authority_level]
                   :is-remote-synced     :collection.is_remote_synced
                   :last-edited-at       :r.timestamp

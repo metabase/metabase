@@ -58,8 +58,8 @@
             (is (=? {:can_write true}
                     (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common")))
             (mt/user-http-request :lucky :put 200 "ee/transforms-python/library/common" {:source "x = 1"}))
-          (testing "where synced content is read-only"
-            (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+          (testing "where remote sync keeps transforms read-only"
+            (mt/with-dynamic-fn-redefs [remote-sync/transforms-writable? (constantly false)]
               (is (=? {:can_write false}
                       (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common")))
               (mt/user-http-request :lucky :put 403 "ee/transforms-python/library/common" {:source "x = 2"}))))))))

@@ -1,14 +1,14 @@
 import { t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellPill } from "metabase/common/components/upsells/components";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 
 export const UpsellSemanticSearchPill = ({
   location,
 }: {
   location: string;
 }) => {
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign: "semantic-search",
     location,
     feature: "semantic_search",

@@ -54,3 +54,10 @@ Just like with field filters, if you alias a table, then map a time grouping par
 ## Connecting to a dashboard filter
 
 See [dashboard filters and parameters](../../dashboards/filters.md).
+
+## Further reading
+
+- [SQL parameters](./sql-parameters.md)
+- [Field filters](./field-filters.md)
+- [Filter widgets for SQL questions](./filter-widgets.md)
+- [Dashboard filters](../../dashboards/filters.md)

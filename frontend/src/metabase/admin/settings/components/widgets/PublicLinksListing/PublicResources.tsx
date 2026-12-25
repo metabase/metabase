@@ -67,12 +67,12 @@ export const PublicLinksActionListing = () => {
       revoke={revoke}
       getUrl={(action) => {
         if (action.model_id != null) {
-          return Urls.action({ id: action.model_id }, action.id);
+          return Urls.action({ id: action.model_id }, action);
         }
         if (!PLUGIN_LIBRARY.isEnabled && action.public_uuid != null) {
           return Urls.publicAction(siteUrl, action.public_uuid);
         }
-        return Urls.dataStudioAction(action.id);
+        return Urls.dataStudioAction(action);
       }}
       getPublicUrl={({ public_uuid }) => {
         if (public_uuid) {

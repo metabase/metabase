@@ -89,6 +89,8 @@ const setup = ({
   );
 
   renderWithProviders(header, {
+    withRouter: true,
+    initialRoute: `/document/${defaultDocument.id}-test-document`,
     storeInitialState: {
       currentUser: createMockUser({ is_superuser: isAdmin }),
       settings: {
@@ -510,7 +512,10 @@ describe("DocumentHeader", () => {
       });
       expect(
         await screen.findByRole("link", { name: "Show all comments" }),
-      ).toHaveAttribute("href", `/document/${defaultDocument.id}/comments/all`);
+      ).toHaveAttribute(
+        "href",
+        `/document/${defaultDocument.id}-test-document/comments/all`,
+      );
     });
   });
 });

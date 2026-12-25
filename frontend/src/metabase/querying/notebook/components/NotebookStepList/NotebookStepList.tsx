@@ -81,14 +81,22 @@ export function NotebookStepList({
     async (
       query: Query,
       step: INotebookStep,
-      options?: NotebookQueryUpdateOptions,
+      options: NotebookQueryUpdateOptions = {},
     ) => {
+      if (options.keepOpen) {
+        // the step may be visible only because it has clauses (e.g. a saved
+        // question), so removing the last one would hide it unless it's open;
+        // set before updating so the step never unmounts in between
+        setOpenSteps((openSteps) => ({ ...openSteps, [step.id]: true }));
+      }
       const updatedQuestion = question.setQuery(Lib.dropEmptyStages(query));
       await updateQuestion(updatedQuestion, options);
 
-      // mark the step as "closed" since we can assume
-      // it's been added or removed by the updateQuery
-      handleStepClose(step.id);
+      if (!options.keepOpen) {
+        // mark the step as "closed" since we can assume
+        // it's been added or removed by the updateQuery
+        handleStepClose(step.id);
+      }
     },
     [question, updateQuestion, handleStepClose],
   );
