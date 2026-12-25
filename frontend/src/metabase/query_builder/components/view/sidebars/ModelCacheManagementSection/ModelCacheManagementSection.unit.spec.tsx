@@ -148,7 +148,7 @@ describe("ModelCacheManagementSection", () => {
   it("has no model persistence alert", async () => {
     await setup({ state: "persisted" });
     expect(
-      screen.queryByText(/Model persistence will stop working/),
+      screen.queryByText(/You can also use transforms/),
     ).not.toBeInTheDocument();
   });
 });

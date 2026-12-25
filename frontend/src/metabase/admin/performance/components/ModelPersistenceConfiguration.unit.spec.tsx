@@ -181,7 +181,7 @@ describe("ModelPersistenceConfiguration", () => {
     setup({ persistedModelsEnabled: true });
     expect(screen.getByRole("switch")).toBeChecked();
     expect(
-      screen.queryByText(/Model persistence will stop working/),
+      screen.queryByText(/You can also use transforms/),
     ).not.toBeInTheDocument();
   });
 });

@@ -58,7 +58,7 @@ function setup({
   );
 }
 
-const ALERT_TEXT = /Model persistence will stop working in a future release/;
+const ALERT_TEXT = /You can also use transforms/;
 const MODELS_MESSAGE =
   "An admin can convert your models to transforms in Data Studio.";
 const MODEL_MESSAGE =
@@ -73,7 +73,10 @@ describe("ModelPersistenceAlert", () => {
   it("links admins to migrate models page", () => {
     setup();
     expect(screen.getByText(ALERT_TEXT)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: MODELS_MESSAGE })).toHaveAttribute(
+    expect(screen.getByTestId("model-persistence-alert")).toHaveTextContent(
+      MODELS_MESSAGE,
+    );
+    expect(screen.getByRole("link", { name: "Data Studio" })).toHaveAttribute(
       "href",
       "/data-studio/transforms/tools/migrate-models",
     );
@@ -81,7 +84,10 @@ describe("ModelPersistenceAlert", () => {
 
   it("links admins to model on migrate models page", () => {
     setup({ modelId: 10 });
-    expect(screen.getByRole("link", { name: MODEL_MESSAGE })).toHaveAttribute(
+    expect(screen.getByTestId("model-persistence-alert")).toHaveTextContent(
+      MODEL_MESSAGE,
+    );
+    expect(screen.getByRole("link", { name: "Data Studio" })).toHaveAttribute(
       "href",
       "/data-studio/transforms/tools/migrate-models?model-id=10",
     );
@@ -89,7 +95,7 @@ describe("ModelPersistenceAlert", () => {
 
   it("tracks link click on database page", async () => {
     setup({ triggeredFrom: "database_page" });
-    await userEvent.click(screen.getByRole("link", { name: MODELS_MESSAGE }));
+    await userEvent.click(screen.getByRole("link", { name: "Data Studio" }));
     expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledTimes(1);
     expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledWith({
       modelId: undefined,
@@ -99,7 +105,7 @@ describe("ModelPersistenceAlert", () => {
 
   it("tracks link click with model id on model sidebar", async () => {
     setup({ modelId: 10, triggeredFrom: "model_sidebar" });
-    await userEvent.click(screen.getByRole("link", { name: MODEL_MESSAGE }));
+    await userEvent.click(screen.getByRole("link", { name: "Data Studio" }));
     expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledTimes(1);
     expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledWith({
       modelId: 10,

@@ -102,7 +102,7 @@ describe("DatabaseModelPersistenceSection", () => {
     setup({ isModelPersistenceEnabled: true });
     expect(screen.getByLabelText("Model persistence")).toBeInTheDocument();
     expect(
-      screen.queryByText(/Model persistence will stop working/),
+      screen.queryByText(/You can also use transforms/),
     ).not.toBeInTheDocument();
   });
 });

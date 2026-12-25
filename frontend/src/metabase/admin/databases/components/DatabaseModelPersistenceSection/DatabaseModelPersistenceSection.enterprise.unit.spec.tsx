@@ -19,9 +19,7 @@ import {
 
 import { DatabaseModelPersistenceSection } from "./DatabaseModelPersistenceSection";
 
-const ALERT_TEXT = /Model persistence will stop working in a future release/;
-const MODELS_MESSAGE =
-  "An admin can convert your models to transforms in Data Studio.";
+const ALERT_TEXT = /You can also use transforms/;
 
 const { trackSimpleEvent } =
   jest.requireMock<typeof Analytics>("metabase/analytics");
@@ -86,7 +84,7 @@ describe("DatabaseModelPersistenceSection", () => {
 
   it("tracks link click from database page", async () => {
     setup({ hasReplacementFeature: true });
-    await userEvent.click(screen.getByRole("link", { name: MODELS_MESSAGE }));
+    await userEvent.click(screen.getByRole("link", { name: "Data Studio" }));
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "model_persistence_alert_link_clicked",
