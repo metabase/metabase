@@ -577,23 +577,37 @@
   [database-id result-metadata]
   (check-result-metadatas-data-perms database-id [result-metadata]))
 
+(defn- card-columns
+  "The columns of a Card which a query on the Database with `database-id` runs, nil when it has no result metadata."
+  [database-id {card-id :id, card-database-id :database_id, result-metadata :result_metadata}]
+  (when (seq result-metadata)
+    (lib/saved-question-metadata (if (= card-database-id database-id)
+                                   (qp.store/metadata-provider)
+                                   (lib-be/application-database-metadata-provider card-database-id))
+                                 card-id)))
+
 (defn check-card-result-metadata-data-perms
   "Using `card-id` check current user has view data perms on all of card's result_metadata elements."
   [database-id card-id]
-  (let [result-metadata (:result_metadata (card database-id card-id))]
-    (check-result-metadata-data-perms database-id result-metadata)))
+  (check-result-metadata-data-perms database-id (card-columns database-id (card database-id card-id))))
 
 (defn check-cards-result-metadata-data-perms
   "Throws what [[check-card-result-metadata-data-perms]] throws for the first of `card-ids`, in order, that it refuses,
   with the Tables of their Fields and the permissions on them read for all of them together."
   [database-id card-ids]
   (when (seq card-ids)
-    (check-result-metadatas-data-perms database-id
-                                       (mapv #(try
-                                                (:result_metadata (card database-id %))
-                                                (catch Throwable e
-                                                  e))
-                                             card-ids))))
+    (let [cards (mapv #(try
+                         (card database-id %)
+                         (catch Throwable e
+                           e))
+                      card-ids)]
+      (lib.metadata/bulk-metadata (qp.store/metadata-provider) :metadata/column
+                                  (into #{} (comp (mapcat :result_metadata) (keep :id)) cards))
+      (check-result-metadatas-data-perms database-id
+                                         (mapv #(if (instance? Throwable %)
+                                                  %
+                                                  (card-columns database-id %))
+                                               cards)))))
 
 (mr/def ::perm-value
   "A required (or granted) permission level: either a single level, or a level per Table (Table 0 is a sentinel used

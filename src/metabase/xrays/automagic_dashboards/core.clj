@@ -424,9 +424,8 @@
             u/the-id)
       (if (table-like? source)
         (let [card-columns  (when (mi/instance-of? :model/Card source)
-                              (lib/->card-metadata-columns (lib-be/application-database-metadata-provider (u/the-id db))
-                                                           (u/the-id source)
-                                                           (:result_metadata source)))
+                              (lib/saved-question-metadata (lib-be/application-database-metadata-provider (u/the-id db))
+                                                           (u/the-id source)))
               source-fields (map (fn [field card-column]
                                    (as-> field field
                                      (update field :base_type keyword)
@@ -436,7 +435,7 @@
                                      (assoc field :db db :xrays/database-id (u/the-id db))
                                      (cond-> field
                                        card-column (assoc :xrays/card-column card-column))))
-                                 (:result_metadata source)
+                                 (magic.util/source-columns source)
                                  (or card-columns (repeat nil)))]
           (constantly source-fields))
         (constantly [])))))

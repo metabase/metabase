@@ -21,7 +21,10 @@ export const DetailViewNav = () => {
  * Returns the value of the `=` filter on the given primary key field in the
  * first stage of an ad-hoc query request, or `undefined` when there is none.
  */
-export function getPkFilterValue(call: CallLog, pkFieldId: FieldId): unknown {
+export function getPkFilterValue(
+  call: CallLog,
+  pkField: FieldId | string,
+): unknown {
   const query: unknown = JSON.parse(String(call.options.body));
   const pkFilter = getFirstStageFilters(query)
     .filter(isUnknownArray)
@@ -29,7 +32,7 @@ export function getPkFilterValue(call: CallLog, pkFieldId: FieldId): unknown {
       (clause) =>
         clause.length === 4 &&
         clause[0] === "=" &&
-        isFieldRef(clause[2], pkFieldId),
+        isFieldRef(clause[2], pkField),
     );
 
   return pkFilter?.[3];
@@ -58,8 +61,8 @@ function getFirstStageFilters(query: unknown): unknown[] {
   return stage.filters;
 }
 
-function isFieldRef(ref: unknown, fieldId: FieldId): boolean {
-  return isUnknownArray(ref) && ref[0] === "field" && ref[2] === fieldId;
+function isFieldRef(ref: unknown, field: FieldId | string): boolean {
+  return isUnknownArray(ref) && ref[0] === "field" && ref[2] === field;
 }
 
 function isUnknownArray(value: unknown): value is unknown[] {

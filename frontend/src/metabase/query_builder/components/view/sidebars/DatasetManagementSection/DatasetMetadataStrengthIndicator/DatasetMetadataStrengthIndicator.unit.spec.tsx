@@ -9,10 +9,11 @@ import { createMockCard, createMockColumn } from "metabase-types/api/mocks";
 import { DatasetMetadataStrengthIndicator } from "./DatasetMetadataStrengthIndicator";
 
 function setup({ resultMetadata }: { resultMetadata?: DatasetColumn[] }) {
-  const dataset = new Question(
-    createMockCard({ result_metadata: resultMetadata ?? null }),
-    createMockMetadata(),
-  );
+  const card = createMockCard({
+    type: "model",
+    result_metadata: resultMetadata ?? null,
+  });
+  const dataset = new Question(card, createMockMetadata({ questions: [card] }));
   render(
     <DatasetMetadataStrengthIndicator
       dataset={dataset}

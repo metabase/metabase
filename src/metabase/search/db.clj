@@ -7,8 +7,10 @@
    [metabase.collections.curation :as collections.curation]
    [metabase.collections.schema :as collections.schema]
    [metabase.funnysql.schema :as funnysql.schema]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.interface :as mi]
    [metabase.search.appdb.index-schema :as index-schema]
    [metabase.search.appdb.query :as appdb.query]
    [metabase.search.appdb.scoring :as search.scoring]
@@ -835,15 +837,21 @@
                           user-ids))
 
 (mu/defn card-result-metadata
-  "A map of Card id to result metadata for the Cards with `card-ids`.
-
-  SELECTs `report_card` directly instead of `:model/Card`, so the model's after-select stays out of it. What search
-  wants is the stored result metadata, so all that is needed from the model is its `:out` transform, applied here."
+  "A map of Card id to the columns of the Card, in legacy form, for the Cards with `card-ids`."
   [card-ids :- [:set ::lib.schema.id/card]]
-  (let [result-metadata-out (:out mi/transform-result-metadata)]
-    (into {}
-          (map (juxt :id (comp result-metadata-out :result_metadata)))
-          (mdb/select-batched #(t2/select [(t2/table-name :model/Card) :id :result_metadata] :id [:in %]) card-ids))))
+  (into {}
+        (for [[database-id cards] (group-by :database_id
+                                            (mdb/select-batched #(t2/select [(t2/table-name :model/Card) :id :database_id]
+                                                                            :id [:in %])
+                                                                card-ids))
+              :let                [metadata-provider (lib-be/application-database-metadata-provider database-id)
+                                   cards             (lib.metadata/bulk-metadata metadata-provider :metadata/card (map :id cards))
+                                   _                 (lib.metadata/bulk-metadata metadata-provider :metadata/column
+                                                                                 (into #{} (comp (mapcat :result-metadata) (keep :id)) cards))]
+              {card-id :id, :keys [result-metadata]} cards]
+          [card-id (when (seq result-metadata)
+                     (mapv lib/lib-metadata-column->legacy-metadata-column
+                           (lib/saved-question-metadata metadata-provider card-id)))])))
 
 (mu/defn collection-permission-rows
   "The Collections with `collection-ids`, with the columns their `:can_write` hydration reads, which search results

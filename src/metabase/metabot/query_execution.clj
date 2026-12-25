@@ -4,6 +4,7 @@
    [clojure.core.async :as a]
    [metabase.api.common :as api]
    [metabase.driver.settings :as driver.settings]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.dashboard :as qp.dashboard]
@@ -212,7 +213,8 @@
   ;; The appended stages name a native stage's columns through the card's saved metadata. A SQL card saved and never
   ;; run has none, and then only stages that name none of its columns can run.
   (let [native-cols (when (= :mbql.stage/native (:lib/type (peek (:stages query))))
-                      (:result_metadata card))]
+                      (lib/saved-question-metadata (lib-be/application-database-metadata-provider (:database_id card))
+                                                   (:id card)))]
     (-> query
         absolute-parameter-stages
         (cond-> native-cols

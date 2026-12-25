@@ -187,6 +187,9 @@
            batch-processing
            collections
            events
+           lib
+           lib.be
+           lib.metadata
            lib.schema
            models
            util
@@ -1395,7 +1398,10 @@
            app-db
            driver
            events
+           lib
+           lib.be
            lib.legacy-mbql
+           lib.metadata
            lib.schema
            models
            query-processor
@@ -2791,6 +2797,7 @@
            health-inspector
            lib
            lib.be
+           lib.metadata
            lib.schema
            models
            permissions

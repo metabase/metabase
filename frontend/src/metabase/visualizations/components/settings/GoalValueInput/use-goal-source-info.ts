@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import { skipToken, useGetCardQuery, useGetMeasureQuery } from "metabase/api";
+import { useMetadataProvider } from "metabase/metadata-store";
 import * as Urls from "metabase/urls";
 import type { GoalSourceKind } from "metabase/viz-core";
 import type { GoalForeignEntityRef } from "metabase-types/api";
@@ -14,6 +15,7 @@ export function useGoalSourceInfo(
   const { data: card, isError: isCardError } = useGetCardQuery(
     entity?.type === "card" ? { id: entity.id, ignore_error: true } : skipToken,
   );
+  const metadataProvider = useMetadataProvider(card?.database_id ?? null);
   const { data: measure, isError: isMeasureError } = useGetMeasureQuery(
     entity?.type === "measure" ? entity.id : skipToken,
   );
@@ -34,7 +36,9 @@ export function useGoalSourceInfo(
 
   const columns: ColumnOption[] = useMemo(() => {
     if (entity?.type === "card") {
-      return card != null ? getCardGoalColumnOptions(card) : [];
+      return card != null
+        ? getCardGoalColumnOptions(card, metadataProvider)
+        : [];
     }
 
     if (measure?.result_column_name) {
@@ -42,7 +46,7 @@ export function useGoalSourceInfo(
     }
 
     return [];
-  }, [entity?.type, card, measure]);
+  }, [entity?.type, card, measure, metadataProvider]);
 
   return { kind, name, url, columns, isLoading, hasError };
 }

@@ -15,6 +15,7 @@ import {
   getComputedSettingsForSeries,
   getSeriesWithDisplay,
 } from "metabase/viz-core";
+import * as Lib from "metabase-lib";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 
 import {
@@ -87,7 +88,12 @@ function ObjectDetailSidesheetInner() {
     if (columns == null || zoomedRowID == null || question == null) {
       return undefined;
     }
-    return filterByPk(question.query(), columns, zoomedRowID);
+    const query = question.query();
+    return filterByPk(
+      query,
+      columns.map((column) => Lib.fromLegacyColumn(query, -1, column)),
+      zoomedRowID,
+    );
   }, [columns, zoomedRowID, question]);
 
   const onViewPrevious = useCallback(

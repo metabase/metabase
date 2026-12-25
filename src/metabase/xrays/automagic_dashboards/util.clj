@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.analyze.core :as analyze]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -81,16 +82,25 @@
             [:sequential ::lib.schema.common/possibly-unnormalized-clause]]]
   (match/match-many form [:field & _] &match))
 
+(defn source-columns
+  "The columns of the x-ray source `source`, a Card or an ad-hoc query, in legacy form."
+  [source]
+  (if (mi/instance-of? :model/Card source)
+    (mapv lib/lib-metadata-column->legacy-metadata-column
+          (lib/saved-question-metadata (lib-be/application-database-metadata-provider (:database_id source))
+                                       (u/the-id source)))
+    (:result_metadata source)))
+
 (mu/defn ->field :- [:maybe [:and
                              (ms/InstanceOf :model/Field)
                              ::ads/field]]
   "Return `Field` instance for a given ID or name in the context of root."
-  [{{result-metadata :result_metadata} :source, :as root} :- ::ads/root
-   field-id-or-name-or-clause                             :- [:or
-                                                              ::lib.schema.id/field
-                                                              ms/NonBlankString
-                                                              :mbql.clause/field
-                                                              :mbql.clause/expression]]
+  [{:keys [source], :as root}   :- ::ads/root
+   field-id-or-name-or-clause :- [:or
+                                  ::lib.schema.id/field
+                                  ms/NonBlankString
+                                  :mbql.clause/field
+                                  :mbql.clause/expression]]
   (let [id-or-name (if (sequential? field-id-or-name-or-clause)
                      (field-reference->id field-id-or-name-or-clause)
                      field-id-or-name-or-clause)]
@@ -100,16 +110,16 @@
        (xrays.db/field id-or-name))
      ;; handle field string names. Only if we have result metadata. (Not sure why)
      (when (string? id-or-name)
-       (when-not result-metadata
-         (log/warn "Warning: Automagic analysis context is missing result metadata. Unable to resolve Fields by name."))
-       (when-let [field (m/find-first #(= (:name %) id-or-name)
-                                      result-metadata)]
-         (-> field
-             (update :base_type keyword)
-             (update :semantic_type keyword)
-             (->> (mi/instance :model/Field))
-             (analyze/run-classifiers {})
-             (assoc :xrays/database-id (:database root)))))
+       (let [columns (source-columns source)]
+         (when (empty? columns)
+           (log/warn "Warning: Automagic analysis context is missing result metadata. Unable to resolve Fields by name."))
+         (when-let [field (m/find-first #(= (:name %) id-or-name) columns)]
+           (-> field
+               (update :base_type keyword)
+               (update :semantic_type keyword)
+               (->> (mi/instance :model/Field))
+               (analyze/run-classifiers {})
+               (assoc :xrays/database-id (:database root))))))
      ;; otherwise this isn't returning something, and that's probably an error. Log it.
      (log/warnf "Cannot resolve Field %s in automagic analysis context" field-id-or-name-or-clause))))
 

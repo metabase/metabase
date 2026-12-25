@@ -261,7 +261,7 @@ function setup({ rowId, columns = MODEL_COLUMNS, row = MODEL_ROW }: SetupOpts) {
   setupFieldEndpoints(createPeopleIdField());
   setupFieldEndpoints(createProductsIdField());
   setupAdhocQueryEndpoint((call) => {
-    const isRowQuery = getPkFilterValue(call, ORDERS.ID) === String(row[0]);
+    const isRowQuery = getPkFilterValue(call, "ID") === String(row[0]);
 
     return createMockDataset({
       data: createMockDatasetData({

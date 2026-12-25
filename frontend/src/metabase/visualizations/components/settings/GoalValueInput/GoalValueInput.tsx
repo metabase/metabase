@@ -7,6 +7,8 @@ import _ from "underscore";
 
 import { useLazyGetCardQuery, useLazyGetMeasureQuery } from "metabase/api";
 import { isEmbedding } from "metabase/embedding/config";
+import { selectMetadataProvider } from "metabase/metadata-store";
+import { useStore } from "metabase/redux";
 import {
   ActionIcon,
   Box,
@@ -106,6 +108,7 @@ export const GoalValueInput = ({
   const [isEntityPickerOpen, entityPicker] = useDisclosure(false);
   const [pickedEntity, setPickedEntity] = useState<PickedEntity | null>(null);
   const [hasOpenedEntityPicker, setHasOpenedEntityPicker] = useState(false);
+  const store = useStore();
   const [fetchCard] = useLazyGetCardQuery();
   const [fetchMeasure] = useLazyGetMeasureQuery();
   const numberInputRef = useRef<HTMLInputElement>(null);
@@ -269,7 +272,10 @@ export const GoalValueInput = ({
         { id: entityId, ignore_error: true },
         true,
       ).unwrap();
-      const numericColumns = getCardGoalColumnOptions(card);
+      const numericColumns = getCardGoalColumnOptions(
+        card,
+        selectMetadataProvider(store.getState(), card.database_id ?? null),
+      );
       return numericColumns.length === 1
         ? { name: numericColumns[0].name, kind: card.type }
         : null;

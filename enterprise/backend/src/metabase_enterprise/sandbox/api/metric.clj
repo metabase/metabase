@@ -4,22 +4,27 @@
    dimensions from sandboxed tables to only fields in the sandbox source card."
   (:require
    [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.util :as u]))
 
 (defn- source-card-allowed-field-ids
-  "Extract the set of allowed field IDs from a sandbox source card's result_metadata.
+  "Extract the set of allowed field IDs from the columns of a sandbox source card.
    Tries field IDs first; falls back to resolving column names against the table's fields
    (for native query source cards whose result_metadata lacks :id).
    Returns nil when result_metadata is absent (attribute-only sandbox or missing card)."
-  [table-id {:keys [result_metadata]}]
+  [table-id {card-id :id, :keys [dataset_query result_metadata]}]
   (when (seq result_metadata)
-    (let [by-id (into #{} (keep u/id) result_metadata)]
+    (let [columns (lib/saved-question-metadata
+                   (lib-be/application-database-metadata-provider (:database dataset_query))
+                   card-id)
+          by-id   (into #{} (keep u/id) columns)]
       (if (seq by-id)
         by-id
         ;; Native card fallback: resolve column names → field IDs via the table
-        (let [col-names    (into #{} (keep :name) result_metadata)
+        (let [col-names    (into #{} (keep :name) columns)
               name->fid    (when (seq col-names)
                              (into {}
                                    (map (juxt :name :id))
@@ -45,8 +50,7 @@
       ;; Feature available — resolve allowed fields from source cards
       (let [card-ids    (into #{} (keep :card_id) sandboxes)
             cards-by-id (when (seq card-ids)
-                          (update-vals (sandbox.db/cards-result-metadata (vec card-ids))
-                                       (fn [result-metadata] {:result_metadata result-metadata})))]
+                          (sandbox.db/cards-by-id card-ids))]
         (not-empty
          (into {}
                (keep (fn [{:keys [table_id card_id]}]

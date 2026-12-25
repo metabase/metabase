@@ -11,6 +11,7 @@ import {
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { SelectButton } from "metabase/common/components/SelectButton";
 import { useMetadataProvider } from "metabase/metadata-store";
+import { getCardQuery } from "metabase/querying/common/utils";
 import { connect, useSelector } from "metabase/redux";
 import { getLearnUrl } from "metabase/selectors/settings";
 import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
@@ -37,7 +38,6 @@ import {
 } from "metabase-lib/v1/parameters/utils/parameter-type";
 import type {
   Card,
-  CardId,
   FieldReference,
   Parameter,
   ParameterValue,
@@ -609,17 +609,6 @@ function ModelHint() {
 
 const getSourceValues = (values: ParameterValue[] = []) => {
   return values.map(([value]) => String(value));
-};
-
-const getCardQuery = (
-  metadataProvider: Lib.MetadataProvider,
-  cardId: CardId,
-): Lib.Query | undefined => {
-  const cardMetadata = Lib.cardMetadata(metadataProvider, cardId);
-  if (cardMetadata == null) {
-    return undefined;
-  }
-  return Lib.queryFromTableOrCardMetadata(metadataProvider, cardMetadata);
 };
 
 const getColumnByReference = (
