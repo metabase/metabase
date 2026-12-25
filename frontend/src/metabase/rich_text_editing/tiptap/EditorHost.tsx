@@ -171,6 +171,8 @@ export interface EditorCommentsHost {
 export interface EditorViewportHost {
   useNodeInViewport: (id?: string) => NodeViewportState;
   useReportPrefetchLoading: (id: string, isLoading: boolean) => void;
+  /** True while the host prepares or prints the page. Blocks that hide content must then show it. */
+  useIsPrinting: () => boolean;
 }
 
 /** Mention / smart-link suggestions. */
@@ -257,6 +259,7 @@ export const DEFAULT_EDITOR_HOST: EditorHost = {
     shouldLoadData: true,
   }),
   useReportPrefetchLoading: () => undefined,
+  useIsPrinting: () => false,
   useDraftCardOperations: () => ({ ensureDraftCard: () => -1 }),
   useCardEmbedSlots: () => EMPTY_CARD_EMBED_SLOTS,
 };

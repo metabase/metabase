@@ -341,6 +341,15 @@
                          {:type prose-mirror/smart-link-type :attrs {:model "card" :entityId "abc"}}
                          {:type "paragraph" :content [{:type "text" :text "after"}]}]}]
       (is (= "before after" (prose-mirror/ast->text ast)))))
+  (testing "includes the text inside callouts and collapsible sections"
+    (let [ast {:type "doc"
+               :content [{:type "tableOfContents" :attrs {:_id "toc"}}
+                         {:type "callout" :attrs {:variant "warning"}
+                          :content [{:type "paragraph" :content [{:type "text" :text "careful"}]}]}
+                         {:type "collapsibleSection" :attrs {:_id "cs"}
+                          :content [{:type "collapsibleSummary" :content [{:type "text" :text "summary"}]}
+                                    {:type "paragraph" :content [{:type "text" :text "hidden"}]}]}]}]
+      (is (= "careful summary hidden" (prose-mirror/ast->text ast)))))
   (testing "returns an empty string for an empty document"
     (is (= "" (prose-mirror/ast->text {:type "doc" :content []})))
     (is (= "" (prose-mirror/ast->text nil)))))

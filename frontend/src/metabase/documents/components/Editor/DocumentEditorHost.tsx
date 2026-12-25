@@ -19,6 +19,7 @@ import {
   trackDocumentAskMetabot,
   trackDocumentReplaceCard,
 } from "../../analytics";
+import { usePrintContext } from "../../contexts/PrintContext";
 import {
   createDraftCard,
   deselectTimelineEvents,
@@ -66,6 +67,8 @@ export type DocumentEditorHost = EditorHost & {
   }) => ClickActionsMode | undefined;
 };
 
+const useIsPrinting = () => usePrintContext().isPrinting;
+
 /**
  * Concrete {@link DocumentEditorHost} that wires the document editor's state,
  * actions, analytics and data hooks into the document-agnostic
@@ -110,6 +113,7 @@ export const documentEditorHost: DocumentEditorHost = {
   useCardEmbedSlots: () => EMPTY_CARD_EMBED_SLOTS,
   useNodeInViewport,
   useReportPrefetchLoading,
+  useIsPrinting,
   useDraftCardOperations,
 };
 

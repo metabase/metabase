@@ -23,6 +23,11 @@ import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import type { CardEmbedRef } from "metabase/redux/store/documents";
 import { EditorBubbleMenu } from "metabase/rich_text_editing/tiptap/components/EditorBubbleMenu/EditorBubbleMenu";
+import { Callout } from "metabase/rich_text_editing/tiptap/extensions/Callout/Callout";
+import {
+  CollapsibleSection,
+  CollapsibleSummary,
+} from "metabase/rich_text_editing/tiptap/extensions/CollapsibleSection/CollapsibleSection";
 import { CommandExtension } from "metabase/rich_text_editing/tiptap/extensions/Command/CommandExtension";
 import { CustomStarterKit } from "metabase/rich_text_editing/tiptap/extensions/CustomStarterKit/CustomStarterKit";
 import { DisableMetabotSidebar } from "metabase/rich_text_editing/tiptap/extensions/DisableMetabotSidebar";
@@ -35,6 +40,7 @@ import { PlainLink } from "metabase/rich_text_editing/tiptap/extensions/PlainLin
 import { ResizeNode } from "metabase/rich_text_editing/tiptap/extensions/ResizeNode/ResizeNode";
 import { SmartLink } from "metabase/rich_text_editing/tiptap/extensions/SmartLink/SmartLinkNode";
 import { SupportingText } from "metabase/rich_text_editing/tiptap/extensions/SupportingText/SupportingText";
+import { TableOfContents } from "metabase/rich_text_editing/tiptap/extensions/TableOfContents/TableOfContents";
 import { DROP_ZONE_COLOR } from "metabase/rich_text_editing/tiptap/extensions/shared/constants";
 import { createSuggestionRenderer } from "metabase/rich_text_editing/tiptap/extensions/suggestionRenderer";
 import { getSetting } from "metabase/settings";
@@ -55,6 +61,7 @@ import { useCardEmbedsTracking, useQuestionSelection } from "./hooks";
 
 const BUBBLE_MENU_DISALLOWED_NODES: string[] = [
   CardEmbed.name,
+  TableOfContents.name,
   MetabotNode.name,
   SmartLink.name,
   Image.name,
@@ -156,6 +163,10 @@ export const Editor: React.FC<EditorProps> = React.memo(
         CardEmbed,
         FlexContainer,
         SupportingText,
+        Callout.configure({ blockShell: DocumentBlockShell }),
+        CollapsibleSummary,
+        CollapsibleSection.configure({ blockShell: DocumentBlockShell }),
+        TableOfContents.configure({ blockShell: DocumentBlockShell }),
         MentionExtension.configure({
           suggestion: {
             allow: ({ state }) => !isMetabotBlock(state),
