@@ -65,10 +65,6 @@ export interface CommandSuggestionProps {
   metabotCommand?: MetabotCommandConfig | null;
   newQuestionOptions: NewQuestionOption[];
   newQuestionModals: NewQuestionModals;
-  /**
-   * The picked command goes into a new top-level block, not to the selection.
-   * Thus the restrictions of the selection's position do not apply.
-   */
   insertsNewBlock?: boolean;
 }
 

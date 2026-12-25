@@ -108,10 +108,6 @@ export interface EditorProps {
   editorContainerRef?: React.RefObject<HTMLDivElement | null>;
   hostOverride?: Partial<DocumentEditorHost>;
   placeholder?: string;
-  /**
-   * Shows a "+" button in the left gutter of the hovered block, which adds a
-   * block. The host must have about 4rem of free space to the left of the content.
-   */
   withBlockInsertMenu?: boolean;
 }
 
