@@ -1,11 +1,10 @@
 (ns metabase-enterprise.data-testing.subject.transform
-  "The `:transform` subject: a saved query transform, whose output expectations name by its target table."
+  "The `:transform` subject: a query transform, saved or not. Expectations name its output by its target table."
   (:require
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.transforms-base.util :as transforms-base.u]
-   [metabase.transforms.schema :as transforms.schema]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]))
 
@@ -13,7 +12,7 @@
 
 (mu/defmethod data-testing.subject/subject-plan :transform :- ::data-testing.subject/subject-plan
   [subject-type
-   transform  :- ::transforms.schema/transform
+   transform  :- ::data-testing.subject/transform
    definition :- ::data-testing.subject/definition]
   (data-testing.subject/ensure-no-parameters subject-type definition)
   (when-not (transforms-base.u/query-transform? transform)

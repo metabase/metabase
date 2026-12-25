@@ -57,15 +57,12 @@
                 (with-run (assoc outcome :status (:status result) :result result)))
               (assoc outcome :status :missing)))
           (catch Exception e
-            (let [{:keys [error-type status-code]} (ex-data e)]
+            (let [error (data-testing.errors/refusal-error test_type e)]
               (cond
-                error-type
-                (with-run (assoc outcome
-                                 :status :refused
-                                 :error  {:error_code (data-testing.errors/code (str (name test_type) "-test") error-type)
-                                          :message    (ex-message e)}))
+                error
+                (with-run (assoc outcome :status :refused :error error))
 
-                (= 403 status-code)
+                (= 403 (:status-code (ex-data e)))
                 (with-run (assoc outcome :status :forbidden))
 
                 :else

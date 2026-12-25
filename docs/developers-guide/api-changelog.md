@@ -222,6 +222,15 @@ nav: false
     It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
     `defineAction` definitions, and no longer returns the actions' YAML files.
 
+- `POST /api/ee/serialization/lint`, `POST /api/ee/serialization/import` and `POST /api/ee/serialization/normalize`
+  return `400 Bad Request` for an archive that holds more than one export directory. Before, they read one of the
+  directories and ignored the others. Upload one export directory per archive.
+
+- The same endpoints report an archive in which two or more files hold the same entity. Before, they used one of the
+  files and ignored the others. Lint returns `status` `failed` with a `duplicate-entity` error for each of the files,
+  `/normalize` returns `422 Unprocessable Entity`, and an import fails. An import with `continue_on_error` logs a
+  warning, loads none of those files, and loads the rest of the archive.
+
 ## Metabase 0.66.4
 
 - `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/ee/<type>-test/:id/run`,

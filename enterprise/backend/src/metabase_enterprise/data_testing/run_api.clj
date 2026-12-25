@@ -1,9 +1,11 @@
 (ns metabase-enterprise.data-testing.run-api
   (:require
+   [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -13,6 +15,7 @@
    [metabase.request.core :as request]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -130,6 +133,58 @@
           (t2/hydrate :initiated_by_user)
           (cond-> (not readable?) (assoc :result nil))
           (assoc :can_read_result readable?)))))
+
+(defn- json-array-or-value
+  "`x` as the vector it holds when it is a string holding a JSON array, else `x`, which the schema then refuses."
+  [x]
+  (or (when (string? x)
+        (let [decoded (try (json/decode x) (catch Exception _ nil))]
+          (when (sequential? decoded)
+            (vec decoded))))
+      x))
+
+(api.macros/defendpoint :post "/adhoc" :- ::data-testing.schema/adhoc-run
+  "Run the transform tests of a serialization archive, all of them or those that `tests` names, and save nothing: no
+  test, no run, no event. Superusers only.
+
+  A test runs against the transform it names: the archive's, or else this instance's with that entity id. A fixture
+  that an input names is found the same way. Every other reference resolves on this instance only, and is never
+  created: the transform's Databases, Tables and Fields, by name, and the cards, metrics, segments, measures and
+  snippets its query uses, by entity id. A test whose transform names one that this instance lacks is `error`, even
+  when the archive holds it.
+
+  The response has one result per test file, sorted by `file`, then one per entity id of `tests` that no test file
+  has. See `::adhoc-run.status` for what each result's `status` means. A result that is not `passed` or `failed` has
+  `error`, with a `message`, and for most refusals an `error_code`. The response's top-level `status` is `passed` iff
+  every result is `passed`, so an archive with no tests gives `passed`.
+
+  Takes an archive that `POST /api/ee/serialization/lint` reports no errors for. Responds 400 when the archive holds no
+  directory of serialization data, or more than one; and 422 when it cannot be unpacked, when a file cannot be read,
+  when two files hold one entity, or when a transform test, or a transform or fixture that one names, does not match
+  the schema of its model.
+
+  Parameters:
+  - `file`: archive encoded as `multipart/form-data` (required).
+  - `tests`: a JSON array of the entity ids of the tests to run, such as `[\"abc\",\"def\"]` (optional). Without it,
+    every test of the archive runs. With it, only those tests run, each once, and an entity id that no test of the
+    archive has is `missing`. Their transforms and fixtures still resolve against the whole archive. An empty array,
+    or a value that is not a JSON array of strings, is a 400."
+  {:multipart true}
+  [_route-params
+   _query-params
+   {:keys [file tests]} :- [:map {:closed true}
+                            [:file  (mu/with ms/File {:description ".tgz with serialization data"})]
+                            [:tests {:optional true} [:vector {:min           1
+                                                               :decode/string json-array-or-value
+                                                               :description   "JSON array of the entity ids of the tests to run"}
+                                                      ms/NonBlankString]]]
+   _request]
+  (api/check-superuser)
+  (try
+    (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
+                                                                              {:selection (or tests :all)}))
+    (catch Exception e
+      (throw (ee.serialization/client-error e)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/data-test-run` routes."

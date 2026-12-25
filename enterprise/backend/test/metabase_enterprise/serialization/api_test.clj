@@ -5,7 +5,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.serialization.api :as api.serialization]
+   [metabase-enterprise.serialization.archive :as archive]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.search.core :as search]
@@ -332,14 +332,22 @@
           (ts/post-bytes :crowberto 422 endpoint (.getBytes "text" "UTF-8")))
         (testing "an archive without a directory of an export"
           (ts/post-archive 400 endpoint {"other/first.yaml" (collection-file {})}))
+        (testing "an archive with two directories of an export, which names both"
+          (let [body (ts/post-bytes :crowberto 400 endpoint
+                                    (u.compress/tgz-bytes
+                                     (update-vals {(str "one/" collection-path) (collection-file {})
+                                                   (str "two/" collection-path) (collection-file {})}
+                                                  #(.getBytes ^String % "UTF-8"))))]
+            ;; An import answers with its log.
+            (is (str/includes? (if (string? body) body (slurp (io/input-stream body))) "one, two"))))
         (testing "an archive over the limits"
-          (with-redefs [api.serialization/unpack-limits {:max-entries 0}]
+          (with-redefs [archive/unpack-limits {:max-entries 0}]
             (ts/post-archive 422 endpoint {collection-path (collection-file {})})))))))
 
 (deftest temporary-files-test
   (testing "the endpoints delete the files they unpack"
     (do-in-empty-app-db
-     (let [files #(set (.list (io/file api.serialization/parent-dir)))
+     (let [files #(set (.list (io/file archive/parent-dir)))
            known (files)
            valid {collection-path (collection-file {})}]
        (import-log 200 "?reindex=false" valid)
