@@ -111,6 +111,8 @@ export interface VisualizationProps {
   height: number;
 
   visualizationIsClickable: (clickObject: ClickObject | null) => boolean;
+  /** The URL that a click on the object opens, if it always opens one. */
+  getClickHref?: (clickObject: ClickObject) => string | undefined;
   getExtraDataForClick?: (
     clickObject: ClickObject | null,
   ) => Record<string, unknown>;
