@@ -1,18 +1,18 @@
 import { t } from "ttag";
 
 import upsellAiUsageAuditingImage from "assets/img/upsell-ai-usage-auditing.png";
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Stack } from "metabase/ui";
 
 export function MetabotAnalyticsUpsellPage() {
   const campaign = "ai-controls-usage-auditing";
   const location = "ai-controls-usage-auditing-page";
 
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
     feature: "ai_controls",

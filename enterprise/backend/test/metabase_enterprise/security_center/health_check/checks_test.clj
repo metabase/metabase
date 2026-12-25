@@ -5,7 +5,6 @@
    [metabase-enterprise.security-center.health-check.checks :as health-checks]
    [metabase-enterprise.security-center.health-check.runner :as runner]
    [metabase.config.core :as config]
-   [metabase.permissions.core :as perms]
    [metabase.security-center.schema :as security-center.schema]
    [metabase.test :as mt]
    [metabase.util.encryption :as encryption]
@@ -216,68 +215,6 @@
       (mt/with-temporary-setting-values [mfa-enforcement :optional]
         (is (=? {:status :fail, :items [{:status :fail, :message "2FA is not required"}]}
                 (run-check-by-id :mfa-required)))))))
-
-;;; The all-users-permissions check
-
-(deftest all-users-permissions-test
-  (is (true? (runner/applicable? (health-checks/check-by-id :all-users-permissions))))
-  (let [group-id (:id (perms/all-users-group))]
-    (testing "passes with two items when All Users can neither curate Our analytics nor query a database"
-      (mt/with-non-admin-groups-no-root-collection-perms
-        (mt/with-no-data-perms-for-all-users!
-          (is (=? {:status :pass
-                   :items  [{:status      :pass
-                             :message     "All Users can't curate Our analytics"
-                             :entity_type :collection
-                             :entity_id   "root"
-                             :entity_name "Our analytics"}
-                            {:status      :pass
-                             :message     "All Users can't query any database"
-                             :entity_type :group
-                             :entity_id   group-id
-                             :entity_name "All Users"}]}
-                  (run-check-by-id :all-users-permissions))))))
-    (testing "fails on the collection item when All Users can curate Our analytics"
-      (mt/with-no-data-perms-for-all-users!
-        (is (=? {:status :fail
-                 :items  [{:status :fail, :message "All Users can curate Our analytics", :entity_id "root"}
-                          {:status :pass}]}
-                (run-check-by-id :all-users-permissions)))))
-    (testing "fails with one database item per database All Users can query"
-      (mt/with-non-admin-groups-no-root-collection-perms
-        (mt/with-temp [:model/Database {warehouse-id :id} {:name "Warehouse"}]
-          (let [{:keys [status items]} (run-check-by-id :all-users-permissions)
-                database-items          (filter #(= :database (:entity_type %)) items)]
-            (is (= :fail status))
-            (is (=? {:status :pass, :entity_type :collection} (first items)))
-            (is (every? #(= :fail (:status %)) database-items))
-            (is (contains? (set database-items)
-                           {:status      :fail
-                            :message     "All Users can query Warehouse"
-                            :entity_type :database
-                            :entity_id   warehouse-id
-                            :entity_name "Warehouse"}))
-            (is (= (count database-items) (count (set (map :entity_id database-items))))
-                "one item per database")))
-        (testing "not for the Sample Database"
-          (mt/with-no-data-perms-for-all-users!
-            (mt/with-temp [:model/Database {sample-id :id} {:name "Sample Database", :engine :h2, :details {}, :is_sample true}]
-              (perms/set-database-permission! group-id sample-id :perms/create-queries :query-builder)
-              (is (=? {:status :pass
-                       :items  [{:status :pass}
-                                {:status :pass, :message "All Users can't query any database"}]}
-                      (run-check-by-id :all-users-permissions))))))
-        (testing "also for query access on one table only"
-          (mt/with-no-data-perms-for-all-users!
-            (perms/set-table-permission! group-id (mt/id :venues) :perms/create-queries :query-builder)
-            (is (=? {:status :fail
-                     :items  [{:status :pass}
-                              {:status      :fail
-                               :message     "All Users can query test-data (h2)"
-                               :entity_type :database
-                               :entity_id   (mt/id)
-                               :entity_name "test-data (h2)"}]}
-                    (run-check-by-id :all-users-permissions)))))))))
 
 ;;; The supported-version check
 

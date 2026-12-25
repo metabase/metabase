@@ -33,11 +33,10 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     cy.findByTestId("step-summarize-0-0").within(() => {
       cy.icon("filter").click();
     });
-    H.popover().icon("int").click();
-    H.selectFilterOperator("Equal to");
-    H.popover().within(() => {
-      cy.findByPlaceholderText("Enter a number").type("46");
-      cy.contains("Add filter").click();
+    H.addFilterBarFilter({
+      column: "Count",
+      operator: "equal to",
+      values: ["46"],
     });
 
     H.visualize();
@@ -83,15 +82,11 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     cy.contains("Showing 98 rows");
 
     cy.findByTestId("filters-visibility-control").click();
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Product ID is 2").click();
-
-    H.popover().within(() => {
-      cy.findByLabelText("Filter value").focus().type("3").blur();
-      cy.button("Update filter").click();
-    });
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Product ID is 2 selections");
+    H.editFilterPillPart("Product ID = 2", "2");
+    cy.realType(",3");
+    cy.realPress("Enter");
+    H.blurFilterBar();
+    H.filterPill("Product ID = 2, 3").should("be.visible");
 
     cy.findByTestId("question-row-count").should(
       "have.text",
@@ -113,16 +108,12 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     });
 
     it("popover should render within the viewport and not cover the button that invoked it (metabase#15502-1, metabase#15502-2)", () => {
-      H.getNotebookStep("filter")
-        .findByText("Add filters to narrow your answer")
-        .click();
+      H.getNotebookStep("filter").find(".ProseMirror").click();
 
       H.popover().isRenderedWithinViewport();
       // Click anywhere outside this popover to close it because the issue with rendering happens when popover opens for the second time
       H.getProfileLink().click();
-      H.getNotebookStep("filter")
-        .findByText("Add filters to narrow your answer")
-        .click();
+      H.getNotebookStep("filter").find(".ProseMirror").click();
       H.popover().isRenderedWithinViewport();
       H.getProfileLink().click();
 
@@ -143,6 +134,23 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
         .click();
       H.popover().findByText("Average of ...").should("be.visible");
     });
+  });
+
+  it("legacy filter popover should render within the viewport and not cover the button that invoked it (metabase#15502-1, metabase#15502-2)", () => {
+    H.mockFullAppEmbedding();
+
+    cy.viewport(1280, 720);
+    H.openOrdersTable({ mode: "notebook" });
+    H.filter({ mode: "notebook" });
+    H.popover().isRenderedWithinViewport();
+
+    cy.log("the issue happens when the popover opens for the second time");
+    H.queryBuilderHeader().click();
+    H.popover({ skipVisibilityCheck: true }).should("not.exist");
+    H.getNotebookStep("filter")
+      .findByText("Add filters to narrow your answer")
+      .click();
+    H.popover().isRenderedWithinViewport();
   });
 
   it("should prompt to join with a model if the question is based on a model", () => {
@@ -328,9 +336,6 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
       H.getNotebookStep("expression").within(() => {
         moveElement({ name: "E1", horizontal: 100, index: 1 });
       });
-      H.getNotebookStep("filter").within(() => {
-        moveElement({ name: "ID is 2", horizontal: -100, index: 0 });
-      });
       H.getNotebookStep("summarize").within(() => {
         cy.findByTestId("aggregate-step").within(() => {
           moveElement({ name: "Count", vertical: 100, index: 4 });
@@ -414,9 +419,19 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
         ],
       },
     };
-    H.createQuestion(questionDetails, { visitQuestion: true });
+    H.createQuestion(questionDetails, { visitQuestion: true, wrapId: true });
     H.openNotebook();
     verifyDragAndDrop();
+
+    cy.log("drag filters in the legacy filter step");
+    cy.window().then(() => {
+      H.mockFullAppEmbedding();
+    });
+    H.visitQuestion("@questionId");
+    H.openNotebook();
+    H.getNotebookStep("filter").within(() => {
+      moveElement({ name: "ID is 2", horizontal: -100, index: 0 });
+    });
     verifyPopoverDoesNotMoveElement({
       type: "filter",
       name: "ID is 1",
@@ -475,29 +490,54 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
           "order-by": [["asc", ["expression", CUSTOM_COLUMN_LONG_NAME, null]]],
         },
       },
-      { visitQuestion: true },
+      { visitQuestion: true, wrapId: true },
     );
     H.openNotebook();
 
-    H.verifyNotebookQuery("Orders", [
-      {
-        expressions: [CUSTOM_COLUMN_LONG_NAME],
-        filters: [`${CUSTOM_COLUMN_LONG_NAME} is less than 1000000`],
-        aggregations: [`Average of ${CUSTOM_COLUMN_LONG_NAME}`],
-        breakouts: [CUSTOM_COLUMN_LONG_NAME],
-        sort: [{ column: CUSTOM_COLUMN_LONG_NAME, order: "asc" }],
-      },
-    ]);
+    assertNotebookClauses({
+      filter: `${CUSTOM_COLUMN_LONG_NAME} < 1000000`,
+      clauseCount: 4,
+    });
 
-    cy.findAllByTestId("notebook-cell-item")
-      .filter(`:contains(${CUSTOM_COLUMN_LONG_NAME})`)
-      .then((items) => {
-        for (let index = 0; index < items.length; ++index) {
-          cy.wrap(items[index]).within(() => {
-            assertRemoveClauseIconSize();
-          });
-        }
-      });
+    cy.log("legacy filter step");
+    cy.window().then(() => {
+      H.mockFullAppEmbedding();
+    });
+    H.visitQuestion("@questionId");
+    H.openNotebook();
+    assertNotebookClauses({
+      filter: `${CUSTOM_COLUMN_LONG_NAME} is less than 1000000`,
+      clauseCount: 5,
+    });
+
+    function assertNotebookClauses({
+      filter,
+      clauseCount,
+    }: {
+      filter: string;
+      clauseCount: number;
+    }) {
+      H.verifyNotebookQuery("Orders", [
+        {
+          expressions: [CUSTOM_COLUMN_LONG_NAME],
+          filters: [filter],
+          aggregations: [`Average of ${CUSTOM_COLUMN_LONG_NAME}`],
+          breakouts: [CUSTOM_COLUMN_LONG_NAME],
+          sort: [{ column: CUSTOM_COLUMN_LONG_NAME, order: "asc" }],
+        },
+      ]);
+
+      cy.findAllByTestId("notebook-cell-item")
+        .filter(`:contains(${CUSTOM_COLUMN_LONG_NAME})`)
+        .should("have.length", clauseCount)
+        .then((items) => {
+          for (let index = 0; index < items.length; ++index) {
+            cy.wrap(items[index]).within(() => {
+              assertRemoveClauseIconSize();
+            });
+          }
+        });
+    }
 
     function assertRemoveClauseIconSize() {
       cy.findByLabelText("close icon").invoke("outerWidth").should("eq", 16);

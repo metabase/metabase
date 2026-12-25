@@ -54,9 +54,7 @@ describe("scenarios > dashboard > filters > boolean", () => {
       cy.log("drill-thru with the filter set by the click behavior");
       H.getDashboardCard().findByText(QUESTION_NAME).click();
       H.assertQueryBuilderRowCount(1);
-      H.queryBuilderFiltersPanel()
-        .findByText(`${COLUMN_NAME} is true`)
-        .should("be.visible");
+      H.filterPill(`${COLUMN_NAME} is true`).should("be.visible");
 
       cy.go("back");
       H.filterWidget().findByText("True").should("be.visible");
@@ -81,9 +79,7 @@ describe("scenarios > dashboard > filters > boolean", () => {
       H.saveDashboard();
 
       H.getDashboardCard().findAllByText("true").first().click();
-      H.queryBuilderFiltersPanel()
-        .findByText(`${COLUMN_NAME} is true`)
-        .should("be.visible");
+      H.filterPill(`${COLUMN_NAME} is true`).should("be.visible");
       H.assertTableRowsCount(1);
     });
 

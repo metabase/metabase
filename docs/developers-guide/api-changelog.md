@@ -102,6 +102,10 @@ nav: false
   parameter sets, or `MB_SEARCH_ENGINE=in-place`, it uses the worktree's index, and returns `503 Service Unavailable`
   while that index is still being built.
 
+- `POST /api/search/re-init` returns `409 Conflict`, with `error-code` `search-index-busy` and the busy `engine`, while
+  another rebuild of that engine's index is running. Retry after it finishes. The app-DB index is reset first, so a
+  `409` for `semantic` comes after the app-DB index was reset.
+
 - Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
   To get a collection's ancestors, use `GET /api/collection/:id`.
 

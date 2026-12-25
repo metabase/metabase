@@ -236,18 +236,24 @@ describe("Issue 25189", () => {
       .contains("Created At")
       .should("be.visible");
 
-    H.filter();
-    H.popover().within(() => {
-      cy.findAllByText("Created At").should("have.length", 2).first().click();
-      cy.findByText("Today").click();
-    });
+    H.focusFilterBar();
+    H.popover()
+      .findAllByText("Created At")
+      .should("have.length", 4)
+      .eq(0)
+      .click();
+    H.popover().findByText("Today").click();
+    H.blurFilterBar();
     cy.wait("@dataset").its("response.body.error").should("not.exist");
 
-    H.filter();
-    H.popover().within(() => {
-      cy.findAllByText("Created At").should("have.length", 2).last().click();
-      cy.findByText("Today").click();
-    });
+    H.focusFilterBar();
+    H.popover()
+      .findAllByText("Created At")
+      .should("have.length", 4)
+      .eq(1)
+      .click();
+    H.popover().findByText("Today").click();
+    H.blurFilterBar();
     cy.wait("@dataset").its("response.body.error").should("not.exist");
 
     cy.findAllByTestId("filter-pill").should("have.length", 2);
