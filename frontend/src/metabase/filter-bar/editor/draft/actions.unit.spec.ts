@@ -450,7 +450,10 @@ describe("draft actions", () => {
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([[]]);
       expect(openExternalEditor).toHaveBeenCalledTimes(1);
-      expect(openExternalEditor).toHaveBeenCalledWith(TIME_EDITOR_REQUEST);
+      expect(openExternalEditor).toHaveBeenCalledWith(
+        editor,
+        TIME_EDITOR_REQUEST,
+      );
     });
 
     it("keeps the edited pill while the new column's external editor is open", () => {
@@ -461,7 +464,10 @@ describe("draft actions", () => {
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
       expect(openExternalEditor).toHaveBeenCalledTimes(1);
-      expect(openExternalEditor).toHaveBeenCalledWith(TIME_EDITOR_REQUEST);
+      expect(openExternalEditor).toHaveBeenCalledWith(
+        editor,
+        TIME_EDITOR_REQUEST,
+      );
     });
   });
 
@@ -581,10 +587,29 @@ describe("draft actions", () => {
         targetTree: 1,
       });
       expect(editor.state.doc.content.size).toBe(1);
-      expect(openExternalEditor).toHaveBeenCalledWith({
+      expect(openExternalEditor).toHaveBeenCalledWith(editor, {
         editor: "custom-expression",
         pos: 1,
         targetTree: 1,
+      });
+    });
+
+    it("edits the pill whose column list it was picked from", () => {
+      const filter = mockFilter("subtotal", "=", "1");
+      const { editor, openExternalEditor } = setupPill(filter);
+      editPill(editor, 0, "column");
+      pickExternalEditor(
+        editor,
+        checkNotNull(findPartStep(editor.state.selection.$from)).range,
+        { editor: "custom-expression", targetTree: 0 },
+        { editsDraftPill: true },
+      );
+      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
+      expect(openExternalEditor).toHaveBeenCalledWith(editor, {
+        editor: "custom-expression",
+        filter,
+        pos: 0,
+        targetTree: 0,
       });
     });
   });
@@ -639,7 +664,7 @@ describe("draft actions", () => {
       const { editor, openExternalEditor } = setupPill(filter);
       expect(editPill(editor, 0)).toBe(true);
       expect(findDraft(editor)).toBeNull();
-      expect(openExternalEditor).toHaveBeenCalledWith({
+      expect(openExternalEditor).toHaveBeenCalledWith(editor, {
         editor: "custom-expression",
         filter,
         pos: 0,

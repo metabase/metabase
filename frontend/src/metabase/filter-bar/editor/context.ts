@@ -1,3 +1,5 @@
+import type { Editor } from "@tiptap/core";
+
 import type { FilterBarAdapter, KeyHandler } from "../types";
 
 import type { DraftSuggestion } from "./draft/plugins/suggestion";
@@ -9,7 +11,10 @@ export { getContext } from "./plugins/context";
 export type EditorContext<F> = {
   getAdapter: () => FilterBarAdapter<F>;
   focusHotkey?: string;
-  openExternalEditor: (request: ExternalEditorRequest<F>) => void;
+  openExternalEditor: (
+    editor: Editor,
+    request: ExternalEditorRequest<F>,
+  ) => void;
   onSuggestionChange: (suggestion: DraftSuggestion<F> | null) => void;
   onValuePickerChange: (info: ValuePickerInfo | null) => void;
   onPopoverKeyDown: KeyHandler;

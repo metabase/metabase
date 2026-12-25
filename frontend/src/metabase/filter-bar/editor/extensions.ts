@@ -14,6 +14,7 @@ import { createCaret } from "./plugins/caret";
 import { createEditorContext } from "./plugins/context";
 import { createDeleteSelection } from "./plugins/delete-selection";
 import { createErrorHighlight } from "./plugins/error-highlight";
+import { createExternalEditorTarget } from "./plugins/external-editor-target";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
 import { createNoUndo } from "./plugins/no-undo";
@@ -46,6 +47,7 @@ export const createEditorExtensions = <F>({
     createFilterBarKeys(),
     createParens(),
     createErrorHighlight(),
+    createExternalEditorTarget(),
     createSelectionHighlight(),
     createHiddenThen(),
     createTrailingThens(),
