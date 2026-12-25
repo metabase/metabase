@@ -11,14 +11,16 @@ import { getEmbedOptions } from "metabase/embedding/interactive-embedding";
 import { getCurrentExploration } from "metabase/explorations/selectors";
 import { getIsSavedQuestionChanged, getQuestion } from "metabase/query_builder";
 import type { State } from "metabase/redux/store";
+import { stripBasename } from "metabase/router";
 import { type RouterProps, getDetailViewState } from "metabase/selectors/app";
 import * as Urls from "metabase/urls";
 import { selectIsWithinIframe } from "metabase/utils/iframe";
 
 // `props` is optional because most callers read these through `useSelector`,
-// which passes only the state. The router's own location is the fallback.
+// which passes only the state. The browser location, without the basename, is
+// the fallback.
 export const getRouterPath = (state: State, props?: RouterProps) => {
-  return props?.location?.pathname ?? window.location.pathname;
+  return props?.location?.pathname ?? stripBasename(window.location.pathname);
 };
 
 export const getRouterHash = (state: State, props?: RouterProps) => {

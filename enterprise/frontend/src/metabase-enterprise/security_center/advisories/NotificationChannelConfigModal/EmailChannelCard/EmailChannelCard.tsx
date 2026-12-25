@@ -12,6 +12,7 @@ import {
   Text,
   Title,
 } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 import { useNotificationConfig } from "metabase-enterprise/security_center/advisories/hooks/use-notification-config";
 
 export function EmailChannelCard({ isConfigured }: { isConfigured: boolean }) {
@@ -27,7 +28,9 @@ export function EmailChannelCard({ isConfigured }: { isConfigured: boolean }) {
         </Group>
         <Text c="text-secondary" mt="sm">
           {t`Email is not configured.`}{" "}
-          <Anchor href="/admin/settings/email">{t`Set up email`}</Anchor>
+          <Anchor
+            href={getSubpathSafeUrl("/admin/settings/email")}
+          >{t`Set up email`}</Anchor>
         </Text>
       </Card>
     );

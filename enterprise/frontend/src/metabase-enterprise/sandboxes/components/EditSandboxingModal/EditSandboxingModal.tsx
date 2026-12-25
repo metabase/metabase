@@ -243,7 +243,7 @@ const EditSandboxingModal = ({
                   <Menu.Dropdown>
                     <Menu.Item
                       component="a"
-                      href={Urls.card(policyCard)}
+                      href={Urls.getSubpathSafeUrl(Urls.card(policyCard))}
                       target="_blank"
                       rel="noreferrer"
                       leftSection={<Icon name="external" />}

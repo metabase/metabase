@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { setupBasename } from "__support__/basename";
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupCardEndpoints,
@@ -12,6 +13,7 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
 import { getMetabotInitialState } from "metabase/metabot/state/reducer-utils";
 import { updateTestConversation } from "metabase/metabot/tests/utils";
+import { RouterProviderMemory } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -34,7 +36,10 @@ type SetupProps = {
 
 const setup = (
   props: SetupProps,
-  { conversationCharts }: { conversationCharts?: Record<string, unknown> } = {},
+  {
+    conversationCharts,
+    basename,
+  }: { conversationCharts?: Record<string, unknown>; basename?: string } = {},
 ) => {
   setupEnterprisePlugins();
   const settings = mockSettings({
@@ -76,7 +81,18 @@ const setup = (
       })
     : initialMetabotState;
 
-  return renderWithProviders(<AIMarkdown {...props} />, {
+  const markdown = <AIMarkdown {...props} />;
+  const ui = basename ? (
+    <RouterProviderMemory
+      routes={[{ path: "*", element: markdown }]}
+      initialRoute={`${basename}/`}
+      basename={basename}
+    />
+  ) : (
+    markdown
+  );
+
+  return renderWithProviders(ui, {
     storeInitialState: createMockState({ settings, metabot }),
   });
 };
@@ -136,6 +152,20 @@ describe("AIMarkdown", () => {
     const link = await screen.findByRole("link", { name: "Settings" });
     expect(link).toHaveAttribute("href", "/admin/settings");
     expect(screen.queryByTestId("smart-link")).not.toBeInTheDocument();
+  });
+
+  describe("under a basename", () => {
+    setupBasename("/metabase");
+
+    it("should leave the basename of an internal link to the router", async () => {
+      setup(
+        { children: "See [Settings](/admin/settings)" },
+        { basename: "/metabase" },
+      );
+
+      const link = await screen.findByRole("link", { name: "Settings" });
+      expect(link).toHaveAttribute("href", "/metabase/admin/settings");
+    });
   });
 
   it("should render protocol-relative links as external", async () => {

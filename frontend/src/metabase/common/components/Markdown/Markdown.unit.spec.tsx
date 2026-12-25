@@ -1,3 +1,4 @@
+import { setupBasename } from "__support__/basename";
 import { render, screen } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 
@@ -142,5 +143,56 @@ describe("Markdown", () => {
 
     expect(root.querySelector("h1")).toBeNull();
     expect(screen.getByText("Title").tagName).toBe("P");
+  });
+
+  it("keeps root-relative urls when there is no basename", () => {
+    const { root } = setup({
+      children: "A [link](/dashboard/1) and ![image](/app/img.png)",
+    });
+
+    expect(screen.getByRole("link", { name: "link" })).toHaveAttribute(
+      "href",
+      "/dashboard/1",
+    );
+    expect(root.querySelector("img")).toHaveAttribute("src", "/app/img.png");
+  });
+
+  describe("under a basename", () => {
+    setupBasename("/metabase");
+
+    it.each([
+      { url: "/dashboard/1", expected: "/metabase/dashboard/1" },
+      { url: "/metabase/dashboard/1", expected: "/metabase/dashboard/1" },
+      { url: "https://metabase.test/a", expected: "https://metabase.test/a" },
+    ])(
+      "resolves the link and image url $url to $expected",
+      ({ url, expected }) => {
+        const { root } = setup({
+          children: `A [link](${url}) and ![image](${url})`,
+        });
+
+        expect(screen.getByRole("link", { name: "link" })).toHaveAttribute(
+          "href",
+          expected,
+        );
+        expect(root.querySelector("img")).toHaveAttribute("src", expected);
+      },
+    );
+
+    it("leaves the url to a call site's own link component", () => {
+      setup({
+        children: "A [link](/dashboard/1)",
+        components: {
+          a: ({ href, children }: { href?: string; children?: string }) => (
+            <a href={href}>{children}</a>
+          ),
+        },
+      });
+
+      expect(screen.getByRole("link", { name: "link" })).toHaveAttribute(
+        "href",
+        "/dashboard/1",
+      );
+    });
   });
 });

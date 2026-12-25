@@ -44,7 +44,7 @@ function useLocationMirror(
         return;
       }
       lastKey = location.key;
-      onLocationChange(location);
+      onLocationChange(location, router.basename);
     };
 
     mirror(router.state);

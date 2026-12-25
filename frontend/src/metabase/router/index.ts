@@ -29,6 +29,7 @@ export {
   type MemoryTestRouter,
   type MemoryTestRouterHolder,
 } from "./create-router";
+export { stripBasename } from "./basename";
 export { queryToSearch, toFacadeLocation } from "./location";
 export { hasUnsavedChanges } from "./route-leave-guards";
 export { createLocationMirror, type LocationMirror } from "./location-mirror";

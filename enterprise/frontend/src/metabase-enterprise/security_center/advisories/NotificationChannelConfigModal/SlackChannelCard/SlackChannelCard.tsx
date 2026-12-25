@@ -12,6 +12,7 @@ import {
   Text,
   Title,
 } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 import { useNotificationConfig } from "metabase-enterprise/security_center/advisories/hooks/use-notification-config";
 
 export function SlackChannelCard({ isConfigured }: { isConfigured: boolean }) {
@@ -27,7 +28,9 @@ export function SlackChannelCard({ isConfigured }: { isConfigured: boolean }) {
         </Group>
         <Text c="text-secondary" mt="sm">
           {t`Slack is not configured.`}{" "}
-          <Anchor href="/admin/settings/slack">{t`Set up Slack`}</Anchor>
+          <Anchor
+            href={getSubpathSafeUrl("/admin/settings/slack")}
+          >{t`Set up Slack`}</Anchor>
         </Text>
       </Card>
     );

@@ -19,6 +19,7 @@
   available-fonts
   available-locales
   available-timezones
+  outside-site-path?
   site-locale
   site-locale!
   site-path

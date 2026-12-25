@@ -1,5 +1,6 @@
 import Cookie from "js-cookie";
 
+import { setupBasename } from "__support__/basename";
 import { logout, refreshSession } from "metabase/redux/auth";
 import { navigate } from "metabase/router";
 
@@ -135,6 +136,29 @@ describe("createSessionMiddleware", () => {
 
       expect(dispatchMock).not.toHaveBeenCalled();
       expect(navigate).not.toHaveBeenCalled();
+    });
+
+    describe("under a subpath", () => {
+      setupBasename("/metabase");
+
+      it("should not redirect to the redirectUrl if visiting login page", async () => {
+        changeJSDOMURL(
+          "https://metabase.com/metabase/auth/login?redirect=%2Fquestion%2F1",
+        );
+
+        Cookie.get = jest
+          .fn()
+          .mockImplementationOnce(() => "stale")
+          .mockImplementationOnce(() => "stale");
+
+        const { handleAction, dispatchMock } = setup();
+
+        handleAction(actionStub);
+        jest.advanceTimersByTime(COOKIE_POOLING_TIMEOUT);
+
+        expect(dispatchMock).not.toHaveBeenCalled();
+        expect(navigate).not.toHaveBeenCalled();
+      });
     });
 
     it("should redirect to the redirectUrl", async () => {
