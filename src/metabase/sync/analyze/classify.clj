@@ -29,6 +29,7 @@
    [metabase.tracing.core :as tracing]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (set! *warn-on-reflection* true)
@@ -101,6 +102,23 @@
       (seq (::updates (meta result)))        (update :updates conj [field (::updates (meta result))])
       (= :type/Name (:semantic_type result)) (update :tables-with-name conj table-id))))
 
+(defn- without-resampled-preview-display
+  "`updates`, pairs of a Field and the values classification sets on it, without the `preview_display` of a Field
+  whose fingerprint origin is `:resampled`: a new sample of a grown Table does not change it. A pair left with no
+  value is dropped."
+  [updates]
+  (let [ids       (into [] (comp (filter #(contains? (second %) :preview_display)) (map (comp :id first))) updates)
+        resampled (into #{}
+                        (keep (fn [[id origin]] (when (:resampled origin) id)))
+                        (when (seq ids) (field/fingerprint-origins ids)))]
+    (into []
+          (keep (fn [[field values :as pair]]
+                  (if (resampled (:id field))
+                    (when-let [values (not-empty (dissoc values :preview_display))]
+                      [field values])
+                    pair)))
+          updates)))
+
 (defn- save-field-updates!
   "Save `updates`, pairs of a Field of one of `tables` and the values classification sets on it, with one call, or
   Table by Table when that fails."
@@ -120,9 +138,10 @@
                        :tables-with-name  (set (keys (analyze/name-field-counts table-ids)))}]
         (if-let [fields (not-empty (analyze/incomplete-analysis-fields table-ids sync.interface/*latest-fingerprint-version*
                                                                        after-id table-chunks/fields-per-read))]
-          (let [state (reduce classify-field (assoc state :updates []) fields)]
-            (when (seq (:updates state))
-              (save-field-updates! tables (:updates state)))
+          (let [state   (reduce classify-field (assoc state :updates []) fields)
+                updates (without-resampled-preview-display (:updates state))]
+            (when (seq updates)
+              (save-field-updates! tables updates))
             (recur (long (:id (last fields))) (dissoc state :updates)))
           (select-keys state [:fields-classified :fields-failed]))))))
 

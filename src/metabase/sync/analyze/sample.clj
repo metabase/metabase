@@ -7,12 +7,14 @@
    [malli.error :as me]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.sync.util :as sync-util]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
-(def ^:private sample-rows
+(def sample-rows
   "About how many rows a sample reads."
   10000)
 
@@ -26,6 +28,15 @@
   ((get-method driver/table-random-sample ::driver/driver)
    (driver.u/database->driver (:db_id table)) table fields rff opts))
 
+(mu/defn better-sample-supported? :- :boolean
+  "Whether the `driver` of the Database `database-id` supports a better sample than the first rows, the feature
+  `:table-random-sample`, whether or not the better sample is off for the Database in this run. `database` is the Lib
+  metadata of the Database, or nil to read it."
+  [driver      :- :keyword
+   database-id :- ::lib.schema.id/database
+   database    :- [:maybe ::lib.schema.metadata/database]]
+  (fingerprint-run/supports? driver :table-random-sample database-id database))
+
 (defn- better-sample-allowed?
   "Whether sync asks the driver of `table` for a better sample: the table's row count estimate is missing or larger
   than the sample, the better sample is not turned off for this Database in this run, and the driver supports
@@ -34,7 +45,7 @@
   (and (not (some-> (:row-count opts) (<= (:rows opts))))
        (not (fingerprint-run/off? :sample (:db_id table)))
        ;; last, since it may read the Database
-       (fingerprint-run/supports? driver :table-random-sample (:db_id table) database)))
+       (better-sample-supported? driver (:db_id table) database)))
 
 (defn- declined?
   "Whether the driver declined to give a better sample of a table: `{:method :first-rows}` with no `:result`."

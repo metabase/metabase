@@ -127,6 +127,21 @@
                                   (needs-fingerprint-update-clause refingerprint? version->base-types))
                          limit))
 
+(mu/defn fingerprint-origins-of-tables :- [:sequential [:map {:closed true}
+                                                        [:table_id           ::lib.schema.id/table]
+                                                        [:fingerprint_origin :string]]]
+  "The Table id and the stored `fingerprint_origin` text of each Field that has an origin and that sync fingerprints,
+  of the Tables with `table-ids`."
+  [table-ids :- ::table-ids]
+  ;; reads the table, not the model, which does not return the column
+  (app-db/select-batched
+   #(t2/select [(t2/table-name :model/Field) :table_id :fingerprint_origin]
+               {:where [:and
+                        [:in :table_id %]
+                        [:not= :fingerprint_origin nil]
+                        fields-to-fingerprint-base-clause]})
+   table-ids))
+
 (mu/defn incomplete-analysis-fields :- [:sequential (ms/InstanceOf :model/Field)]
   "Up to `limit` active, visible Fields of the Tables with `table-ids` fingerprinted at `fingerprint-version` but not
   yet analyzed, lowest id first, after `after-id`."
