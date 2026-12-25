@@ -62,7 +62,7 @@ const CURVES = getInfo(CURVES_VIEW);
 const AVERAGE = getInfo(AVERAGE_LINES);
 const BY_DATE = getInfo(DATE_X_AXIS);
 
-const PICKED_COLOR = "#EF8C8C";
+const PICKED_COLOR = "accent5-dark";
 
 const getDrillValues = (
   cohort: string | undefined,
@@ -188,7 +188,11 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
       "graph.dimensions": ["offset"],
       "graph.metrics": ["retention"],
       series_settings: {
-        retention: { title: "All cohorts", color: PICKED_COLOR },
+        retention: {
+          title: "All cohorts",
+          color: color(PICKED_COLOR),
+          color_name: PICKED_COLOR,
+        },
       },
     });
   });
@@ -282,7 +286,7 @@ describe("COHORTS_CONFIG.getDefaultDisplaySettings", () => {
 describe("COHORTS_CONFIG.getColorSlots", () => {
   it("lets the user pick the color of the average's line", () => {
     expect(COHORTS_CONFIG.getColorSlots(AVERAGE)).toEqual([
-      { key: "series", label: "Color", color: color("accent0") },
+      { key: "series", label: "Color", colorName: "accent0" },
     ]);
   });
 

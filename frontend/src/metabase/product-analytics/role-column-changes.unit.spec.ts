@@ -18,7 +18,7 @@ import {
 import { createNewAnalysis } from "./new-analysis";
 import { getRoleColumnChanges } from "./role-column-changes";
 import {
-  COHORTS_DATABASE_FEATURES,
+  ANALYSIS_DATABASE_FEATURES,
   getColumnUniqueKey,
   getTableQuery,
 } from "./test-utils";
@@ -32,12 +32,12 @@ const EVENT_TABLE = createProductsTable({
   },
 });
 
-/** A database that Habit and Cohorts queries can be built on. */
+/** A database that the queries of every kind can be built on. */
 const PROVIDER = createMetadataProvider({
   metadata: createMockMetadata({
     databases: [
       createSampleDatabase({
-        features: COHORTS_DATABASE_FEATURES,
+        features: ANALYSIS_DATABASE_FEATURES,
         tables: [EVENT_TABLE],
       }),
     ],

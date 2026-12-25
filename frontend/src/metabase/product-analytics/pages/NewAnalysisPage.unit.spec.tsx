@@ -51,7 +51,7 @@ import {
 import { getQueryEventDefinition } from "../event-definition";
 import { getRoutes } from "../routes";
 import {
-  COHORTS_DATABASE_FEATURES,
+  ANALYSIS_DATABASE_FEATURES,
   createJsHabitAnalysis,
   getHabitDrill,
   getHabitInfo,
@@ -118,7 +118,7 @@ const SIGNED_UP_SEGMENT = createMockSegment({
 
 const DATABASE = createMockDatabase({
   id: 1,
-  features: COHORTS_DATABASE_FEATURES,
+  features: ANALYSIS_DATABASE_FEATURES,
 });
 
 const SET_UP_TABLE = createMockTable({
@@ -1135,7 +1135,7 @@ describe("NewAnalysisPage", () => {
         ...SET_UP_TABLE,
         db: createMockDatabase({
           id: DATABASE.id,
-          features: COHORTS_DATABASE_FEATURES.filter(
+          features: ANALYSIS_DATABASE_FEATURES.filter(
             (feature) => feature !== "row-generators",
           ),
         }),

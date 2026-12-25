@@ -94,10 +94,11 @@ export const SEGMENTS_PROVIDER = createMetadataProvider({
   }),
 });
 
-/** What a database needs to run a Cohorts analysis. The mock databases lack it. */
-export const COHORTS_DATABASE_FEATURES: DatabaseFeature[] = [
+/** What a database needs to run every kind of analysis. The mock databases lack it. */
+export const ANALYSIS_DATABASE_FEATURES: DatabaseFeature[] = [
   ...COMMON_DATABASE_FEATURES,
   ...LibAnalysis.requiredFeatures("cohorts"),
+  ...LibAnalysis.requiredFeatures("lifecycle"),
 ];
 
 /** `EVENTS_PROVIDER` on a database that can run a Cohorts analysis. */
@@ -105,7 +106,7 @@ export const COHORTS_EVENTS_PROVIDER = createMetadataProvider({
   metadata: createMockMetadata({
     databases: [
       createSampleDatabase({
-        features: COHORTS_DATABASE_FEATURES,
+        features: ANALYSIS_DATABASE_FEATURES,
         tables: [
           ORDERS_EVENT_TABLE,
           createPeopleTable(),
