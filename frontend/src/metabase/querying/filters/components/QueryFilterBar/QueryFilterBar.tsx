@@ -4,6 +4,7 @@ import { FilterBar } from "metabase/filter-bar";
 import { Box } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 
+import type { QueryAdapterOptions } from "./adapter";
 import type { FilterBarLocation } from "./analytics";
 import { useQueryFilterBar } from "./use-query-filter-bar";
 
@@ -19,6 +20,7 @@ type QueryFilterBarProps = {
   autoFocus?: boolean;
   focusHotkey?: string;
   ref?: Ref<QueryFilterBarHandle>;
+  renderCustomExpressionEditor?: QueryAdapterOptions["renderCustomExpressionEditor"];
   onChange: (query: Lib.Query) => void;
 };
 
@@ -29,6 +31,7 @@ export const QueryFilterBar = ({
   autoFocus,
   focusHotkey,
   ref,
+  renderCustomExpressionEditor,
   onChange,
 }: QueryFilterBarProps) => {
   const {
@@ -40,6 +43,7 @@ export const QueryFilterBar = ({
     query,
     stageIndex,
     location,
+    renderCustomExpressionEditor,
     onChange,
   });
 

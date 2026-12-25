@@ -25,6 +25,7 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
     context,
   } = useFilterBarEditor(props);
   const { adapter } = props;
+  const isDetachedEditor = externalEditor?.isDetached ?? false;
 
   return (
     <Flex className={S.root} align="center" gap="sm">
@@ -51,7 +52,7 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
         editor={editor}
         adapter={adapter}
         suggestion={suggestion}
-        externalEditor={externalEditor}
+        externalEditor={isDetachedEditor ? null : externalEditor}
         valuePicker={valuePicker}
         keyHandlerRef={popoverKeyHandlerRef}
         onDismiss={dismissPopover}
@@ -69,6 +70,7 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
           </ActionIcon>
         </Tooltip>
       )}
+      {isDetachedEditor && externalEditor?.content}
     </Flex>
   );
 };

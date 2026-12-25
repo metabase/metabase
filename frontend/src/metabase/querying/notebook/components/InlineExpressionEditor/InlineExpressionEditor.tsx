@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import {
-  type FormulaDraft,
   FormulaDraftEditor,
-  type FormulaDraftQuery,
   useFormulaDraft,
 } from "metabase/querying/components/expressions/FormulaDraftEditor";
 import * as Lib from "metabase-lib";
@@ -31,7 +29,7 @@ export type InlineExpressionEditorProps = {
   draftPreview: NotebookStepDraftPreview | undefined;
   previewClauseType: Lib.ClauseType;
   getDraftQuery: FormulaDraftOptions["getDraftQuery"];
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  onApply: FormulaDraftOptions["onApply"];
   onDraftNameChange?: (name: string | undefined) => void;
 };
 
@@ -50,7 +48,7 @@ export function InlineExpressionEditor({
   draftPreview,
   previewClauseType,
   getDraftQuery,
-  updateQuery,
+  onApply,
   onDraftNameChange,
 }: InlineExpressionEditorProps) {
   const { closeEditor, runAfterDiscard, setIsDirty, sidePanelContainer } =
@@ -67,11 +65,6 @@ export function InlineExpressionEditor({
         : undefined,
     [draftPreview, previewClauseType],
   );
-  const handleApply = useCallback(
-    (_draft: FormulaDraft, { query }: FormulaDraftQuery) => updateQuery(query),
-    [updateQuery],
-  );
-
   const draft = useFormulaDraft({
     query,
     stageIndex,
@@ -84,7 +77,7 @@ export function InlineExpressionEditor({
     database,
     getDraftQuery,
     preview,
-    onApply: handleApply,
+    onApply,
     onClose: closeEditor,
   });
 

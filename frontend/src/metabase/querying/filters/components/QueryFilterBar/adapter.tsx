@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { match } from "ts-pattern";
 
 import type {
@@ -25,6 +26,7 @@ import {
   toFilterColumn,
 } from "./columns";
 import {
+  type CustomExpressionEditorProps,
   CustomExpressionPopover,
   getCustomExpressionEditorProps,
 } from "./custom-expression";
@@ -177,27 +179,52 @@ const toPill = (
       };
 };
 
-type QueryAdapterCallbacks = {
+export type QueryAdapterOptions = {
   onCustomExpressionCreate?: () => void;
+  /** The top-level filter of the tree that holds `filter`, e.g. its OR group */
+  findOwnerFilter?: (
+    treeIndex: number,
+    filter: Lib.FilterClause,
+  ) => Lib.FilterClause | undefined;
+  /** Shows custom expressions outside the Bar's popover, e.g. with a portal */
+  renderCustomExpressionEditor?: (
+    props: CustomExpressionEditorProps,
+  ) => ReactNode;
 };
 
 const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
+  treeIndex: number,
   props: ExternalEditorProps<Lib.FilterClause>,
-  { onCustomExpressionCreate }: QueryAdapterCallbacks,
+  {
+    onCustomExpressionCreate,
+    findOwnerFilter,
+    renderCustomExpressionEditor,
+  }: QueryAdapterOptions,
 ) => {
   const { editor, filter, column: filterColumn, onChange, onClose } = props;
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
   return match(editor)
-    .with(CUSTOM_EXPRESSION_EDITOR_KEY, () => (
-      <CustomExpressionPopover
-        {...getCustomExpressionEditorProps(query, stageIndex, props, {
+    .with(CUSTOM_EXPRESSION_EDITOR_KEY, () => {
+      const editorProps = getCustomExpressionEditorProps(
+        query,
+        stageIndex,
+        props,
+        {
+          ownerFilter: filter
+            ? findOwnerFilter?.(treeIndex, filter)
+            : undefined,
           onCreate: onCustomExpressionCreate,
-        })}
-      />
-    ))
+        },
+      );
+      return renderCustomExpressionEditor ? (
+        renderCustomExpressionEditor(editorProps)
+      ) : (
+        <CustomExpressionPopover {...editorProps} />
+      );
+    })
     .with(FILTER_PICKER_EDITOR_KEY, () => {
       const column = filter
         ? Lib.filterParts(query, stageIndex, filter)?.column
@@ -220,9 +247,12 @@ export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
-  options: QueryAdapterCallbacks = {},
+  options: QueryAdapterOptions = {},
 ): FilterBarAdapter<Lib.FilterClause> => ({
   PopoverContext: StatsContextProvider,
+  detachedEditors: options.renderCustomExpressionEditor
+    ? [CUSTOM_EXPRESSION_EDITOR_KEY]
+    : undefined,
   tree: (treeIndex) => {
     const stageIndex = stageIndexes[treeIndex];
     return {
@@ -233,7 +263,7 @@ export const createQueryAdapter = (
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: (parts) => formatValues(parts, dateFormatting),
       renderExternalEditor: (props) =>
-        renderExternalEditor(query, stageIndex, props, options),
+        renderExternalEditor(query, stageIndex, treeIndex, props, options),
       renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
     };
   },

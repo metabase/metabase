@@ -117,12 +117,15 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
         }
         close(editor);
       },
-      onClose: () => close(editor),
+      onClose: (options) => close(editor, options),
       onBack: isFromColumnList ? () => returnToColumnList(editor) : undefined,
       exitGuard: exitGuardRef,
     });
-    // a new key starts a new editor, so a draft never moves to another pill
-    return { content: createElement(Fragment, { key }, content) };
+    return {
+      // a new key starts a new editor, so a draft never moves to another pill
+      content: createElement(Fragment, { key }, content),
+      isDetached: adapter.detachedEditors?.includes(request.editor) ?? false,
+    };
   };
 
   return {

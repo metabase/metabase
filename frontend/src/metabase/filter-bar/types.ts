@@ -96,7 +96,8 @@ export type ExternalEditorProps<F> = {
   /** The filters of the edited tree with `filter` in place, without changing the Bar */
   previewChange: (filter: F) => ExternalEditorPreview<F>;
   onChange: (filter: F) => void;
-  onClose: () => void;
+  /** `refocus: false` leaves the focus where it is, e.g. in another editor */
+  onClose: (options?: { refocus?: boolean }) => void;
   /** Set when the editor was picked from the column list, to return to it */
   onBack?: () => void;
   exitGuard: Ref<ExternalEditorExitGuard>;
@@ -134,6 +135,8 @@ export type FilterBarAdapter<F> = {
   tree: (index: number) => FilterBarTreeAdapter<F>;
   /** Wraps the content of the popover and lives as long as the popover is open */
   PopoverContext?: ComponentType<PropsWithChildren>;
+  /** External editors that the host shows outside the popover, e.g. with a portal */
+  detachedEditors?: readonly string[];
 };
 
 export type FilterBarHandle<F> = {

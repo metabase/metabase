@@ -40,12 +40,22 @@ export function NotebookEditorProvider({
   sidePanelContainer = null,
   children,
 }: NotebookEditorProviderProps) {
-  const [activeEditor, setActiveEditor] = useState<NotebookEditor | null>(null);
+  const [activeEditor, setActiveEditorState] = useState<NotebookEditor | null>(
+    null,
+  );
   const [isDirty, setIsDirtyState] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
-  // event handlers read the latest value before React renders again
+  // event handlers and effects read the latest value before React renders again
+  const activeEditorRef = useRef<NotebookEditor | null>(null);
   const isDirtyRef = useRef(false);
   const sessionRef = useRef(0);
+  // the closing dialog leaves the focus on the page, so Keep editing gives it back
+  const focusBeforeDiscardRef = useRef<HTMLElement | null>(null);
+
+  const setActiveEditor = useCallback((editor: NotebookEditor | null) => {
+    activeEditorRef.current = editor;
+    setActiveEditorState(editor);
+  }, []);
 
   const setIsDirty = useCallback((isDirty: boolean) => {
     isDirtyRef.current = isDirty;
@@ -55,10 +65,13 @@ export function NotebookEditorProvider({
   const closeEditor = useCallback(() => {
     setIsDirty(false);
     setActiveEditor(null);
-  }, [setIsDirty]);
+  }, [setIsDirty, setActiveEditor]);
 
   const runAfterDiscard = useCallback((action: () => void) => {
     if (isDirtyRef.current) {
+      const { activeElement } = document;
+      focusBeforeDiscardRef.current =
+        activeElement instanceof HTMLElement ? activeElement : null;
       setPendingAction(() => action);
     } else {
       action();
@@ -67,7 +80,8 @@ export function NotebookEditorProvider({
 
   const openEditor = useCallback(
     (stepId: string, target: NotebookEditorTarget) => {
-      if (activeEditor && isSameEditor(activeEditor, stepId, target)) {
+      const currentEditor = activeEditorRef.current;
+      if (currentEditor && isSameEditor(currentEditor, stepId, target)) {
         return;
       }
       runAfterDiscard(() => {
@@ -76,7 +90,7 @@ export function NotebookEditorProvider({
         setActiveEditor({ stepId, target, session: sessionRef.current });
       });
     },
-    [activeEditor, runAfterDiscard, setIsDirty],
+    [runAfterDiscard, setIsDirty, setActiveEditor],
   );
 
   const handleDiscard = () => {
@@ -123,7 +137,14 @@ export function NotebookEditorProvider({
       <OverlayStackItem opened={isDirty && activeEditor != null} />
       {pendingAction != null && (
         <CloseModal
-          onKeepEditing={() => setPendingAction(null)}
+          onKeepEditing={() => {
+            setPendingAction(null);
+            const element = getDraftInputToFocus(
+              focusBeforeDiscardRef.current,
+              rootRef?.current ?? document.body,
+            );
+            requestAnimationFrame(() => element?.focus());
+          }}
           onDiscardChanges={handleDiscard}
         />
       )}
@@ -144,6 +165,21 @@ export function useNotebookEditor(): NotebookEditorContextValue {
 export function useRunAfterDiscard() {
   const context = useContext(NotebookEditorContext);
   return context?.runAfterDiscard ?? runImmediately;
+}
+
+const EDITOR_SELECTOR = '[data-testid="expression-editor"]';
+
+/** The element that had the focus in the editor, or else the editor's formula or prompt */
+function getDraftInputToFocus(
+  focusedElement: HTMLElement | null,
+  root: HTMLElement,
+) {
+  if (focusedElement?.closest(EDITOR_SELECTOR)) {
+    return focusedElement;
+  }
+  return root.querySelector<HTMLElement>(
+    `${EDITOR_SELECTOR} textarea, ${EDITOR_SELECTOR} [contenteditable="true"]`,
+  );
 }
 
 function runImmediately(action: () => void) {

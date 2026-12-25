@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 
 import {
   act,
@@ -17,12 +17,14 @@ import { Notebook } from "../Notebook";
 type RenderPreviewNotebookOpts = {
   query: Lib.Query;
   metadata?: Lib.JsMetadata;
+  FilterBarStep?: ComponentProps<typeof Notebook>["FilterBarStep"];
 };
 
 /** Renders the notebook of a question that takes its updates. Set up the endpoints first. */
 export function renderPreviewNotebook({
   query,
   metadata = SAMPLE_METADATA,
+  FilterBarStep,
 }: RenderPreviewNotebookOpts) {
   const updateQuestion = jest.fn<void, [Question]>();
   let setHostQuestion: (
@@ -49,6 +51,7 @@ export function renderPreviewNotebook({
           updateQuestion(question);
           setQuestion(question);
         }}
+        FilterBarStep={FilterBarStep}
       />
     );
   }

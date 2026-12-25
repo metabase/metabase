@@ -32,6 +32,7 @@ const toFormulaClause = (
 };
 
 type CustomExpressionOptions = {
+  ownerFilter: Lib.FilterClause | undefined;
   onCreate?: () => void;
 };
 
@@ -46,11 +47,12 @@ export const getCustomExpressionEditorProps = (
     onBack,
     exitGuard,
   }: ExternalEditorProps<Lib.FilterClause>,
-  { onCreate }: CustomExpressionOptions,
+  { ownerFilter, onCreate }: CustomExpressionOptions,
 ): CustomExpressionEditorProps => ({
   query,
   stageIndex,
   clause: filter ? toFormulaClause(query, stageIndex, filter) : undefined,
+  ownerFilter,
   getDraftQuery: (query, { clause }) =>
     match(previewChange(toFilterClause(query, stageIndex, clause)))
       .with({ type: "ok" }, ({ tree }) => ({

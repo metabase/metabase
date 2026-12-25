@@ -16,6 +16,8 @@ export type CustomExpressionEditorProps = {
   stageIndex: number;
   /** The formula to edit; none for a new filter */
   clause: Lib.Expressionable | undefined;
+  /** The top-level filter of the stage that holds the edited one, e.g. its OR group */
+  ownerFilter: Lib.FilterClause | undefined;
   /** The query with the draft placed in the Bar, without changing the Bar */
   getDraftQuery: (
     query: Lib.Query,

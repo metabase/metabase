@@ -71,7 +71,7 @@ const renderMockExternalEditor = ({
     >
       Apply
     </button>
-    <button type="button" onClick={onClose}>
+    <button type="button" onClick={() => onClose()}>
       Close
     </button>
   </>
