@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [honey.sql :as sql]
    [java-time.api :as t]
+   [medley.core :as m]
    [metabase-enterprise.transforms-python.python-runner :as python-runner]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -22,6 +23,7 @@
    [metabase.transforms.index-test-util :as index-util]
    [metabase.transforms.test-dataset :as transforms-dataset]
    [metabase.transforms.test-util :as transforms.tu :refer [with-transform-cleanup!]]
+   [metabase.util :as u]
    [next.jdbc :as next.jdbc]
    [next.jdbc.result-set :as jdbc.rs]
    [toucan2.core :as t2]))
@@ -172,15 +174,18 @@
         result         (qp/process-query count-query)]
     (some-> result :data :rows first first bigint)))
 
-(defn- get-distinct-timestamp-count
-  "Get the count of distinct load_timestamp values in a table."
-  [{table-name :name, :keys [schema database]}]
-  (let [native-query (lib/native-query (lib-be/application-database-metadata-provider database)
-                                       (format "SELECT COUNT(DISTINCT %s) FROM %s"
-                                               (sql.u/quote-name driver/*driver* :field "load_timestamp")
-                                               (sql.u/quote-name driver/*driver* :table schema table-name)))
-        result       (qp/process-query native-query)]
-    (some-> result :data :rows first first bigint)))
+(defn- table-row-and-timestamp-counts
+  [{table-name :name, :keys [schema database] :as target}]
+  (let [table-id       (t2/select-one-pk :model/Table :db_id database :schema schema :name table-name :active true)
+        mp             (mt/metadata-provider)
+        table-metadata (lib.metadata/table mp table-id)
+        load-timestamp (or (m/find-first #(= "load_timestamp" (u/lower-case-en (:name %)))
+                                         (lib.metadata/fields mp table-id))
+                           (throw (ex-info "No synced load_timestamp field for transform target" target)))
+        count-query    (-> (lib/query mp table-metadata)
+                           (lib/aggregate (lib/count))
+                           (lib/aggregate (lib/distinct load-timestamp)))]
+    (some->> (qp/process-query count-query) :data :rows first (mapv bigint))))
 
 (defn- get-checkpoint-value [transform-id]
   (let [transform (t2/select-one :model/Transform :id transform-id)
@@ -307,8 +312,7 @@
                     (testing "First run processes all data"
                       (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
                       (transforms.tu/wait-for-table (:name target-table) 10000)
-                      (let [row-count (get-table-row-count target-table)
-                            distinct-timestamps (get-distinct-timestamp-count target-table)]
+                      (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)]
                         (is (= 16 row-count) "First run should process all 16 products")
                         (is (= 1 distinct-timestamps) "All rows should have the same timestamp from first run")
                         (testing "Checkpoint is created after first run"
@@ -318,8 +322,7 @@
                     (testing "Second run with no new data adds nothing"
                       (let [transform (t2/select-one :model/Transform :id (:id transform))]
                         (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
-                        (let [row-count           (get-table-row-count target-table)
-                              distinct-timestamps (get-distinct-timestamp-count target-table)]
+                        (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)]
                           (is (= 16 row-count) "Should still have 16 rows, no new data")
                           (is (= 1 distinct-timestamps) "Should still have 1 distinct timestamp"))))
                     (when (isa? driver/hierarchy driver/*driver* :sql-jdbc)
@@ -331,9 +334,8 @@
                             :created-at "2024-01-20T10:00:00"}]
                           (let [transform (t2/select-one :model/Transform :id (:id transform))]
                             (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
-                            (let [row-count           (get-table-row-count target-table)
-                                  distinct-timestamps (get-distinct-timestamp-count target-table)
-                                  checkpoint          (get-checkpoint-value (:id transform))]
+                            (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)
+                                  checkpoint (get-checkpoint-value (:id transform))]
                               (is (= 17 row-count) "Should append 1 new row (16 + 1 = 17)")
                               (is (= 2 distinct-timestamps) "Should have 2 distinct timestamps (one per incremental run)")
                               (if (= checkpoint-type :integer)
@@ -384,16 +386,14 @@
                       (testing "Initial incremental run processes all data"
                         (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
                         (transforms.tu/wait-for-table (:name target-table) 10000)
-                        (let [row-count           (get-table-row-count target-table)
-                              distinct-timestamps (get-distinct-timestamp-count target-table)
-                              checkpoint          (get-checkpoint-value (:id transform))]
+                        (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)
+                              checkpoint (get-checkpoint-value (:id transform))]
                           (is (= 16 row-count) "Initial run should process all 16 products")
                           (is (= 1 distinct-timestamps) "All rows should have the same timestamp from first run")
                           (is (compare-checkpoint-values checkpoint-type expected-initial-checkpoint checkpoint) "Checkpoint should be created")))
                       (testing "Second incremental run with no new data"
                         (execute-transform-with-ordering! (get-transform) transform-type (:field-name checkpoint-config) {:run-method :manual})
-                        (let [row-count           (get-table-row-count target-table)
-                              distinct-timestamps (get-distinct-timestamp-count target-table)]
+                        (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)]
                           (is (= 16 row-count) "Should still have 16 rows, no new data")
                           (is (= 1 distinct-timestamps) "Should still have 1 distinct timestamp")))
                       (testing "Switch to non-incremental via PUT API"
@@ -408,14 +408,12 @@
                       (testing "Non-incremental run overwrites all data"
                         (let [transform (t2/select-one :model/Transform :id (:id transform))]
                           (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
-                          (let [row-count           (get-table-row-count target-table)
-                                distinct-timestamps (get-distinct-timestamp-count target-table)]
+                          (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)]
                             (is (= 16 row-count) "Should overwrite to 16 rows")
                             (is (= 1 distinct-timestamps) "All rows should have same timestamp after non-incremental overwrite"))
                           (testing "Running again still overwrites"
                             (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
-                            (let [row-count           (get-table-row-count target-table)
-                                  distinct-timestamps (get-distinct-timestamp-count target-table)]
+                            (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)]
                               (is (= 16 row-count) "Should still have 16 rows after another run")
                               (is (= 1 distinct-timestamps) "Should still have 1 distinct timestamp"))))))))))))))))
 
@@ -438,8 +436,7 @@
                     (testing "Initial non-incremental run creates table"
                       (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
                       (transforms.tu/wait-for-table (:name target-table) 10000)
-                      (let [row-count (get-table-row-count target-table)
-                            distinct-timestamps (get-distinct-timestamp-count target-table)]
+                      (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)]
                         (is (= 16 row-count) "Initial run should process all 16 products")
                         (is (= 1 distinct-timestamps) "All rows should have same timestamp from non-incremental run")
                         (testing "No checkpoint exists"
@@ -453,17 +450,15 @@
                     (testing "First incremental run after switch recreates table with checkpoint"
                       (let [transform (t2/select-one :model/Transform :id (:id transform))]
                         (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
-                        (let [row-count           (get-table-row-count target-table)
-                              distinct-timestamps (get-distinct-timestamp-count target-table)
-                              checkpoint          (get-checkpoint-value (:id transform))]
+                        (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)
+                              checkpoint (get-checkpoint-value (:id transform))]
                           (is (= 16 row-count) "Should have all 16 rows")
                           (is (= 1 distinct-timestamps) "Should have 1 distinct timestamp")
                           (is (compare-checkpoint-values checkpoint-type expected-initial-checkpoint checkpoint) "Checkpoint should be computed from existing data"))))
                     (testing "Second incremental run with no new data"
                       (let [transform (t2/select-one :model/Transform :id (:id transform))]
                         (execute-transform-with-ordering! transform transform-type (:field-name checkpoint-config) {:run-method :manual})
-                        (let [row-count           (get-table-row-count target-table)
-                              distinct-timestamps (get-distinct-timestamp-count target-table)]
+                        (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)]
                           (is (= 16 row-count) "Should still have 16 rows, no new data")
                           (is (= 1 distinct-timestamps) "Should still have 1 distinct timestamp"))))
                     (when (isa? driver/hierarchy driver/*driver* :sql-jdbc) ; insert/delete test products only works for jdbc drivers at the moment
@@ -660,9 +655,8 @@
                     (testing "First run processes all data"
                       (transforms.execute/execute! transform {:run-method :manual})
                       (transforms.tu/wait-for-table (:name target-table) 10000)
-                      (let [row-count           (get-table-row-count target-table)
-                            distinct-timestamps (get-distinct-timestamp-count target-table)
-                            checkpoint          (get-checkpoint-value (:id transform))]
+                      (let [[row-count distinct-timestamps] (table-row-and-timestamp-counts target-table)
+                            checkpoint (get-checkpoint-value (:id transform))]
                         (is (= 16 row-count) "First run should process all 16 products")
                         (is (= 1 distinct-timestamps) "All rows should have the same timestamp from first run")
                         (is (compare-checkpoint-values checkpoint-type expected-initial-checkpoint checkpoint)
