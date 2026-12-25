@@ -157,7 +157,6 @@ export type SearchContext =
   | "embedding-setup"
   | "entity-picker"
   | "library"
-  | "model-migration"
   | "search-app"
   | "search-bar"
   | "type-filter";

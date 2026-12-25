@@ -99,7 +99,7 @@ export function CreateActionModal({
               }}
             />
             <Alert variant="light" icon={<Icon name="info" />}>
-              {t`Anyone who can view this folder can run this action.`}
+              {t`Anyone who can view this folder and has access to the action's database can run this action.`}
             </Alert>
             <Group>
               <Box flex={1}>

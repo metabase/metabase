@@ -444,6 +444,38 @@
                (set (map :name (mt/user-http-request :rasta :get 200 "card", :f :archived))))
             "The set of Card returned with f=archived should be equal to the set of archived cards")))))
 
+(deftest filter-cards-by-type-test
+  (testing "GET /api/card?type="
+    (let [mp    (mt/metadata-provider)
+          query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      (mt/with-temp [:model/Card {question-id :id}       {:type :question, :dataset_query query}
+                     :model/Card {model-id :id}          {:type :model, :dataset_query query}
+                     :model/Card {archived-model-id :id} {:type :model, :dataset_query query, :archived true}
+                     :model/Card {using-question-id :id} {:type          :question
+                                                          :dataset_query (lib/query mp (lib.metadata/card mp model-id))}
+                     :model/Card {using-model-id :id}    {:type          :model
+                                                          :dataset_query (lib/query mp (lib.metadata/card mp model-id))}
+                     :model/CardBookmark _ {:user_id (mt/user->id :crowberto), :card_id question-id}
+                     :model/CardBookmark _ {:user_id (mt/user->id :crowberto), :card_id model-id}]
+        (let [card-ids #{question-id model-id archived-model-id using-question-id using-model-id}
+              listed   (fn [& params]
+                         (into #{}
+                               (comp (map :id) (filter card-ids))
+                               (apply mt/user-http-request :crowberto :get 200 "card" params)))]
+          (are [expected params] (= expected (apply listed params))
+            #{question-id model-id using-question-id using-model-id} []
+            #{model-id using-model-id}                               [:type "model"]
+            #{question-id using-question-id}                         [:type "question"]
+            #{}                                                      [:type "metric"]
+            #{archived-model-id}                                     [:f "archived" :type "model"]
+            #{}                                                      [:f "archived" :type "question"]
+            #{model-id}                                              [:f "bookmarked" :type "model"]
+            #{model-id using-model-id}                               [:f "database" :model_id (mt/id) :type "model"]
+            #{model-id}                                              [:f "table" :model_id (mt/id :venues) :type "model"]
+            #{using-model-id}                                        [:f "using_model" :model_id model-id :type "model"])
+          (is (=? {:errors {:type some?}}
+                  (mt/user-http-request :crowberto :get 400 "card" :type "dataset"))))))))
+
 (deftest embedding-sdk-info-saves-view-log
   (testing "GET /api/card/query with embedding headers set"
     (let [;; any strings will work here (must be shorter than 254 chars), but these are semi-relaistic:

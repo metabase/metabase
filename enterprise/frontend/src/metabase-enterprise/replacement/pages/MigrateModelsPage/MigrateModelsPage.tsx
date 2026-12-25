@@ -2,7 +2,7 @@ import { useDisclosure, useElementSize } from "@mantine/hooks";
 import cx from "classnames";
 import { t } from "ttag";
 
-import { useSearchQuery } from "metabase/api";
+import { useListCardsQuery } from "metabase/api";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { ListErrorState } from "metabase/common/components/ListErrorState";
 import { useLocation, useNavigate } from "metabase/router";
@@ -19,18 +19,16 @@ import { getParsedParams } from "./utils";
 export function MigrateModelsPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { data, isLoading, error } = useSearchQuery({
-    models: ["dataset"],
-    context: "model-migration",
-  });
+  const {
+    data: models = [],
+    isLoading,
+    error,
+  } = useListCardsQuery({ type: "model" });
   const { ref: containerRef, width: containerWidth } = useElementSize();
   const [isResizing, { open: startResizing, close: stopResizing }] =
     useDisclosure();
   const { modelId } = getParsedParams(location);
-  const searchResults = data?.data ?? [];
-  const isSelectedModelListed = searchResults.some(
-    (result) => result.id === modelId,
-  );
+  const isSelectedModelListed = models.some((model) => model.id === modelId);
 
   const handleSelect = (cardId: CardId | undefined) => {
     navigate(Urls.transformMigrateModels({ modelId: cardId }), {
@@ -50,13 +48,13 @@ export function MigrateModelsPage() {
         <Card flex="0 1 auto" mih={0} p={0} withBorder>
           {!isLoading && error != null ? (
             <ListErrorState error={error} />
-          ) : !isLoading && searchResults.length === 0 ? (
+          ) : !isLoading && models.length === 0 ? (
             <ListEmptyState label={t`No models yet`} />
           ) : (
             <ModelTable
-              searchResults={searchResults}
+              models={models}
               isLoading={isLoading}
-              onSelect={(result) => handleSelect(Number(result.id))}
+              onSelect={(model) => handleSelect(model.id)}
             />
           )}
         </Card>
