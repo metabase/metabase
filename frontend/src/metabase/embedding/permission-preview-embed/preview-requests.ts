@@ -38,7 +38,7 @@ export const addPreviewTokenHeader: OnBeforeRequestHandler = async () =>
 
 /**
  * Sends every `fetch` of this document without cookies, so API requests run
- * as the person, and keeps their answers out of the browser's cache. A request
+ * as the person, and tells the browser not to cache the responses. A request
  * that isn't a `fetch`, such as a plain image, still sends the admin's cookie.
  * Also tells `onWriteRefused` about each write the server refuses because a
  * preview is read-only, except the one that logs a recent item, which the
@@ -55,7 +55,8 @@ export function installPreviewFetch({
     const response = await originalFetch.call(window, input, {
       ...init,
       credentials: "omit",
-      // The admin's page requests the same URLs, and going back to it could reuse a stored answer
+      // The admin's page requests the same URLs. If the browser cached these
+      // responses, going back to that page could show the person's data.
       cache: "no-store",
     });
 
