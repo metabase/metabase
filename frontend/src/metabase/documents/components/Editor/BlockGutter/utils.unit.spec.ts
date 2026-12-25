@@ -56,7 +56,7 @@ const setup = () => {
     extensions: [StarterKit.configure({ trailingNode: false }), Chart],
     content: { type: "doc", content: CONTENT },
   });
-  mockBlockLayout(editor);
+  mockBlockLayout();
 
   const blockPositions: number[] = [];
   editor.state.doc.forEach((_node, pos) => blockPositions.push(pos));
@@ -64,7 +64,7 @@ const setup = () => {
   return { editor, element, blockPositions };
 };
 
-describe("BlockInsertMenu utils", () => {
+describe("BlockGutter utils", () => {
   afterEach(() => {
     jest.restoreAllMocks();
     document.body.innerHTML = "";
@@ -132,7 +132,6 @@ describe("BlockInsertMenu utils", () => {
         pos: blockPositions[2],
         top: 80,
         left: BLOCK_LEFT,
-        isHeading: false,
       });
 
       editor.destroy();
@@ -149,23 +148,14 @@ describe("BlockInsertMenu utils", () => {
         pos: blockPositions[3],
         top: getBlockTop(3) + 16,
         left: BLOCK_LEFT,
-        isHeading: false,
       });
-
-      editor.destroy();
-    });
-
-    it("marks a heading", () => {
-      const { editor, element } = setup();
-
-      expect(getHoveredBlock(editor, element, 1)?.isHeading).toBe(true);
 
       editor.destroy();
     });
   });
 
   describe("isSameHoveredBlock", () => {
-    const block = { pos: 1, top: 2, left: 3, isHeading: false };
+    const block = { pos: 1, top: 2, left: 3 };
 
     it("compares the position and the place of two blocks", () => {
       expect(isSameHoveredBlock(block, { ...block })).toBe(true);

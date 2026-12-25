@@ -7,11 +7,10 @@
   transform: translate(-100%, -50%);
   cursor: default;
   user-select: none;
-}
 
-/* The "Copy link" button of a heading is between the heading and the gutter */
-.heading {
-  padding-right: 2.5rem;
+  &:empty {
+    display: none;
+  }
 }
 
 @media print {

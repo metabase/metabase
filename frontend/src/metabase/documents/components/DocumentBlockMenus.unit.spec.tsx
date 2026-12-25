@@ -10,6 +10,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { Route } from "metabase/router";
+import { checkNotNull } from "metabase/utils/types";
 import type { Comment, DocumentContent } from "metabase-types/api";
 import {
   createMockDocument,
@@ -18,13 +19,10 @@ import {
 import { createMockComment } from "metabase-types/api/mocks/comment";
 
 import { DocumentPage } from "./DocumentPage";
+import { getBlockTop, mockBlockLayout } from "./Editor/BlockGutter/test-utils";
 
-// CSS modules resolve to an empty object in Jest. Give the menus their real
+// CSS modules resolve to an empty object in Jest. Give the menu its real
 // class names so the tests can tell a shown menu from a hidden one.
-jest.mock("./Editor/AnchorLinkMenu/AnchorLinkMenu.module.css", () => ({
-  anchorLinkMenu: "anchorLinkMenu",
-  visible: "visible",
-}));
 jest.mock("./Editor/CommentsMenu/CommentsMenu.module.css", () => ({
   commentsMenu: "commentsMenu",
   visible: "visible",
@@ -51,8 +49,14 @@ const CONTENT: DocumentContent["content"] = [
   },
 ];
 
+const BLOCK_TEXTS = ["First Heading", "Some content here", "Second Heading"];
+const FIRST_HEADING_INDEX = 0;
+const PARAGRAPH_INDEX = 1;
+const SECOND_HEADING_INDEX = 2;
+
 interface SetupOpts {
   comments?: Comment[];
+  canWrite?: boolean;
 }
 
 describe("document block menus", () => {
@@ -62,12 +66,13 @@ describe("document block menus", () => {
     jest.restoreAllMocks();
   });
 
-  async function setup({ comments = [] }: SetupOpts = {}) {
+  async function setup({ comments = [], canWrite = true }: SetupOpts = {}) {
     mockSettings({ "site-url": SITE_URL });
     setupBookmarksEndpoints([]);
     setupDocumentEndpoints(
       createMockDocument({
         id: DOCUMENT_ID,
+        can_write: canWrite,
         document: createMockDocumentContent({ content: CONTENT }),
       }),
     );
@@ -86,14 +91,24 @@ describe("document block menus", () => {
     await within(content).findByRole("heading", { name: "First Heading" });
     setAllIntersecting(true);
 
-    // One anchor menu per heading, one comments menu per block.
+    // One comments menu per block.
     await waitFor(() =>
-      expect(screen.getAllByTestId("anchor-link-menu")).toHaveLength(2),
+      expect(screen.getAllByTestId("comments-menu")).toHaveLength(3),
     );
-    expect(screen.getAllByTestId("comments-menu")).toHaveLength(3);
+    mockBlockLayout();
 
-    return { content };
+    /** Moves the pointer to the top-level block at `index` */
+    const hoverBlock = (index: number) =>
+      userEvent.pointer({
+        target: within(content).getByText(BLOCK_TEXTS[index]),
+        coords: { clientY: getBlockTop(index) + 1 },
+      });
+
+    return { content, hoverBlock };
   }
+
+  const queryCopyLinkButton = () =>
+    screen.queryByRole("button", { name: /copy link/i });
 
   function getVisibleMenus(testId: string) {
     return screen
@@ -102,20 +117,14 @@ describe("document block menus", () => {
   }
 
   it("shows the copy link and comments menus of a hovered block", async () => {
-    const { content } = await setup();
+    const { hoverBlock } = await setup();
 
-    expect(getVisibleMenus("anchor-link-menu")).toHaveLength(0);
+    expect(queryCopyLinkButton()).not.toBeInTheDocument();
     expect(getVisibleMenus("comments-menu")).toHaveLength(0);
 
-    await userEvent.hover(
-      within(content).getByRole("heading", { name: "First Heading" }),
-    );
+    await hoverBlock(FIRST_HEADING_INDEX);
 
-    const [anchorMenu] = getVisibleMenus("anchor-link-menu");
-    expect(getVisibleMenus("anchor-link-menu")).toHaveLength(1);
-    expect(
-      within(anchorMenu).getByRole("button", { name: /copy link/i }),
-    ).toBeInTheDocument();
+    expect(queryCopyLinkButton()).toBeInTheDocument();
 
     const [commentsMenu] = getVisibleMenus("comments-menu");
     expect(getVisibleMenus("comments-menu")).toHaveLength(1);
@@ -128,24 +137,54 @@ describe("document block menus", () => {
   });
 
   it("copies the anchor URL of the hovered heading", async () => {
-    const { content } = await setup();
-    const writeText = jest.spyOn(navigator.clipboard, "writeText");
+    const { hoverBlock } = await setup();
 
     // Hover the second heading, so a menu that ignores hover copies the wrong URL
-    await userEvent.hover(
-      within(content).getByRole("heading", { name: "Second Heading" }),
-    );
-    const visibleAnchorMenus = getVisibleMenus("anchor-link-menu");
-    expect(visibleAnchorMenus).toHaveLength(1);
+    await hoverBlock(SECOND_HEADING_INDEX);
+    const writeText = jest.spyOn(navigator.clipboard, "writeText");
 
-    await userEvent.click(
-      within(visibleAnchorMenus[0]).getByRole("button", { name: /copy link/i }),
-    );
+    await userEvent.pointer({
+      keys: "[MouseLeft]",
+      target: checkNotNull(queryCopyLinkButton()),
+      coords: { clientY: getBlockTop(SECOND_HEADING_INDEX) + 1 },
+    });
 
     expect(writeText).toHaveBeenCalledWith(
       `${SITE_URL}/document/${DOCUMENT_ID}-test-document#heading-block-2`,
     );
     expect(await screen.findByText("Copied!")).toBeInTheDocument();
+  });
+
+  it("shows the copy link only for a heading", async () => {
+    const { hoverBlock } = await setup();
+
+    await hoverBlock(PARAGRAPH_INDEX);
+
+    expect(
+      screen.getByRole("button", { name: "Add a block" }),
+    ).toBeInTheDocument();
+    expect(queryCopyLinkButton()).not.toBeInTheDocument();
+  });
+
+  it("shows the copy link and the add button of a heading in one gutter", async () => {
+    const { hoverBlock } = await setup();
+
+    await hoverBlock(FIRST_HEADING_INDEX);
+
+    const gutter = within(screen.getByTestId("block-gutter"));
+    expect(gutter.getByRole("button", { name: "Add a block" })).toBeVisible();
+    expect(gutter.getByRole("button", { name: /copy link/i })).toBeVisible();
+  });
+
+  it("shows the copy link without the add button in a read-only document", async () => {
+    const { hoverBlock } = await setup({ canWrite: false });
+
+    await hoverBlock(FIRST_HEADING_INDEX);
+
+    expect(queryCopyLinkButton()).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add a block" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the unresolved comments count of a block on its comments menu without hover", async () => {

@@ -43,6 +43,8 @@ import { Box, Center, Loader } from "metabase/ui";
 
 import { CardEmbed } from "../editor-extensions/CardEmbed/CardEmbedNode";
 
+import { BlockAnchorLink } from "./AnchorLinkMenu";
+import { BlockGutter } from "./BlockGutter";
 import { BlockInsertMenu } from "./BlockInsertMenu";
 import { DocumentBlockShell } from "./DocumentBlockShell";
 import { DocumentCommandSuggestion } from "./DocumentCommandSuggestion";
@@ -318,9 +320,10 @@ export const Editor: React.FC<EditorProps> = React.memo(
                 }
               />
             )}
-            {editable && withBlockInsertMenu && (
-              <BlockInsertMenu editor={editor} container={contentElement} />
-            )}
+            <BlockGutter editor={editor} container={contentElement}>
+              {editable && withBlockInsertMenu && <BlockInsertMenu />}
+              <BlockAnchorLink />
+            </BlockGutter>
             <Box pos="absolute" top={0} left={0} w="100%">
               <Box className={S.editorContentInner} pos="relative">
                 <LinkHoverMenu editor={editor} editable={editable} />

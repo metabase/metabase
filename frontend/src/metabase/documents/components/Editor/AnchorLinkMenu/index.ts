@@ -1,1 +1,1 @@
-export * from "./AnchorLinkMenu";
+export { BlockAnchorLink } from "./BlockAnchorLink";

@@ -22,9 +22,8 @@ import {
   createMockRecentCollectionItem,
 } from "metabase-types/api/mocks";
 
+import { getBlockTop, mockBlockLayout } from "../BlockGutter/test-utils";
 import { Editor } from "../Editor";
-
-import { getBlockTop, mockBlockLayout } from "./test-utils";
 
 const paragraph = (text: string): JSONContent => ({
   type: "paragraph",
@@ -72,7 +71,7 @@ const setup = async ({
   );
   await waitFor(() => expect(readyEditor?.getText()).toContain("Three"));
   const editor = checkNotNull<TiptapEditor>(readyEditor);
-  mockBlockLayout(editor);
+  mockBlockLayout();
   const container = checkNotNull(containerRef.current);
 
   /** Moves the pointer over the top-level block at `index` */
@@ -131,12 +130,12 @@ describe("BlockInsertMenu", () => {
     }));
 
     hoverBlock(0);
-    expect(screen.getByTestId("block-insert-gutter")).toHaveStyle({
+    expect(screen.getByTestId("block-gutter")).toHaveStyle({
       top: "1px",
     });
 
     hoverBlock(2);
-    expect(screen.getByTestId("block-insert-gutter")).toHaveStyle({
+    expect(screen.getByTestId("block-gutter")).toHaveStyle({
       top: "11px",
     });
   });

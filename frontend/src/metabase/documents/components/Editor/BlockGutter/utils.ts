@@ -1,7 +1,5 @@
 import type { Editor } from "@tiptap/core";
 
-import { ANCHOR_LINK_BLOCK_ID_ATTRIBUTE } from "../AnchorLinkMenu/AnchorLinkMenu";
-
 export interface HoveredBlock {
   /** Document position of the top-level block */
   pos: number;
@@ -9,7 +7,6 @@ export interface HoveredBlock {
   top: number;
   /** Left edge of the block, relative to the container */
   left: number;
-  isHeading: boolean;
 }
 
 interface BlockAtY {
@@ -87,7 +84,6 @@ export function getHoveredBlock(
     pos: block.pos,
     top: centerY - containerRect.top + container.scrollTop,
     left: blockRect.left - containerRect.left + container.scrollLeft,
-    isHeading: editor.state.doc.nodeAt(block.pos)?.type.name === "heading",
   };
 }
 
@@ -98,31 +94,5 @@ export function isSameHoveredBlock(
   if (a === null || b === null) {
     return a === b;
   }
-  return (
-    a.pos === b.pos &&
-    a.top === b.top &&
-    a.left === b.left &&
-    a.isHeading === b.isHeading
-  );
-}
-
-/** The "Copy link" menu of the heading at `pos`, which is not in the editor's DOM */
-export function getAnchorLinkMenu(
-  editor: Editor,
-  pos: number,
-): HTMLElement | null {
-  const blockId: unknown = editor.state.doc.nodeAt(pos)?.attrs._id;
-  if (typeof blockId !== "string") {
-    return null;
-  }
-  return document.querySelector<HTMLElement>(
-    `[${ANCHOR_LINK_BLOCK_ID_ATTRIBUTE}="${CSS.escape(blockId)}"]`,
-  );
-}
-
-export function isInAnchorLinkMenu(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest(`[${ANCHOR_LINK_BLOCK_ID_ATTRIBUTE}]`) !== null
-  );
+  return a.pos === b.pos && a.top === b.top && a.left === b.left;
 }

@@ -1,5 +1,3 @@
-import type { Editor } from "@tiptap/core";
-
 export const BLOCK_HEIGHT = 40;
 export const BLOCK_GAP = 20;
 export const BLOCK_LEFT = 100;
@@ -12,13 +10,14 @@ export const getBlockTop = (index: number) =>
  * jsdom has no layout. Gives the top-level blocks of the editor a column
  * layout: each is `BLOCK_HEIGHT` high, with `BLOCK_GAP` between two blocks.
  */
-export const mockBlockLayout = (editor: Editor) =>
+export const mockBlockLayout = () =>
   jest
     .spyOn(Element.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: Element) {
-      const index = Array.from(editor.view.dom.children).indexOf(this);
-      if (index === -1) {
+      const parent = this.parentElement;
+      if (!parent?.classList.contains("ProseMirror")) {
         return new DOMRect();
       }
+      const index = Array.from(parent.children).indexOf(this);
       return new DOMRect(BLOCK_LEFT, getBlockTop(index), 600, BLOCK_HEIGHT);
     });

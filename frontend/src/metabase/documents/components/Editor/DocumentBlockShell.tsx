@@ -7,13 +7,12 @@ import type { BlockShellProps } from "metabase/rich_text_editing/tiptap/extensio
 
 import { useBlockMenus } from "../../hooks/use-block-menus";
 
-import { AnchorLinkMenu } from "./AnchorLinkMenu";
 import { CommentsMenu } from "./CommentsMenu";
 
 /**
  * Document-specific block shell injected into the editor's block node views.
- * Wraps the block content and adds the comment menu (and, for headings, the
- * anchor-link menu) driven by the document's comment state.
+ * Wraps the block content and adds the comment menu driven by the document's
+ * comment state.
  */
 export const DocumentBlockShell = ({
   node,
@@ -31,15 +30,10 @@ export const DocumentBlockShell = ({
     unresolvedCommentsCount,
     document,
     shouldShowMenus,
-    anchorUrl,
     setReferenceElement,
     commentsRefs,
     commentsFloatingStyles,
-    anchorRefs,
-    anchorFloatingStyles,
   } = useBlockMenus({ node, editor, getPos, shouldHideMenus: hideMenus });
-
-  const isHeading = node.type.name === "heading";
 
   return (
     <>
@@ -57,25 +51,14 @@ export const DocumentBlockShell = ({
       </NodeViewWrapper>
 
       {shouldShowMenus && document && (
-        <>
-          {isHeading && (
-            <AnchorLinkMenu
-              blockId={_id}
-              ref={anchorRefs.setFloating}
-              show={hovered}
-              style={anchorFloatingStyles}
-              url={anchorUrl}
-            />
-          )}
-          <CommentsMenu
-            active={isOpen}
-            childTargetId={_id}
-            ref={commentsRefs.setFloating}
-            show={isOpen || hovered}
-            style={commentsFloatingStyles}
-            unresolvedCommentsCount={unresolvedCommentsCount}
-          />
-        </>
+        <CommentsMenu
+          active={isOpen}
+          childTargetId={_id}
+          ref={commentsRefs.setFloating}
+          show={isOpen || hovered}
+          style={commentsFloatingStyles}
+          unresolvedCommentsCount={unresolvedCommentsCount}
+        />
       )}
     </>
   );
