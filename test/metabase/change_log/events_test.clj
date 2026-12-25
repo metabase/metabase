@@ -15,6 +15,7 @@
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.resolution :as models.resolution]
@@ -25,6 +26,8 @@
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.queries.models.card :as card]
+   [metabase.search.appdb.index :as search.index]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.sync.analyze.data-sensitivity :as sync.data-sensitivity]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -635,26 +638,41 @@
   (let [run (fn [features]
               (mt/with-premium-features features
                 (mt/with-model-cleanup [:model/Card]
-                  (let [cards  (atom nil)
-                        mp     (mt/metadata-provider)
-                        rows   (vec (repeatedly n (fn []
-                                                    {:name                   (mt/random-name)
-                                                     :type                   :question
-                                                     :creator_id             (mt/user->id :rasta)
-                                                     :database_id            (mt/id)
-                                                     :display                :table
-                                                     :visualization_settings {}
-                                                     :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))})))
-                        insert (events.tu/delivery-statement-count! #(reset! cards (card/create-cards! rows)))
-                        delete (events.tu/delivery-statement-count! #(card/delete-cards! (mapv :id @cards)))]
+                  (let [cards   (atom nil)
+                        mp      (mt/metadata-provider)
+                        rows    (vec (repeatedly n (fn []
+                                                     {:name                   (mt/random-name)
+                                                      :type                   :question
+                                                      :creator_id             (mt/user->id :rasta)
+                                                      :database_id            (mt/id)
+                                                      :display                :table
+                                                      :visualization_settings {}
+                                                      :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))})))
+                        create! #(reset! cards (card/create-cards! rows))
+                        insert  (if (and (= n 2) (empty? features))
+                                  ;; Give just one arm stale search tracking to exercise fixture isolation.
+                                  (mc/with-bindings {(search.index/indexes-handle) {}}
+                                    (events.tu/delivery-statement-count! create!))
+                                  (events.tu/delivery-statement-count! create!))
+                        ids     (mapv :id @cards)
+                        delete  (events.tu/delivery-statement-count! #(card/delete-cards! ids))]
+                    (is (= n (count ids)))
+                    (is (= (frequencies (when (contains? features :change-log)
+                                          (for [id ids, action ["insert" "delete"]] [id action])))
+                           (frequencies (t2/select-fn-vec (juxt :row_id :action)
+                                                          [:model/ChangeLog :row_id :action]
+                                                          :table_name "report_card"
+                                                          :row_id [:in ids]))))
                     {:insert insert :delete delete}))))]
     (merge-with - (run #{:change-log}) (run #{}))))
 
 (deftest batch-of-inserts-and-deletes-logs-with-fixed-statements-test
   (when config/ee-available?
-    (testing "an insert and a delete of 2 or 6 rows in one call log them with the same number of statements"
-      (change-log-write-statement-counts! 1)
-      (is (= (change-log-write-statement-counts! 2) (change-log-write-statement-counts! 6))))))
+    ;; Search refreshes its index tracking independently of the change-log feature.
+    (binding [search.ingestion/*disable-updates* true]
+      (testing "an insert and a delete of 2 or 6 rows in one call log them with the same number of statements"
+        (change-log-write-statement-counts! 1)
+        (is (= (change-log-write-statement-counts! 2) (change-log-write-statement-counts! 6)))))))
 
 (defn- change-log-statement-count!
   "The statements that the change log runs for an update of `n` new Cards in one batch."
