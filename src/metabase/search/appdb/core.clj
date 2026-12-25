@@ -342,13 +342,17 @@
         (log/errorf "Error during reindexing: %s" (ex-message e)))
       (throw e))))
 
+(defn- new-locale-reindex-executor
+  ^ExecutorService []
+  (Executors/newSingleThreadExecutor (u/thread-factory "search-locale-reindex-%d")))
+
 (def ^:private locale-reindex-executor-component
   (system/mutable-component-handle ::locale-reindex-executor (constantly nil)))
 
 (defn- locale-reindex-executor
   ^ExecutorService []
   (system/ensure-started! locale-reindex-executor-component
-                          #(Executors/newSingleThreadExecutor (u/thread-factory "search-locale-reindex-%d"))
+                          new-locale-reindex-executor
                           #(.shutdownNow ^ExecutorService %)))
 
 ;; True while a locale-change reindex is queued and not yet started, so rapid site-locale writes collapse to one

@@ -28,7 +28,7 @@
    [toucan2.connection :as t2.conn]
    [toucan2.core :as t2])
   (:import
-   (java.util.concurrent Executors TimeUnit)))
+   (java.util.concurrent ExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -140,18 +140,18 @@
 
 (deftest ^:synchronized locale-change-coalesces-concurrent-reindexes-test
   (when (search.engine/supported-engine? :search.engine/appdb)
-    (let [original-locale   (or (system/site-locale) "en")
-          [loc-a loc-b]     (take 2 (remove #{original-locale} ["en_US" "es_ES" "de"]))
-          executor          (Executors/newSingleThreadExecutor)
-          orig-reindex!     search.engine/reindex!
-          first-started     (promise)
-          release-first     (promise)
-          second-done       (promise)
-          in-flight         (atom 0)
-          max-concurrent    (atom 0)
-          total-reindexes   (atom 0)
-          worktree-requests (atom 0)
-          seen-locales      (atom [])]
+    (let [original-locale           (or (system/site-locale) "en")
+          [loc-a loc-b]             (take 2 (remove #{original-locale} ["en_US" "es_ES" "de"]))
+          ^ExecutorService executor (#'search.appdb/new-locale-reindex-executor)
+          orig-reindex!             search.engine/reindex!
+          first-started             (promise)
+          release-first             (promise)
+          second-done               (promise)
+          in-flight                 (atom 0)
+          max-concurrent            (atom 0)
+          total-reindexes           (atom 0)
+          worktree-requests         (atom 0)
+          seen-locales              (atom [])]
       (try
         (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
           (mc/with-bindings {@#'search.appdb/locale-reindex-executor-component executor
@@ -229,10 +229,10 @@
 
 (deftest ^:synchronized locale-change-rejected-submission-clears-queued-flag-test
   (when (search.engine/supported-engine? :search.engine/appdb)
-    (let [shut-down     (doto (Executors/newSingleThreadExecutor) (.shutdown))
-          executor      (Executors/newSingleThreadExecutor)
-          orig-reindex! search.engine/reindex!
-          ran?          (promise)]
+    (let [shut-down                 (doto ^ExecutorService (#'search.appdb/new-locale-reindex-executor) (.shutdown))
+          ^ExecutorService executor (#'search.appdb/new-locale-reindex-executor)
+          orig-reindex!             search.engine/reindex!
+          ran?                      (promise)]
       (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
         (mc/with-bindings {@#'search.appdb/locale-reindex-queued-component false}
           (testing "a rejected submission is logged and releases the queued claim"
