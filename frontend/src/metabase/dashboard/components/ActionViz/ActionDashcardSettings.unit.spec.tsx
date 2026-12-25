@@ -21,6 +21,7 @@ import {
   within,
 } from "__support__/ui";
 import { useSelector } from "metabase/redux";
+import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
@@ -129,28 +130,30 @@ type SetupOpts = Partial<
 > & {
   isAdmin?: boolean;
   canWriteActions?: boolean;
+  hasActions?: boolean;
 };
 
 const setup = ({
   isAdmin = true,
   canWriteActions = true,
+  hasActions = true,
   ...options
 }: SetupOpts = {}) => {
-  const searchItems = models.map((model) =>
-    createMockCollectionItem({ ...model, model: "dataset" }),
-  );
+  const searchItems = hasActions
+    ? models.map((model) =>
+        createMockCollectionItem({ ...model, model: "dataset" }),
+      )
+    : [];
+  const actions = hasActions
+    ? [...actions1, ...actions2, ...implicitActions, ...dataActions]
+    : [];
   const closeSpy = jest.fn();
 
   setupSearchEndpoints(searchItems);
   setupCardsEndpoints(models);
   setupCollectionsEndpoints({ collections: [dataActionCollection] });
   setupActionsEndpoints(
-    [...actions1, ...actions2, ...implicitActions, ...dataActions].map(
-      (action) => ({
-        ...action,
-        can_write: canWriteActions,
-      }),
-    ),
+    actions.map((action) => ({ ...action, can_write: canWriteActions })),
   );
 
   renderWithProviders(
@@ -171,6 +174,22 @@ const setup = ({
 };
 
 describe("ActionViz > ActionDashcardSettings", () => {
+  it("links admins to the data actions page when there are no actions", async () => {
+    setup({ hasActions: false });
+
+    expect(await screen.findByText("No actions found")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Create new action" }),
+    ).toHaveAttribute("href", Urls.dataStudioActions());
+  });
+
+  it("offers non-admins no link when there are no actions", async () => {
+    setup({ hasActions: false, isAdmin: false });
+
+    expect(await screen.findByText("No actions found")).toBeInTheDocument();
+    expect(screen.queryByText("Create new action")).not.toBeInTheDocument();
+  });
+
   describe.each([
     { required: true, mapped: true, hasDefaultValue: true },
     { required: true, mapped: true, hasDefaultValue: false },

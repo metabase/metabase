@@ -47,6 +47,7 @@ const QUERY_ACTION = createMockQueryAction({
   name: "Refund order",
   model_id: MODEL.id,
   model: MODEL,
+  collection: ROOT_COLLECTION,
 });
 
 const IMPLICIT_ACTION = createMockImplicitQueryAction({
@@ -54,6 +55,7 @@ const IMPLICIT_ACTION = createMockImplicitQueryAction({
   name: "Update order",
   model_id: MODEL.id,
   model: MODEL,
+  collection: ROOT_COLLECTION,
   kind: "row/update",
 });
 
@@ -133,9 +135,9 @@ describe("MigrateModelActionsPage", () => {
     expect(
       await screen.findByRole("row", { name: /Refund order/ }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("row", { name: /Update order/ })).toHaveTextContent(
-      "Orders model",
-    );
+    const row = screen.getByRole("row", { name: /Update order/ });
+    expect(row).toHaveTextContent("Orders model");
+    expect(row).toHaveTextContent("Our analytics");
     expect(screen.queryByText("Data action")).not.toBeInTheDocument();
   });
 

@@ -11,6 +11,7 @@ import {
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { canAccessDataStudio } from "metabase/common/data-studio/selectors";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import CS from "metabase/css/core/index.css";
 import { getUserIsAdmin } from "metabase/current-user";
@@ -25,6 +26,7 @@ import {
   Modal,
   PREVENT_AUTOCOMPLETE_CLIPPING_MODAL_PROPS,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type { Card, WritebackAction } from "metabase-types/api";
 
 import S from "./ActionPicker.module.css";
@@ -49,6 +51,9 @@ export function ActionPicker({
   onClick: (action: WritebackAction) => void;
   currentAction?: WritebackAction;
 }) {
+  const canCreateDataActions = useSelector(
+    (state) => canAccessDataStudio(state) && getUserIsAdmin(state),
+  );
   const sortedModels =
     useMemo(
       () => models?.toSorted((a, b) => a.name.localeCompare(b.name)),
@@ -81,9 +86,9 @@ export function ActionPicker({
       {!sortedModels.length && !dataActions.length && (
         <EmptyState
           className={S.emptyState}
-          message={t`No models found`}
-          action={t`Create new model`}
-          link={"/model/new"}
+          message={t`No actions found`}
+          action={canCreateDataActions && t`Create new action`}
+          link={Urls.dataStudioActions()}
         />
       )}
     </div>

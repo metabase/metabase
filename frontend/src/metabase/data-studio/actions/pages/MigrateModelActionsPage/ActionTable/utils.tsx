@@ -1,6 +1,5 @@
 import { t } from "ttag";
 
-import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import type { TreeTableColumnDef } from "metabase/ui";
 import { Ellipsified, EntityNameCell } from "metabase/ui";
 import { TOOLTIP_OPEN_DELAY_MS } from "metabase/utils/constants";
@@ -41,7 +40,7 @@ export function getColumns(): TreeTableColumnDef<WritebackAction>[] {
       minWidth: 100,
       maxAutoWidth: 520,
       enableSorting: true,
-      accessorFn: (action) => action.collection?.name ?? ROOT_COLLECTION.name,
+      accessorFn: (action) => action.collection?.name ?? "",
       cell: ({ getValue }) => (
         <Ellipsified tooltipProps={{ openDelay: TOOLTIP_OPEN_DELAY_MS }}>
           {String(getValue())}
