@@ -836,7 +836,7 @@
             "vllm"       nil
             "ollama"     nil
             "openai-compatible" nil
-            "metabase"   "anthropic/claude-sonnet-4-6"}
+            "metabase"   "anthropic/claude-sonnet-5-5"}
            (into {} (map (juxt :type #(llm.provider/default-model (:type %)))) (llm.provider/provider-types))))
     (is (nil? (llm.provider/default-model "evilai"))))
   (testing (str "every type's mini model, which short utility calls like conversation titles fall back to. A type "

@@ -35,4 +35,5 @@
 
 (p/import-vars
  [metabot-stats
+  managed-meter-name
   metabot-stats])

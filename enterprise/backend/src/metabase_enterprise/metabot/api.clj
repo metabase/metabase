@@ -1,37 +1,16 @@
 (ns metabase-enterprise.metabot.api
   "Enterprise-only Metabot API routes."
   (:require
-   [clojure.string :as str]
    [metabase.api.macros :as api.macros]
-   [metabase.llm.provider :as llm.provider]
-   [metabase.metabot.settings :as metabot.settings]
+   [metabase.metabot.usage :as metabot.usage]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :as premium-features]
-   [metabase.util :as u]))
+   [metabase.premium-features.core :as premium-features]))
 
 (def ^:private metabot-usage-response-schema
   [:map
    [:is_locked [:maybe boolean?]]
    [:tokens [:maybe int?]]
    [:updated_at [:maybe :string]]])
-
-(defn- meter-value
-  [meters meter-key]
-  (some-> meter-key keyword meters))
-
-(defn- default-metabase-meter-key
-  []
-  (some-> metabot.settings/default-metabase-llm-metabot-provider
-          llm.provider/strip-managed-prefix
-          u/qualified-name
-          (str/replace-first "/" ":")
-          (str ":tokens")))
-
-(defn- meter-entry
-  [token-status]
-  (let [meters      (:meters token-status)
-        default-key (default-metabase-meter-key)]
-    (meter-value meters default-key)))
 
 (api.macros/defendpoint :get "/usage"
   :- metabot-usage-response-schema
@@ -40,7 +19,7 @@
    _query-params]
   (perms/check-has-application-permission :setting)
   (let [meter (some-> (premium-features/token-status)
-                      meter-entry)]
+                      metabot.usage/managed-meter)]
     {:is_locked   (:is-locked meter)
      :tokens      (:meter-value meter)
      :free_tokens (:meter-free-units meter)

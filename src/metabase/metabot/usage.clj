@@ -6,12 +6,11 @@
   Limit checking: [[check-usage-limits!]] checks instance, tenant, and user limits.
   In OSS, no limits are enforced and no usage is logged."
   (:require
-   [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.internal-stats.core :as internal-stats]
    [metabase.llm.provider :as llm.provider]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.premium-features.core :as premium-features :refer [defenterprise defenterprise-schema]]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]))
 
@@ -56,28 +55,16 @@
   ([] nil)
   ([_request-id] nil))
 
-(defn- meter-value
-  [meters meter-key]
-  (some-> meter-key keyword meters))
-
-(defn- default-metabase-meter-key
-  []
-  (some-> metabot.settings/default-metabase-llm-metabot-provider
-          llm.provider/strip-managed-prefix
-          u/qualified-name
-          (str/replace-first "/" ":")
-          (str ":tokens")))
-
-(defn- meter-entry
+(defn managed-meter
+  "The managed AI meter entry of `token-status`: `:meter-value`, `:meter-free-units`, `:meter-updated-at` and
+  `:is-locked`. It is the same meter whichever managed model is in use, see
+  [[metabase.internal-stats.core/managed-meter-name]]."
   [token-status]
-  (let [meters      (:meters token-status)
-        default-key (default-metabase-meter-key)]
-    (meter-value meters default-key)))
+  (get (:meters token-status) (keyword internal-stats/managed-meter-name)))
 
 (defn- managed-meter-locked?
   [token-status]
-  (some-> (meter-entry token-status)
-          :is-locked))
+  (:is-locked (managed-meter token-status)))
 
 (defn managed-free-limit-reached?
   "True when `model-ref` is on the managed Metabase provider and its free tier is locked."
