@@ -249,7 +249,8 @@
                       ids))
 
 (mu/defn admin-permission-preview-session :- [:maybe ::session.schema/permission-preview-session]
-  "The preview with `id` if it runs as the User `user-id` and the admin `admin-user-id` started it, or nil."
+  "The preview with `id`, with the `:attributes` picked for it, if it runs as the User `user-id` and the admin
+  `admin-user-id` started it, or nil."
   [id            :- ms/PositiveInt
    user-id       :- ::lib.schema.id/user
    admin-user-id :- ::lib.schema.id/user]
