@@ -108,8 +108,9 @@ jobs:
         env:
           BUILD_EDITIONS: ${{ steps.matrix.outputs.build_editions }}
           CONTENT_KEYS: ${{ steps.content-keys.outputs.keys }}
-          # Must match the `build` job's env: these change the JAR or the artifacts that come with it.
-          SKIP_LICENSES: ${{ github.event_name == 'pull_request' }}
+          IS_SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          HEAD_REF: ${{ github.head_ref }}
+          # Must match the `build` job's env: this decides whether bundle stats come with the JAR.
           EMIT_BUNDLE_STATS: ${{ (github.ref_name == 'master' || startsWith(github.ref_name, 'release-') || github.event_name == 'pull_request') && 'true' || 'false' }}
         with:
           script: | # js
@@ -117,48 +118,50 @@ jobs:
             const { data: repository } = await github.rest.repos.get({ owner, repo });
             const editions = JSON.parse(process.env.BUILD_EDITIONS);
             const contentKeys = JSON.parse(process.env.CONTENT_KEYS);
-            const skipLicenses = process.env.SKIP_LICENSES === 'true';
             const emitStats = process.env.EMIT_BUNDLE_STATS === 'true';
+            const allowedBranches = new Set([repository.default_branch]);
+            if (process.env.IS_SAME_REPO_PR === 'true' && process.env.HEAD_REF) {
+              allowedBranches.add(process.env.HEAD_REF);
+            }
             const reuse = {};
 
             for (const edition of editions) {
               const key = contentKeys[edition];
               if (!key) continue;
 
-              // A JAR with license files satisfies a PR build that skips them, so PRs can reuse master's JAR.
-              const licenseCandidates = skipLicenses ? ['true', 'false'] : ['true'];
               const needsStats = edition === 'ee' && emitStats;
               const statsCandidates = edition !== 'ee' ? ['false'] : needsStats ? ['true'] : ['true', 'false'];
 
-              search: for (const lic of licenseCandidates) {
-                for (const st of statsCandidates) {
-                  const name = `uberjar-content-${edition}-licenses-${lic}-stats-${st}-${key}`;
-                  const { data } = await github.rest.actions.listArtifactsForRepo({ owner, repo, name, per_page: 20 });
+              search: for (const st of statsCandidates) {
+                const name = `uberjar-content-${edition}-stats-${st}-${key}`;
+                const { data } = await github.rest.actions.listArtifactsForRepo({ owner, repo, name, per_page: 100 });
 
-                  // Only trust markers from runs on this repository's own branches. A fork's pull request runs its own
-                  // copy of the workflow, so it could upload a marker for content its JAR wasn't built from.
-                  const markers = (data.artifacts ?? []).filter(
-                    (artifact) => !artifact.expired && artifact.workflow_run?.head_repository_id === repository.id,
-                  );
+                // Match GitHub Actions cache isolation: trust markers from the default branch, plus a same-repo PR's
+                // own branch. Unreviewed PR branches cannot poison default-branch or other PR builds.
+                const markers = (data.artifacts ?? []).filter(
+                  (artifact) =>
+                    !artifact.expired &&
+                    artifact.workflow_run?.head_repository_id === repository.id &&
+                    allowedBranches.has(artifact.workflow_run?.head_branch),
+                );
 
-                  for (const marker of markers) {
-                    const runArtifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-                      owner,
-                      repo,
-                      run_id: marker.workflow_run.id,
-                      per_page: 100,
-                    });
-                    const live = runArtifacts.filter((artifact) => !artifact.expired);
-                    const jar = live.find((artifact) => new RegExp(`^metabase-${edition}-.+-uberjar$`).test(artifact.name));
-                    if (!jar) continue;
+                for (const marker of markers) {
+                  const runArtifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+                    owner,
+                    repo,
+                    run_id: marker.workflow_run.id,
+                    per_page: 100,
+                  });
+                  const live = runArtifacts.filter((artifact) => !artifact.expired);
+                  const jar = live.find((artifact) => new RegExp(`^metabase-${edition}-.+-uberjar$`).test(artifact.name));
+                  if (!jar) continue;
 
-                    const stats = live.find((artifact) => artifact.name.startsWith(`metabase-bundle-stats-${edition}-`));
-                    if (needsStats && !stats) continue;
+                  const stats = live.find((artifact) => artifact.name.startsWith(`metabase-bundle-stats-${edition}-`));
+                  if (needsStats && !stats) continue;
 
-                    reuse[edition] = { jar: String(jar.id), stats: stats ? String(stats.id) : '' };
-                    core.info(`${edition}: reuse ${jar.name} from run ${marker.workflow_run.id}`);
-                    break search;
-                  }
+                  reuse[edition] = { jar: String(jar.id), stats: stats ? String(stats.id) : '' };
+                  core.info(`${edition}: reuse ${jar.name} from run ${marker.workflow_run.id}`);
+                  break search;
                 }
               }
 
@@ -199,8 +202,6 @@ jobs:
     env:
       MB_EDITION: ${{ matrix.edition }}
       INTERACTIVE: false
-      # Faster builds for devs
-      SKIP_LICENSES: ${{ github.event_name == 'pull_request' }}
       # Emit bundle stats on trunk/release builds (tracked over time) and on PRs
       # (the bundle-size check reads them for both the PR head and its base ref).
       EMIT_BUNDLE_STATS: ${{ (github.ref_name == 'master' || startsWith(github.ref_name, 'release-') || github.event_name == 'pull_request') && 'true' || 'false' }}
@@ -236,6 +237,8 @@ jobs:
           unzip -q "$work/reused-jar.zip" -d "$work/jar"
           jar_file=$(find "$work/jar" -name metabase.jar | head -1)
           test -f "$jar_file"
+          unzip -l "$jar_file" license-backend-third-party.txt >/dev/null
+          unzip -l "$jar_file" license-frontend-third-party.txt >/dev/null
 
           if [ "${MB_EDITION}" = "ee" ] && [ "${EMIT_BUNDLE_STATS}" = "true" ] && [ -n "${REUSE_STATS_ID}" ]; then
             gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${REUSE_STATS_ID}/zip" > "$work/reused-stats.zip"
@@ -287,7 +290,6 @@ jobs:
           path: target/bundle-stats
           if-no-files-found: warn
       - name: Verify license files are present in uberjar
-        if: ${{ env.SKIP_LICENSES != 'true' }}
         run: |
           echo "Checking for license files in uberjar..."
           unzip -l ./target/uberjar/metabase.jar | grep -q "license-backend-third-party.txt" || (echo "ERROR: license-backend-third-party.txt not found in uberjar" && exit 1)
@@ -323,16 +325,20 @@ jobs:
       # Marks this run's JAR as built from `CONTENT_KEY`, so `setup` can reuse it for later commits with the same key.
       # Only once Metabase has started, so a JAR that doesn't start is never reused.
       - name: Record the content the JAR was built from
-        if: ${{ env.CONTENT_KEY != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        id: record-content-key
+        if: >-
+          ${{ env.CONTENT_KEY != '' && inputs.commit == '' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && steps.plan.outputs.build == 'true')) }}
         continue-on-error: true
         shell: bash
         run: printf '%s\n' "$CONTENT_KEY" > uberjar-content-key.txt
       - name: Upload the content marker
-        if: ${{ env.CONTENT_KEY != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ steps.record-content-key.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: uberjar-content-${{ matrix.edition }}-licenses-${{ env.SKIP_LICENSES != 'true' }}-stats-${{ matrix.edition == 'ee' && steps.upload-bundle-stats.outputs.artifact-id != '' }}-${{ env.CONTENT_KEY }}
+          name: uberjar-content-${{ matrix.edition }}-stats-${{ matrix.edition == 'ee' && steps.upload-bundle-stats.outputs.artifact-id != '' }}-${{ env.CONTENT_KEY }}
           path: uberjar-content-key.txt
       - name: Delete the JAR artifact if Metabase did not start
         if: ${{ (failure() || cancelled()) && steps.upload-jar.outputs.artifact-id != '' }}
