@@ -3,7 +3,7 @@ import cx from "classnames";
 import { useLayoutEffect, useState } from "react";
 import { t } from "ttag";
 
-import { useSearchQuery } from "metabase/api";
+import { useListCardsQuery } from "metabase/api";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { ListErrorState } from "metabase/common/components/ListErrorState";
 import { Card, Flex, Stack } from "metabase/ui";
@@ -15,24 +15,22 @@ import { ModelTable } from "./ModelTable";
 import { PageHeader } from "./PageHeader";
 
 export function MigrateModelsPage() {
-  const { data, isLoading, error } = useSearchQuery({
-    models: ["dataset"],
-    context: "model-migration",
-  });
+  const {
+    data: models = [],
+    isLoading,
+    error,
+  } = useListCardsQuery({ type: "model" });
   const { ref: containerRef, width: containerWidth } = useElementSize();
   const [isResizing, { open: startResizing, close: stopResizing }] =
     useDisclosure();
   const [selectedCardId, setSelectedCardId] = useState<CardId>();
-  const searchResults = data?.data ?? [];
-  const selectedSearchResult = searchResults.find(
-    (result) => result.id === selectedCardId,
-  );
+  const selectedModel = models.find((model) => model.id === selectedCardId);
 
   useLayoutEffect(() => {
-    if (selectedCardId != null && selectedSearchResult == null) {
+    if (selectedCardId != null && selectedModel == null) {
       setSelectedCardId(undefined);
     }
-  }, [selectedCardId, selectedSearchResult]);
+  }, [selectedCardId, selectedModel]);
 
   return (
     <Flex
@@ -46,13 +44,13 @@ export function MigrateModelsPage() {
         <Card flex="0 1 auto" mih={0} p={0} withBorder>
           {!isLoading && error != null ? (
             <ListErrorState error={error} />
-          ) : !isLoading && searchResults.length === 0 ? (
+          ) : !isLoading && models.length === 0 ? (
             <ListEmptyState label={t`No models yet`} />
           ) : (
             <ModelTable
-              searchResults={searchResults}
+              models={models}
               isLoading={isLoading}
-              onSelect={(result) => setSelectedCardId(Number(result.id))}
+              onSelect={(model) => setSelectedCardId(model.id)}
             />
           )}
         </Card>
