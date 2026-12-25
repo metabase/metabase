@@ -256,13 +256,13 @@ function ModelActionPicker({
 }
 
 type ActionPickerWithModelsProps = {
-  onClick: (action: WritebackAction) => void;
   currentAction?: WritebackAction;
+  onClick: (action: WritebackAction) => void;
 };
 
 function ActionPickerWithModels({
-  onClick,
   currentAction,
+  onClick,
 }: ActionPickerWithModelsProps) {
   const {
     data: searchResponse,

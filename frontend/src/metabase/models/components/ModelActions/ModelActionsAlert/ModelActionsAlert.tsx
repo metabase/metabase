@@ -34,7 +34,7 @@ export function ModelActionsAlert() {
       data-testid="model-actions-alert"
     >
       <Stack gap="md" align="flex-start">
-        {t`Model actions won't be supported in a future release. Use data actions instead: a data action writes to your database without a model, and lives in a folder of its own.`}
+        {t`Use data actions instead of model actions: a data action works without a model, and lives in a folder of its own.`}
         <Text size="sm" c="text-secondary">
           {jt`An admin can convert your model actions to data actions in ${dataStudio}.`}
         </Text>

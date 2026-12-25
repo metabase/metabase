@@ -25,7 +25,7 @@
 (api.macros/defendpoint :get "/" :- [:sequential ::actions.schema/action]
   "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional
   `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions
-  of that type."
+  of that type. Each action has its `model` and its `collection`, null for an action without one."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [model-id archived]
@@ -39,7 +39,7 @@
                     {:type action-type, :model-id model-id, :archived archived})
         actions    (when (seq action-ids)
                      (actions/select-actions-for-ids action-ids))]
-    (t2/hydrate (mi/readable actions) :creator :can_write)))
+    (t2/hydrate (mi/readable actions) :creator :can_write :model :collection)))
 
 (api.macros/defendpoint :get "/public" :- [:sequential ::actions.schema/action]
   "Fetch a list of Actions with public UUIDs. These actions are publicly-accessible *if* public sharing is enabled."

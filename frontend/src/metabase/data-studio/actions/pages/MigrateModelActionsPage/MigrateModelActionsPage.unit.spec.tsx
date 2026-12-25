@@ -2,11 +2,10 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
-  setupActionEndpoints,
+  setupActionsEndpoints,
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupConvertActionEndpoint,
-  setupSearchEndpoints,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import {
@@ -25,7 +24,6 @@ import {
   createMockCollection,
   createMockImplicitQueryAction,
   createMockQueryAction,
-  createMockSearchResult,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -48,28 +46,23 @@ const QUERY_ACTION = createMockQueryAction({
   id: 1,
   name: "Refund order",
   model_id: MODEL.id,
+  model: MODEL,
 });
 
 const IMPLICIT_ACTION = createMockImplicitQueryAction({
   id: 2,
   name: "Update order",
   model_id: MODEL.id,
+  model: MODEL,
   kind: "row/update",
 });
 
-function createActionSearchResult(
-  action: WritebackAction,
-  modelId: number | null,
-) {
-  return createMockSearchResult({
-    id: action.id,
-    model: "action",
-    name: action.name,
-    model_id: modelId,
-    model_name: modelId != null ? MODEL.name : null,
-    collection: ROOT_COLLECTION,
-  });
-}
+const DATA_ACTION = createMockQueryAction({
+  id: 3,
+  name: "Data action",
+  model_id: null,
+  model: null,
+});
 
 type SetupOpts = {
   model?: Card;
@@ -77,18 +70,7 @@ type SetupOpts = {
 };
 
 function setup({ model = MODEL, queryAction = QUERY_ACTION }: SetupOpts = {}) {
-  setupSearchEndpoints([
-    createActionSearchResult(QUERY_ACTION, MODEL.id),
-    createActionSearchResult(IMPLICIT_ACTION, MODEL.id),
-    createMockSearchResult({
-      id: 3,
-      model: "action",
-      name: "Data action",
-      model_id: null,
-    }),
-  ]);
-  setupActionEndpoints(queryAction);
-  setupActionEndpoints(IMPLICIT_ACTION);
+  setupActionsEndpoints([queryAction, IMPLICIT_ACTION, DATA_ACTION]);
   setupConvertActionEndpoint(QUERY_ACTION);
   setupConvertActionEndpoint(IMPLICIT_ACTION);
   setupCardEndpoints(model);
@@ -214,11 +196,16 @@ describe("MigrateModelActionsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("drops a converted action from the list while search still returns it", async () => {
+  it("drops a converted action from the list", async () => {
     setup();
 
-    await moveAction("Refund order");
-    await getConvertBody(QUERY_ACTION.id);
+    const modal = await openConvertModal("Refund order");
+    fetchMock.modifyRoute("actions-list", {
+      response: [IMPLICIT_ACTION, DATA_ACTION],
+    });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: /Convert to a data action/ }),
+    );
 
     await waitFor(() => {
       expect(
@@ -228,5 +215,8 @@ describe("MigrateModelActionsPage", () => {
     expect(
       screen.getByRole("row", { name: /Update order/ }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("model-action-sidebar"),
+    ).not.toBeInTheDocument();
   });
 });

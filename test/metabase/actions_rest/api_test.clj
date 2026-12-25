@@ -15,7 +15,6 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.search.core :as search]
-   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -1026,20 +1025,27 @@
             (is (=? [{:parameter_id "dash-id"}]
                     (t2/select-one-fn :parameter_mappings :model/DashboardCard :id dashcard-id)))))))))
 
-(deftest model-action-search-result-collection-name-test
-  (testing "an app DB search result for an action of a model names the action's collection"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-temp [:model/Collection {coll-id :id} {:name "Model action collection"}]
-          (mt/with-actions [_ {:type          :model
-                               :collection_id coll-id
-                               :dataset_query (table-query :categories)}
-                            _ {:type :query :name "Collection name search action"}]
-            (is (=? [{:id coll-id :name "Model action collection"}]
-                    (->> (mt/user-http-request :crowberto :get 200 "search"
-                                               :q "Collection name search action" :models "action")
-                         :data
-                         (map :collection))))))))))
+(deftest list-actions-model-and-collection-test
+  (testing "GET /api/action returns each action with its model and its collection, null when it has none"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-temp [:model/Collection {model-coll-id :id} {:name "Model collection"}
+                     :model/Collection {data-coll-id :id}  {:name "Data actions folder" :namespace "data-actions"}]
+        (mt/with-model-cleanup [:model/Action]
+          (mt/with-actions [{model-id :id}   {:type          :model
+                                              :name          "Listed model"
+                                              :collection_id model-coll-id
+                                              :dataset_query (table-query :categories)}
+                            {of-model :action-id} {:type :query}]
+            (let [in-folder (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action data-coll-id)))
+                  at-root   (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil)))
+                  by-id     (m/index-by :id (mt/user-http-request :crowberto :get 200 "action"))]
+              (is (=? {:model      {:id model-id :name "Listed model"}
+                       :collection {:id model-coll-id :name "Model collection"}}
+                      (get by-id of-model)))
+              (is (=? {:model nil :collection {:id data-coll-id :name "Data actions folder"}}
+                      (get by-id in-folder)))
+              (is (=? {:model nil :collection nil}
+                      (get by-id at-root))))))))))
 
 (deftest archiving-directly-test
   (testing "archiving an action through the API marks it as archived directly, and unarchiving clears that"

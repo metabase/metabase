@@ -1,9 +1,8 @@
 import { useDisclosure, useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { useState } from "react";
 import { t } from "ttag";
 
-import { useSearchQuery } from "metabase/api";
+import { useListActionsQuery } from "metabase/api";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { ListErrorState } from "metabase/common/components/ListErrorState";
 import { useLocation, useNavigate } from "metabase/router";
@@ -15,28 +14,19 @@ import { ActionSidebar } from "./ActionSidebar";
 import { ActionTable } from "./ActionTable";
 import S from "./MigrateModelActionsPage.module.css";
 import { PageHeader } from "./PageHeader";
-import { getModelActionResults, getParsedParams } from "./utils";
+import { getModelActions, getParsedParams } from "./utils";
 
 export function MigrateModelActionsPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { data, isLoading, error } = useSearchQuery({
-    models: ["action"],
-    context: "model-migration",
-  });
+  const { data: actions = [], isLoading, error } = useListActionsQuery({});
   const { ref: containerRef, width: containerWidth } = useElementSize();
   const [isResizing, { open: startResizing, close: stopResizing }] =
     useDisclosure();
-  const [convertedActionIds, setConvertedActionIds] = useState<
-    WritebackActionId[]
-  >([]);
   const { actionId } = getParsedParams(location);
-  const searchResults = getModelActionResults(
-    data?.data ?? [],
-    convertedActionIds,
-  );
-  const isSelectedActionListed = searchResults.some(
-    (result) => result.id === actionId,
+  const modelActions = getModelActions(actions);
+  const isSelectedActionListed = modelActions.some(
+    (action) => action.id === actionId,
   );
 
   const handleSelect = (id: WritebackActionId | undefined) => {
@@ -57,13 +47,13 @@ export function MigrateModelActionsPage() {
         <Card flex="0 1 auto" mih={0} p={0} withBorder>
           {!isLoading && error != null ? (
             <ListErrorState error={error} />
-          ) : !isLoading && searchResults.length === 0 ? (
+          ) : !isLoading && modelActions.length === 0 ? (
             <ListEmptyState label={t`No model actions yet`} />
           ) : (
             <ActionTable
-              searchResults={searchResults}
+              actions={modelActions}
               isLoading={isLoading}
-              onSelect={(result) => handleSelect(Number(result.id))}
+              onSelect={(action) => handleSelect(action.id)}
             />
           )}
         </Card>
@@ -75,10 +65,6 @@ export function MigrateModelActionsPage() {
           onResizeStart={startResizing}
           onResizeStop={stopResizing}
           onClose={() => handleSelect(undefined)}
-          onConvert={(id) => {
-            setConvertedActionIds((ids) => [...ids, id]);
-            handleSelect(undefined);
-          }}
         />
       )}
     </Flex>

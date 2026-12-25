@@ -6,34 +6,34 @@ import {
   TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
-import type { SearchResult } from "metabase-types/api";
+import type { WritebackAction } from "metabase-types/api";
 
 import { getColumns } from "./utils";
 
 const COLUMN_WIDTHS = [0.3, 0.3, 0.4];
 
 type ActionTableProps = {
-  searchResults: SearchResult[];
+  actions: WritebackAction[];
   isLoading?: boolean;
-  onSelect: (result: SearchResult) => void;
+  onSelect: (action: WritebackAction) => void;
 };
 
 export function ActionTable({
-  searchResults,
+  actions,
   isLoading = false,
   onSelect,
 }: ActionTableProps) {
   const columns = useMemo(() => getColumns(), []);
 
   const handleRowActivate = useCallback(
-    (row: Row<SearchResult>) => onSelect(row.original),
+    (row: Row<WritebackAction>) => onSelect(row.original),
     [onSelect],
   );
 
-  const treeTableInstance = useTreeTableInstance<SearchResult>({
-    data: searchResults,
+  const treeTableInstance = useTreeTableInstance<WritebackAction>({
+    data: actions,
     columns,
-    getNodeId: (result) => String(result.id),
+    getNodeId: (action) => String(action.id),
     onRowActivate: handleRowActivate,
   });
 

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { t } from "ttag";
 import * as Yup from "yup";
 
@@ -26,11 +27,9 @@ import {
   ACTION_COLLECTION_PICKER_OPTIONS,
 } from "../../../../../constants";
 
-const VALIDATION_SCHEMA = Yup.object({
-  collectionId: Yup.number().nullable().defined(),
-});
-
-type MoveToDataActionsValues = Yup.InferType<typeof VALIDATION_SCHEMA>;
+type MoveToDataActionsValues = Yup.InferType<
+  ReturnType<typeof getValidationSchema>
+>;
 
 const INITIAL_VALUES: MoveToDataActionsValues = { collectionId: null };
 
@@ -38,16 +37,16 @@ type MoveToDataActionsModalProps = {
   action: WritebackAction;
   card: Card;
   opened: boolean;
-  onClose: () => void;
   onMove: () => void;
+  onClose: () => void;
 };
 
 export function MoveToDataActionsModal({
   action,
   card,
   opened,
-  onClose,
   onMove,
+  onClose,
 }: MoveToDataActionsModalProps) {
   return (
     <Modal
@@ -60,8 +59,8 @@ export function MoveToDataActionsModal({
       <MoveToDataActionsForm
         action={action}
         card={card}
-        onClose={onClose}
         onMove={onMove}
+        onClose={onClose}
       />
     </Modal>
   );
@@ -70,31 +69,32 @@ export function MoveToDataActionsModal({
 type MoveToDataActionsFormProps = {
   action: WritebackAction;
   card: Card;
-  onClose: () => void;
   onMove: () => void;
+  onClose: () => void;
 };
 
 function MoveToDataActionsForm({
   action,
   card,
-  onClose,
   onMove,
+  onClose,
 }: MoveToDataActionsFormProps) {
   const [convertAction] = useConvertActionMutation();
+  const validationSchema = useMemo(getValidationSchema, []);
 
   const handleSubmit = async ({ collectionId }: MoveToDataActionsValues) => {
     await convertAction({
       id: action.id,
       collection_id: collectionId ?? null,
     }).unwrap();
-    onClose();
     onMove();
+    onClose();
   };
 
   return (
     <FormProvider
       initialValues={INITIAL_VALUES}
-      validationSchema={VALIDATION_SCHEMA}
+      validationSchema={validationSchema}
       onSubmit={handleSubmit}
     >
       <Form>
@@ -140,4 +140,10 @@ function MoveToDataActionsForm({
       </Form>
     </FormProvider>
   );
+}
+
+function getValidationSchema() {
+  return Yup.object({
+    collectionId: Yup.number().nullable().defined(),
+  });
 }

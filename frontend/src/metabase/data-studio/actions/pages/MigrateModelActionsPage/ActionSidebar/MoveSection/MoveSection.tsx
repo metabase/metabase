@@ -37,8 +37,8 @@ export function MoveSection({ action, card, onMove }: MoveSectionProps) {
         action={action}
         card={card}
         opened={opened}
-        onClose={() => setOpened(false)}
         onMove={onMove}
+        onClose={() => setOpened(false)}
       />
     </>
   );

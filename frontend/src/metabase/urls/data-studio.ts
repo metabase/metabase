@@ -674,7 +674,8 @@ export function dataStudioMigrateModelActions({
     searchParams.set("action-id", String(actionId));
   }
   const queryString = searchParams.toString();
-  return `${dataStudioActions()}/tools/migrate-model-actions${queryString.length > 0 ? `?${queryString}` : ""}`;
+  const search = queryString.length > 0 ? `?${queryString}` : "";
+  return `${dataStudioActions()}/tools/migrate-model-actions${search}`;
 }
 
 export function dataStudioArchivedActions() {

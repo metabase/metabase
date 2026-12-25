@@ -5,6 +5,7 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
 import { ActionIcon, Anchor, FixedSizeIcon, Group, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import { TOOLTIP_OPEN_DELAY_MS } from "metabase/utils/constants";
 import type { Card, WritebackAction } from "metabase-types/api";
 
 import S from "./SidebarHeader.module.css";
@@ -35,7 +36,7 @@ export function SidebarHeader({ action, card, onClose }: SidebarHeaderProps) {
         {action.name}
       </Anchor>
       <Group gap="xxs" wrap="nowrap">
-        <Tooltip label={t`Open in new tab`} openDelay={300}>
+        <Tooltip label={t`Open in new tab`} openDelay={TOOLTIP_OPEN_DELAY_MS}>
           <ActionIcon
             variant="subtle"
             component={ForwardRefLink}

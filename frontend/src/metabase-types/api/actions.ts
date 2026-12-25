@@ -100,7 +100,7 @@ export interface WritebackActionBase {
   database_enabled_actions?: boolean;
   can_write?: boolean;
   entity_id: BaseEntityId;
-  model?: Card;
+  model?: Card | null;
   collection?: Collection | null;
 }
 

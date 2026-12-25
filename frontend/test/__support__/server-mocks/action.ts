@@ -59,7 +59,7 @@ export function setupActionByEntityIdEndpoint(action: WritebackAction) {
 }
 
 export function setupActionsEndpoints(actions: WritebackAction[]) {
-  fetchMock.get("path:/api/action", actions);
+  fetchMock.get("path:/api/action", actions, { name: "actions-list" });
 
   setupActionPostEndpoint();
 
