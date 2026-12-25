@@ -518,6 +518,25 @@
                          @bad))]
     (set/difference (bad-refs after) (bad-refs before))))
 
+(mu/defn with-fields-unchecked :- ::lib.schema/query
+  "[[with-fields]] without its check that no later stage loses a column it references. Only for a caller whose `xs` are
+  all the columns that stage `stage-number` of `query` returns without `:fields`, its expressions included, so that the
+  stage keeps returning the same columns and no later stage loses one."
+  [query        :- ::lib.schema/query
+   stage-number :- :int
+   xs           :- [:maybe [:sequential ::lib.ref/referenceable]]]
+  (let [xs        (not-empty (mapv lib.ref/ref xs))
+        ;; If any fields are specified, include all expressions not yet included.
+        expr-cols (expression-columns query stage-number)
+        ;; Set of expr-cols which are *already* included.
+        included  (into #{}
+                        (keep #(lib.equality/find-matching-column query stage-number % expr-cols))
+                        (or xs []))
+        ;; Those expr-refs which must still be included.
+        to-add    (remove included expr-cols)
+        xs        (when xs (into xs (map lib.ref/ref) to-add))]
+    (lib.util/update-query-stage query stage-number u/assoc-dissoc :fields xs)))
+
 (mu/defn with-fields :- ::lib.schema/query
   "Specify the `:fields` for a query. Pass `nil` or an empty sequence to remove `:fields`.
 
@@ -534,18 +553,8 @@
   ([query        :- ::lib.schema/query
     stage-number :- :int
     xs           :- [:maybe [:sequential ::lib.ref/referenceable]]]
-   (let [xs        (not-empty (mapv lib.ref/ref xs))
-         ;; If any fields are specified, include all expressions not yet included.
-         expr-cols (expression-columns query stage-number)
-         ;; Set of expr-cols which are *already* included.
-         included  (into #{}
-                         (keep #(lib.equality/find-matching-column query stage-number % expr-cols))
-                         (or xs []))
-         ;; Those expr-refs which must still be included.
-         to-add    (remove included expr-cols)
-         xs        (when xs (into xs (map lib.ref/ref) to-add))
-         result    (lib.util/update-query-stage query stage-number u/assoc-dissoc :fields xs)]
-     (when (and xs (lib.util/next-stage-number query stage-number))
+   (let [result (with-fields-unchecked query stage-number xs)]
+     (when (and (seq xs) (lib.util/next-stage-number query stage-number))
        (when-let [stranded (not-empty (newly-stranded-downstream-refs query result stage-number))]
          (throw (ex-info "with-fields would strand downstream references to dropped columns"
                          {:stage-number stage-number, :stranded stranded}))))

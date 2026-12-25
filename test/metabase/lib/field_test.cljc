@@ -824,7 +824,11 @@
           id-col (->> (lib.metadata.calculation/returned-columns base 0)
                       (m/find-first (comp #{"ID"} :name)))]
       (is (thrown? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error)
-                   (lib/with-fields base 0 [id-col]))))))
+                   (lib/with-fields base 0 [id-col])))
+      (testing "unless unchecked"
+        (is (=? {:stages [{:fields [[:field {} (meta/id :orders :id)]]}
+                          {:order-by [[:asc {} [:field {} "TOTAL"]]]}]}
+                (lib/with-fields-unchecked base 0 [id-col])))))))
 
 (deftest ^:parallel with-fields-allows-safe-narrowing-test
   (testing "narrowing that keeps every referenced column does not throw"
