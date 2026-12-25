@@ -1182,9 +1182,9 @@
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
     ;;
-    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? The sample uses the
-    ;; engine's own sampling syntax, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child
-    ;; driver keeps its own [[table-rows-sample]] unless it declares the feature too.
+    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? A child driver inherits
+    ;; the feature where its parent declares it in a feature map (MySQL); Postgres and SQL Server declare it for
+    ;; themselves only, as `(= driver :my-driver)`.
     :table-random-sample
     ;;
     ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]: its row
