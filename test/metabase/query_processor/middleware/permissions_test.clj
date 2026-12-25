@@ -16,6 +16,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.pivot.test-util :as qp.pivot.tu]
+   [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.setup :as qp.setup]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
@@ -779,6 +780,21 @@
                  clojure.lang.ExceptionInfo
                  #"You do not have permissions to run this query"
                  (qp/process-query (lib.serialize/prepare-after-deserialization bad-query))))))))))
+
+(deftest ignore-user-supplied-sandboxed-table-in-cte-test
+  (testing "a user who puts `:query-permissions/sandboxed-table` in a CTE of their query"
+    (mt/with-no-data-perms-for-all-users!
+      (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/wrap-as-cte "a")
+                      (assoc-in [:ctes 0 :query :stages 0 :query-permissions/sandboxed-table] (mt/id :venues)))]
+        (testing "still needs query permissions for the table that the CTE reads"
+          (is (thrown-with-msg? ExceptionInfo perms-error-msg
+                                (check-perms-for-rasta (qp.preprocess/preprocess query)))))
+        (testing "can run the query with those permissions"
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/create-queries :query-builder)
+          (is (some? (check-perms-for-rasta (qp.preprocess/preprocess query)))))))))
 
 (deftest e2e-ignore-user-supplied-compiled-from-mbql-key
   (testing "Make sure the NATIVE query fails to run if current user doesn't have perms even if you try to include an MBQL :query"

@@ -1,6 +1,7 @@
 (ns metabase.lib.util-test
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
+   [clojure.set :as set]
    [clojure.test :refer [are deftest is testing]]
    [metabase.lib.core :as lib]
    [metabase.lib.test-metadata :as meta]
@@ -272,6 +273,27 @@
             {:lib/uuid "8044c5a1-10ab-4122-8663-aa544074c082"}
             [:field {:lib/uuid "36a2abff-e4ae-4752-b232-4885e08f52ea"} 5]
             "abc"]))))
+
+(deftest ^:parallel fresh-uuids-preserving-refs-ctes-test
+  (let [query     (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "b"])
+        refreshed (lib.util/fresh-uuids-preserving-refs query)
+        [a b]     (lib/ctes refreshed)]
+    (testing "a reference to a CTE declared in the query changes to the new uuid of that CTE"
+      (is (empty? (set/intersection (set (map :lib/uuid (lib/ctes query)))
+                                    (set (map :lib/uuid (lib/ctes refreshed))))))
+      (is (= (:lib/uuid b) (-> refreshed :stages first :source-cte)))
+      (is (= (:lib/uuid a) (-> b :query :stages first :source-cte))))
+    (testing "a reference to a CTE declared outside of the refreshed stages does not change"
+      (let [stages (:stages query)]
+        (is (= (map :source-cte stages)
+               (map :source-cte (lib.util/fresh-uuids-preserving-refs stages))))))
+    (testing "an aggregation ref in a stage that reads a CTE changes to the new uuid of the aggregation"
+      (let [query                          (lib/aggregate query (lib/count))
+            query                          (lib/order-by query (lib/aggregation-ref query 0))
+            {:keys [aggregation order-by]} (first (:stages (lib.util/fresh-uuids-preserving-refs query)))
+            [[_count {ag-uuid :lib/uuid}]] aggregation
+            [[_asc _opts [_ag _ag-opts ref-uuid]]] order-by]
+        (is (= ag-uuid ref-uuid))))))
 
 (def ^:private single-stage-query
   (lib.tu/venues-query))

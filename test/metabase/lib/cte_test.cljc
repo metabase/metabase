@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [metabase.lib.core :as lib]
+   [metabase.lib.cte :as lib.cte]
    [metabase.lib.test-util :as lib.tu]
    [metabase.util.malli.registry :as mr]))
 
@@ -130,3 +131,11 @@
                (for [join (lib/joins joined)
                      :let [[[_= _opts lhs rhs]] (lib/join-conditions join)]]
                  [(lib/current-join-alias lhs) (lib/current-join-alias rhs)])))))))
+
+(deftest ^:parallel transitive-cte-deps-of-changed-body-test
+  (testing "a CTE has the dependencies of its current body, even after asking for those of the CTE with another body"
+    (let [query         (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "b"])
+          [a b]         (lib/ctes query)
+          without-deps  (assoc b :query (:query a))]
+      (is (= #{} (lib.cte/transitive-cte-deps query without-deps)))
+      (is (= #{(:lib/uuid a)} (lib.cte/transitive-cte-deps query b))))))

@@ -557,16 +557,19 @@
      :else
      x)))
 
-(defn fresh-uuids-preserving-aggregation-refs
+(defn fresh-uuids-preserving-refs
   "Recursively replace all `:lib/uuid`s on an MBQL structure with fresh ones. Avoids duplicate UUID errors when
   attaching something to a query more than once. This builds on [[fresh-uuids]] to include updating any
-  `[:aggregation {} \"uuid\"]` refs to use the corresponding new UUID."
+  `[:aggregation {} \"uuid\"]` refs and `:source-cte`s to use the corresponding new UUID. A `:source-cte` that points at
+  a CTE declared outside of `query` stays as it is."
   [query]
   (let [remapping (volatile! (transient {}))
         query     (fresh-uuids query (fn [old-uuid new-uuid]
                                        (vswap! remapping assoc! old-uuid new-uuid)))
         remapping (persistent! @remapping)]
-    (match/replace query
+    (match/replace-all query
+      {:source-cte (old-uuid :guard remapping)}
+      (assoc &match :source-cte (remapping old-uuid))
       [:aggregation opts old-uuid]
       [:aggregation opts (or (remapping old-uuid)
                              (throw (ex-info "Could not convert old :aggregation ref to new UUIDs"

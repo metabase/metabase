@@ -354,3 +354,64 @@
         (is (= 175 (row-count (-> (lib/union-all [(lib/wrap-as-cte (ids :categories) (:name venues))
                                                   (ids :venues)])
                                   (lib/wrap-as-cte "both")))))))))
+
+(deftest ^:parallel card-with-ctes-as-source-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union-all :left-join]
+                                             :+parent   :sql})
+    (testing "a query can read a card whose query declares CTEs (QUE-1512)"
+      (let [base-mp    (mt/metadata-provider)
+            venue-ids  (fn [mp n]
+                         (let [venues (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                               id     (lib.metadata/field mp (mt/id :venues :id))]
+                           (-> venues
+                               (lib/with-fields [id])
+                               (lib/filter (lib/< id n)))))
+            chain      (reduce lib/wrap-as-cte (venue-ids base-mp 4) ["a" "b"])
+            mp         (qp.test-util/metadata-provider-with-cards-for-queries base-mp [chain])
+            read-card  #(lib/query %1 (lib.metadata/card %1 %2))
+            mp         (lib.tu/mock-metadata-provider
+                        mp
+                        {:cards [{:id            2
+                                  :name          "Card 2"
+                                  :database-id   (mt/id)
+                                  :dataset-query (lib/wrap-as-cte (read-card mp 1) "a")}]})
+            card       (read-card mp 1)
+            id         (comp first lib/returned-columns)
+            join-on-id (fn [query joined]
+                         (lib/join query (-> (lib/join-clause joined [(lib/= (id query) (id joined))] :inner-join)
+                                             (lib/with-join-fields :none))))
+            ids        #(sort (map first (mt/formatted-rows [int] (qp/process-query %))))]
+        (doseq [[label query expected]
+                [["as its source"                      card                                              [1 2 3]]
+                 ["through another card"               (read-card mp 2)                                  [1 2 3]]
+                 ["in a join"                          (join-on-id (venue-ids mp 6) card)                [1 2 3]]
+                 ["twice"                              (join-on-id card card)                            [1 2 3]]
+                 ["in a CTE named like the card's"     (lib/wrap-as-cte card "a")                        [1 2 3]]
+                 (let [query (join-on-id (lib/wrap-as-cte (venue-ids mp 3) "a") card)]
+                   ["joined to a CTE named like the card's" query                                        [1 2]])
+                 (let [query (-> [card card (venue-ids mp 3)] lib/union-all (lib/wrap-as-cte "u"))]
+                   ["in branches of a set-operation"     query                             [1 1 1 2 2 2 3 3]])]]
+          (testing label
+            (is (= expected (ids query)))))
+        (testing "a card can be joined to a query that has the card's CTE with another body"
+          ;; as when the query was made from a copy of the card's query
+          (doseq [[n expected] {3 [1 2], 6 [1 2 3]}
+                  :let [edited (assoc-in (lib/query mp chain) [:ctes 0 :query]
+                                         (select-keys (venue-ids mp n) [:lib/type :stages]))]]
+            (testing (str "that returns the venues with an ID below " n)
+              (is (= expected (ids (join-on-id card edited))))
+              (is (= expected (ids (join-on-id edited card)))))))))))
+
+(deftest ^:parallel metric-on-card-with-ctes-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes], :+parent :sql})
+    (testing "a query on a card whose query declares a CTE can use a metric on that card"
+      (let [base-mp  (mt/metadata-provider)
+            venues   (lib/query base-mp (lib.metadata/table base-mp (mt/id :venues)))
+            with-cte (lib/wrap-as-cte venues "a")
+            mp       (qp.test-util/metadata-provider-with-cards-for-queries base-mp [with-cte])
+            metric   (lib/aggregate (lib/query mp (lib.metadata/card mp 1)) (lib/count))
+            mp       (lib.tu/mock-metadata-provider
+                      mp
+                      {:cards [{:id 2, :name "Venues", :type :metric, :database-id (mt/id), :dataset-query metric}]})
+            query    (lib/aggregate (lib/query mp (lib.metadata/card mp 1)) (lib.metadata/metric mp 2))]
+        (is (= [[100]] (mt/formatted-rows [int] (qp/process-query query))))))))
