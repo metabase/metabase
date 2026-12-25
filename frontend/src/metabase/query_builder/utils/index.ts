@@ -9,7 +9,7 @@ import type {
   QueryBuilderMode,
   QueryBuilderState,
 } from "metabase/redux/store";
-import { type Location, NavigationType } from "metabase/router";
+import type { Action, Location } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { isEmpty } from "metabase/utils/validate";
 import * as Lib from "metabase-lib";
@@ -20,6 +20,7 @@ import type {
   Field,
   NormalizedField,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 
 interface GetPathNameFromQueryBuilderModeOptions {
   pathname: string;
@@ -217,23 +218,16 @@ export const isNavigationAllowed = ({
  */
 export const isQueryBuilderUrlUpdate = (
   location: Location | undefined,
-  historyAction: NavigationType,
+  historyAction: Action,
   currentState: QueryBuilderState["currentState"],
 ) => {
   const visitId = currentState?.questionVisitId;
-  if (
-    historyAction === NavigationType.Pop ||
-    currentState === null ||
-    isEmpty(visitId)
-  ) {
+  if (historyAction === "POP" || currentState === null || isEmpty(visitId)) {
     return false;
   }
   const state: unknown = location?.state;
   return (
-    typeof state === "object" &&
-    state !== null &&
-    "questionVisitId" in state &&
-    "card" in state &&
+    isObject(state) &&
     state.questionVisitId === visitId &&
     state.card === currentState.card
   );

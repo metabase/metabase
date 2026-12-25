@@ -37,8 +37,8 @@ import {
 } from "metabase/redux/query-builder";
 import type { QueryBuilderUIControls, State } from "metabase/redux/store";
 import {
+  type Action,
   type Location,
-  type NavigationType,
   useLocation,
   useNavigate,
   useNavigationType,
@@ -556,7 +556,7 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
   // reads the question as clean and lets the navigation through without the
   // discard prompt (metabase#76382).
   const isBlocking = useCallback(
-    (location: Location | undefined, historyAction: NavigationType) => {
+    (location: Location | undefined, historyAction: Action) => {
       const state = store.getState();
       if (isCallbackScheduledRef.current) {
         return false;

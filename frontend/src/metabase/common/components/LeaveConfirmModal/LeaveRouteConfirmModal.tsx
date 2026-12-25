@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { usePrevious } from "react-use";
 
 import { useConfirmRouteLeaveModal } from "metabase/common/hooks/use-confirm-route-leave-modal";
-import type { Location, NavigationType } from "metabase/router";
+import type { Action, Location } from "metabase/router";
 
 import { LeaveConfirmModal } from "./LeaveConfirmModal";
 
@@ -11,7 +11,7 @@ interface LeaveRouteConfirmModalProps {
   isLocationAllowed?: (location?: Location) => boolean;
   isBlocking?: (
     location: Location | undefined,
-    historyAction: NavigationType,
+    historyAction: Action,
   ) => boolean;
   checksOwnRoute?: () => boolean;
   onConfirm?: () => void;

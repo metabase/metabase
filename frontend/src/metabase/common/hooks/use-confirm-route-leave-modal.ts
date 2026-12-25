@@ -1,8 +1,8 @@
 import { useCallback } from "react";
 
 import {
+  type Action,
   type Location,
-  type NavigationType,
   useRouteLeaveBlocker,
 } from "metabase/router";
 
@@ -19,7 +19,7 @@ interface UseConfirmLeaveModalInput {
   // a live source (the redux store) at call time is immune to that race.
   isBlocking?: (
     location: Location | undefined,
-    historyAction: NavigationType,
+    historyAction: Action,
   ) => boolean;
   // Lets `isBlocking` also decide on destinations within the current route.
   checksOwnRoute?: () => boolean;
