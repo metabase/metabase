@@ -37,7 +37,7 @@ const require = createRequire(import.meta.url);
 // fails there with a syntax error. Node can require such a file. The runner
 // fails it too, because a spec can depend on a file being unimportable.
 const transformedPackages = readTransformedPackages();
-const packageTypes = new Map<string, string>();
+const directoryTypes = new Map<string, string>();
 const packageResolutions = new Map<string, ResolveResult>();
 let mockResolutionDepth = 0;
 let packageHoldsMock = false;
@@ -232,22 +232,40 @@ function isModuleFile(url: string, packageUrl: string): boolean {
   if (!/\.js(\?|$)/.test(url)) {
     return false;
   }
-  let type = packageTypes.get(packageUrl);
-  if (type === undefined) {
-    type = readPackageType(packageUrl);
-    packageTypes.set(packageUrl, type);
-  }
-  return type === "module";
+  return (
+    typeOfDirectory(
+      path.dirname(fileURLToPath(url)),
+      fileURLToPath(packageUrl),
+    ) === "module"
+  );
 }
 
-function readPackageType(packageUrl: string): string {
+// Node takes the type of a file from the nearest package.json above it, so a
+// folder of a package, such as its CommonJS build, can have a type of its own.
+function typeOfDirectory(directory: string, packageDirectory: string): string {
+  const cachedType = directoryTypes.get(directory);
+  if (cachedType !== undefined) {
+    return cachedType;
+  }
+  const parent = path.dirname(directory);
+  const type =
+    readManifestType(directory) ??
+    (directory === packageDirectory || parent === directory
+      ? "commonjs"
+      : typeOfDirectory(parent, packageDirectory));
+  directoryTypes.set(directory, type);
+  return type;
+}
+
+// The type that the package.json of a directory gives, or null when the
+// directory has no package.json.
+function readManifestType(directory: string): string | null {
+  const manifestPath = path.join(directory, "package.json");
+  if (!fs.existsSync(manifestPath)) {
+    return null;
+  }
   try {
-    const manifest: unknown = JSON.parse(
-      fs.readFileSync(
-        path.join(fileURLToPath(packageUrl), "package.json"),
-        "utf8",
-      ),
-    );
+    const manifest: unknown = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     if (
       typeof manifest === "object" &&
       manifest !== null &&
