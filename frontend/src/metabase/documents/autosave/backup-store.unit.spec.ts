@@ -7,8 +7,12 @@ import {
   MAX_BACKUP_AGE_MS,
   MAX_BACKUP_SIZE,
   MAX_TOTAL_BACKUP_SIZE,
-  createDocumentBackupStore,
   getEntriesToPrune,
+  pruneBackups,
+  readBackup,
+  removeBackup,
+  subscribeToBackups,
+  writeBackup,
 } from "./backup-store";
 
 const USER_ID = 1;
@@ -34,136 +38,128 @@ const createInput = (
   ...opts,
 });
 
-const setup = ({
-  userId = USER_ID,
-  storage = localStorage,
-}: { userId?: number; storage?: Storage } = {}) => {
-  const clock = { time: START_TIME };
-  const store = createDocumentBackupStore({
-    userId,
-    storage,
-    now: () => clock.time,
-  });
-  return { store, clock };
-};
+const getStorageKey = (documentKey: number) =>
+  `${BACKUP_STORAGE_PREFIX}.${USER_ID}.${documentKey}`;
 
-/** A storage that holds at most `capacity` characters of values. */
-const createLimitedStorage = (capacity: number): Storage => {
-  const items = new Map<string, string>();
-  const getSize = () =>
-    [...items.values()].reduce((size, value) => size + value.length, 0);
-  return {
-    get length() {
-      return items.size;
-    },
-    key: (index) => [...items.keys()][index] ?? null,
-    getItem: (key) => items.get(key) ?? null,
-    setItem: (key, value) => {
-      const currentSize = items.get(key)?.length ?? 0;
-      if (getSize() - currentSize + value.length > capacity) {
+/** Makes localStorage hold at most `capacity` characters of values. */
+const limitStorage = (capacity: number) => {
+  const setItem = Storage.prototype.setItem;
+  jest
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(function (this: Storage, key, value) {
+      const otherSize = Object.keys(this)
+        .filter((otherKey) => otherKey !== key)
+        .reduce(
+          (size, otherKey) => size + (this.getItem(otherKey) ?? "").length,
+          0,
+        );
+      if (otherSize + value.length > capacity) {
         throw new Error("QuotaExceededError");
       }
-      items.set(key, value);
-    },
-    removeItem: (key) => {
-      items.delete(key);
-    },
-    clear: () => items.clear(),
-  };
+      setItem.call(this, key, value);
+    });
 };
 
 describe("document backup store", () => {
   beforeEach(() => {
     localStorage.clear();
+    jest.useFakeTimers();
+    jest.setSystemTime(START_TIME);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
   });
 
   it("returns null when a document has no backup", () => {
-    const { store } = setup();
-
-    expect(store.read(1)).toBeNull();
+    expect(readBackup(USER_ID, 1)).toBeNull();
   });
 
   it("stores one backup for each document, and a write replaces it", () => {
-    const { store, clock } = setup();
+    expect(writeBackup(USER_ID, 1, createInput("First"))).toBe(true);
+    jest.advanceTimersByTime(1000);
+    expect(writeBackup(USER_ID, 1, createInput("Second"))).toBe(true);
+    writeBackup(USER_ID, 2, createInput("Other document"));
+    writeBackup(
+      USER_ID,
+      "new",
+      createInput("New document", { baseUpdatedAt: null }),
+    );
 
-    expect(store.write(1, createInput("First"))).toBe(true);
-    clock.time += 1000;
-    expect(store.write(1, createInput("Second"))).toBe(true);
-    store.write(2, createInput("Other document"));
-    store.write("new", createInput("New document", { baseUpdatedAt: null }));
-
-    expect(store.read(1)).toEqual({
+    expect(readBackup(USER_ID, 1)).toEqual({
       ...createInput("Second"),
       savedAt: START_TIME + 1000,
     });
-    expect(store.read(2)?.body.document).toEqual(
+    expect(readBackup(USER_ID, 2)?.body.document).toEqual(
       createContent("Other document"),
     );
-    expect(store.read("new")?.baseUpdatedAt).toBeNull();
+    expect(readBackup(USER_ID, "new")?.baseUpdatedAt).toBeNull();
     expect(localStorage).toHaveLength(3);
   });
 
   it("returns the same object until the stored backup changes", () => {
-    const { store } = setup();
-    store.write(1, createInput("First"));
+    writeBackup(USER_ID, 1, createInput("First"));
 
-    const backup = store.read(1);
-    expect(store.read(1)).toBe(backup);
+    const backup = readBackup(USER_ID, 1);
+    expect(readBackup(USER_ID, 1)).toBe(backup);
 
-    store.write(1, createInput("Second"));
-    expect(store.read(1)).not.toBe(backup);
+    writeBackup(USER_ID, 1, createInput("Second"));
+    expect(readBackup(USER_ID, 1)).not.toBe(backup);
   });
 
   it("removes a backup", () => {
-    const { store } = setup();
-    store.write(1, createInput());
-    store.write(2, createInput());
+    writeBackup(USER_ID, 1, createInput());
+    writeBackup(USER_ID, 2, createInput());
 
-    store.remove(1);
+    removeBackup(USER_ID, 1);
 
-    expect(store.read(1)).toBeNull();
-    expect(store.read(2)).not.toBeNull();
+    expect(readBackup(USER_ID, 1)).toBeNull();
+    expect(readBackup(USER_ID, 2)).not.toBeNull();
   });
 
   it("keeps the backups of each user apart", () => {
-    const { store } = setup({ userId: 1 });
-    const { store: otherStore } = setup({ userId: 2 });
+    writeBackup(USER_ID, 1, createInput());
 
-    store.write(1, createInput());
-
-    expect(otherStore.read(1)).toBeNull();
+    expect(readBackup(USER_ID + 1, 1)).toBeNull();
   });
 
   it("returns null for a damaged backup", () => {
-    const { store } = setup();
-    localStorage.setItem(`${BACKUP_STORAGE_PREFIX}.${USER_ID}.1`, "{not json");
+    localStorage.setItem(getStorageKey(1), "{not json");
     localStorage.setItem(
-      `${BACKUP_STORAGE_PREFIX}.${USER_ID}.2`,
+      getStorageKey(2),
       JSON.stringify({ title: "No body" }),
     );
 
-    expect(store.read(1)).toBeNull();
-    expect(store.read(2)).toBeNull();
+    expect(readBackup(USER_ID, 1)).toBeNull();
+    expect(readBackup(USER_ID, 2)).toBeNull();
   });
 
   it("does not store a backup that is too large, and keeps the one it has", () => {
-    const { store } = setup();
-    store.write(1, createInput("Small"));
+    writeBackup(USER_ID, 1, createInput("Small"));
 
-    expect(store.write(1, createInput("x".repeat(MAX_BACKUP_SIZE)))).toBe(
-      false,
+    expect(
+      writeBackup(USER_ID, 1, createInput("x".repeat(MAX_BACKUP_SIZE))),
+    ).toBe(false);
+
+    expect(readBackup(USER_ID, 1)?.body.document).toEqual(
+      createContent("Small"),
     );
-
-    expect(store.read(1)?.body.document).toEqual(createContent("Small"));
   });
 
-  it("does nothing when the browser gives no storage", () => {
-    const store = createDocumentBackupStore({ userId: USER_ID, storage: null });
+  it("does nothing when the browser refuses access to the storage", () => {
+    const refuse = () => {
+      throw new Error("SecurityError");
+    };
+    jest.spyOn(Storage.prototype, "getItem").mockImplementation(refuse);
+    jest.spyOn(Storage.prototype, "setItem").mockImplementation(refuse);
+    jest.spyOn(Storage.prototype, "removeItem").mockImplementation(refuse);
+    jest.spyOn(Storage.prototype, "key").mockImplementation(refuse);
 
-    expect(store.write(1, createInput())).toBe(false);
-    expect(store.read(1)).toBeNull();
-    expect(() => store.remove(1)).not.toThrow();
-    expect(() => store.prune()).not.toThrow();
+    expect(writeBackup(USER_ID, 1, createInput())).toBe(false);
+    expect(readBackup(USER_ID, 1)).toBeNull();
+    expect(() => removeBackup(USER_ID, 1)).not.toThrow();
+    expect(() => pruneBackups(USER_ID)).not.toThrow();
   });
 
   it("deletes the oldest backups of other documents when the storage is full", () => {
@@ -172,78 +168,70 @@ describe("document backup store", () => {
       ...createInput(text),
       savedAt: START_TIME,
     }).length;
-    const storage = createLimitedStorage(backupSize * 2 + 100);
-    storage.setItem("other-feature", "kept");
-    const { store, clock } = setup({ storage });
-    store.write(1, createInput(text));
-    clock.time += 1000;
-    store.write(2, createInput(text));
-    clock.time += 1000;
+    localStorage.setItem("other-feature", "kept");
+    limitStorage(backupSize * 2 + 100);
+    writeBackup(USER_ID, 1, createInput(text));
+    jest.advanceTimersByTime(1000);
+    writeBackup(USER_ID, 2, createInput(text));
+    jest.advanceTimersByTime(1000);
 
-    expect(store.write(3, createInput(text))).toBe(true);
+    expect(writeBackup(USER_ID, 3, createInput(text))).toBe(true);
 
-    expect(store.read(1)).toBeNull();
-    expect(store.read(2)).not.toBeNull();
-    expect(store.read(3)).not.toBeNull();
-    expect(storage.getItem("other-feature")).toBe("kept");
+    expect(readBackup(USER_ID, 1)).toBeNull();
+    expect(readBackup(USER_ID, 2)).not.toBeNull();
+    expect(readBackup(USER_ID, 3)).not.toBeNull();
+    expect(localStorage.getItem("other-feature")).toBe("kept");
   });
 
   it("reports a failed write when no space can be made", () => {
-    const storage = createLimitedStorage(50);
-    const { store } = setup({ storage });
+    limitStorage(50);
 
-    expect(store.write(1, createInput())).toBe(false);
-    expect(store.read(1)).toBeNull();
+    expect(writeBackup(USER_ID, 1, createInput())).toBe(false);
+    expect(readBackup(USER_ID, 1)).toBeNull();
   });
 
   it("prunes expired and damaged backups, and keeps other storage keys", () => {
-    const { store, clock } = setup();
     localStorage.setItem("other-feature", "kept");
-    localStorage.setItem(`${BACKUP_STORAGE_PREFIX}.${USER_ID}.9`, "{not json");
-    store.write(1, createInput("Old"));
-    clock.time += MAX_BACKUP_AGE_MS + 1;
-    store.write(2, createInput("Fresh"));
+    localStorage.setItem(getStorageKey(9), "{not json");
+    writeBackup(USER_ID, 1, createInput("Old"));
+    jest.advanceTimersByTime(MAX_BACKUP_AGE_MS + 1);
+    writeBackup(USER_ID, 2, createInput("Fresh"));
 
-    store.prune();
+    pruneBackups(USER_ID);
 
-    expect(store.read(1)).toBeNull();
-    expect(store.read(2)).not.toBeNull();
-    expect(
-      localStorage.getItem(`${BACKUP_STORAGE_PREFIX}.${USER_ID}.9`),
-    ).toBeNull();
+    expect(readBackup(USER_ID, 1)).toBeNull();
+    expect(readBackup(USER_ID, 2)).not.toBeNull();
+    expect(localStorage.getItem(getStorageKey(9))).toBeNull();
     expect(localStorage.getItem("other-feature")).toBe("kept");
   });
 
   it("tells subscribers about writes and removals, until they unsubscribe", () => {
-    const { store } = setup();
-    const listener = jest.fn();
-    const unsubscribe = store.subscribe(listener);
+    const listener = jest.fn<void, []>();
+    const unsubscribe = subscribeToBackups(USER_ID, listener);
 
-    store.write(1, createInput());
+    writeBackup(USER_ID, 1, createInput());
     expect(listener).toHaveBeenCalledTimes(1);
-    store.remove(1);
+    removeBackup(USER_ID, 1);
     expect(listener).toHaveBeenCalledTimes(2);
-    store.remove(1);
+    removeBackup(USER_ID, 1);
     expect(listener).toHaveBeenCalledTimes(2);
 
     unsubscribe();
-    store.write(1, createInput());
+    writeBackup(USER_ID, 1, createInput());
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it("tells subscribers about a change in another tab", () => {
-    const { store } = setup();
-    const listener = jest.fn();
-    store.subscribe(listener);
+    const listener = jest.fn<void, []>();
+    const unsubscribe = subscribeToBackups(USER_ID, listener);
 
     window.dispatchEvent(
-      new StorageEvent("storage", {
-        key: `${BACKUP_STORAGE_PREFIX}.${USER_ID}.1`,
-      }),
+      new StorageEvent("storage", { key: getStorageKey(1) }),
     );
     window.dispatchEvent(new StorageEvent("storage", { key: "other-feature" }));
 
     expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
   });
 });
 

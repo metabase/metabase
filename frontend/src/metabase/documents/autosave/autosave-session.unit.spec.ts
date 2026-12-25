@@ -5,8 +5,9 @@ import {
   type DocumentDraftState,
   createDocumentAutosaveSession,
 } from "./autosave-session";
-import { createDocumentBackupStore } from "./backup-store";
+import { readBackup, writeBackup } from "./backup-store";
 
+const USER_ID = 1;
 const DOCUMENT_ID = 1;
 const BASE_UPDATED_AT = "2025-01-01T00:00:00Z";
 
@@ -24,12 +25,9 @@ const dirty = (text: string, title = "Title"): DocumentDraftState => ({
 });
 
 const setup = () => {
-  const store = createDocumentBackupStore({ userId: 1 });
-  let nextId = 1;
   const session = createDocumentAutosaveSession({
-    store,
+    userId: USER_ID,
     documentKey: DOCUMENT_ID,
-    createId: () => `session-${nextId++}`,
   });
   const editor: { state: DocumentDraftState } = {
     state: { status: "clean" },
@@ -41,12 +39,12 @@ const setup = () => {
     editor.state = state;
     session.notifyChange();
   };
-  const getStoredBackup = () => store.read(DOCUMENT_ID);
+  const getStoredBackup = () => readBackup(USER_ID, DOCUMENT_ID);
   const getStoredText = () =>
     getStoredBackup()?.body.document.content?.[0].content?.[0].text;
   /** Stores a backup in the way an earlier session did. */
   const storeEarlierBackup = (text: string) =>
-    store.write(DOCUMENT_ID, {
+    writeBackup(USER_ID, DOCUMENT_ID, {
       sessionId: "earlier-session",
       title: "Title",
       baseUpdatedAt: BASE_UPDATED_AT,
@@ -54,7 +52,6 @@ const setup = () => {
     });
 
   return {
-    store,
     session,
     editor,
     edit,

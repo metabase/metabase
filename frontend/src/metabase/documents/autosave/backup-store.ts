@@ -38,76 +38,22 @@ export interface DocumentBackup {
 
 export type DocumentBackupInput = Omit<DocumentBackup, "savedAt">;
 
-export interface DocumentBackupStore {
-  /**
-   * The backup of one document, or `null` when there is none or it is
-   * damaged. The object is stable until the stored data changes.
-   */
-  read: (documentKey: DocumentBackupKey) => DocumentBackup | null;
-  /**
-   * Creates or replaces the backup of one document. Returns `false` when the
-   * backup could not be stored (no storage, backup too large, no space left).
-   */
-  write: (
-    documentKey: DocumentBackupKey,
-    input: DocumentBackupInput,
-  ) => boolean;
-  remove: (documentKey: DocumentBackupKey) => void;
-  /** Deletes damaged backups, expired backups and backups over the limits. */
-  prune: () => void;
-  /** Calls `listener` after a change in this tab or in another tab. Returns the unsubscribe function. */
-  subscribe: (listener: () => void) => () => void;
-}
-
-interface BackupStoreOptions {
-  userId: UserId;
-  /** `null` when the browser gives no storage. */
-  storage?: Storage | null;
-  now?: () => number;
-}
-
-export function getBrowserStorage(): Storage | null {
+function getBrowserStorage(): Storage | null {
   try {
-    return typeof window === "undefined" ? null : window.localStorage;
+    return window.localStorage;
   } catch {
     return null;
   }
 }
 
-function isCardRecord(value: unknown): value is Record<number, Card> {
-  return (
-    isRecord(value) &&
-    Object.values(value).every(
-      (card) => isRecord(card) && typeof card.id === "number",
-    )
-  );
-}
-
-function isCardIdRecord(value: unknown): value is Record<number, CardId> {
-  return (
-    isRecord(value) &&
-    Object.values(value).every((cardId) => typeof cardId === "number")
-  );
-}
-
-function isBackupBody(value: unknown): value is DocumentBackupBody {
-  return (
-    isRecord(value) &&
-    isRecord(value.document) &&
-    value.document.type === "doc" &&
-    isCardRecord(value.draftCards) &&
-    isCardIdRecord(value.draftCardOriginalIds)
-  );
-}
-
 function isBackup(value: unknown): value is DocumentBackup {
   return (
     isRecord(value) &&
-    typeof value.sessionId === "string" &&
-    typeof value.title === "string" &&
     typeof value.savedAt === "number" &&
-    (value.baseUpdatedAt === null || typeof value.baseUpdatedAt === "string") &&
-    isBackupBody(value.body)
+    isRecord(value.body) &&
+    isRecord(value.body.document) &&
+    isRecord(value.body.draftCards) &&
+    isRecord(value.body.draftCardOriginalIds)
   );
 }
 
@@ -160,145 +106,151 @@ export function getEntriesToPrune(entries: StoredEntry[], now: number) {
   return toPrune;
 }
 
-export function createDocumentBackupStore({
-  userId,
-  storage = getBrowserStorage(),
-  now = Date.now,
-}: BackupStoreOptions): DocumentBackupStore {
-  const userPrefix = `${BACKUP_STORAGE_PREFIX}.${userId}.`;
-  const getStorageKey = (documentKey: DocumentBackupKey) =>
-    `${userPrefix}${documentKey}`;
+const getUserPrefix = (userId: UserId) => `${BACKUP_STORAGE_PREFIX}.${userId}.`;
 
-  const listeners = new Set<() => void>();
-  const cache = new Map<
-    string,
-    { raw: string | null; backup: DocumentBackup | null }
-  >();
+const getStorageKey = (userId: UserId, documentKey: DocumentBackupKey) =>
+  `${getUserPrefix(userId)}${documentKey}`;
 
-  const getItem = (key: string): string | null => {
-    try {
-      return storage?.getItem(key) ?? null;
-    } catch {
-      return null;
-    }
-  };
+function getItem(key: string): string | null {
+  try {
+    return getBrowserStorage()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
 
-  const setItem = (key: string, value: string): boolean => {
-    if (!storage) {
-      return false;
-    }
-    try {
-      storage.setItem(key, value);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+function setItem(key: string, value: string): boolean {
+  try {
+    const storage = getBrowserStorage();
+    storage?.setItem(key, value);
+    return storage !== null;
+  } catch {
+    return false;
+  }
+}
 
-  const removeItem = (key: string) => {
-    try {
-      storage?.removeItem(key);
-    } catch {
-      // Storage that fails to delete also fails to read, so nothing is left to do.
-    }
-  };
+function removeItem(key: string) {
+  try {
+    getBrowserStorage()?.removeItem(key);
+  } catch {
+    // Storage that fails to delete also fails to read, so nothing is left to do.
+  }
+}
 
-  const notify = () => listeners.forEach((listener) => listener());
-
-  const listEntries = (): StoredEntry[] => {
-    if (!storage) {
-      return [];
-    }
-    try {
-      return Array.from({ length: storage.length }, (_item, i) =>
-        storage.key(i),
+function listEntries(userId: UserId): StoredEntry[] {
+  const storage = getBrowserStorage();
+  const userPrefix = getUserPrefix(userId);
+  if (!storage) {
+    return [];
+  }
+  try {
+    return Array.from({ length: storage.length }, (_item, i) => storage.key(i))
+      .filter(
+        (key): key is string => key !== null && key.startsWith(userPrefix),
       )
-        .filter(
-          (key): key is string => key !== null && key.startsWith(userPrefix),
-        )
-        .map((storageKey) => {
-          const raw = getItem(storageKey);
-          return {
-            storageKey,
-            size: raw?.length ?? 0,
-            savedAt: parseBackup(raw)?.savedAt ?? null,
-          };
-        });
-    } catch {
-      return [];
-    }
-  };
+      .map((storageKey) => {
+        const raw = getItem(storageKey);
+        return {
+          storageKey,
+          size: raw?.length ?? 0,
+          savedAt: parseBackup(raw)?.savedAt ?? null,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
 
-  const read: DocumentBackupStore["read"] = (documentKey) => {
-    const storageKey = getStorageKey(documentKey);
-    const raw = getItem(storageKey);
-    const cached = cache.get(storageKey);
-    if (cached && cached.raw === raw) {
-      return cached.backup;
-    }
-    const backup = parseBackup(raw);
-    cache.set(storageKey, { raw, backup });
-    return backup;
-  };
+const listeners = new Set<() => void>();
+const cache = new Map<
+  string,
+  { raw: string | null; backup: DocumentBackup | null }
+>();
 
-  const write: DocumentBackupStore["write"] = (documentKey, input) => {
-    if (!storage) {
-      return false;
-    }
-    const storageKey = getStorageKey(documentKey);
-    const backup: DocumentBackup = { ...input, savedAt: now() };
-    const serialized = JSON.stringify(backup);
-    if (serialized.length > MAX_BACKUP_SIZE) {
-      return false;
-    }
+const notify = () => listeners.forEach((listener) => listener());
 
-    let isStored = setItem(storageKey, serialized);
-    if (!isStored) {
-      // The storage is full. Delete the backups of other documents, oldest first.
-      const oldestFirst = listEntries()
-        .filter((entry) => entry.storageKey !== storageKey)
-        .sort((a, b) => (a.savedAt ?? 0) - (b.savedAt ?? 0));
-      for (const entry of oldestFirst) {
-        removeItem(entry.storageKey);
-        isStored = setItem(storageKey, serialized);
-        if (isStored) {
-          break;
-        }
-      }
-    }
+/**
+ * The backup of one document, or `null` when there is none or it is damaged.
+ * The object is stable until the stored data changes.
+ */
+export function readBackup(
+  userId: UserId,
+  documentKey: DocumentBackupKey,
+): DocumentBackup | null {
+  const storageKey = getStorageKey(userId, documentKey);
+  const raw = getItem(storageKey);
+  const cached = cache.get(storageKey);
+  if (cached && cached.raw === raw) {
+    return cached.backup;
+  }
+  const backup = parseBackup(raw);
+  cache.set(storageKey, { raw, backup });
+  return backup;
+}
+
+/**
+ * Creates or replaces the backup of one document. Returns `false` when the
+ * backup could not be stored (no storage, backup too large, no space left).
+ */
+export function writeBackup(
+  userId: UserId,
+  documentKey: DocumentBackupKey,
+  input: DocumentBackupInput,
+): boolean {
+  const storageKey = getStorageKey(userId, documentKey);
+  const backup: DocumentBackup = { ...input, savedAt: Date.now() };
+  const serialized = JSON.stringify(backup);
+  if (serialized.length > MAX_BACKUP_SIZE || getBrowserStorage() === null) {
+    return false;
+  }
+
+  let isStored = setItem(storageKey, serialized);
+  if (!isStored) {
+    // The storage is full. Delete the backups of other documents, oldest first.
+    const oldestFirst = listEntries(userId)
+      .filter((entry) => entry.storageKey !== storageKey)
+      .sort((a, b) => (a.savedAt ?? 0) - (b.savedAt ?? 0));
+    isStored = oldestFirst.some((entry) => {
+      removeItem(entry.storageKey);
+      return setItem(storageKey, serialized);
+    });
+  }
+  notify();
+  return isStored;
+}
+
+export function removeBackup(userId: UserId, documentKey: DocumentBackupKey) {
+  const storageKey = getStorageKey(userId, documentKey);
+  if (getItem(storageKey) !== null) {
+    removeItem(storageKey);
     notify();
-    return isStored;
-  };
+  }
+}
 
-  const remove: DocumentBackupStore["remove"] = (documentKey) => {
-    const storageKey = getStorageKey(documentKey);
-    if (getItem(storageKey) !== null) {
-      removeItem(storageKey);
-      notify();
+/** Deletes damaged backups, expired backups and backups over the limits. */
+export function pruneBackups(userId: UserId) {
+  const toPrune = getEntriesToPrune(listEntries(userId), Date.now());
+  if (toPrune.length > 0) {
+    toPrune.forEach(removeItem);
+    notify();
+  }
+}
+
+/**
+ * Calls `listener` after a change to the backups of `userId`, in this tab or
+ * in another tab. Returns the unsubscribe function.
+ */
+export function subscribeToBackups(userId: UserId, listener: () => void) {
+  const userPrefix = getUserPrefix(userId);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key.startsWith(userPrefix)) {
+      listener();
     }
   };
-
-  const prune: DocumentBackupStore["prune"] = () => {
-    const toPrune = getEntriesToPrune(listEntries(), now());
-    if (toPrune.length > 0) {
-      toPrune.forEach(removeItem);
-      notify();
-    }
+  listeners.add(listener);
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", handleStorage);
   };
-
-  const subscribe: DocumentBackupStore["subscribe"] = (listener) => {
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key.startsWith(userPrefix)) {
-        listener();
-      }
-    };
-    listeners.add(listener);
-    window.addEventListener("storage", handleStorage);
-    return () => {
-      listeners.delete(listener);
-      window.removeEventListener("storage", handleStorage);
-    };
-  };
-
-  return { read, write, remove, prune, subscribe };
 }

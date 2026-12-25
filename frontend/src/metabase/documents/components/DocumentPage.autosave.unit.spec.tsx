@@ -43,7 +43,8 @@ import { isRecord } from "metabase-types/guards";
 import {
   type DocumentBackupInput,
   type DocumentBackupKey,
-  createDocumentBackupStore,
+  readBackup,
+  writeBackup,
 } from "../autosave/backup-store";
 import { DocumentPageOuter } from "../routes";
 
@@ -129,11 +130,8 @@ const BACKUP_WITH_DRAFT_CARD = createBackupInput({
   },
 });
 
-const getBackupStore = () =>
-  createDocumentBackupStore({ userId: CURRENT_USER.id });
-
 const getStoredBackup = (documentKey: DocumentBackupKey = DOCUMENT_ID) =>
-  getBackupStore().read(documentKey);
+  readBackup(CURRENT_USER.id, documentKey);
 
 const getStoredText = (documentKey?: DocumentBackupKey) =>
   JSON.stringify(getStoredBackup(documentKey)?.body.document);
@@ -149,13 +147,12 @@ const setup = ({
   document = DOCUMENT,
   storedBackups = {},
 }: SetupOpts = {}) => {
-  const backupStore = getBackupStore();
   if (storedBackups.new) {
-    backupStore.write("new", storedBackups.new);
+    writeBackup(CURRENT_USER.id, "new", storedBackups.new);
   }
   const savedDocumentBackup = storedBackups[DOCUMENT_ID];
   if (savedDocumentBackup) {
-    backupStore.write(DOCUMENT_ID, savedDocumentBackup);
+    writeBackup(CURRENT_USER.id, DOCUMENT_ID, savedDocumentBackup);
   }
 
   setupLibraryEndpoints();

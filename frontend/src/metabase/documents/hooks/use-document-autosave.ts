@@ -1,10 +1,11 @@
 import type { EditorEvents } from "@tiptap/core";
 import type { Editor as TiptapEditor } from "@tiptap/react";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useLatest } from "react-use";
 
 import { getUserId } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
+import type { UserId } from "metabase-types/api";
 
 import {
   type DocumentAutosaveSession,
@@ -14,21 +15,22 @@ import {
 import {
   type DocumentBackup,
   type DocumentBackupKey,
-  type DocumentBackupStore,
-  createDocumentBackupStore,
+  pruneBackups,
+  readBackup,
+  removeBackup,
+  subscribeToBackups,
 } from "../autosave/backup-store";
 import { getDraftCards } from "../selectors";
 
 const subscribeToNothing = () => () => undefined;
 
 export interface DocumentAutosave {
-  store: DocumentBackupStore;
+  userId: UserId;
   session: DocumentAutosaveSession;
 }
 
 /**
- * Creates the local backup store of the current user and an autosave session
- * for one document. Returns `null` when there is no user or no document.
+ * Creates an autosave session for one document of the current user. Returns `null` when there is no user or no document.
  */
 export function useDocumentAutosave(
   documentKey: DocumentBackupKey | undefined,
@@ -39,14 +41,15 @@ export function useDocumentAutosave(
     if (userId === undefined || documentKey === undefined) {
       return null;
     }
-    const store = createDocumentBackupStore({ userId });
-    const session = createDocumentAutosaveSession({ store, documentKey });
-    return { store, session };
+    const session = createDocumentAutosaveSession({ userId, documentKey });
+    return { userId, session };
   }, [userId, documentKey]);
 
   useEffect(() => {
-    autosave?.store.prune();
-  }, [autosave]);
+    if (userId !== undefined) {
+      pruneBackups(userId);
+    }
+  }, [userId]);
 
   return autosave;
 }
@@ -64,11 +67,19 @@ export function useRestorableDocumentBackup(
   documentKey: DocumentBackupKey | undefined,
   baseUpdatedAt: string | null | undefined,
 ): DocumentBackup | null {
-  const store = autosave?.store;
+  const userId = autosave?.userId;
   const session = autosave?.session;
-  const backup = useSyncExternalStore(
-    store?.subscribe ?? subscribeToNothing,
-    () => (store && documentKey !== undefined ? store.read(documentKey) : null),
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      userId === undefined
+        ? subscribeToNothing()
+        : subscribeToBackups(userId, listener),
+    [userId],
+  );
+  const backup = useSyncExternalStore(subscribe, () =>
+    userId !== undefined && documentKey !== undefined
+      ? readBackup(userId, documentKey)
+      : null,
   );
   const sessionId = useSyncExternalStore(
     session?.subscribe ?? subscribeToNothing,
@@ -80,10 +91,10 @@ export function useRestorableDocumentBackup(
     backup.baseUpdatedAt !== baseUpdatedAt;
 
   useEffect(() => {
-    if (isOutdated && store && documentKey !== undefined) {
-      store.remove(documentKey);
+    if (isOutdated && userId !== undefined && documentKey !== undefined) {
+      removeBackup(userId, documentKey);
     }
-  }, [isOutdated, store, documentKey]);
+  }, [isOutdated, userId, documentKey]);
 
   if (
     backup === null ||

@@ -1,10 +1,12 @@
 import { uuid } from "metabase/utils/uuid";
+import type { UserId } from "metabase-types/api";
 
-import type {
-  DocumentBackup,
-  DocumentBackupBody,
-  DocumentBackupKey,
-  DocumentBackupStore,
+import {
+  type DocumentBackup,
+  type DocumentBackupBody,
+  type DocumentBackupKey,
+  removeBackup,
+  writeBackup,
 } from "./backup-store";
 
 export const AUTOSAVE_DELAY_MS = 2000;
@@ -56,21 +58,17 @@ export interface DocumentAutosaveSession {
 }
 
 interface AutosaveSessionOptions {
-  store: DocumentBackupStore;
+  userId: UserId;
   documentKey: DocumentBackupKey;
-  delayMs?: number;
-  createId?: () => string;
 }
 
 /** Keeps the backup of one document up to date while the user edits it. */
 export function createDocumentAutosaveSession({
-  store,
+  userId,
   documentKey,
-  delayMs = AUTOSAVE_DELAY_MS,
-  createId = uuid,
 }: AutosaveSessionOptions): DocumentAutosaveSession {
   const listeners = new Set<() => void>();
-  let sessionId = createId();
+  let sessionId = uuid();
   let hasOwnBackup = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let hasPendingChange = false;
@@ -97,12 +95,12 @@ export function createDocumentAutosaveSession({
     hasPendingChange = false;
     if (state.status === "clean") {
       if (hasOwnBackup) {
-        store.remove(documentKey);
+        removeBackup(userId, documentKey);
         hasOwnBackup = false;
       }
       return;
     }
-    if (store.write(documentKey, { sessionId, ...state.draft })) {
+    if (writeBackup(userId, documentKey, { sessionId, ...state.draft })) {
       hasOwnBackup = true;
     }
   };
@@ -121,7 +119,7 @@ export function createDocumentAutosaveSession({
     notifyChange: () => {
       hasPendingChange = true;
       if (timer === null) {
-        timer = setTimeout(flush, delayMs);
+        timer = setTimeout(flush, AUTOSAVE_DELAY_MS);
       }
     },
     flush,
@@ -129,16 +127,17 @@ export function createDocumentAutosaveSession({
       cancelTimer();
       hasPendingChange = false;
       hasOwnBackup = false;
-      store.remove(documentKey);
+      removeBackup(userId, documentKey);
     },
     adopt: ({ title, baseUpdatedAt, body }) => {
-      if (store.write(documentKey, { sessionId, title, baseUpdatedAt, body })) {
+      const backup = { sessionId, title, baseUpdatedAt, body };
+      if (writeBackup(userId, documentKey, backup)) {
         hasOwnBackup = true;
       }
     },
     seal: () => {
       flush();
-      sessionId = createId();
+      sessionId = uuid();
       hasOwnBackup = false;
       listeners.forEach((listener) => listener());
     },
