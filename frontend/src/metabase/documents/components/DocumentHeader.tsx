@@ -60,7 +60,6 @@ interface DocumentHeaderProps {
   onToggleBookmark: () => void;
   onArchive: () => void;
   onShowHistory: () => void;
-  /** The browser holds unsaved edits of an earlier session. */
   canRestoreBackup: boolean;
   onRestoreBackup: () => void;
 }

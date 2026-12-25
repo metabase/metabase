@@ -34,7 +34,6 @@ const setup = () => {
   };
   session.setDraftSource(() => editor.state);
 
-  /** Changes the editor in the way a user does. */
   const edit = (state: DocumentDraftState) => {
     editor.state = state;
     session.notifyChange();
@@ -42,7 +41,7 @@ const setup = () => {
   const getStoredBackup = () => readBackup(USER_ID, DOCUMENT_ID);
   const getStoredText = () =>
     getStoredBackup()?.body.document.content?.[0].content?.[0].text;
-  /** Stores a backup in the way an earlier session did. */
+
   const storeEarlierBackup = (text: string) =>
     writeBackup(USER_ID, DOCUMENT_ID, {
       sessionId: "earlier-session",
@@ -71,7 +70,7 @@ describe("document autosave session", () => {
     jest.useRealTimers();
   });
 
-  it("writes the backup after the delay, not before", () => {
+  it("writes the backup after the delay", () => {
     const { session, edit, getStoredBackup } = setup();
 
     edit(dirty("Changed", "My title"));

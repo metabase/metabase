@@ -28,32 +28,13 @@ export type DocumentDraftState =
   | { status: "unavailable" };
 
 export interface DocumentAutosaveSession {
-  /** Changes when a new period of editing starts. */
   getId: () => string;
-  /** Calls `listener` when the id changes. Returns the unsubscribe function. */
   subscribe: (listener: () => void) => () => void;
-  /** Sets the function that reads the current state of the editor. */
   setDraftSource: (getDraftState: () => DocumentDraftState) => void;
-  /** Tells the session that the user changed the document. A write follows after a delay. */
   notifyChange: () => void;
-  /**
-   * Does the pending write immediately. Writes the backup when the editor is
-   * dirty. When the editor is clean, deletes the backup, but only if this
-   * session wrote it: a backup of an earlier session stays until the user
-   * changes the document.
-   */
   flush: () => void;
-  /** Deletes the backup. Call it after the document is saved. */
   discard: () => void;
-  /**
-   * Makes `backup` the backup of this session. Call it when the user restores
-   * the backup of an earlier session.
-   */
   adopt: (backup: DocumentBackup) => void;
-  /**
-   * Does the pending write, then starts a new period of editing. The backup
-   * stays in the store as the backup of an earlier session.
-   */
   seal: () => void;
 }
 
@@ -62,7 +43,6 @@ interface AutosaveSessionOptions {
   documentKey: DocumentBackupKey;
 }
 
-/** Keeps the backup of one document up to date while the user edits it. */
 export function createDocumentAutosaveSession({
   userId,
   documentKey,

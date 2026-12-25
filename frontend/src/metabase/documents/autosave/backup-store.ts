@@ -7,12 +7,10 @@ export const BACKUP_STORAGE_PREFIX = "metabase.documents.backup.v1";
 
 export const MAX_BACKUPS_PER_USER = 20;
 export const MAX_BACKUP_AGE_MS = 14 * 24 * 60 * 60 * 1000;
-// localStorage holds about 5 million characters for one origin, and the app
-// shares it with other features.
+
 export const MAX_BACKUP_SIZE = 1_000_000;
 export const MAX_TOTAL_BACKUP_SIZE = 3_000_000;
 
-/** Documents that were never saved share one key, because they have no id. */
 export type DocumentBackupKey = DocumentId | "new";
 
 export interface DocumentBackupBody {
@@ -26,7 +24,6 @@ export interface DocumentBackup {
   /** The editing session that wrote the backup. */
   sessionId: string;
   title: string;
-  /** Time of the write, in milliseconds since the epoch. */
   savedAt: number;
   /**
    * `updated_at` of the document that the user edited when the backup was
@@ -171,7 +168,6 @@ const notify = () => listeners.forEach((listener) => listener());
 
 /**
  * The backup of one document, or `null` when there is none or it is damaged.
- * The object is stable until the stored data changes.
  */
 export function readBackup(
   userId: UserId,

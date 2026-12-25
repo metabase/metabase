@@ -15,10 +15,6 @@ function getCardEmbedIds(node: JSONContent): number[] {
   return [...ownIds, ...(node.content ?? []).flatMap(getCardEmbedIds)];
 }
 
-/**
- * Builds what a backup stores for `document`. Of the draft cards, it keeps
- * only those that a chart in `document` refers to.
- */
 export function getBackupBody({
   document,
   draftCards,
@@ -63,12 +59,6 @@ function replaceCardEmbedIds(
   };
 }
 
-/**
- * Gives each draft card of `body` a new id from `generateDraftCardId`, in the
- * cards and in the charts of the document. The ids of a backup come from an
- * earlier page load, so they can be equal to the ids of other draft cards that
- * exist now.
- */
 export function withNewDraftCardIds(
   body: DocumentBackupBody,
   generateDraftCardId: () => number,

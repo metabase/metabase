@@ -29,9 +29,6 @@ export interface DocumentAutosave {
   session: DocumentAutosaveSession;
 }
 
-/**
- * Creates an autosave session for one document of the current user. Returns `null` when there is no user or no document.
- */
 export function useDocumentAutosave(
   documentKey: DocumentBackupKey | undefined,
 ): DocumentAutosave | null {
@@ -57,10 +54,6 @@ export function useDocumentAutosave(
 /**
  * Returns the backup that the user can restore: unsaved changes that an
  * earlier session made to the version of the document that is open now.
- * Deletes a backup of another version of the document.
- *
- * `baseUpdatedAt` is `updated_at` of the open document, `null` for a document
- * that was never saved, and `undefined` while the document loads.
  */
 export function useRestorableDocumentBackup(
   autosave: DocumentAutosave | null,
@@ -110,7 +103,6 @@ export function useRestorableDocumentBackup(
 interface UseDocumentAutosaveTrackingParams {
   session: DocumentAutosaveSession | undefined;
   editor: TiptapEditor | null;
-  /** Reads the current state of the editor. It can change on each render. */
   getDraftState: () => DocumentDraftState;
 }
 
