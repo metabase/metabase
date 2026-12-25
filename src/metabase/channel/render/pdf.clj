@@ -130,14 +130,19 @@
 
 (defn- draw-line!
   "Draw a single line of text with `face` at a baseline, switching physical fonts as needed so mixed-script text
-  (e.g. English + Japanese) renders the right glyphs."
-  [^PDPageContentStream cs face font-pt x baseline-y ^String text]
-  (.beginText cs)
-  (.newLineAtOffset cs (float x) (float baseline-y))
-  (doseq [[phys ^String chunk] (font/font-runs face (font/visual-order (font/normalize-ws text)))]
-    (.setFont cs ^PDFont (:font phys) (float font-pt))
-    (.showText cs chunk))
-  (.endText cs))
+  (e.g. English + Japanese) renders the right glyphs. With `level`, `text` is one run of that bidi level (see
+  `font/visual-order`)."
+  ([cs face font-pt x baseline-y text]
+   (draw-line! cs face font-pt x baseline-y text nil))
+  ([^PDPageContentStream cs face font-pt x baseline-y ^String text level]
+   (.beginText cs)
+   (.newLineAtOffset cs (float x) (float baseline-y))
+   (doseq [[phys ^String chunk] (font/font-runs face (if level
+                                                       (font/visual-order (font/normalize-ws text) level)
+                                                       (font/visual-order (font/normalize-ws text))))]
+     (.setFont cs ^PDFont (:font phys) (float font-pt))
+     (.showText cs chunk))
+   (.endText cs)))
 
 ;; --------------------------------------------------------------------------------------------
 ;; Clickable links. PDF link annotations attach to the page, not the content stream, so while a
@@ -186,9 +191,9 @@
 
   Returns the `x` coordinate after this item."
   [^PDPageContentStream cs x baseline item]
-  (reduce (fn [px {:keys [^Color color font href pt text ww]}]
+  (reduce (fn [px {:keys [^Color color font href level pt text ww]}]
             (.setNonStrokingColor cs color)
-            (draw-line! cs font pt px baseline text)
+            (draw-line! cs font pt px baseline text level)
             (when href
               (record-link! px baseline ww pt href))
             (+ px ww))
@@ -207,8 +212,8 @@
 
 (defn- draw-md-line!
   "Draw one wrapped markdown line within the box `[x, x+content-w]`, flushed per `align`
-  (`:left` / `:center` / `:right`). The `items` (words) are reordered to their left-to-right *visual* order on the
-  page via [[typeset/reorder-bidi-items]]."
+  (`:left` / `:center` / `:right`). The `items` are split into bidi level runs and put in their left-to-right
+  *visual* order on the page by [[typeset/reorder-bidi-items]]."
   [^PDPageContentStream cs x content-w align baseline items]
   (reduce #(draw-md-item! cs %1 baseline %2)
           ;; Starting `x` is the box left plus the slack (box width minus line width) apportioned by `align`.

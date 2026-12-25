@@ -178,6 +178,13 @@
   Apologies for the Unicode escapes here - these characters are mostly zero-width and are unreadable in code editors."
   #"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED]")
 
+(defn- shape-arabic
+  "`s` without Arabic vowel marks and with its Arabic letters in positional presentation forms."
+  ^String [^String s]
+  (let [s (str/replace s arabic-tashkeel "")]
+    (try (.shape (ArabicShaping. (int ArabicShaping/LETTERS_SHAPE)) s)
+         (catch Exception _ s))))
+
 (defn visual-order
   "The heart of RTL support: if `s` contains right-to-left text (Arabic or Hebrew), return it shaped and reordered
   for a left-to-right renderer; otherwise return it unchanged.
@@ -192,17 +199,21 @@
      result is properly joined Arabic.
    - `Bidi` reorders the (shaped) logical string into visual order and mirrors brackets.
 
-  This runs per drawn line, not per paragraph, so it is a deliberate approximation rather than full bidi: a pure
-  Arabic/Hebrew line reads correctly, and mixed LTR/RTL is close enough for the short strings used for dashboard titles,
-  headings, etc."
-  ^String [^String s]
-  (if-not (contains-rtl? s)
-    s
-    (let [s      (str/replace s arabic-tashkeel "")
-          shaped (try (.shape (ArabicShaping. (int ArabicShaping/LETTERS_SHAPE)) s)
-                      (catch Exception _ s))]
-      (.writeReordered (Bidi. ^String shaped (int Bidi/LEVEL_DEFAULT_LTR))
-                       (int (bit-or Bidi/DO_MIRRORING Bidi/KEEP_BASE_COMBINING))))))
+  Without `level`, `s` is taken as a whole line: its base direction comes from its first strong character, not from
+  the paragraph it belongs to.
+
+  With `level`, `s` is a run that the bidi algorithm resolved to that one level within its line: an odd level returns
+  `s` shaped, reversed and mirrored, even when `s` alone has no RTL character (a `(` between Arabic words); an even
+  level returns `s` shaped, in its order (Arabic under a left-to-right override)."
+  (^String [^String s]
+   (if-not (contains-rtl? s)
+     s
+     (.writeReordered (Bidi. (shape-arabic s) (int Bidi/LEVEL_DEFAULT_LTR))
+                      (int (bit-or Bidi/DO_MIRRORING Bidi/KEEP_BASE_COMBINING)))))
+  (^String [^String s level]
+   (if (even? (long level))
+     (cond-> s (contains-rtl? s) shape-arabic)
+     (Bidi/writeReverse (shape-arabic s) (int (bit-or Bidi/DO_MIRRORING Bidi/KEEP_BASE_COMBINING))))))
 
 ;; --------------------------------------------------------------------------------------------
 ;; Per-glyph font resolution
