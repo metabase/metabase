@@ -1062,88 +1062,50 @@
          (is (= expected (premium-features/enable-writable-connection?)))
          (is (= expected (:writable_connection (premium-features/token-features)))))))))
 
-(deftest e2e-token-validation-cache-test
-  (let [token-a       (tu/random-token)
-        token-b       (tu/random-token)
-        invalid-token (tu/random-token)
-        status-a      {:valid true :status "ok" :features ["sandboxes"]}
-        status-b      {:valid true :status "ok" :features ["audit-app"]}]
-    (mt/with-temporary-setting-values [premium-embedding-token nil]
-      (testing "in e2e mode, re-setting a previously validated remote token reuses its cached status"
-        (let [responses (atom [status-a status-b])]
-          (mt/with-dynamic-fn-redefs [token-check/e2e-token-cache-enabled? (constantly true)]
-            (with-store [calls (fn []
-                                 (let [[next-status] @responses]
-                                   (swap! responses rest)
-                                   next-status))]
-              (token-check/-set-premium-embedding-token! token-a)
-              (is (= #{"sandboxes"} (token-check/*token-features*)))
-              (token-check/-set-premium-embedding-token! token-b)
-              (is (= #{"audit-app"} (token-check/*token-features*)))
-              (token-check/-set-premium-embedding-token! token-a)
-              (is (= 2 @calls))
-              (is (= #{"sandboxes"} (token-check/*token-features*)))))))
-      (testing "in e2e mode, invalid tokens are never cached"
-        (mt/with-dynamic-fn-redefs [token-check/e2e-token-cache-enabled? (constantly true)]
-          (with-store [calls (constantly {:valid false :status "invalid" :error-details "bad"})]
-            (is (thrown? clojure.lang.ExceptionInfo (token-check/-set-premium-embedding-token! invalid-token)))
-            (is (thrown? clojure.lang.ExceptionInfo (token-check/-set-premium-embedding-token! invalid-token)))
-            (is (= 2 @calls)))))
-      (testing "outside e2e mode, every token update validates against the store"
-        (mt/with-dynamic-fn-redefs [token-check/e2e-token-cache-enabled? (constantly false)]
-          (with-store [calls (constantly good-status)]
-            (token-check/-set-premium-embedding-token! token-a)
-            (token-check/-set-premium-embedding-token! token-a)
-            (is (= 2 @calls))))))))
-
 (deftest sync-restored-token-test
-  (let [token-a   (tu/random-token)
-        token-b   (tu/random-token)
-        status-a  {:valid true :status "ok" :features ["sandboxes"]}
-        status-b  {:valid true :status "ok" :features ["audit-app"]}
-        responses (atom [status-a status-b])]
-    (mt/with-dynamic-fn-redefs [token-check/e2e-token-cache-enabled? (constantly true)]
-      (with-store [calls (fn []
-                           (let [[next-status] @responses]
-                             (swap! responses rest)
-                             next-status))]
-        (testing "fetches once synchronously when the restored snapshot has an uncached token"
-          (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
-            (token-check/sync-restored-token!)
-            (is (= 1 @calls))
-            (is (= #{"sandboxes"} (token-check/*token-features*)))))
-        (testing "short-circuits with zero store calls and zero state writes when the same fresh token is already held"
-          (let [writes (atom 0)
-                box    @(token-check/state-handle)]
-            (add-watch box ::sync-restored-writes (fn [& _] (swap! writes inc)))
-            (try
-              (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
-                (token-check/sync-restored-token!)
-                (is (= 1 @calls))
-                (is (= 0 @writes))
-                (mt/with-dynamic-fn-redefs [token-check/e2e-token-cache-enabled? (constantly false)]
-                  (token-check/sync-restored-token!)
-                  (is (= 1 @calls))
-                  (is (= 0 @writes))))
-              (finally
-                (remove-watch box ::sync-restored-writes)))))
-        (testing "is a no-op when the restored snapshot has no premium token"
-          (let [writes (atom 0)
-                box    @(token-check/state-handle)]
-            (add-watch box ::sync-restored-nil (fn [& _] (swap! writes inc)))
-            (try
-              (mt/with-temporary-raw-setting-values [premium-embedding-token nil]
-                (token-check/sync-restored-token!)
-                (is (= 1 @calls))
-                (is (= 0 @writes)))
-              (finally
-                (remove-watch box ::sync-restored-nil)))))
-        (testing "reuses the in-memory e2e cache after switching tokens without hitting the store"
-          (mt/with-temporary-raw-setting-values [premium-embedding-token token-b]
-            (token-check/sync-restored-token!)
-            (is (= 2 @calls))
-            (is (= #{"audit-app"} (token-check/*token-features*))))
-          (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
-            (token-check/sync-restored-token!)
-            (is (= 2 @calls))
-            (is (= #{"sandboxes"} (token-check/*token-features*)))))))))
+  (let [token-a  (tu/random-token)
+        token-b  (tu/random-token)
+        requests (atom [])]
+    (mt/with-dynamic-fn-redefs [token-check/http-fetch (fn [_ token _]
+                                                         (let [requested (swap! requests conj token)
+                                                               features  (cond
+                                                                           (= token token-b) ["audit-app"]
+                                                                           (= [token-a] requested) ["sandboxes"]
+                                                                           :else ["sso"])]
+                                                           {:status 200
+                                                            :body   (json/encode (assoc good-status :features features))}))]
+      (testing "loads features synchronously when no token status is held"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a] @requests))
+          (is (= #{"sandboxes"} (token-check/*token-features*)))))
+      (testing "does not fetch features when the restored snapshot has no premium token"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token nil]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a] @requests))
+          (is (= #{} (token-check/*token-features*)))))
+      (testing "reuses the same fresh token status without requesting it again"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a] @requests))
+          (is (= #{"sandboxes"} (token-check/*token-features*)))))
+      (testing "requests fresh features every time the restored token changes"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token token-b]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a token-b] @requests))
+          (is (= #{"audit-app"} (token-check/*token-features*))))
+        (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a token-b token-a] @requests))
+          (is (= #{"sso"} (token-check/*token-features*))))))))
+
+(deftest sync-restored-stale-token-test
+  (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
+    (mt/with-clock #t "2026-01-01T00:00:00Z[UTC]"
+      (with-store [_ (constantly good-status)]
+        (token-check/refresh-now!)))
+    (mt/with-clock #t "2026-01-03T00:00:00Z[UTC]"
+      (with-store [calls (constantly (assoc good-status :features ["audit-app"]))]
+        (is (nil? (token-check/sync-restored-token!)))
+        (is (= 1 @calls))
+        (is (= #{"audit-app"} (token-check/*token-features*)))))))
