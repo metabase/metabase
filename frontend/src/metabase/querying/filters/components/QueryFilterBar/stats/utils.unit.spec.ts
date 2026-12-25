@@ -78,13 +78,11 @@ describe("getValueCountsQuery", () => {
 describe("parseValueCounts", () => {
   it("reads the count of each value and skips empty values", () => {
     expect(
-      parseValueCounts({
-        rows: [
-          ["Gadget", 53],
-          [2, 7],
-          [null, 3],
-        ],
-      }),
+      parseValueCounts([
+        ["Gadget", 53],
+        [2, 7],
+        [null, 3],
+      ]),
     ).toEqual(
       new Map([
         ["Gadget", 53],
@@ -95,12 +93,10 @@ describe("parseValueCounts", () => {
 
   it("returns nothing when no value repeats", () => {
     expect(
-      parseValueCounts({
-        rows: [
-          ["Gadget", 1],
-          ["Widget", 1],
-        ],
-      }),
+      parseValueCounts([
+        ["Gadget", 1],
+        ["Widget", 1],
+      ]),
     ).toBeNull();
   });
 });
