@@ -43,9 +43,9 @@ export const getValueCountsQuery = (
   );
 };
 
-export const parseValueCounts = ({
-  rows,
-}: Pick<DatasetData, "rows">): Map<string, number> | null => {
+export const parseValueCounts = (
+  rows: DatasetData["rows"],
+): Map<string, number> | null => {
   const counts = new Map(
     rows.flatMap(([value, count]): [string, number][] =>
       value !== null && value !== undefined && typeof count === "number"
