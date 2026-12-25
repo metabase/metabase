@@ -109,16 +109,12 @@ describe("command palette", () => {
         "Our analytics",
       );
 
-      cy.log("Should search entities and docs");
+      cy.log("Should search entities");
       H.commandPaletteInput().type("Orders, Count");
 
       cy.findByRole("option", { name: "Orders, Count" })
         .should("contain.text", "Our analytics")
         .should("contain.text", "The best question");
-
-      cy.findByText('Search Metabase\'s docs for "Orders, Count"').should(
-        "exist",
-      );
 
       // Since the command palette list is virtualized, we will search for a few
       // to ensure they're reachable
@@ -154,7 +150,7 @@ describe("command palette", () => {
 
         cy.findAllByRole("option")
           // filter out unrelated items, keep only options with data
-          .invoke("slice", 3, -2)
+          .invoke("slice", 3)
           .should("have.length", results.length)
           .each(($option, index) => {
             cy.wrap($option).should("contain", results[index].name);
@@ -189,30 +185,55 @@ describe("command palette", () => {
       .findByRole("option", { name: "New collection" })
       .should("have.attr", "aria-selected", "true");
 
-    H.pressPageDown();
-    H.commandPalette()
-      .findByRole("option", { name: 'Search Metabase\'s docs for "New"' })
-      .should("have.attr", "aria-selected", "true");
-
-    H.pressPageUp();
-    H.commandPalette()
-      .findByRole("option", { name: "New collection" })
-      .should("have.attr", "aria-selected", "true");
-
     H.pressPageUp();
     H.commandPalette()
       .findByRole("option", { name: "New question" })
       .should("have.attr", "aria-selected", "true");
 
-    H.pressEnd();
+    cy.log("a page is shorter than the list, so End and Home go further");
+    H.commandPaletteInput().clear().type("Orders");
+    // Until the new results come, the list still shows those of the last query.
+    H.commandPalette().findByText("No results for “New”").should("not.exist");
     H.commandPalette()
-      .findByRole("option", { name: 'Search Metabase\'s docs for "New"' })
-      .should("have.attr", "aria-selected", "true");
+      .findAllByRole("option")
+      .should("have.length.greaterThan", 6);
+    const selectedOptionIndex = () =>
+      H.commandPalette()
+        .findAllByRole("option")
+        .then(($options) =>
+          $options
+            .toArray()
+            .findIndex(
+              (option) => option.getAttribute("aria-selected") === "true",
+            ),
+        );
+    const lastOptionIndex = () =>
+      H.commandPalette()
+        .findAllByRole("option")
+        .then(($options) => $options.length - 1);
 
-    H.pressHome();
-    H.commandPalette()
-      .findByRole("option", { name: "New question" })
-      .should("have.attr", "aria-selected", "true");
+    selectedOptionIndex().then((firstIndex) => {
+      cy.wait(100);
+      H.pressPageDown();
+      selectedOptionIndex().then((pageDownIndex) => {
+        expect(pageDownIndex).to.be.greaterThan(firstIndex);
+
+        H.pressEnd();
+        selectedOptionIndex().then((endIndex) => {
+          expect(endIndex).to.be.greaterThan(pageDownIndex);
+          lastOptionIndex().should("eq", endIndex);
+
+          H.pressPageUp();
+          selectedOptionIndex().then((pageUpIndex) => {
+            expect(pageUpIndex).to.be.lessThan(endIndex);
+            expect(pageUpIndex).to.be.greaterThan(firstIndex);
+
+            H.pressHome();
+            selectedOptionIndex().should("eq", firstIndex);
+          });
+        });
+      });
+    });
   });
 
   it("should render admin links for non-admins that have specific privileges", () => {
@@ -279,6 +300,37 @@ describe("command palette", () => {
       H.commandPaletteInput().type("Performance");
       H.commandPaletteAction("Performance").should("not.exist");
     });
+  });
+
+  it("should link to the API documentation and to MCP settings instead of searching the docs", () => {
+    cy.visit("/");
+    H.commandPaletteButton().click();
+    H.commandPalette().should("be.visible");
+
+    cy.log("there is no documentation search section");
+    H.commandPaletteInput().type("kittens");
+    H.commandPalette()
+      .findByText("No results for “kittens”")
+      .should("be.visible");
+    H.commandPalette().findByText("Metabase documentation").should("not.exist");
+
+    cy.log("'api' links to the instance's API documentation");
+    H.commandPaletteInput().clear().type("api");
+    H.commandPaletteAction("API documentation")
+      .findByRole("link")
+      .should("have.attr", "target", "_blank")
+      .invoke("attr", "href")
+      .should("eq", `${Cypress.config("baseUrl")}/api/docs/`)
+      .then((href) => {
+        cy.request(href).its("status").should("eq", 200);
+      });
+
+    cy.log("'mcp' links to the MCP settings page");
+    H.commandPaletteInput().clear().type("mcp");
+    H.commandPaletteAction("AI - MCP").click();
+    cy.location("pathname").should("eq", "/admin/metabot/mcp");
+    // Mantine hides the switch's input, so it is never "visible".
+    H.main().findByRole("switch", { name: "MCP server" }).should("exist");
   });
 
   it("should not be accessible when doing full app embedding", () => {

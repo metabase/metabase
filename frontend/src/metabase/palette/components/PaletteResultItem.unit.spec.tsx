@@ -83,20 +83,19 @@ describe("Mouse/keyboard interactions", () => {
     pathname: "/",
   };
 
-  describe("The 'Search Metabase's docs for...' command palette item", () => {
-    const searchDocs: Partial<PaletteActionImpl> = {
-      id: "search_docs",
-      name: 'Search Metabase\'s docs for "hedgehogs"',
-      section: "docs",
-      keywords: "hedgehogs",
+  describe("A command palette item with an external link", () => {
+    const externalLink: Partial<PaletteActionImpl> = {
+      id: "external-link",
+      name: "External link",
+      section: "basic",
       icon: "document",
       extra: {
-        href: "https://www.metabase.com/search?query=hedgehogs",
+        href: "https://www.example.com/hedgehogs",
       },
     };
 
     it("should NOT navigate via React router on click (metabase#47829)", async () => {
-      const { router, link } = setupInList({ item: searchDocs });
+      const { router, link } = setupInList({ item: externalLink });
       fireEvent.click(link);
       expect(router?.location).toMatchObject(initialLocation);
       expect(link).toHaveAttribute("target", "_blank");

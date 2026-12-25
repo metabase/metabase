@@ -27,6 +27,7 @@ import type {
   RecentItem,
   SearchResult,
   Settings,
+  TokenFeatures,
   UserMetabotPermissions,
 } from "metabase-types/api";
 import {
@@ -141,13 +142,14 @@ const recents_2 = createMockRecentCollectionItem({
   },
 });
 
-const TOKEN_FEATURES = createMockTokenFeatures({
+const TOKEN_FEATURES: Partial<TokenFeatures> = {
   content_verification: true,
-});
+};
 
 export interface CommonSetupProps {
   query?: string;
   settings?: Partial<Settings>;
+  tokenFeatures?: Partial<TokenFeatures>;
   recents?: RecentItem[];
   searchItems?: (CollectionItem | SearchResult)[];
   isEE?: boolean;
@@ -159,6 +161,7 @@ export interface CommonSetupProps {
 export const commonSetup = ({
   query,
   settings = {},
+  tokenFeatures = {},
   recents = [recents_1, recents_2],
   searchItems = [model_1, model_2, dashboard],
   isEE,
@@ -189,6 +192,11 @@ export const commonSetup = ({
               path: "/admin/settings",
               key: "settings",
             },
+            {
+              getName: () => "AI",
+              path: "/admin/metabot",
+              key: "metabot",
+            },
           ],
         }),
       })
@@ -196,7 +204,13 @@ export const commonSetup = ({
 
   const storeInitialState = createMockState({
     admin: adminState,
-    settings: mockSettings({ ...settings, "token-features": TOKEN_FEATURES }),
+    settings: mockSettings({
+      ...settings,
+      "token-features": createMockTokenFeatures({
+        ...TOKEN_FEATURES,
+        ...tokenFeatures,
+      }),
+    }),
     currentUser: createMockUser({
       is_superuser: isAdmin,
       permissions: createMockUserPermissions({

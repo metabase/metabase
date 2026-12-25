@@ -1,7 +1,9 @@
 import type { To } from "metabase/router";
+import { setBasename } from "metabase/utils/basename";
 
 import type { PaletteActionImpl } from "./types";
 import {
+  getApiDocsUrl,
   navigateActionIndex,
   navigationTargetToURL,
   processResults,
@@ -71,7 +73,6 @@ describe("command palette utils", () => {
           createMockAction({ name: `admin ${index}`, section: "admin" }),
         ),
     ];
-    const testDoc = [createMockAction({ name: "doc action", section: "docs" })];
 
     it("should limit to 6 actions including header", () => {
       const result = processResults(testActions, true);
@@ -86,24 +87,14 @@ describe("command palette utils", () => {
       expect(
         processResults([...testActions, ...testRecent], true),
       ).toHaveLength(12);
-      expect(
-        processResults([...testRecent, ...testAdmin, ...testDoc], true),
-      ).toHaveLength(19);
-    });
-
-    it("should add a header to doc", () => {
-      expect(processResults([...testDoc], true)).toHaveLength(2);
+      expect(processResults([...testRecent, ...testAdmin], true)).toHaveLength(
+        17,
+      );
     });
 
     it("should enforce a specific order", () => {
       const results = processResults(
-        [
-          ...testSearch,
-          ...testDoc,
-          ...testAdmin,
-          ...testActions,
-          ...testRecent,
-        ],
+        [...testSearch, ...testAdmin, ...testActions, ...testRecent],
         true,
       );
 
@@ -294,5 +285,20 @@ describe("command palette utils", () => {
       };
       expect(navigationTargetToURL(target)).toBe(`/a/b/c`);
     });
+  });
+});
+
+describe("getApiDocsUrl", () => {
+  afterEach(() => {
+    setBasename("");
+  });
+
+  it("should point to the instance's API documentation", () => {
+    expect(getApiDocsUrl()).toBe("http://localhost/api/docs/");
+  });
+
+  it("should keep the subpath Metabase is served at", () => {
+    setBasename("/metabase");
+    expect(getApiDocsUrl()).toBe("http://localhost/metabase/api/docs/");
   });
 });

@@ -3,9 +3,9 @@ import _ from "underscore";
 
 import type { To } from "metabase/router";
 import type { ColorName } from "metabase/ui/colors/types";
+import { getBasename } from "metabase/utils/basename";
 import type { IconName, RecentItem } from "metabase-types/api";
 
-import { METABASE_DOCS_LABELS } from "./constants";
 import type { PaletteActionImpl } from "./types";
 
 export const processResults = (
@@ -21,10 +21,6 @@ export const processResults = (
   const search = processSection(t`Results`, groupedResults["search"]);
   const recent = processSection(t`Recents`, groupedResults["recent"]);
   const admin = processSection(t`Admin`, groupedResults["admin"]);
-  const docs = processSection(
-    METABASE_DOCS_LABELS.section,
-    groupedResults["docs"],
-  );
 
   if (!hasSearchTerm) {
     return [...recent];
@@ -36,7 +32,6 @@ export const processResults = (
     ...actions.slice(0, 6),
     ...admin,
     ...search,
-    ...docs,
   ];
 };
 
@@ -103,6 +98,10 @@ export const getCommandPaletteIcon = (
 
   return icon;
 };
+
+/** An absolute URL, because the backend serves this page, not the app's router. */
+export const getApiDocsUrl = () =>
+  new URL(`${getBasename()}/api/docs/`, location.origin).href;
 
 export const isAbsoluteURL = (url: string) =>
   url.startsWith("http://") || url.startsWith("https://");
