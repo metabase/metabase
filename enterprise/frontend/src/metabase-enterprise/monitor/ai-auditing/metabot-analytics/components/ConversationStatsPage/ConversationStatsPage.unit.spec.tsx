@@ -15,7 +15,6 @@ import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { parseSearchQuery } from "metabase/utils/browser";
 import {
-  AUDIT_DB_ID,
   VIEW_CONVERSATIONS,
   VIEW_USAGE_LOG,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/constants";
@@ -29,6 +28,7 @@ import {
   ROBERT_TENANT,
   selectFilterOption,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/tests/fixtures";
+import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
 import * as Lib from "metabase-lib";
 import type { ClickObject } from "metabase-lib";
 import type { Dataset, RawSeries, RowValue } from "metabase-types/api";
@@ -333,6 +333,24 @@ describe("ConversationStatsPage", () => {
       for (const title of chartTitles("Conversations")) {
         expect(await screen.findByText(title)).toBeInTheDocument();
       }
+
+      // Each chart renders the rows of its own breakout query. The second row is checked
+      // so a chart that only shows its first row, or another chart's rows, fails.
+      const secondRowByChart: [string, string][] = [
+        ["Conversations by day", DAY_BUCKETS[1]],
+        ["Conversations by source", "Internal"],
+        ["Conversations by profile", "SQL"],
+        ["Groups with most conversations", "data"],
+        ["Users with most conversations", "Robert Tableton"],
+        ["IP addresses with most conversations", "10.0.0.2"],
+      ];
+      for (const [title, label] of secondRowByChart) {
+        const card = await findChartCard(title);
+        const visualization = within(card).getByTestId("visualization");
+        expect(
+          await within(visualization).findByRole("button", { name: label }),
+        ).toBeInTheDocument();
+      }
     });
 
     it.each([
@@ -398,7 +416,7 @@ describe("ConversationStatsPage", () => {
       setup();
 
       await screen.findByText("Conversations by day");
-      await selectFilterOption("conversation-filters-date-select", "Today");
+      await selectFilterOption("monitor-filters-date-select", "Today");
 
       expect(
         await screen.findByText("Conversations by hour"),
@@ -409,10 +427,7 @@ describe("ConversationStatsPage", () => {
       setup({ initialRoute: `${STATS_PATH}?date=${SINGLE_DAY}` });
 
       await screen.findByText("Conversations by hour");
-      await selectFilterOption(
-        "conversation-filters-date-select",
-        "Last 7 days",
-      );
+      await selectFilterOption("monitor-filters-date-select", "Last 7 days");
 
       expect(
         await screen.findByText("Conversations by day"),
@@ -429,7 +444,7 @@ describe("ConversationStatsPage", () => {
         screen.getByRole("tab", { name: "Conversations" }),
       ).toBeInTheDocument();
       expect(
-        screen.getByTestId("conversation-filters-date-select"),
+        screen.getByTestId("monitor-filters-date-select"),
       ).toBeInTheDocument();
       expect(
         screen.queryByText("Conversations by day"),
@@ -482,7 +497,7 @@ describe("ConversationStatsPage", () => {
       await screen.findByText("Conversations by day");
 
       expect(
-        screen.queryByTestId("conversation-filters-tenant-select"),
+        screen.queryByTestId("monitor-filters-tenant-select"),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByText("Tenants with most conversations"),
@@ -510,7 +525,7 @@ describe("ConversationStatsPage", () => {
 
       await screen.findByText("Conversations by day");
       await selectFilterOption(
-        "conversation-filters-tenant-select",
+        "monitor-filters-tenant-select",
         BOBBY_TENANT.name,
       );
 
@@ -533,7 +548,7 @@ describe("ConversationStatsPage", () => {
 
       await screen.findByText("Conversations by day");
       await selectFilterOption(
-        "conversation-filters-user-select",
+        "monitor-filters-user-select",
         "Robert Tableton",
       );
 
@@ -551,7 +566,7 @@ describe("ConversationStatsPage", () => {
       const { router } = setup();
 
       await screen.findByText("Conversations by day");
-      await selectFilterOption("conversation-filters-group-select", "data");
+      await selectFilterOption("monitor-filters-group-select", "data");
 
       await waitFor(() => {
         expect(parseSearchQuery(router?.location.search ?? "")).toMatchObject({

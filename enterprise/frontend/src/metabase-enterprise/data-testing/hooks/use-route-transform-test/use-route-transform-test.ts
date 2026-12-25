@@ -1,6 +1,7 @@
+import { t } from "ttag";
+
 import { skipToken, useGetTransformQuery } from "metabase/api";
 import { useParams } from "metabase/router";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import * as Urls from "metabase/urls";
 import { useGetTransformTestQuery } from "metabase-enterprise/api";
 
@@ -19,18 +20,24 @@ export function useRouteTransformTest() {
     error: transformError,
   } = useGetTransformQuery(transformId ?? skipToken);
   const {
-    data: test,
-    isLoading: isLoadingTest,
+    currentData: test,
+    isFetching: isFetchingTest,
     error: testError,
   } = useGetTransformTestQuery(testId ?? skipToken);
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
+  const isLoadingTest = isFetchingTest && test === undefined;
+
+  const isLoading = isLoadingTransform || isLoadingTest;
+  const isMissing =
+    transformId === undefined ||
+    testId === undefined ||
+    (test !== undefined && test.transform_id !== transformId);
+  const notFoundError = !isLoading && isMissing ? t`Not found.` : undefined;
 
   return {
     transform,
-    test,
-    readOnly: readOnly ?? false,
-    isLoading: isLoadingTransform || isLoadingTest || isLoadingDatabases,
-    error: transformError ?? testError ?? databasesError,
+    test: isMissing ? undefined : test,
+    readOnly: !transform?.can_write,
+    isLoading,
+    error: transformError ?? testError ?? notFoundError,
   };
 }

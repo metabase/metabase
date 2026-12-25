@@ -18,19 +18,19 @@ First, follow our guide to [enable SAML authentication](authenticating-with-saml
 
 Go to Microsoft Entra admin center and click on **Enterprise Applications** under Applications from the side bar. Once there, click on **+ New Application** in the bar on the top of the page.
 
-![AZEnterpriseApp](images/saml-azure-ad-enterprise-app.png)
+![AZEnterpriseApp](https://cdn.metabase.com/docs/8a583643ca15fa7fd142d3fa17b352ca39a6f8feb0157d5e53e52c838b394f2b/saml-azure-ad-enterprise-app.png)
 
 In the new page click on **+ Create your own application** and a bar will open in the right side of the page. Enter "Metabase" as the name of the application, select `Integrate any other application you don't find in the gallery (Non-gallery)` as the option and click the **Create** button on the bottom of the bar.
 
-![AZMetabaseApp](images/saml-azure-ad-create.png)
+![AZMetabaseApp](https://cdn.metabase.com/docs/ebb0d379bcbe8a2d5de19c27435c59bb84896c6a94598d5ba194bf9010bf3e14/saml-azure-ad-create.png)
 
 On the application page, under **Manage**, select **Single Sign-on**, then click on the "SAML" button.
 
-![AZAppSAML](images/saml-azure-app-saml.png)
+![AZAppSAML](https://cdn.metabase.com/docs/97290a4b6bd5f21a0cc4aece7f1795a6bb0736c0e45445d8104f95e2b5aac7d5/saml-azure-app-saml.png)
 
 When the "Set up Single Sign-On with SAML" page appears, you'll see an option for "Basic SAML configuration". Click on the **Edit** button to enter the required info.
 
-![AZAzureStep1](images/saml-azure-step-1.png)
+![AZAzureStep1](https://cdn.metabase.com/docs/72e9e07756711cfaf13c33ea4e6202c8558e89133d7547138f038b79314cc0ad/saml-azure-step-1.png)
 
 Fill out the following fields as follows and click "Save":
 

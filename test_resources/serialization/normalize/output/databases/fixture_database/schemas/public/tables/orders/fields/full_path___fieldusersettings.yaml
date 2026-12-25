@@ -1,0 +1,27 @@
+caveats: text
+coercion_strategy: Coercion/UNIXSeconds->DateTime
+custom_position: 0
+data_sensitivity: keyword
+description: text
+display_name: text
+effective_type: type/DateTime
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- EARLIER_24
+fk_target_field_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+- KIND
+has_field_values: none
+json_unfolding: false
+points_of_interest: text
+semantic_type: type/PK
+settings:
+  map.region: text
+visibility_type: normal
+serdes/meta:
+- model: FieldUserSettings

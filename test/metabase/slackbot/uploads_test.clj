@@ -532,6 +532,42 @@
                :content "I can't upload files to the configured database. Ask your Metabase admin to check the upload settings and your permissions."}]
              (slackbot.uploads/handle-file-uploads! test-client [tu/slack-csv-file]))))))
 
+(deftest whitelabeled-upload-messages-name-application-test
+  (mt/with-premium-features #{:whitelabel}
+    (mt/with-temporary-setting-values [application-name "Betamase"]
+      (testing "a failed upload"
+        (mt/with-dynamic-fn-redefs
+          [slackbot.client/download-file-stream (fn [_client _url]
+                                                  (io/input-stream (.getBytes "col1,col2\nval1,val2")))
+           upload.impl/create-csv-upload!       (fn [_params] (throw (java.sql.SQLException. "Connection refused")))]
+          (is (= {:filename "data.csv"
+                  :error    "I couldn't upload data.csv because something went wrong. Ask your Betamase admin to check the server logs."}
+                 (#'slackbot.uploads/upload-file!
+                  test-client
+                  test-target
+                  {:name "data.csv", :filetype "csv", :url_private "https://example.com/x.csv", :size 100})))))
+      (testing "uploaded files"
+        (is (= [{:role    :assistant
+                 :content "I uploaded data.csv as the Betamase model Data (ID 1). I can help you query it."}]
+               (#'slackbot.uploads/build-upload-history
+                {:results [{:filename "data.csv", :model-id 1, :model-name "Data"}]})))
+        (is (= [{:role    :assistant
+                 :content "I uploaded these files as Betamase models: data.csv as Data (ID 1), data.tsv as More Data (ID 2). I can help you query them."}]
+               (#'slackbot.uploads/build-upload-history
+                {:results [{:filename "data.csv", :model-id 1, :model-name "Data"}
+                           {:filename "data.tsv", :model-id 2, :model-name "More Data"}]}))))
+      (testing "no database is configured for uploads"
+        (mt/with-dynamic-fn-redefs [upload.db/current-database (constantly nil)]
+          (is (= [{:role    :assistant
+                   :content "Uploads aren't configured yet. Ask your Betamase admin to choose an upload database in Admin > Settings > Uploads."}]
+                 (slackbot.uploads/handle-file-uploads! test-client [tu/slack-csv-file])))))
+      (testing "the configured upload target is unavailable"
+        (mt/with-dynamic-fn-redefs [upload.db/current-database     (constantly {:id 1})
+                                    upload.impl/can-create-upload? (constantly false)]
+          (is (= [{:role    :assistant
+                   :content "I can't upload files to the configured database. Ask your Betamase admin to check the upload settings and your permissions."}]
+                 (slackbot.uploads/handle-file-uploads! test-client [tu/slack-csv-file]))))))))
+
 (deftest ^:parallel supported-file?-test
   (testing "only CSV and TSV files are supported"
     (is (true? (#'slackbot.uploads/supported-file? {:filetype "csv"})))

@@ -69,6 +69,13 @@
 
 (u.connection/register-c3p0-connection-customizer! AppDbConnectionCustomizer)
 
+(defn application-db-max-pool-size
+  "The most connections the application DB's connection pool holds."
+  []
+  (or (config/config-int :mb-application-db-max-connection-pool-size)
+      ;; 15 is the c3p0 default but it's always nice to be explicit in case that changes
+      15))
+
 (defn- application-db-connection-pool-props
   "Options for c3p0 connection pool for the application DB. These are set in code instead of the `c3p0.properties` file
   because we use separate options for data warehouse DBs, and setting them in the properties file would affect both.
@@ -140,9 +147,7 @@
    ;; https://www.mchange.com/projects/c3p0/#maxPoolSize
    ;;
    "maxPoolSize"
-   (or (config/config-int :mb-application-db-max-connection-pool-size)
-       ;; 15 is the c3p0 default but it's always nice to be explicit in case that changes
-       15)
+   (application-db-max-pool-size)
    ;;
    ;; Milliseconds a thread will wait for a c3p0 Connection to become available when the pool is fully checked out before
    ;; giving up and throwing.

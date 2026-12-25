@@ -10,8 +10,7 @@ import _githubSlackMap from "../github-slack-map.json";
 
 const githubSlackMap: Record<string, string> = _githubSlackMap;
 
-import { findMilestone } from "./github";
-import type { Issue, ReleaseProps } from "./types";
+import type { Issue } from "./types";
 import { getGenericVersion } from "./version-helpers";
 
 const slack = new WebClient(process.env.SLACK_BOT_TOKEN);
@@ -478,7 +477,6 @@ export async function sendAutoReleaseFailureMessage(
 }
 
 export async function sendPreReleaseMessage({
-  github,
   owner,
   repo,
   version,
@@ -486,22 +484,15 @@ export async function sendPreReleaseMessage({
   releaseSha,
   channelName,
   userName,
-}: ReleaseProps & {
+}: {
+  owner: string;
+  repo: string;
   version: string;
   runId: string;
   releaseSha: string;
   channelName: string;
   userName: string;
 }) {
-  const milestone = await findMilestone({ version, github, owner, repo });
-  console.log("Milestone", milestone);
-  const milestoneLink = milestone?.number
-    ? slackLink(
-        `_:direction-sign: Milestone_`,
-        `https://github.com/${owner}/${repo}/milestone/${milestone.number}?closed=1`,
-      )
-    : "";
-
   const releaseCommitLink = slackLink(
     `_:merged: Release Commit_`,
     `https://github.com/${owner}/${repo}/commit/${releaseSha}`,
@@ -511,7 +502,6 @@ export async function sendPreReleaseMessage({
 
   const message = [
     releaseCommitLink,
-    milestoneLink,
     githubBuildLink,
     userName
       ? `started from ${owner}/${repo} by ${mentionUserByGithubLogin(userName)}`

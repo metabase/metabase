@@ -2,8 +2,9 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.revisions.specs.card-test]}}}}}}
   (:require
    [clojure.test :refer :all]
-   [metabase.queries.core :as queries]
-   [metabase.queries.models.card :as card]
+   [medley.core :as m]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.revisions.init]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.spec :as revisions.spec]
@@ -136,7 +137,6 @@
                             (= col :type)              "model"
                             (= col :dataset_query)     (mt/mbql-query users)
                             (= col :visualization_settings) {:text "now it's a text card"}
-                            (= col :card_schema)       20
                             (int? value)               (inc value)
                             (boolean? value)           (not value)
                             (string? value)            (str value "_changed")))]
@@ -159,9 +159,6 @@
                          ;; similarly, we don't need a description for `archived_directly` because whenever
                          ;; this field changes `archived` will also change and we have a description for that.
                          :archived_directly
-                         ;; No description is needed for `card_schema`, because it is an internal, bookkeeping matter
-                         ;; and does not change independently.
-                         :card_schema
                          ;; we don't expect a description for this column because it should never change
                          ;; once created by the migration
                          :dataset_query_metrics_v2_migration_backup}
@@ -201,40 +198,27 @@
         (is (not (contains? serialized :metabot_chart_id)))
         (is (not (contains? serialized :metabot_conversation_id)))))))
 
-(deftest load-old-revision-without-card-schema-test
-  (testing "Old revisions without :card_schema should be loadable (regression test for #61555)"
+(deftest revert-to-revision-holding-card-schema-test
+  (testing "a revision recorded while Cards had `card_schema` holds it, and still reads and reverts"
     (mt/with-temp [:model/Card {card-id :id} {:name          "Test Card"
-                                              :dataset_query (mt/mbql-query venues)
+                                              :dataset_query (let [mp (mt/metadata-provider)]
+                                                               (lib/query mp (lib.metadata/table mp (mt/id :venues))))
                                               :display       :table}]
-      ;; Get the full card and serialize it
-      (let [full-card       (t2/select-one :model/Card :id card-id)
-            serialized-card (revision/snapshot :model/Card full-card)
-            ;; Remove card_schema to simulate pre-v0.55 revision
-            old-card-data   (dissoc serialized-card :card_schema)]
-        ;; Manually create a revision without :card_schema to simulate pre-v0.55 data
-        (t2/insert! :model/Revision
-                    {:model    "Card"
-                     :model_id card-id
-                     :user_id  (mt/user->id :rasta)
-                     :object   old-card-data
-                     :message  "Test revision without card_schema"})
-        (testing "Can fetch revisions without error through API"
-          (let [revisions (revision/revisions+details :model/Card card-id)]
-            (is (seq revisions))
-            (is (= "Test revision without card_schema"
-                   (-> revisions first :message)))))
-        (testing "Revision object has card_schema added with legacy default after after-select"
-          (let [revision     (t2/select-one :model/Revision
-                                            :model "Card"
-                                            :model_id card-id
-                                            {:order-by [[:id :desc]]})
-                ;; The after-select should have added `:card_schema`
-                revision-obj (:object revision)]
-            (is (= queries/starting-card-schema-version (:card_schema revision-obj)))))
-        (testing "Card object from revision can go through upgrade-card-schema-to-latest"
-          ;; Actual regression test; this used to throw:
-          ;; "Cannot SELECT a Card without including :card_schema"
-          (let [revision (first (revision/revisions :model/Card card-id))
-                card-obj (:object revision)]
-            (is (some? (#'card/upgrade-card-schema-to-latest card-obj)))
-            (is (= queries/starting-card-schema-version (:card_schema card-obj)))))))))
+      (let [old-snapshot (assoc (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
+                                :card_schema 22)
+            revision-id  (t2/insert-returning-pk! :model/Revision {:model    "Card"
+                                                                   :model_id card-id
+                                                                   :user_id  (mt/user->id :rasta)
+                                                                   :object   old-snapshot
+                                                                   :message  "Recorded with card_schema"})]
+        (t2/update! :model/Card :id card-id {:name "Renamed"})
+        (testing "the revisions list reads it"
+          (is (= "Recorded with card_schema"
+                 (:message (m/find-first #(= revision-id (:id %)) (revision/revisions+details :model/Card card-id))))))
+        (testing "a revert to it restores the card and writes no card_schema"
+          (revision/revert! {:entity      :model/Card
+                             :id          card-id
+                             :user-id     (mt/user->id :crowberto)
+                             :revision-id revision-id})
+          (is (= "Test Card" (t2/select-one-fn :name :model/Card :id card-id)))
+          (is (= 24 (t2/select-one-fn :card_schema_for_downgrade (t2/table-name :model/Card) :id card-id))))))))

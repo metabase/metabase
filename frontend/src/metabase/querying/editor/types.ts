@@ -3,13 +3,13 @@ import type { MiniPickerTableItem } from "metabase/common/components/Pickers/Min
 import type * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type {
+  BaseRecentCollectionItem,
   CardDisplayType,
   CardType,
   Database,
   Dataset,
   DatasetQuery,
   NativeQuerySnippet,
-  RecentCollectionItem,
   RowValue,
   VisualizationSettings,
 } from "metabase-types/api";
@@ -42,7 +42,7 @@ export type QueryEditorModalType = "preview-query";
 
 export type QueryEditorDataPickerItem =
   | OmniPickerItem
-  | RecentCollectionItem
+  | BaseRecentCollectionItem
   | MiniPickerTableItem;
 
 export type QueryEditorDatabasePickerItem = Pick<Database, "id">;

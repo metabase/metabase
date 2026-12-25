@@ -35,7 +35,6 @@ function setup({
   });
 
   setupEnterpriseOnlyPlugin("content_verification");
-  setupEnterpriseOnlyPlugin("moderation");
 
   return renderWithProviders(
     <Route

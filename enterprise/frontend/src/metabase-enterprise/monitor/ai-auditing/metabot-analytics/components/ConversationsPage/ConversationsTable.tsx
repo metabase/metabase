@@ -13,6 +13,7 @@ import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
 import { useNavigate } from "metabase/router";
 import {
   Badge,
+  type BadgeCategoryColor,
   Card,
   Center,
   Ellipsified,
@@ -23,6 +24,7 @@ import {
   TreeTable,
   type TreeTableColumnDef,
   TreeTableSkeleton,
+  getBadgeCategoryColors,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -76,7 +78,14 @@ export function ConversationsTable({
       conversations.map((convo) => ({ ...convo, id: convo.conversation_id })),
     [conversations],
   );
-  const columns = useMemo(() => getColumns(), []);
+  const profileColors = useMemo(
+    () =>
+      getBadgeCategoryColors(
+        conversations.flatMap((convo) => convo.profile_id ?? []),
+      ),
+    [conversations],
+  );
+  const columns = useMemo(() => getColumns(profileColors), [profileColors]);
 
   const { sortingState, onSortingChange } = useSortingStateChange({
     sortingOptions,
@@ -157,7 +166,9 @@ export function ConversationsTable({
   );
 }
 
-function getColumns(): TreeTableColumnDef<ConversationRow>[] {
+function getColumns(
+  profileColors: Map<string, BadgeCategoryColor>,
+): TreeTableColumnDef<ConversationRow>[] {
   return [
     {
       id: "title",
@@ -198,7 +209,7 @@ function getColumns(): TreeTableColumnDef<ConversationRow>[] {
       accessorFn: (convo) => convo.profile_id ?? "",
       cell: ({ row }) =>
         row.original.profile_id ? (
-          <Badge color="brand" variant="filled">
+          <Badge color={profileColors.get(row.original.profile_id)} size="md">
             {renderMetabotProfileLabel(row.original.profile_id)}
           </Badge>
         ) : (
@@ -230,21 +241,28 @@ function getColumns(): TreeTableColumnDef<ConversationRow>[] {
       cell: ({ row }) => formatNumber(row.original.message_count),
     },
     {
-      id: "total_tokens",
-      header: t`Tokens`,
+      id: "uncached_tokens",
+      header: ({ column }) => (
+        <Tooltip
+          label={t`Sum of input tokens and output tokens, without cached tokens.`}
+        >
+          <SortableHeaderPill
+            name={t`Tokens`}
+            sort={column.getIsSorted() || undefined}
+          />
+        </Tooltip>
+      ),
       width: "auto",
-      minWidth: 90,
+      minWidth: 100,
       enableSorting: true,
       sortDescFirst: false,
-      accessorFn: (convo) => convo.total_tokens,
-      cell: ({ row }) => formatNumber(row.original.total_tokens),
+      accessorFn: (convo) => convo.uncached_tokens,
+      cell: ({ row }) => formatNumber(row.original.uncached_tokens),
     },
     {
       id: "cache_read_tokens",
       header: ({ column }) => (
-        <Tooltip
-          label={t`Portion of tokens served from the provider cache. A subset of Tokens, not an additional count.`}
-        >
+        <Tooltip label={t`Cached input tokens. Not part of Tokens.`}>
           <SortableHeaderPill
             name={t`Cached tokens`}
             sort={column.getIsSorted() || undefined}

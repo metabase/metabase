@@ -81,7 +81,9 @@
     "ldap-sync-admin-group"
     "user-recent-views"
     "most-recently-viewed-dashboard"
-    "llm-max-tokens"})
+    "llm-max-tokens"
+    "agent-api-enabled?"
+    "deprecated-agent-api-enabled?"})
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *allow-retired-setting-names*
@@ -126,7 +128,7 @@
      (contains? (set (keys (methods get-value-of-type))) a-type))])
 
 (def ^:private Visibility
-  [:enum :public :authenticated :settings-manager :admin-write-authed-read :admin :internal])
+  [:enum :public :authenticated :settings-manager :admin-write-public-read :admin-write-authed-read :admin :internal])
 
 (defmulti default-tag-for-type
   "Type tag that will be included in the Setting's metadata, so that the getter function will not cause reflection
@@ -220,6 +222,7 @@
    [:type Type]
    ;; different getters/setters take care of parsing/unparsing
    [:getter ifn?]
+   [:custom-getter? :boolean]
    [:setter ifn?]
    ;; an init function can be used to seed initial values
    [:init [:maybe ifn?]]
@@ -303,15 +306,26 @@
   (resolve-setting [k]
     (or (@registered-settings k)
         (@registered-settings (u/->kebab-case-en k))
+        (some->> (@settings-by-deprecated-name (name k)) (core/get @registered-settings))
         (throw (ex-info (tru "Unknown setting: {0}" k)
                         {::unknown-setting-error true
                          :registered-settings
                          (sort (keys @registered-settings))})))))
 
 (defn registered?
-  "Returns true if a setting is registered with the given name."
+  "Returns true if a setting is registered with the given name, or has the given name as its `:deprecated-name`."
   [setting-keyword-or-name]
-  (contains? @registered-settings (keyword setting-keyword-or-name)))
+  (or (contains? @registered-settings (keyword setting-keyword-or-name))
+      (contains? @settings-by-deprecated-name (name setting-keyword-or-name))))
+
+(defn without-shadowed-deprecated-names
+  "`settings`, pairs of a setting name and a value, without each pair under a `:deprecated-name` whose setting
+  `settings` also names by its current name, so that the current name wins."
+  [settings]
+  (let [current-names (into #{} (comp (map (comp keyword key)) (filter @registered-settings)) settings)]
+    (remove (fn [[setting-name _]]
+              (contains? current-names (@settings-by-deprecated-name (name setting-name))))
+            settings)))
 
 ;; The actual watch that triggers this is added in [[metabase.settings.models.setting.cache/new-state]], because each app
 ;; DB has its own cache
@@ -371,9 +385,7 @@
   (try (resolve-setting setting-or-name)
        (catch clojure.lang.ExceptionInfo e
          (when-not (::unknown-setting-error (ex-data e))
-           (throw e))
-         (when-let [current-name (@settings-by-deprecated-name (name setting-or-name))]
-           (@registered-settings current-name)))))
+           (throw e)))))
 
 (defn- encrypts? [setting-or-name]
   (not= :no (:encryption (resolve-setting setting-or-name))))
@@ -424,13 +436,20 @@
                api/*current-user-id*)
     (swap! user-local-values vary-meta dissoc unreadable-user-settings-key)))
 
+(defmulti store-user-local-values!
+  "Store `settings-json`, the user-local setting values, on the row of `model` with `user-id`. The User model, whose
+  namespace requires this one, implements it with its own write function."
+  {:arglists '([model user-id settings-json])}
+  (fn [model _user-id _settings-json] model))
+
 (defn- set-user-local-value! [setting-definition-or-name value]
   (let [{setting-name :name} (resolve-setting setting-definition-or-name)]
     (warn-discarding-unreadable-settings! @*user-local-values*)
     ;; Update the atom in *user-local-values* with the new value before writing to the DB. This ensures that
     ;; subsequent setting updates within the same API request will not overwrite this value.
     (swap! @*user-local-values* u/assoc-dissoc setting-name value)
-    (settings.db/update-user-settings! api/*current-user-id* (json/encode @@*user-local-values*))))
+    (t2/resolve-model :model/User)
+    (store-user-local-values! :model/User api/*current-user-id* (json/encode @@*user-local-values*))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *enforce-setting-access-checks*
@@ -449,6 +468,27 @@
   []
   (boolean api/*is-superuser?*))
 
+(def ^:private admin-write-visibilities
+  #{:admin :admin-write-public-read :admin-write-authed-read})
+
+(def ^:private non-admin-write-visibilities
+  #{:public :authenticated :settings-manager})
+
+(def anonymous-readable-visibilities
+  "Setting visibilities that anyone may read, logged in or not."
+  #{:public :admin-write-public-read})
+
+(def authenticated-readable-visibilities
+  "Setting visibilities that any logged-in user may read, without Settings access or admin rights."
+  (into anonymous-readable-visibilities #{:authenticated :admin-write-authed-read}))
+
+(mu/defn admin-write-only? :- :boolean
+  "Returns true if `setting-definition-or-name` has `:admin` or an `:admin-write-*` visibility.
+
+  Returns false for `:internal`."
+  [setting-definition-or-name :- [:or :map :keyword :string]]
+  (contains? admin-write-visibilities (:visibility (resolve-setting setting-definition-or-name))))
+
 (defn- current-user-can-access-setting?
   "This checks whether the current user should have the ability to read or write the provided setting.
 
@@ -459,15 +499,9 @@
   (or (not *enforce-setting-access-checks*)
       (nil? api/*current-user-id*)
       api/*is-superuser?*
-      (and
-       ;; Non-admin setting managers can only access settings that are not marked as admin-only
-       (not api/*is-superuser?*)
-       (has-advanced-setting-access?)
-       (contains? #{:public :authenticated :settings-manager} (:visibility setting)))
-      (and
-       ;; Non-admins can only access user-local settings not marked as admin-only
-       (allows-user-local-values? setting)
-       (not= (:visibility setting) :admin))))
+      (and (contains? non-admin-write-visibilities (:visibility setting))
+           (or (has-advanced-setting-access?)
+               (allows-user-local-values? setting)))))
 
 (defn- munge-setting-name
   "Munge names so that they are legal for bash. Only allows for alphanumeric characters,  underscores, and hyphens."
@@ -601,7 +635,7 @@
               (let [dep-key (setting-name deprecated-name)
                     [old-warned _] (swap-vals! *deprecated-db-key-warned* conj dep-key)]
                 (when-not (contains? old-warned dep-key)
-                  (log/warnf "Deprecated setting key %s found in database; rename it to %s."
+                  (log/warnf "Deprecated setting key %s found in database; set %s to move its value to the new key."
                              dep-key (setting-name setting))))
               v))))))
 
@@ -734,6 +768,21 @@
       (throw (Exception.
               (tru "Invalid value for string: must be either \"true\" or \"false\" (case-insensitive)."))))))
 
+(defn- csv-entries
+  "The entries in `row`, a parsed CSV row or a list of values, as strings without surrounding spaces or blank entries."
+  [row]
+  (into [] (comp (map (comp str/trim str)) (remove str/blank?)) row))
+
+(defn- csv-rows
+  "The rows of `csv-string`, lazily, without blank rows after the first.
+   Realizing a row that is not valid CSV throws."
+  [csv-string]
+  (let [rows (csv/read-csv csv-string)]
+    (lazy-seq
+     ;; `first` and `rest`, not destructuring, which would parse the second row too.
+     (when-let [rows (seq rows)]
+       (cons (first rows) (remove #(every? str/blank? %) (rest rows)))))))
+
 (defn- parse-string-value
   "The value of `setting-type` that its stored string form `string-value` encodes."
   [setting-type ^String string-value]
@@ -744,7 +793,8 @@
     :keyword                     (keyword string-value)
     :timestamp                   (u.date/parse string-value)
     :json                        (json/decode+kw string-value)
-    :csv                         (first (csv/read-csv string-value))
+    ;; Only the first line is read. [[validate-settings-formatting!]] warns about the rest of an env var.
+    :csv                         (some-> (first (csv/read-csv string-value)) csv-entries)
     string-value))
 
 (defn- random-uuid-str []
@@ -840,16 +890,12 @@
 ;;; |                                                      set!                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn- update-setting!
-  "Update an existing Setting. Used internally by [[set-value-of-type!]] for `:string` below; do not use directly."
-  [setting-name new-value]
-  ;; Toucan 2 version of `update!` will do transforms and stuff like that
-  (settings.db/update-setting-value! setting-name new-value))
+(declare create-setting! update-setting! delete-setting!)
 
 (defn- set-new-setting!
   "Insert a new row for a Setting. Used internally by [[set-value-of-type!]] for `:string` below; do not use directly."
   [setting-name new-value]
-  (try (settings.db/insert-setting! setting-name new-value)
+  (try (create-setting! setting-name new-value)
        ;; if for some reason inserting the new value fails it almost certainly means the cache is out of date
        ;; and there's actually a row in the DB that's not in the cache for some reason. Go ahead and update the
        ;; existing value and log a warning
@@ -918,11 +964,11 @@
             (cond
               (nil? new-value)
               (do
-                (settings.db/delete-setting! setting-name)
+                (delete-setting! setting-name)
                 ;; also clear the deprecated-name key so that fallback doesn't resurface an old value
                 (when-let [deprecated-name (:deprecated-name setting)]
                   (let [deprecated-key (core/name deprecated-name)]
-                    (settings.db/delete-setting! deprecated-key)
+                    (delete-setting! deprecated-key)
                     (setting.cache/update-cache! deprecated-key nil))))
 
               ;; if there's a value in the cache then the row already exists in the DB; update that
@@ -1005,17 +1051,38 @@
        (u.date/format timestamp)
        (throw (ex-info "Malformed value for :timestamp setting" {:value new-value}))))))
 
-(defn- serialize-csv [value]
+(defn csv-string-entries
+  "The entries in `csv-string`, a CSV string of one line, without surrounding spaces or blank entries.
+   This is how a `:csv` setting reads a string it is given to store, so a custom setter can check the entries first.
+   Throws a 400 for a string that is not valid CSV or spans several lines."
+  [csv-string]
+  (let [rows (try
+               (doall (csv-rows csv-string))
+               (catch Exception _
+                 ;; Leave the parse error out: it can quote part of the value, which may be secret.
+                 (throw (ex-info (tru "Invalid comma-separated value.") {:status-code 400}))))]
+    ;; Every read of a `:csv` value parses only its first line, so storing more would silently drop the rest.
+    (when (next rows)
+      (throw (ex-info (tru "Put comma-separated values on one line.") {:status-code 400})))
+    (csv-entries (first rows))))
+
+(defn- serialize-csv
+  "The stored form of `value`, a list of entries or a CSV string of one line.
+   Returns nil, which stores nothing so the default applies, for nil or a value with no entries, such as `[]` or `,`.
+   Any other value is stored as printed.
+   Throws a 400 for a string that is not valid CSV or spans several lines."
+  [value]
   (cond
-    ;; if we're passed as string, assume it's already CSV-encoded
     (string? value)
-    value
+    (serialize-csv (csv-string-entries value))
 
     (sequential? value)
-    (let [s (with-open [writer (StringWriter.)]
-              (csv/write-csv writer [value])
-              (str writer))]
-      (first (str/split-lines s)))
+    (let [entries (csv-entries value)]
+      (when (seq entries)
+        (with-open [writer (StringWriter.)]
+          ;; Write the row without its line ending. An entry with a newline in it is quoted, so it stays in this row.
+          (csv/write-csv writer [entries] :newline :lf)
+          (str/replace (str writer) #"\n\z" ""))))
 
     (nil? value)
     nil
@@ -1207,6 +1274,7 @@
                  :default            default
                  :on-change          nil
                  :getter             (partial (default-getter-for-type setting-type) setting-name)
+                 :custom-getter?     (contains? setting :getter)
                  :setter             (partial (default-setter-for-type setting-type) setting-name)
                  :init               nil
                  :tag                (default-tag-for-type setting-type)
@@ -1416,6 +1484,7 @@
     :public                  | The entire world             | Admins and Settings Managers
     :authenticated           | Logged-in Users              | Admins and Settings Managers
     :settings-manager        | Admins and Settings Managers | Admins and Settings Managers
+    :admin-write-public-read | The entire world             | Admins
     :admin-write-authed-read | Logged-in Users              | Admins
     :admin                   | Admins                       | Admins
     :internal                | Nobody                       | No one (usually for env-var-only settings)
@@ -1484,7 +1553,9 @@
   the primary source is not set. For example, `:deprecated-name :my-old-setting` means `MB_MY_OLD_SETTING` will be
   tried when `MB_MY_NEW_SETTING` is absent, and the `my-old-setting` database key will be tried when `my-new-setting`
   has no value. A deprecation warning is logged when a fallback value is found. The env-var fallback only applies
-  when `:can-read-from-env?` is true (the default). (Default: `nil`).
+  when `:can-read-from-env?` is true (the default). The previous name also resolves to this setting wherever a setting
+  is looked up by name, such as a `config.yml` file and the settings API; when both names are given together, the
+  current one wins. (Default: `nil`).
 
   ###### `:deprecated`
 
@@ -1581,7 +1652,7 @@
   ;; to revert any changes in the cache
   (try
     (t2/with-transaction [_conn]
-      (doseq [[k v] settings]
+      (doseq [[k v] (without-shadowed-deprecated-names settings)]
         (if (registered? k)
           (metabase.settings.models.setting/set! k v)
           (log/infof "Skipping unregistered setting: %s" (name k)))))
@@ -1634,26 +1705,27 @@
 
 (defn- user-facing-info
   [{:keys [default description], k :name, :as setting} & {:as options}]
-  (let [from-env? (set-via-env-var? setting)]
+  (let [[source-env-var] (env-var-source setting)
+        from-env?        (some? source-env-var)
+        env-name         (or source-env-var (env-var-name setting))]
     {:key            k
      :value          (try
                        (m/mapply user-facing-value setting options)
                        (catch Throwable e
                          (log/errorf "Error fetching value of Setting: %s" (ex-message e))))
      :is_env_setting from-env?
-     :env_name       (env-var-name setting)
+     :env_name       env-name
      :description    (str (description))
      :default        (if from-env?
-                       (tru "Using value of env var {0}" (str \$ (env-var-name setting)))
+                       (tru "Using value of env var {0}" (str \$ env-name))
                        default)}))
 
 (defn current-user-readable-visibilities
   "Returns a set of setting visibilities that the current user has read access to."
   []
-  (set (concat [:public]
-               (when @api/*current-user*
-                 [:authenticated
-                  :admin-write-authed-read])
+  (set (concat (if @api/*current-user*
+                 authenticated-readable-visibilities
+                 anonymous-readable-visibilities)
                (when (has-advanced-setting-access?)
                  [:settings-manager])
                (when api/*is-superuser?*
@@ -1664,9 +1736,9 @@
   []
   (set (concat []
                (when (has-advanced-setting-access?)
-                 [:settings-manager :authenticated :public])
+                 non-admin-write-visibilities)
                (when api/*is-superuser?*
-                 [:admin :admin-write-authed-read]))))
+                 admin-write-visibilities))))
 
 (defn- user-facing-settings-matching
   "Returns the user facing view of the registered settings satisfying the given predicate"
@@ -1683,11 +1755,12 @@
 
   `options` are passed to [[user-facing-value]].
 
-  This is currently used by `GET /api/setting` (admin-only; powers the Admin Settings page) so all admin-visible
-  Settings should be included. We *do not* want to return env var values, since admins are not allowed to modify them.
+  This is currently used by `GET /api/setting` (admins and non-admins with Settings access; powers the Admin Settings
+  page) so all admin-visible Settings should be included. We *do not* want to return env var values, since admins are
+  not allowed to modify them.
 
-  For settings managers who are not admins, only the subset of settings with the :settings-manager visibility level
-  are returned."
+  For non-admins with Settings access, only settings with the :public, :authenticated and :settings-manager
+  visibilities are returned."
   [& {:as options}]
   ;; ignore Database-local values, but not User-local values
   (let [writable-visibilities (current-user-writable-visibilities)]
@@ -1807,11 +1880,31 @@
                :parse-error parse-error
                :env-var? env-var?)))))
 
+(defn warn-about-ignored-csv-lines!
+  "Logs a warning when `setting-definition-or-name`, a `:csv` setting, has an env var with lines after the first,
+   which are not read.
+   [[validate-settings-formatting!]] calls this for every `:csv` setting without a custom getter. A setting whose
+   custom getter reads its value with `get-value-of-type :csv` also ignores later lines, so its startup logic can call
+   this too."
+  [setting-definition-or-name]
+  (when-let [[env-var value] (let [setting (resolve-setting setting-definition-or-name)]
+                               (and (= :csv (:type setting))
+                                    (env-var-source setting)))]
+    ;; A first line that does not parse is reported by [[validate-setting]]. Later lines are ignored whether or not
+    ;; they parse, so a parse error after the first line counts as one.
+    (let [rows               (csv-rows value)
+          first-line-parses? (try (some? (seq rows)) (catch Exception _ false))
+          more-lines?        (try (some? (next rows)) (catch Exception _ true))]
+      (when (and first-line-parses? more-lines?)
+        (log/warnf "Only the first line of %s is used. Put comma-separated values on one line." env-var)))))
+
 (defn validate-settings-formatting!
   "Check whether there are any issues with the format of application settings, e.g. an invalid JSON string.
 
    Note that this will only check settings whose [[defsetting]] forms have already been evaluated."
   []
+  ;; A custom getter parses the raw value its own way, so later lines may not be ignored.
+  (run! warn-about-ignored-csv-lines! (remove :custom-getter? (vals @registered-settings)))
   (doseq [invalid-setting (keep validate-setting (vals @registered-settings))]
     (if (:env-var? invalid-setting)
       (throw (ex-info (trs "Invalid {0} configuration for setting: {1}"
@@ -1889,6 +1982,45 @@
   (cond-> setting
     (some? (:key setting)) read-setting-value))
 
+;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn create-setting! :- :map
+  "Insert a Setting row for `setting-key` holding `value` and return it."
+  [setting-key :- [:or :keyword :string]
+   value       :- :string]
+  (settings.db/insert-setting! setting-key value))
+
+(mu/defn update-setting! :- :int
+  "Set the value of the Setting with `setting-key` to `value`, returning the number updated."
+  [setting-key :- [:or :keyword :string]
+   value       :- :string]
+  (settings.db/update-setting-value! setting-key value))
+
+(mu/defn delete-setting! :- :int
+  "Delete the Setting with `setting-key`, returning the number deleted."
+  [setting-key :- [:or :keyword :string]]
+  (settings.db/delete-setting! setting-key))
+
+(mu/defn create-settings! :- [:sequential :map]
+  "Insert the Setting `rows`, each a key and a value, and return the inserted instances in the order of `rows`."
+  [rows :- [:sequential [:map {:closed true} [:key :string] [:value [:maybe :string]]]]]
+  (t2/with-transaction [_conn]
+    (into [] (mapcat #(settings.db/insert-settings! (vec %))) (partition-all app-db/create-partition-size rows))))
+
+(mu/defn update-settings! :- :nil
+  "Apply `rows`, each the key of a Setting and its new value, in one transaction."
+  [rows :- [:sequential [:map {:closed true} [:key :string] [:value {:optional true} [:maybe :string]]]]]
+  (t2/with-transaction [_conn]
+    (settings.db/update-settings! rows))
+  nil)
+
+(mu/defn delete-settings! :- :nil
+  "Delete the Settings with `setting-keys` in one transaction."
+  [setting-keys :- [:sequential :string]]
+  (t2/with-transaction [_conn]
+    (settings.db/delete-settings! setting-keys))
+  nil)
+
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/Setting [_model]
@@ -1903,4 +2035,7 @@
    :skip         [:value_with_aad]
    :transform    {:key {:export export-keys
                         :import import-keys}}
-   :rows-by-refs serialization/setting-rows-by-refs})
+   :rows-by-refs serialization/setting-rows-by-refs
+   :insert!      create-settings!
+   :update!      #(do (update-settings! %) %)
+   :delete!      delete-settings!})

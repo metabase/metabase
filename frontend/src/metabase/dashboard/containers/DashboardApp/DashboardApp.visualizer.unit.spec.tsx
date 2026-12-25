@@ -1,21 +1,36 @@
 import userEvent from "@testing-library/user-event";
-import { getInstanceByDom } from "echarts/core";
 import fetchMock from "fetch-mock";
 
+import {
+  type ChartElementTarget,
+  clickChartElement,
+  countChartElements,
+  expectTooltip,
+  findShownTooltip,
+  getChartElementPoint,
+  getChartRoot,
+  getChartSurface,
+  hoverChartElement,
+  queryShownTooltips,
+} from "__support__/echarts-interaction";
 import { createMockMetadata } from "__support__/metadata";
 import {
+  parseRequestBody,
   setupBookmarksEndpoints,
   setupCardEndpoints,
+  setupCardQueriesEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
   setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
   setupLastDownloadFormatEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
   setupTimelinesEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
 import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
@@ -871,59 +886,40 @@ function setupDashboardApi(
   datasets: Record<CardId, Dataset>,
 ) {
   const cardsById = new Map(cards.map((card) => [card.id, card]));
-  let savedDashboard = initialDashboard;
   let nextDashcardId = FIRST_NEW_DASHCARD_ID;
 
-  fetchMock.post(
-    "express:/api/dashboard/:dashboardId/dashcard/:dashcardId/card/:cardId/query",
-    ({ expressParams }) => {
-      const dashcard = savedDashboard.dashcards.find(
-        ({ id }) => id === Number(expressParams?.dashcardId),
-      );
-      const cardId = Number(expressParams?.cardId);
-      const belongsToDashcard =
-        dashcard?.card_id === cardId ||
-        (dashcard &&
-          "series" in dashcard &&
-          dashcard.series?.some(({ id }) => id === cardId));
-      if (
-        Number(expressParams?.dashboardId) !== savedDashboard.id ||
-        !belongsToDashcard
-      ) {
-        return { status: 404, body: "Not found" };
-      }
-      return datasets[cardId] ?? { status: 404, body: "Not found" };
-    },
-    { name: "dashcard-query" },
-  );
-  fetchMock.get(`path:/api/dashboard/${DASHBOARD_ID}`, () => savedDashboard);
-  fetchMock.put(
-    `path:/api/dashboard/${DASHBOARD_ID}`,
-    ({ options }) => {
-      const body: unknown = JSON.parse(String(options.body));
-      savedDashboard = {
-        ...savedDashboard,
-        dashcards: parseSavedDashcards(body).map((dashcard) => {
-          const card = checkNotNull(cardsById.get(Number(dashcard.card_id)));
-          return createMockDashboardCard({
-            ...getSavedLayout(dashcard),
-            id: dashcard.id < 0 ? nextDashcardId++ : dashcard.id,
-            dashboard_id: DASHBOARD_ID,
-            card_id: card.id,
-            card,
-            series: getSeriesCardIds(dashcard.series).map((id) =>
-              checkNotNull(cardsById.get(id)),
-            ),
-            visualization_settings: isObject(dashcard.visualization_settings)
-              ? { ...dashcard.visualization_settings }
-              : {},
-          });
-        }),
-      };
-      return savedDashboard;
-    },
-    { name: "save-dashboard" },
-  );
+  const { getDashboard } = setupDashboardStoreEndpoints(initialDashboard, {
+    updateDashboard: (savedDashboard, body) => ({
+      ...savedDashboard,
+      dashcards: parseSavedDashcards(body).map((dashcard) => {
+        const card = checkNotNull(cardsById.get(Number(dashcard.card_id)));
+        return createMockDashboardCard({
+          ...getSavedLayout(dashcard),
+          id: dashcard.id < 0 ? nextDashcardId++ : dashcard.id,
+          dashboard_id: DASHBOARD_ID,
+          card_id: card.id,
+          card,
+          series: getSeriesCardIds(dashcard.series).map((id) =>
+            checkNotNull(cardsById.get(id)),
+          ),
+          visualization_settings: isObject(dashcard.visualization_settings)
+            ? { ...dashcard.visualization_settings }
+            : {},
+        });
+      }),
+    }),
+  });
+  setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ dashcardId, cardId }) => {
+    const dashcard = getDashboard().dashcards.find(
+      ({ id }) => id === dashcardId,
+    );
+    const belongsToDashcard =
+      dashcard?.card_id === cardId ||
+      (dashcard &&
+        "series" in dashcard &&
+        dashcard.series?.some(({ id }) => id === cardId));
+    return belongsToDashcard ? (datasets[cardId] ?? 404) : 404;
+  });
 }
 
 function setupEndpoints({
@@ -994,14 +990,7 @@ function setupEndpoints({
     );
   });
 
-  const datasetFor = (cardId: string | undefined) =>
-    datasets[Number(cardId)] ?? { status: 404, body: "Not found" };
-
-  fetchMock.post(
-    "express:/api/card/:cardId/query",
-    ({ expressParams }) => datasetFor(expressParams?.cardId),
-    { name: "card-query" },
-  );
+  setupCardQueriesEndpoint(({ cardId }) => datasets[cardId] ?? 404);
 }
 
 async function renderDashboard() {
@@ -1134,16 +1123,27 @@ async function addDataset(name: string) {
   expect(search).toBeVisible();
   await userEvent.clear(search);
   await userEvent.type(search, name);
+  // The list searches after a debounce and keys its buttons by position. Wait
+  // until it shows only the search results, so that the click lands on them.
   const datasetsList = within(modal).getByTestId("datasets-list");
-  await within(datasetsList).findByText(name);
-  const item = getItemWithText(
-    within(datasetsList).getAllByTestId("swap-dataset-button"),
-    name,
+  const getItems = () =>
+    within(datasetsList).queryAllByTestId("swap-dataset-button");
+  await waitFor(() => {
+    const items = getItems();
+    expect(items.length).toBeGreaterThan(0);
+    expect(
+      items.every((item) =>
+        item.textContent?.toLowerCase().includes(name.toLowerCase()),
+      ),
+    ).toBe(true);
+  });
+  const getItem = () => getItemWithText(getItems(), name);
+  expect(getItem()).toBeVisible();
+  expect(getItem()).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(getItem());
+  await waitFor(() =>
+    expect(getItem()).toHaveAttribute("aria-pressed", "true"),
   );
-  expect(item).toBeVisible();
-  expect(item).toHaveAttribute("aria-pressed", "false");
-  await userEvent.click(item);
-  await waitFor(() => expect(item).toHaveAttribute("aria-pressed", "true"));
   // the data source is added once its query results are in
   await waitFor(() =>
     expect(
@@ -1190,8 +1190,12 @@ function getDataSourceNames(candidateNames: string[]) {
 }
 
 function getSavedDashcards(): SavedDashcard[] {
-  const call = fetchMock.callHistory.lastCall("save-dashboard");
-  return parseSavedDashcards(JSON.parse(String(call?.options.body)));
+  const call = checkNotNull(
+    fetchMock.callHistory.lastCall(`path:/api/dashboard/${DASHBOARD_ID}`, {
+      method: "PUT",
+    }),
+  );
+  return parseSavedDashcards(parseRequestBody(call));
 }
 
 /** The visualizer definition of a dashcard in the last dashboard save */
@@ -1289,30 +1293,6 @@ function getYAxisLabels(chart: HTMLElement) {
   ).map((text) => text.textContent?.trim() ?? "");
 }
 
-/**
- * Shows the ECharts tooltip of a data point of the series drawn in a color.
- * jsdom has no layout for a real hover, so this dispatches the action that a
- * hover triggers, and the chart renders the tooltip with its own formatter.
- */
-async function showChartTooltip(
-  chart: HTMLElement,
-  { seriesColor, dataIndex }: { seriesColor: string; dataIndex: number },
-) {
-  const instance = checkNotNull(getInstanceByDom(chart));
-  const { series } = instance.getOption();
-  const seriesIndex = Array.isArray(series)
-    ? series.findIndex(
-        (option) =>
-          isObject(option.lineStyle) && option.lineStyle.color === seriesColor,
-      )
-    : -1;
-  expect(seriesIndex).toBeGreaterThanOrEqual(0);
-  act(() => {
-    instance.dispatchAction({ type: "showTip", seriesIndex, dataIndex });
-  });
-  return screen.findByTestId("echarts-tooltip");
-}
-
 function getTrendLines(container: HTMLElement) {
   return container.querySelectorAll(
     `path[stroke-width='${TREND_LINE_WIDTH}'][stroke-linejoin='bevel']`,
@@ -1337,81 +1317,15 @@ async function hoverInfoIcon(dashcardId: number) {
   return screen.findByRole("tooltip");
 }
 
-/** zrender element types: "path" for line chart points, "rect" for bars */
-type ChartElementType = "path" | "rect" | "sector";
-
-type ChartElementTarget = {
-  type: ChartElementType;
-  color: string;
-  index: number;
-};
-
-function getChart(dashcard: HTMLElement) {
-  const chartRoot = within(dashcard).getByTestId("chart-container");
-  return checkNotNull(getInstanceByDom(chartRoot));
-}
-
-/**
- * The coordinates of a point that hits a chart element, which zrender finds by
- * geometry rather than by DOM target. Elements of the given type and color are
- * ordered from left to right.
- */
-function getChartElementPoint(
-  dashcard: HTMLElement,
-  { type, color, index }: ChartElementTarget,
-) {
-  const zr = getChart(dashcard).getZr();
-  const elements = zr.storage
-    .getDisplayList()
-    .filter(
-      (element) =>
-        element.type === type &&
-        (element.style.fill === color || element.style.stroke === color),
-    )
-    .map((element) => {
-      const rect = element.getBoundingRect().clone();
-      rect.applyTransform(element.getComputedTransform());
-      return { element, rect };
-    })
-    .sort((a, b) => a.rect.x - b.rect.x);
-  const { element, rect } = checkNotNull(elements.at(index));
-  const STEPS = 20;
-  for (let i = 1; i < STEPS; i++) {
-    for (let j = 1; j < STEPS; j++) {
-      const x = rect.x + (rect.width * i) / STEPS;
-      const y = rect.y + (rect.height * j) / STEPS;
-      if (zr.handler.findHover(x, y).target === element) {
-        return { x, y };
-      }
-    }
-  }
-  throw new Error(`No point hits the ${type} element at ${index}`);
-}
-
-function getChartSurface(dashcard: HTMLElement) {
-  const chartRoot = getChart(dashcard).getDom();
-  return checkNotNull(chartRoot.querySelector("svg"));
-}
-
-function clickChartElement(dashcard: HTMLElement, target: ChartElementTarget) {
-  const { x, y } = getChartElementPoint(dashcard, target);
-  const surface = getChartSurface(dashcard);
-  const coords = { clientX: x, clientY: y };
-  fireEvent.mouseMove(surface, coords);
-  fireEvent.mouseDown(surface, coords);
-  fireEvent.mouseUp(surface, coords);
-  fireEvent.click(surface, coords);
-}
-
 /** Drags across the chart from one element to another */
 function brushChart(
-  dashcard: HTMLElement,
+  chartRoot: HTMLElement,
   from: ChartElementTarget,
   to: ChartElementTarget,
 ) {
-  const start = getChartElementPoint(dashcard, from);
-  const end = getChartElementPoint(dashcard, to);
-  const surface = getChartSurface(dashcard);
+  const start = getChartElementPoint(chartRoot, from);
+  const end = getChartElementPoint(chartRoot, to);
+  const surface = getChartSurface(chartRoot);
   fireEvent.mouseDown(surface, { clientX: start.x, clientY: start.y });
   fireEvent.mouseMove(surface, { clientX: end.x, clientY: end.y });
   fireEvent.mouseUp(surface, { clientX: end.x, clientY: end.y });
@@ -2027,6 +1941,25 @@ describe("DashboardApp > visualizer", () => {
       },
     );
 
+    it("should render dashcard title menu items as links to their questions", async () => {
+      await setup({ dashcards: VISUALIZER_DASHBOARD_DASHCARDS });
+
+      await within(
+        await findDashcard(MULTI_SERIES_LINE_DASHCARD.id),
+      ).findByTestId("legend-caption-title");
+      await clickDashcardTitle(MULTI_SERIES_LINE_DASHCARD.id);
+      const menu = await screen.findByTestId("legend-caption-menu");
+      const menuItem = within(menu).getByRole("menuitem", {
+        name: PRODUCTS_BY_CREATED_AT.name,
+      });
+      await userEvent.hover(menuItem);
+
+      const href = menuItem.getAttribute("href") ?? "";
+      expect(href).toMatch(
+        new RegExp(`^/question/${PRODUCTS_BY_CREATED_AT.id}-`),
+      );
+    });
+
     it("should open the question of a single-series pie chart from the dashcard title", async () => {
       const { router } = await setup({
         dashcards: VISUALIZER_DASHBOARD_DASHCARDS,
@@ -2328,7 +2261,7 @@ describe("DashboardApp > visualizer", () => {
       await renderDashboard();
       await assertBothSeriesShown();
       const queryTargets = fetchMock.callHistory
-        .calls("dashcard-query")
+        .calls()
         .map(({ url }) => new URL(url).pathname);
       for (const card of [ORDERS_BY_CREATED_AT, PRODUCTS_BY_CREATED_AT]) {
         expect(queryTargets).toContain(
@@ -2349,9 +2282,7 @@ describe("DashboardApp > visualizer", () => {
       );
       await addDataset(VIEWS_COLUMN.name);
       expect(
-        fetchMock.callHistory
-          .calls("card-query")
-          .map(({ url }) => new URL(url).pathname),
+        fetchMock.callHistory.calls().map(({ url }) => new URL(url).pathname),
       ).toContain(`/api/card/${VIEWS_COLUMN.id}/query`);
       await userEvent.click(
         within(modal).getByRole("button", { name: "Done" }),
@@ -2699,6 +2630,90 @@ describe("DashboardApp > visualizer", () => {
       );
     });
 
+    it("should preview dashcard whose question renamed mapped column as table (metabase#69310)", async () => {
+      const renamedMetricQuestion = createMockCard({
+        id: 44,
+        name: "Renamed metric question",
+        display: "line",
+        dataset_query: STRUCTURED_QUERY,
+      });
+      const renamedMetricColumn = createMockNumericColumn({
+        id: undefined,
+        name: "My Metric (v2)",
+        display_name: "My Metric (v2)",
+        source: "aggregation",
+      });
+      const staleMappingDashcard = createMockVisualizerDashboardCard({
+        id: 45,
+        dashboard_id: DASHBOARD_ID,
+        card_id: renamedMetricQuestion.id,
+        card: renamedMetricQuestion,
+        series: [],
+        size_x: 16,
+        size_y: 10,
+        visualization_settings: {
+          visualization: {
+            display: "line",
+            columnValuesMapping: {
+              COLUMN_1: [
+                columnRef("COLUMN_1", "CREATED_AT", renamedMetricQuestion),
+              ],
+              COLUMN_2: [
+                columnRef("COLUMN_2", "My Metric", renamedMetricQuestion),
+              ],
+            },
+            settings: {
+              "graph.dimensions": ["COLUMN_1"],
+              "graph.metrics": ["COLUMN_2"],
+            },
+          },
+        },
+      });
+      await setup({
+        dashcards: [staleMappingDashcard],
+        cards: [...CARDS, renamedMetricQuestion],
+        datasets: {
+          ...DATASETS,
+          [renamedMetricQuestion.id]: createMockDataset({
+            data: createMockDatasetData({
+              cols: [createdAtColumn(ORDERS.CREATED_AT), renamedMetricColumn],
+              rows: [
+                ["2024-01-01T00:00:00Z", 0.1],
+                ["2024-02-01T00:00:00Z", 0.2],
+              ],
+            }),
+          }),
+        },
+      });
+
+      expect(
+        await within(getDashcard(staleMappingDashcard.id)).findByText(
+          "Some columns are missing, this card might not render correctly.",
+        ),
+      ).toBeInTheDocument();
+
+      await editDashboard();
+      const modal = await openVisualizer(
+        staleMappingDashcard.id,
+        "Edit visualization",
+      );
+      mockGetBoundingClientRect({ width: 800, height: 600 });
+      await userEvent.click(
+        within(modal).getByTestId("visualizer-view-as-table-button"),
+      );
+      const preview = await screen.findByTestId(
+        "visualizer-tabular-preview-modal",
+      );
+      expect(
+        await within(preview).findByRole("columnheader", {
+          name: /^Created At: Month$/,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(preview).queryByRole("columnheader", { name: /My Metric/ }),
+      ).not.toBeInTheDocument();
+    });
+
     // Remove .failing once a failed series no longer hides "Edit visualization"
     it.failing(
       "should edit a dashcard whose added question fails to run (metabase#22265)",
@@ -2750,7 +2765,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(MULTI_SERIES_LINE_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "path",
         color: PRODUCTS_LINE_COLOR,
         index: 1,
@@ -2773,7 +2788,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(MULTI_SERIES_LINE_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "path",
         color: ORDERS_COLOR,
         index: 1,
@@ -2823,7 +2838,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(MULTI_SERIES_BAR_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "rect",
         color: ORDERS_COLOR,
         index: 1,
@@ -2846,7 +2861,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(MULTI_SERIES_BAR_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "rect",
         color: PRODUCTS_BAR_COLOR,
         index: 2,
@@ -2869,7 +2884,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(PIE_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "sector",
         color: "#F9D45C",
         index: 0,
@@ -2927,14 +2942,14 @@ describe("DashboardApp > visualizer", () => {
       await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
       brushChart(
-        multiSeries,
+        getChartRoot(multiSeries),
         { type: "path", color: ORDERS_COLOR, index: 1 },
         { type: "path", color: ORDERS_COLOR, index: 2 },
       );
       expect(router.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
 
       brushChart(
-        singleSeries,
+        getChartRoot(singleSeries),
         { type: "rect", color: ORDERS_COLOR, index: 4 },
         { type: "rect", color: ORDERS_COLOR, index: 10 },
       );
@@ -3300,12 +3315,9 @@ describe("DashboardApp > visualizer", () => {
         "Created At: Year": true,
         "Product → Category": true,
       });
-      // a series for each category, and one for the subtotal rows
+      // A series for each category, without subtotal rows.
       await waitFor(() =>
-        expect(getLegendItemNames(modal)).toEqual([
-          ...PIVOT_CATEGORIES,
-          "(empty)",
-        ]),
+        expect(getLegendItemNames(modal)).toEqual(PIVOT_CATEGORIES),
       );
       expect(getWellItems("vertical-well")).toEqual(["Count"]);
       expect(getWellItems("horizontal-well")).toEqual([
@@ -3320,7 +3332,7 @@ describe("DashboardApp > visualizer", () => {
         "Created At: Year": true,
         "Product → Category": true,
       });
-      expect(getLegendItemNames(modal)).toHaveLength(5);
+      expect(getLegendItemNames(modal)).toHaveLength(PIVOT_CATEGORIES.length);
       expect(getWellItems("vertical-well")).toEqual([
         "Count",
         "Average of Quantity",
@@ -3592,16 +3604,278 @@ describe("DashboardApp > visualizer", () => {
       }
 
       // hover the 6th point, as the e2e test did; the tooltip lists both series
-      const tooltip = await showChartTooltip(getChart(), {
-        seriesColor: HOVERED_SERIES_COLOR,
-        dataIndex: 5,
+      await hoverChartElement(getChart(), {
+        type: "path",
+        color: HOVERED_SERIES_COLOR,
+        index: 5,
       });
+      const tooltip = await findShownTooltip();
       const addedSeriesRow = checkNotNull(
         within(tooltip)
           .getAllByRole("row")
           .find((row) => within(row).queryByText(TAX_OVER_TOTAL.name) != null),
       );
       expect(within(addedSeriesRow).getByText("5.2%")).toBeInTheDocument();
+    });
+  });
+
+  describe("tooltips and legends of question dashcards", () => {
+    const yearColumn = breakoutColumn(
+      createMockDatetimeColumn({
+        id: ORDERS.CREATED_AT,
+        name: "CREATED_AT",
+        display_name: "Created At: Year",
+        unit: "year",
+        field_ref: ["field", ORDERS.CREATED_AT, { "temporal-unit": "year" }],
+      }),
+    );
+    const aggregationColumn = (name: string, displayName: string, index = 0) =>
+      createMockNumericColumn({
+        id: undefined,
+        name,
+        display_name: displayName,
+        field_ref: ["aggregation", index],
+        base_type: "type/Float",
+        effective_type: "type/Float",
+        source: "aggregation",
+      });
+    const YEARS = ["2025", "2026", "2027"].map(
+      (year) => `${year}-01-01T00:00:00Z`,
+    );
+    const yearlyDataset = (columns: DatasetColumn[], values: number[][]) =>
+      createMockDataset({
+        data: createMockDatasetData({
+          cols: [yearColumn, ...columns],
+          rows: YEARS.map((year, index) => [year, ...values[index]]),
+        }),
+      });
+    const yearlyCard = (
+      id: number,
+      name: string,
+      display: "line" | "bar",
+      metrics: string[],
+    ) =>
+      createMockCard({
+        id,
+        name,
+        display,
+        dataset_query: STRUCTURED_QUERY,
+        visualization_settings: {
+          "graph.dimensions": ["CREATED_AT"],
+          "graph.metrics": metrics,
+        },
+      });
+
+    const SUM_OF_TOTAL_LINE = yearlyCard(70, "Q1", "line", ["sum"]);
+    const SUM_OF_TOTAL_BAR = yearlyCard(71, "Q1", "bar", ["sum"]);
+    const AVG_OF_TOTAL_BAR = yearlyCard(72, "Q2", "bar", ["avg"]);
+    const AVG_TOTAL_CUM_SUM_QUANTITY_LINE = yearlyCard(73, "Q1", "line", [
+      "avg",
+      "sum",
+    ]);
+    const SUM_OF_TOTAL_DATASET = yearlyDataset(
+      [aggregationColumn("sum", "Sum of Total")],
+      [[42156.87], [205256.02], [351986.79]],
+    );
+    const TOOLTIP_CARDS = [
+      SUM_OF_TOTAL_LINE,
+      SUM_OF_TOTAL_BAR,
+      AVG_OF_TOTAL_BAR,
+      AVG_TOTAL_CUM_SUM_QUANTITY_LINE,
+    ];
+    const TOOLTIP_DATASETS: Record<CardId, Dataset> = {
+      [SUM_OF_TOTAL_LINE.id]: SUM_OF_TOTAL_DATASET,
+      [SUM_OF_TOTAL_BAR.id]: SUM_OF_TOTAL_DATASET,
+      [AVG_OF_TOTAL_BAR.id]: yearlyDataset(
+        [aggregationColumn("avg", "Average of Total")],
+        [[56.6649], [56.8551], [57.1]],
+      ),
+      [AVG_TOTAL_CUM_SUM_QUANTITY_LINE.id]: yearlyDataset(
+        [
+          aggregationColumn("avg", "Average of Total"),
+          aggregationColumn("sum", "Cumulative sum of Quantity", 1),
+        ],
+        [
+          [56.6649, 3236],
+          [56.8551, 17587],
+          [57.1, 35000],
+        ],
+      ),
+    };
+
+    const questionDashcard = (card: Card, series: Card[] = []) =>
+      createMockDashboardCard({
+        id: 80,
+        dashboard_id: DASHBOARD_ID,
+        card_id: card.id,
+        card,
+        series,
+        size_x: 24,
+        size_y: 12,
+      });
+
+    it.each([
+      {
+        name: "a single series line chart",
+        dashcard: questionDashcard(SUM_OF_TOTAL_LINE),
+        renames: [["Sum of Total", "Custom"]],
+        target: { type: "path" as const, color: "#88BF4D", index: 1 },
+        rows: ["#88BF4D | Custom | 205,256.02 | +386.89%"],
+        seriesSettings: { COLUMN_2: { title: "Custom" } },
+      },
+      {
+        name: "a multi-series line chart",
+        dashcard: questionDashcard(AVG_TOTAL_CUM_SUM_QUANTITY_LINE),
+        renames: [
+          ["Average of Total", "Custom 1"],
+          ["Cumulative sum of Quantity", "Custom 2"],
+        ],
+        target: { type: "path" as const, color: "#A989C5", index: 1 },
+        rows: [
+          "#A989C5 | Custom 1 | 56.86 | +0.34%",
+          "#88BF4D | Custom 2 | 17,587 | +443.48%",
+        ],
+        seriesSettings: {
+          COLUMN_2: { title: "Custom 1" },
+          COLUMN_3: { title: "Custom 2" },
+        },
+      },
+      {
+        name: "a single series bar chart",
+        dashcard: questionDashcard(SUM_OF_TOTAL_BAR),
+        renames: [["Sum of Total", "Custom"]],
+        target: { type: "rect" as const, color: "#88BF4D", index: 1 },
+        rows: ["#88BF4D | Custom | 205,256.02 | +386.89%"],
+        seriesSettings: { COLUMN_2: { title: "Custom" } },
+      },
+      {
+        name: "a bar chart with an added series",
+        dashcard: questionDashcard(SUM_OF_TOTAL_BAR, [AVG_OF_TOTAL_BAR]),
+        renames: [
+          ["Q1", "Custom Q1"],
+          ["Q2", "Custom Q2"],
+        ],
+        target: { type: "rect" as const, color: "#88BF4D", index: 1 },
+        rows: [
+          "#88BF4D | Custom Q1 | 205,256.02 | +386.89%",
+          "#A989C5 | Custom Q2 | 56.86 | +0.34%",
+        ],
+        // an added series keeps its settings under its card's name
+        seriesSettings: {
+          COLUMN_2: { title: "Custom Q1" },
+          Q2: { title: "Custom Q2" },
+        },
+      },
+    ])(
+      "should show the series titles edited in the visualizer in the tooltips of $name",
+      async ({ dashcard, renames, target, rows, seriesSettings }) => {
+        await setup({
+          dashcards: [dashcard],
+          cards: TOOLTIP_CARDS,
+          datasets: TOOLTIP_DATASETS,
+        });
+        await editDashboard();
+        const modal = await openVisualizer(
+          dashcard.id,
+          "Visualize another way",
+        );
+        await userEvent.click(
+          within(modal).getByRole("button", { name: "Settings" }),
+        );
+        const seriesNames = within(modal).getAllByTestId("series-name-input");
+        expect(seriesNames.map((input) => input.getAttribute("value"))).toEqual(
+          renames.map(([originalName]) => originalName),
+        );
+        for (const [index, [, newName]] of renames.entries()) {
+          await userEvent.clear(seriesNames[index]);
+          await userEvent.type(seriesNames[index], newName);
+          await userEvent.tab();
+        }
+        await saveVisualizer();
+        await saveDashboard();
+
+        const chart = getChartRoot(await findDashcard(dashcard.id));
+        await hoverChartElement(chart, target);
+        await expectTooltip({ header: "2026", rows });
+        expect(getSavedVisualization(dashcard.id)).toMatchObject({
+          settings: { series_settings: seriesSettings },
+        });
+      },
+    );
+
+    it("should hide the tooltip of a cartesian chart while its click actions are open", async () => {
+      // drills need the field refs of the backend
+      await setup({
+        dashcards: [MULTI_SERIES_LINE_DASHCARD],
+        datasets: DATASETS_WITH_FIELD_REFS,
+      });
+      const dashcardElement = await findDashcard(MULTI_SERIES_LINE_DASHCARD.id);
+      const target = { type: "path" as const, color: "#509EE3", index: 1 };
+      await hoverChartElement(getChartRoot(dashcardElement), target);
+
+      clickChartElement(getChartRoot(dashcardElement), target);
+      expect(await findClickActions()).toBeInTheDocument();
+      await waitFor(() => expect(queryShownTooltips()).toHaveLength(0));
+
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("click-actions-view"),
+        ).not.toBeInTheDocument(),
+      );
+    });
+
+    it("should let users hide series in the legend of a dashcard, but not while editing the dashboard", async () => {
+      const dashcard = questionDashcard(ORDERS_BY_CREATED_AT_AND_CATEGORY);
+      const GADGET_COLOR = "#F9D45C";
+      await setup({
+        dashcards: [dashcard],
+        cards: CARTESIAN_CARDS,
+        datasets: CARTESIAN_DATASETS,
+      });
+      const getGadgetItem = (container: HTMLElement) =>
+        checkNotNull(
+          within(container)
+            .getAllByTestId("legend-item")
+            .find((item) => within(item).queryByText("Gadget") != null),
+        );
+      const countGadgetPoints = (container: HTMLElement) =>
+        countChartElements(getChartRoot(container), {
+          type: "path",
+          color: GADGET_COLOR,
+        });
+
+      const dashcardElement = await findDashcardWithLegend(dashcard.id);
+      await waitFor(() => expect(countGadgetPoints(dashcardElement)).toBe(2));
+      await userEvent.click(
+        within(getGadgetItem(dashcardElement)).getByRole("button", {
+          name: "Hide series",
+        }),
+      );
+      await waitFor(() => expect(countGadgetPoints(dashcardElement)).toBe(0));
+      await userEvent.click(
+        within(getGadgetItem(dashcardElement)).getByRole("button", {
+          name: "Show series",
+        }),
+      );
+      await waitFor(() => expect(countGadgetPoints(dashcardElement)).toBe(2));
+
+      await editDashboard();
+      expect(
+        within(getGadgetItem(getDashcard(dashcard.id))).queryByRole("button", {
+          name: "Hide series",
+        }),
+      ).not.toBeInTheDocument();
+
+      const modal = await openVisualizer(dashcard.id, "Visualize another way");
+      const modalGadgetItem = getGadgetItem(modal);
+      expect(
+        within(modalGadgetItem).queryByRole("button", { name: "Hide series" }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        within(modalGadgetItem).getByTestId("legend-item-dot"),
+      );
+      await waitFor(() => expect(countGadgetPoints(modal)).toBe(2));
     });
   });
 

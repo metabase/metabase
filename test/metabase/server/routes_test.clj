@@ -151,3 +151,16 @@
           (let [response (get-static-asset 200 {"if-modified-since" held})]
             (is (= 200 (:status response)))
             (is (not (str/blank? (body-text (:body response)))))))))))
+
+(deftest permission-preview-content-through-routes-test
+  (mt/with-dynamic-fn-redefs [index/embed (fn [_request respond _raise] (respond {:status 200 :body "EMBED"}))]
+    (binding [client/*url-prefix* ""]
+      (testing "an admin's session gets the page with the preview's frame rules, even with the Embedding SDK off"
+        (mt/with-premium-features #{}
+          (mt/with-temporary-setting-values [enable-embedding-sdk     false
+                                             enable-embedding-modular false]
+            (let [{:keys [body headers]} (mt/user-http-request-full-response
+                                          :crowberto :get 200 "embed/permission-preview-content/question/1")]
+              (is (= "EMBED" body))
+              (is (= "SAMEORIGIN" (get headers "X-Frame-Options")))
+              (is (str/includes? (get headers "Content-Security-Policy") "frame-ancestors 'self'")))))))))

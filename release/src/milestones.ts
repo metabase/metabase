@@ -1,10 +1,15 @@
-import { getIssueWithCache, getMilestones } from "./github";
+import {
+  type IssueSummary,
+  getIssueWithCache,
+  getMilestones,
+  prefetchIssues,
+} from "./github";
 import {
   getBackportSourcePRNumber,
   getLinkedIssues,
   getPRsFromCommitMessage,
 } from "./linked-issues";
-import type { GithubProps, Issue, Milestone } from "./types";
+import type { GithubProps, Milestone } from "./types";
 import {
   getMajorVersion,
   getVersionFromReleaseBranch,
@@ -12,14 +17,14 @@ import {
   versionSort,
 } from "./version-helpers";
 
-function isBackport(pullRequest: Issue) {
+function isBackport(pullRequest: IssueSummary) {
   return (
     pullRequest.title.includes("backport") ||
     hasLabel(pullRequest, "was-backport")
   );
 }
 
-function hasLabel(issue: Issue, labelName: string) {
+function hasLabel(issue: IssueSummary, labelName: string) {
   return (
     Array.isArray(issue.labels) &&
     issue.labels.some((label) => label.name === labelName)
@@ -207,6 +212,8 @@ export async function setMilestoneForCommits({
 
   console.log(`Checking ${PRsToCheck.length} PRs for issues to tag`);
 
+  await prefetchIssues({ github, owner, repo, issueNumbers: PRsToCheck });
+
   const issuesToTag = [];
 
   for (const prNumber of PRsToCheck) {
@@ -226,6 +233,13 @@ export async function setMilestoneForCommits({
   console.log(
     `Tagging ${uniqueIssuesToTag.length} issues with milestone ${nextMilestone.title}`,
   );
+
+  await prefetchIssues({
+    github,
+    owner,
+    repo,
+    issueNumbers: uniqueIssuesToTag,
+  });
 
   for (const issueNumber of uniqueIssuesToTag) {
     // for loop to avoid rate limiting

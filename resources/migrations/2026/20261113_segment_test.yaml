@@ -5,6 +5,7 @@
 databaseChangeLog:
   - changeSet:
       id: lcbmfh
+      validCheckSum: ANY
       author: galdre
       comment: Add segment_test
       changes:
@@ -75,6 +76,10 @@ databaseChangeLog:
                   defaultValueComputed: current_timestamp
                   constraints:
                     nullable: false
+              - column:
+                  name: now
+                  type: ${timestamp_type}
+                  remarks: The moment the segment reads as the current time when the test compiles it, or null for the real clock
 
   - changeSet:
       id: s68bl9

@@ -28,4 +28,15 @@ describe("Help (OSS)", () => {
       fetchMock.callHistory.calls("path:/api/ee/support-access-grant"),
     ).toHaveLength(0);
   });
+
+  it("does not show the troubleshooting chat", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("link", { name: /Get help/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: /Troubleshoot with/ }),
+    ).not.toBeInTheDocument();
+  });
 });

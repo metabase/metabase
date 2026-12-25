@@ -11,7 +11,7 @@ type GdriveConnectionModalProps = {
 };
 
 type GdriveAddDataPanelProps = {
-  onAddDataModalClose: () => void;
+  onClose: () => void;
 };
 
 const getDefaultPluginUploadManagement = () => ({

@@ -35,6 +35,12 @@
   (or (nil? tenant-id)
       (tenants.db/active-tenant-exists? tenant-id)))
 
+(defenterprise tenants-by-ids
+  "A map from the id of each Tenant with an id in `tenant-ids` to its `:name` and `:is_active`."
+  :feature :tenants
+  [tenant-ids]
+  (tenants.db/tenant-names-and-states (set tenant-ids)))
+
 (defenterprise create-tenant!
   "Creates a tenant"
   :feature :tenants

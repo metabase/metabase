@@ -1,0 +1,733 @@
+const { H } = cy;
+import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
+import type {
+  DashboardDetails,
+  NativeQuestionDetails,
+  StructuredQuestionDetails,
+} from "e2e/support/helpers";
+import type {
+  Card,
+  Dashboard,
+  DashboardParameterMapping,
+  Parameter,
+} from "metabase-types/api";
+
+const { ORDERS, ORDERS_ID, PRODUCTS } = SAMPLE_DATABASE;
+
+const dashboardDetails: DashboardDetails = {
+  name: "Test Dashboard",
+};
+
+const singleBreakoutQuestionDetails = {
+  name: "Single breakout",
+  display: "table",
+  query: {
+    "source-table": ORDERS_ID,
+    aggregation: [["count"]],
+    breakout: [["field", ORDERS.CREATED_AT, { "temporal-unit": "month" }]],
+  },
+} satisfies StructuredQuestionDetails;
+
+const multiBreakoutQuestionDetails = {
+  name: "Multiple breakouts",
+  display: "table",
+  query: {
+    "source-table": ORDERS_ID,
+    aggregation: [["count"]],
+    breakout: [
+      ["field", ORDERS.CREATED_AT, { "temporal-unit": "month" }],
+      [
+        "field",
+        PRODUCTS.CREATED_AT,
+        { "temporal-unit": "year", "source-field": ORDERS.PRODUCT_ID },
+      ],
+    ],
+  },
+} satisfies StructuredQuestionDetails;
+
+const multiStageQuestionDetails = {
+  name: "Multiple stages",
+  display: "table",
+  query: {
+    "source-query": {
+      "source-table": ORDERS_ID,
+      aggregation: [["count"]],
+      breakout: [
+        [
+          "field",
+          ORDERS.CREATED_AT,
+          {
+            "base-type": "type/DateTime",
+            "temporal-unit": "month",
+          },
+        ],
+      ],
+    },
+    filter: [">", ["field", "count", { "base-type": "type/Integer" }], 2],
+    aggregation: [["avg", ["field", "count", { "base-type": "type/Integer" }]]],
+    breakout: [
+      [
+        "field",
+        "CREATED_AT",
+        { "base-type": "type/DateTime", "temporal-unit": "year" },
+      ],
+    ],
+  },
+} satisfies StructuredQuestionDetails;
+
+const expressionBreakoutQuestionDetails = {
+  name: "Breakout by expression",
+  display: "table",
+  query: {
+    "source-table": ORDERS_ID,
+    aggregation: [["count"]],
+    expressions: {
+      Date: [
+        "datetime-add",
+        ["field", ORDERS.CREATED_AT, { "base-type": "type/DateTime" }],
+        1,
+        "day",
+      ],
+    },
+    breakout: [
+      [
+        "expression",
+        "Date",
+        { "base-type": "type/DateTime", "temporal-unit": "day" },
+      ],
+    ],
+  },
+} satisfies StructuredQuestionDetails;
+
+const nativeUnitQuestionDetails = {
+  name: "SQL units",
+  display: "table",
+  native: {
+    query:
+      "SELECT 'month' AS UNIT " +
+      "UNION ALL SELECT 'year' AS UNIT " +
+      "UNION ALL SELECT 'quarter' AS UNIT " +
+      "UNION ALL SELECT 'invalid' AS UNIT",
+  },
+} satisfies NativeQuestionDetails;
+
+const nativeTimeQuestionDetails = {
+  name: "SQL time",
+  display: "table",
+  native: {
+    query: "SELECT CAST('10:00' AS TIME) AS TIME",
+  },
+} satisfies NativeQuestionDetails;
+
+const nativeTemporalUnitQuestionDetails = {
+  name: "Saved question with time grouping",
+  native: {
+    query: `
+  SELECT
+    count(*),
+    {{unit}} as unit
+  FROM
+    ORDERS
+  GROUP BY
+    unit
+  `,
+    "template-tags": {
+      unit: {
+        type: "temporal-unit",
+        name: "unit",
+        id: "eb345703-001c-4b2a-b7d5-71cb3efe4beb",
+        "display-name": "Unit",
+        "field-id": ORDERS.CREATED_AT,
+        required: true,
+      },
+    },
+  },
+} satisfies NativeQuestionDetails;
+
+const getNativeTimeQuestionBasedQuestionDetails = (
+  card: Card,
+): StructuredQuestionDetails => ({
+  query: {
+    "source-table": `card__${card.id}`,
+    aggregation: [["count"]],
+    breakout: [["field", "TIME", { "base-type": "type/Time" }]],
+  },
+});
+
+const parameterDetails: Parameter = {
+  id: "1",
+  name: "Time grouping",
+  slug: "unit_of_time",
+  type: "temporal-unit",
+  sectionId: "temporal-unit",
+};
+
+const getParameterMapping = (card: Card): DashboardParameterMapping => ({
+  card_id: card.id,
+  parameter_id: parameterDetails.id,
+  target: [
+    "dimension",
+    [
+      "field",
+      ORDERS.CREATED_AT,
+      {
+        "base-type": "type/DateTime",
+        "temporal-unit": "month",
+      },
+    ],
+  ],
+});
+
+// The UI of temporal unit parameters (mapping options, click behavior targets,
+// auto-wiring, parameter settings and url values) is covered by Jest in
+// DashCardCardParameterMapper.unit.spec.tsx, ClickBehaviorSidebar.unit.spec.tsx
+// and DashboardApp.temporal-unit-parameters.unit.spec.tsx. These tests keep
+// what needs the real backend: the breakout of the query results, drill-thru,
+// click behaviors across dashboards, permissions and query errors.
+describe("scenarios > dashboard > temporal unit parameters", () => {
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsNormalUser();
+
+    cy.intercept("POST", "/api/dashboard/*/dashcard/*/card/*/query").as(
+      "cardQuery",
+    );
+    cy.intercept("GET", "/api/card/*/query_metadata").as("queryMetadata");
+  });
+
+  describe("mapping targets", () => {
+    it("should connect a parameter to a question and drill thru", () => {
+      H.createQuestion(singleBreakoutQuestionDetails);
+      H.createQuestion(multiBreakoutQuestionDetails);
+      H.createQuestion(multiStageQuestionDetails);
+      H.createQuestion(expressionBreakoutQuestionDetails);
+      H.createDashboard(dashboardDetails).then(({ body: dashboard }) =>
+        H.visitDashboard(dashboard.id),
+      );
+      H.editDashboard();
+      addTemporalUnitParameter();
+
+      cy.log("single breakout");
+      addQuestion(singleBreakoutQuestionDetails.name);
+      H.ensureDashboardCardHasText("April 2025");
+      cy.wait("@queryMetadata");
+      editParameter(parameterDetails.name);
+      H.getDashboardCard().findByText("Select…").click();
+      H.popover().findByText("Created At: Month").click();
+      H.saveDashboard();
+
+      cy.wait("@cardQuery");
+      H.ensureDashboardCardHasText("April 2025");
+      H.filterWidget().click();
+      H.popover().findByText("Year").click();
+      H.getDashboardCard().within(() => {
+        cy.findByText("Created At: Year").should("be.visible");
+        cy.findByText(singleBreakoutQuestionDetails.name).click();
+      });
+      H.tableInteractive().findByText("Created At: Year").should("be.visible");
+      backToDashboard();
+      H.editDashboard();
+      removeQuestion();
+
+      cy.log("multiple breakouts");
+      addQuestion(multiBreakoutQuestionDetails.name);
+      editParameter(parameterDetails.name);
+      H.getDashboardCard().findByText("Select…").click();
+      H.popover()
+        .findAllByText("Created At: Month")
+        .should("have.length", 1)
+        .eq(0)
+        .click();
+      H.saveDashboard();
+      cy.wait("@cardQuery");
+      H.ensureDashboardCardHasText("Created At: Year");
+      H.filterWidget().click();
+      H.popover().findByText("Quarter").click();
+      H.getDashboardCard().within(() => {
+        cy.findByText("Q2 2025").should("be.visible");
+        cy.findByText(multiBreakoutQuestionDetails.name).click();
+      });
+      H.tableInteractive()
+        .findByText("Created At: Quarter")
+        .should("be.visible");
+      backToDashboard();
+      H.editDashboard();
+      removeQuestion();
+
+      cy.log("multiple stages");
+      addQuestion(multiStageQuestionDetails.name);
+      editParameter(parameterDetails.name);
+      H.getDashboardCard().findByText("Select…").click();
+      H.popover().findByText("Created At: Month: Year").click();
+      H.saveDashboard();
+      H.filterWidget().click();
+      H.popover().findByText("Quarter").click();
+      H.getDashboardCard().within(() => {
+        cy.findByText("Created At: Quarter").should("be.visible");
+        cy.findByText(multiStageQuestionDetails.name).click();
+      });
+      H.tableInteractive()
+        .findByText("Created At: Quarter")
+        .should("be.visible");
+      backToDashboard();
+      H.editDashboard();
+      removeQuestion();
+
+      cy.log("breakout by expression");
+      addQuestion(expressionBreakoutQuestionDetails.name);
+      editParameter(parameterDetails.name);
+      H.getDashboardCard().findByText("Select…").click();
+      H.popover().findByText("Date: Day").click();
+      H.saveDashboard();
+      H.filterWidget().click();
+      H.popover().findByText("Quarter").click();
+      H.getDashboardCard().within(() => {
+        cy.findByText("Date: Quarter").should("be.visible");
+        cy.findByText(expressionBreakoutQuestionDetails.name).click();
+      });
+      H.tableInteractive().findByText("Date: Quarter").should("be.visible");
+    });
+
+    it("should connect a parameter to a metric", () => {
+      H.createQuestion({
+        ...singleBreakoutQuestionDetails,
+        type: "metric",
+      }).then(({ body: metric }) => {
+        cy.request("GET", `/api/metric/${metric.id}`);
+      });
+      H.createDashboard(dashboardDetails).then(({ body: dashboard }) =>
+        H.visitDashboard(dashboard.id),
+      );
+      H.editDashboard();
+      addTemporalUnitParameter();
+
+      addQuestion(singleBreakoutQuestionDetails.name);
+      editParameter(parameterDetails.name);
+      H.getDashboardCard().findByText("Select…").click();
+      H.popover().findByText("Created At").click();
+      H.saveDashboard();
+      H.filterWidget().click();
+      H.popover().findByText("Year").click();
+      H.getDashboardCard().within(() => {
+        cy.findByText("Created At: Year").should("be.visible");
+        cy.findByText(singleBreakoutQuestionDetails.name).click();
+      });
+      H.queryBuilderHeader()
+        .findByText(`${singleBreakoutQuestionDetails.name} by Created At: Year`)
+        .should("be.visible");
+    });
+
+    it("should connect multiple parameters to a card with multiple breakouts and drill thru", () => {
+      H.createQuestion({
+        ...multiBreakoutQuestionDetails,
+        visualization_settings: {
+          "table.pivot": true,
+          "table.pivot_column": "CREATED_AT_2",
+        },
+      });
+      H.createDashboard(dashboardDetails).then(({ body: dashboard }) =>
+        H.visitDashboard(dashboard.id),
+      );
+
+      H.editDashboard();
+      addQuestion(multiBreakoutQuestionDetails.name);
+      addTemporalUnitParameter();
+      H.getDashboardCard().findByText("Select…").click();
+      H.popover().findAllByText("Created At: Month").eq(0).click();
+      addTemporalUnitParameter();
+      H.getDashboardCard().findByText("Select…").click();
+      H.popover().findAllByText("Created At: Year").click();
+      H.saveDashboard();
+
+      H.filterWidget().eq(0).click();
+      H.popover().findByText("Year").click();
+      H.filterWidget().eq(1).click();
+      H.popover().findByText("Week").click();
+      // Expect these dates to change when we shift years in the Sample Database
+      H.getDashboardCard().within(() => {
+        cy.findByText("Created At: Year").should("be.visible");
+        cy.findByText("April 27, 2025").should("be.visible");
+        cy.findByText("May 4, 2025").should("be.visible");
+        cy.findByText(multiBreakoutQuestionDetails.name).click();
+      });
+      H.appBar()
+        .should("contain.text", "Started from")
+        .should("contain.text", multiBreakoutQuestionDetails.name);
+      H.tableInteractive().within(() => {
+        cy.findByText("Created At: Year").should("be.visible");
+        cy.findByText("April 27, 2025").should("be.visible");
+      });
+    });
+
+    it("should connect multiple parameters to the same column in a card and drill thru", () => {
+      H.createQuestion(singleBreakoutQuestionDetails);
+      H.createDashboard(dashboardDetails).then(({ body: dashboard }) =>
+        H.visitDashboard(dashboard.id),
+      );
+
+      H.editDashboard();
+      addQuestion(singleBreakoutQuestionDetails.name);
+      addTemporalUnitParameter();
+      H.selectDashboardFilter(H.getDashboardCard(), "Created At");
+      addTemporalUnitParameter();
+      H.selectDashboardFilter(H.getDashboardCard(), "Created At");
+      H.saveDashboard();
+
+      H.filterWidget().eq(0).click();
+      H.popover().findByText("Quarter").click();
+      H.filterWidget().eq(1).click();
+      H.popover().findByText("Year").click();
+      H.getDashboardCard().within(() => {
+        // the card applies the first parameter, the drill applies the last one
+        cy.findByText("Created At: Quarter").should("be.visible");
+        cy.findByText("Q2 2025").should("be.visible");
+        cy.findByText(singleBreakoutQuestionDetails.name).click();
+      });
+      H.appBar()
+        .should("contain.text", "Started from")
+        .should("contain.text", singleBreakoutQuestionDetails.name);
+      H.tableInteractive().within(() => {
+        cy.findByText("Created At: Year").should("be.visible");
+        cy.findByText("2025").should("be.visible");
+      });
+    });
+
+    it("should connect a parameter to multiple questions within a dashcard and drill thru", () => {
+      createDashboardWithMultiSeriesCard().then((dashboard) =>
+        H.visitDashboard(dashboard.id),
+      );
+
+      H.editDashboard();
+      addTemporalUnitParameter();
+      H.getDashboardCard()
+        .findAllByText("Select…")
+        .should("have.length", 2)
+        .eq(0)
+        .click();
+      H.popover().findByText("Created At: Month").click();
+      H.getDashboardCard().findByText("Select…").click();
+      H.popover().findByText("Created At: Month").click();
+      H.saveDashboard();
+
+      H.filterWidget().click();
+      H.popover().findByText("Quarter").click();
+      H.getDashboardCard().within(() => {
+        cy.findByText("Q1 2026").should("be.visible");
+        cy.findAllByTestId("legend-item").contains("Question 1").click();
+      });
+      H.appBar()
+        .should("contain.text", "Started from")
+        .should("contain.text", "Question 1");
+      H.queryBuilderHeader()
+        .findByText("Count by Created At: Quarter")
+        .should("be.visible");
+      backToDashboard();
+
+      H.getDashboardCard().within(() => {
+        cy.findByText("Q1 2026").should("be.visible");
+        cy.findAllByTestId("legend-item").contains("Question 2").click();
+      });
+      H.appBar()
+        .should("contain.text", "Started from")
+        .should("contain.text", "Question 2");
+      H.queryBuilderHeader()
+        .findByText("Count by Created At: Quarter")
+        .should("be.visible");
+    });
+  });
+
+  describe("click behaviors", () => {
+    it("should pass a temporal unit with 'update dashboard filter' click behavior", () => {
+      createDashboardWithMappedQuestion({
+        extraQuestions: [nativeUnitQuestionDetails],
+      }).then((dashboard) => {
+        cy.wrap(dashboard.id).as("dashboardId");
+        H.visitDashboard(dashboard.id);
+      });
+
+      cy.log("setup a valid click behavior with a text column");
+      H.editDashboard();
+      H.getDashboardCard(1)
+        .findByLabelText("Click behavior")
+        .click({ force: true });
+      H.sidebar().within(() => {
+        cy.findByText("UNIT").click();
+        cy.findByText("Update a dashboard filter").click();
+        cy.findByText(parameterDetails.name).click();
+      });
+      H.popover().findByText("UNIT").click();
+      H.saveDashboard();
+
+      cy.log("verify click behavior with a valid temporal unit");
+
+      // this is done to bypass race condition problem, the root cause for it is
+      // described in `updateDashboardAndCards` from frontend/src/metabase/dashboard/actions/save.js
+      H.visitDashboard("@dashboardId");
+
+      H.getDashboardCard(1).findByText("year").click();
+
+      H.getDashboardCard(0).within(() => {
+        H.tableHeaderColumn("Created At: Year");
+      });
+
+      H.filterWidget().findByText("Year").should("be.visible");
+
+      cy.log("verify that invalid temporal units are ignored");
+      H.getDashboardCard(1).findByText("invalid").click();
+      H.getDashboardCard().within(() => {
+        H.tableHeaderColumn("Created At: Month");
+      });
+      H.filterWidget().within(() => {
+        cy.findByText(parameterDetails.name).should("be.visible");
+        cy.findByText(/invalid/i).should("not.exist");
+      });
+
+      cy.log("verify that recovering from an invalid temporal unit works");
+      H.getDashboardCard(1).findByText("year").click();
+      H.filterWidget().findByText("Year").should("be.visible");
+      H.getDashboardCard(0).within(() => {
+        H.tableHeaderColumn("Created At: Year");
+      });
+    });
+
+    it("should pass a temporal unit with 'custom destination -> dashboard' and 'custom destination -> url' click behaviors", () => {
+      createDashboardWithMappedQuestion({
+        dashboardDetails: {
+          name: "Target dashboard",
+        },
+      }).then((dashboard) => cy.wrap(dashboard.id).as("targetDashboardId"));
+      H.createDashboardWithQuestions({
+        dashboardDetails: {
+          name: "Source dashboard",
+        },
+        questions: [nativeUnitQuestionDetails, nativeUnitQuestionDetails],
+        cards: [{}, { col: 11 }],
+      }).then(({ dashboard }) => cy.wrap(dashboard.id).as("sourceDashboardId"));
+      H.visitDashboard("@sourceDashboardId");
+
+      cy.log("setup dashboard click behavior on the first card");
+      H.editDashboard();
+      H.getDashboardCard(0)
+        .findByLabelText("Click behavior")
+        .click({ force: true });
+      H.sidebar().within(() => {
+        cy.findByText("UNIT").click();
+        cy.findByText("Go to a custom destination").click();
+        cy.findByText("Dashboard").click();
+      });
+      H.modal().findByText("Target dashboard").click();
+      H.sidebar().findByText(parameterDetails.name).click();
+      H.popover().findByText("UNIT").click();
+      H.sidebar().button("Done").click();
+
+      cy.log("setup url click behavior on the second card");
+      H.getDashboardCard(1)
+        .findByLabelText("Click behavior")
+        .click({ force: true });
+      H.sidebar().within(() => {
+        cy.findByText("UNIT").click();
+        cy.findByText("Go to a custom destination").click();
+        cy.findByText("URL").click();
+      });
+      cy.get<number>("@targetDashboardId").then((targetDashboardId) => {
+        H.modal().within(() => {
+          cy.findByPlaceholderText("e.g. http://acme.com/id/{{user_id}}").type(
+            `${Cypress.config("baseUrl")}/dashboard/${targetDashboardId}?${parameterDetails.slug}={{UNIT}}`,
+            { parseSpecialCharSequences: false },
+          );
+          cy.button("Done").click();
+        });
+      });
+      H.saveDashboard();
+
+      cy.log(
+        "dashboard destination: verify that invalid temporal units are ignored",
+      );
+      H.getDashboardCard(0).findByText("invalid").click();
+      H.dashboardHeader().findByText("Target dashboard").should("be.visible");
+      H.filterWidget()
+        .findByText(/invalid/i)
+        .should("not.exist");
+      H.getDashboardCard().findByText("Created At: Month").should("be.visible");
+
+      cy.log(
+        "dashboard destination: verify click behavior with a valid temporal unit",
+      );
+      H.visitDashboard("@sourceDashboardId");
+      H.getDashboardCard(0).findByText("year").click();
+      H.dashboardHeader().findByText("Target dashboard").should("be.visible");
+      H.filterWidget().findByText("Year").should("be.visible");
+      H.getDashboardCard().findByText("Created At: Year").should("be.visible");
+
+      // the target parameter keeps "Year" as the last used value, so this step needs a different unit
+      cy.log(
+        "url destination: verify click behavior with a valid temporal unit",
+      );
+      H.visitDashboard("@sourceDashboardId");
+      H.getDashboardCard(1).findByText("quarter").click();
+      H.dashboardHeader().findByText("Target dashboard").should("be.visible");
+      H.filterWidget().findByText("Quarter").should("be.visible");
+      H.getDashboardCard()
+        .findByText("Created At: Quarter")
+        .should("be.visible");
+
+      cy.log("url destination: verify that invalid temporal units are ignored");
+      H.visitDashboard("@sourceDashboardId");
+      H.getDashboardCard(1).findByText("invalid").click();
+      H.dashboardHeader().findByText("Target dashboard").should("be.visible");
+      H.filterWidget()
+        .findByText(/invalid/i)
+        .should("not.exist");
+      H.getDashboardCard().findByText("Created At: Month").should("be.visible");
+    });
+  });
+
+  describe("incompatible units", () => {
+    it("should show an error message when an incompatible temporal unit is used", () => {
+      cy.log("setup dashboard with a time column");
+      H.createNativeQuestion(nativeTimeQuestionDetails).then(
+        ({ body: card }) => {
+          H.createDashboardWithQuestions({
+            questions: [getNativeTimeQuestionBasedQuestionDetails(card)],
+          }).then(({ dashboard }) => {
+            H.visitDashboard(dashboard.id);
+          });
+        },
+      );
+      H.editDashboard();
+      addTemporalUnitParameter();
+      H.selectDashboardFilter(H.getDashboardCard(), "TIME");
+      H.saveDashboard();
+
+      cy.log("use an invalid temporal unit");
+      H.filterWidget().click();
+      H.popover().findByText("Year").click();
+      H.getDashboardCard().should(
+        "contain.text",
+        "This chart can not be broken out by the selected unit of time: year.",
+      );
+
+      cy.log("use an valid temporal unit");
+      H.filterWidget().click();
+      H.popover().findByText("Minute").click();
+      H.getDashboardCard().findByText("TIME: Minute").should("be.visible");
+    });
+  });
+
+  describe("permissions", () => {
+    it("should let a user without data access use a temporal unit parameter and drill thru", () => {
+      createDashboardWithMappedQuestion().then((dashboard) => {
+        cy.signIn("nodata");
+        H.visitDashboard(dashboard.id);
+      });
+      H.filterWidget().click();
+      H.popover().findByText("Year").click();
+      H.getDashboardCard().within(() => {
+        cy.findByText("Created At: Year").should("be.visible");
+        cy.findByText(singleBreakoutQuestionDetails.name).click();
+      });
+      H.tableInteractive().findByText("Created At: Year").should("be.visible");
+    });
+  });
+
+  describe("native queries", () => {
+    it("should connect a temporal unit parameter to a matching variable in a native query", () => {
+      H.createDashboardWithQuestions({
+        dashboardDetails,
+        questions: [nativeTemporalUnitQuestionDetails],
+      }).then(({ dashboard }) => H.visitDashboard(dashboard.id));
+
+      H.getDashboardCard().should(
+        "contain",
+        "There was a problem displaying this chart.",
+      );
+
+      H.editDashboard();
+
+      addTemporalUnitParameter();
+      H.selectDashboardFilter(H.getDashboardCard(), "Unit");
+
+      H.dashboardParameterSidebar().findByLabelText("Default value").click();
+
+      H.popover().findByText("Year").click();
+      H.saveDashboard();
+      H.getDashboardCard().should("contain", "January 1, 2025");
+    });
+  });
+});
+
+function backToDashboard() {
+  cy.findByLabelText(`Back to ${dashboardDetails.name}`).click();
+}
+
+function addTemporalUnitParameter() {
+  H.setFilter("Time grouping");
+}
+
+function addQuestion(name: string) {
+  cy.findByTestId("dashboard-header").icon("add").click();
+  cy.findByTestId("add-card-sidebar").findByText(name).click();
+}
+
+function removeQuestion() {
+  H.getDashboardCard().icon("close").click({ force: true });
+}
+
+function editParameter(name: string) {
+  cy.findByTestId("edit-dashboard-parameters-widget-container")
+    .findByText(name)
+    .click();
+}
+
+function createDashboardWithMappedQuestion({
+  dashboardDetails = {},
+  extraQuestions = [],
+}: {
+  dashboardDetails?: DashboardDetails;
+  extraQuestions?: NativeQuestionDetails[];
+} = {}): Cypress.Chainable<Dashboard> {
+  return H.createDashboardWithQuestions({
+    dashboardDetails: {
+      parameters: [parameterDetails],
+      ...dashboardDetails,
+    },
+    questions: [singleBreakoutQuestionDetails, ...extraQuestions],
+  }).then(({ dashboard, questions: [card, ...extraCards] }) => {
+    return H.updateDashboardCards({
+      dashboard_id: dashboard.id,
+      cards: [
+        {
+          card_id: card.id,
+          parameter_mappings: [getParameterMapping(card)],
+        },
+        ...extraCards.map(({ id }) => ({ card_id: id })),
+      ],
+    }).then(() => dashboard);
+  });
+}
+
+function createDashboardWithMultiSeriesCard(): Cypress.Chainable<Dashboard> {
+  return H.createDashboard(dashboardDetails).then(({ body: dashboard }) => {
+    return H.createQuestion({
+      ...singleBreakoutQuestionDetails,
+      name: "Question 1",
+      display: "line",
+    }).then(({ body: card1 }) => {
+      return H.createQuestion({
+        ...singleBreakoutQuestionDetails,
+        name: "Question 2",
+        display: "line",
+      }).then(({ body: card2 }) => {
+        return H.updateDashboardCards({
+          dashboard_id: dashboard.id,
+          cards: [
+            {
+              card_id: card1.id,
+              series: [card2],
+            },
+          ],
+        }).then(() => dashboard);
+      });
+    });
+  });
+}

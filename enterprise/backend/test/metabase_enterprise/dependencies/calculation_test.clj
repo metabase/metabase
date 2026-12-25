@@ -75,26 +75,39 @@
               :table #{checkins-id venues-id users-id}}
              (calculate-deps :card card))))))
 
-(deftest ^:parallel upstream-deps-metric-dimension-mappings-test
-  (testing "a metric v2's dimension mappings contribute their columns' tables as dependencies, even
-            when the base query doesn't reference them"
+(deftest ^:parallel upstream-deps-metric-curated-dimensions-test
+  (testing "the tables that the curated dimensions of a metric map to are dependencies, even when the base query
+            doesn't reference them"
     (let [mp            (mt/metadata-provider)
           venues-id     (mt/id :venues)
           categories-id (mt/id :categories)
           base-query    (-> (lib/query mp (lib.metadata/table mp venues-id))
-                            (lib/aggregate (lib/count)))]
-      (mt/with-temp [:model/Card metric {:type               :metric
-                                         :dataset_query      base-query
-                                         :dimension_mappings [{:type         :table
-                                                               :dimension-id "550e8400-e29b-41d4-a716-446655440000"
-                                                               :table-id     categories-id
-                                                               :target       [:field {} (mt/id :categories :name)]}]}]
+                            (lib/aggregate (lib/count)))
+          dimension     (fn [curated-dimension]
+                          (assoc curated-dimension :id (str (random-uuid)), :name (:column curated-dimension)))]
+      (mt/with-temp [:model/Card curated {:type               :metric
+                                          :dataset_query      base-query
+                                          ;; `CATEGORIES.NAME` is reached through the foreign key `VENUES.CATEGORY_ID`.
+                                          :curated_dimensions [(dimension {:column "PRICE"})
+                                                               (dimension {:column "NAME", :fk "CATEGORY_ID"})]}
+                     :model/Card orphaned {:type               :metric
+                                           :dataset_query      base-query
+                                           :curated_dimensions [(dimension {:column "NO_SUCH_COLUMN"
+                                                                            :fk     "CATEGORY_ID"})]}
+                     :model/Card blank    {:type          :metric
+                                           :dataset_query base-query}]
         (is (= {:card    #{}
                 :measure #{}
                 :segment #{}
                 :table   #{venues-id categories-id}}
-               (calculate-deps :card metric))
-            "the mapped column's table (categories) is a dependency alongside the query's own table (venues)")))))
+               (calculate-deps :card curated))
+            "the mapped column's table (categories) is a dependency alongside the query's own table (venues)")
+        (testing "a dimension whose column is gone maps to no table"
+          (is (= #{venues-id}
+                 (:table (calculate-deps :card orphaned)))))
+        (testing "a metric with no curated dimensions depends on the tables of its query"
+          (is (= #{venues-id}
+                 (:table (calculate-deps :card blank)))))))))
 
 (deftest ^:parallel upstream-deps-card-implicit-join-filter-test
   (let [mp (mt/metadata-provider)
@@ -675,6 +688,110 @@
             (is (= {:measure #{} :segment #{segment-id} :table #{orders-id}}
                    (calculate-deps :measure measure)))))))))
 
+(deftest ^:parallel upstream-deps-card-with-dynamic-goal-test
+  (let [mp (mt/metadata-provider)
+        products-id (mt/id :products)
+        products (lib.metadata/table mp products-id)]
+    (mt/with-temp [:model/Card {goal-card-id :id} {:dataset_query (-> (lib/query mp products)
+                                                                      (lib/aggregate (lib/count)))
+                                                   :display :scalar}
+                   :model/Card goal-holder {:dataset_query (lib/query mp products)
+                                            :visualization_settings
+                                            {:graph.goal_value {:id     goal-card-id
+                                                                :type   "card"
+                                                                :column "count"}}}]
+      (testing "a card whose goal reads another card depends on it"
+        (is (= {:card #{goal-card-id}
+                :measure #{}
+                :segment #{}
+                :table #{products-id}}
+               (calculation/calculate-deps :card goal-holder)))))))
+
+(deftest ^:parallel upstream-deps-card-with-dynamic-goal-segments-test
+  (let [mp (mt/metadata-provider)
+        products-id (mt/id :products)
+        products (lib.metadata/table mp products-id)]
+    (mt/with-temp [:model/Card {goal-card-id :id} {:dataset_query (lib/query mp products)}
+                   :model/Card goal-holder {:dataset_query (lib/query mp products)
+                                            :visualization_settings
+                                            {:gauge.segments [{:min 0
+                                                               :max {:id goal-card-id :type "card" :column "count"}}]
+                                             :scalar.segments [{:min {:id     goal-card-id
+                                                                      :type   "card"
+                                                                      :column "count"}
+                                                                :max "self-col"}]}}]
+      (testing "goals in segment bounds count, and literals and self-columns do not"
+        (is (= {:card #{goal-card-id}
+                :measure #{}
+                :segment #{}
+                :table #{products-id}}
+               (calculation/calculate-deps :card goal-holder)))))))
+
+(deftest ^:parallel upstream-deps-dashboard-with-dynamic-goal-test
+  (let [mp (mt/metadata-provider)
+        products-id (mt/id :products)
+        products (lib.metadata/table mp products-id)]
+    (mt/with-temp [:model/Card {shown-card-id :id} {:dataset_query (-> (lib/query mp products)
+                                                                       (lib/aggregate (lib/count)))
+                                                    :display :scalar}
+                   :model/Card {goal-card-id :id} {:dataset_query (lib/query mp products)}
+                   :model/Dashboard {dashboard-id :id} {}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id
+                                           :card_id      shown-card-id
+                                           :visualization_settings
+                                           {:progress.goal {:id     goal-card-id
+                                                            :type   "card"
+                                                            :column "count"}}}]
+      (let [dashboard {:id dashboard-id
+                       :dashcards (t2/select :model/DashboardCard :dashboard_id dashboard-id)}]
+        (testing "a dashcard's goal reference is a dashboard dependency"
+          (is (= {:card #{shown-card-id goal-card-id}
+                  :dashboard #{}}
+                 (calculation/calculate-deps :dashboard dashboard))))))))
+
+(deftest ^:parallel upstream-deps-hidden-dynamic-goal-test
+  (testing "a goal the chart doesn't show is still a dependency, same as serdes"
+    (is (= {:card #{7777}}
+           (select-keys (dashboards.dependencies/dependencies
+                         {:dashcards [{:visualization_settings
+                                       {:graph.show_goal  false
+                                        :graph.goal_value {:id 7777 :type "card" :column "count"}}}]})
+                        [:card])))))
+
+(deftest ^:parallel upstream-deps-visualizer-dynamic-goal-test
+  (testing "a goal nested in a visualizer dashcard's settings is a dashboard dependency"
+    (is (= {:card #{7777} :measure #{8888}}
+           (select-keys (dashboards.dependencies/dependencies
+                         {:dashcards [{:visualization_settings
+                                       {:visualization {:display  "gauge"
+                                                        :settings {:gauge.segments
+                                                                   [{:min 0
+                                                                     :max {:id 7777 :type "card" :column "count"}}]
+                                                                   :progress.goal
+                                                                   {:id 8888 :type "measure" :column "sum"}}}}}]})
+                        [:card :measure])))))
+
+(deftest upstream-deps-card-with-measure-dynamic-goal-test
+  (let [mp (mt/metadata-provider)
+        orders-id (mt/id :orders)
+        orders (lib.metadata/table mp orders-id)
+        quantity (lib.metadata/field mp (mt/id :orders :quantity))]
+    (mt/with-temp [:model/Measure {measure-id :id} {:name "Total Quantity"
+                                                    :table_id orders-id
+                                                    :definition (-> (lib/query mp orders)
+                                                                    (lib/aggregate (lib/sum quantity)))}
+                   :model/Card goal-holder {:dataset_query (lib/query mp orders)
+                                            :visualization_settings
+                                            {:progress.goal {:id     measure-id
+                                                             :type   "measure"
+                                                             :column "sum"}}}]
+      (testing "a goal reading a measure is a measure dependency, not a card one"
+        (is (= {:card #{}
+                :measure #{measure-id}
+                :segment #{}
+                :table #{orders-id}}
+               (calculation/calculate-deps :card goal-holder)))))))
+
 (deftest ^:parallel non-integer-ids-are-discarded-during-extraction-test
   (testing "a document smartLink whose entityId is a map is dropped rather than forwarded"
     (is (empty? (documents.dependencies/dependencies
@@ -693,6 +810,13 @@
     (let [deps (dashboards.dependencies/dependencies
                 {:dashcards [{:visualization_settings
                               {:click_behavior {:linkType "question" :targetId 7777}}}]})]
+      (is (= #{7777} (:card deps)))))
+  (testing "a dynamic goal whose id is not a positive integer is dropped"
+    (let [deps (dashboards.dependencies/dependencies
+                {:dashcards [{:visualization_settings
+                              {:progress.goal {:id "x" :type "card" :column "count"}}}
+                             {:visualization_settings
+                              {:graph.goal_value {:id 7777 :type "card" :column "count"}}}]})]
       (is (= #{7777} (:card deps))))))
 
 (deftest upstream-deps-query-action-test

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import type { UnknownAction } from "@reduxjs/toolkit";
-import { createReducer } from "@reduxjs/toolkit";
+import { createReducer, isAnyOf } from "@reduxjs/toolkit";
 import _ from "underscore";
 
 import {
@@ -26,8 +26,10 @@ import {
 } from "metabase/redux/query-builder";
 import type {
   DashboardLinkTargets,
+  DashboardState,
   StoreDashboard,
 } from "metabase/redux/store/dashboard";
+import { LOCATION_CHANGE } from "metabase/router";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
   Card,
@@ -58,6 +60,7 @@ import {
   markCardAsSlow,
   setDashboardAttributes,
   setDocumentTitle,
+  setPrefetchedDashboard,
   setShowLoadingCompleteFavicon,
   setSidebar,
 } from "./actions";
@@ -134,6 +137,29 @@ export const isNavigatingBackToDashboard = handleActions(
   },
   INITIAL_DASHBOARD_STATE.isNavigatingBackToDashboard,
 );
+
+export const prefetchedDashboard = createReducer<
+  DashboardState["prefetchedDashboard"]
+>(INITIAL_DASHBOARD_STATE.prefetchedDashboard, (builder) => {
+  builder
+    .addCase(setPrefetchedDashboard, (_state, { payload }) => ({
+      dashboard: payload,
+      isNavigationPending: true,
+    }))
+    // It lasts through the navigation that opens the page, and the next one ends it if no load took it.
+    .addCase(LOCATION_CHANGE, (state) =>
+      state?.isNavigationPending
+        ? { ...state, isNavigationPending: false }
+        : null,
+    )
+    // It is for one load only, so a later visit requests the dashboard again.
+    // A late end of another dashboard's load keeps it for the page that is about to open.
+    .addMatcher(
+      isAnyOf(fetchDashboard.fulfilled, fetchDashboard.rejected),
+      (state, { meta }) =>
+        state?.dashboard.id === meta.arg.dashId ? null : state,
+    );
+});
 
 export const isAddParameterPopoverOpen = handleActions(
   {

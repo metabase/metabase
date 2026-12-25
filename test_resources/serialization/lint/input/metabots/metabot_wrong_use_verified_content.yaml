@@ -1,0 +1,6 @@
+name: Metabot use verified content
+entity_id: malformed_00000000126
+serdes/meta:
+- model: Metabot
+use_verified_content:
+  unexpected: true

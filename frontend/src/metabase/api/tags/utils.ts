@@ -254,7 +254,11 @@ export function provideCollectionListTags(
 export function provideCollectionTags(
   collection: Collection,
 ): TagDescription<TagType>[] {
-  return [idTag("collection", collection.id)];
+  const ancestorIds = (collection.location ?? "")
+    .split("/")
+    .filter(Boolean)
+    .map(Number);
+  return [collection.id, ...ancestorIds].map((id) => idTag("collection", id));
 }
 
 export function provideLoggerPresetListTags(
@@ -562,6 +566,10 @@ export function providePersistedModelTags(
 
 export function provideRemoteSyncContentTags(): TagDescription<TagType>[] {
   return REMOTE_SYNC_CONTENT_TAG_TYPES.map(listTag);
+}
+
+export function invalidateRemoteSyncContentTags(): TagDescription<TagType>[] {
+  return REMOTE_SYNC_CONTENT_TAG_TYPES.map(tag);
 }
 
 export function provideRevisionListTags(

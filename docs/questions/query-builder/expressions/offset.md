@@ -59,11 +59,11 @@ Offset(Sum([Total]), -1)
 
 Then group the results by `Created At` by year:
 
-![Comparing year over year](../../images/sum-of-totals-for-previous-period.png)
+![Comparing year over year](https://cdn.metabase.com/docs/ddfee5c53e2016911fb274d524ab37a7001935d981ae6dc377ba859ccd77d2f3/sum-of-totals-for-previous-period.png)
 
 Which yields:
 
-![Year over year order sum of order totals](../../images/year-over-year-sum-totals.png)
+![Year over year order sum of order totals](https://cdn.metabase.com/docs/696ccf55470e165266ee3358b480b8c1d3bd1885c447efaaf57b3e19d7d079d8/year-over-year-sum-totals.png)
 
 With these offsets (the Sums in the "Previous period" column), we can then create [custom columns](../editor.md#custom-columns) to calculate things like the difference between yearly Sums:
 
@@ -77,7 +77,7 @@ And the percentage change year to year:
 [Difference] / [Previous period] * 100
 ```
 
-![Difference and percentage change](../../images/diff-and-percentage.png)
+![Difference and percentage change](https://cdn.metabase.com/docs/d8987ed258663427bf8e8560fa19b810edc4881efab30c838272949d83316c98/diff-and-percentage.png)
 
 ## Example rolling average using `Offset`
 
@@ -91,7 +91,7 @@ For example, let's say you want to calculate the rolling average sum of order to
 
 The above expression adds up this period's total, plus the totals for the previous two periods (offset by `-1` and `-2`), and then divides by three to get the average across those periods.
 
-![Rolling average](../../images/rolling-average.png)
+![Rolling average](https://cdn.metabase.com/docs/bdb957c5636d2c596030613d91c55cf1093fc3ed3d8308c6ea5cd32f24978cc1/rolling-average.png)
 
 ## Related functions
 

@@ -36,11 +36,12 @@
     database-id :database
     :as query} :- ::qp.schema/any-query]
   {:user-id      executed-by
-   :query-type   (if (:lib/type query)
-                   ;; a query compiled from MBQL reaches the driver as a single native stage plus
-                   ;; `:qp/original-stages`, see [[metabase.query-processor.execute]]
-                   (case (keyword (:lib/type (or (last (:qp/original-stages query))
-                                                 (lib/query-stage query -1))))
+   ;; a query compiled from MBQL reaches the driver as a native-only query plus `:qp/original-stages`, in the MBQL 5
+   ;; shape or the legacy one, see [[metabase.query-processor.execute]]
+   :query-type   (if-let [stage (or (last (:qp/original-stages query))
+                                    (when (:lib/type query)
+                                      (lib/query-stage query -1)))]
+                   (case (keyword (:lib/type stage))
                      :mbql.stage/mbql   "MBQL"
                      :mbql.stage/native "native")
                    (case (keyword (:type query))

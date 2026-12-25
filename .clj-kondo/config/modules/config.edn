@@ -17,13 +17,16 @@
 ;; Set it to `true` to make the module's team a required reviewer for the module's src and test code in
 ;; `.github/CODEOWNERS`. Ownership goes to the team's `codeowner` handle in `.github/team.json`, which the team must
 ;; have. Run `./bin/mage update-codeowners` after changing it. Leave it out for modules whose team has not agreed to
-;; review them.
+;; review them, or set it to `false` where the next paragraph requires a choice. Setting it to `false` also leaves a
+;; module unowned inside an opted-in module's directories.
 ;;
 ;; It is not inherited, but it covers the module's directories. A nested module inside them that does not set it keeps
 ;; its own team if an opted-in module around it has that team, and is left unowned otherwise. A nested module with an
 ;; `:ns-prefix` outside its parent's directories needs its own, and so does an `enterprise/X` module: it is `X`'s child
-;; but lives under `enterprise/backend`, as `enterprise/search` does beside `search`. Plugin code under
-;; `modules/<plugin>/src` is not supported: give it an owner by hand.
+;; but lives under `enterprise/backend`, as `enterprise/search` does beside `search`. `./bin/mage update-codeowners`
+;; refuses to run while such a module of the same team as an opted-in ancestor sets neither value: set it to `true`, or
+;; to `false` to leave the module unowned. A `false` on such a module settles its descendants of the same team too.
+;; Plugin code under `modules/<plugin>/src` is not supported: give it an owner by hand.
 ;;
 ;;    search
 ;;    {:team       "Metabot"
@@ -110,6 +113,7 @@
    :api  #{metabase.actions.args
            metabase.actions.core
            metabase.actions.init
+           metabase.actions.models
            metabase.actions.schema
            metabase.actions.types}
    :uses #{analytics
@@ -118,12 +122,12 @@
            app-db
            collection-items
            collections
+           database-routing
            dependencies
            driver
            events
            lib
            lib.be
-           lib.legacy-mbql
            lib.metadata
            lib.schema
            model-persistence
@@ -131,6 +135,7 @@
            parameters
            parameters.schema
            permissions
+           premium-features
            public-sharing
            queries
            query-processor
@@ -149,7 +154,6 @@
                     :model/DashboardCard
                     :model/Database
                     :model/Field
-                    :model/QueryExecution
                     :model/Table}}
 
   actions.rest
@@ -168,13 +172,14 @@
            permissions
            public-sharing
            util}
-   :model-imports #{:model/Action :model/Card :model/Database}}
+   :model-imports #{:model/Action :model/Card}}
 
   activity-feed
   {:team "UX West"
    :api  #{metabase.activity-feed.api
            metabase.activity-feed.core
            metabase.activity-feed.init
+           metabase.activity-feed.models.recent-views
            metabase.activity-feed.recent-views.render
            metabase.activity-feed.recent-views.spec}
    :uses #{api
@@ -189,9 +194,11 @@
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
+                    :model/Database
                     :model/Document
                     :model/QueryExecution
-                    :model/Table}}
+                    :model/Table}
+   :model-exports #{:model/RecentViews}}
 
   ai-tracing
   {:team "Metabot"
@@ -219,6 +226,7 @@
            appearance
            core.version
            driver
+           global-system
            lib.be
            lib.schema
            models
@@ -251,6 +259,7 @@
                     :model/QueryExecution
                     :model/Segment
                     :model/Table
+                    :model/TableUserSettings
                     :model/Transform
                     :model/TransformRun
                     :model/User}}
@@ -269,6 +278,7 @@
    :model-imports #{:model/AiUsageLog
                     :model/Card
                     :model/Dashboard
+                    :model/MetabotConversation
                     :model/MetabotMessage
                     :model/QueryExecution
                     :model/User}}
@@ -324,6 +334,8 @@
   {:team "Security"
    :api  #{metabase.api-keys.api
            metabase.api-keys.core
+           metabase.api-keys.init
+           metabase.api-keys.models.api-key
            metabase.api-keys.schema
            metabase.api-keys.usage}
    :uses #{api
@@ -335,10 +347,9 @@
            permissions
            premium-features
            users
-           users.schema
            util}
-   :model-exports #{:model/ApiKey :model/ApiKeyUsageLog}
-   :model-imports #{:model/User}}
+   :model-exports #{:model/ApiKey}
+   :model-imports #{:model/PermissionsGroup :model/PermissionsGroupMembership :model/User}}
 
   api-routes
   {:team "UX West"
@@ -355,7 +366,8 @@
    :uses #{util}}
 
   api.eid-translation
-  {:team "UX West"
+  {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase.eid-translation"
    :api #{metabase.eid-translation.api
           metabase.eid-translation.core
@@ -363,6 +375,7 @@
           metabase.eid-translation.spec}
    :uses #{api
            api-scope
+           app-db
            batch-processing
            models
            settings
@@ -383,11 +396,12 @@
            connection-pool
            funnysql
            global-system
+           models
            task.secure-delegate
            util
            util.classloader
            util.config}
-   :model-imports #{:model/Field}}
+   :model-imports #{:model/Field :model/QueryCache :model/Setting}}
 
   appearance
   {:team "UX West"
@@ -399,20 +413,23 @@
   audit-app
   {:team "UX West"
    :module-exports #{audit-app.view-log}
-   :api  #{metabase.audit-app.core metabase.audit-app.impl metabase.audit-app.init}
+   :api  #{metabase.audit-app.core metabase.audit-app.init metabase.audit-app.spec}
    :uses #{api
            app-db
+           audit-app.view-log
            events
            lib.schema
            models
            premium-features
+           queries
            settings
            task
            task.history
            tracing
            util}
    :model-exports #{:model/AuditLog}
-   :model-imports #{:model/ApiKey
+   :model-imports #{:model/ActionTest
+                    :model/ApiKey
                     :model/Card
                     :model/CardTest
                     :model/Channel
@@ -424,6 +441,7 @@
                     :model/Database
                     :model/Document
                     :model/Glossary
+                    :model/MeasureTest
                     :model/Notification
                     :model/NotificationHandler
                     :model/PermissionsGroup
@@ -439,23 +457,27 @@
                     :model/Transform
                     :model/TransformRun
                     :model/TransformTest
-                    :model/User}}
+                    :model/User
+                    :model/ViewLog}}
 
   audit-app.view-log
   {:team "UX West"
    :ns-prefix "metabase.view-log"
-   :api #{metabase.view-log.core metabase.view-log.init}
+   :api #{metabase.view-log.core metabase.view-log.init metabase.view-log.models.view-log}
    :uses #{analytics
            api
            app-db
            audit-app
            batch-processing
+           dashboards
+           documents
            events
            lib.schema
            models
            premium-features
-           query-permissions
-           util}
+           queries
+           util
+           warehouses.schema}
    :model-exports #{:model/ViewLog}
    :model-imports #{:model/Card
                     :model/Dashboard
@@ -485,7 +507,7 @@
 
   bookmarks
   {:team "UX West"
-   :api  #{metabase.bookmarks.api metabase.bookmarks.db}
+   :api  #{metabase.bookmarks.api metabase.bookmarks.init metabase.bookmarks.models.bookmark}
    :uses #{api
            app-db
            collections
@@ -495,7 +517,9 @@
            util}
    :model-exports #{:model/CardBookmark
                     :model/CollectionBookmark
-                    :model/DashboardBookmark}
+                    :model/DashboardBookmark
+                    :model/DocumentBookmark
+                    :model/ExplorationBookmark}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -520,7 +544,9 @@
   {:team "UX West"
    :api  #{metabase.cache.api
            metabase.cache.core
-           metabase.cache.init}
+           metabase.cache.init
+           metabase.cache.models.cache-config
+           metabase.cache.models.query-cache}
    :uses #{api
            app-db
            audit-app
@@ -532,9 +558,11 @@
            request
            settings
            util
-           util.config}
+           util.config
+           warehouses}
    :model-exports #{:model/CacheConfig :model/QueryCache}
    :model-imports #{:model/Card
+                    :model/Collection
                     :model/Dashboard
                     :model/DashboardCard
                     :model/Database}}
@@ -557,6 +585,7 @@
    :api  #{metabase.channel.core
            metabase.channel.email
            metabase.channel.email.messages
+           metabase.channel.email.result-attachment
            metabase.channel.init
            metabase.channel.models.channel
            metabase.channel.render.core
@@ -597,12 +626,17 @@
            tiles
            timeline
            util
-           util.config}
+           util.config
+           visualization-settings}
    :model-exports #{:model/Channel :model/ChannelTemplate}
    :model-imports #{:model/Dashboard
                     :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
+                    :model/NotificationHandler
+                    :model/Permissions
+                    :model/PermissionsGroup
+                    :model/PermissionsGroupMembership
                     :model/PulseChannel
                     :model/User}}
 
@@ -615,7 +649,9 @@
            channel
            metabot.slackbot
            models
+           notification
            permissions
+           pulse
            settings
            system
            util
@@ -657,6 +693,7 @@
    :uses #{api
            app-db
            collections
+           funnysql
            models
            request
            revisions.schema
@@ -675,12 +712,12 @@
            metabase.collections.models.collection.root
            metabase.collections.schema}
    :uses #{api
-           api-keys
            api.eid-translation
            app-db
            audit-app
            collection-items
            events
+           funnysql
            lib
            lib.schema
            models
@@ -699,16 +736,17 @@
                     :model/CollectionBookmark
                     :model/CollectionPermissionGraphRevision
                     :model/Dashboard
+                    :model/DashboardCard
                     :model/Document
                     :model/Exploration
                     :model/ModerationReview
                     :model/NativeQuerySnippet
-                    :model/Notification
                     :model/Permissions
                     :model/Pulse
                     :model/Table
                     :model/TableUserSettings
                     :model/Timeline
+                    :model/Transform
                     :model/User}}
 
   collections.rest
@@ -729,7 +767,11 @@
            queries
            request
            util}
-   :model-imports #{:model/Card :model/Collection :model/Table}}
+   :model-imports #{:model/Action
+                    :model/Card
+                    :model/Collection
+                    :model/Table
+                    :model/TableUserSettings}}
 
   comments
   {:team "UX West"
@@ -743,6 +785,7 @@
            lib
            lib.schema
            models
+           permissions
            request
            users
            util}
@@ -757,13 +800,15 @@
 
   content-translation
   {:team "UX West"
-   :api  #{metabase.content-translation.models}
-   :uses #{app-db premium-features util}
-   :model-exports #{:model/ContentTranslation}}
+   :api  #{metabase.content-translation.init metabase.content-translation.models}
+   :uses #{app-db premium-features util}}
 
   content-verification
   {:team "UX West"
-   :api  #{metabase.content-verification.core metabase.content-verification.init metabase.content-verification.schema}
+   :api  #{metabase.content-verification.core
+           metabase.content-verification.init
+           metabase.content-verification.models.moderation-review
+           metabase.content-verification.schema}
    :uses #{api
            app-db
            events
@@ -844,6 +889,7 @@
            dependencies
            embedding
            events
+           funnysql
            lib
            lib.be
            lib.schema
@@ -867,6 +913,7 @@
            timeline
            util
            util.config
+           visualization-settings
            xrays}
    :model-exports #{:model/Dashboard
                     :model/DashboardCard
@@ -880,14 +927,14 @@
                     :model/ParameterCard
                     :model/Pulse
                     :model/PulseCard
-                    :model/Revision}}
+                    :model/Revision
+                    :model/User}}
 
   dashboards.rest
   {:team "UX West"
    :ns-prefix "metabase.dashboards-rest"
    :api  #{metabase.dashboards-rest.api}
    :uses #{actions
-           analytics
            api
            api.eid-translation
            app-db
@@ -913,8 +960,8 @@
                     :model/Collection
                     :model/Dashboard
                     :model/DashboardCard
-                    :model/DashboardTab
                     :model/Field
+                    :model/ModerationReview
                     :model/Query}}
 
   data-apps
@@ -929,12 +976,14 @@
            lib.schema
            models
            premium-features
+           serialization
            util}}
 
   data-studio
   {:team "Data Apps"
    :api  #{metabase.data-studio.api}
    :uses #{api
+           app-db
            database-routing
            driver
            events
@@ -947,8 +996,8 @@
    :model-imports #{:model/Database
                     :model/Dimension
                     :model/Field
-                    :model/FieldValues
-                    :model/Table}}
+                    :model/Table
+                    :model/TableUserSettings}}
 
   database-routing
   {:team "UX West"
@@ -957,6 +1006,7 @@
 
   dependencies
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.dependencies.core}
    :uses #{lib
            lib.schema
@@ -969,6 +1019,7 @@
    :api  #{metabase.documents.api
            metabase.documents.core
            metabase.documents.init
+           metabase.documents.models.document
            metabase.documents.prose-mirror
            metabase.documents.schema}
    :uses #{activity-feed
@@ -982,6 +1033,7 @@
            collections
            dependencies
            events
+           funnysql
            lib
            lib.be
            lib.schema
@@ -999,13 +1051,15 @@
            serialization
            settings
            staleness
-           util}
+           util
+           visualization-settings}
    :model-exports #{:model/Document}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
                     :model/Database
                     :model/Exploration
+                    :model/Revision
                     :model/Table
                     :model/User}}
 
@@ -1015,6 +1069,7 @@
            metabase.driver.common
            metabase.driver.connection
            metabase.driver.ddl.interface
+           metabase.driver.h2
            metabase.driver.impl
            metabase.driver.init
            metabase.driver.mysql
@@ -1058,8 +1113,28 @@
            workspaces}
    :model-imports #{:model/Database :model/Field :model/Table}}
 
+  dynamic-goals
+  {:team "Gadget"
+   :api  #{metabase.dynamic-goals.api
+           metabase.dynamic-goals.core}
+   :uses #{api
+           api-scope
+           app-db
+           dashboards
+           data-apps
+           lib
+           lib.be
+           queries
+           query-processor
+           request
+           server
+           util
+           visualization-settings}
+   :model-imports #{:model/Card :model/Measure}}
+
   embedding
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase.embedding.init
            metabase.embedding.jwt
            metabase.embedding.sdk-react-18
@@ -1072,6 +1147,7 @@
            batch-processing
            lib.schema
            models
+           parameters.schema
            premium-features
            serialization
            server
@@ -1082,6 +1158,7 @@
 
   embedding-hub
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase.embedding-hub.api}
    :uses #{api
            appearance
@@ -1090,6 +1167,7 @@
            metabot
            permissions
            premium-features
+           util
            util.config}
    :model-imports #{:model/Card
                     :model/Collection
@@ -1104,12 +1182,14 @@
 
   embedding.rest
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.embedding-rest"
    :api  #{metabase.embedding-rest.api}
    :uses #{api
            api.eid-translation
            dashboards
            database-routing
+           dynamic-goals
            embedding
            events
            lib.schema
@@ -1131,12 +1211,11 @@
 
   events
   {:team "Gadget"
-   :api  #{metabase.events.batch
-           metabase.events.core
+   :api  #{metabase.events.core
            metabase.events.hierarchy
            metabase.events.impl
            metabase.events.init}
-   :uses #{app-db models util}
+   :uses #{lib.schema models util}
    :model-imports #{:model/Collection
                     :model/SecurityAdvisory
                     :model/Table
@@ -1185,10 +1264,12 @@
                     :model/Collection
                     :model/Comment
                     :model/Document
+                    :model/Revision
                     :model/Segment
                     :model/StoredResult
                     :model/StoredResultUse
                     :model/Timeline
+                    :model/TimelineEvent
                     :model/User}}
 
   explorations.contextual-interestingness
@@ -1217,7 +1298,8 @@
            lib.schema
            lib.types
            query-processor
-           util}}
+           util
+           visualization-settings}}
 
   frontend-errors
   {:team "UX West"
@@ -1229,13 +1311,17 @@
 
   funnysql
   {:team "Querying"
-   :api  #{metabase.funnysql.core}
+   :api  #{metabase.funnysql.core metabase.funnysql.schema metabase.funnysql.util}
    :uses #{util}}
 
   geojson
   {:team "UX West"
    :api  #{metabase.geojson.core metabase.geojson.init metabase.geojson.settings}
-   :uses #{settings util util.config}}
+   :uses #{premium-features
+           settings
+           startup
+           util
+           util.config}}
 
   geojson.rest
   {:team "UX West"
@@ -1259,14 +1345,17 @@
            metabase.glossary.init
            metabase.glossary.schema}
    :uses #{api
+           api.eid-translation
            app-db
            audit-app
            events
+           funnysql
            lib.schema
            models
            remote-sync
            serialization
-           util}
+           util
+           util.config}
    :model-exports #{:model/Glossary}
    :model-imports #{:model/User}}
 
@@ -1280,7 +1369,8 @@
            lib.schema
            settings
            task
-           util}}
+           util}
+   :model-imports #{:model/Card}}
 
   indexed-entities
   {:team "UX West"
@@ -1356,7 +1446,8 @@
   {:team "Querying"
    :ns-prefix "metabase.lib-be"
    :api  #{metabase.lib-be.core metabase.lib-be.init metabase.lib-be.schema}
-   :uses #{lib
+   :uses #{app-db
+           lib
            lib.legacy-mbql
            lib.metadata
            lib.schema
@@ -1405,7 +1496,8 @@
   {:team "UX West"
    :ns-prefix "metabase.lib-metric"
    :api #{metabase.lib-metric.core metabase.lib-metric.schema}
-   :uses #{lib
+   :uses #{app-db
+           lib
            lib.be
            lib.metadata
            lib.schema
@@ -1452,6 +1544,7 @@
 
   lib.source-swap
   {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase.source-swap"
    :api  #{metabase.source-swap.core
            metabase.source-swap.schema
@@ -1472,7 +1565,10 @@
   logger
   {:team "Gadget"
    :api  #{metabase.logger.core metabase.logger.init}
-   :uses #{util.classloader util.config}}
+   :uses #{global-system
+           util
+           util.classloader
+           util.config}}
 
   logger.rest
   {:team "Gadget"
@@ -1490,10 +1586,11 @@
            metabase.mcp.core
            metabase.mcp.http-handler
            metabase.mcp.init
+           metabase.mcp.query-guards
            metabase.mcp.usage
            metabase.mcp.v2.api
            metabase.mcp.v2.registry}
-   :model-exports #{:model/McpGroupPermission :model/McpSessionLog :model/McpToolCallLog}
+   :model-exports #{:model/McpGroupPermission :model/McpSessionLog}
    :uses #{activity-feed
            ai-tracing
            api
@@ -1516,7 +1613,6 @@
            mcp.oauth-server
            measures.schema
            metabot
-           metabot.agent-api
            metabot.llm
            metabot.toolkit
            metrics
@@ -1529,19 +1625,20 @@
            queries
            query-processor
            request
+           search
            segments.schema
            server
            session
            settings
            sso.auth-identity
+           startup
            system
            task
            users
            util
            util.config
            warehouses.schema}
-   :model-imports #{:model/AuthIdentity
-                    :model/Card
+   :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
                     :model/Database
@@ -1552,6 +1649,7 @@
                     :model/Notification
                     :model/Pulse
                     :model/Segment
+                    :model/Session
                     :model/Table
                     :model/User}}
 
@@ -1569,7 +1667,6 @@
            events
            lib.schema
            mcp
-           metabot.agent-api
            models
            premium-features
            request
@@ -1589,7 +1686,7 @@
   measures
   {:team "UX West"
    :module-exports #{measures.schema}
-   :api  #{metabase.measures.api metabase.measures.init}
+   :api  #{metabase.measures.api metabase.measures.core metabase.measures.init}
    :uses #{api
            api.eid-translation
            app-db
@@ -1605,12 +1702,15 @@
            models
            premium-features
            queries
+           query-permissions
            remote-sync
            replacement
            revisions
            search
            serialization
-           util}
+           util
+           warehouses
+           warehouses.schema}
    :model-exports #{:model/Measure}
    :model-imports #{:model/Collection :model/Table :model/TableUserSettings}}
 
@@ -1619,7 +1719,6 @@
    :api  #{metabase.measures.schema}
    :uses #{lib
            lib.be
-           lib.metric
            lib.schema
            models
            users.schema
@@ -1633,12 +1732,14 @@
               metabase.metabot.core
               metabase.metabot.init
               metabase.metabot.metadata-perms
+              metabase.metabot.models.ai-usage-log
+              metabase.metabot.models.metabot-conversation
+              metabase.metabot.models.metabot-message
               metabase.metabot.persistence
               metabase.metabot.query-execution
               metabase.metabot.schema
               metabase.metabot.schema.v2
               metabase.metabot.scope
-              metabase.metabot.self
               metabase.metabot.settings
               metabase.metabot.tools
               metabase.metabot.tools.construct
@@ -1655,8 +1756,8 @@
               api
               api-scope
               app-db
+              appearance
               audit-app
-              change-log
               channel
               collections
               data-apps
@@ -1665,6 +1766,7 @@
               embedding
               events
               explorations
+              global-system
               interestingness
               lib
               lib.agent-lib
@@ -1699,6 +1801,7 @@
               system
               task
               timeline
+              tracing
               transforms
               util
               util.config
@@ -1708,12 +1811,14 @@
                     :model/Metabot
                     :model/MetabotConversation
                     :model/MetabotFeedback
+                    :model/MetabotLlmCall
                     :model/MetabotMessage
-                    :model/MetabotPrompt}
+                    :model/MetabotToolCall}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
                     :model/DashboardCard
+                    :model/DashboardCardSeries
                     :model/DashboardTab
                     :model/Database
                     :model/Document
@@ -1725,6 +1830,7 @@
                     :model/QueryTable
                     :model/Segment
                     :model/Table
+                    :model/TableUserSettings
                     :model/Transform
                     :model/User}}
 
@@ -1732,41 +1838,8 @@
   {:team    "Metabot"
    :module-exports #{metabot.agent-api.usage}
    :ns-prefix "metabase.agent-api"
-   :api     #{metabase.agent-api.api
-              metabase.agent-api.init
-              metabase.agent-api.query-guards
-              metabase.agent-api.schema
-              metabase.agent-api.settings}
-   :uses    #{ai-tracing
-              analytics.interface
-              api
-              app-db
-              channel
-              collections
-              dashboards
-              events
-              lib
-              lib.be
-              lib.schema
-              metabot
-              metabot.llm
-              queries
-              query-permissions
-              query-processor
-              request
-              server
-              settings
-              sso.auth-identity
-              util}
-   :model-imports #{:model/Card
-                    :model/Collection
-                    :model/Dashboard
-                    :model/DashboardCard
-                    :model/DashboardTab
-                    :model/Database
-                    :model/Table
-                    :model/User}
-   :model-exports #{:model/AgentApiCallLog}}
+   :api     #{metabase.agent-api.init metabase.agent-api.models.agent-api-call-log}
+   :uses    #{app-db lib.schema util}}
 
   metabot.agent-api.usage
   {:team "Metabot"
@@ -1785,6 +1858,7 @@
           metabase.llm.settings
           metabase.llm.startup}
    :uses #{api
+           app-db
            lib
            lib.be
            lib.metadata
@@ -1814,7 +1888,10 @@
    :uses    #{analytics
               analytics.interface
               api
+              app-db
+              appearance
               channel
+              dynamic-goals
               formatter
               lib
               lib.schema
@@ -1829,12 +1906,16 @@
               system
               upload
               util}
-   :model-imports #{:model/AuthIdentity :model/Card :model/MetabotMessage}}
+   :model-imports #{:model/AuthIdentity
+                    :model/Card
+                    :model/MetabotMessage
+                    :model/User}}
 
   metabot.toolkit
   {:team "Metabot"
    :api  #{metabase.metabot.toolkit.dashboard-op-schema metabase.metabot.toolkit.dashboard-ops metabase.metabot.toolkit.dashboard-write}
    :uses #{api
+           app-db
            dashboards
            lib
            models
@@ -1845,10 +1926,10 @@
 
   metrics
   {:team "UX West"
-   :api  #{metabase.metrics.api
-           metabase.metrics.core}
+   :api  #{metabase.metrics.api metabase.metrics.core metabase.metrics.init}
    :uses #{api
            app-db
+           collections
            lib
            lib.be
            lib.metadata
@@ -1857,10 +1938,13 @@
            models
            parameters
            permissions
+           queries
            query-processor
            request
            serialization
            server
+           settings
+           task
            util}
    :model-imports #{:model/Card
                     :model/Field
@@ -1876,7 +1960,10 @@
 
   model-persistence
   {:team "Gadget"
-   :api  #{metabase.model-persistence.api metabase.model-persistence.core metabase.model-persistence.init}
+   :api  #{metabase.model-persistence.api
+           metabase.model-persistence.core
+           metabase.model-persistence.init
+           metabase.model-persistence.models.persisted-info}
    :uses #{api
            app-db
            driver
@@ -1897,7 +1984,7 @@
            warehouses
            workspaces}
    :model-exports #{:model/PersistedInfo}
-   :model-imports #{:model/Card :model/Database}}
+   :model-imports #{:model/Card :model/Collection :model/Database}}
 
   models
   {:team "Gadget"
@@ -1905,60 +1992,16 @@
            metabase.models.init
            metabase.models.interface
            metabase.models.resolution
-           metabase.models.schema
-           metabase.models.util.spec-update}
+           metabase.models.schema}
    :uses #{api
            app-db
-           events
            lib
            lib.legacy-mbql
            lib.schema
            util
            util.classloader
            util.config}
-   :model-imports #{:model/Action
-                    :model/Card
-                    :model/Channel
-                    :model/ChannelTemplate
-                    :model/Collection
-                    :model/CustomVizPlugin
-                    :model/Dashboard
-                    :model/DashboardCard
-                    :model/DashboardCardSeries
-                    :model/DashboardTab
-                    :model/DataApp
-                    :model/Database
-                    :model/Dimension
-                    :model/Document
-                    :model/EmbeddingTheme
-                    :model/Exploration
-                    :model/Field
-                    :model/FieldUserSettings
-                    :model/FieldValues
-                    :model/Glossary
-                    :model/ImplicitAction
-                    :model/Measure
-                    :model/Metabot
-                    :model/MetabotPrompt
-                    :model/NativeQuerySnippet
-                    :model/Notification
-                    :model/NotificationCard
-                    :model/NotificationHandler
-                    :model/NotificationRecipient
-                    :model/NotificationSubscription
-                    :model/OsiAiContext
-                    :model/PythonLibrary
-                    :model/QueryAction
-                    :model/Segment
-                    :model/Table
-                    :model/TableIndex
-                    :model/Timeline
-                    :model/TimelineEvent
-                    :model/Transform
-                    :model/TransformJob
-                    :model/TransformJobTransformTag
-                    :model/TransformTag
-                    :model/TransformTransformTag}}
+   :model-imports #{:model/Collection :model/Database :model/TimelineEvent}}
 
   mq
   {:team "UX West"
@@ -1968,12 +2011,16 @@
            settings
            startup
            task
+           task.secure-delegate
            util
            util.classloader}}
 
   native-query-snippets
   {:team "Querying"
-   :api  #{metabase.native-query-snippets.api metabase.native-query-snippets.core metabase.native-query-snippets.schema}
+   :api  #{metabase.native-query-snippets.api
+           metabase.native-query-snippets.core
+           metabase.native-query-snippets.init
+           metabase.native-query-snippets.schema}
    :uses #{api
            api.eid-translation
            app-db
@@ -2011,9 +2058,10 @@
            change-log
            channel
            dashboards
-           driver
+           dynamic-goals
            embedding
            events
+           funnysql
            lib.schema
            models
            parameters
@@ -2034,12 +2082,9 @@
            users
            users.schema
            util
-           util.config}
-   :model-exports #{:model/Notification
-                    :model/NotificationCard
-                    :model/NotificationHandler
-                    :model/NotificationRecipient
-                    :model/NotificationSubscription}
+           util.config
+           visualization-settings}
+   :model-exports #{:model/Notification :model/NotificationCard :model/NotificationHandler}
    :model-imports #{:model/Card
                     :model/Channel
                     :model/ChannelTemplate
@@ -2052,7 +2097,7 @@
 
   osi
   {:team "Metabot"
-   :api  #{metabase.osi.ai-context.api}
+   :api  #{metabase.osi.ai-context.api metabase.osi.init}
    :uses #{api
            app-db
            lib.schema
@@ -2096,6 +2141,8 @@
            warehouses.schema}
    :model-imports #{:model/Card
                     :model/Dashboard
+                    :model/Database
+                    :model/Dimension
                     :model/Field
                     :model/FieldValues
                     :model/Table}}
@@ -2113,6 +2160,10 @@
    :api  #{metabase.permissions.core
            metabase.permissions.init
            metabase.permissions.metric
+           metabase.permissions.models.data-permissions
+           metabase.permissions.models.permissions
+           metabase.permissions.models.permissions-group
+           metabase.permissions.models.permissions-group-membership
            metabase.permissions.schema}
    :uses #{api
            api.eid-translation
@@ -2126,7 +2177,6 @@
            models
            premium-features
            settings
-           users.schema
            util
            util.config
            warehouses
@@ -2142,7 +2192,6 @@
                     :model/Database
                     :model/Field
                     :model/Table
-                    :model/Tenant
                     :model/User}}
 
   permissions.rest
@@ -2150,6 +2199,7 @@
    :ns-prefix "metabase.permissions-rest"
    :api  #{metabase.permissions-rest.api}
    :uses #{api
+           app-db
            audit-app
            lib.schema
            permissions
@@ -2164,7 +2214,8 @@
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/PermissionsRevision
-                    :model/Table}}
+                    :model/Table
+                    :model/User}}
 
   plugins
   {:team "Gadget"
@@ -2200,7 +2251,6 @@
   {:team "UX West"
    :api  #{metabase.product-feedback.init}
    :uses #{analytics
-           app-db
            channel
            premium-features
            settings
@@ -2213,28 +2263,38 @@
                     :model/User}}
 
   public-sharing
-  {:team "UX West"
+  {:team "Embedding"
+   :codeowners true
    :api  #{metabase.public-sharing.core
            metabase.public-sharing.init
            metabase.public-sharing.validation}
    :uses #{api
+           database-routing
+           embedding
+           lib.schema
+           parameters.schema
            settings
            util}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Dashboard
+                    :model/Database
                     :model/Document}}
 
   public-sharing.rest
-  {:team "UX West"
+  {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.public-sharing-rest"
    :api  #{metabase.public-sharing-rest.api}
    :uses #{actions
            analytics
            api
+           app-db
            dashboards
            dashboards.rest
+           database-routing
            documents
+           dynamic-goals
            events
            lib
            lib.metadata
@@ -2261,7 +2321,8 @@
    :api  #{metabase.pulse.api
            metabase.pulse.broken-subscriptions
            metabase.pulse.core
-           metabase.pulse.init}
+           metabase.pulse.init
+           metabase.pulse.models.pulse}
    :uses #{api
            api.eid-translation
            app-db
@@ -2270,7 +2331,6 @@
            channel
            collection-items
            collections
-           driver
            embedding
            events
            lib
@@ -2285,6 +2345,7 @@
            task
            task.history
            tracing
+           users
            util
            util.config}
    :model-exports #{:model/Pulse
@@ -2296,17 +2357,21 @@
                     :model/Collection
                     :model/Dashboard
                     :model/DashboardCard
-                    :model/Notification
                     :model/User}}
 
   queries
   {:team "Querying"
-   :api  #{metabase.queries.card-schema
-           metabase.queries.core
+   :api  #{metabase.queries.core
            metabase.queries.init
-           metabase.queries.models.query ; TODO FIXME
+           metabase.queries.models.card
+           metabase.queries.models.parameter-card
+           metabase.queries.models.query
+           metabase.queries.models.query-execution
+           metabase.queries.models.stored-result
+           metabase.queries.models.stored-result-use
            metabase.queries.schema}
-   :uses #{activity-feed
+   :uses #{actions
+           activity-feed
            analytics
            analytics.interface
            api
@@ -2325,6 +2390,7 @@
            documents
            embedding
            events
+           funnysql
            lib
            lib.be
            lib.metadata
@@ -2333,6 +2399,7 @@
            lib.source-swap
            metrics
            models
+           notification
            parameters
            parameters.schema
            permissions
@@ -2355,6 +2422,8 @@
            util
            util.config
            util.graph
+           visualization-settings
+           warehouses
            warehouses.schema
            xrays}
    :model-exports #{:model/Card
@@ -2374,12 +2443,18 @@
                     :model/Document
                     :model/Exploration
                     :model/Field
+                    :model/ImplicitAction
+                    :model/Measure
                     :model/ModerationReview
                     :model/NativeQuerySnippet
                     :model/Notification
+                    :model/NotificationCard
+                    :model/Pulse
+                    :model/PulseCard
                     :model/Revision
                     :model/Table
-                    :model/Timeline}}
+                    :model/Timeline
+                    :model/User}}
 
   queries.rest
   {:team "Querying"
@@ -2388,9 +2463,11 @@
    :uses #{api
            api-scope
            api.eid-translation
+           app-db
            collections
            data-apps
            events
+           funnysql
            lib
            lib.be
            lib.schema
@@ -2411,6 +2488,7 @@
                     :model/Collection
                     :model/Dashboard
                     :model/Database
+                    :model/Segment
                     :model/StoredResult
                     :model/StoredResultUse
                     :model/Table}}
@@ -2419,9 +2497,10 @@
   {:team "Security"
    :api  #{metabase.query-permissions.core metabase.query-permissions.schema}
    :uses #{api
+           app-db
+           audit-app
            lib
            lib.be
-           lib.legacy-mbql
            lib.metadata
            lib.schema
            models
@@ -2439,6 +2518,7 @@
    :api     #{metabase.query-processor
               metabase.query-processor.api
               metabase.query-processor.card
+              metabase.query-processor.card-writes
               metabase.query-processor.compile
               metabase.query-processor.core
               metabase.query-processor.dashboard
@@ -2502,6 +2582,7 @@
            query-processor.cache-backend
            query-processor.pivot
            request
+           serialization
            server
            settings
            sync.analyze
@@ -2514,7 +2595,6 @@
    :model-imports #{:model/Card
                     :model/DashboardCardSeries
                     :model/Database
-                    :model/QueryExecution
                     :model/Table}}
 
   query-processor.cache-backend
@@ -2522,7 +2602,10 @@
    :ns-prefix "metabase.query-processor.middleware.cache-backend"
    :api       #{metabase.query-processor.middleware.cache-backend.db
                 metabase.query-processor.middleware.cache-backend.interface}
-   :uses      #{app-db premium-features util}
+   :uses      #{cache
+                lib.schema
+                premium-features
+                util}
    :model-imports #{:model/QueryCache}}
 
   query-processor.driver-api
@@ -2530,7 +2613,6 @@
    :ns-prefix "metabase.driver-api"
    :api  #{metabase.driver-api.core}
    :uses #{actions
-           api
            app-db
            appearance
            connection-pool
@@ -2538,7 +2620,6 @@
            events
            lib
            lib.be
-           lib.legacy-mbql
            lib.metadata
            lib.schema
            logger
@@ -2561,14 +2642,24 @@
    :api #{metabase.pivot.core metabase.pivot.postprocess}
    :uses #{lib util}}
 
+  queue-listener
+  {:team "UX West"
+   :api  #{metabase.queue-listener.core}
+   :uses #{global-system util}}
+
   remote-sync
   {:team       "Data Apps"
    :codeowners true
    :api  #{metabase.remote-sync.core metabase.remote-sync.schema}
-   :uses #{premium-features serialization util}}
+   :uses #{app-db
+           premium-features
+           serialization
+           util}
+   :model-imports #{:model/User}}
 
   replacement
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.replacement.core metabase.replacement.spec metabase.replacement.walk}
    :uses #{lib lib.schema lib.source-swap parameters.schema util}}
 
@@ -2604,39 +2695,39 @@
    :api  #{metabase.revisions.api
            metabase.revisions.core
            metabase.revisions.init
+           metabase.revisions.models.revision
            metabase.revisions.sql}
    :uses #{api
            app-db
            batch-processing
            dashboards
            events
-           explorations.schema
            lib.schema
-           measures.schema
            models
            parameters
            queries
            query-permissions
            revisions.schema
-           segments.schema
-           transforms.schema
            util
            util.config}
    :model-exports #{:model/Revision}
-   :model-imports #{:model/Card
+   :model-imports #{:model/Action
+                    :model/ActionTest
+                    :model/Card
                     :model/CardTest
                     :model/Collection
                     :model/Dashboard
                     :model/DashboardCard
                     :model/DashboardCardSeries
                     :model/Document
-                    :model/Exploration
                     :model/Measure
+                    :model/MeasureTest
                     :model/ParameterCard
                     :model/Segment
                     :model/SegmentTest
                     :model/Transform
-                    :model/TransformTest}}
+                    :model/TransformTest
+                    :model/User}}
 
   revisions.schema
   {:team "UX West"
@@ -2657,12 +2748,14 @@
            metabase.sample-data.init}
    :uses #{driver
            lib.schema
+           permissions
            plugins
            settings
            sync
            util
-           warehouses}
-   :model-imports #{:model/DataPermissions :model/Database :model/Table}}
+           warehouses
+           warehouses.schema}
+   :model-imports #{:model/Database}}
 
   search
   {:team "Metabot"
@@ -2691,6 +2784,7 @@
            collections
            data-apps
            events
+           funnysql
            global-system
            health-inspector
            lib
@@ -2701,6 +2795,7 @@
            premium-features
            queries
            query-processor
+           queue-listener
            request
            revisions
            settings
@@ -2712,17 +2807,27 @@
            util.config}
    :model-imports #{:model/Action
                     :model/Card
+                    :model/CardBookmark
                     :model/Collection
+                    :model/CollectionBookmark
                     :model/Dashboard
+                    :model/DashboardBookmark
                     :model/DashboardCard
-                    :model/DashboardTab
                     :model/DataApp
                     :model/Database
                     :model/Document
+                    :model/DocumentBookmark
                     :model/Exploration
+                    :model/ExplorationBookmark
                     :model/Measure
+                    :model/ModelIndex
+                    :model/ModerationReview
+                    :model/QueryAction
+                    :model/RecentViews
+                    :model/Revision
                     :model/Segment
                     :model/Table
+                    :model/TableUserSettings
                     :model/Transform
                     :model/User}}
 
@@ -2734,7 +2839,7 @@
   search.entity-retrieval
   {:team "Metabot"
    :api #{metabase.search.entity-retrieval.core metabase.search.entity-retrieval.mirror}
-   :uses #{premium-features util}
+   :uses #{app-db premium-features util}
    :model-imports #{:model/OsiAiContext}}
 
   security-center
@@ -2746,7 +2851,7 @@
   {:team "UX West"
    :module-exports #{segments.rest
                      segments.schema}
-   :api  #{metabase.segments.init}
+   :api  #{metabase.segments.core metabase.segments.init}
    :uses #{api.eid-translation
            app-db
            audit-app
@@ -2759,6 +2864,7 @@
            models
            premium-features
            queries
+           query-permissions
            remote-sync
            replacement
            revisions
@@ -2766,6 +2872,8 @@
            segments.schema
            serialization
            util
+           warehouses
+           warehouses.schema
            xrays}
    :model-exports #{:model/Segment}
    :model-imports #{:model/Collection :model/Table :model/TableUserSettings}}
@@ -2774,7 +2882,7 @@
   {:team "UX West"
    :api  #{metabase.segments.rest.api}
    :uses #{api
-           events
+           api.eid-translation
            lib.be
            models
            segments
@@ -2796,20 +2904,22 @@
 
   serialization
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.serialization.core metabase.serialization.protocol.mp metabase.serialization.resolve}
    :uses #{app-db
-           events
            lib
            lib.legacy-mbql
            lib.metadata
            lib.schema
            parameters.schema
            util
-           util.config}
+           util.config
+           visualization-settings}
    :model-imports #{:model/Card
                     :model/Channel
                     :model/Collection
                     :model/Dashboard
+                    :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
                     :model/Dimension
@@ -2832,7 +2942,6 @@
   {:team "UX West"
    :api  #{metabase.server.core
            metabase.server.init
-           metabase.server.middleware.exceptions
            metabase.server.middleware.security
            metabase.server.settings
            metabase.server.streaming-response} ; TODO -- too many API namespaces
@@ -2853,6 +2962,7 @@
            metabot.agent-api.usage
            premium-features
            query-processor
+           remote-sync
            request
            request.schema
            session
@@ -2862,7 +2972,7 @@
            users
            util
            util.config}
-   :model-imports #{:model/Session}}
+   :model-imports #{:model/ApiKey :model/User}}
 
   session
   {:team "Security"
@@ -2870,6 +2980,7 @@
    :api  #{metabase.session.api
            metabase.session.core
            metabase.session.init
+           metabase.session.models.session
            metabase.session.schema
            metabase.session.settings}      ; TODO -- shouldn't be exposed as an API namespace
    :uses #{api
@@ -2878,6 +2989,7 @@
            appearance
            channel
            events
+           funnysql
            lib.schema
            premium-features
            request
@@ -2890,7 +3002,10 @@
            util
            util.config}
    :model-exports #{:model/Session}
-   :model-imports #{:model/AuthIdentity :model/User}}
+   :model-imports #{:model/AuthIdentity
+                    :model/PermissionsGroup
+                    :model/PermissionsGroupMembership
+                    :model/User}}
 
   session.login-history
   {:team "Security"
@@ -2905,15 +3020,15 @@
            session
            settings
            util}
-   :model-exports #{:model/LoginHistory}}
+   :model-exports #{:model/LoginHistory}
+   :model-imports #{:model/Session}}
 
   settings
   {:team "Gadget"
-   :api  #{metabase.settings.core metabase.settings.init}
+   :api  #{metabase.settings.core metabase.settings.init metabase.settings.models.setting}
    :uses #{api
            app-db
            events
-           lib.schema
            models
            premium-features
            serialization
@@ -2927,6 +3042,7 @@
    :ns-prefix "metabase.settings-rest"
    :api  #{metabase.settings-rest.api}
    :uses #{api
+           channel
            permissions
            settings
            util}}
@@ -2956,6 +3072,7 @@
            setup
            sso.auth-identity
            system
+           users
            util}
    :model-imports #{:model/User}}
 
@@ -2991,6 +3108,7 @@
               metabase.sso.init
               metabase.sso.settings}
    :uses    #{api
+              app-db
               lib.schema
               permissions
               premium-features
@@ -3010,7 +3128,7 @@
    :api #{metabase.auth-identity.core
           metabase.auth-identity.db
           metabase.auth-identity.init
-          metabase.auth-identity.schema}
+          metabase.auth-identity.models.auth-identity}
    :uses #{app-db
            channel
            events
@@ -3020,12 +3138,14 @@
            premium-features
            request
            request.schema
+           session
            session.login-history
            settings
+           users
            users.schema
            util}
    :model-exports #{:model/AuthIdentity}
-   :model-imports #{:model/Session :model/User}}
+   :model-imports #{:model/User}}
 
   sso.auth-wrapper
   {:team "Security"
@@ -3056,7 +3176,6 @@
    :module-exports #{sync.analyze}
    :api  #{metabase.sync.api
            metabase.sync.core
-           metabase.sync.field-values
            metabase.sync.init
            metabase.sync.schedules
            metabase.sync.task.sync-databases-trigger
@@ -3065,14 +3184,14 @@
            api
            app-db
            audit-app
-           change-log
            database-routing
            driver
            events
            interestingness
            lib
-           lib.metadata
+           lib.be
            lib.schema
+           lib.types
            models
            premium-features
            query-processor
@@ -3097,13 +3216,14 @@
   {:team "Querying"
    :ns-prefix "metabase.analyze"
    :api #{metabase.analyze.core}
-   :uses #{lib.schema
+   :uses #{app-db
+           lib.schema
            models
            query-processor
            sync
            util
            util.config}
-   :model-imports #{:model/Field :model/Table}}
+   :model-imports #{:model/Field :model/FieldUserSettings :model/Table}}
 
   system
   {:team "UX West"
@@ -3117,6 +3237,8 @@
    :api  #{metabase.task.core}
    :uses #{app-db
            global-system
+           remote-sync
+           task.secure-delegate
            tracing
            util
            util.classloader}}
@@ -3130,6 +3252,7 @@
    :uses #{api
            app-db
            lib.schema
+           logger
            models
            permissions
            premium-features
@@ -3157,6 +3280,8 @@
            api
            api-keys
            app-db
+           dashboards
+           documents
            lib
            lib.be
            lib.schema
@@ -3165,24 +3290,17 @@
            metabot.llm
            permissions
            premium-features
+           queries
+           request
            search
            security-center
            session
            settings
+           transforms
+           users
            util
            util.config}
-   :model-imports #{:model/AiUsageLog
-                    :model/Card
-                    :model/Dashboard
-                    :model/Document
-                    :model/MetabotConversation
-                    :model/MetabotMessage
-                    :model/PermissionsGroup
-                    :model/PermissionsGroupMembership
-                    :model/SecurityAdvisory
-                    :model/Transform
-                    :model/TransformRun
-                    :model/User}}
+   :model-imports #{:model/PermissionsGroup :model/PermissionsGroupMembership}}
 
   tiles
   {:team "UX West"
@@ -3205,7 +3323,10 @@
 
   timeline
   {:team "UX West"
-   :api  #{metabase.timeline.api metabase.timeline.core metabase.timeline.schema}
+   :api  #{metabase.timeline.api
+           metabase.timeline.core
+           metabase.timeline.init
+           metabase.timeline.schema}
    :uses #{analytics
            api
            api.eid-translation
@@ -3245,6 +3366,8 @@
            metabase.transforms.init
            metabase.transforms.instrumentation
            metabase.transforms.interface
+           metabase.transforms.models.transform
+           metabase.transforms.models.transform-run
            metabase.transforms.util}
    :uses #{analytics.interface
            api
@@ -3258,6 +3381,7 @@
            dependencies
            driver
            events
+           funnysql
            lib
            lib.be
            lib.schema
@@ -3282,15 +3406,14 @@
            transforms.feature-gating
            transforms.indexes
            transforms.schema
-           util}
+           util
+           warehouses}
    :model-exports #{:model/Transform
                     :model/TransformDagRun
                     :model/TransformJob
                     :model/TransformJobRun
-                    :model/TransformJobTransformTag
                     :model/TransformRun
-                    :model/TransformTag
-                    :model/TransformTransformTag}
+                    :model/TransformTag}
    :model-imports #{:model/Collection
                     :model/Database
                     :model/Field
@@ -3312,7 +3435,6 @@
    :model-imports #{:model/Database
                     :model/Field
                     :model/Table
-                    :model/TableIndex
                     :model/Transform
                     :model/TransformRun}
    :uses #{app-db
@@ -3329,6 +3451,7 @@
            transforms.indexes
            util
            warehouses
+           warehouses.schema
            workspaces}}
 
   transforms.feature-gating
@@ -3339,7 +3462,10 @@
   transforms.indexes
   {:team "Gadget"
    :ns-prefix "metabase.indexes"
-   :api #{metabase.indexes.models.table-index metabase.indexes.reconcile metabase.indexes.schema}
+   :api #{metabase.indexes.init
+          metabase.indexes.models.table-index
+          metabase.indexes.reconcile
+          metabase.indexes.schema}
    :uses #{app-db
            driver
            lib.schema
@@ -3376,8 +3502,9 @@
            metabase.transforms-rest.api.transform-job
            metabase.transforms-rest.api.transform-tag}
    :uses #{api
+           api.eid-translation
+           app-db
            events
-           lib.schema
            models
            request
            transforms
@@ -3389,7 +3516,6 @@
                     :model/TransformDagRun
                     :model/TransformJob
                     :model/TransformJobRun
-                    :model/TransformJobTransformTag
                     :model/TransformRun
                     :model/TransformTag}}
 
@@ -3401,7 +3527,8 @@
            models
            transforms.base
            transforms.indexes
-           util}
+           util
+           util.config}
    :model-imports #{:model/TransformDagRun :model/TransformJobRun}}
 
   upload
@@ -3414,6 +3541,7 @@
    :uses #{analytics
            analytics.interface
            api
+           app-db
            appearance
            driver
            events
@@ -3427,6 +3555,7 @@
            settings
            sync
            util
+           warehouses
            warehouses.schema
            workspaces}
    :model-imports #{:model/Card
@@ -3480,11 +3609,14 @@
            batch-processing
            change-log
            events
+           funnysql
            lib.schema
            models
            notification
            permissions
            premium-features
+           remote-sync
+           serialization
            settings
            setup
            sso.auth-identity
@@ -3495,6 +3627,7 @@
            util.config}
    :model-exports #{:model/User :model/UserParameterValue}
    :model-imports #{:model/Dashboard
+                    :model/DataPermissions
                     :model/Database
                     :model/PermissionsGroupMembership
                     :model/PulseChannelRecipient
@@ -3507,24 +3640,26 @@
    :uses #{api
            api-scope
            appearance
+           channel
            collections
            events
            lib.schema
            models
            permissions
            premium-features
+           remote-sync
            request
            session
            sso
            sso.auth-identity
            system
+           transforms
            users
            users.schema
            users.tenants
            util
            util.config}
    :model-imports #{:model/Card
-                    :model/Collection
                     :model/Dashboard
                     :model/LoginHistory
                     :model/Session
@@ -3537,6 +3672,7 @@
 
   users.tenants
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.tenants"
    :api #{metabase.tenants.core}
    :uses #{premium-features util}}
@@ -3567,6 +3703,12 @@
    :api #{metabase.graph.core}
    :uses #{util}}
 
+  visualization-settings
+  {:team "UX West"
+   :api  #{metabase.visualization-settings.dynamic-goals metabase.visualization-settings.ui-logic}
+   :uses #{util}
+   :model-imports #{:model/Card :model/Measure}}
+
   warehouses
   {:team "UX West"
    :module-exports #{warehouses.schema
@@ -3579,8 +3721,8 @@
            api
            app-db
            audit-app
-           cache
            change-log
+           dependencies
            driver
            events
            lib
@@ -3597,12 +3739,15 @@
            warehouses.secrets}
    :model-exports #{:model/Database}
    :model-imports #{:model/Action
+                    :model/CacheConfig
                     :model/Card
+                    :model/DatabaseRouter
                     :model/Field
-                    :model/ImplicitAction
-                    :model/QueryAction
+                    :model/Measure
+                    :model/Segment
                     :model/Table
-                    :model/Transform}}
+                    :model/Transform
+                    :model/WorkspaceDatabase}}
 
   warehouses.rest
   {:team "UX West"
@@ -3613,12 +3758,15 @@
            api-scope
            app-db
            database-routing
+           documents
            driver
            events
+           funnysql
            lib.schema
            models
            permissions
            premium-features
+           public-sharing
            request
            sample-data
            settings
@@ -3630,10 +3778,12 @@
            warehouses.secrets
            workspaces}
    :model-imports #{:model/Card
+                    :model/Collection
                     :model/Database
                     :model/Field
-                    :model/FieldValues
-                    :model/Table}}
+                    :model/Segment
+                    :model/Table
+                    :model/Transform}}
 
   warehouses.schema
   {:team "UX West"
@@ -3653,7 +3803,8 @@
           metabase.warehouse-schema.schema
           metabase.warehouse-schema.table
           metabase.warehouse-schema.user-settings}
-   :uses #{activity-feed
+   :uses #{actions
+           activity-feed
            api
            api.eid-translation
            app-db
@@ -3674,7 +3825,7 @@
            parameters.schema
            permissions
            premium-features
-           queries
+           query-permissions
            query-processor
            remote-sync
            replacement
@@ -3691,11 +3842,9 @@
                     :model/FieldValues
                     :model/Table
                     :model/TableUserSettings}
-   :model-imports #{:model/Action
-                    :model/Card
+   :model-imports #{:model/Card
                     :model/Collection
                     :model/Database
-                    :model/ImplicitAction
                     :model/Measure
                     :model/Segment
                     :model/Transform
@@ -3711,8 +3860,10 @@
            app-db
            collections
            database-routing
+           dependencies
            driver
            events
+           funnysql
            lib
            lib.metadata
            lib.schema
@@ -3726,19 +3877,20 @@
            sync
            upload
            util
+           warehouses
            warehouses.schema
            xrays}
    :model-imports #{:model/Collection
                     :model/Database
                     :model/Dimension
                     :model/Field
-                    :model/FieldValues
-                    :model/Table}}
+                    :model/Table
+                    :model/TableUserSettings}}
 
   warehouses.secrets
   {:team "UX West"
    :ns-prefix "metabase.secrets"
-   :api #{metabase.secrets.core}
+   :api #{metabase.secrets.core metabase.secrets.models.secret}
    :uses #{api
            app-db
            driver
@@ -3761,6 +3913,7 @@
            metabase.xrays.related
            metabase.xrays.spec}
    :uses #{api
+           app-db
            appearance
            collections
            dashboards
@@ -3808,6 +3961,7 @@
            lib.schema
            models
            query-processor
+           queue-listener
            sync
            util}
    :model-imports #{:model/Database
@@ -3824,21 +3978,25 @@
            api-keys
            app-db
            driver
+           global-system
            lib
            lib.schema
            permissions
            premium-features
            sample-data
+           server
            settings
            setup
            sso.auth-identity
            sync
            users
-           users.schema
            util
            warehouses
            enterprise/workspaces}
-   :model-imports #{:model/ApiKey :model/Database :model/User}}
+   :model-imports #{:model/ApiKey
+                    :model/Database
+                    :model/QueryExecution
+                    :model/User}}
 
   enterprise/analytics
   {:team "UX West"
@@ -3875,8 +4033,7 @@
            request
            startup
            task
-           util}
-   :model-imports #{:model/ApiKeyUsageLog}}
+           util}}
 
   enterprise/api-routes
   {:team "UX West"
@@ -3890,14 +4047,19 @@
    :uses #{api
            app-db
            audit-app
+           collections
            driver
+           funnysql
            lib
+           lib.be
            lib.metadata
            lib.schema
            models
+           notification
            permissions
            plugins
            premium-features
+           pulse
            queries
            query-permissions
            query-processor
@@ -3917,13 +4079,11 @@
                     :model/Card
                     :model/Collection
                     :model/Dashboard
+                    :model/DashboardCard
                     :model/Database
                     :model/Field
                     :model/Notification
-                    :model/NotificationRecipient
-                    :model/Permissions
                     :model/Pulse
-                    :model/PulseChannelRecipient
                     :model/QueryExecution
                     :model/Table
                     :model/User
@@ -3953,9 +4113,11 @@
   enterprise/cache
   {:team "UX West"
    :api  #{metabase-enterprise.cache.init}
-   :uses #{cache
+   :uses #{app-db
+           cache
            lib.schema
            premium-features
+           queries
            query-processor
            query-processor.cache-backend
            task
@@ -3963,6 +4125,8 @@
    :model-imports #{:model/CacheConfig
                     :model/Card
                     :model/Dashboard
+                    :model/DashboardCard
+                    :model/DashboardCardSeries
                     :model/DatabaseRouter
                     :model/Query
                     :model/QueryCache
@@ -4008,7 +4172,6 @@
    :uses #{analytics
            analytics.interface
            api
-           lib.schema
            premium-features
            settings
            util
@@ -4056,9 +4219,14 @@
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
+                    :model/DashboardCard
+                    :model/DashboardCardSeries
+                    :model/DashboardTab
                     :model/Document
+                    :model/QueryExecution
                     :model/TaskHistory
                     :model/Transform
+                    :model/TransformRun
                     :model/User}}
   enterprise/content-translation
   {:team "UX West"
@@ -4069,8 +4237,7 @@
            embedding
            premium-features
            util
-           enterprise/api}
-   :model-imports #{:model/ContentTranslation}}
+           enterprise/api}}
 
   enterprise/content-verification
   {:team "UX West"
@@ -4089,7 +4256,7 @@
 
   enterprise/custom-viz-plugin
   {:team "Gadget"
-   :api  #{metabase-enterprise.custom-viz-plugin.api metabase-enterprise.custom-viz-plugin.init}
+   :api  #{metabase-enterprise.custom-viz-plugin.api metabase-enterprise.custom-viz-plugin.init metabase-enterprise.custom-viz-plugin.schema}
    :uses #{api
            api-scope
            app-db
@@ -4098,6 +4265,7 @@
            lib.schema
            models
            premium-features
+           remote-sync
            serialization
            server
            settings
@@ -4113,7 +4281,6 @@
            api
            api-scope
            app-db
-           audit-app
            collections
            data-apps
            dependencies
@@ -4122,29 +4289,22 @@
            lib.be
            lib.schema
            lib.types
-           metabot
-           metrics
            models
            permissions
            premium-features
-           queries
+           query-processor
            remote-sync
            search
            serialization
            server
            settings
-           system
            util
            util.graph
-           enterprise/dependencies
-           enterprise/serialization}
+           enterprise/dependencies}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
                     :model/DataPermissions
-                    :model/Database
-                    :model/Field
-                    :model/Measure
                     :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
@@ -4156,6 +4316,7 @@
   {:team "Data Apps"
    :api  #{metabase-enterprise.data-studio.api}
    :uses #{api
+           app-db
            collections
            lib.schema
            models
@@ -4168,28 +4329,42 @@
                     :model/Dimension
                     :model/Field
                     :model/Table
+                    :model/TableUserSettings
                     :model/User}}
 
   enterprise/data-testing
   {:team "Verification"
-   :api #{metabase-enterprise.data-testing.api
+   :api #{metabase-enterprise.data-testing.action-api
+          metabase-enterprise.data-testing.api
           metabase-enterprise.data-testing.card-api
+          metabase-enterprise.data-testing.core
+          metabase-enterprise.data-testing.fixture-api
           metabase-enterprise.data-testing.init
+          metabase-enterprise.data-testing.measure-api
           metabase-enterprise.data-testing.run-api
           metabase-enterprise.data-testing.schema
-          metabase-enterprise.data-testing.segment-api}
-   :uses #{api
+          metabase-enterprise.data-testing.segment-api
+          metabase-enterprise.data-testing.suite-api}
+   :uses #{actions
+           analytics
+           api
+           api.eid-translation
            app-db
            audit-app
            collections
+           database-routing
+           dependencies
            driver
            events
            lib
            lib.be
            lib.metadata
            lib.schema
+           measures
+           measures.schema
            model-persistence
            models
+           permissions
            premium-features
            queries
            query-permissions
@@ -4198,30 +4373,39 @@
            request
            revisions
            run-tracking
+           segments
            segments.schema
            serialization
+           settings
            sql-tools
            sql-tools.parsing
            task
+           transforms
            transforms.base
            transforms.schema
-           util}
-   :model-exports #{:model/CardTest
+           util
+           enterprise/workspaces}
+   :model-exports #{:model/ActionTest
+                    :model/CardTest
                     :model/DataTestRun
+                    :model/MeasureTest
                     :model/SegmentTest
                     :model/TransformTest}
-   :model-imports #{:model/Card
+   :model-imports #{:model/Action
+                    :model/Card
                     :model/Collection
                     :model/Dashboard
                     :model/Database
                     :model/Document
+                    :model/Measure
                     :model/Segment
+                    :model/Table
                     :model/Transform
                     :model/User}}
 
   enterprise/database-routing
   {:team "UX West"
-   :api  #{metabase-enterprise.database-routing.api}
+   :api  #{metabase-enterprise.database-routing.api metabase-enterprise.database-routing.init}
    :uses #{api
            app-db
            audit-app
@@ -4237,7 +4421,6 @@
            sync
            util
            warehouses
-           warehouses.schema
            workspaces}
    :model-exports #{:model/DatabaseRouter}
    :model-imports #{:model/Database :model/Transform}}
@@ -4246,7 +4429,12 @@
   {:team       "Data Apps"
    :codeowners true
    :module-exports #{enterprise/dependencies.replacement}
-   :api  #{metabase-enterprise.dependencies.api metabase-enterprise.dependencies.findings metabase-enterprise.dependencies.init metabase-enterprise.dependencies.models.dependency}
+   :api  #{metabase-enterprise.dependencies.api
+           metabase-enterprise.dependencies.findings
+           metabase-enterprise.dependencies.init
+           metabase-enterprise.dependencies.models.dependency
+           metabase-enterprise.dependencies.remote-sync-object
+           metabase-enterprise.dependencies.task.remote-sync-object}
    :uses #{actions
            api
            app-db
@@ -4258,6 +4446,7 @@
            documents
            driver
            events
+           funnysql
            lib
            lib.be
            lib.metadata
@@ -4269,15 +4458,19 @@
            premium-features
            queries
            query-processor
+           remote-sync
            request
            revisions
            segments.schema
+           serialization
            settings
            sql-tools
            task
            transforms.schema
            util
+           util.config
            util.graph
+           enterprise/data-testing
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card
@@ -4289,17 +4482,18 @@
                     :model/Document
                     :model/Field
                     :model/FieldUserSettings
-                    :model/FieldValues}}
+                    :model/FieldValues
+                    :model/Table}}
 
   enterprise/dependencies.replacement
   {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase-enterprise.replacement"
-   :api #{metabase-enterprise.replacement.api}
+   :api #{metabase-enterprise.replacement.api metabase-enterprise.replacement.init}
    :uses #{analytics
            api
            app-db
            dependencies
-           events
            lib
            lib.be
            lib.metadata
@@ -4334,6 +4528,7 @@
 
   enterprise/embedding
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase-enterprise.embedding-hub"
    :api #{}
    :uses #{premium-features enterprise/sso}}
@@ -4343,6 +4538,7 @@
    :api  #{metabase-enterprise.library.api}
    :uses #{api
            api-scope
+           app-db
            collections
            lib.schema
            permissions
@@ -4350,7 +4546,8 @@
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
-                    :model/Table}}
+                    :model/Table
+                    :model/TableUserSettings}}
 
   enterprise/lint
   {:team       "Verification"
@@ -4358,7 +4555,9 @@
    :api  #{metabase-enterprise.lint.api}
    :uses #{api
            lib.schema
+           settings
            util
+           enterprise/data-testing
            enterprise/dependencies}}
 
   enterprise/mcp
@@ -4377,7 +4576,6 @@
               util}
    :model-imports #{:model/McpGroupPermission
                     :model/McpSessionLog
-                    :model/McpToolCallLog
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership}}
 
@@ -4386,19 +4584,18 @@
    :api  #{metabase-enterprise.memoize-monitor.init}
    :uses #{analytics
            analytics.interface
-           audit-app
            driver
            models
-           util
-           warehouses
-           warehouses.schema
-           enterprise/serialization}}
+           serialization
+           util}}
 
   enterprise/metabot
   {:team           "Metabot"
+   :codeowners     true
    :module-exports #{enterprise/metabot.agent-api
                      enterprise/metabot.analytics
-                     enterprise/metabot.data-complexity-score}
+                     enterprise/metabot.data-complexity-score
+                     enterprise/metabot.doctor}
    :api            #{metabase-enterprise.metabot.api metabase-enterprise.metabot.api.routes metabase-enterprise.metabot.init}
    :uses           #{api
                      app-db
@@ -4410,12 +4607,14 @@
                      premium-features
                      settings
                      task
+                     tracing
                      util
                      enterprise/cloud.add-ons}
    :model-imports #{:model/AiUsageLog :model/PermissionsGroup :model/PermissionsGroupMembership}}
 
   enterprise/metabot.agent-api
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.agent-api"
    :api #{metabase-enterprise.agent-api.init}
    :uses #{analytics
@@ -4424,27 +4623,37 @@
            metabot.agent-api.usage
            premium-features
            task
-           util}
-   :model-imports #{:model/AgentApiCallLog}}
+           util}}
 
   enterprise/metabot.analytics
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.metabot-analytics"
    :api #{metabase-enterprise.metabot-analytics.api}
    :uses #{api
+           app-db
            driver
            lib.schema
            metabot
+           metabot.llm
            metabot.slackbot
            permissions
            query-processor
            request
            sql-tools
            util}
-   :model-imports #{:model/MetabotConversation :model/MetabotFeedback :model/MetabotMessage}}
+   :model-imports #{:model/AiUsageLog
+                    :model/MetabotConversation
+                    :model/MetabotFeedback
+                    :model/MetabotLlmCall
+                    :model/MetabotMessage
+                    :model/MetabotToolCall
+                    :model/PermissionsGroupMembership
+                    :model/User}}
 
   enterprise/metabot.data-complexity-score
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.data-complexity-score"
    :api #{metabase-enterprise.data-complexity-score.api metabase-enterprise.data-complexity-score.init}
    :uses #{analytics
@@ -4469,10 +4678,40 @@
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Database
+                    :model/Field
                     :model/Measure
                     :model/Metabot
                     :model/ModerationReview
-                    :model/Table}}
+                    :model/Table
+                    :model/TableUserSettings}}
+
+  enterprise/metabot.doctor
+  {:team "Metabot"
+   :api  #{metabase-enterprise.metabot.doctor.init}
+   :uses #{api
+           api-scope
+           app-db
+           channel
+           driver
+           global-system
+           logger
+           metabot
+           notification
+           permissions
+           premium-features
+           pulse
+           queries
+           request
+           settings
+           sso
+           sso.auth-identity
+           task.history
+           users
+           users.tenants
+           util
+           util.config
+           warehouses
+           warehouses.schema}}
 
   enterprise/mfa
   {:team "Security"
@@ -4481,6 +4720,7 @@
            appearance
            channel
            events
+           funnysql
            lib.schema
            mfa
            premium-features
@@ -4511,8 +4751,8 @@
                      enterprise/permissions.sandbox}
    :api #{metabase-enterprise.advanced-permissions.api.routes}
    :uses #{api
+           app-db
            audit-app
-           collections
            lib
            lib.schema
            permissions
@@ -4520,7 +4760,6 @@
            query-permissions
            query-processor
            util
-           warehouses
            enterprise/permissions.impersonation}
    :model-imports #{:model/ApplicationPermissionsRevision
                     :model/ConnectionImpersonation
@@ -4535,14 +4774,36 @@
    :ns-prefix "metabase-enterprise.permission-debug"
    :api #{metabase-enterprise.permission-debug.api}
    :uses #{api
+           app-db
+           audit-app
+           collections
            lib
            lib.schema
            models
            permissions
            query-processor
            request
+           session
+           settings
+           users
+           users.schema
            util}
-   :model-imports #{:model/Card :model/Table :model/User}}
+   :model-imports #{:model/Card
+                    :model/Collection
+                    :model/ConnectionImpersonation
+                    :model/Dashboard
+                    :model/DashboardCard
+                    :model/DashboardCardSeries
+                    :model/Database
+                    :model/DatabaseRouter
+                    :model/Field
+                    :model/Permissions
+                    :model/PermissionsGroup
+                    :model/PermissionsGroupMembership
+                    :model/Sandbox
+                    :model/Table
+                    :model/Tenant
+                    :model/User}}
 
   enterprise/permissions.impersonation
   {:team "Security"
@@ -4562,7 +4823,6 @@
            task
            util
            util.config
-           warehouses.schema
            enterprise/permissions.sandbox}
    :model-exports #{:model/ConnectionImpersonation}
    :model-imports #{:model/DataPermissions :model/PermissionsGroupMembership}}
@@ -4570,7 +4830,10 @@
   enterprise/permissions.sandbox
   {:team "Security"
    :ns-prefix "metabase-enterprise.sandbox"
-   :api #{metabase-enterprise.sandbox.api.routes metabase-enterprise.sandbox.api.util metabase-enterprise.sandbox.schema}
+   :api #{metabase-enterprise.sandbox.api.routes
+          metabase-enterprise.sandbox.api.util
+          metabase-enterprise.sandbox.init
+          metabase-enterprise.sandbox.schema}
    :uses #{analytics
            api
            api-scope
@@ -4594,7 +4857,6 @@
            users.schema
            users.tenants
            util
-           warehouses
            warehouses.schema
            enterprise/api}
    :model-exports #{:model/Sandbox}
@@ -4622,6 +4884,7 @@
    :codeowners true
    :api  #{metabase-enterprise.remote-sync.api metabase-enterprise.remote-sync.init}
    :uses #{actions
+           analytics
            api
            app-db
            collections
@@ -4629,6 +4892,7 @@
            data-apps
            documents
            events
+           global-system
            glossary
            lib.schema
            measures.schema
@@ -4646,12 +4910,14 @@
            transforms.schema
            util
            warehouses.schema
+           enterprise/custom-viz-plugin
            enterprise/data-testing
-           enterprise/serialization
+           enterprise/dependencies
            enterprise/transforms.python}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
+                    :model/CustomVizPlugin
                     :model/Dashboard
                     :model/DataApp
                     :model/Document
@@ -4673,8 +4939,7 @@
                      enterprise/search.entity-retrieval
                      enterprise/search.semantic}
    :api  #{}
-   :uses #{premium-features
-           search}}
+   :uses #{api premium-features search}}
 
   enterprise/search.embeddings
   {:team "Metabot"
@@ -4705,7 +4970,8 @@
                     :model/Measure
                     :model/OsiAiContext
                     :model/Segment
-                    :model/Table}}
+                    :model/Table
+                    :model/TableUserSettings}}
 
   enterprise/search.semantic
   {:team "Metabot"
@@ -4744,7 +5010,8 @@
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
-                    :model/Table}}
+                    :model/Table
+                    :model/TableUserSettings}}
 
   enterprise/security-center
   {:team "Gadget"
@@ -4756,9 +5023,9 @@
            app-db
            channel
            core.initialization-status
-           database-routing
            driver
            events
+           global-system
            lib.schema
            models
            notification
@@ -4772,25 +5039,21 @@
            util
            util.config}
    :model-exports #{:model/SecurityAdvisory}
-   :model-imports #{:model/ConnectionImpersonation
-                    :model/DataPermissions
-                    :model/Database
-                    :model/User}}
+   :model-imports #{:model/DataPermissions :model/Database :model/User}}
 
   enterprise/serialization
   {:team       "Data Apps"
    :codeowners true
    :api #{metabase-enterprise.serialization.api
-           metabase-enterprise.serialization.cmd
-           metabase-enterprise.serialization.core
-           metabase-enterprise.serialization.dump
-           metabase-enterprise.serialization.init}
+          metabase-enterprise.serialization.cmd
+          metabase-enterprise.serialization.core
+          metabase-enterprise.serialization.init}
    :uses #{analytics
            api
            app-db
            appearance
+           channel
            collections
-           lib
            lib.schema
            logger
            plugins
@@ -4808,12 +5071,13 @@
    :api  #{metabase-enterprise.session-management.api}
    :uses #{api
            events
+           funnysql
            lib.schema
            request
            session
            users
            util}
-   :model-imports #{:model/User}}
+   :model-imports #{:model/LoginHistory}}
 
   enterprise/sso
   {:team "Security"
@@ -4837,7 +5101,7 @@
            task
            util
            enterprise/sso.scim}
-   :model-imports #{:model/PermissionsGroup}}
+   :model-imports #{:model/PermissionsGroup :model/Session :model/User}}
 
   enterprise/sso.auth-identity
   {:team "Security"
@@ -4851,11 +5115,13 @@
    :uses #{analytics.interface
            api
            api-keys
+           app-db
            lib.schema
            models
            permissions
            settings
            system
+           users
            users.schema
            util}
    :model-imports #{:model/ApiKey
@@ -4870,6 +5136,7 @@
    :uses #{analytics
            api
            collections
+           funnysql
            lib.schema
            premium-features
            request
@@ -4893,12 +5160,13 @@
            sso.auth-identity
            system
            task
-           users.schema
+           users
            util}
    :model-imports #{:model/AuthIdentity :model/Session :model/User}}
 
   enterprise/tenants
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase-enterprise.tenants.api metabase-enterprise.tenants.init}
    :uses #{api
            app-db
@@ -4913,6 +5181,7 @@
            request
            settings
            sso.auth-identity
+           users
            util}
    :model-exports #{:model/Tenant}
    :model-imports #{:model/Collection :model/User}}
@@ -4922,11 +5191,11 @@
    :module-exports #{enterprise/transforms.inspector
                      enterprise/transforms.python}
    :api  #{metabase-enterprise.transforms.api}
-   :uses #{lib.schema
-           premium-features
+   :uses #{premium-features
+           transforms
            util
            enterprise/transforms.inspector}
-   :model-imports #{:model/Transform}}
+   :model-imports #{:model/TransformRun}}
 
   enterprise/transforms.inspector
   {:team "Gadget"
@@ -4934,6 +5203,7 @@
    :api  #{metabase-enterprise.transforms-inspector.api}
    :uses #{analytics.interface
            api
+           app-db
            driver
            events
            lib
@@ -4976,11 +5246,7 @@
            transforms.base
            util
            util.config}
-   :model-exports #{:model/PythonLibrary}
-   :model-imports #{:model/Database
-                    :model/Field
-                    :model/Table
-                    :model/TransformRun}}
+   :model-imports #{:model/Database :model/Field :model/Table}}
 
   enterprise/upload
   {:team "UX West"
@@ -4999,6 +5265,7 @@
    :ns-prefix "metabase-enterprise.erd"
    :api #{metabase-enterprise.erd.api}
    :uses #{api
+           app-db
            lib.schema
            models
            util
@@ -5023,15 +5290,16 @@
            permissions
            premium-features
            query-processor
+           request
            sample-data
-           server
            settings
            sql-tools
+           transforms
            util
            warehouses
            warehouses.secrets
            workspaces}
-   :model-exports #{:model/Workspace}
+   :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
                     :model/Table
                     :model/User}}}

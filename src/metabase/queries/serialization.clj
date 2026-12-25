@@ -2,31 +2,38 @@
   "The SerDes of Cards."
   (:require
    [medley.core :as m]
+   [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
    [metabase.metrics.core :as metrics]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
    [metabase.serialization.core :as serialization]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
 (def ^:private export-walkers
   "The dependency walkers for a Card row with database ids."
   {:mbql                   serialization/export-mbql-dependencies
+   :clause                 #(serialization/walk-dependencies serialization/walk-export-clause %)
+   :parameter-mappings     serialization/export-parameter-mappings-dependencies
    :parameters             serialization/export-parameters-dependencies
    :visualization-settings serialization/export-visualization-settings-dependencies})
 
 (def ^:private import-walkers
   "The dependency walkers for Card entities, which hold references."
   {:mbql                   serialization/import-mbql-dependencies
+   :clause                 #(serialization/walk-dependencies serialization/walk-import-clause %)
+   :parameter-mappings     serialization/import-parameter-mappings-dependencies
    :parameters             serialization/import-parameters-dependencies
    :visualization-settings serialization/import-visualization-settings-dependencies})
 
 (defn- result-metadata-dependencies
-  "The dependencies of a Card's `:result_metadata`: what their field refs refer to, found with `mbql`."
-  [metadata {:keys [mbql]}]
-  (into #{} (comp (keep :field_ref) (mapcat mbql)) metadata))
+  "The dependencies of a Card's `:result_metadata`: what their field refs refer to, found with `clause`."
+  [metadata {:keys [clause]}]
+  (into #{} (comp (keep :field_ref) (mapcat clause)) metadata))
 
 (defn storage-paths
   "The storage path of each of the Card `entities`, in the directory of its Dashboard or Document when it has one."
@@ -59,6 +66,12 @@
   []
   (into #{:name} (map u/->snake_case_en) (lib/model-preserved-keys false)))
 
+(defn- without-card-table-id
+  "`column` without a `:table_id` that stands for a Card, as `card__<id>` does, instead of a Table."
+  [column]
+  (cond-> column
+    (string? (:table_id column)) (dissoc :table_id)))
+
 (defn- walk-export-result-metadata
   "The exported `result_metadata` of `card`, its ids replaced by what `visit` resolves them to. Native cards, models
   included, keep the keys of their columns, which can't be derived from the query without running it; other models
@@ -74,9 +87,10 @@
               (-> (select-keys column [:name :base_type :effective_type :field_ref :database_type :display_name
                                        :semantic_type :description :visibility_type :settings :fk_target_field_id
                                        :id :table_id])
+                  without-card-table-id
                   (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                   (m/update-existing :id field)
-                  (m/update-existing :field_ref #(serialization/walk-export visit %))
+                  (m/update-existing :field_ref #(serialization/walk-export-clause visit %))
                   (m/update-existing :fk_target_field_id field)))
             result_metadata)
 
@@ -97,9 +111,10 @@
   (cond->> (some->> result-metadata
                     (mapv (fn [column]
                             (-> column
+                                without-card-table-id
                                 (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                                 (m/update-existing :id #(serialization/visit-some :model/Field % visit))
-                                (m/update-existing :field_ref #(serialization/walk-import-refs visit %))
+                                (m/update-existing :field_ref #(serialization/walk-import-clause visit %))
                                 (m/update-existing :fk_target_field_id
                                                    #(if (number? %) % (serialization/visit-some :model/Field % visit)))))))
     (and (some? result-metadata) (not (serialization/collecting? visit)))
@@ -134,10 +149,25 @@
   {:export export-result-metadata
    :import import-result-metadata})
 
-(defn- export-dimensions
-  "Exports the `dimensions` values `xs` of metrics with references in place of ids."
-  [store _cards xs _opts]
-  (serialization/export-in-bulk store xs metrics/walk-export-dimensions))
+(mr/def ::transform-options
+  "The options that the serialization framework passes to a transform; the transforms here use none of them."
+  [:maybe :map])
+
+(mu/defn- import-curated-dimensions :- [:sequential [:maybe ::lib-metric.schema/curated-dimensions]]
+  "Imports the exported `curated_dimensions` values `xs` of metrics, with the keyword values a file reads back as
+  strings."
+  [_store    :- ::serialization/store
+   _entities :- [:sequential :map]
+   xs        :- [:sequential [:maybe [:sequential :map]]]
+   _opts     :- ::transform-options]
+  (mapv (fn [curated-dimensions]
+          (some->> curated-dimensions (mapv metrics/normalize-curated-dimension)))
+        xs))
+
+(def curated-dimensions-transform
+  "The transform of the `curated_dimensions` of Cards, which are exported as they are."
+  {:export serialization/export-unchanged
+   :import import-curated-dimensions})
 
 (defn- import-dimensions
   "Imports the exported `dimensions` values `xs` of metrics with ids in place of references."
@@ -145,14 +175,10 @@
   (serialization/import-in-bulk store xs opts metrics/walk-import-dimensions))
 
 (def dimensions-transform
-  "The transform of the `dimensions` of Cards."
-  {:export export-dimensions
+  "The transform of the `dimensions` of Cards in an export made before `curated_dimensions` existed. That key holds a
+  metric's dimension list, which [[before-load]] converts to `curated_dimensions`. Nothing is exported for it."
+  {:as     :dimensions
    :import import-dimensions})
-
-(defn- export-dimension-mappings
-  "Exports the `dimension_mappings` values `xs` of metrics with references in place of ids."
-  [store _cards xs _opts]
-  (serialization/export-in-bulk store xs metrics/walk-export-dimension-mappings))
 
 (defn- import-dimension-mappings
   "Imports the exported `dimension_mappings` values `xs` of metrics with ids in place of references."
@@ -160,24 +186,31 @@
   (serialization/import-in-bulk store xs opts metrics/walk-import-dimension-mappings))
 
 (def dimension-mappings-transform
-  "The transform of the `dimension_mappings` of Cards."
-  {:export export-dimension-mappings
+  "The transform of the `dimension_mappings` of Cards, the other half of the dimension list that
+  [[dimensions-transform]] imports. Nothing is exported for it."
+  {:as     :dimension_mappings
    :import import-dimension-mappings})
 
-(defn- dimension-mappings-dependencies
-  "The dependencies of a Card's `:dimension_mappings`: what their targets refer to, found with `mbql`."
-  [mappings {:keys [mbql]}]
-  (into #{} (comp (keep :target) (mapcat mbql)) mappings))
+(defn- dimension-list-dependencies
+  "The dependencies of the `dimensions` and `mappings` a Card entity of an older export holds: the Fields of their
+  sources, and the Tables and the targets of the mappings."
+  [dimensions mappings]
+  (concat (for [{:keys [sources]}  dimensions
+                {:keys [field-id]} sources
+                :when (vector? field-id)]
+            [:model/Field field-id])
+          (for [{:keys [table-id]} mappings :when (vector? table-id)]
+            [:model/Table table-id])
+          (mapcat (:clause import-walkers) (keep :target mappings))))
 
 (defn- card-dependencies
   "The dependencies of a Card, found with the `walkers` of [[export-walkers]] or [[import-walkers]]."
-  [{:keys [collection_id dataset_query dimension_mappings parameter_mappings result_metadata source_card_id
+  [{:keys [collection_id dataset_query parameter_mappings result_metadata source_card_id
            dashboard_id document_id] :as card}
-   {:keys [mbql parameters visualization-settings] :as walkers}]
+   {:keys [mbql parameter-mappings parameters visualization-settings] :as walkers}]
   (set
    (concat
-    (mapcat mbql parameter_mappings)
-    (dimension-mappings-dependencies dimension_mappings walkers)
+    (parameter-mappings parameter_mappings)
     (parameters (:parameters card))
     (when source_card_id #{[:model/Card source_card_id]})
     (when collection_id #{[:model/Collection collection_id]})
@@ -195,8 +228,15 @@
 
 (defn- import-card-dependencies
   "The `[model ref]` dependencies of a Card entity."
-  [card]
-  (card-dependencies card import-walkers))
+  [{:keys [database_id dimensions dimension_mappings result_metadata] :as card}]
+  (cond-> (into (into (card-dependencies card import-walkers)
+                      (dimension-list-dependencies dimensions dimension_mappings))
+                (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
+                          (concat (when (vector? table_id) [[:model/Table table_id]])
+                                  (for [field-ref [id fk_target_field_id] :when (vector? field-ref)]
+                                    [:model/Field field-ref]))))
+                result_metadata)
+    database_id (conj [:model/Database database_id])))
 
 (defn import-dependencies
   "The `[model ref]` dependencies of each of the Card `entities`."
@@ -220,36 +260,73 @@
                             metadata stored)))))
 
 (defn- with-model-metadata
-  "The load `item` of a Card that writes a model, without the exported overrides of its metadata when the local row
-  stores them, with the exported metadata of a native query, whose columns can't be inferred without running it, or
-  with the overrides applied to freshly inferred metadata, as an update of its query would store them."
-  [{:keys [row local] :as item}]
+  "The imported `row` of a Card that writes a model, without the exported overrides of its metadata when the `local`
+  row, nil for a new Card, stores them, with the exported metadata of a native query, whose columns can't be inferred
+  without running it, or with the overrides applied to freshly inferred metadata, as an update of its query would
+  store them."
+  [row local]
   (let [{query :dataset_query metadata :result_metadata card-type :type} row]
     (cond
       (not (and query (seq metadata) (= :model (keyword card-type)) (not-any? :id metadata)))
-      item
+      row
 
       (overrides-stored? metadata (:result_metadata local))
-      (update item :row dissoc :result_metadata)
+      (dissoc row :result_metadata)
 
       (lib/native-only-query? query)
-      item
+      row
 
       :else
       (let [overrides (mapv #(select-keys % (model-override-keys)) metadata)]
-        (assoc-in item [:row :result_metadata]
-                  (or (card.metadata/infer-metadata-with-model-overrides query (assoc row :result_metadata overrides))
-                      metadata))))))
+        (assoc row :result_metadata
+               (or (card.metadata/infer-metadata-with-model-overrides query (assoc row :result_metadata overrides))
+                   metadata))))))
 
 (defn- keep-local-metadata
-  "The load `item` of a Card without a `:result_metadata` or `:database_id` to import keeping the local ones, which
-  export leaves out of the cards whose query derives them."
-  [item]
-  (cond-> item
-    (nil? (get-in item [:row :result_metadata])) (update :row dissoc :result_metadata)
-    (nil? (get-in item [:row :database_id]))     (update :row dissoc :database_id)))
+  "The imported `row` of an existing Card, keeping the local `:result_metadata` and `:database_id` when it has none."
+  [row]
+  (cond-> row
+    (nil? (:result_metadata row)) (dissoc :result_metadata)
+    (nil? (:database_id row))     (dissoc :database_id)))
 
-(defn before-load
-  "The Card load `items` keeping the local metadata and Database the export leaves out, and the model metadata."
-  [items]
-  (mapv (comp with-model-metadata keep-local-metadata) items))
+(defn new-card-row
+  "The imported `row` of a new Card, its model metadata applied."
+  [row]
+  (with-model-metadata row nil))
+
+(defn updated-card-row
+  "The imported `row` of the Card `local`, holding its primary key and the columns that change, keeping the local
+  metadata and Database the export leaves out and applying the model metadata."
+  [row local]
+  (let [row (keep-local-metadata row)]
+    (if (contains? row :result_metadata)
+      (let [merged (with-model-metadata (merge local row) local)]
+        (if (contains? merged :result_metadata)
+          (assoc row :result_metadata (:result_metadata merged))
+          (dissoc row :result_metadata)))
+      row)))
+
+(mr/def ::load-item
+  "A load item of a Card: `:row` is the row its entity deserializes to."
+  [:map [:row :map]])
+
+(mu/defn before-load :- [:sequential ::load-item]
+  "The load `items` of Cards (see [[metabase.serialization.core/before-load]]) with the dimension list of each metric
+  as curated dimensions. An item from an export made before `curated_dimensions` holds its list under
+  `:dimensions_for_downgrade` and `:dimension_mappings_for_downgrade`. That list becomes a curated list with the same
+  dimensions, in the same order and with the same ids, and the two keys are removed from every item, so that an import
+  never writes those columns. An item that holds a curated list keeps it."
+  [items :- [:sequential ::load-item]]
+  ;; An item's own curated list wins, so its list in the earlier format is not converted.
+  (let [converted (metrics/stored-lists->curated-dimensions
+                   (mapv (fn [{:keys [row]}]
+                           (if (some? (:curated_dimensions row))
+                             (assoc row :dimensions nil, :dimension_mappings nil)
+                             (assoc row
+                                    :dimensions         (:dimensions_for_downgrade row)
+                                    :dimension_mappings (:dimension_mappings_for_downgrade row))))
+                         items))]
+    (mapv (fn [item curated-dimensions]
+            (update item :row #(cond-> (dissoc % :dimensions_for_downgrade :dimension_mappings_for_downgrade)
+                                 (some? curated-dimensions) (assoc :curated_dimensions curated-dimensions))))
+          items converted)))

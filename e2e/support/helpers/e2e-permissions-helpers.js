@@ -7,12 +7,6 @@ export function selectSidebarItem(item) {
   cy.findAllByRole("menuitem").contains(item).click();
 }
 
-export function assertSidebarItems(items) {
-  cy.findAllByRole("menuitem").each(($menuItem, index) =>
-    cy.wrap($menuItem).should("have.text", items[index]),
-  );
-}
-
 export function modifyPermission(
   item,
   permissionIndex,
@@ -67,16 +61,6 @@ export function assertPermissionTable(rows) {
   });
 }
 
-export function assertPermissionOptions(options) {
-  popover().within(() => {
-    cy.findAllByRole("option")
-      .should("have.length", options.length)
-      .each(($accessEl, index) => {
-        cy.wrap($accessEl).findByText(options[index]);
-      });
-  });
-}
-
 export function assertPermissionForItem(
   item,
   permissionColumnIndex,
@@ -116,7 +100,7 @@ export function savePermissions() {
 
 export function selectImpersonatedAttribute(attribute) {
   cy.findByRole("dialog").within(() => {
-    cy.findByRole("textbox", { name: "User attribute" }).click();
+    cy.findByRole("combobox", { name: "User attribute" }).click();
   });
 
   popover().findByText(attribute).click();

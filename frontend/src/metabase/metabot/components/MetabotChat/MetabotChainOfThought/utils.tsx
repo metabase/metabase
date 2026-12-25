@@ -6,7 +6,11 @@ import type { SearchResultItem } from "metabase/api/ai-streaming/schemas";
 import { isEmbedding } from "metabase/embedding/config";
 import { MarkdownSmartLink } from "metabase/metabot/components/AIMarkdown/components/MarkdownSmartLink";
 import { getToolMessage } from "metabase/metabot/constants";
-import type { MetabotChainStep } from "metabase/metabot/state";
+import type {
+  MetabotAgentChainOfThoughtMessage,
+  MetabotChainStep,
+  MetabotSearchResults,
+} from "metabase/metabot/state";
 import type { SmartLinkEntityRef } from "metabase/rich_text_editing/tiptap/extensions/SmartLink/use-smart-link-entity";
 import { mbProtocolModelToSuggestionModel } from "metabase/rich_text_editing/tiptap/extensions/shared/suggestionUtils";
 import {
@@ -16,7 +20,6 @@ import {
 import { isNotNull } from "metabase/utils/types";
 
 import {
-  REASONING_EXACT_THRESHOLD_MS,
   RESOURCE_TOOL_NAME,
   SAVE_ENTITY_TOOL_NAME,
   SEARCH_TOOL_NAME,
@@ -117,14 +120,30 @@ export const titledToolLabel = (
     .otherwise(() => title);
 };
 
-export const searchResultCount = ({ totalCount }: { totalCount: number }) =>
-  totalCount === 0
-    ? t`No results`
-    : ngettext(
-        msgid`${totalCount} result`,
-        `${totalCount} results`,
-        totalCount,
-      );
+export const searchResultCount = ({
+  totalCount,
+  results,
+}: MetabotSearchResults) => {
+  if (totalCount === 0) {
+    return t`No results`;
+  }
+  const closeCount = results.filter((result) => !result.weak_match).length;
+  if (closeCount < results.length) {
+    if (closeCount === 0) {
+      return t`No close matches`;
+    }
+    return ngettext(
+      msgid`${closeCount} close match`,
+      `${closeCount} close matches`,
+      closeCount,
+    );
+  }
+  return ngettext(
+    msgid`${totalCount} result`,
+    `${totalCount} results`,
+    totalCount,
+  );
+};
 
 const previewLabel = (step: MetabotChainStep): string | undefined =>
   match(step)
@@ -211,6 +230,17 @@ export const buildDisplayItems = (steps: MetabotChainStep[]): DisplayItem[] => {
     .filter(isRenderableItem);
 };
 
+/**
+ * Whether `MetabotChainOfThought` renders anything for the block. A settled block renders nothing when
+ * none of its steps can show, and never without reasoning support.
+ */
+export const isChainOfThoughtShown = (
+  part: MetabotAgentChainOfThoughtMessage,
+  supportsReasoning: boolean,
+): boolean =>
+  !part.finished ||
+  (supportsReasoning && buildDisplayItems(part.steps).length > 0);
+
 export const soleReasoningStep = (
   items: DisplayItem[],
 ): ReasoningChainStep | null => {
@@ -218,54 +248,7 @@ export const soleReasoningStep = (
   return items.length === 1 && only.kind === "reasoning" ? only.step : null;
 };
 
-const exactSeconds = (durationMs: number | undefined): number | null =>
-  durationMs != null && durationMs >= REASONING_EXACT_THRESHOLD_MS
-    ? Math.round(durationMs / 1000)
-    : null;
+export const settledReasoningLabel = (): string => t`Thought about it`;
 
-const formatDuration = (totalSeconds: number): string => {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  if (minutes === 0) {
-    return ngettext(msgid`${seconds} second`, `${seconds} seconds`, seconds);
-  } else if (seconds === 0) {
-    return ngettext(msgid`${minutes} minute`, `${minutes} minutes`, minutes);
-  } else if (seconds === 1) {
-    return ngettext(
-      msgid`${minutes} minute ${seconds} second`,
-      `${minutes} minutes ${seconds} second`,
-      minutes,
-    );
-  } else {
-    return ngettext(
-      msgid`${minutes} minute ${seconds} seconds`,
-      `${minutes} minutes ${seconds} seconds`,
-      minutes,
-    );
-  }
-};
-
-const thoughtFor = (seconds: number) =>
-  t`Thought for ${formatDuration(seconds)}`;
-
-const workedFor = (seconds: number) => t`Worked for ${formatDuration(seconds)}`;
-
-export const reasoningLabel = (durationMs: number | undefined): string => {
-  const seconds = exactSeconds(durationMs);
-  return seconds == null ? t`Thought briefly` : thoughtFor(seconds);
-};
-
-export const settledHeader = (
-  durationMs: number | undefined,
-  thinkingOnly: boolean,
-): string => {
-  if (durationMs == null) {
-    return thinkingOnly ? t`Thought about it` : t`Worked on it`;
-  }
-  if (thinkingOnly) {
-    return reasoningLabel(durationMs);
-  }
-  const seconds = exactSeconds(durationMs);
-  return seconds == null ? t`Worked briefly` : workedFor(seconds);
-};
+export const settledHeader = (thinkingOnly: boolean): string =>
+  thinkingOnly ? settledReasoningLabel() : t`Worked on it`;

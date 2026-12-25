@@ -77,7 +77,7 @@ export function useMultiAutocomplete({
   const [fieldMinWidth, setFieldMinWidth] = useState<number>();
   const fieldSelection = _fieldSelection ?? { index: values.length, length: 0 };
   const searchValue = useMemo(() => getSearchValue(fieldValue), [fieldValue]);
-  const options = useMemo(() => getParsedComboboxData(data), [data]);
+  const options = useMemo(() => getParsedComboboxData<string>(data), [data]);
 
   const setFieldState = ({
     fieldValue,

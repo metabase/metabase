@@ -58,7 +58,7 @@ const getNormalizedTables = createSelector(
       ? tables
       : Object.fromEntries(
           Object.entries(tables).filter(
-            ([, table]) => table.visibility_type == null,
+            ([, table]) => table.data_layer !== "hidden",
           ),
         ),
 );
@@ -83,7 +83,7 @@ const getNormalizedFields = createSelector(
         const table = tables[field.table_id];
 
         const shouldIncludeTable =
-          !table || table.visibility_type == null || includeHiddenTables;
+          !table || table.data_layer !== "hidden" || includeHiddenTables;
 
         const shouldIncludeField =
           field.visibility_type !== "sensitive" || includeSensitiveFields;
@@ -292,9 +292,7 @@ export const getShallowSchemaTables = createSelector(
           ? getDatabaseTables(databaseId, databases, tables)
           : [];
       if (databaseTables.length > 0) {
-        return databaseTables.filter(
-          (table) => table.schema_name === schema.name,
-        );
+        return databaseTables.filter((table) => table.schema === schemaId);
       }
       return Object.values(tables).filter((table) => table.schema === schemaId);
     },

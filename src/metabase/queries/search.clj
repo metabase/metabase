@@ -6,7 +6,9 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.revisions.sql :as revisions.sql]
-   [metabase.search.core :as search]))
+   [metabase.search.core :as search]
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -27,14 +29,15 @@
                   :collection-id        true
                   :creator-id           true
                   :dashboard-id         true
-                  :dashboardcard-count  ^:allow-subquery {:select [:%count.*]
-                                                          :from   [:report_dashboardcard]
-                                                          :where  [:= :report_dashboardcard.card_id :this.id]}
+                  :dashboardcard-count  ^:allow-subquery {:select [[[:count :*]]]
+                                                          :from   [(t2/table-name :model/DashboardCard)]
+                                                          :where  [:= (u/qualified-key (t2/table-name :model/DashboardCard) :card_id) :this.id]}
                   :database-id          true
                   :last-viewed-at       :last_used_at
                   :native-query         {:fn maybe-extract-native-query
                                          :fields [:dataset_query :query_type]}
                   :official-collection  [:= "official" :collection.authority_level]
+                  :is-remote-synced     :collection.is_remote_synced
                   :last-edited-at       :r.timestamp
                   :last-editor-id       :r.user_id
                   :pinned               [:> [:coalesce :collection_position [:inline 0]] [:inline 0]]
@@ -45,7 +48,7 @@
                   :display-type         :this.display
                   :collection-type      :collection.type
                   :collection-location  :collection.location
-                  :root-collection-type {:fn collection/root-collection-type}}
+                  :root-collection-type {:batch-fn collection/root-collection-types}}
    :search-terms [:name :description]
    :render-terms {:archived-directly          true
                   :collection-authority_level :collection.authority_level
@@ -56,10 +59,9 @@
    :bookmark     [:model/CardBookmark [:and
                                        [:= :bookmark.card_id :this.id]
                                        [:= :bookmark.user_id :current_user/id]]]
-   :where [:and [:or [:= :collection.namespace nil]
-                 [:= :collection.namespace "shared-tenant-collection"]
-                 [:= :collection.namespace "tenant-specific"]]
-           [:= :this.document_id nil]]
+   :where        [:and
+                  (collection/searchable-namespace-clause :collection.namespace)
+                  [:= :this.document_id nil]]
    :joins        {:collection [:model/Collection [:= :collection.id :this.collection_id]]
                   :r          [:model/Revision [:and
                                                 [:= :r.model_id :this.id]

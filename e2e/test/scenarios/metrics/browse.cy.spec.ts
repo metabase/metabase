@@ -228,7 +228,7 @@ describe("scenarios > browse > metrics", () => {
 
       findMetric(ORDERS_SCALAR_METRIC.name).should("be.visible");
       findMetric(ORDERS_SCALAR_MODEL_METRIC.name).should("be.visible");
-      cy.findByLabelText(/show.*verified.*metrics/i).should("not.exist");
+      verifiedMetricsSwitch().should("not.exist");
 
       verifyMetric(ORDERS_SCALAR_METRIC);
 
@@ -254,7 +254,7 @@ describe("scenarios > browse > metrics", () => {
       unverifyMetric(ORDERS_SCALAR_METRIC);
       findMetric(ORDERS_SCALAR_METRIC.name).should("be.visible");
       findMetric(ORDERS_SCALAR_MODEL_METRIC.name).should("be.visible");
-      cy.findByLabelText(/show.*verified.*metrics/i).should("not.exist");
+      verifiedMetricsSwitch().should("not.exist");
     });
   });
 });
@@ -306,7 +306,9 @@ function unverifyMetric(metric: StructuredQuestionDetailsWithName) {
 }
 
 function verifiedMetricsSwitch() {
-  return cy.findByRole("switch", { name: /show.*verified.*metrics/i });
+  return cy.findByRole("switch", {
+    name: /^(Only show verified or curated metrics|Show all metrics)$/,
+  });
 }
 
 function createMetrics(metrics: StructuredQuestionDetailsWithName[]) {

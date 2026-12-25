@@ -20,7 +20,7 @@
   exporting instance's card id."
   [visit template-tags]
   (let [[visit' card-entity-id] (serialization/recording-card-entity-ids visit)]
-    (when-let [tags (some->> template-tags (serialization/walk-import visit'))]
+    (when-let [tags (some->> template-tags (serialization/walk-import-template-tags visit'))]
       (if (serialization/collecting? visit)
         {:tags tags :renames {}}
         (let [tags (lib/normalize :metabase.lib.schema.template-tag/template-tag-map tags)]
@@ -66,7 +66,7 @@
    store
    tag-maps
    (fn [visit tags]
-     (serialization/walk-export
+     (serialization/walk-export-template-tags
       visit
       (some-> tags
               (lib/rename-template-tags (walk-export-renames visit tags)))))))
@@ -99,7 +99,7 @@
   [entities]
   (mapv (fn [{:keys [collection_id template_tags]}]
           (set (concat (when collection_id [[:model/Collection collection_id]])
-                       (serialization/import-mbql-dependencies template_tags))))
+                       (serialization/walk-dependencies serialization/walk-import-template-tags template_tags))))
         entities))
 
 (defn export-dependencies
@@ -107,18 +107,23 @@
   [snippets]
   (mapv (fn [{:keys [collection_id template_tags]}]
           (set (concat (when collection_id [[:model/Collection collection_id]])
-                       (serialization/export-mbql-dependencies template_tags))))
+                       (serialization/walk-dependencies serialization/walk-export-template-tags template_tags))))
         snippets))
 
-(defn before-load
-  "The NativeQuerySnippet load `items`, each renamed with ` (copy)` suffixes until no other snippet holds its name."
-  [items]
-  (let [taken (when-let [names (seq (distinct (keep (comp :name :row) items)))]
+(defn rename-to-free-names
+  "The snippet `rows` each renamed with ` (copy)` suffixes until no other snippet holds its name, `stored`, a map from
+  id to the stored snippet of an update, giving the entity id of the snippet a row writes, which is that of the row
+  itself for an insert, `stored` being nil, and rows without a name being left alone."
+  [rows stored]
+  (let [taken (when-let [names (seq (distinct (keep :name rows)))]
                 (into {} (map (juxt :name :entity_id)) (native-query-snippets.db/snippet-names-and-entity-ids (vec names))))]
     (first
-     (reduce (fn [[items taken] {{:keys [entity_id] snippet-name :name} :row :as item}]
-               (let [free? #(let [owner (get taken %)] (or (nil? owner) (= owner entity_id)))
-                     n     (first (filter free? (iterate #(str % " (copy)") snippet-name)))]
-                 [(conj items (assoc-in item [:row :name] n)) (assoc taken n entity_id)]))
+     (reduce (fn [[rows taken] row]
+               (if-let [snippet-name (:name row)]
+                 (let [entity-id (if stored (:entity_id (get stored (:id row))) (:entity_id row))
+                       free?     #(let [owner (get taken %)] (or (nil? owner) (= owner entity-id)))
+                       n         (first (filter free? (iterate #(str % " (copy)") snippet-name)))]
+                   [(conj rows (assoc row :name n)) (assoc taken n entity-id)])
+                 [(conj rows row) taken]))
              [[] taken]
-             items))))
+             rows))))

@@ -83,7 +83,7 @@
       (.putFloat buffer (float x)))
     (.encodeToString (Base64/getEncoder) (.array buffer))))
 
-(defn- check-model!
+(defn- check-model
   "Throw unless Ollama serves the model build the frozen vectors came from."
   [ollama-url]
   (let [models (-> (http/get (str ollama-url "/api/tags") {:as :string}) :body json/decode+kw :models)
@@ -121,9 +121,16 @@
   "Embed every corpus input with a local Ollama and rewrite the vectors file in test_resources.
   Returns the number of vectors written."
   [& {:keys [ollama-url] :or {ollama-url "http://localhost:11434"}}]
-  (check-model! ollama-url)
+  (check-model ollama-url)
   (let [entries (into (sorted-map)
                       (for [input (embedding-inputs fixtures/cases)]
                         [input (encode (embed ollama-url input))]))]
     (spit (io/file "test_resources" resource-path) (file-contents entries))
     (count entries)))
+
+(comment
+  ;; The vectors are keyed by the full embedding input. Changes to semantic rewrites
+  ;; or to how queries and documents are formatted can also require regeneration.
+  ;; Run from the repo root with the model build in metadata, then review the EDN
+  ;; diff and rerun the semantic tests before committing the regenerated resource.
+  (freeze!))

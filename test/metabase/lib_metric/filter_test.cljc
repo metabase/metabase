@@ -824,14 +824,10 @@
     (filterv #(contains? wanted (:id %)) [seg-source-metric-1 seg-source-metric-2])))
 
 (defn- seg-segment-fetcher [{table-ids :table-ids}]
-  (into []
-        (mapcat (fn [table-id]
-                  (case table-id
-                    10 [seg-source-segment]
-                    20 [seg-joined-segment]
-                    30 [seg-second-source-segment]
-                    [])))
-        table-ids))
+  (let [segments-by-table {10 seg-source-segment
+                           20 seg-joined-segment
+                           30 seg-second-source-segment}]
+    (into [] (keep segments-by-table) table-ids)))
 
 (def ^:private seg-mock-provider
   (lib-metric.metadata.provider/metric-context-metadata-provider

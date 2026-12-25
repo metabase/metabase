@@ -1,0 +1,14 @@
+name: Dashboard every key
+entity_id: denormalized_00000002
+creator_id: user@example.com
+embedding_params:
+  text: null
+  unexpected: true
+public_uuid: null
+caveats: null
+points_of_interest: null
+parameters: null
+serdes/meta:
+- model: Dashboard
+dashcards: null
+embedding_type: null

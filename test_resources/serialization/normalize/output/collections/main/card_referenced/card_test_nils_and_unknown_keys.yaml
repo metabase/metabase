@@ -1,0 +1,8 @@
+card_id: card_0000000000000000
+creator_id: user@example.com
+entity_id: denormalized_00000063
+expectations: []
+inputs: []
+name: Card test every key
+serdes/meta:
+- model: CardTest

@@ -1,0 +1,11 @@
+/* Still laid out, so its width can be measured */
+.hiddenItem {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+
+  /* Otherwise `transition: all` delays the hiding */
+  & * {
+    transition: none;
+  }
+}

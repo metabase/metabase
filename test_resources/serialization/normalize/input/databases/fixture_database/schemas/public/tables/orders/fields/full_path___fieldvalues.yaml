@@ -1,0 +1,28 @@
+has_more_values: false
+hash_key: text
+human_readable_values:
+- Value 0
+- Value 1
+- Value 2
+- Value 3
+- Value 4
+- Value 5
+type: full
+values:
+- text
+- 1
+- 1.5
+- false
+- true
+- 00000000-0000-4000-8000-000000000001
+serdes/meta:
+- id: Fixture Database
+  model: Database
+- id: PUBLIC
+  model: Schema
+- id: ORDERS
+  model: Table
+- id: EARLIER_6
+  model: Field
+- id: '0'
+  model: FieldValues

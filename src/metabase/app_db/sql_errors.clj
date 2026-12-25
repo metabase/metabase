@@ -24,14 +24,16 @@
    ;; PostgreSQL and H2, duplicate key.
    :unique-violation                        "23505"
    ;; MySQL and MariaDB, every kind of constraint failure.
-   :integrity-constraint-violation          "23000"})
+   :integrity-constraint-violation          "23000"
+   :syntax-error-or-access-rule-violation   "42000"})
 
 (def error-codes
   "Vendor-specific error codes returned by supported application databases."
   ;; MySQL and MariaDB use SQLSTATE 23000 for every integrity-constraint failure, so `ER_DUP_ENTRY` (1062)
   ;; identifies duplicate keys. Check a vendor code only after its SQLSTATE has matched: H2 and MySQL both use small
   ;; integers, so a bare code lookup could classify an H2 error as a MySQL or MariaDB error.
-  {:mysql/duplicate-entry 1062})
+  {:mysql/duplicate-entry 1062
+   :mysql/key-not-found   1176})
 
 ;; Keep this in step with `impl-table-known-to-not-exist?` in the H2, Postgres, and MySQL drivers.
 ;; This module cannot depend on the driver module, so the states are listed in both places.
@@ -51,6 +53,10 @@
       :duplicate-key
 
       ;; Vendor codes are meaningful only after the SQLSTATE has matched.
+      (and (= (sql-states :syntax-error-or-access-rule-violation) state)
+           (= (error-codes :mysql/key-not-found) (.getErrorCode e)))
+      :index-not-found
+
       (and (= (sql-states :integrity-constraint-violation) state)
            (= (error-codes :mysql/duplicate-entry) (.getErrorCode e)))
       :duplicate-key)))
@@ -74,7 +80,7 @@
       found)))
 
 (defn error-kind
-  "The class of database error `e` represents: `:table-not-found`, `:duplicate-key`, or nil when unrecognized.
+  "Returns `:table-not-found`, `:index-not-found`, `:duplicate-key`, or nil for an unrecognized error.
   Walks the full cause and JDBC next-exception chains; the first recognized class wins."
   [e]
   (some #(when (instance? SQLException %)
@@ -85,6 +91,12 @@
   "Whether `e` was caused by querying a table that does not exist."
   [e]
   (= :table-not-found (error-kind e)))
+
+(defn duplicate-key?
+  "Whether `e` was caused by an insert of a row whose unique key another row, such as that of a concurrent insert,
+  already holds."
+  [e]
+  (= :duplicate-key (error-kind e)))
 
 (defn row-rejected?
   "Whether `e` was caused by the app DB rejecting a row's data: a data exception (SQLSTATE class 22, e.g. a value too

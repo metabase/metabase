@@ -6,6 +6,7 @@
    [metabase.transforms.canceling]
    [metabase.transforms.crud]
    [metabase.transforms.dag]
+   [metabase.transforms.db]
    [metabase.transforms.execute]
    [metabase.transforms.jobs]
    [metabase.transforms.models.dag-run]
@@ -13,7 +14,6 @@
    [metabase.transforms.models.transform]
    [metabase.transforms.models.transform-job]
    [metabase.transforms.models.transform-run]
-   [metabase.transforms.models.transform-run-cancelation]
    [metabase.transforms.models.transform-tag]
    [metabase.transforms.notification]
    [metabase.transforms.run-listing]
@@ -24,6 +24,8 @@
    [potemkin :as p]))
 
 (p/import-vars
+ [metabase.transforms.db
+  transform-ids-for-source-databases]
  [metabase.transforms.settings
   transform-timeout
   transforms-meter-locked]
@@ -36,6 +38,10 @@
   python-transform?
   transform-source-database
   transform-source-type]
+ [metabase.transforms.models.transform
+  assoc-permissions
+  current-user-can-create-transforms?
+  forget-checkpoints!]
  [metabase.transforms.util
   add-source-readable
   is-temp-transform-table?]
@@ -49,7 +55,8 @@
   delete-transform!
   delete-transforms-folder!]
  [metabase.transforms.canceling
-  cancel-run!]
+  cancel-run!
+  force-cancel-run!]
  [metabase.transforms.execute
   execute!]
  [metabase.transforms-base.ordering
@@ -66,8 +73,6 @@
  [metabase.transforms.schedule
   delete-trigger!
   existing-trigger]
- [metabase.transforms.models.transform
-  update-transform-tags!]
  [metabase.transforms.models.transform-run
   timeout-run!
   paged-runs
@@ -79,10 +84,4 @@
   transform-runs-for-dag-run]
  [metabase.transforms.run-listing
   paged-run-summaries
-  present-run-summaries]
- [metabase.transforms.models.transform-run-cancelation
-  mark-cancel-started-run!]
- [metabase.transforms.models.transform-job
-  activate-job!
-  deactivate-job!
-  update-job-tags!])
+  present-run-summaries])

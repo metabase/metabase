@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase.channel.core :as channel]
    [metabase.lib.core :as lib]
+   [metabase.models.interface :as mi]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.pulse.send :as pulse.send]
@@ -321,11 +322,11 @@
 (deftest pulse->task-run-info-test
   (testing "pulse->task-run-info extracts correct info"
     (testing "dashboard subscription"
-      (is (= {:run_type :subscription :entity_type :dashboard :entity_id 123}
-             (pulse.send/pulse->task-run-info {:dashboard_id 123}))))
+      (is (= {:run_type :subscription :entity_type :dashboard :entity_id 123 :notification_id 7}
+             (pulse.send/pulse->task-run-info {:id 7 :dashboard_id 123}))))
     (testing "legacy pulse with cards"
-      (is (= {:run_type :subscription :entity_type :card :entity_id 456}
-             (pulse.send/pulse->task-run-info {:cards [{:id 456} {:id 789}]}))))
+      (is (= {:run_type :subscription :entity_type :card :entity_id 456 :notification_id 7}
+             (pulse.send/pulse->task-run-info {:id 7 :cards [{:id 456} {:id 789}]}))))
     (testing "pulse with neither returns nil"
       (is (nil? (pulse.send/pulse->task-run-info {}))))))
 
@@ -440,3 +441,18 @@
     (is (not (mr/validate ::task-history.schema/task-run.update {:status :bogus})))
     (is (mr/validate ::task-history.schema/task-run.update {:status :abandoned}))
     (is (= {:status :abandoned} (lib/normalize ::task-history.schema/task-run.update {:status "abandoned"})))))
+
+(deftest permission-hydration-statements-do-not-grow-with-rows-test
+  (mt/with-premium-features #{:advanced-permissions}
+    (mt/with-current-user (mt/user->id :rasta)
+      (let [hydrate (fn [n]
+                      (t2/with-call-count [call-count]
+                        (let [rows (doall (t2/hydrate (mapv #(t2/instance :model/TaskRun {:id %}) (range 1 (inc n)))
+                                                      :can_read :can_write))]
+                          {:statements (call-count)
+                           :values     (mapv (juxt mi/can-read? :can_write) rows)})))]
+        (hydrate 1)
+        (is (= (:statements (hydrate 2)) (:statements (hydrate 6))))
+        (testing "each row gets the answer the per-row check gave"
+          (let [answer (boolean (#'task-run/can-access?))]
+            (is (= (repeat 6 [answer answer]) (:values (hydrate 6))))))))))

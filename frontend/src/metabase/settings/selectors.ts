@@ -48,6 +48,23 @@ export const getSetting = <T extends EnterpriseSettingKey>(
   return setting;
 };
 
+export type RemoteSyncOpts = {
+  isRemoteSyncEnabled: boolean;
+};
+
+export const getIsRemoteSyncEnabled = (state: State): boolean =>
+  getSetting(state, "git-sync-enabled") === true;
+
+export type OfficialContentOpts = {
+  isSyncedContentOfficial: boolean;
+};
+
+export const getIsRemoteSyncMarkOfficial = (state: State): boolean =>
+  getSetting(state, "git-sync-mark-official") === true;
+
+export const getIsSyncedContentOfficial = (state: State): boolean =>
+  getIsRemoteSyncEnabled(state) && getIsRemoteSyncMarkOfficial(state);
+
 export const getTokenFeature = (state: State, feature: TokenFeature) => {
   const tokenFeatures = getSetting(state, "token-features");
   return tokenFeatures[feature];

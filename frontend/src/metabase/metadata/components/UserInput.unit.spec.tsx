@@ -49,7 +49,7 @@ describe("UserInput", () => {
     it("should render user list when opened", async () => {
       setup();
 
-      await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+      await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
 
       expect(
         await screen.findByRole("option", { name: /Alice Anderson/ }),
@@ -65,7 +65,7 @@ describe("UserInput", () => {
     it("should call onUserIdChange when selecting a user", async () => {
       setup();
 
-      await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+      await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
       await userEvent.click(
         await screen.findByRole("option", { name: /Bob Builder/ }),
       );
@@ -77,7 +77,7 @@ describe("UserInput", () => {
     it("should handle email input and call onEmailChange", async () => {
       setup();
 
-      const input = screen.getByRole("textbox", { name: "Owner" });
+      const input = screen.getByRole("combobox", { name: "Owner" });
       await userEvent.type(input, "newuser@test.com");
       await userEvent.click(screen.getByText("newuser@test.com"));
 
@@ -87,7 +87,7 @@ describe("UserInput", () => {
     it("should only highlight the picked user when the user list loads after the value (GDGT-2860)", async () => {
       setup({ userId: 2 });
 
-      const input = screen.getByRole("textbox", { name: "Owner" });
+      const input = screen.getByRole("combobox", { name: "Owner" });
       await waitFor(() => {
         expect(input).toHaveValue("Bob Builder");
       });
@@ -104,7 +104,7 @@ describe("UserInput", () => {
     it("should call onUserIdChange with 'unknown' when selecting unknown option", async () => {
       setup();
 
-      await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+      await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
       await userEvent.click(
         screen.getByRole("option", { name: /Unspecified/ }),
       );
@@ -116,7 +116,7 @@ describe("UserInput", () => {
     it("should filter users based on search input", async () => {
       setup();
 
-      const input = screen.getByRole("textbox", { name: "Owner" });
+      const input = screen.getByRole("combobox", { name: "Owner" });
       await userEvent.type(input, "Bob");
 
       expect(
@@ -135,7 +135,7 @@ describe("UserInput", () => {
     it("should display custom unknown user label when provided", async () => {
       setup({ userId: "unknown", unknownUserLabel: "No owner" });
 
-      expect(screen.getByRole("textbox", { name: "Owner" })).toHaveValue(
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue(
         "No owner",
       );
     });
@@ -143,7 +143,7 @@ describe("UserInput", () => {
     it("should display default unknown user label when prop is not provided", async () => {
       setup({ userId: "unknown", unknownUserLabel: undefined });
 
-      expect(screen.getByRole("textbox", { name: "Owner" })).toHaveValue(
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue(
         "Unspecified",
       );
     });

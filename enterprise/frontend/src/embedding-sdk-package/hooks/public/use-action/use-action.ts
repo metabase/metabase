@@ -5,6 +5,8 @@ import type { SdkActionInput } from "embedding-sdk-bundle/types/action";
 import { useMetabaseProviderPropsStore } from "embedding-sdk-package/lib/provider-props-store";
 import { getWindow } from "embedding-sdk-shared/lib/get-window";
 
+import { assertSdkBundleRunsDefinitions } from "../use-metabase-query/bundle";
+
 import { toActionExecuteError } from "./lib/to-action-execute-error";
 import type {
   ActionExecuteError,
@@ -62,6 +64,14 @@ const useActionImpl = <
       setError(null);
 
       try {
+        if (
+          typeof actionId === "object" &&
+          "entityId" in actionId &&
+          !("table" in actionId)
+        ) {
+          assertSdkBundleRunsDefinitions();
+        }
+
         const raw: ExecuteActionResult = await executeAction(reduxStore)({
           actionId,
           parameters,

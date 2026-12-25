@@ -11,6 +11,9 @@ import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
+import { getLatestDate } from "metabase/common/data-studio/utils/get-latest-date";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import type {
   LibrarySectionType,
   TreeItem,
@@ -19,7 +22,6 @@ import {
   getTreeRowHref,
   isEmptyStateData,
 } from "metabase/data-studio/common/utils";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useSearchParams } from "metabase/router";
 import {
@@ -56,9 +58,7 @@ export function useLibraryTreeTableInstance({
   emptyStateActions,
 }: Params) {
   const [searchParams] = useSearchParams();
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const columns = useMemo<TreeTableColumnDef<TreeItem>[]>(
     () => [
@@ -139,10 +139,25 @@ export function useLibraryTreeTableInstance({
         widthPadding: 20,
         cell: ({ row }) => {
           const { model, updatedAt } = row.original;
-          if (model === "empty-state" || !updatedAt) {
+          if (model === "empty-state") {
             return null;
           }
-          return <DateTime value={updatedAt} />;
+          // A folder without a date of its own shows the latest change among
+          // the items loaded below it
+          const latestDate =
+            updatedAt ??
+            getLatestDate(
+              row.getLeafRows().map((leafRow) => leafRow.original.updatedAt),
+            );
+          if (latestDate) {
+            return <DateTime value={latestDate} />;
+          }
+          // A folder that can expand but has no rows below it hasn't loaded
+          // them yet, so its date is unknown rather than missing
+          if (row.getCanExpand() && row.subRows.length === 0) {
+            return null;
+          }
+          return <EmptyCell />;
         },
       },
       {

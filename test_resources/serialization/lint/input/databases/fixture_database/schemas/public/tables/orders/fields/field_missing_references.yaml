@@ -1,0 +1,74 @@
+name: DANGLING_18
+display_name: text
+description: text
+active: false
+visibility_type: normal
+table_id:
+- Fixture Database
+- PUBLIC
+- MISSING_326
+database_type: text
+base_type: type/Integer
+effective_type: type/DateTime
+semantic_type: type/PK
+fk_target_field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- MISSING_327
+dimensions:
+- entity_id: any_00000000000000000
+  field_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - MISSING_328
+  human_readable_field_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - MISSING_329
+  name: text
+  type: internal
+- entity_id: any_00000000000000000
+  field_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - ID
+  human_readable_field_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - ID
+  name: text
+  type: external
+- entity_id: any_00000000000000000
+  name: text
+  type: internal
+parent_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- MISSING_330
+coercion_strategy: Coercion/UNIXSeconds->DateTime
+preview_display: false
+position: 0
+database_position: 0
+has_field_values: none
+settings:
+  map.region: text
+caveats: text
+points_of_interest: text
+nfc_path:
+- text
+- keyword
+serdes/meta:
+- model: Field
+data_sensitivity: keyword
+database_default: text
+database_indexed: false
+database_is_generated: false
+database_is_nullable: false
+database_is_pk: false
+database_partitioned: false

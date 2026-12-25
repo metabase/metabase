@@ -6,11 +6,11 @@ import type {
   CardType,
   DatasetQuery,
   FieldId,
-  LegacyDatasetQuery,
   OpaqueDatasetQuery,
   TableId,
   TestNativeQuerySpec,
   TestQuerySpec,
+  TestStageSpec,
 } from "metabase-types/api";
 
 import type {
@@ -36,10 +36,6 @@ export function queryFromTableOrCardMetadata(
   tableOrCardMetadata: TableMetadata | CardMetadata,
 ): Query {
   return ML.query(queryOrMetadataProvider, tableOrCardMetadata);
-}
-
-export function toLegacyQuery(query: Query): LegacyDatasetQuery {
-  return ML.legacy_query(query);
 }
 
 export function xrayCellQuery(query: Query): unknown {
@@ -102,6 +98,18 @@ export function replaceClause(
     | Join,
 ): Query {
   return ML.replace_clause(query, stageIndex, targetClause, newClause);
+}
+
+/**
+ * Whether both are the same clause of a query. It compares identity, not content: two `Count()`
+ * aggregations in one query are different clauses.
+ *
+ * Use it to find a clause again in a later version of the same query in memory. Replacing a clause,
+ * for example to rename or edit it, makes a different clause, and replacing a clause that it refers
+ * to can too. The answer does not hold across a reload of the query.
+ */
+export function isSameClause(clause: Clause, otherClause: Clause): boolean {
+  return ML.same_clause_QMARK_(clause, otherClause);
 }
 
 export function swapClauses(
@@ -176,11 +184,26 @@ export function toJsQuery(query: Query): OpaqueDatasetQuery {
   return ML.to_js_query(query);
 }
 
+/**
+ * A copy of RTK Query args with every Lib clause UUID replaced by its position,
+ * for use as an endpoint's `serializeQueryArgs`. The same args object returns
+ * the same copy.
+ */
+export function canonicalizeLibUuids(
+  queryArgs: object,
+): Record<string, unknown> {
+  return ML.canonicalize_lib_uuids(queryArgs);
+}
+
 export function createTestQuery(
   metadataProvider: MetadataProvider,
   querySpec: TestQuerySpec,
 ): Query {
   return ML.test_query(metadataProvider, querySpec);
+}
+
+export function appendTestStage(query: Query, stageSpec: TestStageSpec): Query {
+  return ML.append_test_stage(query, stageSpec);
 }
 
 export function createTestNativeQuery(

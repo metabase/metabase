@@ -55,7 +55,13 @@ export function ParameterTargetWidget({
   );
 
   const disabled = mappingOptions.length === 0;
-  const selected = getMappingOptionByTarget(mappingOptions, target, question);
+  const selected = getMappingOptionByTarget(
+    mappingOptions,
+    target,
+    question,
+    undefined,
+    { includeSensitiveFields: true },
+  );
 
   const triggerElement =
     typeof children === "function"

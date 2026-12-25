@@ -5,7 +5,7 @@ summary: Research automatically creates and ranks charts using your metrics and 
 
 # Research
 
-![A Research showing generated charts in the sidebar and a selected bar chart](./images/research-results.png)
+![A Research showing generated charts in the sidebar and a selected bar chart](https://cdn.metabase.com/docs/6f646baa4dd02a26760d3d71d305f320d691a86b34c971146cefacfc562b1e78/research-results.png)
 
 Use Research to ask broad questions about your data without building charts one at a time. Research is available from the [AI exploration](./metabot.md) page. Describe what you want to investigate, and Metabase creates a bunch of charts, scores them for interestingness, and presents them in a single grouped view. Metabase saves each Research as its own entity, like a question or dashboard, so you can move the Research to a collection and share it.
 
@@ -25,7 +25,7 @@ You can use a prompt or manually build the plan.
 2. Click **Create plan**.
 3. Review your **Research plan**. Metabase adds relevant metrics with their related dimensions and pulls in any relevant timelines. Metabase uses your prompt to name the Research.
 
-   ![A Research plan created from a prompt, with three metrics, their dimensions, and a timeline](./images/research-plan.png)
+   ![A Research plan created from a prompt, with three metrics, their dimensions, and a timeline](https://cdn.metabase.com/docs/a84e53a9ce974e36db9a7531d2cc0ce842eb6d2ac428691d0f2cbfdf35f5e6a6/research-plan.png)
 
 4. To refine your plan, send another prompt. To edit the plan yourself, use **+ Metrics** to add metrics, or **+ Events** to add timelines. To change which dimensions a metric uses, click the dimensions under the metric.
 5. To use AI to rank the charts, turn on **Use AI to analyze and order results**. AI ranking consumes tokens. Turn it off to use a deterministic score.
@@ -37,7 +37,7 @@ You can use a prompt or manually build the plan.
 2. Click **+ Metrics** to add metrics. To change which dimensions a metric uses, click the dimensions under the metric.
 3. Click **+ Events** to add timelines.
 
-   ![A manually built Research plan with two metrics and a timeline](./images/research-manual-setup.png)
+   ![A manually built Research plan with two metrics and a timeline](https://cdn.metabase.com/docs/36eff7ffa3e16bc1773a5d67dfa10d5921dc950b357884fa3f618350c0b60bc5/research-manual-setup.png)
 
 4. Click **Start research**. After you start, you can't add more metrics, dimensions, or timelines.
 

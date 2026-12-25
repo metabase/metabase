@@ -212,11 +212,10 @@
         ;; Point the active backend at quartz with no scheduler so publish! throws; the per-row
         ;; try/catch in publish-outbox-rows! must then leave the row in place for recovery.
         (binding [q.backend/*backend* q.quartz/backend]
-          (mc/binding (task.impl/scheduler-handle) nil
-                      (fn []
-                        (outbox/publish-outbox-rows!
-                         (atom {:metabase.mq.queue.outbox/rows
-                                [{:id id :channel :queue/outbox-require :payload pl}]})))))
+          (mc/with-bindings {(task.impl/scheduler-handle) nil}
+            (outbox/publish-outbox-rows!
+             (atom {:metabase.mq.queue.outbox/rows
+                    [{:id id :channel :queue/outbox-require :payload pl}]}))))
         (is (t2/exists? :queue_message_outbox :id id)
             "publish failed, so the row is retained (not silently deleted)")))))
 

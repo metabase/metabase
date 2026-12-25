@@ -1,12 +1,13 @@
 import { isFulfilled } from "@reduxjs/toolkit";
 import { useCallback, useMemo } from "react";
 
-import { useMetabotContext } from "metabase/metabot";
+import { useMetabotContext, useMetabotPrompt } from "metabase/metabot";
 import { useDispatch, useSelector } from "metabase/redux";
 
 import { trackMetabotRequestSent } from "../analytics";
 import type { MetabotProfileId } from "../constants";
 import {
+  type MetabotAgentId,
   type MetabotPromptSubmissionResult,
   type MetabotUserChatMessage,
   cancelInflightConversationRequests,
@@ -39,12 +40,16 @@ export type SubmitInputOptions = {
 
 /**
  * Drive a conversation by id rather than through a surface. Two surfaces showing the same
- * conversation observe one record, so neither can fall behind the other.
+ * conversation observe one record, so neither can fall behind the other. The unsent draft
+ * belongs to `agentId`, so the surfaces of one agent share it and other agents do not.
  */
-export const useMetabotConversation = (conversationId: string) => {
+export const useMetabotConversation = (
+  conversationId: string,
+  agentId: MetabotAgentId,
+) => {
   const dispatch = useDispatch();
-  const { prompt, setPrompt, promptInputRef, getChatContext } =
-    useMetabotContext();
+  const { getChatContext } = useMetabotContext();
+  const { prompt, setPrompt, promptInputRef } = useMetabotPrompt(agentId);
 
   const isFullPageMetabot = useIsFullPageMetabot();
 
@@ -164,9 +169,11 @@ export const useMetabotConversation = (conversationId: string) => {
     dispatch(cancelInflightConversationRequests(conversationId));
   }, [dispatch, conversationId]);
 
-  const reloadConversation = useCallback(() => {
+  /** Drops the unsent draft and loads the saved state of the conversation again. */
+  const refreshConversation = useCallback(() => {
+    setPrompt("");
     dispatch(fetchConversationSnapshot(conversationId));
-  }, [dispatch, conversationId]);
+  }, [dispatch, conversationId, setPrompt]);
 
   return {
     conversationId,
@@ -178,7 +185,7 @@ export const useMetabotConversation = (conversationId: string) => {
     retryMessage,
     continueResponse,
     cancelRequest,
-    reloadConversation,
+    refreshConversation,
     metabotEntityId: useSelector(getMetabotEntityId),
     profile: useSelector((state) => getProfileOverride(state, conversationId)),
     title: useSelector((state) => getConversationTitle(state, conversationId)),

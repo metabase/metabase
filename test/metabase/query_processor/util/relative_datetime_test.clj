@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.util.relative-datetime-test
+(ns metabase.query-processor.util.relative-datetime-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.util.relative-datetime-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.query-processor.util.relative-datetime-test]}}}}}}
   (:require
@@ -22,18 +22,19 @@
 (defn- getdate-vs-ss-ts-test-thunk-generator!
   [unit value]
   (fn []
-    ;; `with-redefs` forces use of `gettime()` in :relative-datetime transformation even for units gte or eq to :day.
-    ;; This was standard before PR #38604, now server side timestamps are used for that. This test confirms that
-    ;; server side generated timestamp (ie. new code path) results are equal to old code path results, that were not
-    ;; cacheable.
-    (let [rel-dt-clause [:relative-datetime {} value unit]
-          honey {:select [[(mt/with-dynamic-fn-redefs [qp.relative-datetime/use-server-side-relative-datetime? (constantly false)]
-                             (sql.qp/->honeysql driver/*driver* rel-dt-clause))]
-                          [(sql.qp/->honeysql driver/*driver* rel-dt-clause)]]}
-          sql (sql/format honey)
-          result (apply run-native-query sql)
-          [db-generated ss-generated] (-> result mt/rows first)]
-      (is (= db-generated ss-generated)))))
+    ;; Pin both paths to the same instant in the results timezone. A database's live clock otherwise uses its
+    ;; session timezone, which can differ from the timezone overrides exercised by these tests.
+    (doseq [instant ["2026-11-29T01:30:00Z" "2026-11-29T12:30:00Z"]]
+      (testing instant
+        (qp.timezone/with-pinned-now (t/instant instant)
+          (let [rel-dt-clause [:relative-datetime {} value unit]
+                honey {:select [[(mt/with-dynamic-fn-redefs [qp.relative-datetime/use-server-side-relative-datetime? (constantly false)]
+                                   (sql.qp/->honeysql driver/*driver* rel-dt-clause))]
+                                [(sql.qp/->honeysql driver/*driver* rel-dt-clause)]]}
+                sql (sql/format honey)
+                result (apply run-native-query sql)
+                [db-generated ss-generated] (-> result mt/rows first)]
+            (is (= db-generated ss-generated))))))))
 
 ;; See #38779
 (defmethod driver/database-supports? [::driver/driver ::server-side-relative-datetime]
@@ -45,7 +46,7 @@
     [_driver _feature _database]
     true))
 
-(deftest server-side-relative-datetime-test
+(deftest ^:mb/driver-tests server-side-relative-datetime-test
   (mt/test-drivers (mt/normal-drivers-with-feature ::server-side-relative-datetime)
     (testing "Values of getdate() and server side generated timestamp are equal"
       (mt/with-metadata-provider (mt/id)
@@ -60,7 +61,7 @@
             (testing (str tz-setter " " timezone)
               (tz-setter timezone test-thunk))))))))
 
-(deftest server-side-relative-datetime-multiple-tz-settings-test
+(deftest ^:mb/driver-tests server-side-relative-datetime-multiple-tz-settings-test
   (mt/test-drivers (mt/normal-drivers-with-feature ::server-side-relative-datetime)
     (mt/with-metadata-provider (mt/id)
       (testing "Value of server side generated timestamp matches the one from getdate() with multiple timezone settings"
@@ -71,7 +72,7 @@
                 (let [test-thunk (getdate-vs-ss-ts-test-thunk-generator! :week -1)]
                   (test-thunk))))))))))
 
-(deftest server-side-relative-datetime-various-units-test
+(deftest ^:mb/driver-tests server-side-relative-datetime-various-units-test
   (mt/test-drivers (mt/normal-drivers-with-feature ::server-side-relative-datetime)
     (mt/with-metadata-provider (mt/id)
       (testing "Value of server side generated timestamp matches the one from getdate() with multiple timezone settings"
@@ -80,7 +81,7 @@
                 :let [test-thunk (getdate-vs-ss-ts-test-thunk-generator! unit value)]]
           (test-thunk))))))
 
-(deftest server-side-relative-datetime-truncation-test
+(deftest ^:mb/driver-tests server-side-relative-datetime-truncation-test
   (mt/test-drivers (mt/normal-drivers-with-feature ::server-side-relative-datetime)
     (testing "Datetime _truncation_ works correctly over different timezones"
       ;; Sunday is the first week day. System is in UTC and has 2014 Aug 10 Sunday 12:30:01 AM. Report is required
@@ -106,7 +107,7 @@
                            :order-by [[:asc $last_login]]})
                         (mt/formatted-rows [int str str]))))))))))
 
-(deftest ^:parallel text-to-date-coercion-relative-time-filter-test
+(deftest ^:parallel ^:mb/driver-tests text-to-date-coercion-relative-time-filter-test
   (testing "text fields that have been casted to dates can be filtered by relative time"
     (mt/with-clock #t "2025-01-30T12:00:00-00:00[UTC]"
       (mt/test-drivers (mt/normal-drivers-with-feature ::server-side-relative-datetime)

@@ -78,6 +78,7 @@
 (api.macros/defendpoint :get "/" :- ::cache-config-list-response
   "Return cache configuration. Supports pagination via `limit` and `offset` query parameters,
    and sorting via `sort_column` and `sort_direction`."
+  {:paging [:limit :offset]}
   [_route-params
    {:keys [model collection id] :as params}
    :- [:merge
@@ -93,7 +94,8 @@
              (not= model ["root"]))
     (throw (premium-features/ee-feature-error (tru "Granular Caching"))))
   (if id
-    (api/write-check (target-config (first model) id))
+    (doseq [m (distinct model)]
+      (api/write-check (target-config m id)))
     (api/check-superuser))
   (let [sort-params (select-keys params [:sort_column :sort_direction])
         limit       (request/limit)
@@ -118,7 +120,7 @@
   (if-let [existing (first (cache.db/cache-configs-for model [model_id]))]
     (api/update-check existing (cache-config/config->row config))
     (api/create-check :model/CacheConfig (cache-config/config->row config)))
-  {:id (cache-config/store! api/*current-user-id* config)})
+  {:id (cache-config/save-cache-config! config)})
 
 (api.macros/defendpoint :delete "/" :- :nil
   "Delete cache configurations."
@@ -128,8 +130,10 @@
                                 [:model    ::cache.schema/cache-config.model]
                                 [:model_id (ms/QueryVectorOf ::cache.schema/cache-config.model-id)]]]
   (assert-valid-models model model_id (premium-features/enable-cache-granular-controls?))
-  (doseq [id model_id] (api/write-check (target-config model id)))
-  (cache-config/delete! api/*current-user-id* model model_id)
+  (doseq [config (t2/hydrate (mapv #(target-config model %) model_id) :can_write)]
+    (api/write-check config))
+  (cache-config/delete-cache-configs! (cache-config/cache-config-ids-for-targets model model_id)
+                                      {:context {:details {}}})
   nil)
 
 (defn- write-check-all

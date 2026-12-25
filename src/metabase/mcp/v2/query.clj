@@ -4,11 +4,11 @@
    and a keyset predicate past the last returned row — so paging is just another query on the
    existing handle store: no page-state column, no content-addressing, no schema change."
   (:require
-   [metabase.agent-api.query-guards :as query-guards]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.db :as mcp.db]
+   [metabase.mcp.query-guards :as query-guards]
    [metabase.mcp.v2.queries :as v2.queries]
    [metabase.util.log :as log]
    [metabase.util.match :as match]))

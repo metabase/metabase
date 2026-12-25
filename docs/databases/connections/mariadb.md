@@ -37,7 +37,7 @@ The database port. E.g., 3306.
 
 ### Username
 
-The username Metabase uses to connect to your database. Create a dedicated database user for Metabase with read-only access to the schemas and tables you want to analyze. For write operations like uploads, actions, or transforms, use a separate [writable connection](../writable-connection.md). For instructions, see [Database users, roles, and privileges](../users-roles-privileges.md). You can set up multiple connections to the same database using different user accounts, each with different sets of privileges.
+The username Metabase uses to connect to your database. Create a dedicated database user for Metabase with read-only access to the schemas and tables you want to analyze. For write operations like uploads, actions, or transforms, use a separate [writable connection](../writable-connection.md). For instructions, see [Database users, roles, and privileges](../users-roles-privileges.md). You can set up multiple connections to the same database using different user accounts, each with different sets of privileges. To sync foreign keys from MariaDB, the user also needs the [`SHOW VIEW` privilege](#privileges-to-sync-foreign-keys).
 
 ### Password
 
@@ -97,6 +97,18 @@ A fingerprinting query examines the first 10,000 rows from each column and uses 
 ## Syncing records that include JSON
 
 JSON schema inference doesn't work with MariaDB, due to implementation differences between MySQL and MariaDB.
+
+## Privileges to sync foreign keys
+
+To detect foreign keys during a sync, Metabase's database user needs the `SHOW VIEW` privilege on the database, as well as `SELECT` on the tables you want to analyze:
+
+```sql
+GRANT SHOW VIEW ON YOUR_DATABASE.* TO 'metabase'@'YOUR_HOST';
+```
+
+Metabase finds foreign keys by reading the `information_schema.TABLE_CONSTRAINTS` table. If the user has only `SELECT`, MariaDB shows no rows in that table, so the sync finishes without errors, but no columns get a foreign key. `SHOW VIEW` is a read-only privilege.
+
+If you add `SHOW VIEW` to an existing connection, [sync the database schema](../sync-scan.md#manually-syncing-tables-and-columns) to pick up the foreign keys.
 
 ## Passwords with special characters
 

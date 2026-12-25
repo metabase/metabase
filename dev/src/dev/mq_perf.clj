@@ -42,6 +42,7 @@
    [metabase.mq.queue.quartz :as q.quartz]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [toucan2.core :as t2])
   (:import
@@ -190,8 +191,8 @@
     (try
       (publish-at-rate! n msgs-sec (fn [_] (put {:pub-ns (System/nanoTime)})))
       (publish-buffer/flush-publish-buffer!)
-      (let [deadline (+ (System/currentTimeMillis) 30000)]
-        (while (and (< @received n) (< (System/currentTimeMillis) deadline))
+      (let [deadline (u/deadline-in 30000)]
+        (while (and (< @received n) (not (u/deadline-passed? deadline)))
           (Thread/sleep 50)))
       (merge {:bench :e2e-latency :mode mode :published n :received @received :target-msgs-sec msgs-sec}
              (update-vals (select-keys (stats @latencies) [:p50 :p95 :p99 :min :max :avg]) fmt))
@@ -220,8 +221,8 @@
                  (publish-at-rate! n target-msgs-sec (fn [i] (put {:i i})))
                  (publish-buffer/flush-publish-buffer!)
                  (let [pub-secs (/ (- (System/nanoTime) start) 1e9)
-                       deadline (+ (System/currentTimeMillis) 60000)]
-                   (while (and (< @received n) (< (System/currentTimeMillis) deadline))
+                       deadline (u/deadline-in 60000)]
+                   (while (and (< @received n) (not (u/deadline-passed? deadline)))
                      (Thread/sleep 100))
                    {:pub-secs pub-secs :total-secs (/ (- (System/nanoTime) start) 1e9)}))))]
         {:bench :sustained :mode mode :target-msgs-sec target-msgs-sec :duration-sec duration-sec :max-batch max-batch

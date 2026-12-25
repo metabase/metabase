@@ -26,7 +26,7 @@ import { getDashboardDrillUrl } from "metabase/dashboard/click-behavior/dashboar
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
 import { RouterProvider, navigate } from "metabase/router";
 import Question from "metabase-lib/v1/Question";
-import type { Dashboard, DashboardTabId } from "metabase-types/api";
+import type { Dashboard, DashboardTabId, Parameter } from "metabase-types/api";
 import {
   createMockCard,
   createMockColumn,
@@ -43,7 +43,16 @@ import { DashboardApp } from "./DashboardApp";
 
 registerDashboardVisualizations();
 
-function setup() {
+const TEXT_PARAMETER = createMockParameter({
+  id: "text-param",
+  name: "Text filter",
+  slug: "filter-text",
+  type: "string/contains",
+});
+
+function setup({
+  sourceParameters = [TEXT_PARAMETER],
+}: { sourceParameters?: Parameter[] } = {}) {
   mockOffsetHeightAndWidth(1200);
   mockGetBoundingClientRect({ width: 1200, height: 800 });
   const source = createMockDashboard({
@@ -53,14 +62,7 @@ function setup() {
       createMockDashboardTab({ id: 11, name: "Source first" }),
       createMockDashboardTab({ id: 12, name: "Source second" }),
     ],
-    parameters: [
-      createMockParameter({
-        id: "text-param",
-        name: "Text filter",
-        slug: "filter-text",
-        type: "string/contains",
-      }),
-    ],
+    parameters: sourceParameters,
     dashcards: [
       createMockTextDashboardCard({
         dashboard_tab_id: 11,
@@ -211,6 +213,37 @@ describe("DashboardApp navigation", () => {
         "?filter-text=1&tab=12-source-second",
       ),
     );
+  });
+
+  it("should drop the filter value from the URL when another dashboard opens (metabase#16663)", async () => {
+    setup({
+      sourceParameters: [
+        TEXT_PARAMETER,
+        createMockParameter({
+          id: "quarter-param",
+          name: "Quarter and Year",
+          slug: "quarter_and_year",
+          type: "date/quarter-year",
+          sectionId: "date",
+          default: "Q1-2026",
+        }),
+      ],
+    });
+    expect(await screen.findByText("Source card")).toBeVisible();
+    await waitFor(() =>
+      expect(window.location.search).toContain("quarter_and_year=Q1-2026"),
+    );
+
+    // Like opening the dashboard from the command palette
+    act(() => navigate("/dashboard/2"));
+
+    expect(await screen.findByText("First destination card")).toBeVisible();
+    expect(screen.getByDisplayValue("Destination")).toBeVisible();
+    await waitFor(() =>
+      expect(window.location.search).toBe("?tab=21-first-tab"),
+    );
+    expect(window.location.pathname).toMatch(/^\/dashboard\/2\b/);
+    expect(window.location.search).not.toContain("quarter_and_year");
   });
 
   it("opens the configured tab after Back and revisiting another destination tab (metabase#34447, metabase#44106)", async () => {

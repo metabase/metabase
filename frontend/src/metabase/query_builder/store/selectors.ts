@@ -59,7 +59,10 @@ import type { DeepPartial } from "metabase-types/utils/types";
 import { cleanIndexFlags } from "../model-indexes/actions";
 import { getWritableColumnProperties } from "../utils";
 import { isLegacyTimelineEventsSource } from "../utils/timeline-events";
-import { getQuestionWithDefaultVisualizationSettings } from "../utils/viz-settings";
+import {
+  getQuestionWithDefaultVisualizationSettings,
+  keepPivotColumnSplitOfChangedQuery,
+} from "../utils/viz-settings";
 
 import {
   getCard,
@@ -89,6 +92,12 @@ export const getQueryStatus = (state: QueryBuilderStoreState) =>
   state.qb.queryStatus;
 export const getLoadingControls = (state: QueryBuilderStoreState) =>
   state.qb.loadingControls;
+
+export const getSummaryGeneratedExpressions = (state: QueryBuilderStoreState) =>
+  getUiControls(state).summaryGeneratedExpressions;
+
+export const getSummaryFormulaToEdit = (state: QueryBuilderStoreState) =>
+  getUiControls(state).summaryFormulaToEdit;
 
 export const getIsShowingTemplateTagsEditor = (state: QueryBuilderStoreState) =>
   getUiControls(state).isShowingTemplateTagsEditor;
@@ -408,7 +417,7 @@ export const getRowIndexToPKMap = createSelector(
   },
 );
 
-function areLegacyQueriesEqual(
+function areQueriesEqual(
   queryA: DatasetQuery | undefined,
   queryB: DatasetQuery | undefined,
   tableFieldIds: FieldId[],
@@ -416,7 +425,7 @@ function areLegacyQueriesEqual(
   if (queryA == null || queryB == null) {
     return false;
   }
-  return Lib.areLegacyQueriesEqual(
+  return Lib.areQueriesEqual(
     queryA,
     queryB,
     tableFieldIds.filter((id): id is number => typeof id === "number"),
@@ -445,12 +454,12 @@ function areComposedEntitiesEquivalent({
 
   const composedOriginal = originalQuestion.composeQuestionAdhoc();
 
-  const isLastRunComposed = areLegacyQueriesEqual(
+  const isLastRunComposed = areQueriesEqual(
     lastRunQuestion.datasetQuery(),
     composedOriginal.datasetQuery(),
     tableFieldIds,
   );
-  const isCurrentComposed = areLegacyQueriesEqual(
+  const isCurrentComposed = areQueriesEqual(
     currentQuestion.datasetQuery(),
     composedOriginal.datasetQuery(),
     tableFieldIds,
@@ -458,7 +467,7 @@ function areComposedEntitiesEquivalent({
 
   const isLastRunEquivalentToCurrent =
     isLastRunComposed &&
-    areLegacyQueriesEqual(
+    areQueriesEqual(
       currentQuestion.datasetQuery(),
       originalQuestion.datasetQuery(),
       tableFieldIds,
@@ -466,7 +475,7 @@ function areComposedEntitiesEquivalent({
 
   const isCurrentEquivalentToLastRun =
     isCurrentComposed &&
-    areLegacyQueriesEqual(
+    areQueriesEqual(
       lastRunQuestion.datasetQuery(),
       originalQuestion.datasetQuery(),
       tableFieldIds,
@@ -487,7 +496,7 @@ export function areQueriesEquivalent({
   tableFieldIds: FieldId[];
 }) {
   return (
-    areLegacyQueriesEqual(
+    areQueriesEqual(
       lastRunQuestion?.datasetQuery(),
       currentQuestion?.datasetQuery(),
       tableFieldIds,
@@ -1128,9 +1137,10 @@ export const getSubmittableQuestion = (
   let submittableQuestion = question;
 
   if (series) {
-    submittableQuestion = getQuestionWithDefaultVisualizationSettings(
-      submittableQuestion,
-      series,
+    submittableQuestion = keepPivotColumnSplitOfChangedQuery(
+      question,
+      getQuestionWithDefaultVisualizationSettings(submittableQuestion, series),
+      rawSeries,
     );
   }
 

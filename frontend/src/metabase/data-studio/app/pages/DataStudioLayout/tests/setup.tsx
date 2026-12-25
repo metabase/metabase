@@ -4,7 +4,9 @@ import {
   setupCollectionsEndpoints,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
-  setupRemoteSyncEndpoints,
+  setupRemoteSyncHasSyncedContentEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -12,7 +14,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
 import { Route } from "metabase/router";
-import type { RemoteSyncDirtyItem, TokenFeatures } from "metabase-types/api";
+import type { TokenFeatures } from "metabase-types/api";
 import {
   createMockLibraryCollection,
   createMockSettings,
@@ -25,31 +27,31 @@ import { DataStudioLayout } from "../DataStudioLayout";
 
 interface SetupOpts {
   remoteSyncBranch?: string | null;
-  dirty?: RemoteSyncDirtyItem[];
   isAdmin?: boolean;
-  canAccessTransforms?: boolean;
+  isDataAnalyst?: boolean;
   isNavbarOpened?: boolean;
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
   tokenFeatures?: Partial<TokenFeatures>;
   transformsEnabled?: boolean;
   transformsSetupComplete?: boolean;
+  initialRoute?: string;
 }
 
 export const setup = ({
   remoteSyncBranch = null,
-  dirty = [],
   isAdmin = true,
-  canAccessTransforms = false,
+  isDataAnalyst = false,
   isNavbarOpened = true,
   enterprisePlugins,
   tokenFeatures,
   transformsEnabled = false,
   transformsSetupComplete = false,
+  initialRoute = "/",
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
-    "remote-sync-enabled": remoteSyncBranch != null,
-    "remote-sync-branch": remoteSyncBranch,
-    "remote-sync-type": "read-write",
+    "git-sync-enabled": remoteSyncBranch != null,
+    "git-sync-branch": remoteSyncBranch,
+    "git-sync-type": "read-write",
     "transforms-enabled": transformsEnabled,
     "transforms-setup-complete": transformsSetupComplete,
     "token-features": createMockTokenFeatures(tokenFeatures),
@@ -73,15 +75,17 @@ export const setup = ({
     value: isNavbarOpened,
   });
   setupLibraryEndpoints({ hasLibrary: false });
-  setupRemoteSyncEndpoints({ dirty });
+  setupRemoteSyncHasSyncedContentEndpoint();
+  setupRemoteSyncIsDirtyEndpoint();
+  setupRemoteSyncWorktreesEndpoint();
 
   const state = createMockState({
     currentUser: createMockUser({
       is_superuser: isAdmin,
+      is_data_analyst: isDataAnalyst,
       permissions: {
         can_access_data_model: isAdmin,
         can_access_db_details: false,
-        can_access_transforms: canAccessTransforms,
       },
     }),
     settings: mockSettings(settings),
@@ -94,8 +98,9 @@ export const setup = ({
   renderWithProviders(
     <Route path="/" element={<DataStudioLayout />}>
       <Route index element={<div data-testid="content">{"Content"}</div>} />
+      <Route path="*" element={<div data-testid="content">{"Content"}</div>} />
     </Route>,
-    { storeInitialState: state, withRouter: true },
+    { storeInitialState: state, withRouter: true, initialRoute },
   );
 };
 

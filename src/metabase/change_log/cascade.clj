@@ -45,11 +45,11 @@
   of a tracked child, from `table->pk`."
   [fks table->pk]
   (loop [kept #{}]
-    (let [parents (into #{} (map :parent) kept)
-          more    (into #{}
-                        (filter #(or (table->pk (:child %))
-                                     (and (= :cascade (:rule %)) (parents (:child %)))))
-                        fks)]
+    (let [kept-parents (into #{} (map :parent) kept)
+          more         (into #{}
+                             (filter #(or (table->pk (:child %))
+                                          (and (= :cascade (:rule %)) (kept-parents (:child %)))))
+                             fks)]
       (if (= kept more)
         (group-by :parent (map #(assoc % :child-pk (table->pk (:child %))) kept))
         (recur more)))))
@@ -94,8 +94,7 @@
                            :let  [columns (cond->> (referenced-columns fks child)
                                             child-pk (cons child-pk))
                                   rows    (remove (get found k #{})
-                                                  (mapcat #(change-log.db/rows-where child column % columns)
-                                                          (partition-all 1000 values)))]
+                                                  (change-log.db/rows-where child column (vec values) columns))]
                            :when (seq rows)]
                        [k rows])]
         (recur (into (vec queue) (for [[[child _ action] rows] children :when (= "delete" action)] [child rows]))

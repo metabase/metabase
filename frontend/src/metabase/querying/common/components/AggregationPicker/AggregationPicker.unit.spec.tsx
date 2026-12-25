@@ -15,6 +15,7 @@ import type { JsMetadata } from "metabase-lib";
 import {
   DEFAULT_TEST_QUERY,
   SAMPLE_PROVIDER,
+  columnFinder,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
 import type { Database } from "metabase-types/api";
@@ -68,6 +69,18 @@ function createQueryWithMaxAggregation() {
       },
     ],
   });
+}
+
+function createQueryWithMedianAggregation(options: Lib.ExpressionOptions = {}) {
+  const stageIndex = 0;
+  const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
+  const findColumn = columnFinder(query, Lib.visibleColumns(query, stageIndex));
+  const clause = Lib.expressionClause(
+    "median",
+    [findColumn("ORDERS", "QUANTITY")],
+    options,
+  );
+  return Lib.aggregate(query, stageIndex, clause);
 }
 
 function createQueryWithInlineExpression() {
@@ -555,6 +568,33 @@ describe("AggregationPicker", () => {
 
       expect(await screen.findByText("Custom Expression")).toBeInTheDocument();
       expect(screen.getByDisplayValue("My count")).toBeInTheDocument();
+    });
+
+    it("should open the operator picker for a continuous median", () => {
+      setup({ query: createQueryWithMedianAggregation() });
+
+      expect(screen.getByRole("option", { name: "Quantity" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(
+        screen.queryByTestId("custom-expression-query-editor"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should open the editor for a discrete median, which the operator picker would rebuild as a continuous one", async () => {
+      setup({
+        query: createQueryWithMedianAggregation({
+          "percentile-type": "discrete",
+        }),
+      });
+
+      expect(
+        await screen.findByTestId("custom-expression-query-editor"),
+      ).toHaveTextContent('Median([Quantity], "discrete")');
+      expect(
+        screen.queryByRole("option", { name: "Quantity" }),
+      ).not.toBeInTheDocument();
     });
 
     it("shouldn't be available if database doesn't support custom expressions", async () => {

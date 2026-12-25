@@ -9,13 +9,17 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.server.middleware.security :as security]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 ;;; ---------------------------------------------- Helpers ----------------------------------------------
 
@@ -40,13 +44,14 @@
   ;; a thread-local `binding`).
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
-      (mt/with-temp [:model/DataApp          app            {:bundle app-bundle}
+      (mt/with-temp [:model/Collection       {coll-id :id}  {:namespace :data-apps}
+                     :model/DataApp          app            {:bundle app-bundle :resource_collection_id coll-id}
                      :model/PermissionsGroup {group-id :id} {}]
         (testing "a user who cannot read the app's collection cannot open the app"
           (mt/user-http-request :rasta :get 403 (data-apps.tu/app-url app)))
         (testing "a member can open a data app"
           (group-access/add-groups! app [group-id])
-          (perms/add-user-to-group! (mt/user->id :rasta) group-id)
+          (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group group-id}])
           (is (str/includes? (str (mt/user-real-request :rasta :get 200 (data-apps.tu/app-url app "bundle")))
                              "BUNDLE")))
         (testing "a non-superuser is still forbidden from managing data apps"
@@ -58,7 +63,8 @@
 (deftest superuser-can-manage-and-view-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
-      (mt/with-temp [:model/DataApp app {:bundle app-bundle}]
+      (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                     :model/DataApp    app           {:bundle app-bundle :resource_collection_id coll-id}]
         (is (not (some #(= (:resource_collection_id app) (:id %))
                        (mt/user-http-request :rasta :get 200 "collection"))))
         (testing "a superuser can list, read metadata, and serve the bundle"
@@ -69,29 +75,23 @@
           (is (str/includes? (str (mt/user-real-request :crowberto :get 200 (data-apps.tu/app-url app "bundle")))
                              "BUNDLE")))))))
 
-(deftest read-only-remote-sync-blocks-data-app-changes-test
+(deftest read-only-remote-sync-allows-enabling-and-disabling-test
   (mt/with-premium-features #{:data-apps :remote-sync}
-    (mt/with-temp [:model/DataApp app {:name "Demo app"}]
-      (let [url (data-apps.tu/app-url app)]
-        (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                           remote-sync-type :read-only]
-          (testing "a read-only instance refuses to create, change, or delete an app"
-            (mt/user-http-request :crowberto :post 403 "ee/apps" {:slug "other"})
-            (is (not (t2/exists? :model/DataApp :slug "other")))
-            (mt/user-http-request :crowberto :put 403 url {:name "Renamed"})
-            (mt/user-http-request :crowberto :put 403 url {:enabled false :name "Renamed"})
-            (mt/user-http-request :crowberto :put 403 (data-apps.tu/app-url app "bundle") {:bundle "NEW"})
-            (mt/user-http-request :crowberto :delete 403 url)
-            (is (=? {:name "Demo app" :enabled true :bundle_hash (:bundle_hash app)}
-                    (t2/select-one :model/DataApp :id (:id app)))))
-          (testing "enabling and disabling stays allowed"
-            (is (=? {:enabled false}
-                    (mt/user-http-request :crowberto :put 200 url {:enabled false})))))
-        (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                           remote-sync-type :read-write]
-          (testing "a read-write instance allows changes"
-            (is (=? {:name "Renamed"}
-                    (mt/user-http-request :crowberto :put 200 url {:name "Renamed"})))))))))
+    (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                   :model/DataApp    app           {:name "Demo app" :resource_collection_id coll-id}]
+      (let [url     (data-apps.tu/app-url app)
+            enabled #(t2/select-one-fn :enabled :model/DataApp :id (:id app))]
+        (mt/with-temporary-setting-values [git-sync-url  "https://github.com/test/repo.git"
+                                           git-sync-type :read-only]
+          (testing "a superuser disables and enables an app on a read-only instance"
+            (is (=? {:enabled false} (mt/user-http-request :crowberto :put 200 url {:enabled false})))
+            (is (false? (enabled)))
+            (is (=? {:enabled true} (mt/user-http-request :crowberto :put 200 url {:enabled true})))
+            (is (true? (enabled))))
+          (testing "non-superuser cannot disable app on read-only instance"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :put 403 url {:enabled false})))
+            (is (true? (enabled)))))))))
 
 (deftest data-app-write-endpoints-require-feature-token-test
   (mt/with-premium-features #{}
@@ -102,7 +102,8 @@
     (mt/with-premium-features #{:data-apps}
       (data-apps.tu/with-published-tables! [(mt/id :venues)]
         (mt/with-non-admin-groups-no-root-collection-perms
-          (mt/with-temp [:model/DataApp          {app-collection-id :resource_collection_id :as app} {}
+          (mt/with-temp [:model/Collection       {coll-id :id}                                       {:namespace :data-apps}
+                         :model/DataApp          {app-collection-id :resource_collection_id :as app} {:resource_collection_id coll-id}
                          :model/PermissionsGroup {group-id :id}                                      {}
                          :model/Collection       {source-collection-id :id}                          {:namespace :data-actions}
                          :model/Action           {source-id :id}                                     {:type          :implicit
@@ -116,7 +117,7 @@
                                                                                                       :kind      "row/update"
                                                                                                       :table_id  (mt/id :venues)}]
             (group-access/add-groups! app [group-id])
-            (perms/add-user-to-group! (mt/user->id :rasta) group-id)
+            (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group group-id}])
             (testing "the group with access reads the action copied into the app collection"
               (is (=? {:id copied-id}
                       (mt/user-http-request :rasta :get 200 (str "action/" copied-id)))))
@@ -130,10 +131,12 @@
 (deftest outdated-apps-are-hidden-from-users-and-badged-for-admins-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
-      (mt/with-temp [:model/DataApp          old            {:version 1}
-                     :model/DataApp          current        {:bundle app-bundle :version 2}
+      (mt/with-temp [:model/Collection       {old-coll-id :id}     {:namespace :data-apps}
+                     :model/Collection       {current-coll-id :id} {:namespace :data-apps}
+                     :model/DataApp          old            {:version 1 :resource_collection_id old-coll-id}
+                     :model/DataApp          current        {:bundle app-bundle :version 2 :resource_collection_id current-coll-id}
                      :model/PermissionsGroup {group-id :id} {}]
-        (perms/add-user-to-group! (mt/user->id :rasta) group-id)
+        (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group group-id}])
         (doseq [app [old current]]
           (group-access/add-groups! app [group-id]))
         (with-redefs [data-app.config/supported-app-version 2]
@@ -174,8 +177,11 @@
 
 (deftest list-includes-allowed-hosts-test
   (mt/with-premium-features #{:data-apps}
-    (mt/with-temp [:model/DataApp with-hosts    {:allowed_hosts ["https://api.example.com"]}
-                   :model/DataApp without-hosts {}]
+    (mt/with-temp [:model/Collection {with-coll-id :id}    {:namespace :data-apps}
+                   :model/Collection {without-coll-id :id} {:namespace :data-apps}
+                   :model/DataApp    with-hosts            {:allowed_hosts          ["https://api.example.com"]
+                                                            :resource_collection_id with-coll-id}
+                   :model/DataApp    without-hosts         {:resource_collection_id without-coll-id}]
       (testing "the list endpoint returns allowed_hosts, always a list, also for an app stored with NULL (→ [])"
         (let [by-name (->> (mt/user-http-request :crowberto :get 200 "ee/apps")
                            (into {} (map (juxt :slug identity))))]
@@ -187,146 +193,65 @@
 (deftest update-endpoint-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
-      (mt/with-temp [:model/DataApp app {:name "Demo app"}]
-        (let [url (data-apps.tu/app-url app)]
-          (testing "a non-superuser cannot update an app"
+      (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                     :model/DataApp    app           {:name "Demo app" :bundle app-bundle :resource_collection_id coll-id}]
+        (let [url    (data-apps.tu/app-url app)
+              stored #(t2/select-one [:model/DataApp :name :slug :entity_id :bundle_path :enabled :bundle_hash]
+                                     :id (:id app))
+              before (stored)]
+          (testing "non-superuser cannot enable or disable app"
             (is (= "You don't have permissions to do that."
-                   (mt/user-http-request :rasta :put 403 url {:enabled false}))))
-          (testing "a superuser enables and disables an app"
-            (is (=? {:enabled false} (mt/user-http-request :crowberto :put 200 url {:enabled false})))
-            (is (=? {:enabled true} (mt/user-http-request :crowberto :put 200 url {:enabled true}))))
-          (testing "a superuser updates manifest fields"
-            (is (=? {:name "Renamed" :description "What it does" :allowed_hosts []}
-                    (mt/user-http-request :crowberto :put 200 url {:name          "Renamed"
-                                                                   :description   "  What it does  "
-                                                                   :allowed_hosts []}))))
-          (testing "invalid manifest fields are refused"
-            (mt/user-http-request :crowberto :put 400 url {:bundle_path "/abs.js"})
-            (is (= "dist/index.js" (t2/select-one-fn :bundle_path :model/DataApp :id (:id app)))))
-          (testing "the bundle is ignored, since only PUT /:id/bundle replaces it"
-            (let [before (t2/select-one-fn :bundle_hash :model/DataApp :id (:id app))]
-              (mt/user-http-request :crowberto :put 200 url {:bundle "NEWBUNDLE"})
-              (is (= before (t2/select-one-fn :bundle_hash :model/DataApp :id (:id app))))))
-          (testing "the slug and entity ID are ignored"
-            (mt/user-http-request :crowberto :put 200 url {:slug "renamed" :entity_id "renamedEntityIdXxxxxx"})
-            (is (=? {:slug (:slug app) :entity_id (:entity_id app)}
-                    (t2/select-one :model/DataApp :id (:id app)))))
-          (testing "updating a missing app 404s"
+                   (mt/user-http-request :rasta :put 403 url {:enabled false})))
+            (is (= before (stored))))
+          (testing "superuser disables and enables app"
+            (is (=? {:slug (:slug app) :enabled false} (mt/user-http-request :crowberto :put 200 url {:enabled false})))
+            (is (false? (:enabled (stored))))
+            (is (=? {:slug (:slug app) :enabled true} (mt/user-http-request :crowberto :put 200 url {:enabled true})))
+            (is (true? (:enabled (stored)))))
+          (testing "body without enabled is refused"
+            (doseq [body [{:name "Renamed"}
+                          {:bundle_path "other.js"}
+                          {:bundle "NEWBUNDLE"}
+                          {:slug "renamed" :entity_id "renamedEntityIdXxxxxx"}
+                          {:enabled "no"}
+                          {}]]
+              (testing (pr-str body)
+                (mt/user-http-request :crowberto :put 400 url body)
+                (is (= before (stored))))))
+          (testing "keys other than enabled are dropped, so they change nothing"
+            (mt/user-http-request :crowberto :put 200 url {:enabled     false
+                                                           :name        "Renamed"
+                                                           :bundle_path "other.js"
+                                                           :bundle      "NEWBUNDLE"
+                                                           :slug        "renamed"})
+            (is (= (assoc before :enabled false) (stored)))
+            (mt/user-http-request :crowberto :put 200 url {:enabled true})
+            (is (= before (stored))))
+          (testing "updating unknown app returns 404"
             (mt/user-http-request :crowberto :put 404 "ee/apps/missing" {:enabled false})))))))
 
-;;; ---------------------------------------------------- Create ----------------------------------------------------
-
-(def ^:private app-request
-  {:slug          "demo"
-   :name          "Demo app"
-   :bundle_path   "dist/index.js"
-   :allowed_hosts ["https://api.example.com"]
-   :enabled       true})
-
-(deftest create-endpoint-test
+(deftest create-delete-and-bundle-replace-endpoints-do-not-exist-test
   (mt/with-premium-features #{:data-apps}
-    (mt/with-model-cleanup [:model/DataApp :model/Collection]
-      (testing "a non-superuser cannot create an app"
-        (is (= "You don't have permissions to do that."
-               (mt/user-http-request :rasta :post 403 "ee/apps" app-request))))
-      (testing "a superuser creates an app with its manifest fields"
-        (is (=? {:id                     pos-int?
-                 :slug                   "demo"
-                 :name                   "Demo app"
-                 :bundle_path            "dist/index.js"
-                 :allowed_hosts          ["https://api.example.com"]
-                 :version                1
-                 :enabled                true
-                 :resource_collection_id pos-int?}
-                (mt/user-http-request :crowberto :post 200 "ee/apps" (assoc app-request :bundle_path "./dist/index.js"))))
-        (testing "with an empty bundle"
-          (is (= 0 (alength ^bytes (t2/select-one-fn :bundle :model/DataApp :slug "demo")))))
-        (testing "with its own collection in the data-apps namespace, which no group but Administrators reads"
-          (let [collection-id (t2/select-one-fn :resource_collection_id :model/DataApp :slug "demo")]
-            (is (=? {:name "Data App: demo" :namespace :data-apps :location "/"}
-                    (t2/select-one :model/Collection :id collection-id)))
-            (is (= #{} (perms/collection-read-access-group-ids collection-id))))))
-      (testing "a taken slug is refused"
-        (is (= "A data app with this slug already exists."
-               (mt/user-http-request :crowberto :post 409 "ee/apps" app-request))))
-      (testing "invalid manifest fields are refused"
-        (doseq [bad [{:slug "Not A Slug"}
-                     {:bundle_path "../escape.js"}
-                     {:allowed_hosts ["ftp://example.com"]}
-                     {:version 0}]]
-          (mt/user-http-request :crowberto :post 400 "ee/apps" (merge app-request {:slug "other"} bad))
-          (is (not (t2/exists? :model/DataApp :slug "other")) (str "should refuse: " (pr-str bad))))))))
-
-(deftest create-defaults-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/with-model-cleanup [:model/DataApp :model/Collection]
-      (testing "an app created from its slug alone is enabled, with its slug as its name and an empty bundle"
-        (let [{:keys [id] :as app} (mt/user-http-request :crowberto :post 200 "ee/apps" {:slug "demo"})]
-          (is (=? {:slug "demo" :name "demo" :bundle_path "dist/index.js" :enabled true} app))
-          (is (=? {:id id :slug "demo"} (mt/user-http-request :crowberto :get 200 "ee/apps/demo")))))
-      (testing "an app created disabled stays disabled"
-        (is (=? {:slug "draft" :enabled false}
-                (mt/user-http-request :crowberto :post 200 "ee/apps" {:slug "draft" :enabled false})))))))
-
-;;; ---------------------------------------------------- Bundle ----------------------------------------------------
-
-(deftest replace-bundle-endpoint-test
-  (mt/test-helpers-set-global-values!
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-temp [:model/DataApp app {:bundle app-bundle}]
-        (let [url (data-apps.tu/app-url app "bundle")]
-          (testing "a non-superuser cannot replace the bundle"
-            (mt/user-http-request :rasta :put 403 url {:bundle "MINE"}))
-          (testing "the new bundle is what the app serves"
-            (let [{:keys [bundle_hash]} (mt/user-http-request :crowberto :put 200 url {:bundle "V1"})]
-              (is (str/includes? (str (mt/user-real-request :crowberto :get 200 url)) "V1"))
-              (is (not= bundle_hash
-                        (:bundle_hash (mt/user-http-request :crowberto :put 200 url {:bundle "V2"}))))
-              (is (str/includes? (str (mt/user-real-request :crowberto :get 200 url)) "V2"))))
-          (testing "a missing app 404s"
-            (mt/user-http-request :crowberto :put 404 "ee/apps/missing/bundle" {:bundle "V1"})))))))
-
-;;; ---------------------------------------------------- Delete ----------------------------------------------------
-
-(deftest delete-endpoint-requires-superuser-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/with-temp [:model/DataApp                    app            {}
-                   :model/PermissionsGroup           {group-id :id} {}
-                   :model/PermissionsGroupMembership _              {:user_id  (mt/user->id :rasta)
-                                                                     :group_id group-id}]
-      (group-access/add-groups! app [group-id])
-      (testing "a user with access can open the app but cannot delete it"
-        (mt/user-http-request :rasta :get 200 (data-apps.tu/app-url app))
-        (is (= "You don't have permissions to do that."
-               (mt/user-http-request :rasta :delete 403 (data-apps.tu/app-url app))))
-        (is (t2/exists? :model/DataApp :id (:id app)))))))
-
-(deftest delete-endpoint-404s-for-missing-app-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/user-http-request :crowberto :delete 404 "ee/apps/missing")))
-
-(deftest delete-endpoint-deletes-collection-and-keeps-groups-test
-  (mt/with-premium-features #{:data-apps}
-    (data-apps.tu/with-published-tables! [(mt/id :venues)]
-      (mt/with-temp [:model/DataApp          app            {}
-                     :model/PermissionsGroup {group-id :id} {}
-                     :model/Card             {card-id :id}  {:collection_id (:resource_collection_id app)
-                                                             :dataset_query (data-apps.tu/venues-query)}]
-        (group-access/add-groups! app [group-id])
-        (mt/user-http-request :crowberto :delete 204 (data-apps.tu/app-url app))
-        (is (not (t2/exists? :model/DataApp :id (:id app))))
-        (is (not (t2/exists? :model/Collection :id (:resource_collection_id app))))
-        (is (not (t2/exists? :model/Card :id card-id)))
-        (is (not (t2/exists? :model/Permissions :group_id group-id
-                             :object (perms/collection-read-path (:resource_collection_id app)))))
-        (is (t2/exists? :model/PermissionsGroup :id group-id))))))
+    (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                   :model/DataApp    app           {:bundle app-bundle :resource_collection_id coll-id}]
+      (let [before (t2/select-one [:model/DataApp :name :bundle_hash] :id (:id app))]
+        (testing "POST ee/apps"
+          (mt/user-http-request :crowberto :post 404 "ee/apps" {:slug "other"})
+          (is (not (t2/exists? :model/DataApp :slug "other"))))
+        (testing "DELETE ee/apps/:slug"
+          (mt/user-http-request :crowberto :delete 404 (data-apps.tu/app-url app))
+          (is (t2/exists? :model/DataApp :id (:id app))))
+        (testing "PUT ee/apps/:slug/bundle"
+          (mt/user-http-request :crowberto :put 404 (data-apps.tu/app-url app "bundle") {:bundle "NEW"})
+          (is (= before (t2/select-one [:model/DataApp :name :bundle_hash] :id (:id app)))))))))
 
 ;;; ----------------------------------------------------- API -----------------------------------------------------
 
 (deftest list-and-bundle-endpoints-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
-      (mt/with-temp [:model/DataApp _ demo-app]
+      (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                     :model/DataApp    _             (assoc demo-app :resource_collection_id coll-id)]
         (testing "GET / lists the apps"
           (is (=? [{:slug "demo" :name "Demo app"
                     :bundle_path "dist/index.js" :enabled true}]
@@ -350,14 +275,18 @@
 (deftest enable-disable-endpoint-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
-      (mt/with-temp [:model/DataApp _ demo-app]
+      (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                     :model/DataApp    _             (assoc demo-app :resource_collection_id coll-id)]
         (testing "PUT /:slug can disable an app"
           (is (=? {:slug "demo" :enabled false}
                   (mt/user-http-request :crowberto :put 200 "ee/apps/demo" {:enabled false}))))
-        (testing "a disabled app is not served to a user with access"
+        (testing "a disabled app is not found by a user without access"
+          (mt/user-http-request :rasta :get 404 "ee/apps/demo")
+          (mt/user-real-request :rasta :get 404 "ee/apps/demo/bundle"))
+        (testing "a disabled app is not found by a user with access"
           (group-access/add-groups! (t2/select-one :model/DataApp :slug "demo") [(:id (perms/all-users-group))])
-          (mt/user-http-request :rasta :get 403 "ee/apps/demo")
-          (mt/user-real-request :rasta :get 403 "ee/apps/demo/bundle"))
+          (mt/user-http-request :rasta :get 404 "ee/apps/demo")
+          (mt/user-real-request :rasta :get 404 "ee/apps/demo/bundle"))
         (testing "a superuser still reads a disabled app's metadata and bundle"
           (is (=? {:slug "demo" :enabled false}
                   (mt/user-http-request :crowberto :get 200 "ee/apps/demo")))
@@ -372,7 +301,8 @@
     (data-apps.tu/with-published-tables! [(mt/id :venues)]
       (mt/with-actions-enabled
         (mt/with-model-cleanup [:model/Card :model/Action]
-          (mt/with-temp [:model/DataApp {collection-id :resource_collection_id} {}]
+          (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                         :model/DataApp    {collection-id :resource_collection_id} {:resource_collection_id coll-id}]
             (let [query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))]
               (testing "an admin creates a question in the app's collection"
                 (is (=? {:collection_id collection-id}
@@ -398,7 +328,8 @@
 
 (deftest disabled-apps-are-listed-only-to-superusers-test
   (mt/with-premium-features #{:data-apps}
-    (mt/with-temp [:model/DataApp app {:slug "demo" :enabled false}]
+    (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                   :model/DataApp    app           {:slug "demo" :enabled false :resource_collection_id coll-id}]
       (group-access/add-groups! app [(:id (perms/all-users-group))])
       (testing "a user with access doesn't see the disabled app"
         (is (not-any? #(= "demo" (:slug %)) (mt/user-http-request :rasta :get 200 "ee/apps"))))
@@ -410,7 +341,8 @@
 
 (deftest apps-are-listed-only-to-users-who-can-read-their-collection-test
   (mt/with-premium-features #{:data-apps}
-    (mt/with-temp [:model/DataApp _ {:slug "demo"}]
+    (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                   :model/DataApp    _             {:slug "demo" :resource_collection_id coll-id}]
       (testing "a user without a grant on the app's collection doesn't see the app"
         (is (not-any? #(= "demo" (:slug %)) (mt/user-http-request :rasta :get 200 "ee/apps"))))
       (testing "a user sees it once their group can read the collection"
@@ -419,111 +351,164 @@
 
 ;;; --------------------------------------------------- Generate ---------------------------------------------------
 
-(def ^:private collection-entity-id "AppCollection12345678")
-
-(deftest generate-schema-test
-  (mt/with-premium-features #{:data-apps}
-    (data-apps.tu/with-published-tables! [(mt/id :venues)]
-      (testing "a non-superuser cannot generate an app's files"
-        (mt/user-http-request :rasta :get 403 "ee/apps/generate/schema"))
-      (let [[{:keys [path contents]} :as files] (mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema")]
-        (is (= 1 (count files)))
-        (is (= "src/metabase.schema.ts" path))
-        (testing "the schema holds the published tables with their fields, and a section for the Library's metrics"
-          (is (str/includes? contents "export const venues = {"))
-          (is (str/includes? contents (str "id: " (mt/id :venues))))
-          (is (str/includes? contents (str "fieldId: " (mt/id :venues :name))))
-          (is (str/includes? contents "slug: \"category_id\""))
-          (is (str/includes? contents "metrics: {")))
-        (testing "and `schema`, holding them all, for apps that import it"
-          (is (str/includes? contents "export const schema = {"))
-          (is (re-find #"\n    venues[,\n]" contents)))
-        (testing "and no actions"
-          (is (not (str/includes? contents "actions"))))))))
-
 (deftest generate-queries-test
   (mt/with-premium-features #{:data-apps}
-    (data-apps.tu/with-published-tables! [(mt/id :venues)]
-      (let [definition {:entityId "VenuesByCategory12345"
-                        :query    {:stages [{:source       {:type "table" :id (mt/id :venues) :name "Venues"}
-                                             :aggregations [{:type "operator" :operator "count" :args []}]
-                                             :breakouts    [{:type        "column"
-                                                             :name        "CATEGORY_ID"
-                                                             :fieldId     (mt/id :venues :category_id)
-                                                             :displayName "Category ID"
-                                                             :jsType      "number"}]}]}}
-            [{:keys [path contents]} :as files]
-            (mt/user-http-request :crowberto :post 200 "ee/apps/generate/queries"
-                                  {:collection collection-entity-id
-                                   :queries    {:venuesByCategory definition}})]
-        (is (= 1 (count files)))
-        (testing "a question is named after its export and filed in the app's collection by its entity ID"
-          (is (= "venuesbycategory.yaml" path))
-          (is (str/includes? contents "name: venuesByCategory\n"))
-          (is (str/includes? contents "entity_id: VenuesByCategory12345\n"))
-          (is (str/includes? contents (str "collection_id: " collection-entity-id "\n"))))
-        (testing "its query is the definition's, with portable references"
-          (is (str/includes? contents "- count"))
-          (is (str/includes? contents "- CATEGORY_ID")))))))
-
-(defn- venues-definition
-  "A definition of a question on venues with entity ID `entity-id`, with `stage` merged into its one stage."
-  [entity-id stage]
-  {:entityId entity-id
-   :query    {:stages [(merge {:source {:type "table" :id (mt/id :venues) :name "Venues"}} stage)]}})
-
-(deftest generate-queries-refuses-invalid-definitions-test
-  (mt/with-premium-features #{:data-apps}
-    (data-apps.tu/with-published-tables! [(mt/id :venues)]
-      (testing "a definition that doesn't match its schema"
-        (mt/user-http-request :crowberto :post 400 "ee/apps/generate/queries"
-                              {:collection collection-entity-id
-                               :queries    {:venues (venues-definition "Venues123456789012345" {:limit "five"})
-                                            :valid  (venues-definition "Valid1234567890123456" {})}}))
-      (testing "export names whose files have the same path"
-        (mt/user-http-request :crowberto :post 400 "ee/apps/generate/queries"
-                              {:collection collection-entity-id
-                               :queries    {:venueList (venues-definition "VenueList123456789012" {})
-                                            :VenueList (venues-definition "VenueList223456789012" {})}})))))
-
-(deftest generate-actions-refuses-invalid-definitions-test
-  (mt/with-premium-features #{:data-apps}
-    (testing "a definition that doesn't match its schema"
-      (mt/user-http-request :crowberto :post 400 "ee/apps/generate/actions"
-                            {:collection collection-entity-id
-                             :actions    {:updateVenue {:entityId "UpdateVenue1234567890"
-                                                        :kind     "row/upsert"
-                                                        :table    {:id (mt/id :venues)}}
-                                          :valid       {:entityId "Valid1234567890123456"
-                                                        :kind     "row/update"
-                                                        :table    {:id (mt/id :venues)}}}}))
-    (testing "export names whose files have the same path"
-      (mt/user-http-request :crowberto :post 400 "ee/apps/generate/actions"
-                            {:collection collection-entity-id
-                             :actions    {:updateVenue {:entityId "UpdateVenue1234567890"
-                                                        :kind     "row/update"
-                                                        :table    {:id (mt/id :venues)}}
-                                          :UpdateVenue {:entityId "UpdateVenue2234567890"
-                                                        :kind     "row/update"
-                                                        :table    {:id (mt/id :venues)}}}}))))
+    (let [mp       (mt/metadata-provider)
+          query    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                       (lib/aggregate (lib/count))
+                       (lib/breakout (lib.metadata/field mp (mt/id :venues :name))))
+          question {:name "venuesByName", :entity_id "VenuesByName123456789", :query query}
+          generate (fn [user status questions]
+                     (mt/user-http-request user :post status "ee/apps/generate/queries" {:queries questions}))]
+      (testing "a question is declared under its name, with its entity ID and typed result columns"
+        (is (= (str "// Generated from the app's question files by `mb data-app generate-queries <slug>`. "
+                    "Do not edit: change those files and run the command again.\n"
+                    "import { defineQuery } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                    "\n"
+                    "export const venuesByName = defineQuery({\n"
+                    "  entityId: \"VenuesByName123456789\",\n"
+                    "  columns: {\n"
+                    "    \"NAME\": { type: \"column\", name: \"NAME\", displayName: \"Name\", jsType: \"string\" },\n"
+                    "    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },\n"
+                    "  },\n"
+                    "});\n")
+               (generate :crowberto 200 [question]))))
+      (testing "a column name is written as a string literal"
+        (let [named (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                   (lib/with-expression-name (lib/count) "a \"naïve\"\nname"))]
+          (is (= (str "    \"a \\\"naïve\\\"\\nname\": { type: \"column\", name: \"a \\\"naïve\\\"\\nname\","
+                      " displayName: \"a \\\"naïve\\\"\\nname\", jsType: \"number\" },")
+                 (nth (str/split-lines (generate :crowberto 200 [(assoc question :query named)])) 6)))))
+      (testing "a name that is not a JavaScript identifier is refused"
+        (doseq [export-name ["x = 1; evil" "venuesByName\n"]]
+          (is (=? {:specific-errors {:queries [{:name [(str "must be a JavaScript identifier, received: "
+                                                            (pr-str export-name))]}]}}
+                  (generate :crowberto 400 [(assoc question :name export-name)])))))
+      (testing "a reserved word and the name of the function the file imports are refused"
+        (doseq [export-name ["default" "defineQuery"]]
+          (is (=? {:specific-errors {:queries [{:name [(str "must not be a reserved name, received: " (pr-str export-name))]}]}}
+                  (generate :crowberto 400 [(assoc question :name export-name)])))))
+      (testing "two result columns with one name are declared under the names the results give them"
+        (let [counts (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                         (lib/aggregate (lib/count))
+                         (lib/aggregate (lib/count)))]
+          (is (= ["    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },"
+                  "    \"count_2\": { type: \"column\", name: \"count_2\", displayName: \"Count\", jsType: \"number\" },"]
+                 (subvec (str/split-lines (generate :crowberto 200 [(assoc question :query counts)])) 6 8)))))
+      (testing "a name that two questions share is refused"
+        (is (=? {:specific-errors {:queries [#"(?s)must have distinct names, received: .*"]}}
+                (generate :crowberto 400 [question question]))))
+      (testing "a breakout by a part of a date, such as the day of the week, is a number, unlike one by a period"
+        (let [db-name (:name (mt/db))
+              js-type (fn [unit]
+                        ;; the query as a question file writes it, whose reference names no type, which the CLI sends
+                        ;; in the form the instance gives it
+                        (let [external {:lib/type "mbql/query"
+                                        :database db-name
+                                        :stages   [{:lib/type     "mbql.stage/mbql"
+                                                    :source-table [db-name "PUBLIC" "USERS"]
+                                                    :aggregation  [["count" {}]]
+                                                    :breakout     [["field" {:temporal-unit unit}
+                                                                    [db-name "PUBLIC" "USERS" "LAST_LOGIN"]]]}]}
+                              instance (:query (mt/user-http-request :crowberto :post 200 "dataset/instance"
+                                                                     {:query external}))]
+                          (second (re-find #"\"LAST_LOGIN\": \{[^}]*jsType: \"(\w+)\""
+                                           (generate :crowberto 200 [(assoc question :query instance)])))))]
+          (is (= {:day-of-week "number", :hour-of-day "number", :month "Date"}
+                 (into {} (map (juxt identity js-type)) [:day-of-week :hour-of-day :month])))))
+      (testing "the response's body is the file, as plain text"
+        (is (=? {:status  200
+                 :headers {"Content-Type" #"text/plain.*"}}
+                (mt/user-http-request-full-response :crowberto :post "ee/apps/generate/queries" {:queries [question]}))))
+      (testing "only superusers can generate files"
+        (generate :rasta 403 [question])))))
 
 (deftest generate-actions-test
   (mt/with-premium-features #{:data-apps}
-    (let [[{:keys [path contents]} :as files]
-          (mt/user-http-request :crowberto :post 200 "ee/apps/generate/actions"
-                                {:collection collection-entity-id
-                                 :actions    {:updateVenue {:entityId "UpdateVenue1234567890"
-                                                            :kind     "row/update"
-                                                            :table    {:id (mt/id :venues) :name "Venues"}}}})]
-      (is (= 1 (count files)))
-      (testing "an implicit action is named after its export and filed in the app's collection by its entity ID"
-        (is (= "updatevenue.yaml" path))
-        (is (str/includes? contents "name: updateVenue\n"))
-        (is (str/includes? contents "entity_id: UpdateVenue1234567890\n"))
-        (is (str/includes? contents (str "collection_id: " collection-entity-id "\n")))
-        (is (str/includes? contents "type: implicit\n"))
-        (is (str/includes? contents "kind: row/update"))
-        (is (str/includes? contents "- VENUES"))))))
+    (let [action   (fn [export-name kind]
+                     {:name      export-name
+                      :entity_id (subs (str export-name "Action000000000000000") 0 21)
+                      :kind      kind
+                      :table_id  (mt/id :categories)})
+          generate (fn [user status actions]
+                     (mt/user-http-request user :post status "ee/apps/generate/actions" {:actions actions}))]
+      (testing "an action is declared under its name, with its entity ID, its kind and typed parameters"
+        (is (= (str "// Generated from the app's action files by `mb data-app generate-actions <slug>`. "
+                    "Do not edit: change those files and run the command again.\n"
+                    "import { defineAction } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                    "\n"
+                    "export const updateCategory = defineAction({\n"
+                    "  entityId: \"updateCategoryAction0\",\n"
+                    "  kind: \"row/update\",\n"
+                    "  parameters: {\n"
+                    "    \"id\": { jsType: \"number\", required: true },\n"
+                    "    \"name\": { jsType: \"string\", required: false },\n"
+                    "  },\n"
+                    "});\n"
+                    "\n"
+                    "export const createCategory = defineAction({\n"
+                    "  entityId: \"createCategoryAction0\",\n"
+                    "  kind: \"row/create\",\n"
+                    "  parameters: {\n"
+                    "    \"name\": { jsType: \"string\", required: true },\n"
+                    "  },\n"
+                    "});\n"
+                    "\n"
+                    "export const deleteCategory = defineAction({\n"
+                    "  entityId: \"deleteCategoryAction0\",\n"
+                    "  kind: \"row/delete\",\n"
+                    "  parameters: {\n"
+                    "    \"id\": { jsType: \"number\", required: true },\n"
+                    "  },\n"
+                    "});\n")
+               (generate :crowberto 200 [(action "updateCategory" "row/update")
+                                         (action "createCategory" "row/create")
+                                         (action "deleteCategory" "row/delete")]))))
+      (testing "an action's form settings shape its parameters as they shape its runs"
+        (testing "a hidden field is no parameter, since a run refuses a value for it"
+          (is (str/includes?
+               (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
+                                                :visualization_settings
+                                                {:fields {:name {:id "name" :hidden true}}})])
+               (str "  parameters: {\n"
+                    "    \"id\": { jsType: \"number\", required: true },\n"
+                    "  },\n"))))
+        (testing "a field with a default is optional, since a run writes the default when it is left out"
+          (is (str/includes?
+               (generate :crowberto 200 [(assoc (action "createCategory" "row/create")
+                                                :visualization_settings
+                                                {:fields {:name {:id "name" :defaultValue "Unnamed"}}})])
+               "    \"name\": { jsType: \"string\", required: false },\n")))
+        (testing "on an update, a field with a default is required, since a run without it writes the default over the column"
+          (is (str/includes?
+               (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
+                                                :visualization_settings
+                                                {:fields {:name {:id "name" :defaultValue "Unnamed"}}})])
+               "    \"name\": { jsType: \"string\", required: true },\n"))))
+      (testing "an unknown kind is refused"
+        (is (=? {:errors {:actions {:kind "Unsupported implicit action kind"}}}
+                (generate :crowberto 400 [(action "upsertCategory" "row/upsert")]))))
+      (mt/with-temp [:model/Table {two-pks-id :id} {:db_id (mt/id) :name "TWO_PKS"}
+                     :model/Field _                 {:table_id two-pks-id :name "a" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Field _                 {:table_id two-pks-id :name "b" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Table {clash-id :id}    {:db_id (mt/id) :name "CLASH"}
+                     :model/Field _                 {:table_id clash-id :name "id" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Field _                 {:table_id clash-id :name "Name" :base_type :type/Text}
+                     :model/Field _                 {:table_id clash-id :name "name" :base_type :type/Text}]
+        (testing "an action on a table without exactly one primary key is refused"
+          (doseq [table-id [two-pks-id Integer/MAX_VALUE]]
+            (is (= "The action updateCategory needs a table with exactly one primary key."
+                   (generate :crowberto 400 [(assoc (action "updateCategory" "row/update") :table_id table-id)])))))
+        (testing "an action on a table whose column names clash once slugified is refused"
+          (is (= (str "The action updateCategory has no parameters: its table has no column it can write, or two "
+                      "columns whose names differ only in case or punctuation.")
+                 (generate :crowberto 400 [(assoc (action "updateCategory" "row/update") :table_id clash-id)])))))
+      (testing "only superusers can generate files"
+        (generate :rasta 403 [(action "updateCategory" "row/update")])))))
+
 (deftest bundle-policy-and-revalidation-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
@@ -560,8 +545,10 @@
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}
       (mt/user->id :crowberto)
-      (mt/with-temp [:model/DataApp app {:slug "birds" :name "Birds" :bundle_path "birds.js"
-                                         :bundle (.getBytes "BUNDLE" "UTF-8")}
+      (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                     :model/DataApp app {:slug "birds" :name "Birds" :bundle_path "birds.js"
+                                         :bundle (.getBytes "BUNDLE" "UTF-8")
+                                         :resource_collection_id coll-id}
                      :model/PermissionsGroup group {}]
         (mt/with-model-cleanup [:model/ApiKey :model/User]
           (let [{api-key :unmasked_key key-id :id}

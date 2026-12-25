@@ -101,7 +101,10 @@ function getCleanCard(
   return res;
 }
 
-export function isEqualCard(card1?: Card | null, card2?: Card | null) {
+export function isEqualCard(
+  card1?: UnsavedCard | null,
+  card2?: UnsavedCard | null,
+) {
   if (card1 && card2) {
     return _.isEqual(getCleanCard(card1), getCleanCard(card2));
   } else {
@@ -212,7 +215,7 @@ function datasetQueryForComparison(datasetQuery: JsonQuery): JsonQuery {
 export function cardQueryIsEquivalent(cardA: UnsavedCard, cardB: UnsavedCard) {
   const datasetQueryA = datasetQueryForComparison(cardA.dataset_query);
   const datasetQueryB = datasetQueryForComparison(cardB.dataset_query);
-  return Lib.areLegacyQueriesEqual(datasetQueryA, datasetQueryB);
+  return Lib.areQueriesEqual(datasetQueryA, datasetQueryB);
 }
 
 export function cardParametersAreEquivalent(cardA: Card, cardB: Card) {

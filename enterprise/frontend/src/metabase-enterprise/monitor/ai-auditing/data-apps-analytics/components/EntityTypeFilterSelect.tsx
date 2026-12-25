@@ -1,6 +1,5 @@
 import { t } from "ttag";
 
-import { FILTER_WIDTH } from "metabase/monitor/constants";
 import { Select } from "metabase/ui";
 import {
   DATA_APP_ENTITY_TYPES,
@@ -22,11 +21,13 @@ export function getEntityTypeLabel(entityType: DataAppEntityType): string {
 type EntityTypeFilterSelectProps = {
   value: DataAppEntityType | null;
   onChange: (value: DataAppEntityType | null) => void;
+  width: number;
 };
 
 export function EntityTypeFilterSelect({
   value,
   onChange,
+  width,
 }: EntityTypeFilterSelectProps) {
   return (
     <Select
@@ -40,7 +41,7 @@ export function EntityTypeFilterSelect({
       value={value ?? ALL_ENTITY_TYPES}
       onChange={(val) => onChange(parseDataAppEntityType(val))}
       aria-label={t`Entity type`}
-      w={FILTER_WIDTH}
+      w={width}
       bdrs="xs"
       data-testid="entity-type-filter-select"
     />

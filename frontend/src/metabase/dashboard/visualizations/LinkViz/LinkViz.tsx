@@ -9,8 +9,8 @@ import { useToggle } from "metabase/common/hooks/use-toggle";
 import CS from "metabase/css/core/index.css";
 import { getParameterValues } from "metabase/dashboard/selectors";
 import { fillParametersInText } from "metabase/dashboard/visualizations/parameter-substitution";
-import { RecentsList } from "metabase/nav/components/search/RecentsList";
-import { SearchResults } from "metabase/nav/components/search/SearchResults";
+import { RecentsList } from "metabase/nav/components/RecentsList";
+import { SearchResults } from "metabase/nav/components/SearchResults";
 import { useSelector } from "metabase/redux";
 import { Box, Flex, Popover, TextInput } from "metabase/ui";
 import { getUrlTarget, modelToUrl } from "metabase/urls";
@@ -18,6 +18,7 @@ import type {
   Dashboard,
   LinkCardSettings,
   SearchModel,
+  SearchResult,
   UnrestrictedLinkEntity,
   VirtualDashboardCard,
 } from "metabase-types/api";
@@ -88,6 +89,16 @@ function LinkVizInner({
         },
       },
     });
+  };
+
+  const handleSearchResultSelect = (result: SearchResult) => {
+    if (typeof result.id === "number") {
+      handleEntitySelect({
+        ...result,
+        id: result.id,
+        display: result.display ?? undefined,
+      });
+    }
   };
 
   const [inputIsFocused, { turnOn: onFocusInput, turnOff: onBlurInput }] =
@@ -184,7 +195,7 @@ function LinkVizInner({
                 <SearchResults
                   searchText={url?.trim()}
                   forceEntitySelect
-                  onEntitySelect={handleEntitySelect}
+                  onEntitySelect={handleSearchResultSelect}
                   models={MODELS_TO_SEARCH}
                   context="entity-picker"
                 />

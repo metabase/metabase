@@ -33,6 +33,11 @@ import {
 import { SnippetCollectionName } from "metabase/common/components/SnippetCollectionName";
 import { useUniqueId } from "metabase/common/hooks/use-unique-id";
 import { FormField } from "metabase/forms";
+import { useSelector } from "metabase/redux";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { Button, Flex, Icon } from "metabase/ui";
 import type { CollectionId, DashboardId } from "metabase-types/api";
 
@@ -49,6 +54,8 @@ function ItemName({
     { id: collectionId },
     { skip: !collectionId || dashboardId != null },
   );
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
 
   if (dashboardId) {
     return (
@@ -60,7 +67,10 @@ function ItemName({
   }
 
   const collectionIcon = collection
-    ? getCollectionIcon(collection)
+    ? getCollectionIcon(collection, {
+        isRemoteSyncEnabled,
+        isRemoteSyncMarkOfficial,
+      })
     : { name: "collection" as const };
 
   return (

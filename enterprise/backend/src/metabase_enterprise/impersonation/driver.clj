@@ -9,10 +9,11 @@
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   ;; per-run cache of the impersonation lookup; the same legacy usage as the impersonation middleware
+   ^{:clj-kondo/ignore [:deprecated-namespace :discouraged-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.log :as log]
-   [metabase.warehouse-schema.models.field :as field])
+   [metabase.util.log :as log])
   (:import
    (java.sql Connection)))
 
@@ -41,7 +42,30 @@
   [db-or-id]
   (boolean
    (when (and db-or-id (premium-features/enable-advanced-permissions?))
-     (impersonation.db/impersonation-exists-for-database? (u/id db-or-id)))))
+     (let [db-id  (u/id db-or-id)
+           lookup #(impersonation.db/impersonation-exists-for-database? db-id)]
+       (if (qp.store/initialized?)
+         ;; once per query run: a query that references other cards preprocesses each of them, and every preprocess
+         ;; asks again. The QP store holds one run, including the compiles of referenced cards.
+         #_{:clj-kondo/ignore [:deprecated-var]}
+         (qp.store/cached-fn [::impersonation-exists-for-db db-id] lookup)
+         (lookup))))))
+
+(defn- impersonations-for-current-user-and-db
+  "The current user's group IDs and their ConnectionImpersonations on the Database with `db-id`."
+  [db-id]
+  (when-let [user-id api/*current-user-id*]
+    (let [lookup (fn []
+                   (let [group-ids (impersonation.db/group-ids-for-user user-id)]
+                     {:group-ids           group-ids
+                      :conn-impersonations (when (seq group-ids)
+                                             (impersonation.db/impersonations-for-groups-and-database group-ids db-id))}))]
+      (if (qp.store/initialized?)
+        ;; once per query run, like [[impersonation-enabled-for-db?]]; the key holds the user because a caller that
+        ;; binds the QP store itself can run several queries in it
+        #_{:clj-kondo/ignore [:deprecated-var]}
+        (qp.store/cached-fn [::impersonations-for-user-and-db db-id user-id] lookup)
+        (lookup)))))
 
 (defn enforced-impersonations-for-db
   "Returns the connection impersonation policies which should be enforced for the provided DB for the current user, if
@@ -52,9 +76,7 @@
   Note: this returns a list of policies. Typically a user should only be in one group with an impersonation policy at a time,
   but there may be policies in multiple groups if they use the same user attribute."
   [db-or-id]
-  (let [group-ids           (impersonation.db/group-ids-for-user api/*current-user-id*)
-        conn-impersonations (when (seq group-ids)
-                              (impersonation.db/impersonations-for-groups-and-database group-ids (u/the-id db-or-id)))]
+  (let [{:keys [group-ids conn-impersonations]} (impersonations-for-current-user-and-db (u/the-id db-or-id))]
     (when (and (seq conn-impersonations) (sandboxed? db-or-id))
       (throw (ex-info (tru "Conflicting sandboxing and impersonation policies found.")
                       {:user-id api/*current-user-id*
@@ -107,16 +129,15 @@
               role)))))))
 
 (defenterprise hash-input-for-impersonation
-  "Returns a hash-key for FieldValues if the current user uses impersonation for the database.
-  The role is nil while the `:advanced-permissions` feature is unavailable."
+  "The hash input for the FieldValues of the Database with `db-id` when the current user is impersonated there,
+  holding the role so that each role caches its own values, with a nil role while the `:advanced-permissions` feature
+  is unavailable."
   :feature :none
-  [field]
-  ;; Include the role in the hash key, so that we can cache the results of the query for each role.
-  (let [db-id (field/field-id->database-id (u/the-id field))]
-    (when-let [role (and api/*current-user-id*
-                         (impersonation.db/impersonation-exists-for-database? db-id)
-                         (connection-impersonation-role db-id))]
-      {:impersonation-role (when (premium-features/has-feature? :advanced-permissions) role)})))
+  [db-id]
+  (when-let [role (and api/*current-user-id*
+                       (impersonation.db/impersonation-exists-for-database? db-id)
+                       (connection-impersonation-role db-id))]
+    {:impersonation-role (when (premium-features/has-feature? :advanced-permissions) role)}))
 
 (defenterprise impersonation-token-for-db
   "Connection-impersonation fingerprint for the current user on `db-id` (the resolved database

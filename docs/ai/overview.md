@@ -39,7 +39,7 @@ Connect your favorite third-party AI tool - like Claude or Codex - to the Metaba
 
 Compared to the built-in Metabot, the MCP server has a narrower set of tools. See [MCP server tools](mcp-tools.md) for what it can do.
 
-**Controls**: People log in to Metabase to use the MCP server, so the MCP server can only do what their permissions allow. Admins can [turn the MCP server off](mcp.md#turn-on-the-mcp-server) for everyone. On [Pro and Enterprise plans](https://www.metabase.com/pricing), admins can also [choose which MCP tools each group can use](usage-controls.md#mcp-tools-access).
+**Controls**: People log in to Metabase to use the MCP server, so the MCP server can only do what their permissions allow. Admins can [turn the MCP server off](mcp.md#turn-the-mcp-server-on-or-off) for everyone. On [Pro and Enterprise plans](https://www.metabase.com/pricing), admins can also [choose which MCP tools each group can use](usage-controls.md#mcp-tools-access).
 
 **Provider**: Requests to Metabase's MCP server are handled by the provider you choose to connect to the MCP server (e.g. Claude, Cursor, etc).
 
@@ -57,7 +57,7 @@ The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`) is a co
 
 **Provider**: Everything is handled by your coding agent of choice.
 
-**Plans**: The CLI works with Metabase 58 and later on all plans. Some command groups, like `git-sync`, need a Pro or Enterprise plan.
+**Plans**: The CLI works with Metabase 58 and later on all plans. Some commands, like [`mb git-sync`](../cli/git-sync.md), need a Pro or Enterprise plan.
 
 See [full docs for the Metabase CLI](../installation-and-operation/metabase-cli.md).
 

@@ -1,0 +1,45 @@
+name: FIELD_EVERY_KEY
+display_name: Field 1
+description: text
+active: false
+visibility_type: normal
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: text
+base_type: type/Integer
+effective_type: type/DateTime
+semantic_type: type/PK
+fk_target_field_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+- KIND
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+coercion_strategy: Coercion/UNIXSeconds->DateTime
+preview_display: false
+position: 0
+database_position: 0
+has_field_values: none
+settings:
+  map.region: text
+caveats: text
+points_of_interest: text
+nfc_path:
+- text
+- keyword
+serdes/meta:
+- model: Field
+data_sensitivity: keyword
+database_default: text
+database_indexed: false
+database_is_generated: false
+database_is_nullable: false
+database_is_pk: false
+database_partitioned: false

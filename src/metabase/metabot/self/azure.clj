@@ -3,7 +3,8 @@
 
   Talks to the OpenAI- and Anthropic-compatible \"v1\" surfaces of a customer's Azure resource
   (`https://<resource>.services.ai.azure.com/{openai|anthropic}`, or the `*.openai.azure.com`
-  equivalent), authenticating with `Authorization: Bearer {llm-azure-api-key}`:
+  equivalent), authenticating with `x-api-key: {llm-azure-api-key}` on the Anthropic route and
+  `api-key: {llm-azure-api-key}` on the OpenAI routes:
 
     - `POST {base-url}/v1/messages`  — Anthropic Messages API, for `anthropic/*` models
     - `POST {base-url}/v1/responses` — OpenAI Responses API, for `openai/*` models
@@ -28,6 +29,10 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private anthropic-version "2023-06-01")
+
+(def ^:private anthropic-messages-path
+  "The Anthropic Messages API route, which takes the key in `x-api-key` instead of `api-key`."
+  "/v1/messages")
 
 ;;; --------------------------------------------- API family dispatch -------------------------------------------
 
@@ -90,6 +95,8 @@
    "claude-sonnet-4-5"  200000
    "claude-haiku-5-5"  1000000
    "claude-haiku-4-5"   200000
+   "gpt-6.2-astra"      922000
+   "gpt-6.2-sol"        922000
    "gpt-6-astra"        922000
    "gpt-5.6-sol"        922000
    "gpt-5.6-terra"      922000
@@ -130,12 +137,12 @@
   credentials)
 
 (defn- azure-auth
-  "Azure's `:auth`. The scheme is the default [[adapter/bearer-auth]]; the only difference is that Azure
-  validates the whole credential pair up front, so a half-configured connection fails with its own
-  message instead of a 401 from Azure."
-  [p {:keys [credentials] :as req}]
-  (ensure-credentials credentials)
-  (adapter/bearer-auth p req))
+  "Azure's `:auth`: validates the whole credential pair up front, then sends the key in the header the route
+  documents, `x-api-key` for the Anthropic Messages API and `api-key` for the OpenAI-compatible routes."
+  [{:keys [slug display-name]} {:keys [credentials ai-proxy? path]}]
+  (let [{:keys [api-key base-url]} (ensure-credentials credentials)
+        header                     (if (= anthropic-messages-path path) "x-api-key" "api-key")]
+    (core/resolve-auth slug display-name {:url base-url :headers {header api-key}} ai-proxy?)))
 
 (def ^:private provider
   (adapter/provider
@@ -170,7 +177,7 @@
   [credentials ai-proxy?]
   (try
     (adapter/request! provider {:method      :post
-                                :path        "/v1/messages"
+                                :path        anthropic-messages-path
                                 :body        "{}"
                                 :headers     {"anthropic-version" anthropic-version}
                                 :credentials credentials
@@ -219,7 +226,7 @@
         deployed (assoc opts :model (model->deployment model) :fast? false)
         {:keys [path headers req]}
         (case family
-          :anthropic {:path    "/v1/messages"
+          :anthropic {:path    anthropic-messages-path
                       :headers {"anthropic-version" anthropic-version}
                       :req     (claude/claude-request-body deployed)}
           :openai    {:path "/v1/responses"

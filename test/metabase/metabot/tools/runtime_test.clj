@@ -3,10 +3,13 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.api-scope.core :as api-scope]
+   [metabase.lib-be.core :as lib-be]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.save-entity :as save-entity]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
@@ -60,6 +63,11 @@
   (tool {:name "happy" :description "Always works."
          :args [:map {:closed true} [:n :int]]}
         (fn [{:keys [n]} ctx] {:output (str "got " n " in " (:profile-id ctx))})))
+
+(def ^:private provider-cache-tool
+  (tool {:name "provider_cache" :description "Says whether a metadata provider cache is bound."
+         :args [:map {:closed true}]}
+        (fn [_ _] {:output (str "cache: " (some? (lib-be/metadata-provider-cache)))})))
 
 (def ^:private recoverable-tool
   (tool {:name "boom" :description "Raises a declared recoverable error."
@@ -140,7 +148,7 @@
     (compose [_ entries _ctx] (tools/concatenated entries))))
 
 (def ^:private entries
-  (tools/entries [happy-tool recoverable-tool unrecoverable-tool silent-unrecoverable-tool
+  (tools/entries [happy-tool provider-cache-tool recoverable-tool unrecoverable-tool silent-unrecoverable-tool
                   crashing-tool jvm-failing-tool writing-tool bad-shape-tool scoped-tool memory-tool object-tool
                   multi-item-tool]))
 
@@ -174,6 +182,11 @@
 
 (deftest ^:parallel ctx-is-passed-to-the-handler-test
   (is (= {:output "got 1 in :nlq"} (invoke (ctx {:profile-id :nlq}) "happy" {:n 1}))))
+
+(deftest ^:parallel tool-call-has-metadata-provider-cache-test
+  (testing "a tool runs with one metadata provider cache for its whole call"
+    (is (nil? (lib-be/metadata-provider-cache)))
+    (is (= {:output "cache: true"} (invoke "provider_cache" {})))))
 
 (deftest ^:parallel memory-reaches-every-tool-test
   (testing "there is no per-tool memory allowlist: a tool gets the atom when the run has one"
@@ -226,6 +239,54 @@
                   "strings.")
              (:output (invoke "build" {:query {} :filters ["{\"a\": ]" "{\"b\": ]"]})))))))
 
+;;; ------------------------------------------------ Null fields ---------------------------------------------------
+
+(defn- ops-tool
+  "A tool named `tool-name` that takes a `note` and a list of closed `ops`, and returns the arguments it got.
+  `op-props` are added to the properties of the op schema."
+  [tool-name op-props]
+  (tool {:name        tool-name
+         :description "Takes ops."
+         :args        [:map {:closed true}
+                       [:note {:optional true} [:maybe :string]]
+                       [:ops [:sequential [:map (merge {:closed true} op-props)
+                                           [:op :string]
+                                           [:a {:optional true} :int]]]]]}
+        (fn [args _] {:output (pr-str args)})))
+
+(defn- invoke-one
+  "Invokes `tool-impl` alone with `args`."
+  [tool-impl args]
+  (let [tool-name (:name (tools/declaration tool-impl))]
+    (tools.runtime/invoke (tools/entries [tool-impl]) (ctx) tool-name args)))
+
+(deftest ^:parallel null-fields-transformer-is-opt-in-test
+  (let [opted-in (ops-tool "opted_in" {:decode/llm-null-fields #(cond-> % (map? %) u/remove-nils)})
+        plain    (ops-tool "plain" {})]
+    (testing "an op schema with the decoder loses its null fields before the check"
+      (is (= {:output (pr-str {:ops [{:op "x"}]})}
+             (invoke-one opted-in {:ops [{:op "x", :b nil}]}))))
+    (testing "the decoder acts only on the schema that declares it: a top-level null stays"
+      (is (= {:output (pr-str {:note nil, :ops [{:op "x", :a 1}]})}
+             (invoke-one opted-in {:note nil, :ops [{:op "x", :a 1, :b nil}]}))))
+    (testing "a schema without the decoder keeps its nulls, so a foreign key is refused"
+      (is (= "Invalid tool arguments: `ops[0].b` is not a supported argument."
+             (:output (invoke-one plain {:ops [{:op "x", :b nil}]}))))
+      (is (= {:output (pr-str {:note nil, :ops [{:op "x"}]})}
+             (invoke-one plain {:note nil, :ops [{:op "x"}]}))))))
+
+(deftest ^:parallel save-entity-keeps-null-collection-test
+  (testing "save_entity still gets `collection_id: null`, which means the root collection"
+    (let [received (atom nil)
+          capture  (tool (tools/declaration save-entity/save-entity-tool)
+                         (fn [args _] (reset! received args) {:output "saved"}))
+          args     {:chart_id    "A"
+                    :name        "Orders"
+                    :description "Orders per month."
+                    :destination {:target_type "collection", :collection_id nil}}]
+      (is (= {:output "saved"} (invoke-one capture args)))
+      (is (= args @received)))))
+
 ;;; ------------------------------------------------ Recoverable ---------------------------------------------------
 
 (deftest ^:parallel recoverable-renders-message-then-steps-test
@@ -269,8 +330,8 @@
 (deftest ^:parallel an-undeclared-exception-is-unrecoverable-and-leaks-nothing-test
   (let [outcome (invoke "crash" {})]
     (is (= {:class :unrecoverable :code :internal} (:error outcome)))
-    (is (= (str "This call failed with an unexpected error. Don't retry the same call. "
-                "Try another approach, or tell the user it failed.")
+    (is (= (str "This call failed with an unexpected error. Don't retry the same call before the user's next "
+                "message: try another approach, or tell the user it failed.")
            (:output outcome)))
     (testing "neither the exception message nor its ex-data reaches the model"
       (doseq [secret ["SELECT" "secrets" "clojure.lang" "hunter2"]]
@@ -288,15 +349,6 @@
   (testing "a declared error passes through"
     (is (= {:class :unrecoverable :code ::out-of-ink :user-message "Out of ink."}
            (:error (invoke "write" {:declared true}))))))
-
-(deftest ^:parallel a-later-turn-replays-only-that-an-undeclared-failure-happened-test
-  (testing "the live instruction not to retry is for the turn that failed, so a later turn replays one neutral sentence"
-    (is (= "This call failed with an unexpected error."
-           (tools.runtime/replay-text (invoke "crash" {})))))
-  (testing "every other failure replays the text the model read live"
-    (doseq [[tool-name args] [["boom" {:id 9}] ["give_up" {}] ["write" {}] ["jvm_failure" {:kind "overflow"}]]]
-      (let [outcome (invoke tool-name args)]
-        (is (= (:output outcome) (tools.runtime/replay-text outcome)) tool-name)))))
 
 (deftest ^:parallel a-wrong-handler-result-is-our-bug-not-the-models-test
   (is (= {:class :unrecoverable :code :internal} (:error (invoke "bad_shape" {})))))

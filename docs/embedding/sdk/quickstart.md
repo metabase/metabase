@@ -75,7 +75,7 @@ In your app, import the SDK components, like so:
 
 Run your app and visit the page with the embedded dashboard.
 
-![Embedded example dashboard](../images/embedded-example-dashboard.png)
+![Embedded example dashboard](https://cdn.metabase.com/docs/f0d9b29b289fb2cba572b2e7084e12acf55ec668b9e946aba02884ddf315196c/embedded-example-dashboard.png)
 
 ## Next steps
 

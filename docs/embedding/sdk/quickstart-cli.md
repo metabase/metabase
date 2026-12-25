@@ -59,7 +59,7 @@ Next, the tool will spin up a Metabase on Docker. This takes a bit. To see the D
 
 Once Metabase is up and running, the tool will create an admin user with the email you provided, and generate an [API key](../../people-and-groups/api-keys.md) for that Metabase.
 
-The tool will then prompt you to pick 1-3 tables to embed. You can press <space> to select, <a> to toggle all, <i> to invert selection, and <enter> to proceed.
+The tool will then prompt you to pick 1-3 tables to embed. You can press `space` to select, `a` to toggle all, `i` to invert selection, and `enter` to proceed.
 
 ## Permissions setup with multi-tenancy (optional)
 

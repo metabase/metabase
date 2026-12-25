@@ -4,10 +4,12 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.channel.params :as channel.params]
    [metabase.channel.settings :as channel.settings]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
+   [metabase.util.encryption :as encryption]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -17,7 +19,7 @@
    [postal.support :refer [make-props]]
    [throttle.core :as throttle])
   (:import
-   (javax.mail Session)
+   (javax.mail AuthenticationFailedException Session)
    (throttle.core Throttler)))
 
 (set! *warn-on-reflection* true)
@@ -82,7 +84,44 @@
       trust (assoc :ssl.trust trust)
       debug-enabled? (assoc :debug true))))
 
+(defn- nest-related-parts
+  "Puts the HTML and inline images of a body that has inline images into a `multipart/related` part, next to its file
+  attachments, so mail clients show the images in place."
+  [body]
+  (if (and (sequential? body)
+           (not (keyword? (first body)))
+           (some #(= :inline (:type %)) body))
+    (let [{attachments true, related false} (group-by #(= :attachment (:type %)) body)
+          related                           (into [:related] related)]
+      (if (seq attachments)
+        (into [related] attachments)
+        related))
+    body))
+
 ;; ## PUBLIC INTERFACE
+
+(defn notification-recipients->emails
+  "The email addresses of notification `recipients`, hydrated with `:recipients-detail`, leaving out API-key users. A
+  template recipient is filled from `notification-payload`."
+  [recipients notification-payload]
+  (into [] cat (for [recipient recipients
+                     :let [details (:details recipient)
+                           emails (case (:type recipient)
+                                    :notification-recipient/user
+                                    (when (not= :api-key (-> recipient :user :type))
+                                      [(-> recipient :user :email)])
+                                    :notification-recipient/group
+                                    (->> recipient :permissions_group :members
+                                         (remove #(= :api-key (:type %)))
+                                         (map :email))
+                                    :notification-recipient/raw-value
+                                    [(:value details)]
+                                    :notification-recipient/template
+                                    [(not-empty (channel.params/substitute-params (:pattern details) notification-payload :ignore-missing? (:is_optional details)))]
+                                    nil)]
+                     :let  [emails (filter some? emails)]
+                     :when (seq emails)]
+                 emails)))
 
 (defn send-email!
   "Internal function used to send messages. Should take 2 args - a map of SMTP credentials, and a map of email details.
@@ -91,7 +130,7 @@
   Throttling is applied once per logical message in [[send-message-or-throw!]], not here, so that a message split
   into multiple recipient batches is throttled as a unit rather than per batch."
   [smtp-credentials email-details]
-  (postal/send-message (add-mail-args smtp-credentials) email-details))
+  (postal/send-message (add-mail-args smtp-credentials) (update email-details :body nest-related-parts)))
 
 (defn- add-ssl-settings [m ssl-setting]
   (merge
@@ -235,22 +274,29 @@
    [:sender-name {:optional true} [:maybe :string]]
    [:reply-to    {:optional true} [:maybe [:sequential ms/Email]]]])
 
+(defn- smtp-connect
+  "Connects to the SMTP server of `settings`, which carry the properties of [[add-ssl-settings]], authenticating as
+  their `:user` when it is set, then disconnects. Throws when it can't, or when only one of `:user` and `:pass` is set."
+  [{:keys [host port user pass ssl] :as settings} sender {:keys [connect-timeout-ms read-timeout-ms]}]
+  ;; postal refuses to send in this case, and JavaMail would log in as the OS user
+  (when (not= (some? user) (some? pass))
+    (throw (AuthenticationFailedException. "SMTP username and password must be set together")))
+  (let [proto   (if ssl "smtps" "smtp")
+        props   (-> settings
+                    (select-keys [:host :port :user :tls :starttls.enable :starttls.required])
+                    (assoc :connectiontimeout (str connect-timeout-ms)
+                           :timeout           (str read-timeout-ms))
+                    add-mail-args)
+        session (Session/getInstance (make-props sender props))]
+    (with-open [transport (.getTransport session ^String proto)]
+      (.connect transport ^String host (int (or port (if ssl 465 25))) ^String user ^String pass))))
+
 (mu/defn- test-smtp-settings :- SMTPStatus
   "Tests an SMTP configuration by attempting to connect and authenticate if an authenticated method is passed
   in `:security`."
-  [{:keys [host port user pass sender security], :as details} :- SMTPSettings]
+  [{:keys [sender security], :as details} :- SMTPSettings]
   (try
-    (let [ssl?    (= (keyword security) :ssl)
-          proto   (if ssl? "smtps" "smtp")
-          details (-> details
-                      (assoc :proto proto
-                             :connectiontimeout "1000"
-                             :timeout "4000")
-                      (add-ssl-settings security))
-          session (doto (Session/getInstance (make-props sender (add-mail-args details)))
-                    (.setDebug false))]
-      (with-open [transport (.getTransport session proto)]
-        (.connect transport host port user pass)))
+    (smtp-connect (add-ssl-settings details security) sender {:connect-timeout-ms 1000, :read-timeout-ms 4000})
     {::error nil}
     (catch Throwable e
       (log/errorf "Error testing SMTP connection: %s" (ex-message e))
@@ -301,6 +347,29 @@
       (if-let [working-security-type (guess-smtp-security details)]
         (assoc details :security working-security-type)
         initial-attempt))))
+
+(defn smtp-settings-digest
+  "A digest of the SMTP settings that [[check-smtp-connection]] uses, to tell when they change."
+  []
+  (-> (smtp-settings)
+      (dissoc :reply-to :from-name)
+      (cond-> (and (not (encryption/default-encryption-enabled?))
+                   (= :env (setting/get-raw-value-source (if (channel.settings/smtp-override-active?)
+                                                           :email-smtp-password-override
+                                                           :email-smtp-password))))
+        (dissoc :pass))
+      (->> (into (sorted-map)))
+      pr-str
+      encryption/maybe-keyed-digest))
+
+(defn check-smtp-connection
+  "Connects and authenticates to the SMTP server that sends email, the custom one when it is active, then disconnects
+  without sending anything. Throws when it can't."
+  []
+  (when-not (channel.settings/email-configured?)
+    (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
+  (let [settings (smtp-settings)]
+    (smtp-connect settings (:from-address settings) {:connect-timeout-ms 10000, :read-timeout-ms 10000})))
 
 (defn- smtp->mb-setting
   "Convert a SMTP setting to a Metabase setting name."
@@ -361,39 +430,41 @@
              (name (mb-to-smtp-map k))
              (u/upper-case-en v))])))
 
+(mu/defn- test-stored-password :- [:or SMTPStatus SMTPSettings]
+  [details :- SMTPSettings, password-key :- :keyword]
+  (let [password (setting/get password-key)]
+    (when-not (and password (= (:pass details) (setting/obfuscate-value password)))
+      (throw (ex-info (tru "Enter the SMTP password.") {:status-code 400})))
+    ;; Test only the configured security mode. Never persist the resolved password.
+    (let [result (test-smtp-settings (assoc details :pass password :user (not-empty (:user details))))]
+      (if (::error result) result details))))
+
 (defn check-and-update-settings
-  "Check the provided settings against the SMTP server and update the Metabase settings if the connection is successful."
-  [settings mb-to-smtp-map current-smtp-password]
+  "Test the supplied SMTP settings and save them on success. A masked password keeps the existing configuration."
+  [settings mb-to-smtp-map]
   (perms/check-has-application-permission :setting)
-  (let [smtp-settings (-> settings
-                          (select-keys (keys mb-to-smtp-map))
-                          (set/rename-keys mb-to-smtp-map))
-        ;; the frontend has access to an obfuscated version of the password. Watch for whether it sent us a new password or
-        ;; the obfuscated version
-        obfuscated? (and (:pass smtp-settings) current-smtp-password
-                         (= (:pass smtp-settings) (setting/obfuscate-value current-smtp-password)))
-        smtp-settings         (cond-> smtp-settings
-                                obfuscated?
-                                (assoc :pass current-smtp-password))
-        smtp-settings         (cond-> smtp-settings
-                                (string? (:port smtp-settings))     (update :port #(Long/parseLong ^String %))
-                                (string? (:security smtp-settings)) (update :security keyword)
-                                ;; if keys were not provided, clear them out
-                                (nil? (:port smtp-settings)) (assoc :port nil)
-                                (nil? (:security smtp-settings)) (assoc :security nil)
-                                (nil? (:host smtp-settings)) (assoc :host nil)
-                                (nil? (:user smtp-settings)) (assoc :user nil)
-                                (nil? (:pass smtp-settings)) (assoc :pass nil))
-        response         (test-smtp-connection smtp-settings)]
-    (if-not (::error response)
-      ;; test was good, save our settings
-      (let [[_ corrections] (data/diff smtp-settings response)
-            new-settings    (set/rename-keys response (set/map-invert mb-to-smtp-map))]
-        (setting/set-many! new-settings)
-        (cond-> (assoc new-settings :with-corrections (-> corrections
-                                                          (set/rename-keys (set/map-invert mb-to-smtp-map))
-                                                          (humanize-email-corrections mb-to-smtp-map)))
-          obfuscated? (update (smtp->mb-setting :pass mb-to-smtp-map) setting/obfuscate-value)))
-      ;; test failed, return response message
-      {:status 400
-       :body   (humanize-error-messages mb-to-smtp-map response)})))
+  (let [smtp-to-mb-map (set/map-invert mb-to-smtp-map)
+        ;; The email form replaces all five settings. Omitted fields are cleared.
+        proposed       (merge (zipmap (keys mb-to-smtp-map) (repeat nil))
+                              (select-keys settings (keys mb-to-smtp-map)))
+        details        (-> (set/rename-keys proposed mb-to-smtp-map)
+                           (update :security keyword)
+                           (update :port #(if (string? %) (Long/parseLong ^String %) %)))
+        reuse?         (setting/obfuscated-value? (:pass details))]
+    (channel.settings/check-smtp-settings proposed)
+    (let [response (if reuse?
+                     (test-stored-password details (:pass smtp-to-mb-map))
+                     (test-smtp-connection details))]
+      (if (::error response)
+        {:status 400
+         :body   (humanize-error-messages mb-to-smtp-map response)}
+        (let [[_ corrections] (data/diff details response)
+              new-settings    (set/rename-keys response smtp-to-mb-map)]
+          (when-not reuse?
+            ;; Automatic security corrections can change the destination after the initial check.
+            (when (seq corrections)
+              (channel.settings/check-smtp-settings new-settings))
+            (setting/set-many! new-settings))
+          (assoc new-settings :with-corrections (-> corrections
+                                                    (set/rename-keys smtp-to-mb-map)
+                                                    (humanize-email-corrections mb-to-smtp-map))))))))

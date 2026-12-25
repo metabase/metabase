@@ -2,7 +2,6 @@
   "Shared code for drivers for SQL databases using their respective JDBC drivers under the hood."
   (:refer-clojure :exclude [mapv not-empty select-keys])
   (:require
-   [clojure.core.memoize :as memoize]
    [clojure.java.jdbc :as jdbc]
    [honey.sql :as sql]
    [medley.core :as m]
@@ -125,8 +124,7 @@
 
 (defmethod driver/notify-database-updated :sql-jdbc
   [_ database]
-  (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database))
-  (memoize/memo-clear! driver-api/secret-value-as-file!))
+  (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database)))
 
 (defmethod driver/dbms-version :sql-jdbc
   [driver database]
@@ -333,7 +331,7 @@
 #_{:clj-kondo/ignore [:deprecated-var]}
 (defmethod driver/alter-columns! :sql-jdbc
   [driver db-id table-name column-definitions]
-  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-columns-sql driver table-name column-definitions)))
+  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-table-columns-sql driver table-name column-definitions)))
 
 ;; back-compat: honors driver overrides of the old alter-columns! method until drivers migrate
 #_{:clj-kondo/ignore [:deprecated-var]}
@@ -377,10 +375,8 @@
   :hierarchy #'driver/hierarchy)
 
 (defmethod set-role-statement :default
-  [driver _connection role]
-  ;; fall back to implementations of the deprecated `:sql` driver method
-  #_{:clj-kondo/ignore [:deprecated-var]}
-  (driver.sql/set-role-statement driver role))
+  [_driver _connection _role]
+  nil)
 
 (defmethod driver/set-role! :sql-jdbc
   [driver ^Connection conn role]
@@ -396,22 +392,6 @@
    driver
    (sql-jdbc.conn/db->pooled-connection-spec database)
    args))
-
-(defn do-with-unpooled-default-connection
-  "Calls `f` with a new `java.sql.Connection` opened from the primary `:details` of `database`, outside the connection
-  pools, and returns what `f` returns. `database` needs `:engine` and `:details`. Ignores the connection type and
-  workspace swaps, and skips routing: a router connects to itself, and a destination passes with no
-  [[driver-api/check-allowed-access!]]. Throws before it connects when the network policy does not allow a host of the
-  details. `f` must realize its result: the connection closes when `f` returns."
-  [{driver :engine, :keys [details], :as database} f]
-  ;; a pooled connection gets this check when its pool is created, and a connection test before it connects; the
-  ;; details of a stored database can come from an import, or be older than the policy
-  (driver.u/with-database-network-policy database
-    (driver.u/validate-connection-hosts! driver details))
-  (sql-jdbc.conn/do-with-unpooled-connection-spec
-   driver details
-   (fn [spec]
-     (sql-jdbc.execute/do-with-connection-with-options driver spec nil f))))
 
 (defmethod driver/query-result-metadata :sql-jdbc
   [driver query]

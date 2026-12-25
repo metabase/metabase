@@ -1,0 +1,14 @@
+collection_id: dataapps_000000000000
+entity_id: action_00000000000003
+implicit:
+- kind: row/create
+  table_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+name: Action without implicit
+parameters: []
+query: []
+type: implicit
+serdes/meta:
+- model: Action

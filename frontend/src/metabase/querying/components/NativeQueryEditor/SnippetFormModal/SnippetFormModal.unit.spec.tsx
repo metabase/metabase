@@ -276,6 +276,32 @@ describe("SnippetFormModal", () => {
       });
     });
 
+    it("keeps line breaks of multi-line description when saving", async () => {
+      const snippet = createMockNativeQuerySnippet({
+        description: "# Heading\n\n- item one\n- item two",
+      });
+      await setupEditing({ snippet });
+
+      const description = screen.getByLabelText(LABEL.DESCRIPTION);
+      expect(description).toHaveValue(snippet.description);
+      await userEvent.type(description, "{enter}- item three");
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => {
+        expect(
+          fetchMock.callHistory.calls(
+            `path:/api/native-query-snippet/${snippet.id}`,
+          ),
+        ).toHaveLength(1);
+      });
+      const body = fetchMock.callHistory.lastCall(
+        `path:/api/native-query-snippet/${snippet.id}`,
+      )?.options?.body;
+      expect(JSON.parse(String(body)).description).toBe(
+        "# Heading\n\n- item one\n- item two\n- item three",
+      );
+    });
+
     it("closes the modal after archiving", async () => {
       const { onClose } = await setupEditing();
       await userEvent.click(screen.getByText("Archive"));

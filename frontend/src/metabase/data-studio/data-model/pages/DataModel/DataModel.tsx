@@ -13,7 +13,6 @@ import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/Da
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { useHasTokenFeature } from "metabase/common/hooks";
-import { hasLibraryCollection } from "metabase/data-studio/common/utils";
 import { isCypressActive } from "metabase/env";
 import {
   FieldSection,
@@ -112,15 +111,13 @@ function DataModelContent() {
 
   const hasLibraryFeature = useHasTokenFeature("library");
   const { data: libraryCollection, isLoading: isLoadingLibrary } =
-    PLUGIN_LIBRARY.useGetLibraryCollectionQuery(undefined, {
-      skip: !hasLibraryFeature,
-    });
+    PLUGIN_LIBRARY.useGetLibraryQuery({ skip: !hasLibraryFeature });
 
   const [previewType, setPreviewType] = useState<PreviewType>("table");
   const isLoading = isLoadingDatabases || isLoadingTables || isLoadingLibrary;
   const error = databasesError ?? tableError;
 
-  const hasLibrary = hasLibraryCollection(libraryCollection);
+  const hasLibrary = libraryCollection != null;
   const canPublish = hasLibraryFeature;
 
   const [onUpdateCallback, setOnUpdateCallback] = useState<

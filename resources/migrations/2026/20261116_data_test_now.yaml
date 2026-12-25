@@ -4,8 +4,15 @@
 databaseChangeLog:
   - changeSet:
       id: d190qw
+      validCheckSum: ANY
       author: galdre
       comment: Add card_test.now
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            columnExists:
+              tableName: card_test
+              columnName: now
       changes:
         - addColumn:
             tableName: card_test

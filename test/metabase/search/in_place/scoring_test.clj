@@ -127,6 +127,23 @@
            (score ["rasta" "the" "toucan"]
                   (result-row "Crowberto the toucan"))))))
 
+(deftest ^:parallel top-results-ties-test
+  (testing "equal scores are ordered by model and string id, including at the limit"
+    (let [results [{:score [1], :result {:model "table", :id 1}}
+                   {:score [1], :result {:model "card", :id 2}}
+                   {:score [1], :result {:model "card", :id 10}}
+                   {:score [2], :result {:model "table", :id 9}}]]
+      (doseq [rows [results (reverse results)]]
+        (is (= [["table" 9] ["card" 10] ["card" 2]]
+               (map (juxt :model :id) (scoring/top-results rows 3 identity))))))))
+
+(deftest ^:parallel top-results-indexed-entity-ties-test
+  (testing "indexed entities of two model indexes that share an id still come out in one order"
+    (let [results [{:score [1], :result {:model "indexed-entity", :id 5, :model_index_id 2}}
+                   {:score [1], :result {:model "indexed-entity", :id 5, :model_index_id 1}}]]
+      (doseq [rows [results (reverse results)]]
+        (is (= [1 2] (map :model_index_id (scoring/top-results rows 2 identity))))))))
+
 (deftest ^:parallel top-results-test
   (let [xf (map identity)
         small 10
@@ -271,7 +288,8 @@
                        d])              ; middling text match, no other signal
            (->> labeled-results
                 vals
-                (map #(scoring/score-and-result % {:search-string search-string :search-native-query nil}))
+                (map #(scoring/score-and-result % {:search-string       search-string
+                                                   :search-native-query nil}))
                 (sort-by :score)
                 reverse
                 (map :result)
@@ -286,7 +304,8 @@
     (is (= (map :name [b c a])
            (->> labeled-results
                 vals
-                (map #(scoring/score-and-result % {:search-string search-string :search-native-query nil}))
+                (map #(scoring/score-and-result % {:search-string       search-string
+                                                   :search-native-query nil}))
                 (sort-by :score)
                 reverse
                 (map :result)
@@ -299,7 +318,8 @@
                                   [{:weight 100 :score 0 :name "Some score type"}
                                    {:weight 100 :score 0 :name "Some other score type"}])]
       (is (= 0 (:score (scoring/score-and-result {:name "racing yo" :model "card"}
-                                                 {:search-string "" :search-native-query nil})))))))
+                                                 {:search-string       ""
+                                                  :search-native-query nil})))))))
 
 (deftest ^:parallel force-weight-test
   (is (= [{:weight 10}]

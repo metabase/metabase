@@ -1,4 +1,10 @@
-import type { GithubCheck, GithubProps, Issue, ReleaseProps } from "./types";
+import type {
+  GithubCheck,
+  GithubProps,
+  Issue,
+  Milestone,
+  ReleaseProps,
+} from "./types";
 import {
   getLastReleaseTag,
   getMilestoneName,
@@ -126,14 +132,172 @@ export const tagRelease = async ({
   }
 };
 
-const _issueCache: Record<number, Issue> = {};
+export type IssueSummary = Pick<
+  Issue,
+  "number" | "title" | "body" | "labels" | "pull_request"
+> & {
+  milestone?: Pick<Milestone, "number" | "title"> | null;
+};
+
+const _issueCache: Record<number, IssueSummary> = {};
+
+const ISSUE_BATCH_SIZE = 50;
+
+const ISSUE_FIELDS =
+  "number title body url milestone { number title } labels(first: 100) { nodes { name } }";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function buildIssuesQuery(issueNumbers: readonly number[]) {
+  const fields = issueNumbers
+    .map(
+      (issueNumber) =>
+        `i${issueNumber}: issueOrPullRequest(number: ${issueNumber}) { __typename ... on Issue { ${ISSUE_FIELDS} } ... on PullRequest { ${ISSUE_FIELDS} } }`,
+    )
+    .join("\n");
+
+  return `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { ${fields} } }`;
+}
+
+function toIssueSummary(node: unknown): IssueSummary | null {
+  if (
+    !isRecord(node) ||
+    typeof node.number !== "number" ||
+    typeof node.title !== "string"
+  ) {
+    return null;
+  }
+
+  const labelNodes =
+    isRecord(node.labels) && Array.isArray(node.labels.nodes)
+      ? node.labels.nodes
+      : [];
+  const milestone =
+    isRecord(node.milestone) &&
+    typeof node.milestone.number === "number" &&
+    typeof node.milestone.title === "string"
+      ? { number: node.milestone.number, title: node.milestone.title }
+      : null;
+
+  return {
+    number: node.number,
+    title: node.title,
+    body: typeof node.body === "string" ? node.body : "",
+    labels: labelNodes.filter(isRecord).map((label) => ({
+      name: typeof label.name === "string" ? label.name : undefined,
+    })),
+    milestone,
+    ...(node.__typename === "PullRequest" && typeof node.url === "string"
+      ? { pull_request: { html_url: node.url } }
+      : {}),
+  };
+}
+
+type IssueBatchResult = {
+  repository: unknown;
+  failedAliases: ReadonlySet<string>;
+};
+
+function getFailedAliases(errors: unknown): Set<string> | null {
+  if (!Array.isArray(errors)) {
+    return null;
+  }
+
+  const failedAliases = new Set<string>();
+  for (const error of errors) {
+    const path = isRecord(error) ? error.path : undefined;
+    if (
+      !Array.isArray(path) ||
+      path[0] !== "repository" ||
+      typeof path[1] !== "string"
+    ) {
+      return null;
+    }
+    failedAliases.add(path[1]);
+  }
+
+  return failedAliases;
+}
+
+async function fetchIssueBatch({
+  github,
+  owner,
+  repo,
+  issueNumbers,
+}: GithubProps & {
+  issueNumbers: readonly number[];
+}): Promise<IssueBatchResult> {
+  try {
+    const response: unknown = await github.graphql(
+      buildIssuesQuery(issueNumbers),
+      { owner, repo },
+    );
+    return {
+      repository: isRecord(response) ? response.repository : undefined,
+      failedAliases: new Set(),
+    };
+  } catch (err) {
+    console.log(
+      "GraphQL issue read failed:",
+      err instanceof Error ? err.message : err,
+    );
+    const failedAliases = isRecord(err) ? getFailedAliases(err.errors) : null;
+    if (!isRecord(err) || !isRecord(err.data) || !failedAliases) {
+      return { repository: undefined, failedAliases: new Set() };
+    }
+    return { repository: err.data.repository, failedAliases };
+  }
+}
+
+export async function prefetchIssues({
+  github,
+  owner,
+  repo,
+  issueNumbers,
+}: GithubProps & { issueNumbers: readonly number[] }) {
+  const uncachedNumbers = Array.from(
+    new Set(issueNumbers.filter((issueNumber) => !_issueCache[issueNumber])),
+  );
+
+  for (
+    let start = 0;
+    start < uncachedNumbers.length;
+    start += ISSUE_BATCH_SIZE
+  ) {
+    const batch = uncachedNumbers.slice(start, start + ISSUE_BATCH_SIZE);
+    const { repository, failedAliases } = await fetchIssueBatch({
+      github,
+      owner,
+      repo,
+      issueNumbers: batch,
+    });
+
+    if (isRecord(repository)) {
+      for (const issueNumber of batch) {
+        const alias = `i${issueNumber}`;
+        const issue = failedAliases.has(alias)
+          ? null
+          : toIssueSummary(repository[alias]);
+        if (issue) {
+          _issueCache[issueNumber] = issue;
+        }
+      }
+    }
+
+    console.log(
+      `Read ${start + batch.length} of ${uncachedNumbers.length} issues with GraphQL`,
+    );
+  }
+}
 
 export async function getIssueWithCache({
   github,
   owner,
   repo,
   issueNumber,
-}: GithubProps & { issueNumber: number }) {
+}: GithubProps & { issueNumber: number }): Promise<IssueSummary | null> {
   if (_issueCache[issueNumber]) {
     return _issueCache[issueNumber];
   }

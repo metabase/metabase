@@ -1,0 +1,24 @@
+name: Dashboard archived
+entity_id: dashboard_00000000002
+creator_id: user@example.com
+archived: true
+collection_position: 2
+position: 1
+enable_embedding: true
+embedding_params: {}
+show_in_getting_started: true
+parameters:
+- id: text
+  type: number
+- id: text
+  target:
+  - text-tag
+  - text
+  type: number
+serdes/meta:
+- model: Dashboard
+archived_directly: true
+dashcards: []
+embedding_type: guest-embed
+tabs: []
+width: full

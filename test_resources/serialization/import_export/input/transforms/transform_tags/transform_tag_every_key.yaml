@@ -1,0 +1,4 @@
+entity_id: tag_00000000000000001
+name: Transform tag every key
+serdes/meta:
+- model: TransformTag

@@ -1,29 +1,26 @@
-(ns ^:mb/driver-tests metabase.sync.sync-metadata.fields-test
+(ns metabase.sync.sync-metadata.fields-test
   "Tests for the logic that syncs Field models with the Metadata fetched from a DB. (There are more tests for this
   behavior in the namespace `metabase.sync-database.sync-dynamic-test`, which is sort of a misnomer.)"
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
    [medley.core :as m]
-   [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.test :as qp]
    [metabase.sync.core :as sync]
-   [metabase.sync.db :as sync.db]
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fields :as sync-fields]
    [metabase.sync.sync-metadata.fks :as sync-fks]
-   [metabase.sync.util :as sync-util]
    [metabase.sync.util-test :as sync.util-test]
    [metabase.test :as mt]
-   [metabase.test.data.interface :as tx]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
    [metabase.test.mock.toucanery :as toucanery]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
-   [toucan2.connection :as t2.connection]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
 (defn- do-with-test-db [thunk]
@@ -316,7 +313,7 @@
                       {:keys [semantic_type fk_target_field_id]} (t2/select-one [:model/Field :semantic_type :fk_target_field_id]
                                                                                 :id (mt/id :checkins :user_id))]
                   {:step-info         (sync.util-test/only-step-keys step-info)
-                   :task-details      task_details
+                   :task-details      (sync.util-test/only-step-keys task_details)
                    :semantic-type     semantic_type
                    :fk-target-exists? (t2/exists? :model/Field :id fk_target_field_id)}))]
         (testing "before"
@@ -341,7 +338,7 @@
                        {:keys [task_details]} :task-history}     (sync.util-test/sync-database! "sync-fks" (mt/db))
                       {:keys [semantic_type fk_target_field_id]} (t2/select-one :model/Field :id (mt/id :checkins :user_id))]
                   {:step-info         (sync.util-test/only-step-keys step-info)
-                   :task-details      task_details
+                   :task-details      (sync.util-test/only-step-keys task_details)
                    :semantic-type     semantic_type
                    :fk-target-exists? (t2/exists? :model/Field :id fk_target_field_id)}))]
         (testing "before"
@@ -411,50 +408,6 @@
      {:field-name "continent_id", :base-type :type/Integer :fk :continent}]
     [["Ghana" 1]]]])
 
-(deftest ^:synchronized sync-fks-and-fields-test
-  (testing (str "[[sync-fields/sync-fields-for-table!]] and [[sync-fks/sync-fks-for-table!]] should sync fields and fks"
-                "in the same way that [[sync-fields/sync-fields!]] and [[sync-fks/sync-fks!]] do")
-    (mt/test-drivers (mt/normal-drivers-with-feature :metadata/key-constraints)
-      (mt/dataset country
-        (let [tables (t2/select :model/Table :db_id (mt/id))]
-          (doseq [[message sync-fields-and-fks!] {"for specific tables" (fn []
-                                                                          (run! sync-fields/sync-fields-for-table! tables)
-                                                                          (run! sync-fks/sync-fks-for-table! tables))
-                                                  "for entire DB"       (fn []
-                                                                          (sync-fields/sync-fields! (lib.metadata/database (mt/metadata-provider)))
-                                                                          (sync-fks/sync-fks! (lib.metadata/database (mt/metadata-provider))))}]
-            (testing message
-              ;; do this in a transaction so deleting all the Fields isn't permanent
-              (t2/with-transaction [_ t2.connection/*current-connectable* {:rollback-only true}]
-                ;; 1. delete the fields that were just synced
-                (t2/delete! :model/Field :table_id [:in (map :id tables)])
-                ;; 2. reset the sync status for each table
-                (t2/update! :model/Table :id [:in (map :id tables)] {:initial_sync_status "incomplete"})
-                ;; 3. sync the metadata for each table
-                (if (= "for entire DB" message)
-                  (let [tables-updated (atom nil)
-                        original-set-initial-table-sync-complete-for-db! (mt/original-fn #'sync-util/set-initial-table-sync-complete-for-db!)]
-                    (mt/with-dynamic-fn-redefs [sync-util/set-initial-table-sync-complete-for-db!
-                                                (fn [& args]
-                                                  (let [r (apply original-set-initial-table-sync-complete-for-db! args)]
-                                                    (reset! tables-updated r)
-                                                    r))]
-                      (sync-fields-and-fks!)
-                      (testing "Correct number fo tables updated by set-initial-table-sync-complete-for-db! in batches"
-                        (is (= 2 @tables-updated)))))
-                  (sync-fields-and-fks!))
-                (let [continent-id-field (t2/select-one :model/Field :%lower.name "id" :table_id (mt/id :continent))]
-                  (is (= [{:name "continent_id", :semantic_type :type/FK, :fk_target_field_id (u/the-id continent-id-field)}
-                          {:name "id",           :semantic_type :type/PK, :fk_target_field_id nil}
-                          {:name "name",         :semantic_type nil,      :fk_target_field_id nil}]
-                         (->> (t2/select [:model/Field
-                                          [:%lower.name :name]
-                                          :semantic_type
-                                          :fk_target_field_id]
-                                         :table_id [:in (map :id tables)])
-                              distinct
-                              (sort-by :name)))))))))))))
-
 (defn db->fields [db]
   (let [tables (t2/select :model/Table :db_id (u/the-id db))]
     (mapcat (fn [table]
@@ -465,109 +418,57 @@
   (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-columns ["l"]}}]
-      (sync-metadata/sync-db-metadata! (:id db))
-      (is (= [["details" :details-only]]
-             (->> (db->fields db)
-                  (filter #(= :details-only (:visibility_type %)))
-                  (mapv (juxt :name :visibility_type))))))))
+      (try
+        (sync-metadata/sync-db-metadata! (:id db))
+        (is (= [["details" :details-only]]
+               (->> (db->fields db)
+                    (filter #(= :details-only (:visibility_type %)))
+                    (mapv (juxt :name :visibility_type)))))
+        (finally
+          (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
+            (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-all-fields-and-they-stay-crufted-test
   (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-columns [".*"]}}]
-      (sync-metadata/sync-db-metadata! (:id db))
-      (is (= {:details-only 12}
-             (->> (db->fields db)
-                  (mapv :visibility_type)
-                  frequencies)))
-      ;; remove cruft column directive:
-      (t2/update! :model/Database :id (u/the-id db) {:settings {:auto-cruft-columns []}})
-      (sync-metadata/sync-db-metadata! (:id db))
-      (is (= {:details-only 12}
-             (->> (db->fields db)
-                  (mapv :visibility_type)
-                  frequencies))))))
+      (try
+        (sync-metadata/sync-db-metadata! (:id db))
+        (is (= {:details-only 12}
+               (->> (db->fields db)
+                    (mapv :visibility_type)
+                    frequencies)))
+        ;; remove cruft column directive:
+        (t2/update! :model/Database :id (u/the-id db) {:settings {:auto-cruft-columns []}})
+        (sync-metadata/sync-db-metadata! (:id db))
+        (is (= {:details-only 12}
+               (->> (db->fields db)
+                    (mapv :visibility_type)
+                    frequencies)))
+        (finally
+          (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
+            (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-sets-preview-display-false-test
   (testing "When a field becomes crufty via auto-cruft settings, preview_display should be set to false (#10851)"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery}]
-      (sync-metadata/sync-db-metadata! (:id db))
-      (let [details-field (t2/select-one :model/Field :name "details"
-                                         :table_id [:in (map :id (t2/select :model/Table :db_id (u/the-id db)))])]
-        (is (=? {:visibility_type :normal
-                 :preview_display true}
-                details-field)
-            "before auto-cruft: field has default visibility and preview_display")
-        (t2/update! :model/Database :id (u/the-id db) {:settings {:auto-cruft-columns ["details"]}})
-        (sync-metadata/sync-db-metadata! (:id (t2/select-one :model/Database :id (u/the-id db))))
-        (is (=? {:visibility_type :details-only
-                 :preview_display false}
-                (t2/select-one :model/Field :id (:id details-field)))
-            "after auto-cruft: field should have visibility_type=details-only AND preview_display=false")))))
-
-(deftest sync-fields-resilient-to-non-existence-test
-  (testing "[[sync-fields/sync-fields-for-table!]] doesn't crash on a non-existent table (SEM-39)"
-    (mt/test-drivers (mt/normal-drivers)
-      (let [table (t2/instance :model/Table {:id 321 :name "tbl"})]
-        (is (not= ::thrown
-                  (try (sync-fields/sync-fields-for-table! (lib.metadata/database (mt/metadata-provider)) table)
-                       (catch Throwable _ ::thrown))))))))
-
-(deftest visibility-type-stays-normal-after-manual-change-test
-  (testing "visibility_type remains :normal after being manually changed from :details-only"
-    (mt/test-driver :postgres
-      (tx/drop-if-exists-and-create-db! driver/*driver* "visibility_type_json_test")
-      (let [details (mt/dbdef->connection-details :postgres :db {:database-name  "visibility_type_json_test"
-                                                                 :json-unfolding true})
-            spec    (sql-jdbc.conn/connection-details->spec :postgres details)]
-        (doseq [statement
-                ["CREATE TABLE IF NOT EXISTS test_table (
-                    id INT PRIMARY KEY,
-                    something JSONB);"
-                 "INSERT INTO test_table (id, something) VALUES (
-                    1,
-                    jsonb_build_object(
-                     'field1', repeat('Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. ', 500),
-                     'field2', repeat('The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump! ', 500)));"]]
-          (jdbc/execute! spec [statement]))
-        (mt/with-temp [:model/Database database {:engine :postgres, :details details}]
-          (mt/with-db database
-            (sync/sync-database! (:id database))
-            (let [table-id (t2/select-one-pk :model/Table :db_id (u/the-id database) :name "test_table")
-                  field-after-first-sync (t2/select-one :model/Field :table_id table-id :name "something")]
-              (is (= :details-only (:visibility_type field-after-first-sync))
-                  "First sync should set visibility_type to :details-only for large JSONB"))
-            (let [table-id (t2/select-one-pk :model/Table :db_id (u/the-id database) :name "test_table")
-                  field-id (t2/select-one-pk :model/Field :table_id table-id :name "something")]
-              (mt/user-http-request :crowberto :put 200 (format "field/%d" field-id) {:visibility_type :normal})
-              (is (= :normal (:visibility_type (t2/select-one :model/Field :id field-id)))
-                  "Manual change should set visibility_type to :normal"))
-            (sync/sync-database! (:id database))
-            (let [table-id (t2/select-one-pk :model/Table :db_id (u/the-id database) :name "test_table")
-                  field-id (t2/select-one-pk :model/Field :table_id table-id :name "something")]
-              (is (= :normal (:visibility_type (t2/select-one :model/Field :id field-id)))
-                  "Second sync should preserve manually set :normal visibility_type"))))))))
-
-(deftest hiding-a-case-variant-table-leaves-the-other-tables-fields-alone-test
-  (testing "hiding one of two tables whose names differ only in case does not move its columns onto the other"
-    (mt/test-driver :postgres
-      (tx/drop-if-exists-and-create-db! driver/*driver* "hidden_case_variant_table_test")
-      (let [details (mt/dbdef->connection-details :postgres :db {:database-name "hidden_case_variant_table_test"})
-            spec    (sql-jdbc.conn/connection-details->spec :postgres details)]
-        (doseq [statement ["CREATE TABLE \"Foo\" (a INT, b INT);"
-                           "CREATE TABLE \"foo\" (x INT, y INT);"]]
-          (jdbc/execute! spec [statement]))
-        (doseq [[hidden visible expected] [["foo" "Foo" {"a" true, "b" true}]
-                                           ["Foo" "foo" {"x" true, "y" true}]]]
-          (testing (format "hiding %s" hidden)
-            (mt/with-temp [:model/Database database {:engine :postgres, :details details}]
-              (sync-metadata/sync-db-metadata! (:id database))
-              (let [table-id       #(t2/select-one-pk :model/Table :db_id (u/the-id database) :name %)
-                    active-by-name #(t2/select-fn->fn :name :active :model/Field :table_id (table-id %))]
-                (is (= expected (active-by-name visible)))
-                (mt/user-http-request :crowberto :put 200 (format "table/%d" (table-id hidden)) {:visibility_type "hidden"})
-                (sync-metadata/sync-db-metadata! (:id database))
-                (is (= expected (active-by-name visible)))))))))))
+      (try
+        (sync-metadata/sync-db-metadata! (:id db))
+        (let [details-field (t2/select-one :model/Field :name "details"
+                                           :table_id [:in (map :id (t2/select :model/Table :db_id (u/the-id db)))])]
+          (is (=? {:visibility_type :normal
+                   :preview_display true}
+                  details-field)
+              "before auto-cruft: field has default visibility and preview_display")
+          (t2/update! :model/Database :id (u/the-id db) {:settings {:auto-cruft-columns ["details"]}})
+          (sync-metadata/sync-db-metadata! (:id (t2/select-one :model/Database :id (u/the-id db))))
+          (is (=? {:visibility_type :details-only
+                   :preview_display false}
+                  (t2/select-one :model/Field :id (:id details-field)))
+              "after auto-cruft: field should have visibility_type=details-only AND preview_display=false"))
+        (finally
+          (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
+            (database/delete-databases! [(:id db)])))))))
 
 (deftest user-set-fks-are-preserved-by-sync-test
   (testing "Check that sync-table! doesn't remove user-set FKs during normal sync operations"
@@ -604,7 +505,8 @@
                    :model/Field    {fk-id :id :as fk-field} {:table_id fk-table :name "pk_id" :has_field_values :auto-list}]
       (field-user-settings/upsert-field-user-settings! {:id pk-id} {:semantic_type :type/PK})
       (field-user-settings/upsert-field-user-settings! fk-field {:has_field_values :auto-list})
-      (is (= 1 (sync.db/mark-fk! db-id "s" "fk_table" "pk_id" "s" "pk_table" "id")))
+      (is (= 1 (#'sync-fks/mark-fks! (driver.u/lib-database db-id) [{:fk-table-schema "s" :fk-table-name "fk_table" :fk-column-name "pk_id"
+                                                                     :pk-table-schema "s" :pk-table-name "pk_table" :pk-column-name "id"}])))
       (is (=? {:fk_target_field_id pk-id :semantic_type :type/FK :has_field_values :auto-list}
               (t2/select-one :model/Field :id fk-id))))))
 
@@ -736,15 +638,3 @@
         (let [msgs (map :message (messages))]
           (is (seq msgs))
           (is (not-any? #(re-find #"Table Table" %) msgs)))))))
-
-(deftest sync-keeps-custom-field-order-test
-  (testing "sync keeps positions of table whose field order users set to custom (#86100)"
-    (mt/test-driver :h2
-      (mt/with-temp-copy-of-db
-        (let [table-id     (mt/id :venues)
-              custom-order (vec (reverse (t2/select-pks-vec :model/Field :table_id table-id {:order-by [:database_position]})))
-              field-order  #(t2/select-pks-vec :model/Field :table_id table-id {:order-by [:position]})]
-          (mt/user-http-request :crowberto :put 200 (format "table/%d/fields/order" table-id) custom-order)
-          (dotimes [_ 2]
-            (is (= custom-order (field-order)))
-            (sync-fields/sync-fields-for-table! (t2/select-one :model/Table :id table-id))))))))

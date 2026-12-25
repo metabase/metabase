@@ -17,7 +17,7 @@ This guide assumes that you have the VisualVM tool installed locally. VisualVM i
 
 If you have VisualVM installed on your Metabase server and are able to run VisualVM there, this is the easiest path as there is no need to set up remote communication with your metabase instance. In this scenario, start Metabase like you would normally and separately start VisualVM.
 
-![localprocess](images/LocalProcessVisualVM.png)
+![localprocess](https://cdn.metabase.com/docs/c475359d30ddde6eaa6c795f05efe32871e42b3a16da3b3adf38e8c62d3a7b99/LocalProcessVisualVM.png)
 
 ## Connecting to a remote Metabase
 
@@ -54,23 +54,23 @@ docker run --env-file=metabase-vars.env -d -p 3000:3000 -p 1099:1099 -h <Metabas
 
 The addition `-p 1099:1099` opens the JMX port for monitoring and the `--env-file=metabase-vars.env` passes in the extra JMX related environment variables. With the instance started, VisualVM needs to know how to connect to the running instance. First add a new remote instance:
 
-![addremotehost](images/AddRemoteHost.png)
+![addremotehost](https://cdn.metabase.com/docs/56674d4e9855350194083394e987a1835aaabfea6d9214a9ea33736d09570eca/AddRemoteHost.png)
 
 Then use the hostname you specified above:
 
-![sethostname](images/SetRemoteHostName.png)
+![sethostname](https://cdn.metabase.com/docs/d72bf9e41883de3081e0fa5fdefe622328f798b81ac3a06d505a0e736bd23890/SetRemoteHostName.png)
 
 Your local machine must be able to refer to the hostname you specified (which might require a hosts entry):
 
-![addjmxhost](images/ClickAddJMXHost.png)
+![addjmxhost](https://cdn.metabase.com/docs/85dd9739eec5ce6fcdf4100899f8499ca318def1661b51712bebd925ec7270a0/ClickAddJMXHost.png)
 
 If you're using Docker, the port specified for the JMX host needs to match the system property and the exposed port:
 
-![jmxport](images/EnterJMXPort.png)
+![jmxport](https://cdn.metabase.com/docs/4af25a507ce11416c6e8e0b4297ce4d95f00824cdb53afb872d9472ca28bd785/EnterJMXPort.png)
 
 Next open the new remote JMX process:
 
-![jmxinstance](images/OpenRemoteInstance.png)
+![jmxinstance](https://cdn.metabase.com/docs/a5cd2a6973b0ef1f84bb26d42b8448ee2fee82e20726d302239fad46ea9aea15/OpenRemoteInstance.png)
 
 ## Runtime information
 
@@ -80,13 +80,13 @@ Connecting to a running Metabase with VisualVM makes a lot of runtime informatio
 
 When running into memory-related issues, typically the first question to ask is: what is consuming extra memory? A heap dump will take a snapshot of everything in memory at that specific point of time. That memory snapshot can be analyzed later by tools like the [Eclipse Memory Analyzer Tool](https://eclipse.dev/mat/). Create a heap dump from the "Monitor" tab:
 
-![heapdump](images/HeapDump.png)
+![heapdump](https://cdn.metabase.com/docs/f464f92c33983ed872e36a692a038ef1f49e599892c211aa47f9d9b02560f85a/HeapDump.png)
 
 ### Thread dump
 
 Another useful picture of a running Metabase system is a Thread Dump. In cases when Metabase appears stalled or slow, a thread dump will indicate what each thread is executing (or blocked on) for that specific point in time. Collect a thread dump via the "Threads" tab:
 
-![threaddump](images/ThreadDump.png)
+![threaddump](https://cdn.metabase.com/docs/f783eda6714125745063fcf9b090c51a32f3198ec9cc07f7c0df7949a4b7788f/ThreadDump.png)
 
 ## Further reading
 

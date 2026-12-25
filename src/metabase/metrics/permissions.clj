@@ -8,6 +8,12 @@
   [metric]
   (permissions.metric/filter-dimensions-for-user metric))
 
+(defn filter-measure-dimensions-for-user
+  "Remove measure dimensions and mappings unavailable to the current user, those on Tables they may not query
+  included."
+  [measure]
+  (permissions.metric/filter-measure-dimensions-for-user measure))
+
 (defn filter-dimensions-for-user-batch
   "Batched [[filter-dimensions-for-user]] across many `metrics`.
 

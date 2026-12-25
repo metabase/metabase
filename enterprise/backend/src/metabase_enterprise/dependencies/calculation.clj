@@ -21,13 +21,21 @@
        sort
        (mapv peek)))
 
+(mu/defn hydrate-entities-by :- [:sequential :map]
+  "The rows `entities` of `entity-type` with what the fn under `spec-key` of its spec reads, loaded in bulk: `:hydrate`
+  for the dependencies and `:analysis-hydrate` for the analysis. The rows as they are when the spec has no such fn."
+  [spec-key    :- [:enum :hydrate :analysis-hydrate]
+   entity-type :- ::deps.dependency-types/dependency-types
+   entities    :- [:sequential :map]]
+  (if-let [hydrate (get (dependencies/entity-spec entity-type) spec-key)]
+    (vec (hydrate (vec entities)))
+    (vec entities)))
+
 (mu/defn hydrate-entities :- [:sequential :map]
   "The rows `entities` of `entity-type` with what computing their dependencies needs, loaded in bulk."
   [entity-type :- ::deps.dependency-types/dependency-types
    entities    :- [:sequential :map]]
-  (if-let [hydrate (:hydrate (dependencies/entity-spec entity-type))]
-    (vec (hydrate (vec entities)))
-    (vec entities)))
+  (hydrate-entities-by :hydrate entity-type entities))
 
 (mu/defn calculate-deps :- ::deps.schema/upstream-deps
   "The dependencies of the hydrated `entity` of `entity-type`, as `{entity-type #{entity-id}}`."

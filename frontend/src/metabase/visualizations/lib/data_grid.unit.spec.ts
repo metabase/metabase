@@ -873,6 +873,83 @@ describe("data_grid", () => {
           ]);
         });
       });
+
+      describe("collapsed path ending in empty value (metabase#68247)", () => {
+        const breakout = (name: string, base_type: string) =>
+          createMockColumn({
+            name,
+            display_name: name,
+            base_type,
+            source: "breakout",
+          });
+        const cols = [
+          breakout("A", TYPE.Text),
+          breakout("B", TYPE.Text),
+          breakout("V", TYPE.Integer),
+          PIVOT_GROUPING_COLUMN,
+        ];
+        const collapsedRows = ['["a1",null]'];
+
+        it("collapses only group with empty value", () => {
+          const data = {
+            cols,
+            rows: [
+              ["a1", null, 1, 0],
+              ["a1", null, 2, 0],
+              ["a1", "b1", 3, 0],
+              ["a2", "b2", 4, 0],
+              ["a1", null, null, 4],
+              ["a1", "b1", null, 4],
+              ["a2", "b2", null, 4],
+              ["a1", null, null, 6],
+              ["a2", null, null, 6],
+              [null, null, null, 7],
+            ],
+          };
+          const { leftHeaderItems } = multiLevelPivotForIndexes(
+            data,
+            [],
+            [0, 1, 2],
+            [],
+            { collapsedRows },
+          );
+          expect(getPathsAndValues(leftHeaderItems)).toEqual([
+            { value: "a1", path: ["a1"] },
+            { value: "Totals for (empty)", path: ["a1", null] },
+            { value: "b1", path: ["a1", "b1"] },
+            { value: "3", path: ["a1", "b1", 3] },
+            { value: "Totals for a1", path: ["a1"] },
+            { value: "a2", path: ["a2"] },
+            { value: "b2", path: ["a2", "b2"] },
+            { value: "4", path: ["a2", "b2", 4] },
+            { value: "Grand totals", path: null },
+          ]);
+        });
+
+        it("shows remaining groups when collapsed group is filtered out", () => {
+          const data = {
+            cols,
+            rows: [
+              ["a2", "b2", 4, 0],
+              ["a2", "b2", null, 4],
+              ["a2", null, null, 6],
+              [null, null, null, 7],
+            ],
+          };
+          const { leftHeaderItems } = multiLevelPivotForIndexes(
+            data,
+            [],
+            [0, 1, 2],
+            [],
+            { collapsedRows },
+          );
+          expect(getPathsAndValues(leftHeaderItems)).toEqual([
+            { value: "a2", path: ["a2"] },
+            { value: "b2", path: ["a2", "b2"] },
+            { value: "4", path: ["a2", "b2", 4] },
+          ]);
+        });
+      });
     });
 
     it("should hide totals based on a column setting", () => {

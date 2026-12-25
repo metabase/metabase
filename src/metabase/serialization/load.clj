@@ -5,10 +5,13 @@
    [clojure.walk :as walk]
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.util :as serialization.util]
+   [metabase.serialization.writes :as serialization.writes]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log])
   (:import
@@ -23,25 +26,20 @@
   throw to refuse them, much like a t2 `before-update`, by the `:before-load` of the spec of `model`. By default, the
   items."
   [model items]
-  (if-let [f (:before-load (serialization.spec/spec model))]
-    (f items)
-    items))
+  (serialization.spec/before-load model items))
 
 (defn loaded-entities
   "The `entities` of `model` an import loads, before they are checked against the schema of its spec, so that a model
   can leave out the shapes of older exports it no longer loads, by the `:loaded-entities` of the spec of `model`, by
   default all of them."
   [model entities]
-  (if-let [f (:loaded-entities (serialization.spec/spec model))]
-    (f entities)
-    entities))
+  (serialization.spec/loaded-entities model entities))
 
 (defn after-load
   "Runs the side effects of loading `items` of `model`, each a load item (see [[before-load]]) with the loaded
   `:instance`, by the `:after-load` of the spec of `model`. By default, none."
   [model items]
-  (when-let [f (:after-load (serialization.spec/spec model))]
-    (f items)))
+  (serialization.spec/after-load model items))
 
 (def ^:private import-opts
   "The options of an import into the app DB, which creates the Users, Databases, Tables and Fields it lacks."
@@ -85,30 +83,52 @@
   (or (= x local) (= (comparable x) (comparable local))))
 
 (defn- changes
-  "The columns of `row` whose values differ from those of `local`, the row it updates, a column `local` lacks counting
-  as nil."
+  "The columns of `row` that `local`, the row it updates, lacks or has with other values."
   [row local]
-  (into {} (remove (fn [[k v]] (same? v (get local k)))) row))
+  (into {} (remove (fn [[k v]] (and (contains? local k) (same? v (get local k))))) row))
+
+(defn- update-columns
+  "The columns of `row`, deserialized from `entity`, that an import writes to the row it updates: all but `creator_id`,
+  as an import never changes the creator of a row, and those the entity loads without to break a cycle."
+  [row entity]
+  (apply dissoc row :creator_id (:serdes/stripped entity)))
 
 (defn- write!
-  "Inserts the `items` with no row of the store, without their nil columns, and updates the others with the columns of
-  their `:row` that changed, but those their entity loads without to break a cycle, returning each with its loaded
-  `:instance`."
-  [store model items]
+  "Inserts the `items` with no row of the app DB, without their nil columns, and updates the others with the
+  [[update-columns]] of their `:row` that changed, by the write functions of `model` (see
+  [[metabase.serialization.writes]]). Returns the items that were loaded, each with its `:instance` and whether it was
+  `:written?`, inserted or updated: an item its write function left out is not among them."
+  [model items]
   (let [pk       (serialization.spec/primary-key model)
         new-idxs (into [] (keep-indexed (fn [i {:keys [local]}] (when-not local i))) items)
         inserted (when (seq new-idxs)
-                   (zipmap new-idxs (protocol/insert-rows! store model (mapv #(into {} (filter (comp some? val)) (:row (items %)))
-                                                                             new-idxs))))]
-    (vec (map-indexed (fn [i {:keys [row local entity] :as item}]
-                        (if local
-                          (let [row     (apply dissoc row (:serdes/stripped entity))
-                                changed (changes row local)]
-                            (when (seq changed)
-                              (protocol/update-row! store model (get local pk) changed))
-                            (assoc item :instance (merge local row)))
-                          (assoc item :instance (get inserted i))))
-                      items))))
+                   (zipmap new-idxs
+                           (serialization.writes/insert-matched!
+                            model (mapv #(into {} (filter (comp some? val)) (:row (items %))) new-idxs))))
+        updates  (into {}
+                       (keep (fn [{:keys [row local entity]}]
+                               (when local
+                                 (let [changed (changes (update-columns row entity) local)]
+                                   (when (seq changed)
+                                     [(get local pk) changed])))))
+                       items)
+        updated  (into #{}
+                       (map #(get % pk))
+                       (when (seq updates)
+                         (serialization.writes/update! model (mapv (fn [[id changed]] (assoc changed pk id)) updates))))]
+    (into []
+          (comp (map-indexed (fn [i {:keys [row local entity] :as item}]
+                               (cond
+                                 (not local)
+                                 (assoc item :instance (get inserted i) :written? true)
+
+                                 (contains? updated (get local pk))
+                                 (assoc item :instance (merge local (update-columns row entity)) :written? true)
+
+                                 (not (contains? updates (get local pk)))
+                                 (assoc item :instance (merge local (update-columns row entity))))))
+                (filter :instance))
+          items)))
 
 (defn- prepare-items
   "The load items of `entities` of `model` (see [[before-load]]): deserialized in `store` with `opts`, each with the
@@ -121,19 +141,26 @@
 (declare ^:private load-children!)
 
 (defn- load-items!
-  "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), and passes
-  them to [[after-load]], in `store` with `opts`. Returns the loaded instances."
+  "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), calls the
+  `:update!` of `model` with the rows `{pk id}` of the items whose children it inserted, updated or deleted, and
+  passes the items to [[after-load]], in `store` with `opts`. Returns the loaded items, each with whether it or a
+  child of it was `:written?`."
   [model store items opts]
-  (let [items (write! store model items)]
-    (doseq [[k child-model] (serialization.spec/children model)]
-      (load-children! child-model store items k opts))
+  (let [pk      (serialization.spec/primary-key model)
+        items   (write! model items)
+        changed (into #{}
+                      (mapcat (fn [[k child-model]] (load-children! child-model store items k opts)))
+                      (serialization.spec/children model))]
+    (when (seq changed)
+      (serialization.writes/update! model (mapv (fn [id] {pk id}) changed)))
     (after-load model items)
-    (mapv :instance items)))
+    (mapv #(cond-> % (contains? changed (get-in % [:instance pk])) (assoc :written? true)) items)))
 
 (defn- load-children!
   "Loads the entities under `k` in the entities of the loaded parent `items` as rows of `model` that hold their parent's
   primary key, deleting first the children of these parents that none matches on the identity of `model`. A parent
-  whose entity lacks `k`, like one loading without the keys that close a dependency cycle, keeps its children."
+  whose entity lacks `k`, like one loading without the keys that close a dependency cycle, keeps its children. Returns
+  the primary keys of the parents whose children it inserted, updated or deleted, at any depth."
   [model store items k opts]
   (let [parent-key (:key (serialization.spec/parent model))
         items      (filter #(contains? (:entity %) k) items)
@@ -147,10 +174,11 @@
             prepared (prepare-items model store entities (assoc opts :nested? true)
                                     #(rows-by-identity model existing %))
             kept     (into #{} (keep #(some-> (:local %) (get pk))) prepared)
-            stale    (into #{} (comp (map #(get % pk)) (remove kept)) existing)]
-        (when (seq stale)
-          (protocol/delete-rows! store model stale))
-        (load-items! model store prepared opts)))))
+            stale    (into [] (remove #(contains? kept (get % pk))) existing)]
+        (serialization.writes/delete! model (into #{} (map #(get % pk)) stale))
+        (into (into #{} (map #(get % parent-key)) stale)
+              (keep #(when (:written? %) (get-in % [:row parent-key])))
+              (load-items! model store prepared opts))))))
 
 (defn load
   "Loads `entities` of `model` into `store`, the app DB by default, with `opts`, creating the rows they refer to by
@@ -160,8 +188,9 @@
    (load model protocol.app-db/store entities import-opts))
   ([model store entities opts]
    (let [entities (vec (loaded-entities model entities))]
-     (load-items! model store (prepare-items model store entities opts (fn [_] (rows-by-refs store model entities)))
-                  opts))))
+     (mapv :instance
+           (load-items! model store (prepare-items model store entities opts (fn [_] (rows-by-refs store model entities)))
+                        opts)))))
 
 (defn import
   "The rows that `entities` of `model` import to, with their references resolved at once in the app DB."
@@ -186,6 +215,19 @@
   "The models whose entities break a cycle first: the keys a card loads without matter least."
   {:model/Card 0 :model/Document 1 :model/Dashboard 2})
 
+(defn- references
+  "For each of `entities`, entities of `model`, the keys of the entities it and its child entities depend on. A
+  malformed entity whose references can't be read has none, and fails on its own when it loads."
+  [model entities]
+  (try
+    (serialization.dependencies/import-dependencies-with-children model entities)
+    (catch Exception e
+      (if (next entities)
+        (into [] (mapcat #(references model [%])) entities)
+        (do
+          (log/warnf "Error reading the references of a %s: %s" (name model) (ex-message e))
+          [#{}])))))
+
 (defn- batch-references
   "The `[k {:all keys :stripped keys :children keys}]` of each `[k entity]` of `batch`, entities with their keys: the
   keys of the entities it and its child entities depend on, whole and without the keys that close its dependency
@@ -195,10 +237,9 @@
         :let [ks       (mapv first pairs)
               entities (mapv second pairs)
               strip    (circular-keys model)
-              all      (serialization.dependencies/import-dependencies-with-children model entities)
+              all      (references model entities)
               stripped (when strip
-                         (serialization.dependencies/import-dependencies-with-children
-                          model (mapv #(apply dissoc % strip) entities)))]
+                         (references model (mapv #(apply dissoc % strip) entities)))]
         [i k] (map-indexed vector ks)]
     [k {:all      (cond-> (nth all i) (not strip) (disj k))
         :stripped (when strip (disj (nth stripped i) k))
@@ -220,15 +261,22 @@
                         {:all      (among all)
                          :stripped (some-> stripped among)}))))
 
+(defn- circular
+  "Those of the keys `ks` that depend on themselves through other ones, sorted, by the map `prereqs` from
+  [[prerequisites]], without the keys that an import strips to break a cycle."
+  [ks prereqs]
+  (let [deps (fn [k] (let [{:keys [all stripped]} (prereqs k)] (or stripped all)))]
+    (sort-by str (filter (fn [k] (contains? (u/traverse (deps k) #(zipmap (deps %) (repeat %))) k)) ks))))
+
 (defn load-order
   "The keys `ks` of the entities `read-batch` returns for a batch of them, `[model ref]`, as batches to load in order,
   each `{:model model :keys [...] :strip keys}`: every entity after the entities among them it refers to. A dependency
   cycle is broken by one of its entities, which comes first in a batch without the `:strip` keys that close the cycle,
-  and again later whole."
+  and again later whole. Throws a [[serialization.error/circular-dependency-error]] when none can."
   [ks read-batch]
   (let [prereqs (prerequisites ks read-batch)
         batches (fn [ks strip]
-                  (for [[model ks] (group-by first (sort-by pr-str ks))]
+                  (for [[model ks] (group-by first (sort-by str ks))]
                     {:model model :keys (vec ks) :strip strip}))]
     (loop [remaining (set ks) loaded #{} stripped #{} order []]
       (if (empty? remaining)
@@ -239,28 +287,24 @@
             (let [[k] (->> remaining
                            (filter #(when-let [deps (and (not (stripped %)) (:stripped (prereqs %)))]
                                       (every? (some-fn loaded stripped) deps)))
-                           (sort-by (juxt (comp strip-priority first) pr-str)))]
+                           (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
-                (throw (ex-info "Circular dependency that no stripped keys break" {:keys remaining})))
+                (throw (serialization.error/circular-dependency-error (circular remaining prereqs))))
               (recur remaining (conj loaded k) (conj stripped k)
                      (into order (batches [k] (circular-keys (first k))))))))))))
 
 ;;; --------------------------------------------------- Transaction ----------------------------------------------------
 
-(defn load-error
-  "The error of `entity`, an entity of `model`, failing to load with `e`. Its ex-data names the entity by
-  `:model`, `:id`, its ref, and `:name`, with the `:stripped` keys it loaded without, if any."
+(defn- load-error
+  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`."
   [model entity e]
-  (let [[_ id] (serialization.entity/key-of entity)]
-    (ex-info (format "Failed to load %s" (serialization.entity/log-str entity))
-             (cond-> {::type :load-error :model model :id id :name (when (string? (:name entity)) (:name entity))}
-               (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
-             e)))
-
-(defn load-error?
-  "Whether `e` is a [[load-error]]."
-  [e]
-  (= :load-error (::type (ex-data e))))
+  (let [id (serialization.entity/entity-ref model entity)]
+    (serialization.error/load-error (format "Failed to load %s %s" (name model) (pr-str id))
+                                    (cond-> {:model model
+                                             :id    id
+                                             :name  (when (string? (:name entity)) (:name entity))}
+                                      (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
+                                    e)))
 
 (defn- load-batch!
   "Loads `entities` of `model` in a savepoint; when they fail, rolls back to it and loads them one at a time, each in

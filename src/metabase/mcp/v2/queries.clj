@@ -5,11 +5,11 @@
    fresh-query guards re-run on every read). Landed with its first consumer (`metric_write`);
    the execute tools (query PR) add the minting call sites."
   (:require
-   [metabase.agent-api.query-guards :as query-guards]
-   [metabase.agent-api.settings :as agent-api.settings]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.lib.core :as lib]
+   [metabase.mcp.query-guards :as query-guards]
    [metabase.mcp.session :as mcp.session]
+   [metabase.mcp.settings :as mcp.settings]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.recovery-hints :as v2.recovery-hints]
@@ -211,7 +211,7 @@
    guards those. Turning the switch off removes the agent's ability to write SQL, not the
    instance's ability to run questions it already has."
   [subject]
-  (when-not (agent-api.settings/mcp-execute-sql-enabled)
+  (when-not (mcp.settings/mcp-execute-sql-enabled)
     (common/throw-teaching-error
      (message/msg [(str "%s is disabled on this instance — an admin can "
                         "re-enable it with the mcp-execute-sql-enabled setting.")]

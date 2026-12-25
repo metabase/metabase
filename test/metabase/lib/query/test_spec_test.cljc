@@ -1652,3 +1652,22 @@
                                          :args [{:type :segment :id 1}]}
                                         {:type :operator :operator :+
                                          :args [{:type :literal :value 1} {:type :measure :id 1}]}]}]}))))))
+
+(deftest ^:parallel append-test-stage-test
+  (testing "append-test-stage adds a stage whose clauses name the columns the query returns"
+    (let [query (lib.query.test-spec/test-query
+                 meta/metadata-provider
+                 {:stages [{:source       {:type :table :id (meta/id :venues)}
+                            :breakouts    [{:type :column :name "PRICE"}]
+                            :aggregations [{:type :operator :operator :count :args []}]}]})]
+      (is (=? {:stages [{:source-table (meta/id :venues)
+                         :breakout     [[:field {} (meta/id :venues :price)]]
+                         :aggregation  [[:count {}]]}
+                        {:filters [[:> {} [:field {} "count"] 1]]
+                         :limit   5}]}
+              (lib.query.test-spec/append-test-stage
+               query
+               {:filters [{:type     "operator"
+                           :operator ">"
+                           :args     [{:type "column" :name "count"} {:type "literal" :value 1}]}]
+                :limit   5}))))))

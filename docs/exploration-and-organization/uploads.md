@@ -25,7 +25,7 @@ The upload icon only appears in collections where you have Curate access. Everyo
 2. Click the **Upload** icon (the cloud with an arrow) in the upper right of the collection page.
 3. Select your CSV file.
 
-![Upload CSV data](../databases/images/upload-icon.png)
+![Upload CSV data](https://cdn.metabase.com/docs/7b0e51ac7457b312431c6567a1785db1116b26890fa6d2884048d6bc7aafaa87/upload-icon.png)
 
 **From the sidebar**:
 
@@ -53,7 +53,7 @@ Metabase will create a [model](../data-modeling/models/models.md) that contains 
 
 You can upload additional CSV data to an existing model created by a previous CSV upload.
 
-![Append data to existing upload model](./images/append-data.png)
+![Append data to existing upload model](https://cdn.metabase.com/docs/1631809dd18e5f0f47746243e83810b583cecdd532a5f934900b9aeab47cbc4c/append-data.png)
 
 The uploaded CSV must have the same column name, order, and type as the columns in the model. Metabase will look for a header row to check that the column names are the same. So if you split a large CSV into multiple CSVs, make sure to include header rows for all of the files.
 

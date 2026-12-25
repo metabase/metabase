@@ -32,7 +32,8 @@
 
 (task/defjob CheckForNewVersions
   "Simple job which looks up all databases and runs a sync on them"
-  {:saved-class "metabase.version.task.upgrade_checks.CheckForNewVersions"}
+  {:saved-class "metabase.version.task.upgrade_checks.CheckForNewVersions"
+   :worktree-scope :main}
   [_]
   (when (version.settings/check-for-updates)
     (log/debug "Checking for new Metabase version info.")

@@ -11,6 +11,10 @@
   (testing "missing tables"
     (are [state] (= :table-not-found (sql-errors/error-kind (SQLException. "missing" state)))
       "42P01" "42S02" "42S03" "42S04"))
+  (testing "A missing MySQL index requires both SQLSTATE 42000 and error 1176"
+    (is (= :index-not-found (sql-errors/error-kind (SQLException. "missing index" "42000" 1176))))
+    (is (nil? (sql-errors/error-kind (SQLException. "syntax" "42000" 1064))))
+    (is (nil? (sql-errors/error-kind (SQLException. "other" "HY000" 1176)))))
   (testing "duplicate keys"
     (is (= :duplicate-key (sql-errors/error-kind (SQLException. "duplicate" "23505"))))
     (testing "MySQL and MariaDB report a catch-all state, disambiguated by the vendor code"

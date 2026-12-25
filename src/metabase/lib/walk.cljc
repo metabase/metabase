@@ -225,7 +225,9 @@
    [:? ::path.joins-part]])
 
 (mu/defn query-for-path :- [:map
-                            [:query ::lib.schema/query]
+                            ;; `:query` is the input query or that query with a join's stages, both already
+                            ;; validated; re-checking the full query here would be expensive.
+                            [:query :map]
                             [:stage-number :int]]
   "For compatibility with functions that take query + stage-number. Create a fake query with the top-level `:stages`
    pointing to the stages in `path`; return a map with this fake `:query` and `stage-number`.

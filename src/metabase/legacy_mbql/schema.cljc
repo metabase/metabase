@@ -18,7 +18,6 @@
    [metabase.legacy-mbql.schema.helpers :as helpers :refer [is-clause?]]
    [metabase.legacy-mbql.schema.macros :refer [defclause defclause* one-of]]
    [metabase.lib.hierarchy :as lib.hierarchy]
-   [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.schema.actions :as lib.schema.actions]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.binning :as lib.schema.binning]
@@ -47,11 +46,19 @@
    [metabase.util.time :as u.time]))
 
 (defn infer-mbql-clause-schema
-  "Infer the schema for something that is (probably) an MBQL clause."
+  "Infer the schema for something that is (probably) an MBQL clause, nil for a clause with an unknown tag."
   [x]
   (when (sequential? x)
     (when-let [tag (helpers/effective-clause-tag x)]
-      (keyword "metabase.legacy-mbql.schema" (name tag)))))
+      (let [schema (keyword "metabase.legacy-mbql.schema" (name tag))]
+        (when (mr/registered-schema schema)
+          schema)))))
+
+(defn- empty-value?
+  "Whether `x` is nil or an empty collection or string, false for any other value."
+  [x]
+  (and (or (nil? x) (coll? x) (string? x))
+       (empty? x)))
 
 (defn- normalize-dropping-undeclared-keys
   "A `:decode/normalize` interceptor for a closed clause options map that applies `normalize-fn` and drops the keys the map does not declare."
@@ -81,20 +88,6 @@
     (-> [tag properties]
         (into (remove (comp own-keys first)) common-clause-option-entries)
         (into entries))))
-
-(defn- normalize-mbql-clause [x options]
-  (when-let [schema (infer-mbql-clause-schema x)]
-    (lib.normalize/normalize schema x options)))
-
-;;; The nested normalize doesn't inherit the outer coercer's options, so the `:decode/normalize` pass keeps raw
-;;; integers as literals and the `:decode/legacy-int-field-ids` pass, which runs after it, coerces them.
-(mr/def ::AnyMBQLClause
-  "Schema for ANY valid MBQL clause"
-  [:fn
-   {:error/message               "Valid MBQL clause"
-    :decode/normalize            #(normalize-mbql-clause % {:legacy-int-field-ids? false})
-    :decode/legacy-int-field-ids #(normalize-mbql-clause % nil)}
-   helpers/normalized-mbql-clause?])
 
 (mr/def ::options-style
   "For convenience of converting back and forth between MBQL 5, from now on we can record info about the options style
@@ -156,23 +149,26 @@
 
 (mr/def ::DateUnit
   "Valid unit for date bucketing."
-  (into [:enum {:error/message "date bucketing unit"}] date-bucketing-units))
+  (into [:enum {:error/message "date bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        date-bucketing-units))
 
 ;; it could make sense to say hour-of-day(field) =  hour-of-day("2018-10-10T12:00")
 ;; but it does not make sense to say month-of-year(field) = month-of-year("08:00:00"),
 ;; does it? So we'll restrict the set of units a TimeValue can have to ones that have no notion of day/date.
 (mr/def ::TimeUnit
   "Valid unit for time bucketing."
-  (into [:enum {:error/message "time bucketing unit"}] time-bucketing-units))
+  (into [:enum {:error/message "time bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        time-bucketing-units))
 
 (mr/def ::DateTimeUnit
   "Valid unit for *datetime* bucketing."
-  (into [:enum {:error/message "datetime bucketing unit"}] datetime-bucketing-units))
+  (into [:enum {:error/message "datetime bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        datetime-bucketing-units))
 
 (mr/def ::TemporalExtractUnit
   "Valid units to extract from a temporal."
   [:enum
-   {:error/message "temporal extract unit"}
+   {:error/message "temporal extract unit", :decode/normalize helpers/normalize-keyword}
    :year-of-era
    :quarter-of-year
    :month-of-year
@@ -391,6 +387,19 @@
 
 (defmethod options-style-method :field [_tag] ::options-style.last-always)
 
+(defn- normalize-wrapped-field
+  "The `:field` clause for `x`, a clause of an older MBQL version that wraps `wrapped-ref`, with the options
+  `options-fn` returns for those of the wrapped one. Returns `x` when `wrapped-ref` is no Field reference, for the schema
+  to reject."
+  [normalize-ref x wrapped-ref options-fn]
+  (let [field (normalize-ref wrapped-ref)]
+    (if (helpers/is-clause? :field field)
+      (let [[_tag id-or-name opts] field]
+        (if (or (nil? opts) (map? opts))
+          [:field id-or-name (options-fn opts)]
+          x))
+      x)))
+
 (defn- normalize-field [x]
   (case (cond
           (pos-int? x)                                   ::raw-int
@@ -405,7 +414,9 @@
                           (normalize-field id)
                           [:field id nil]))
     :field-literal    (let [[_tag field-name base-type] x]
-                        [:field (u/qualified-name field-name) {:base-type (keyword base-type)}])
+                        [:field
+                         (cond-> field-name (keyword? field-name) u/qualified-name)
+                         {:base-type (lib.schema.common/normalize-keyword base-type)}])
     :datetime-field   (let [[_tag nested-ref temporal-unit] (if (= (count x) 4)
                                                               ;; handle MBQL 2 (?) `:datetime-field` which had the `:as`
                                                               ;; keyword for "readability" e.g.
@@ -413,32 +424,40 @@
                                                               ;;    [:datetime-field 20 :as :day]
                                                               (let [[tag nested-ref _as temporal-unit] x]
                                                                 [tag nested-ref temporal-unit])
-                                                              x)
-                            [_tag id-or-name opts]          (normalize-field nested-ref)]
-                        [:field id-or-name (assoc opts :temporal-unit (helpers/normalize-keyword temporal-unit))])
+                                                              x)]
+                        (normalize-wrapped-field normalize-field x nested-ref
+                                                 #(assoc % :temporal-unit (helpers/normalize-keyword temporal-unit))))
     :binning-strategy (let [[_tag nested-ref binning-strategy arg bin-opts] x
-                            [_tag id-or-name opts]                          (normalize-field nested-ref)
                             strategy                                        (helpers/normalize-keyword binning-strategy)]
-                        [:field id-or-name (assoc opts :binning (cond-> {:strategy strategy}
-                                                                  arg      (assoc strategy arg)
-                                                                  bin-opts (merge bin-opts)))])
-    :joined-field     (let [[_tag join-alias nested-ref] x
-                            [_tag id-or-name opts]       (normalize-field nested-ref)]
-                        [:field id-or-name (assoc opts :join-alias (u/qualified-name join-alias))])
+                        (if (keyword? strategy)
+                          (normalize-wrapped-field normalize-field x nested-ref
+                                                   #(assoc % :binning (cond-> {:strategy strategy}
+                                                                        arg             (assoc strategy arg)
+                                                                        (map? bin-opts) (merge bin-opts))))
+                          x))
+    :joined-field     (let [[_tag join-alias nested-ref] x]
+                        (normalize-wrapped-field normalize-field x nested-ref
+                                                 #(assoc % :join-alias (cond-> join-alias
+                                                                         (keyword? join-alias) u/qualified-name))))
     :fk->             (let [[_tag source-field dest-field] x
-                            [_tag source-field-id _opts]   (normalize-field source-field)
-                            [_tag dest-field-id _opts]     (normalize-field dest-field)]
-                        [:field dest-field-id {:source-field source-field-id}])
+                            source-ref                     (normalize-field source-field)]
+                        (if (helpers/is-clause? :field source-ref)
+                          (normalize-wrapped-field normalize-field x dest-field
+                                                   (constantly {:source-field (second source-ref)}))
+                          x))
     :field            (let [[_tag id-or-name opts] x]
-                        (when-not ((some-fn nil? map?) opts)
-                          (throw (ex-info "Attempted to normalize an MBQL 5 :field clause as MBQL 4"
-                                          {:clause x})))
-                        ;; if someone accidentally nests `:field` clauses fix it for them
-                        (if (and (sequential? id-or-name)
-                                 ((some-fn keyword? string?) (first id-or-name))
-                                 (= (keyword (first id-or-name)) :field))
-                          (let [[_tag id-or-name recursive-opts] (normalize-field id-or-name)]
-                            [:field id-or-name (not-empty (merge recursive-opts opts))])
+                        (cond
+                          ;; an MBQL 5 clause, for the schema to reject
+                          (not ((some-fn nil? map?) opts))
+                          x
+
+                          ;; if someone accidentally nests `:field` clauses fix it for them
+                          (and (sequential? id-or-name)
+                               ((some-fn keyword? string?) (first id-or-name))
+                               (= (keyword (first id-or-name)) :field))
+                          (normalize-wrapped-field normalize-field x id-or-name #(not-empty (merge % opts)))
+
+                          :else
                           [:field id-or-name (not-empty opts)]))
     x))
 
@@ -1404,9 +1423,21 @@
                 (some aggregation-expression? (fnext args)))
             (some aggregation-expression? args))))))
 
+(mr/def ::AggregationFunction
+  (one-of count cum-count avg cum-sum distinct sum min max distinct-where sum-where count-where share stddev var median
+          percentile metric measure offset aggregation))
+
 (mr/def ::UnnamedAggregation
   [:and
-   [:ref ::AnyMBQLClause]
+   [:multi
+    {:error/message "Valid MBQL clause"
+     :dispatch      (fn [x]
+                      (if (some-> (helpers/effective-clause-tag x)
+                                  (lib.hierarchy/isa? ::lib.schema.aggregation/aggregation-clause-tag))
+                        :aggregation
+                        :expression))}
+    [:aggregation [:ref ::AggregationFunction]]
+    [:expression  [:ref ::FieldOrExpressionDef]]]
    [:fn
     {:error/message "Aggregations should contain at least one aggregation function."}
     aggregation-expression?]])
@@ -1465,7 +1496,7 @@
      :decode/normalize (fn [x]
                          (or (when (is-clause? :aggregation-options x)
                                (let [[_tag wrapped options] x]
-                                 (when (empty? options)
+                                 (when (empty-value? options)
                                    wrapped)))
                              x))}]])
 
@@ -1773,7 +1804,7 @@
     (reduce-kv
      (fn [m k v]
        (if (or (and (non-empty-keys k)
-                    (empty? v))
+                    (empty-value? v))
                (and (non-nil-keys k)
                     (nil? v)))
          (dissoc m k)
@@ -2037,18 +2068,11 @@
         (and (map? m)
              (every? (complement disallowed-key?) (keys m))))])])
 
-(def source-table-card-id-regex
-  "Pattern that matches `card__id` strings that can be used as the `:source-table` of MBQL queries."
-  #"^card__[1-9]\d*$")
-
 (mr/def ::SourceTable
   "Schema for a valid value for the `:source-table` clause of an MBQL query."
   [:or
    ::lib.schema.id/table
-   [:re
-    {:error/message "'card__<id>' string Table ID"
-     :description   "`card__<id>` string Table ID"}
-    source-table-card-id-regex]])
+   ::lib.schema.id/legacy-source-card])
 
 (mr/def ::JoinFields
   [:or
@@ -2138,7 +2162,6 @@
      :boolean]
     [:fk-field-name              {:optional true} [:maybe :string]]
     [:fk-join-alias              {:optional true} [:maybe ::lib.schema.join/alias]]
-    [:qp/keep-default-join-alias {:optional true} :boolean]
     [:qp/stage-is-from-source-card {:optional true} [:ref ::lib.schema.id/card]]
     [:parameters                 {:optional true} [:maybe [:ref ::lib.schema.parameter/parameters]]]]
    ;; additional constraints
@@ -2210,12 +2233,14 @@
     [:fn
      {:error/message    "Fields specified in `:breakout` should not be specified in `:fields`; this is implied."
       :decode/normalize (fn [{:keys [breakout fields], :as query}]
-                          (let [breakout-fields (into #{} (map without-temporal-unit) breakout)]
-                            (u/assoc-dissoc query :fields (not-empty
-                                                           (into []
-                                                                 (remove (fn [a-ref]
-                                                                           (breakout-fields (without-temporal-unit a-ref))))
-                                                                 fields)))))}
+                          (if (every? (some-fn nil? sequential?) [breakout fields])
+                            (let [breakout-fields (into #{} (map without-temporal-unit) breakout)]
+                              (u/assoc-dissoc query :fields (not-empty
+                                                             (into []
+                                                                   (remove (fn [a-ref]
+                                                                             (breakout-fields (without-temporal-unit a-ref))))
+                                                                   fields))))
+                            query))}
      (fn [{:keys [breakout fields]}]
        (empty? (set/intersection
                 (into #{} (map without-temporal-unit) breakout)
@@ -2358,7 +2383,7 @@
        (fn [m k v]
          ;; remove `:parameters` which is not allowed to be nil/empty
          (if (and (= k :parameters)
-                  (empty? v))
+                  (empty-value? v))
            (dissoc m :parameters)
            m))
        query
@@ -2368,7 +2393,10 @@
   [:and
    ;; carried here rather than on a keyless `[:map ...]` sibling, which would declare no keys and so strip the whole
    ;; query while decoding
-   {:decode/normalize #'normalize-query}
+   {:decode/normalize #'normalize-query
+    :json-schema      {:type       "object"
+                       :properties {:type {:enum ["query" "native"]}}
+                       :required   ["type"]}}
    ;; need to move source metadata to the correct location FIRST so it gets normalized by the schema below
    [:ref ::CheckQueryDoesNotHaveSourceMetadata]
    [:map {:closed true}

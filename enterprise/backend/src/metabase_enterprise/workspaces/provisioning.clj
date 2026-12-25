@@ -1,7 +1,7 @@
 (ns metabase-enterprise.workspaces.provisioning
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
-   [metabase-enterprise.workspaces.models.workspace-database]
+   [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase-enterprise.workspaces.remapping-cleanup :as ws.remapping-cleanup]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.driver :as driver]
@@ -11,8 +11,6 @@
    [metabase.util.log :as log]
    [potemkin.types :as p]
    [toucan2.connection :as t2.connection]))
-
-(comment metabase-enterprise.workspaces.models.workspace-database/keep-me)
 
 ;;; ------------------------------------------------- Protocol -------------------------------------------------------
 
@@ -30,6 +28,8 @@
     "Grant read access on `schemas` to the workspace user/role. `schemas` is a
      vector of driver-opaque schema-name strings. 3-slot drivers (SQL Server,
      BigQuery) derive the catalog from `database.details`.")
+  (revoke!  [this driver database workspace schemas]
+    "Revoke the read access [[grant!]] gave on `schemas`. Idempotent.")
   (destroy! [this driver database workspace]
     "Tear down isolated schema + user. Should be idempotent."))
 
@@ -53,6 +53,9 @@
     (grant! [_ driver database workspace schemas]
       (driver.conn/with-admin-connection
         (driver/grant-workspace-read-access! driver database workspace schemas)))
+    (revoke! [_ driver database workspace schemas]
+      (driver.conn/with-admin-connection
+        (driver/revoke-workspace-read-access! driver database workspace schemas)))
     (destroy! [_ driver database workspace]
       (driver.conn/with-admin-connection
         (driver/destroy-workspace-isolation! driver database workspace)))))
@@ -85,12 +88,46 @@
   [workspace-database-id & body]
   `(do-with-workspace-database-lock ~workspace-database-id (fn [] ~@body)))
 
+(def ^:private schema-change-lock-timeout-seconds
+  "Max wait of a schema change for the per-row lock. The holder may be in a warehouse call for minutes, and a waiter
+  holds a connection of the application database's pool."
+  2)
+
+(defn do-with-workspace-database-lock-or-busy
+  "Run `thunk` while holding the per-row lock for `workspace-database-id`, as [[do-with-workspace-database-lock]] does,
+  but throw `busy`, without running `thunk`, when another holder keeps the lock for
+  [[schema-change-lock-timeout-seconds]]. There is no retry. On an H2 application database the lock is in-process and
+  the call waits, holding no connection. An error of `thunk` reaches the caller as `thunk` threw it."
+  [workspace-database-id busy thunk]
+  (let [started? (volatile! false)]
+    (try
+      (cluster-lock/with-cluster-lock {:lock            (wsd-lock-key workspace-database-id)
+                                       :timeout-seconds schema-change-lock-timeout-seconds
+                                       :retry-config    {:max-retries 0}}
+        (vreset! started? true)
+        (thunk))
+      (catch clojure.lang.ExceptionInfo e
+        ;; the lock marks with `:lock-names` what it counts as a failure to take the lock, and that test also matches
+        ;; a cancelled statement of `thunk`, after its warehouse calls may have changed the warehouse
+        (throw (cond
+                 (not (:lock-names (ex-data e))) e
+                 @started?                       (or (ex-cause e) e)
+                 :else                           busy))))))
+
 (defn- wsd-iso-workspace
   "The synthetic workspace map from which all warehouse identifiers for a
   WorkspaceDatabase row are derived. Every provision/deprovision/teardown path
   must build the exact same map — teardown recomputes what provision computed."
   [workspace-database-id]
   {:id workspace-database-id :name (str "wsd-" workspace-database-id)})
+
+(defn- provisioned-workspace
+  "The workspace map of the provisioned WorkspaceDatabase `wsd`: [[wsd-iso-workspace]] with the row's stored `:schema`
+  and `:database_details`."
+  [wsd]
+  (assoc (wsd-iso-workspace (:id wsd))
+         :schema           (:output_namespace wsd)
+         :database_details (:database_details wsd)))
 
 ;;; ---------------------------------------- Single-database operations -----------------------------------------------
 
@@ -135,7 +172,7 @@
       (if refusal
         ;; the row is the record that warehouse objects may exist; there are none, and a later teardown of the row
         ;; would drop the user init refused
-        (do (ws.db/delete-workspace-database! workspace-database-id)
+        (do (workspace-database/delete-workspace-database! workspace-database-id)
             refusal)
         (do (try
               (grant! provisioner driver db ws-details schemas)
@@ -144,11 +181,11 @@
                 (throw t)))
             ;; this instance's clock, not SQL `now()`: on Postgres `now()` is the start of the lock's
             ;; transaction, before init ran
-            (ws.db/update-workspace-database! workspace-database-id
-                                              {:output_namespace (:schema ws-details)
-                                               :database_details (:database_details ws-details)
-                                               :status           :provisioned
-                                               :updated_at       (mi/current-timestamp)})
+            (workspace-database/update-workspace-database! workspace-database-id
+                                                           {:output_namespace (:schema ws-details)
+                                                            :database_details (:database_details ws-details)
+                                                            :status           :provisioned
+                                                            :updated_at       (mi/current-timestamp)})
             nil)))))
 
 (defn provision-workspace-database!
@@ -163,8 +200,8 @@
                        (with-workspace-database-lock workspace-database-id
                          (provision-locked! workspace-database-id provisioner))
                        (catch Throwable t
-                         (ws.db/update-workspace-database! workspace-database-id {:status     :unprovisioned
-                                                                                  :updated_at (mi/current-timestamp)})
+                         (workspace-database/update-workspace-database! workspace-database-id {:status     :unprovisioned
+                                                                                               :updated_at (mi/current-timestamp)})
                          (throw t)))]
     (throw refusal))
   (ws.db/workspace-database workspace-database-id))
@@ -184,9 +221,7 @@
                           {:id workspace-database-id :status (:status wsd)})))
         (let [db        (ws.db/database (:database_id wsd))
               driver    (driver.u/database->driver db)
-              workspace (assoc (wsd-iso-workspace workspace-database-id)
-                               :schema           (:output_namespace wsd)
-                               :database_details (:database_details wsd))]
+              workspace (provisioned-workspace wsd)]
           (try
             (destroy! provisioner driver db workspace)
             (finally
@@ -208,16 +243,39 @@
                 (ws.remapping-cleanup/clear-mappings-for-iso! db
                                                               (:database_id wsd)
                                                               (:output_namespace wsd)))))
-          (ws.db/update-workspace-database! workspace-database-id
-                                            {:output_namespace ""
-                                             :database_details {}
-                                             :status           :unprovisioned
-                                             :updated_at       (mi/current-timestamp)}))))
+          (workspace-database/update-workspace-database! workspace-database-id
+                                                         {:output_namespace ""
+                                                          :database_details {}
+                                                          :status           :unprovisioned
+                                                          :updated_at       (mi/current-timestamp)}))))
     (catch Throwable t
-      (ws.db/update-workspace-database! workspace-database-id {:status     :provisioned
-                                                               :updated_at (mi/current-timestamp)})
+      (workspace-database/update-workspace-database! workspace-database-id {:status     :provisioned
+                                                                            :updated_at (mi/current-timestamp)})
       (throw t)))
   (ws.db/workspace-database workspace-database-id))
+
+(defn change-input-schemas!
+  "Revoke read access on `revoke-schemas`, then grant it on `grant-schemas`, for the user of the provisioned
+  WorkspaceDatabase `wsd`, then set its `input_schemas` to `input-schemas`. Revoking first means a failed grant never
+  leaves a removed schema readable. A failed revoke throws before the row changes. When a grant follows a revoke that
+  succeeded, the row first drops the revoked schemas, on its own connection, so a failed grant leaves no schema listed
+  that the user can no longer read; unless that would leave no schema, since an empty list filters no schema, and the
+  row then keeps its list. The row's `updated_at` does not change. The caller must hold the per-row lock
+  ([[do-with-workspace-database-lock-or-busy]])."
+  [wsd provisioner revoke-schemas grant-schemas input-schemas]
+  (let [db        (ws.db/database (:database_id wsd))
+        driver    (driver.u/database->driver db)
+        workspace (provisioned-workspace wsd)]
+    (when (seq revoke-schemas)
+      (revoke! provisioner driver db workspace revoke-schemas)
+      (let [remaining (vec (remove (set revoke-schemas) (:input_schemas wsd)))]
+        (when (and (seq grant-schemas) (seq remaining))
+          ;; a fresh autocommit connection: a failed grant rolls back the lock's transaction
+          (binding [t2.connection/*current-connectable* nil]
+            (workspace-database/update-workspace-database! (:id wsd) {:input_schemas remaining})))))
+    (when (seq grant-schemas)
+      (grant! provisioner driver db workspace grant-schemas))
+    (workspace-database/update-workspace-database! (:id wsd) {:input_schemas input-schemas})))
 
 ;;; ----------------------------------- High-level entry points (blocking) --------------------------------------------
 
@@ -227,7 +285,7 @@
   ([wsd-id]
    (provision-single! wsd-id dispatching-provisioner))
   ([wsd-id provisioner]
-   (ws.db/transition-workspace-database! wsd-id :unprovisioned :provisioning)
+   (workspace-database/transition-workspace-database! wsd-id :unprovisioned :provisioning)
    (provision-workspace-database! wsd-id provisioner)))
 
 (defn deprovision-single!
@@ -236,7 +294,7 @@
   ([wsd-id]
    (deprovision-single! wsd-id dispatching-provisioner))
   ([wsd-id provisioner]
-   (ws.db/transition-workspace-database! wsd-id :provisioned :deprovisioning)
+   (workspace-database/transition-workspace-database! wsd-id :provisioned :deprovisioning)
    (deprovision-workspace-database! wsd-id provisioner)))
 
 (defn provision-workspace!
@@ -246,7 +304,7 @@
   ([workspace-id]
    (provision-workspace! workspace-id dispatching-provisioner))
   ([workspace-id provisioner]
-   (let [triggered (ws.db/transition-workspace-databases! workspace-id :unprovisioned :provisioning)]
+   (let [triggered (workspace-database/transition-workspace-databases! workspace-id :unprovisioned :provisioning)]
      (when (pos? triggered)
        (doseq [id (ws.db/workspace-database-ids-with-status workspace-id :provisioning)]
          (try
@@ -289,7 +347,7 @@
   (with-workspace-database-lock (:id wsd)
     (when-let [wsd (ws.db/workspace-database (:id wsd))]
       (if (= :never_started (:status wsd))
-        (do (ws.db/delete-workspace-database! (:id wsd))
+        (do (workspace-database/delete-workspace-database! (:id wsd))
             nil)
         (let [db         (ws.db/database (:database_id wsd))
               driver     (driver.u/database->driver db)
@@ -310,10 +368,10 @@
               ;; Store the identifiers this teardown used: a row reset by a failed provision,
               ;; or never provisioned, still holds "" and {} here.
               (binding [t2.connection/*current-connectable* nil]
-                (ws.db/update-workspace-database! (:id wsd) {:status           :teardown_failed
-                                                             :output_namespace schema
-                                                             :database_details db-details
-                                                             :updated_at       (mi/current-timestamp)}))
+                (workspace-database/update-workspace-database! (:id wsd) {:status           :teardown_failed
+                                                                          :output_namespace schema
+                                                                          :database_details db-details
+                                                                          :updated_at       (mi/current-timestamp)}))
               (throw t))
             (finally
               ;; App-DB cleanup needs no warehouse connection, so it ALWAYS runs — stale
@@ -322,7 +380,7 @@
               ;; (mirrors `deprovision-workspace-database!`).
               (binding [t2.connection/*current-connectable* nil]
                 (ws.remapping-cleanup/clear-mappings-for-iso! db (:database_id wsd) schema))))
-          (ws.db/delete-workspace-database! (:id wsd))
+          (workspace-database/delete-workspace-database! (:id wsd))
           nil)))))
 
 (defn mark-workspace-database-teardown-failed!
@@ -330,8 +388,8 @@
   fresh autocommit connection, so the write survives the rollback of a surrounding transaction."
   [workspace-database-id]
   (binding [t2.connection/*current-connectable* nil]
-    (ws.db/update-workspace-database! workspace-database-id {:status     :teardown_failed
-                                                             :updated_at (mi/current-timestamp)})))
+    (workspace-database/update-workspace-database! workspace-database-id {:status     :teardown_failed
+                                                                          :updated_at (mi/current-timestamp)})))
 
 (defn mark-workspace-database-never-started!
   "Set the WorkspaceDatabase with `workspace-database-id` to `:never_started`, which makes its teardown skip the
@@ -340,8 +398,8 @@
   autocommit connection, so the write survives the rollback of a surrounding transaction."
   [workspace-database-id]
   (binding [t2.connection/*current-connectable* nil]
-    (ws.db/update-workspace-database! workspace-database-id {:status     :never_started
-                                                             :updated_at (mi/current-timestamp)})))
+    (workspace-database/update-workspace-database! workspace-database-id {:status     :never_started
+                                                                          :updated_at (mi/current-timestamp)})))
 
 (defn abandon-teardown-failed-workspace-database!
   "Delete the WorkspaceDatabase `wsd` without a warehouse teardown, when it is
@@ -358,7 +416,7 @@
                    (:id wsd) (:database_id wsd) (pr-str (:output_namespace wsd))
                    (pr-str (get-in wsd [:database_details :user]))
                    (pr-str (get-in wsd [:database_details :role])))
-        (ws.db/delete-workspace-database! (:id wsd))))
+        (workspace-database/delete-workspace-database! (:id wsd))))
     nil))
 
 (defn deprovision-workspace!
@@ -368,7 +426,7 @@
   ([workspace-id]
    (deprovision-workspace! workspace-id dispatching-provisioner))
   ([workspace-id provisioner]
-   (let [triggered (ws.db/transition-workspace-databases! workspace-id :provisioned :deprovisioning)]
+   (let [triggered (workspace-database/transition-workspace-databases! workspace-id :provisioned :deprovisioning)]
      (when (pos? triggered)
        (doseq [id (ws.db/workspace-database-ids-with-status workspace-id :deprovisioning)]
          (try

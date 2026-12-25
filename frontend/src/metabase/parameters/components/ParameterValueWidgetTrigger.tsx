@@ -6,7 +6,7 @@ import {
   forwardRef,
 } from "react";
 
-import { Box, Flex, UnstyledButton } from "metabase/ui";
+import { Box, UnstyledButton } from "metabase/ui";
 
 import S from "./ParameterValueWidget.module.css";
 
@@ -53,19 +53,16 @@ function ParameterValueWidgetTriggerInner(
 
   if (mimicMantine) {
     return (
-      <Flex
-        align="center"
+      <Box
         pos="relative"
         w="100%"
-        className={cx(S.TriggerContainer, {
-          [S.hasValue]: hasValue,
-        })}
+        className={S.TriggerContainer}
         aria-label={ariaLabel}
         {...htmlProps}
         {...attributes}
       >
         {children}
-      </Flex>
+      </Box>
     );
   }
 

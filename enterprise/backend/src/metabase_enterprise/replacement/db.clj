@@ -1,14 +1,14 @@
-(ns metabase-enterprise.replacement.db
+(ns ^{:instrument/args true} metabase-enterprise.replacement.db
   "Application database queries for the replacement module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions."
   (:require
    [metabase-enterprise.replacement.schema :as replacement.schema]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.queries.schema :as queries.schema]
-   [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [toucan2.core :as t2]))
 
 (mu/defn run
@@ -56,10 +56,10 @@
    unit :- :keyword]
   (t2/update! :model/ReplacementRun
               :is_active true
-              :start_time [:< (h2x/add-interval-honeysql-form (mdb/db-type) :%now (- age) unit)]
+              :start_time [:< [:date-add [:now] (- age) unit]]
               {:status    :timeout
                :is_active nil
-               :end_time  :%now
+               :end_time  [:now]
                :message   "Timed out by metabase"}))
 
 (mu/defn row
@@ -72,14 +72,7 @@
   "The rows of `model` with `ids`."
   [model :- :keyword
    ids   :- [:sequential ms/PositiveInt]]
-  (t2/select model :id [:in ids]))
-
-(mu/defn update-row!
-  "Apply `changes` to the row of `model` with `id`, returning the number updated."
-  [model   :- :keyword
-   id      :- ms/PositiveInt
-   changes :- :map]
-  (t2/update! model :id id changes))
+  (mdb/select-batched #(t2/select model :id [:in %]) ids))
 
 (mu/defn card
   "The Card with `card-id`, or nil."
@@ -90,13 +83,8 @@
   "Whether one of the Cards with `card-ids` is on the Table with `table-id`."
   [card-ids :- [:set ::lib.schema.id/card]
    table-id :- ::lib.schema.id/table]
-  (t2/exists? :model/Card :id [:in card-ids] :table_id table-id))
-
-(mu/defn update-card!
-  "Apply `changes` to the Card with `card-id`, returning the number updated."
-  [card-id :- ::lib.schema.id/card
-   changes :- ::queries.schema/card.update]
-  (t2/update! :model/Card :id card-id changes))
+  (boolean (some #(t2/exists? :model/Card :id [:in %] :table_id table-id)
+                 (mdb/select-partitions card-ids))))
 
 (mu/defn transform
   "The Transform with `transform-id`, or nil."
@@ -116,13 +104,22 @@
 (mu/defn active-fk-to-fields-exists?
   "Whether an active Field on an active Table points at one of the Fields with `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]
-  (t2/exists? :model/Field {:from  [(t2/table-name :model/Field)]
-                            :join  [(t2/table-name :model/Table)
-                                    [:= :metabase_field.table_id :metabase_table.id]]
-                            :where [:and
-                                    [:in :metabase_field.fk_target_field_id field-ids]
-                                    [:= :metabase_field.active true]
-                                    [:= :metabase_table.active true]]}))
+  (let [field   (t2/table-name :model/Field)
+        table   (t2/table-name :model/Table)
+        columns (distinct [(warehouse-schema/field-fk-target-column field)
+                           (warehouse-schema/settings-fk-target-column field)])]
+    (boolean (some (fn [[ids column]]
+                     (t2/exists? :model/Field {:from  [field]
+                                               :join  [table [:=
+                                                              (u/qualified-key field :table_id)
+                                                              (u/qualified-key table :id)]]
+                                               :where [:and
+                                                       [:in (u/qualified-key field :fk_target_field_id) ids]
+                                                       [:in column ids]
+                                                       [:= (u/qualified-key field :active) true]
+                                                       [:= (u/qualified-key table :active) true]]}))
+                   (for [ids (mdb/select-partitions field-ids), column columns]
+                     [ids column])))))
 
 (mu/defn sandbox-exists-for-table?
   "Whether a Sandbox is defined on the Table with `table-id`."

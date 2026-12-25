@@ -8,15 +8,19 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.database-routing.core :as database-routing]
+   [metabase.documents.schema :as documents.schema]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
+   [metabase.public-sharing.core :as public-sharing]
    [metabase.request.core :as request]
    [metabase.sample-data.core :as sample-data]
    [metabase.secrets.core :as secret]
@@ -27,7 +31,6 @@
    [metabase.upload.core :as upload]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :as i18n :refer [deferred-tru tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -35,6 +38,8 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema.models.field :refer [readable-fields-only]]
+   [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouses-rest.db :as warehouses-rest.db]
    [metabase.warehouses.core :as warehouses]
@@ -82,12 +87,13 @@
           schemas-by-db (reduce
                          (fn [m {:keys [db_id schema]}]
                            (update m db_id (fnil conj []) schema))
-                         {} rows)]
+                         {} rows)
+          readable-ones (schema.table/readable-schemas (map (juxt :db_id :schema) rows))]
       (for [db dbs]
         (let [db-id       (:id db)
               raw-schemas (get schemas-by-db db-id [])
               readable    (->> raw-schemas
-                               (filter (partial schema.table/can-read-schema? db-id))
+                               (filter #(contains? readable-ones [db-id %]))
                                (map #(if (nil? %) "" %))
                                distinct
                                sort
@@ -191,14 +197,15 @@
                                                 include-analytics? include-stubs?)]
     (cond-> (-> dbs add-native-perms-info add-transforms-perms-info)
       include-tables?              (add-tables :can-query? can-query?)
-      include-schemas?             add-schemas
       can-query?                   (#(filter mi/can-query? (t2/hydrate % :can_query)))
       true                         add-can-upload-to-dbs
-      true                         (t2/hydrate :router_user_attribute)
+      true                         (t2/hydrate :router_user_attribute :router_anonymous_access_granted)
       include-editable-data-model? filter-databases-by-data-model-perms
       exclude-uneditable-details?  (#(filter (some-fn :is_attached_dwh mi/can-write?) (t2/hydrate % :can_write)))
       ;; Perms checks for uploadable DBs are handled by exclude-uneditable-details? (see below)
-      include-only-uploadable?     (#(filter uploadable-db? %)))))
+      include-only-uploadable?     (#(filter uploadable-db? %))
+      include-schemas?             add-schemas
+      true                         database/add-json-access)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -302,7 +309,7 @@
                           (cond->> tables
                             ; filter hidden tables
                             true                        (#(t2/hydrate % :can_read))
-                            true                        (filter (every-pred (complement :visibility_type) mi/can-read?))
+                            true                        (filter (every-pred #(not= :hidden (:data_layer %)) mi/can-read?))
                             true                        (map (fn [table] (update table :schema str)))
                             ; filter hidden fields
                             (= include "tables.fields") (map #(update % :fields filter-sensitive-fields))
@@ -323,12 +330,62 @@
   "Get a single Database with `id`."
   [db {:keys [include include-editable-data-model?]}]
   (cond-> db
-    true                         (t2/hydrate :router_user_attribute)
+    true                         (t2/hydrate :router_user_attribute :router_anonymous_access_granted)
     true                         add-expanded-schedules
     true                         (get-database-hydrate-include include)
     true                         add-can-upload
     include-editable-data-model? check-db-data-model-perms
     (mi/can-write? (t2/hydrate db :can_write))           (assoc :can-manage true)))
+
+;; Plain `def`s rather than `mr/def`s for the schemas below: a registered query schema documents no params in the
+;; OpenAPI spec, and a registered body schema becomes a named component of it.
+
+(def ^:private GetDatabaseQuery
+  "The query params of `GET /api/database/:id`, which `GET /api/database/by-name` takes too."
+  [:map {:closed true}
+   [:include {:optional true} [:maybe [:enum "tables" "tables.fields"]]]
+   [:include_editable_data_model {:optional true} ms/MaybeBooleanValue]
+   [:exclude_uneditable_details {:optional true} ms/MaybeBooleanValue]])
+
+(defn- fetch-database
+  "The Database with `id`, presented as `GET /api/database/:id` returns it."
+  [id {:keys [include include_editable_data_model exclude_uneditable_details]}]
+  (present-database
+   (warehouses/get-database id {:include-editable-data-model? include_editable_data_model
+                                :exclude-uneditable-details? exclude_uneditable_details
+                                :include-destination-databases? true})
+   {:include include
+    :include-editable-data-model? include_editable_data_model
+    :exclude-uneditable-details? exclude_uneditable_details}))
+
+(defn- database-id-by-name
+  "The id of the Database named `db-name` that is not a routing destination, which serialization never names. See
+  [[api/read-check-named]] for `write?` and what it throws."
+  [db-name write?]
+  ;; the name is compared again here: the collation of a MySQL or MariaDB app DB ignores case and trailing spaces
+  (:id (api/read-check-named (filterv #(= db-name (:name %)) (warehouses-rest.db/databases-named db-name))
+                             write?
+                             (tru "More than one Database has this name."))))
+
+(def ^:private by-name-entry
+  "The entry of the query param naming a Database by its name."
+  [:db ms/NonBlankString])
+
+(def ^:private ByNameQuery
+  "The query params naming a Database, and nothing else."
+  [:map {:closed true} by-name-entry])
+
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :get "/by-name"
+  "Get the Database named `db`, as `GET /api/database/:id` does, taking its query params too. A name names only a
+  Database the user can read and never a routing destination, as in serialization; when several share it, the oldest."
+  {:scope api-scope/data-app}
+  [_route-params
+   {:keys [db] :as query-params} :- (conj GetDatabaseQuery by-name-entry)]
+  (fetch-database (database-id-by-name db false) query-params))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -336,8 +393,7 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
   "Get a single Database with `id`. Optionally pass `?include=tables` or `?include=tables.fields` to include the Tables
   belonging to this database, or the Tables and Fields, respectively. If the requestor has write permissions for the
@@ -357,18 +413,8 @@
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
-   {:keys [include include_editable_data_model exclude_uneditable_details]}
-   :- [:map {:closed true}
-       [:include {:optional true} [:maybe [:enum "tables" "tables.fields"]]]
-       [:include_editable_data_model {:optional true} ms/MaybeBooleanValue]
-       [:exclude_uneditable_details {:optional true} ms/MaybeBooleanValue]]]
-  (present-database
-   (warehouses/get-database id {:include-editable-data-model? include_editable_data_model
-                                :exclude-uneditable-details? exclude_uneditable_details
-                                :include-destination-databases? true})
-   {:include include
-    :include-editable-data-model? include_editable_data_model
-    :exclude-uneditable-details? exclude_uneditable_details}))
+   query-params :- GetDatabaseQuery]
+  (fetch-database id query-params))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -385,6 +431,60 @@
   (api/check-superuser)
   (check-database-exists id)
   (first (warehouses-rest.db/database-usage-counts id)))
+
+(def ^:private max-anonymously-reachable
+  "How many rows `GET /api/database/:id/anonymous-reach` returns."
+  100)
+
+(mr/def ::anonymously-reachable-entity
+  [:map {:closed true}
+   [:id
+    {:description "Id of the published card (question, model or metric), dashboard or document."}
+    [:or ::lib.schema.id/card ::lib.schema.id/dashboard ::documents.schema/document.id]]
+   [:model
+    {:description "What kind of thing it is, in the same vocabulary search and collection items use."}
+    [:enum "card" "dataset" "metric" "dashboard" "document"]]
+   [:name
+    {:description "Its name, as an admin would recognise it."}
+    :string]
+   [:surfaces
+    {:description (str "The anonymous surfaces through which it reaches this database: a public link, a published"
+                       " guest embed, or both.")}
+    [:sequential {:min 1} [:enum "guest-embed" "public-link"]]]
+   [:reaches_indirectly
+    {:description (str "True where the connection to this database is not self-evident: nothing this entity shows"
+                       " is saved against the database, and it reaches it by running a question's query to fill a"
+                       " filter's value list.")}
+    :boolean]])
+
+(mr/def ::anonymous-reach
+  [:map {:closed true}
+   [:total
+    {:description "How many anonymously reachable entities reach this database."}
+    ms/IntGreaterThanOrEqualToZero]
+   [:data
+    {:description (str "The first " max-anonymously-reachable " of those entities by name. `total` says how many there"
+                       " are in all.")}
+    [:sequential ::anonymously-reachable-entity]]])
+
+(defn- present-anonymously-reachable-entity
+  "One row of the anonymous-reach response."
+  [{:keys [id model surfaces indirect?], entity-name :name}]
+  {:id                 id
+   :model              model
+   :name               entity-name
+   :surfaces           (vec (sort (map u/qualified-name surfaces)))
+   :reaches_indirectly indirect?})
+
+(api.macros/defendpoint :get "/:id/anonymous-reach" :- ::anonymous-reach
+  "The public links and published guest embeds through which anonymous traffic can get data from this database."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ::lib.schema.id/database]]]
+  (api/check-superuser)
+  (check-database-exists id)
+  (let [reachable (public-sharing/anonymously-reachable-entities id)]
+    {:total (count reachable)
+     :data  (mapv present-anonymously-reachable-entity (take max-anonymously-reachable reachable))}))
 
 ;;; ----------------------------------------- GET /api/database/:id/metadata -----------------------------------------
 
@@ -405,7 +505,7 @@
              db
              (update db :tables apply-sandbox-column-filter))]
     (-> db
-        (update :tables (if include-hidden? identity (partial remove :visibility_type)))
+        (update :tables (if include-hidden? identity (partial remove #(= :hidden (:data_layer %)))))
         (update :tables (fn [tables]
                           (let [sensitive-table-ids (schema.table/sensitive-fields-table-ids include-sensitive-fields? tables)]
                             (for [table tables]
@@ -498,7 +598,7 @@
                            (str " " semantic_type)))]))))
 
 (defn- autocomplete-suggestions
-  "`like-pattern` is a `LIKE` right-hand side (see [[h2x/like-substring]] and [[h2x/like-prefix]]) matched against
+  "`like-pattern` is a `LIKE` right-hand side (see [[funnysql.util/like-substring]] and [[funnysql.util/like-prefix]]) matched against
   lowercased table and field names."
   [db-id like-pattern]
   (let [limit  50
@@ -540,8 +640,8 @@
      :headers {"Cache-Control" "public, max-age=60"
                "Vary"          "Cookie"}
      :body    (cond
-                substring (autocomplete-suggestions id (h2x/like-substring substring))
-                prefix    (autocomplete-suggestions id (h2x/like-prefix prefix)))}
+                substring (autocomplete-suggestions id (funnysql.util/like-substring substring))
+                prefix    (autocomplete-suggestions id (funnysql.util/like-prefix prefix)))}
     (catch Throwable e
       (log/warnf "Error with autocomplete: %s" (ex-message e)))))
 
@@ -650,24 +750,24 @@
     (api/check (premium-features/enable-cache-granular-controls?)
                [402 (tru (str "The cache TTL database setting is only enabled if you have a premium token with the "
                               "cache granular controls feature."))]))
-  (let [details-or-error (warehouses/test-connection-details engine details)
+  (let [details-or-error (driver.u/with-database-log-context {:name name}
+                           (warehouses/test-connection-details engine details))
         valid?           (not= (:valid details-or-error) false)]
     (if valid?
       ;; no error, proceed with creation. If record is inserted successfully, publish a `:database-create` event.
       ;; Throw a 500 if nothing is inserted
-      (u/prog1 (api/check-500 (warehouses-rest.db/insert-database!
-                               (merge
-                                {:name         name
-                                 :engine       engine
-                                 :details      details-or-error
-                                 :is_full_sync is_full_sync
-                                 :is_on_demand is_on_demand
-                                 :cache_ttl    cache_ttl
-                                 :creator_id   api/*current-user-id*}
-                                (when schedules
-                                  (sync.schedules/schedule-map->cron-strings schedules))
-                                (when (some? auto_run_queries)
-                                  {:auto_run_queries auto_run_queries}))))
+      (u/prog1 (api/check-500 (first (database/create-databases! [(merge
+                                                                   {:name         name
+                                                                    :engine       engine
+                                                                    :details      details-or-error
+                                                                    :is_full_sync is_full_sync
+                                                                    :is_on_demand is_on_demand
+                                                                    :cache_ttl    cache_ttl
+                                                                    :creator_id   api/*current-user-id*}
+                                                                   (when schedules
+                                                                     (sync.schedules/schedule-map->cron-strings schedules))
+                                                                   (when (some? auto_run_queries)
+                                                                     {:auto_run_queries auto_run_queries}))])))
         (sync/start-initial-sync! <> nil)
         (analytics/track-event! :snowplow/database
                                 {:event        :database-connection-successful
@@ -725,7 +825,8 @@
                                                                      driver.settings/*allow-testing-h2-connections*)
               driver.settings/*allow-testing-sqlite-connections* (or (not engine-changed?)
                                                                      driver.settings/*allow-testing-sqlite-connections*)]
-      (redact-sensitive-details database (warehouses/test-connection-details engine details)))))
+      (redact-sensitive-details database (driver.u/with-database-log-context database
+                                           (warehouses/test-connection-details engine details))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -819,41 +920,39 @@
     :article+noun     ["an" "admin"]
     :hidden-fields-fn driver.u/fields-hidden-for-admin-connection}))
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :put "/:id"
-  "Update a `Database`."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
-   _query-params
+(def ^:private UpdateDatabaseBody
+  "The body of `PUT /api/database/:id` and `PUT /api/database/by-name`."
+  [:map {:closed true}
+   [:name               {:optional true} [:maybe ms/NonBlankString]]
+   [:engine             {:optional true} [:maybe DBEngine]]
+   [:refingerprint      {:optional true} [:maybe :boolean]]
+   [:details            {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
+   [:write_data_details {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
+   [:admin_details      {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
+   [:schedules          {:optional true} [:maybe sync.schedules/ExpandedSchedulesMap]]
+   [:is_full_sync       {:optional true} [:maybe ms/BooleanValue]]
+   [:is_on_demand       {:optional true} [:maybe ms/BooleanValue]]
+   [:description        {:optional true} [:maybe :string]]
+   [:caveats            {:optional true} [:maybe :string]]
+   [:points_of_interest {:optional true} [:maybe :string]]
+   [:auto_run_queries   {:optional true} [:maybe :boolean]]
+   [:cache_ttl          {:optional true} [:maybe ms/PositiveInt]]
+   [:settings           {:optional true} [:maybe ::warehouses.schema/database.local-settings]]
+   [:is_stub            {:optional true} [:maybe :boolean]]])
+
+(mu/defn- update-database!
+  "Update the Database with `id` from `body`, returning what `PUT /api/database/:id` returns."
+  [id :- ::lib.schema.id/database
    {:keys [name engine details write_data_details admin_details is_full_sync is_on_demand description caveats
            points_of_interest schedules auto_run_queries refingerprint cache_ttl settings]
-    :as   body}
-   :- [:map {:closed true}
-       [:name               {:optional true} [:maybe ms/NonBlankString]]
-       [:engine             {:optional true} [:maybe DBEngine]]
-       [:refingerprint      {:optional true} [:maybe :boolean]]
-       [:details            {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
-       [:write_data_details {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
-       [:admin_details      {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
-       [:schedules          {:optional true} [:maybe sync.schedules/ExpandedSchedulesMap]]
-       [:is_full_sync       {:optional true} [:maybe ms/BooleanValue]]
-       [:is_on_demand       {:optional true} [:maybe ms/BooleanValue]]
-       [:description        {:optional true} [:maybe :string]]
-       [:caveats            {:optional true} [:maybe :string]]
-       [:points_of_interest {:optional true} [:maybe :string]]
-       [:auto_run_queries   {:optional true} [:maybe :boolean]]
-       [:cache_ttl          {:optional true} [:maybe ms/PositiveInt]]
-       [:settings           {:optional true} [:maybe ::warehouses.schema/database.local-settings]]
-       [:is_stub            {:optional true} [:maybe :boolean]]]]
+    :as   body} :- UpdateDatabaseBody]
   (when (true? (:is_stub body))
     (throw (ex-info (tru "is_stub may not be set via the API")
                     {:status-code 400})))
   ;; TODO - ensure that custom schedules and let-user-control-scheduling go in lockstep
   (when (some? write_data_details)
-    (premium-features/assert-has-feature :writable-connection (tru "Writable Connection")))
+    (premium-features/assert-has-any-features [:writable-connection :writable-connection-basic]
+                                              (tru "Writable Connection")))
   (when (some? admin_details)
     (premium-features/assert-has-feature :workspaces (tru "Admin Connection")))
   (when (:write-data-connection details)
@@ -885,23 +984,26 @@
         details-changed?                (some-> details-with-secrets (not= (:details existing-database)))
         write-details-changed?          (some-> write-data-details-with-secrets (not= (:write_data_details existing-database)))
         admin-details-changed?          (some-> admin-details-with-secrets (not= (:admin_details existing-database)))
+        test-connection                 (fn [engine details]
+                                          (driver.u/with-database-log-context existing-database
+                                            (warehouses/test-database-connection engine details)))
         main-conn-error                 (when (or details-changed? engine-changed?)
-                                          (warehouses/test-database-connection (or engine (:engine existing-database))
-                                                                               (or details-with-secrets (driver.conn/default-details existing-database))))
+                                          (test-connection (or engine (:engine existing-database))
+                                                           (or details-with-secrets (driver.conn/default-details existing-database))))
         write-conn-error                (when (or write-details-changed? engine-changed?)
                                           (let [would-be-database (cond-> existing-database
                                                                     details-with-secrets            (assoc :details details-with-secrets)
                                                                     write-data-details-with-secrets (assoc :write_data_details write-data-details-with-secrets))]
-                                            (warehouses/test-database-connection (or engine (:engine would-be-database))
-                                                                                 (merge (driver.conn/details-for-exact-type would-be-database :default)
-                                                                                        (driver.conn/details-for-exact-type would-be-database :write-data)))))
+                                            (test-connection (or engine (:engine would-be-database))
+                                                             (merge (driver.conn/details-for-exact-type would-be-database :default)
+                                                                    (driver.conn/details-for-exact-type would-be-database :write-data)))))
         admin-conn-error                (when (or admin-details-changed? engine-changed?)
                                           (let [would-be-database (cond-> existing-database
                                                                     details-with-secrets       (assoc :details details-with-secrets)
                                                                     admin-details-with-secrets (assoc :admin_details admin-details-with-secrets))]
-                                            (warehouses/test-database-connection (or engine (:engine would-be-database))
-                                                                                 (merge (driver.conn/details-for-exact-type would-be-database :default)
-                                                                                        (driver.conn/details-for-exact-type would-be-database :admin)))))
+                                            (test-connection (or engine (:engine would-be-database))
+                                                             (merge (driver.conn/details-for-exact-type would-be-database :default)
+                                                                    (driver.conn/details-for-exact-type would-be-database :admin)))))
         full-sync?                      (some-> is_full_sync boolean)
         on-demand?                      (boolean is_on_demand)]
     (if-let [conn-error (or main-conn-error write-conn-error admin-conn-error)]
@@ -944,9 +1046,7 @@
                                  (sync.schedules/schedule-map->cron-strings schedules)))
             pending-db        (merge existing-database updates)
             driver-supports?  (fn [db feature] (driver.u/supports? (driver.u/database->driver db) feature db))]
-        (when (some (fn [setting-kw]
-                      (and (setting/registered? setting-kw)
-                           (= :admin (:visibility (setting/resolve-setting setting-kw)))))
+        (when (some #(and (setting/registered? %) (setting/admin-write-only? %))
                     (keys settings))
           (api/check-superuser))
         (workspaces/check-database-workspace-schema-write! (:database-workspace-schema existing-settings)
@@ -957,10 +1057,8 @@
             (setting/validate-settable-for-db setting-kw pending-db driver-supports?)
             (catch Exception e
               (throw (ex-info (ex-message e) (assoc (ex-data e) :status-code 400) e)))))
-        (events/with-batched-events
-          (warehouses-rest.db/update-database! id updates)
-          (when (premium-features/enable-cache-granular-controls?)
-            (warehouses-rest.db/update-database! id {:cache_ttl cache_ttl})))
+        (database/update-databases! [(assoc (cond-> updates
+                                              (premium-features/enable-cache-granular-controls?) (assoc :cache_ttl cache_ttl)) :id (:id existing-database))] {:databases [existing-database]})
         (let [db (warehouses-rest.db/database id)]
           (sync/start-initial-sync! db existing-database)
           (-> db
@@ -970,6 +1068,44 @@
               (m/update-existing :details #(merge incoming-details %))
               (m/update-existing :write_data_details #(merge incoming-write-data-details %))
               (m/update-existing :admin_details #(merge incoming-admin-details %))))))))
+
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :put "/:id"
+  "Update a `Database`."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]
+   _query-params
+   body :- UpdateDatabaseBody]
+  (update-database! id body))
+
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :put "/by-name"
+  "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a
+  name that several Databases the user can read share."
+  [_route-params
+   {:keys [db]} :- ByNameQuery
+   body :- UpdateDatabaseBody]
+  (update-database! (database-id-by-name db true) body))
+
+;;; ------------------------------------------ POST /api/database/:id/stub ------------------------------------------
+
+(api.macros/defendpoint :post "/:id/stub" :- ::warehouses.schema/database
+  "Turn a `Database` into a stub: a placeholder with no connection details that keeps its Tables, its Fields and the
+  content built on them. Its connection details and their secrets are deleted, and it is no longer synced. Giving it
+  connection details again with `PUT /api/database/:id` makes it a Database to sync. A Database that is already a stub
+  stays one. Returns the Database as `GET /api/database/:id` does."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (api/check-404 (warehouses-rest.db/database-exists? id))
+  (database/stub-databases! [id])
+  (present-database (warehouses-rest.db/database id) {}))
 
 ;;; -------------------------------------------- DELETE /api/database/:id --------------------------------------------
 
@@ -981,9 +1117,9 @@
   (t2/with-transaction [_conn]
     (api/let-404 [db (warehouses-rest.db/database id)]
       (api/check-403 (mi/can-write? (t2/hydrate db :can_write)))
-      (warehouses-rest.db/delete-destination-databases! id)
-      (database-routing/delete-associated-database-router! id)
-      (warehouses-rest.db/delete-database! id)
+      (database/delete-databases! (warehouses-rest.db/destination-database-ids id))
+      (database-routing/delete-database-routers-for-databases! [id])
+      (database/delete-databases! [id])
       nil))
   api/generic-204-no-content)
 
@@ -999,18 +1135,20 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [db (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))]
-    (events/publish-event! :event/database-manual-sync {:object db :user-id api/*current-user-id*})
     (if-let [ex (try
+                  (driver.u/check-not-stub db)
                   ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
                   ;; purposes of creating a new H2 database.
                   (binding [driver.settings/*allow-testing-h2-connections* true
                             driver.settings/*allow-testing-sqlite-connections* true]
-                    (driver.u/can-connect-with-details? (:engine db) (driver.conn/default-details db) :throw-exceptions))
+                    (driver.u/with-database-log-context db
+                      (driver.u/can-connect-with-details? (:engine db) (driver.conn/default-details db) :throw-exceptions)))
                   nil
                   (catch Throwable e
                     e))]
       (throw (ex-info (ex-message ex) {:status-code 422}))
       (do
+        (events/publish-event! :event/database-manual-sync {:object db :user-id api/*current-user-id*})
         (analytics/track-event! :snowplow/simple_event {:event "database_manual_sync" :target_id id})
         (sync/schedule-database-sync! (u/the-id db))
         {:status :ok}))))
@@ -1029,7 +1167,7 @@
     (sync-util/set-initial-database-sync-complete! db)
     ;; avoid n+1
     (when-let [table-ids (seq (map :id tables))]
-      (warehouses-rest.db/mark-tables-sync-complete! table-ids)))
+      (table/update-tables! (for [id (vec (distinct table-ids))] {:id id :initial_sync_status "complete"}))))
   {:status :ok})
 
 ;;; ------------------------------------------ POST /api/database/:id/rescan_values -------------------------------------------
@@ -1063,12 +1201,12 @@
         (if *rescan-values-async*
           (quick-task/submit-task!
            (fn []
-             (sync/update-field-values! (u/the-id db))))
-          (sync/update-field-values! (u/the-id db))))))
+             (sync/rescan-field-values! (u/the-id db))))
+          (sync/rescan-field-values! (u/the-id db))))))
   {:status :ok})
 
 (defn- delete-all-field-values-for-database! [database-or-id]
-  (warehouses-rest.db/delete-field-values-for-database! (u/the-id database-or-id)))
+  (field-values/delete-field-values! (field-values/ids-of-database (u/the-id database-or-id))))
 
 ;; TODO - should this be something like DELETE /api/database/:id/field_values instead?
 ;;
@@ -1100,7 +1238,9 @@
                     [:id ms/PositiveInt]]]
   (let [db (warehouses/get-database id)]
     (api/check-403 (or (:is_attached_dwh db)
-                       (perms/user-has-transforms-permission-for-database? (perms/user-info api/*current-user-id*) (:id db))
+                       (and (api/entitled-data-analyst?)
+                            (perms/user-has-transforms-permission-for-database? (perms/user-info api/*current-user-id*)
+                                                                                (:id db)))
                        (and (mi/can-write? (t2/hydrate db :can_write))
                             (mi/can-read? (t2/hydrate db :can_read)))))
     (->> (driver.u/lib-database (:id db))
@@ -1132,6 +1272,30 @@
 
 ;;; ------------------------------------- GET /api/database/:id/schema/:schema ---------------------------------------
 
+(def ^:private SchemaTablesQuery
+  "The query params of `GET /api/database/:id/schema/`, which `GET /api/database/by-name/schema` takes too."
+  [:map {:closed true}
+   [:schema                      {:optional true} [:maybe :string]]
+   [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
+   [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
+   [:can-query                   {:optional true} [:maybe :boolean]]
+   [:include_measures            {:optional true} [:maybe :boolean]]])
+
+(defn- schema-tables
+  "The Tables of the Database with `db-id` whose schema is exactly `schema`, or no schema or an empty one when
+  `no-schema?` holds for `schema`, as `GET /api/database/:id/schema/` returns them; throws a 404 when there are none."
+  [db-id {:keys [schema include_hidden include_editable_data_model can-query include_measures]} no-schema?]
+  (let [opts    {:include-hidden?              include_hidden
+                 :include-editable-data-model? include_editable_data_model
+                 :can-query?                   can-query
+                 :include-measures?            include_measures}
+        schemas (if (no-schema? schema) [nil ""] [schema])
+        ;; the schema is compared again here: the collation of a MySQL or MariaDB app DB ignores trailing spaces
+        exact?  (comp (partial contains? (set schemas)) :schema)]
+    (api/check-404 (seq (into []
+                              (comp (mapcat #(schema.table/schema-tables-list db-id % opts)) (filter exact?))
+                              schemas)))))
+
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
 ;;
@@ -1153,18 +1317,12 @@
   [{:keys [id schema]} :- [:map {:closed true}
                            [:id ms/PositiveInt]
                            [:schema ms/NonBlankString]]
-   {:keys [include_hidden include_editable_data_model can-query include_measures]} :- [:map {:closed true}
-                                                                                       [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
-                                                                                       [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
-                                                                                       [:can-query                   {:optional true} [:maybe :boolean]]
-                                                                                       [:include_measures            {:optional true} [:maybe :boolean]]]]
-  (api/check-404 (seq (schema.table/schema-tables-list
-                       id
-                       schema
-                       {:include-hidden?              include_hidden
-                        :include-editable-data-model? include_editable_data_model
-                        :can-query?                   can-query
-                        :include-measures?            include_measures}))))
+   query-params :- [:map {:closed true}
+                    [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
+                    [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
+                    [:can-query                   {:optional true} [:maybe :boolean]]
+                    [:include_measures            {:optional true} [:maybe :boolean]]]]
+  (schema-tables id (assoc query-params :schema schema) (constantly false)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -1172,8 +1330,7 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/schema/"
   "Return a list of Tables for a Database whose schema is the `schema` query parameter, or `nil` or an
   empty string when no `schema` is given. Unlike the `/:id/schema/:schema` route, the query parameter
@@ -1188,20 +1345,25 @@
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
-   {:keys [schema include_hidden include_editable_data_model can-query include_measures]} :- [:map {:closed true}
-                                                                                              [:schema                      {:optional true} [:maybe :string]]
-                                                                                              [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
-                                                                                              [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
-                                                                                              [:can-query                   {:optional true} [:maybe :boolean]]
-                                                                                              [:include_measures            {:optional true} [:maybe :boolean]]]]
-  (let [opts {:include-hidden?              include_hidden
-              :include-editable-data-model? include_editable_data_model
-              :can-query?                   can-query
-              :include-measures?            include_measures}]
-    (api/check-404 (seq (if (str/blank? schema)
-                          (concat (schema.table/schema-tables-list id nil opts)
-                                  (schema.table/schema-tables-list id "" opts))
-                          (schema.table/schema-tables-list id schema opts))))))
+   query-params :- SchemaTablesQuery]
+  (schema-tables id query-params str/blank?))
+
+;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
+;; of the REST API
+;;
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :get "/by-name/schema"
+  "Return the Tables of the Database named `db` whose schema is `schema`, as `GET /api/database/:id/schema/` does,
+  taking its query params too. No `schema`, or an empty one, names the Tables with no schema; unlike by id, a schema
+  of whitespace is a schema, as in `GET /api/table/by-name` and serialization. See `GET /api/database/by-name` for
+  which Database a name names."
+  {:scope api-scope/data-app}
+  [_route-params
+   {:keys [db] :as query-params} :- (conj SchemaTablesQuery by-name-entry)]
+  (schema-tables (database-id-by-name db false) query-params #(contains? #{nil ""} %)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -1222,7 +1384,8 @@
       ;; we only want to prevent creating new H2 databases. Testing the existing database is fine.
       (binding [driver.settings/*allow-testing-h2-connections* true
                 driver.settings/*allow-testing-sqlite-connections* true]
-        (if-let [err-map (warehouses/test-database-connection engine connection-details)]
+        (if-let [err-map (driver.u/with-database-log-context database
+                           (warehouses/test-database-connection engine connection-details))]
           (merge err-map {:status "error"})
           {:status "ok"})))))
 

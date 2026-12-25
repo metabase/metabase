@@ -10,7 +10,7 @@
    [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
-   (java.sql SQLException)
+   (java.sql Connection SQLException)
    (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
@@ -425,3 +425,18 @@
       (is (acquirable-within? {:lock ::detached-throw-release
                                :timeout-seconds 1 :retry-config {:max-retries 0}}
                               3000)))))
+
+(deftest detached-lock-outlives-idle-in-transaction-timeout-test
+  ;; The lock's transaction sits idle for the whole body. A server `idle_in_transaction_session_timeout` shorter than
+  ;; the body would end the session, release the lock to another node, and make the final commit throw.
+  (when (= (mdb/db-type) :postgres)
+    (testing "a detached lock holds through a body longer than the server's idle-in-transaction timeout"
+      (let [acquire! (mt/original-fn #'sut/acquire-lock-row!)]
+        ;; stands in for the server setting; SET LOCAL ends with the transaction, so the pooled connection keeps its own
+        (mt/with-dynamic-fn-redefs [sut/acquire-lock-row! (fn [conn lock-name-str timeout mode ambient-transaction?]
+                                                            (with-open [stmt (.createStatement ^Connection conn)]
+                                                              (.execute stmt "SET LOCAL idle_in_transaction_session_timeout = '1s'"))
+                                                            (acquire! conn lock-name-str timeout mode ambient-transaction?))]
+          (is (= :done (sut/with-detached-cluster-lock {:lock ::detached-idle-timeout}
+                         (Thread/sleep 2500)
+                         :done))))))))

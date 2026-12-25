@@ -1,9 +1,23 @@
 (ns ^{:added "0.51.0"} metabase.channel.core
   "The Metabase channel system.
 
-  The API is still in development and subject to change.")
+  The API is still in development and subject to change."
+  (:require
+   [metabase.channel.db]
+   [metabase.channel.shared :as channel.shared]
+   [potemkin :as p]))
 
 (set! *warn-on-reflection* true)
+
+(comment metabase.channel.db/keep-me)
+
+(p/import-vars
+ [metabase.channel.db
+  channels]
+ [channel.shared
+  attachment-dir
+  delete-attachment-dir!
+  friendly-cron-description])
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                      Channels methods                                           ;;

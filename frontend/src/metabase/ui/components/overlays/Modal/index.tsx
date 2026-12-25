@@ -2,9 +2,11 @@ import {
   Box,
   type BoxProps,
   type ElementProps,
+  type MantineComponent,
   Modal as MantineModal,
   type ModalProps as MantineModalProps,
   type ModalRootProps as MantineModalRootProps,
+  type ModalContentProps,
 } from "@mantine/core";
 import cx from "classnames";
 import type { ReactNode } from "react";
@@ -18,7 +20,7 @@ import {
   UnstyledButton,
 } from "metabase/ui";
 import { useGatedCloseProps } from "metabase/ui/components/overlays/overlay-stack";
-import { useDisableCommandPalette } from "metabase/ui/hooks/use-disable-command-palette";
+import { useBlockShortcuts } from "metabase/ui/hooks/use-block-shortcuts";
 
 import { InModalProvider } from "./InModalContext";
 import S from "./Modal.module.css";
@@ -141,9 +143,7 @@ export function Modal({
   const isCentered = layout === "centered";
   const hasCenteredHeading = isCentered && (illustration != null || !!title);
 
-  useDisableCommandPalette({
-    disabled: props.opened,
-  });
+  useBlockShortcuts(props.opened);
 
   return (
     <PreventEagerPortal {...props}>
@@ -231,9 +231,7 @@ function ModalRoot({
 }: ModalRootProps) {
   const closeProps = useGatedCloseProps(props);
 
-  useDisableCommandPalette({
-    disabled: props.opened,
-  });
+  useBlockShortcuts(props.opened);
   return (
     <PreventEagerPortal>
       <MantineModal.Root
@@ -307,7 +305,13 @@ function ModalFooter({ className, ...props }: ModalFooterProps) {
 
 Modal.Root = ModalRoot;
 Modal.Overlay = MantineModal.Overlay;
-Modal.Content = MantineModal.Content;
+const ModalContent: MantineComponent<{
+  props: ModalContentProps;
+  ref: HTMLDivElement;
+  stylesNames: "content" | "inner";
+  compound: true;
+}> = MantineModal.Content;
+Modal.Content = ModalContent;
 Modal.CloseButton = MantineModal.CloseButton;
 Modal.Header = MantineModal.Header;
 Modal.Heading = ModalHeading;

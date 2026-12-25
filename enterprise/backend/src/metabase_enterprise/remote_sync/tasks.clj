@@ -8,7 +8,6 @@
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.events.core :as events]
    [metabase.serialization.core :as serialization]
-   [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.jvm :as u.jvm]
@@ -39,14 +38,15 @@
   (remote-sync.task/last-version))
 
 (defn- finish!
-  "Records `result` on the task with `task-id`, a success always, as its changes landed, and a conflict or error unless
-  the task already ended, and on success sets the branch setting to `branch` and publishes the `event` of the task."
+  "Records `result` on the task with `task-id`: a success even when the task already ended, with the version of
+  `result` when `result` has one, and a conflict or an error only when the task has not ended. On success, publishes
+  the `event` of the task."
   [task-id {:keys [branch event user-id]} {:keys [status version conflicts outcome message]}]
   (let [recorded? (t2/with-transaction [_conn]
                     (when (or (= :success status) (not (:ended_at (remote-sync.db/task task-id))))
                       (case status
-                        :success  (do (setting/set! :remote-sync-branch branch)
-                                      (remote-sync.task/set-version! task-id version)
+                        :success  (do (when version
+                                        (remote-sync.task/set-version! task-id version))
                                       (remote-sync.task/complete-sync-task! task-id (cond-> outcome
                                                                                       (:count outcome) (assoc :branch branch))))
                         :conflict (remote-sync.task/conflict-sync-task! task-id conflicts outcome)
@@ -82,8 +82,8 @@
       (remote-sync.task/create-sync-task! task-type user-id))))
 
 (defn start!
-  "Starts a task of `:type`, \"import\" or \"export\", of the user with `:user-id` that runs `f` (see [[run-task!]]) on a
-  virtual thread and on success syncs with `:branch` and publishes `:event`, returning it, or nil when another task
+  "Starts a task of `:type`, \"import\" or \"export\", of the user with `:user-id` that runs `f` (see [[run-task!]])
+  on a virtual thread and on success publishes `:event` with `:branch`. Returns the task, or nil when another task
   is running."
   [{task-type :type :keys [user-id] :as opts} f]
   (when-let [task (create-task! task-type user-id)]

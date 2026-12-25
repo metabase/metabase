@@ -71,11 +71,7 @@ function getCollectionItems({
     );
   }
 
-  if (parentItem.type === "library") {
-    return (
-      PLUGIN_LIBRARY.getCollectionPickerItems({ parentItem, items }) ?? items
-    );
-  }
-
-  return items;
+  return (
+    PLUGIN_LIBRARY.getCollectionPickerItems({ parentItem, items }) ?? items
+  );
 }

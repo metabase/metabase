@@ -1,0 +1,6 @@
+files:
+- field
+- date
+identifier: earlier-0
+serdes/meta:
+- model: CustomVizPlugin

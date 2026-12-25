@@ -23,36 +23,30 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (com.metabase.sqlglot.reference Parser$DialectError)
-   (java.util.concurrent Callable ExecutionException Executors ExecutorService ThreadFactory TimeoutException)
-   (java.util.concurrent.atomic AtomicInteger)))
+   (com.metabase.sqlglot.dialects DialectError)
+   (java.util.concurrent Callable ExecutionException Executors ExecutorService TimeoutException)))
 
 (set! *warn-on-reflection* true)
 
-(defonce ^{:doc "The port's java.util.logging loggers, each with a filter that drops every record.
+(defonce ^{:doc "The port's java.util.logging logger `sqlglot`, with a filter that drops every record.
 
   The port's parser warns with the SQL it falls back on (\"'<sql>' contains unsupported syntax. Falling back to
   parsing as a 'Command'.\"), and Metabase bridges java.util.logging into its own log. sql_tools.py silences sqlglot's
   logger so customer SQL never reaches server logs; this does the same for the port. A filter rather than a level,
-  since the Log4j bridge resets java.util.logging levels whenever the Log4j configuration changes. The names are the
-  port's `Logger/getLogger` calls (rc.3). The loggers are held in this var because java.util.logging keeps loggers
-  only weakly, and a collected one would lose its filter."}
+  since the Log4j bridge resets java.util.logging levels whenever the Log4j configuration changes. The logger is held
+  in this var because java.util.logging keeps loggers only weakly, and a collected one would lose its filter."}
   port-loggers
   (mapv (fn [logger-name]
           (doto (java.util.logging.Logger/getLogger ^String logger-name)
             (.setFilter (reify java.util.logging.Filter
                           (isLoggable [_ _] false)))))
-        ["com.metabase.sqlglot.reference.Parser"
-         "com.metabase.sqlglot.reference.Generator"
-         "com.metabase.sqlglot.reference.TypeAnnotator"
-         ;; the BigQuery generator's
-         "sqlglot"]))
+        ["sqlglot"]))
 
 (defn- error-type
   "The error name `e` is reported under: the Python name where the shim knows it, else the Java class name."
   [^Throwable e]
   (cond
-    (instance? Parser$DialectError e)      "ValueError"
+    (instance? DialectError e)             "ValueError"
     (ast/python-error-type e)              (ast/python-error-type e)
     ;; The port raises an IllegalArgumentException where Python raises a ValueError.
     (instance? IllegalArgumentException e) "ValueError"
@@ -81,11 +75,7 @@
 (defonce ^:private ^ExecutorService executor
   (Executors/newFixedThreadPool
    max-concurrent-calls
-   (let [n (AtomicInteger.)]
-     (reify ThreadFactory
-       (newThread [_ r]
-         (doto (Thread. r (str "sqlglot-java-" (.incrementAndGet n)))
-           (.setDaemon true)))))))
+   (u/thread-factory "sqlglot-java-%d")))
 
 (defn- call
   "[[call-port]] on the bounded executor, with the `sql-parsing-timeout-ms` setting to finish after it starts. A call
@@ -140,7 +130,13 @@
       (call #(field-references/field-references dialect sql)))
     (replace-names [_ dialect sql replacements]
       (call #(rewrite/replace-names dialect sql (json-shaped replacements))))
-    (single-stmt-of-type [_ dialect sql stmt-type]
-      (call #(statements/single-stmt-of-type dialect sql stmt-type)))
+    (swap-tables [_ dialect sql replacements]
+      (call #(rewrite/swap-tables dialect sql (json-shaped replacements))))
+    (ambiguous-comment [_ dialect sql]
+      (call #(statements/ambiguous-comment dialect sql)))
+    (unparsed-commands [_ dialect sql]
+      (call #(statements/unparsed-commands dialect sql)))
+    (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?]
+      (call #(statements/single-stmt-of-type dialect sql stmt-type check-rebuild?)))
     (transpile-sql [_ sql from-dialect to-dialect]
       (call #(transpile/transpile-sql sql from-dialect to-dialect)))))

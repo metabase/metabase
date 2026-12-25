@@ -33,7 +33,10 @@ import type {
   GetState,
   QueryBuilderUIControls,
 } from "metabase/redux/store";
-import { fetchTableMetadataAndForeignKeys } from "metabase/redux/tables";
+import {
+  fetchTableMetadata,
+  fetchTableMetadataAndForeignKeys,
+} from "metabase/redux/tables";
 import type { Location } from "metabase/router";
 import { navigate } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -92,26 +95,26 @@ const NOT_FOUND_ERROR = {
   context: "query-builder",
 };
 
-function getCardForBlankQuestion(
-  state: QueryBuilderStoreState,
+async function getCardForBlankQuestion(
   options: BlankQueryOptions,
+  dispatch: Dispatch,
+  getState: GetState,
 ) {
   const databaseId = options.db ? parseInt(options.db) : undefined;
   const tableId = options.table ? parseInt(options.table) : undefined;
   const segmentId = options.segment ? parseInt(options.segment) : undefined;
-
-  let question = selectQuestionFromOpts(state, {
+  const questionOpts = {
     DEPRECATED_RAW_MBQL_databaseId: databaseId,
     DEPRECATED_RAW_MBQL_tableId: tableId,
-  });
+  };
 
-  if (databaseId && tableId) {
-    if (typeof segmentId === "number") {
-      question = filterBySegmentId(question, segmentId);
-    }
+  if (!databaseId || !tableId || typeof segmentId !== "number") {
+    return selectQuestionFromOpts(getState(), questionOpts).card();
   }
 
-  return question.card();
+  await dispatch(fetchTableMetadata({ id: tableId }));
+  const question = selectQuestionFromOpts(getState(), questionOpts);
+  return filterBySegmentId(question, segmentId).card();
 }
 
 function getCardForBlankNativeQuestion(
@@ -220,12 +223,10 @@ export async function resolveCards({
   questionType?: "native" | "gui";
 }): Promise<ResolveCardsResult> {
   if (!cardId && !deserializedCard) {
-    const state = getState();
-
     const card =
       questionType === "native"
-        ? getCardForBlankNativeQuestion(state, options)
-        : getCardForBlankQuestion(state, options);
+        ? getCardForBlankNativeQuestion(getState(), options)
+        : await getCardForBlankQuestion(options, dispatch, getState);
 
     return { card };
   }

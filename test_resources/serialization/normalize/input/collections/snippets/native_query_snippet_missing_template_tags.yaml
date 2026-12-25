@@ -1,0 +1,6 @@
+name: Native query snippet missing template tags
+entity_id: denormalized_00000102
+creator_id: user@example.com
+content: '{{text}} {{snippet: Native query snippet referenced}}'
+serdes/meta:
+- model: NativeQuerySnippet

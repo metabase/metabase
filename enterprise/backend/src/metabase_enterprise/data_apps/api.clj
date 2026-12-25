@@ -1,25 +1,25 @@
 (ns metabase-enterprise.data-apps.api
   "Data-app endpoints, mounted at `/api/ee/apps`: manage data apps and the groups that can read their collections, serve
-  their bundles, and generate the files of their repository."
+  their bundles, and generate the TypeScript files of their repository."
   (:require
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [metabase-enterprise.data-apps.apps :as data-apps.apps]
+   [metabase-enterprise.data-apps.checks :as data-apps.checks]
    [metabase-enterprise.data-apps.config :as data-app.config]
    [metabase-enterprise.data-apps.db :as data-apps.db]
-   [metabase-enterprise.data-apps.generate.actions :as generate.actions]
-   [metabase-enterprise.data-apps.generate.queries :as generate.queries]
-   [metabase-enterprise.data-apps.generate.schema :as generate.schema]
-   [metabase-enterprise.data-apps.generate.util :as generate.util]
+   [metabase-enterprise.data-apps.generate :as data-apps.generate]
    [metabase-enterprise.data-apps.group-access :as data-app.group-access]
    [metabase-enterprise.data-apps.models.data-app :as data-app]
+   [metabase.actions.schema :as actions.schema]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.schema :as data-apps.schema]
+   [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.server.middleware.security :as mw.security]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli.schema :as ms])
@@ -75,31 +75,9 @@
    [:created_at      :any]
    [:updated_at      :any]])
 
-(def ^:private CreateDataAppRequest
-  [:map {:closed true}
-   [:slug          ::data-apps.schema/slug]
-   [:name          {:optional true} ::data-apps.schema/name]
-   [:description   {:optional true} ::data-apps.schema/description]
-   [:version       {:optional true} ::data-apps.schema/version]
-   [:bundle_path   {:optional true} ::data-apps.schema/bundle-path]
-   [:allowed_hosts {:optional true} ::data-apps.schema/allowed-hosts]
-   [:enabled       {:optional true} :boolean]])
-
 (def ^:private UpdateDataAppRequest
   [:map {:closed true}
-   [:name          {:optional true} ::data-apps.schema/name]
-   [:description   {:optional true} ::data-apps.schema/description]
-   [:version       {:optional true} ::data-apps.schema/version]
-   [:bundle_path   {:optional true} ::data-apps.schema/bundle-path]
-   [:allowed_hosts {:optional true} ::data-apps.schema/allowed-hosts]
-   [:enabled       {:optional true} :boolean]])
-
-(def ^:private create-defaults
-  "What a new app starts with unless its request says otherwise: enabled, with an empty bundle at the path the app
-  template builds to."
-  {:enabled     true
-   :bundle_path "dist/index.js"
-   :bundle      (byte-array 0)})
+   [:enabled :boolean]])
 
 (def ^:private PublicDataAppResponse
   [:map {:closed true}
@@ -114,45 +92,37 @@
    [:configured :boolean]
    [:url [:maybe :string]]])
 
-(def ^:private GeneratedFiles
-  [:sequential [:map {:closed true}
-                [:path     ms/NonBlankString]
-                [:contents :string]]])
+(defn- generated-file-response
+  "The response whose body is `text`, a generated TypeScript file, as plain text."
+  [text]
+  {:status  200
+   :headers {"Content-Type" "text/plain; charset=utf-8"}
+   :body    text})
 
-(defn- kebab-case-keys
-  "`x` with the keys of every map in it kebab-cased, as the SDK's camelCase keys are in Lib's test query spec."
-  [x]
-  (walk/postwalk #(cond-> % (map? %) (update-keys (comp keyword u/->kebab-case-en name))) x))
-
-(defn- definitions-schema
-  "Request schema for definitions by export name."
-  [definition-schema]
+(defn- exports-schema
+  "A list of `export-schema` with distinct `:name`s."
+  [export-schema]
   [:and
-   {:decode/normalize (fn [definitions]
-                        (cond-> definitions
-                          (map? definitions)
-                          (update-vals #(api.macros/decode-and-validate-params :body definition-schema %))))}
-   (ms/string-keyed-map definition-schema)
-   [:fn {:error/message "export names whose files have distinct paths"}
-    (fn [definitions]
-      (apply distinct? nil (map generate.util/resource-path (keys definitions))))]])
+   [:sequential export-schema]
+   [:fn {:error/message "must have distinct names"} #(or (empty? %) (apply distinct? (map :name %)))]])
 
-(def ^:private QueryDefinitions
-  "The `defineQuery` exports of a data app's `metabase.queries.ts`, by export name: each one's entity ID, and its
-  definition as a one-stage test query."
-  (definitions-schema
-    [:map {:closed true}
-     [:entityId ms/NanoIdString]
-     [:query    [:and {:decode/api kebab-case-keys} ::data-apps.schema/query-spec]]]))
+(def ^:private GenerateQueriesRequest
+  [:map {:closed true}
+   [:queries (exports-schema
+              [:map {:closed true}
+               [:name      ::data-apps.schema/export-name]
+               [:entity_id ms/NanoIdString]
+               [:query     ::lib-be.schema/maybe-legacy-query]])]])
 
-(def ^:private ActionDefinitions
-  "The `defineAction` exports of a data app's `metabase.actions.ts`, by export name: implicit actions of `kind` on a
-  table."
-  (definitions-schema
-    [:merge
-     [:map {:closed true}
-      [:entityId ms/NanoIdString]]
-     ::data-apps.schema/action-spec]))
+(def ^:private GenerateActionsRequest
+  [:map {:closed true}
+   [:actions (exports-schema
+              [:map {:closed true}
+               [:name      ::data-apps.schema/export-name]
+               [:entity_id ms/NanoIdString]
+               [:kind      ::actions.schema/implicit-action.kind]
+               [:table_id  ::lib.schema.id/table]
+               [:visualization_settings {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]])]])
 
 (def ^:private AddGroupsRequest
   [:map {:closed true}
@@ -163,7 +133,7 @@
 (api.macros/defendpoint :get "/repo-status" :- RepoStatusResponse
   "Status of the connected repository as it relates to data apps. Data apps are
    pulled by the remote-sync import (manual \"Pull changes\", auto-import, or
-   startup); the connection is configured on the remote-sync settings page."
+   saving the settings); the connection is configured on the remote-sync settings page."
   []
   (api/check-superuser)
   (repo-status))
@@ -198,79 +168,37 @@
        (remove #(and (not api/*is-superuser?*) (data-app.config/outdated? %)))
        (mapv data-app-response)))
 
-(api.macros/defendpoint :post "/" :- DataAppResponse
-  "Create a data app with its resource collection and an empty bundle. It is enabled unless the request says otherwise."
-  [_route-params
-   _query-params
-   body :- CreateDataAppRequest]
-  (api/create-check :model/DataApp body)
-  (api/check (not (data-apps.db/data-app-exists? (:slug body)))
-             [409 (tru "A data app with this slug already exists.")])
-  (let [app (data-apps.db/data-app
-             (data-apps.db/insert-data-app-returning-pk! (merge create-defaults {:name (:slug body)} body)))]
-    (data-app-response app)))
-
-(defn- update-app!
-  "Apply `changes` to the data app with `slug` and return the updated app."
-  [slug changes]
-  (let [{:keys [id] :as app} (api/check-404 (data-apps.db/data-app-by-slug slug))]
-    (api/update-check app changes)
-    (when (seq changes)
-      (data-apps.db/update-data-app! id changes))
-    (let [app (data-apps.db/data-app id)]
-      (data-app-response app))))
-
 ;; NOTE on the `slug-regex` constraint: the default path-param matcher allows slashes inside a segment, so `/:slug`
 ;; would otherwise swallow `/x/bundle`. The regex also excludes the literal `repo-status` and `generate` routes.
 (api.macros/defendpoint :put ["/:slug" :slug slug-regex] :- DataAppResponse
-  "Update a data app's manifest fields, or enable or disable it. A disabled app is served to superusers only."
+  "Enable or disable a data app, which is served to superusers only while disabled and otherwise changes only through
+  a repository import."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
    _query-params
-   changes :- UpdateDataAppRequest]
-  (update-app! slug changes))
+   {:keys [enabled]} :- UpdateDataAppRequest]
+  (let [{:keys [id] :as app} (api/check-404 (data-apps.db/data-app-by-slug slug))]
+    (api/update-check app {:enabled enabled})
+    (data-app/update-data-apps! [{:id id :enabled enabled}])
+    (data-app-response (data-apps.db/data-app id))))
 
-(api.macros/defendpoint :put ["/:slug/bundle" :slug slug-regex] :- DataAppResponse
-  "Replace a data app's bundle."
-  [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
-   _query-params
-   {:keys [bundle]} :- [:map {:closed true} [:bundle ::data-apps.schema/bundle-text]]]
-  (update-app! slug {:bundle (data-app/file->bundle bundle)}))
-
-(api.macros/defendpoint :delete ["/:slug" :slug slug-regex] :- :nil
-  "Delete a data app, its bundle, and its collection with the grants on it."
-  [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
-  (let [app (api/write-check (data-apps.db/data-app-by-slug slug))]
-    (data-apps.db/delete-data-app! (:id app)))
-  nil)
-
-(api.macros/defendpoint :get "/generate/schema" :- GeneratedFiles
-  "The `src/metabase.schema.ts` file of a data app: the Library's published tables, with their fields, segments and
-  measures, and its metrics. Superusers only."
-  []
-  (api/check-superuser)
-  (generate.schema/generate))
-
-(api.macros/defendpoint :post "/generate/queries" :- GeneratedFiles
-  "The YAML files of the questions a data app defines, one per `defineQuery` export in `queries`, in its collection with
-  the entity ID `collection`. Nothing is saved. Superusers only."
+(api.macros/defendpoint :post "/generate/queries" :- :any
+  "The `src/metabase.queries.ts` file of a data app, as plain text, which declares each question in `queries` under its
+  `name`, with its `entity_id` and the columns its `query` returns. Nothing is saved. Superusers only."
   [_route-params
    _query-params
-   {:keys [collection queries]} :- [:map {:closed true}
-                                    [:collection ms/NanoIdString]
-                                    [:queries QueryDefinitions]]]
+   {:keys [queries]} :- GenerateQueriesRequest]
   (api/check-superuser)
-  (generate.queries/generate collection queries))
+  (generated-file-response (data-apps.generate/queries queries)))
 
-(api.macros/defendpoint :post "/generate/actions" :- GeneratedFiles
-  "The YAML files of the implicit actions a data app defines, one per `defineAction` export in `actions`, in its
-  collection with the entity ID `collection`. Nothing is saved. Superusers only."
+(api.macros/defendpoint :post "/generate/actions" :- :any
+  "The `src/metabase.actions.ts` file of a data app, as plain text, which declares each implicit action in `actions`
+  under its `name`, with its `entity_id` and the parameters of its `kind` on its Table. Nothing is saved. Superusers
+  only."
   [_route-params
    _query-params
-   {:keys [collection actions]} :- [:map {:closed true}
-                                    [:collection ms/NanoIdString]
-                                    [:actions ActionDefinitions]]]
+   {:keys [actions]} :- GenerateActionsRequest]
   (api/check-superuser)
-  (generate.actions/generate collection actions))
+  (generated-file-response (data-apps.generate/actions actions)))
 
 (def ^:private GroupPermissionWarning
   [:map
@@ -282,11 +210,18 @@
       [:name :string]
       [:schema [:maybe :string]]
       [:database_id ms/PositiveInt]
-      [:database_name :string]]]]])
+      [:database_name :string]]]]
+   [:missing_actions
+    [:sequential
+     [:map
+      [:id ms/PositiveInt]
+      [:name :string]
+      [:collection_id [:maybe ms/PositiveInt]]
+      [:collection_name [:maybe :string]]]]]])
 
 (api.macros/defendpoint :get ["/:slug/group-permission-warnings" :slug slug-regex]
   :- [:sequential GroupPermissionWarning]
-  "Return missing table access for the groups listed for this app."
+  "Return the tables and the opted-in data actions that the groups listed for this app have no access to."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
   (api/check-superuser)
   (data-app.group-access/permission-warnings (api/check-404 (data-apps.db/data-app-by-slug slug))))
@@ -325,7 +260,7 @@
 (api.macros/defendpoint :get ["/:slug" :slug slug-regex] :- [:or DataAppResponse PublicDataAppResponse]
   "Fetch metadata for a single data app by its slug, disabled ones to superusers only."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
-  (let [app (api/read-check (data-apps.db/data-app-by-slug slug))]
+  (let [app (data-apps.checks/live-app-by-slug slug)]
     (data-app-response (cond-> app (not api/*is-superuser?*) check-not-outdated))))
 
 (api.macros/defendpoint :get ["/:slug/bundle" :slug slug-regex] :- :any
@@ -339,7 +274,7 @@
    respond
    raise]
   (try
-    (let [row  (check-not-outdated (api/read-check (data-apps.db/data-app-by-slug slug)))
+    (let [row  (check-not-outdated (data-apps.checks/live-app-by-slug slug))
           hash (:bundle_hash row)
           etag (some->> hash (format "\"%s\""))]
       (cond

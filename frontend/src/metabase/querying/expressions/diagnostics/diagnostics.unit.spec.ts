@@ -126,6 +126,26 @@ describe("diagnostics", () => {
         );
       });
 
+      it("should accept substring without length argument", () => {
+        expect(err(`substring("foo", 1)`)).toBeUndefined();
+        expect(err(`substring("foo", 1, 2)`)).toBeUndefined();
+      });
+
+      it("should reject substring with option tokens or too many arguments", () => {
+        expect(err(`substring("foo", 1, "case-insensitive")`)).toBe(
+          "Types are incompatible: substring expects an integer as the 3rd parameter.",
+        );
+        expect(err(`substring("foo", 1, 2, "case-insensitive")`)).toBe(
+          "Function substring expects 3 arguments",
+        );
+        expect(err(`substring("foo", 1, 2, 3)`)).toBe(
+          "Function substring expects 3 arguments",
+        );
+        expect(err(`substring("foo")`)).toBe(
+          "Function substring expects 2 arguments",
+        );
+      });
+
       it("should accept multiple arguments for number operators", () => {
         expect(err(`1 + 2 + 3 + 4`)).toBeUndefined();
       });
@@ -193,6 +213,34 @@ describe("diagnostics", () => {
           expect(
             err(`${fn}("foo", "bar", "baz", "case-insensitive")`),
           ).toBeUndefined();
+        },
+      );
+
+      it("should accept the discrete option for Median and Percentile", () => {
+        expect(err(`Median([Total])`, "aggregation")).toBeUndefined();
+        expect(
+          err(`Median([Total], "discrete")`, "aggregation"),
+        ).toBeUndefined();
+        expect(
+          err(`Percentile([Total], 0.9, "discrete")`, "aggregation"),
+        ).toBeUndefined();
+      });
+
+      it.each([
+        `"case-insensitive"`,
+        `"include-current"`,
+        `"continuous"`,
+        `"Discrete"`,
+        "0.5",
+      ])(
+        "should reject %s as the trailing argument of Median and Percentile",
+        (arg) => {
+          expect(err(`Median([Total], ${arg})`, "aggregation")).toBe(
+            "Function Median expects 1 argument",
+          );
+          expect(err(`Percentile([Total], 0.9, ${arg})`, "aggregation")).toBe(
+            "Function Percentile expects 2 arguments",
+          );
         },
       );
 

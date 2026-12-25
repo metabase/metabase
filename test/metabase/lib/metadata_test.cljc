@@ -17,6 +17,13 @@
            (meta/field-metadata :venues :category-id))
           (lib.metadata/field meta/metadata-provider (meta/id :venues :category-id)))))
 
+(deftest ^:parallel database-or-nil-test
+  (testing "the Database of a provider that has one"
+    (is (=? {:lib/type :metadata/database, :id (meta/id)}
+            (lib.metadata/database-or-nil meta/metadata-provider))))
+  (testing "nil for a provider without one, where `database` refuses"
+    (is (nil? (lib.metadata/database-or-nil (lib.tu.mock/mock-metadata-provider {}))))))
+
 (deftest ^:parallel display-name-from-name-test
   (testing "Use the 'simple humanization' logic to calculate a display name for a Field that doesn't have one"
     (is (= "Venue ID"

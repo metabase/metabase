@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.replacement.api-test
+(ns metabase-enterprise.replacement.api-test
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.dependencies.events]
@@ -24,11 +24,11 @@
    Returns the final run state."
   [run-id & {:keys [timeout-ms interval-ms]
              :or   {timeout-ms 10000 interval-ms 100}}]
-  (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+  (let [deadline (u/deadline-in timeout-ms)]
     (loop []
       (let [run (mt/user-http-request :crowberto :get 200 (str "ee/replacement/runs/" run-id))]
         (if (or (not (:is_active run))
-                (> (System/currentTimeMillis) deadline))
+                (u/deadline-passed? deadline))
           run
           (do (Thread/sleep (long interval-ms))
               (recur)))))))
@@ -142,7 +142,7 @@
           (mt/with-model-cleanup [:model/ReplacementRun :model/Dependency]
             ;; Populate dependencies via events
             (doseq [card [old-model mbql-child-1 mbql-child-2 native-child grandchild grandchild-native]]
-              (events/publish-event! :event/card-create {:object card :user-id (mt/user->id :crowberto)}))
+              (events/publish-event! :event/card-create {:changes [{:object card}] :user-id (mt/user->id :crowberto)}))
             (deps.test/synchronously-run-dependency-job!)
             (let [response (mt/user-http-request :crowberto :post 202 "ee/replacement/replace-source"
                                                  {:source_entity_id   old-id
@@ -206,7 +206,7 @@
                                              :type          :question
                                              :name          "Child card"}]
         (mt/with-model-cleanup [:model/ReplacementRun :model/Dependency]
-          (events/publish-event! :event/card-create {:object child-card :user-id (mt/user->id :crowberto)})
+          (events/publish-event! :event/card-create {:changes [{:object child-card}] :user-id (mt/user->id :crowberto)})
           (deps.test/synchronously-run-dependency-job!)
           ;; Insert a fake active run to simulate one already running
           (let [run (replacement-run/create-run! :card old-id :card new-id (mt/user->id :crowberto))]
@@ -238,7 +238,7 @@
                                              :type          :question
                                              :name          "Child Card"}]
         (mt/with-model-cleanup [:model/ReplacementRun :model/Dependency]
-          (events/publish-event! :event/card-create {:object child-card :user-id (mt/user->id :crowberto)})
+          (events/publish-event! :event/card-create {:changes [{:object child-card}] :user-id (mt/user->id :crowberto)})
           (deps.test/synchronously-run-dependency-job!)
           (let [response (mt/user-http-request :crowberto :post 202 "ee/replacement/replace-source"
                                                {:source_entity_id   old-id
@@ -271,7 +271,7 @@
                                              :type          :question
                                              :name          "Child card"}]
         (mt/with-model-cleanup [:model/ReplacementRun :model/Dependency]
-          (events/publish-event! :event/card-create {:object child-card :user-id (mt/user->id :crowberto)})
+          (events/publish-event! :event/card-create {:changes [{:object child-card}] :user-id (mt/user->id :crowberto)})
           (deps.test/synchronously-run-dependency-job!)
           (snowplow-test/with-fake-snowplow-collector
             (let [response  (mt/user-http-request :crowberto :post 202 "ee/replacement/replace-source"
@@ -388,7 +388,7 @@
                 (mt/with-model-cleanup [:model/ReplacementRun]
                   ;; Populate dependencies via events
                   (doseq [card [model-card question-card]]
-                    (events/publish-event! :event/card-create {:object card :user-id (mt/user->id :crowberto)}))
+                    (events/publish-event! :event/card-create {:changes [{:object card}] :user-id (mt/user->id :crowberto)}))
                   (deps.test/synchronously-run-dependency-job!)
                   (snowplow-test/with-fake-snowplow-collector
                     (let [response (mt/user-http-request :crowberto :post 202
@@ -456,7 +456,7 @@
                           (is (contains? events "model_to_transforms_migration_failure"))
                           (is (not (contains? events "model_to_transforms_migration_success"))))))))))))))))
 
-(deftest replace-model-with-transform-dependent-shapes-test
+(deftest ^:mb/driver-tests replace-model-with-transform-dependent-shapes-test
   (testing "POST /replace-model-with-transform correctly handles every dependent shape"
     ;; one of the dependent shapes is a question that joins the model (rather than sourcing from it), so drivers
     ;; also need :left-join support
@@ -513,7 +513,7 @@
                                                                    {:stage-number 0}]}]}]
                 (mt/with-model-cleanup [:model/ReplacementRun]
                   (doseq [card [model-card direct-card nested-card metric-card join-card]]
-                    (events/publish-event! :event/card-create {:object card :user-id (mt/user->id :crowberto)}))
+                    (events/publish-event! :event/card-create {:changes [{:object card}] :user-id (mt/user->id :crowberto)}))
                   (deps.test/synchronously-run-dependency-job!)
                   (let [response (mt/user-http-request :crowberto :post 202
                                                        "ee/replacement/replace-model-with-transform"

@@ -1,0 +1,6 @@
+name: Collection library
+entity_id: library_0000000000000
+slug: collection_library
+type: library
+serdes/meta:
+- model: Collection

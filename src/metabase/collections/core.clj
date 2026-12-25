@@ -2,6 +2,7 @@
   "Main namespace for interacting with collections"
   (:require
    [metabase.collections.create]
+   [metabase.collections.db]
    [metabase.collections.models.collection]
    [metabase.collections.update]
    [metabase.collections.util]
@@ -9,6 +10,7 @@
 
 (comment
   metabase.collections.create/keep-me
+  metabase.collections.db/keep-me
   metabase.collections.models.collection/keep-me
   metabase.collections.update/keep-me
   metabase.collections.util/keep-me)
@@ -26,17 +28,18 @@
   instance-analytics-collection-type
   library-collection
   library-collection-type
+  library-entity-id
   library-collection-types
   library-data-collection-type
   library-metrics-collection-type
   location-path
   location-path->ids
-  root-collection-type-by-id
   set-remote-synced!
   shared-tenant-collection?
   slugify
   transforms-ns
   trash-collection-id
+  ensure-trash-collection!
   data-apps-ns
   data-actions-ns
   default-allowed-namespaces]

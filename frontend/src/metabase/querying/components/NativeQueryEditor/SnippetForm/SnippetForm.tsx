@@ -98,10 +98,13 @@ function SnippetFormInner({
               label={t`Give your snippet a name`}
               placeholder={t`Current Customers`}
             />
-            <FormTextInput
+            <FormTextarea
               name="description"
               label={t`Add a description`}
               placeholder={t`It's optional but oh, so helpful`}
+              autosize
+              minRows={1}
+              maxRows={6}
               nullable
             />
             {hasManyCollections && (

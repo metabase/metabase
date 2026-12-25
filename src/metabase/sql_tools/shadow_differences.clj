@@ -7,11 +7,10 @@
    [clojure.string :as str]
    [clojure.walk :as walk]
    [metabase.sql-parsing.core :as sql-parsing]
-   [metabase.sql-tools.db :as sql-tools.db]
+   [metabase.sql-tools.models.sql-parsing-shadow-difference :as sql-parsing-shadow-difference]
    [metabase.util :as u]
    [metabase.util.json :as json])
   (:import
-   (java.io Writer)
    (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
@@ -22,44 +21,14 @@
 (def ^:private max-json-length
   16384)
 
-(defn- bounded-writer
-  "A Writer into `sb` that throws when `sb` holds more than `limit` characters, so the writer of a large value stops
-  early."
-  ^Writer [^StringBuilder sb ^long limit]
-  (let [check! #(when (< limit (.length sb))
-                  (throw (ex-info "JSON limit reached" {::limit true})))]
-    (proxy [Writer] []
-      (write
-        ([x]
-         (cond
-           (string? x)  (.append sb ^String x)
-           (integer? x) (.append sb (char x))
-           :else        (.append sb ^chars x))
-         (check!))
-        ([x off len]
-         (if (string? x)
-           (.append sb ^String x (int off) (int (+ off len)))
-           (.append sb ^chars x (int off) (int len)))
-         (check!)))
-      (flush [])
-      (close []))))
-
-(defn- ->json
-  "`x` as JSON of at most about `max-json-length` characters. JSON that is too long becomes a JSON object whose
-  `truncated` key holds the start of it, so the column always holds valid JSON. The encoding stops at the limit, so a
-  large value costs no more than a small one."
-  [x]
-  (let [sb (StringBuilder.)]
-    (try
-      (json/encode-to x (bounded-writer sb max-json-length) {})
-      (str sb)
-      (catch Exception e
-        (if (some #(::limit (ex-data %)) (take-while some? (iterate ex-cause e)))
-          (json/encode {:truncated (u/truncate (str sb) max-json-length)})
-          (json/encode (u/truncate (binding [*print-length* 100
-                                             *print-level*  10]
-                                     (pr-str x))
-                                   max-json-length)))))))
+(defn- ->json [x]
+  (try
+    (json/encode-bounded x max-json-length #(json/encode {:truncated %}))
+    (catch Exception _
+      (json/encode (u/truncate (binding [*print-length* 100
+                                         *print-level*  10]
+                                 (pr-str x))
+                               max-json-length)))))
 
 (defn- canonical
   "`x` with every map and set in a fixed order, so that equal values print the same."
@@ -94,7 +63,7 @@
         changes    {:outcome        (name outcome)
                     :primary_result (->json primary)
                     :shadow_result  (->json shadow)}]
-    (when (zero? (sql-tools.db/shadow-difference-seen-again! hash-value changes))
+    (when (zero? (sql-parsing-shadow-difference/shadow-difference-seen-again! hash-value changes))
       (let [row {:input_hash      hash-value
                  :method          (name method)
                  :dialect         (some-> dialect name)
@@ -104,11 +73,11 @@
                  :arguments       (when (seq args)
                                     (->json args))}]
         (try
-          (sql-tools.db/insert-shadow-difference! (merge changes row))
+          (sql-parsing-shadow-difference/create-shadow-difference! (merge changes row))
           (catch Exception e
             ;; another thread or instance inserted the same input first
             (when-not (unique-violation? e)
               (throw e))
-            (sql-tools.db/shadow-difference-seen-again! hash-value changes)))))))
+            (sql-parsing-shadow-difference/shadow-difference-seen-again! hash-value changes)))))))
 
 (sql-parsing/set-shadow-difference-recorder! #'record!)

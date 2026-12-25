@@ -138,6 +138,7 @@ export const FieldValuesWidgetInner = forwardRef<
     getValuesMode(parameter),
   );
   const [isExpanded, setIsExpanded] = useState(false);
+  const initialOptions = useRef<FieldValue[]>([]);
   const dispatch = useDispatch();
   const tc = useTranslateContent();
 
@@ -184,6 +185,9 @@ export const FieldValuesWidgetInner = forwardRef<
       }
     } finally {
       setOptions(newOptions);
+      if (!query) {
+        initialOptions.current = newOptions;
+      }
       setValuesMode(
         hasMoreOptions && !isNumericParameter ? "search" : valuesMode,
       );
@@ -258,7 +262,7 @@ export const FieldValuesWidgetInner = forwardRef<
   const search = useRef(
     _.debounce(async (value: string) => {
       if (!value) {
-        setOptions([]);
+        setOptions(initialOptions.current);
         setLoadingState("LOADED");
         setLastValue(value);
       } else {

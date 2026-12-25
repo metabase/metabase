@@ -27,6 +27,7 @@ import {
   createMockCollection,
   createMockCollectionItem,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockRecentTableItem,
 } from "metabase-types/api/mocks";
 import {
@@ -60,8 +61,7 @@ const TEST_RECENT_METRIC = createMockRecentCollectionItem({
   model: "metric",
   name: "Metric",
 });
-const TEST_RECENT_MODEL = createMockRecentCollectionItem({
-  model: "dataset",
+const TEST_RECENT_MODEL = createMockRecentModel({
   name: "Model",
 });
 
@@ -300,9 +300,7 @@ describe("Notebook", () => {
       );
       // The first column starts as the first column of the stage. The default
       // separator depends on the type of the first column.
-      await userEvent.click(
-        screen.getByRole("button", { name: /^Created At chevrondown/ }),
-      );
+      await userEvent.click(screen.getByRole("button", { name: "Created At" }));
       await userEvent.click(await screen.findByText("User"));
       await userEvent.click(await screen.findByText("Email"));
 

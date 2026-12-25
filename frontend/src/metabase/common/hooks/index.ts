@@ -17,6 +17,7 @@ export * from "./use-toast";
 export * from "./use-url-with-utm";
 export * from "./use-validate-password";
 export { useStoreUrl } from "./use-store-url/use-store-url";
+export { useUpgradeUrl } from "./use-upgrade-url/use-upgrade-url";
 export * from "./use-capture-event";
 export * from "./use-progressive-loader";
 export * from "./use-set-collection";

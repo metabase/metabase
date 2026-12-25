@@ -1,5 +1,6 @@
 (ns metabase.permissions.test-util
   (:require
+   [clojure.set :as set]
    [metabase.config.core :as config]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
@@ -23,18 +24,31 @@
       (finally
         (binding [perms/*allow-root-entries* true
                   perms/*allow-admin-permissions-changes* true]
-          (when config/ee-available?
-            (t2/delete! :model/Sandbox))
-          (t2/delete! :model/Permissions)
-          ;; Insert perms _before_ sandboxes because of a foreign key constraint on sandboxes.permission_id
-          (t2/insert! :model/Permissions original-perms)
-          (when config/ee-available?
-            (t2/insert! :model/Sandbox original-sandboxes)))))))
+          ;; One transaction, so that a restore that fails or is cut off leaves the rows it found rather than none.
+          (t2/with-transaction [_conn]
+            (when config/ee-available?
+              (t2/delete! :model/Sandbox))
+            (t2/delete! :model/Permissions)
+            ;; Insert perms _before_ sandboxes because of a foreign key constraint on sandboxes.permission_id
+            (t2/insert! :model/Permissions original-perms)
+            (when config/ee-available?
+              (t2/insert! :model/Sandbox original-sandboxes))))))))
 
 (defmacro with-restored-perms!
   "Runs `body`, and restores permissions and sandboxes to their original state afterwards."
   [& body]
   `(do-with-restored-perms! (fn [] ~@body)))
+
+(defn- set-default-permissions-for-new-databases!
+  "Give `group-ids` (every group when nil) the permissions a new Database gets on the Databases with `db-ids`, as
+  creating them does. The Administrators group has no rows."
+  [db-ids group-ids]
+  (let [groups (cond->> (conj (perms-group/non-magic-groups)
+                              (perms-group/all-users)
+                              (perms-group/all-external-users))
+                 group-ids
+                 (filter #(contains? (set group-ids) (u/the-id %))))]
+    (data-perms/set-default-databases-permissions! (t2/select :model/Database :id [:in db-ids]) groups)))
 
 (defn do-with-restored-data-perms!
   "Implementation of `with-restored-perms` and related helper functions. Optionally takes `group-ids` to restore only the
@@ -47,7 +61,8 @@
   (let [select-condition (if-not group-ids
                            true
                            [:in :group_id group-ids])
-        original-perms (t2/select :model/DataPermissions {:where select-condition})]
+        original-perms  (t2/select :model/DataPermissions {:where select-condition})
+        original-db-ids (t2/select-pks-set :model/Database)]
     (try
       ;; TODO -- should this disabled the cache [[data-perms/*use-perms-cache?*]] ??
       (thunk)
@@ -60,11 +75,18 @@
                                                 (not (contains? destination-db-ids (:db_id p)))
                                                 (or (nil? (:table_id p))
                                                     (contains? existing-table-ids (:table_id p)))))
-                                   original-perms)]
-          (t2/delete! :model/DataPermissions {:where select-condition})
-          (doseq [rows (vals (into (sorted-map)
-                                   (group-by #(= :perms/transforms (:perm_type %)) still-valid-perms)))]
-            (t2/insert! :model/DataPermissions rows)))))))
+                                   original-perms)
+              ;; A database `thunk` created and left behind, such as a test dataset it was the first to load, has
+              ;; no rows in `original-perms`, and test setup grants them only on creation.
+              new-db-ids          (set/difference existing-db-ids original-db-ids destination-db-ids)]
+          ;; One transaction, so that a restore that fails or is cut off leaves the rows it found rather than none.
+          (t2/with-transaction [_conn]
+            (t2/delete! :model/DataPermissions {:where select-condition})
+            (doseq [rows (vals (into (sorted-map)
+                                     (group-by #(= :perms/transforms (:perm_type %)) still-valid-perms)))]
+              (t2/insert! :model/DataPermissions rows))
+            (when (seq new-db-ids)
+              (set-default-permissions-for-new-databases! new-db-ids group-ids))))))))
 
 (defmacro with-restored-data-perms!
   "Runs `body`, and restores all permissions to their original state afterwards."

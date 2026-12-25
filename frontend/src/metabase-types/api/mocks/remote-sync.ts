@@ -6,6 +6,7 @@ import type {
   HasRemoteChangesResponse,
   ImportChangesResponse,
   RemoteSyncActionData,
+  RemoteSyncActionTestData,
   RemoteSyncCardData,
   RemoteSyncCardTestData,
   RemoteSyncChangesResponse,
@@ -17,11 +18,13 @@ import type {
   RemoteSyncDocumentData,
   RemoteSyncFieldUserSettingsData,
   RemoteSyncGlossaryData,
+  RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
   RemoteSyncItem,
   RemoteSyncItemData,
   RemoteSyncItemModel,
   RemoteSyncMeasureData,
+  RemoteSyncMeasureTestData,
   RemoteSyncMergeSummary,
   RemoteSyncNativeQuerySnippetData,
   RemoteSyncPulledOutcome,
@@ -35,10 +38,25 @@ import type {
   RemoteSyncTransformTagData,
   RemoteSyncTransformTestData,
   RemoteSyncUnsyncedDependenciesErrorData,
+  RemoteSyncWorktree,
   StashChangesResponse,
   TestRemoteSyncConnectionResponse,
   UpdateRemoteSyncSettingsResponse,
 } from "../remote-sync";
+
+export function createMockRemoteSyncWorktree(
+  opts?: Partial<RemoteSyncWorktree>,
+): RemoteSyncWorktree {
+  return {
+    id: 2,
+    branch: "feature-branch",
+    is_default: false,
+    creator_id: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    ...opts,
+  };
+}
 
 export function createMockRemoteSyncActionData(
   opts?: Partial<RemoteSyncActionData>,
@@ -51,6 +69,12 @@ export function createMockRemoteSyncActionData(
     collection_id: null,
     ...opts,
   };
+}
+
+export function createMockRemoteSyncActionTestData(
+  opts?: Partial<RemoteSyncActionTestData>,
+): RemoteSyncActionTestData {
+  return { id: 1, name: "Action test", action_id: 1, ...opts };
 }
 
 export function createMockRemoteSyncCardData(
@@ -111,6 +135,12 @@ export function createMockRemoteSyncMeasureData(
   opts?: Partial<RemoteSyncMeasureData>,
 ): RemoteSyncMeasureData {
   return { id: 1, name: "Measure", table_id: 1, ...opts };
+}
+
+export function createMockRemoteSyncMeasureTestData(
+  opts?: Partial<RemoteSyncMeasureTestData>,
+): RemoteSyncMeasureTestData {
+  return { id: 1, name: "Measure test", measure_id: 1, ...opts };
 }
 
 export function createMockRemoteSyncNativeQuerySnippetData(
@@ -316,6 +346,13 @@ export const createMockTestRemoteSyncConnectionResponse = (
   opts?: Partial<TestRemoteSyncConnectionResponse>,
 ): TestRemoteSyncConnectionResponse => ({
   status: "success",
+  ...opts,
+});
+
+export const createMockRemoteSyncHasSyncedContentResponse = (
+  opts?: Partial<RemoteSyncHasSyncedContentResponse>,
+): RemoteSyncHasSyncedContentResponse => ({
+  has_synced_content: false,
   ...opts,
 });
 

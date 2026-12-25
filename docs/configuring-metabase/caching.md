@@ -121,7 +121,7 @@ Click on the button next to **Default policy**, and select a [cache invalidation
 
 {% include plans-blockquote.html feature="Database caching" %}
 
-![Database caching settings in the Admin settings under the Performance tab](./images/data-caching-settings.png)
+![Database caching settings in the Admin settings under the Performance tab](https://cdn.metabase.com/docs/f78648238a5e45f2f72a18c39582e8432f4f47c8e8b71879f353b41155277c12/data-caching-settings.png)
 
 Same as the default caching policy, though you can set a caching policy for specific databases.
 

@@ -15,7 +15,7 @@ There are two ways you can embed a chart (called a question, in Metabase parlanc
 
 ## Embed a view-only chart
 
-![Static question](./images/static-question.png)
+![Static question](https://cdn.metabase.com/docs/11cea0e828d35b251f5f0ddd1da2d311787487c7fd6eb4ea4f2b8adf24d81078/static-question.png)
 
 A view-only (a.k.a. "static") chart displays results without letting people explore the data. Nobody can drill through it, change the query behind it, or run a new one. You can, however, add editable filters that people can change to update the query results.
 
@@ -35,7 +35,7 @@ This section covers setting up a view-only chart with guest authentication.
 
 You can use the in-app wizard to set up a view-only chart using web components.
 
-![In-app embedding wizard](./images/in-app-embedding-wizard.png)
+![In-app embedding wizard](https://cdn.metabase.com/docs/04ef243543c43464a4cf44098937e74f42b8fc4428b05c14e8be6ddf2ca37603/in-app-embedding-wizard.png)
 
 Three things need to happen: you publish the embed in Metabase, you paste the chart code into your app, and your server signs a JWT. The wizard writes most of the code for you, so the list below is longer than the work.
 
@@ -174,7 +174,7 @@ To control what people can do with the chart, check out [web component attribute
 
 Use `InteractiveQuestion` when you want people to explore their data and customize the layout.
 
-![Interactive question](./images/interactive-question.png)
+![Interactive question](https://cdn.metabase.com/docs/f660cb9ac1d84d5ed8b559d6e923e145938afe92505a23a67dc1cb0680e2c43e/interactive-question.png)
 
 ```typescript
 {% include_file "{{ dirname }}/sdk/snippets/questions/interactive-question.tsx" %}

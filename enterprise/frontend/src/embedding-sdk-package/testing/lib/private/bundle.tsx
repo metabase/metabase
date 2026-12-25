@@ -121,6 +121,7 @@ export function createMockSdkBundle({
     ...createQueryHandlers(dataAppQueries),
     queryQuestion: () => () => throwNoMock("queryQuestion"),
     createDashboard: () => () => throwNoMock("createDashboard"),
+    exportToPdf: () => () => throwNoMock("exportToPdf"),
     ...createActionHandlers(dataAppActions),
     getApplicationName: () => applicationName,
     getAvailableFonts: () => availableFonts,

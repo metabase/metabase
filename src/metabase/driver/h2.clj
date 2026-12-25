@@ -115,7 +115,9 @@
                               :describe-is-nullable      true
                               :describe-default-expr     true
                               :metadata/table-existence-check true
-                              :transforms/testing        true}]
+                              ;; H2 is not a supported warehouse, and a data test runs native SQL outside the H2
+                              ;; driver's own checks of native SQL.
+                              :transforms/testing        false}]
   (defmethod driver/database-supports? [:h2 feature]
     [_driver _feature _database]
     supported?))
@@ -225,25 +227,48 @@
          (ex-info (tru "Running SQL queries against H2 databases using the default (admin) database user is forbidden.")
                   {:type driver-api/qp.error-type.db}))))))
 
+(defn- connection->parser
+  "Returns an H2 Parser for the session of the H2 JDBC connection `conn`, or nil when that session is not local."
+  ^Parser [^Connection conn]
+  ;; The H2 Parser class is created from the H2 JDBC session, but these fields are not public
+  (let [^org.h2.jdbc.JdbcConnection inner (try
+                                            ;; May be a wrapper, get the innermost object that has session field
+                                            (u/prog1 (.unwrap conn org.h2.jdbc.JdbcConnection)
+                                              (assert (instance? org.h2.jdbc.JdbcConnection <>)))
+                                            (catch java.sql.SQLException e
+                                              (throw (ex-info "Not an H2 connection. Are we sure this is an H2 database?"
+                                                              {:conn conn}
+                                                              e))))
+        session (get-field inner "session")]
+    ;; Only SessionLocal represents a connection we can create a parser with. Remote sessions and other
+    ;; session types are ignored.
+    (when (instance? SessionLocal session)
+      (Parser. session))))
+
 (mu/defn- make-h2-parser :- [:maybe (driver-api/instance-of-class Parser)]
   "Returns an H2 Parser object for the Lib metadata `h2-database` of an H2 Database."
   [h2-database :- ::lib.schema.metadata/database]
   (with-open [conn (.getConnection (sql-jdbc.execute/datasource-with-diagnostic-info! :h2 h2-database))]
-    ;; The H2 Parser class is created from the H2 JDBC session, but these fields are not public
-    (let [^org.h2.jdbc.JdbcConnection inner (try
-                                              ;; May be a wrapper, get the innermost object that has session field
-                                              (u/prog1 (.unwrap conn org.h2.jdbc.JdbcConnection)
-                                                (assert (instance? org.h2.jdbc.JdbcConnection <>)))
-                                              (catch java.sql.SQLException e
-                                                (throw (ex-info "Not an H2 connection. Are we sure this is an H2 database?"
-                                                                {:database (:id h2-database)
-                                                                 :conn     conn}
-                                                                e))))
-          session (get-field inner "session")]
-      ;; Only SessionLocal represents a connection we can create a parser with. Remote sessions and other
-      ;; session types are ignored.
-      (when (instance? SessionLocal session)
-        (Parser. session)))))
+    (connection->parser conn)))
+
+(defn- classify-sql
+  "Returns the command-types of `sql` and any remaining sql, as parsed by `h2-parser`. See [[classify-query]]."
+  [^Parser h2-parser ^String sql]
+  (try
+    (let [command            (.prepareCommand h2-parser sql)
+          first-command-type (.getCommandType command)
+          command-types      (cond-> [first-command-type]
+                               (not (instance? org.h2.command.CommandContainer command))
+                               (into
+                                (map #(.getType ^org.h2.command.Prepared %))
+                                ;; when there are no fields: return no commands
+                                (get-field command "commands" [])))]
+      {:command-types command-types
+       ;; when there is no remaining sql: return nil for remaining-sql
+       :remaining-sql (get-field command "remaining" nil)})
+    ;; only valid queries can be classified.
+    (catch org.h2.message.DbException _
+      {:command-types [] :remaining-sql nil})))
 
 (mu/defn- classify-query :- [:maybe
                              [:map
@@ -260,22 +285,8 @@
     Usually if `remaining-sql` exists we will deny the query."
   [database    :- ::lib.schema.metadata/database
    ^String sql :- :string]
-  (when-let [^Parser h2-parser (make-h2-parser database)]
-    (try
-      (let [command            (.prepareCommand h2-parser sql)
-            first-command-type (.getCommandType command)
-            command-types      (cond-> [first-command-type]
-                                 (not (instance? org.h2.command.CommandContainer command))
-                                 (into
-                                  (map #(.getType ^org.h2.command.Prepared %))
-                                  ;; when there are no fields: return no commands
-                                  (get-field command "commands" [])))]
-        {:command-types command-types
-         ;; when there is no remaining sql: return nil for remaining-sql
-         :remaining-sql (get-field command "remaining" nil)})
-      ;; only valid queries can be classified.
-      (catch org.h2.message.DbException _
-        {:command-types [] :remaining-sql nil}))))
+  (when-let [h2-parser (make-h2-parser database)]
+    (classify-sql h2-parser sql)))
 
 (def ^:private unsupported-builtin-functions
   "H2 built-in functions that operate on the server environment (filesystem, linked databases,
@@ -368,6 +379,19 @@
       (throw (ex-info "Only SELECT statements are allowed in a native query."
                       {:type           driver-api/qp.error-type.invalid-query
                        :classification query-classification})))))
+
+(defn check-read-only-sql!
+  "Throws unless `sql` is only read-only statements that call no unsupported built-in function, as parsed in the session
+  of the H2 JDBC connection `conn`. Unlike the native query check, it also throws when `sql` cannot be parsed."
+  [^Connection conn ^String sql]
+  (check-no-unsupported-functions sql)
+  (let [h2-parser      (or (connection->parser conn)
+                           (throw (ex-info "Cannot check SQL: the H2 connection has no local session." {})))
+        classification (classify-sql h2-parser sql)]
+    (when-not (and (seq (:command-types classification))
+                   (read-only-statements? classification))
+      (throw (ex-info "Only SELECT statements are allowed."
+                      {:classification classification})))))
 
 (mu/defmethod driver/execute-reducible-query :h2
   [driver  :- :keyword

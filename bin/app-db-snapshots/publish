@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+export LC_ALL=C
+
+upload() {
+  local key=$1
+  if aws s3api put-object --bucket metabase-ci-infra --key "$key" --body "$temp/snapshot.gz" \
+      --content-type application/gzip --if-none-match '*' > /dev/null 2> "$temp/aws-error"; then
+    return
+  fi
+  grep -Fq '(PreconditionFailed)' "$temp/aws-error" && return
+  cat "$temp/aws-error" >&2
+  die "Could not publish $key"
+}
+
+root=$(snapshot_root)
+manifest="$root/test_resources/app_db_snapshots/SHA256SUMS"
+generated="$root/target/app-db-snapshots/generated"
+cd "$generated" 2> /dev/null || die "No generated snapshots in $generated"
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+shopt -s nullglob
+names=(v*/*.sql)
+(( ${#names[@]} )) || die "No v*/*.sql files in $generated"
+for name in "${names[@]}"; do
+  [[ -s $name ]] || die "Empty generated snapshot: $generated/$name"
+  gzip -nc "$name" > "$temp/snapshot.gz"
+  digest=$(checksum < "$name")
+  upload "$(object_key "$name" "$digest")"
+  printf '%s  %s\n' "$digest" "$name" >> "$temp/SHA256SUMS"
+done
+touch "$manifest"
+awk 'NR == FNR { published[$2] = 1; print; next } !($2 in published)' "$temp/SHA256SUMS" "$manifest" \
+  | sort -k 2,2 > "$temp/merged"
+mv "$temp/merged" "$manifest"

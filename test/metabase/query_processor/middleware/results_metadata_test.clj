@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.results-metadata-test
+(ns metabase.query-processor.middleware.results-metadata-test
   {:clj-kondo/config '{:linters
                        ;; allowing with-temp in this namespace since it's checking whether we actually save stuff to the
                        ;; app DB
@@ -17,9 +17,9 @@
    [metabase.lib.test-util :as lib.tu]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.queries.models.card :as queries.card]
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.compile :as qp.compile]
-   [metabase.query-processor.db :as query-processor.db]
    [metabase.query-processor.middleware.results-metadata :as middleware.results-metadata]
    [metabase.query-processor.preprocess :as qp.preprocess]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
@@ -325,14 +325,14 @@
 (defn- results-metadata [query]
   (-> (qp/process-query query) :data :results_metadata :columns))
 
-(deftest ^:parallel valid-results-metadata-test
+(deftest ^:parallel ^:mb/driver-tests valid-results-metadata-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "MBQL queries should come back with valid results metadata"
       (let [metadata (results-metadata (mt/query venues))]
         (is (seq metadata))
         (is (not (me/humanize (mr/explain qr/ResultsMetadata metadata))))))))
 
-(deftest ^:parallel valid-results-metadata-test-2
+(deftest ^:parallel ^:mb/driver-tests valid-results-metadata-test-2
   (mt/test-drivers (mt/normal-drivers)
     (testing "Native queries should come back with valid results metadata (#12265)"
       (let [metadata (-> (mt/mbql-query venues) qp.compile/compile mt/native-query
@@ -621,8 +621,7 @@
                                  [:data :results_metadata :columns]))]
     (is (seq baseline))
     (mt/with-temp [:model/Card {card-id :id} {:dataset_query reduced-query}]
-      ;; set-card-result-metadata! bypasses populate hooks, so the stale baseline sticks.
-      (query-processor.db/set-card-result-metadata! card-id baseline)
+      (queries.card/update-cards! [{:id card-id :result_metadata baseline :updated_at :updated_at}])
       (mt/as-admin
         (qp/process-query-for-card
          (t2/select-one :model/Card :id card-id) :api

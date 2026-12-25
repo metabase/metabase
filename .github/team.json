@@ -58,6 +58,7 @@
     {
       "name": "Embedding",
       "label": ".Team/Embedding",
+      "codeowner": "@metabase/embedding",
       "owns": [
         "embedding SDK",
         "modular embedding",
@@ -119,8 +120,7 @@
         "egorgrushin",
         "mbradek",
         "metatyb",
-        "nmezzopera",
-        "radex"
+        "nmezzopera"
       ]
     },
     {

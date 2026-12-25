@@ -1151,7 +1151,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     ]);
   });
 
-  it("shows a single-event popover, a marker line and the closest data point while an event is hovered", async () => {
+  const setupHoverableEvent = async () => {
     const releases = createTimeline({ name: "Releases" }, [
       { name: "RC1", timestamp: "2027-10-20T00:00:00Z", icon: "star" },
     ]);
@@ -1164,23 +1164,42 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
       }),
       dataset: YEARLY_DATASET,
     });
+    return findEventChip("RC1");
+  };
 
-    const chip = await findEventChip("RC1");
-    expect(getMarkerLineXs()).toEqual([]);
-    expect(getHighlightedPointXs()).toEqual([]);
+  // the event falls in the 2027 bucket, the third data point
+  const getEventPointX = () => getSeriesPointXs()[YEARS.indexOf("2027")];
+
+  it("shows a single-event popover while an event is hovered", async () => {
+    const chip = await setupHoverableEvent();
+    expect(
+      screen.queryByTestId("timeline-event-popover"),
+    ).not.toBeInTheDocument();
 
     await userEvent.hover(chip);
 
     const popover = await screen.findByTestId("timeline-event-popover");
     expect(within(popover).getByText("RC1")).toBeInTheDocument();
     expect(within(popover).queryByText("See all")).not.toBeInTheDocument();
-    // the event falls in the 2027 bucket, the third data point
-    const eventPointX = getSeriesPointXs()[YEARS.indexOf("2027")];
+
+    await userEvent.unhover(chip);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("timeline-event-popover"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("draws a marker line at the event's data point while an event is hovered", async () => {
+    const chip = await setupHoverableEvent();
+    expect(getMarkerLineXs()).toEqual([]);
+
+    await userEvent.hover(chip);
+
+    const eventPointX = getEventPointX();
     await waitFor(() => {
       expect(getMarkerLineXs()).toEqual([Math.round(eventPointX)]);
-    });
-    await waitFor(() => {
-      expect(getHighlightedPointXs()).toEqual([eventPointX]);
     });
 
     await userEvent.unhover(chip);
@@ -1188,13 +1207,23 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     await waitFor(() => {
       expect(getMarkerLineXs()).toEqual([]);
     });
+  });
+
+  it("highlights the event's closest data point while an event is hovered", async () => {
+    const chip = await setupHoverableEvent();
+    expect(getHighlightedPointXs()).toEqual([]);
+
+    await userEvent.hover(chip);
+
+    const eventPointX = getEventPointX();
+    await waitFor(() => {
+      expect(getHighlightedPointXs()).toEqual([eventPointX]);
+    });
+
+    await userEvent.unhover(chip);
+
     await waitFor(() => {
       expect(getHighlightedPointXs()).toEqual([]);
-    });
-    await waitFor(() => {
-      expect(
-        screen.queryByTestId("timeline-event-popover"),
-      ).not.toBeInTheDocument();
     });
   });
 
@@ -1342,6 +1371,78 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
       }),
     });
     expect(await findEventChip("RC1")).toBeInTheDocument();
+  });
+
+  it("does not crash when a native question with no rows becomes a bar chart, and opens the events panel (metabase#44637)", async () => {
+    setupTimelineBackend([]);
+    await setup({
+      card: createMockCard({
+        id: 9,
+        name: "Native empty dates",
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
+            query: "SELECT '2023-01-01'::date, 2 FROM people WHERE false",
+          }),
+        ),
+        display: "table",
+      }),
+      dataset: createMockDataset({
+        row_count: 0,
+        data: createMockDatasetData({
+          cols: [
+            createMockColumn({
+              name: "CAST",
+              display_name: "CAST",
+              base_type: "type/Date",
+              effective_type: "type/Date",
+              source: "native",
+              field_ref: ["field", "CAST", { "base-type": "type/Date" }],
+            }),
+            createMockColumn({
+              name: "2",
+              display_name: "2",
+              base_type: "type/Integer",
+              effective_type: "type/Integer",
+              source: "native",
+              field_ref: ["field", "2", { "base-type": "type/Integer" }],
+            }),
+          ],
+          rows: [],
+        }),
+      }),
+    });
+
+    expect(
+      await within(await screen.findByTestId("question-row-count")).findByText(
+        "Showing 0 rows",
+      ),
+    ).toBeInTheDocument();
+    const main = screen.getByTestId("query-builder-main");
+    expect(await within(main).findByText("No results")).toBeInTheDocument();
+
+    await userEvent.click(
+      within(screen.getByTestId("view-footer")).getByRole("button", {
+        name: "Visualization",
+      }),
+    );
+    const vizSidebar = await screen.findByTestId("sidebar-left");
+    await userEvent.click(within(vizSidebar).getByTestId("more-charts-toggle"));
+    await userEvent.click(within(vizSidebar).getByLabelText("bar icon"));
+
+    const footer = screen.getByTestId("view-footer");
+    expect(
+      await within(footer).findByLabelText("calendar icon"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("query-builder-main")).getByText("No results"),
+    ).toBeInTheDocument();
+
+    await userEvent.click(within(footer).getByLabelText("calendar icon"));
+    expect(
+      await within(screen.getByTestId("sidebar-right")).findByText(
+        "Create event",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows the event popover on a chart split into panels (metabase#74005)", async () => {
