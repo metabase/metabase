@@ -128,7 +128,11 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   useClickOutside(
     (event: Event) => {
       const isInBar = event.composedPath().includes(editor.view.dom);
-      if (view?.type === "externalEditor" || (isFocusedPicker && !isInBar)) {
+      if (view?.type === "externalEditor") {
+        if (!isInBar && !isOwnedByEditor(event.target)) {
+          onDismiss({ refocus: false });
+        }
+      } else if (isFocusedPicker && !isInBar) {
         onDismiss({ refocus: false });
       }
     },
@@ -137,7 +141,10 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   );
 
   const handleDropdownKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && !event.defaultPrevented) {
+    // an Escape can come through React from a portal of the editor, e.g. its dialog
+    const isInDropdown =
+      event.target instanceof Node && Boolean(dropdown?.contains(event.target));
+    if (event.key === "Escape" && !event.defaultPrevented && isInDropdown) {
       onDismiss({ refocus: true });
     }
   };
@@ -183,6 +190,9 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
         ref={setDropdown}
         className={S.dropdown}
         p={0}
+        aria-label={
+          view?.type === "externalEditor" ? t`Filter editor` : undefined
+        }
         onKeyDown={handleDropdownKeyDown}
       >
         <PopoverContext>
@@ -218,6 +228,12 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
     </Popover>
   );
 };
+
+/** Presses on the editor's own portals, like its suggestions or dialogs, belong to it */
+const isOwnedByEditor = (target: EventTarget | null) =>
+  target instanceof Element &&
+  target.closest('[data-ignore-editor-clicks="true"], [role="dialog"]') !==
+    null;
 
 const LOGIC_OPERATORS = [
   ...Object.values(BOOL_OP_TEXT),

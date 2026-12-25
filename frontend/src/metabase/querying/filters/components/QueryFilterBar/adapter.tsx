@@ -15,10 +15,6 @@ import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { DateFormattingSettings } from "metabase-types/api";
 
-import {
-  ExpressionWidget,
-  ExpressionWidgetHeader,
-} from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
 import { buildBooleanFilterClause, readBooleanParts } from "./booleans";
@@ -28,6 +24,10 @@ import {
   getColumnGroups,
   toFilterColumn,
 } from "./columns";
+import {
+  CustomExpressionPopover,
+  getCustomExpressionEditorProps,
+} from "./custom-expression";
 import { buildDateFilterClause, readDateParts } from "./dates";
 import {
   buildFilterClause,
@@ -181,39 +181,21 @@ type QueryAdapterCallbacks = {
   onCustomExpressionCreate?: () => void;
 };
 
-type QueryExternalEditorProps = ExternalEditorProps<Lib.FilterClause> &
-  QueryAdapterCallbacks;
-
 const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
-  {
-    editor,
-    filter,
-    column: filterColumn,
-    onChange,
-    onClose,
-    onCustomExpressionCreate,
-  }: QueryExternalEditorProps,
+  props: ExternalEditorProps<Lib.FilterClause>,
+  { onCustomExpressionCreate }: QueryAdapterCallbacks,
 ) => {
+  const { editor, filter, column: filterColumn, onChange, onClose } = props;
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
   return match(editor)
     .with(CUSTOM_EXPRESSION_EDITOR_KEY, () => (
-      <ExpressionWidget
-        query={query}
-        stageIndex={stageIndex}
-        availableColumns={Lib.expressionableColumns(query, stageIndex)}
-        clause={filter}
-        expressionMode="filter"
-        header={<ExpressionWidgetHeader onBack={onClose} />}
-        onChangeClause={(_name, clause) => {
-          handleChange(clause);
-          if (!filter) {
-            onCustomExpressionCreate?.();
-          }
-        }}
-        onClose={onClose}
+      <CustomExpressionPopover
+        {...getCustomExpressionEditorProps(query, stageIndex, props, {
+          onCreate: onCustomExpressionCreate,
+        })}
       />
     ))
     .with(FILTER_PICKER_EDITOR_KEY, () => {
@@ -238,7 +220,7 @@ export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
-  { onCustomExpressionCreate }: QueryAdapterCallbacks = {},
+  options: QueryAdapterCallbacks = {},
 ): FilterBarAdapter<Lib.FilterClause> => ({
   PopoverContext: StatsContextProvider,
   tree: (treeIndex) => {
@@ -251,10 +233,7 @@ export const createQueryAdapter = (
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: (parts) => formatValues(parts, dateFormatting),
       renderExternalEditor: (props) =>
-        renderExternalEditor(query, stageIndex, {
-          ...props,
-          onCustomExpressionCreate,
-        }),
+        renderExternalEditor(query, stageIndex, props, options),
       renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
     };
   },

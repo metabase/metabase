@@ -7,7 +7,7 @@ import { useNodeClick } from "./use-node-click";
 
 export const PartNodeView = ({ editor, node, getPos }: NodeViewProps) => {
   const part = getDraftPart(node);
-  const nodeClick = useNodeClick({ editor, node, getPos });
+  const nodeClick = useNodeClick({ editor, getPos });
 
   if (!part) {
     return null;

@@ -39,6 +39,7 @@ export const useFilterBarEditor = <F>({
   const popoverKeyHandlerRef = useRef<KeyHandler | null>(null);
 
   const externalEditor = useExternalEditor(adapter);
+  const { runAfterExit: runAfterExternalEditorExit } = externalEditor;
   const valuePicker = useValuePicker(adapter, popoverKeyHandlerRef);
 
   const adapterRef = useLatest(adapter);
@@ -47,12 +48,19 @@ export const useFilterBarEditor = <F>({
       getAdapter: () => adapterRef.current,
       focusHotkey,
       openExternalEditor: externalEditor.open,
+      runAfterExternalEditorExit: externalEditor.runAfterExit,
       onSuggestionChange: setSuggestion,
       onValuePickerChange: valuePicker.update,
       onPopoverKeyDown: (event) =>
         popoverKeyHandlerRef.current?.(event) ?? false,
     }),
-    [adapterRef, focusHotkey, externalEditor.open, valuePicker.update],
+    [
+      adapterRef,
+      focusHotkey,
+      externalEditor.open,
+      externalEditor.runAfterExit,
+      valuePicker.update,
+    ],
   );
   const extensions = useMemo(
     () => createExtensions(editorContext),
@@ -91,8 +99,10 @@ export const useFilterBarEditor = <F>({
         editor.view.focus();
         editor.commands.setTextSelection(editor.state.doc.content.size);
       },
+      runAfterEditorExit: (action) =>
+        runAfterExternalEditorExit(editor, action),
     }),
-    [editor, setValue],
+    [editor, setValue, runAfterExternalEditorExit],
   );
 
   const hasFilters = useEditorState({
@@ -112,17 +122,27 @@ export const useFilterBarEditor = <F>({
     editor,
     error,
     hasFilters,
-    clear: () => {
-      setValue(editor, []);
-      onChange([]);
-    },
+    clear: () =>
+      externalEditor.runAfterExit(editor, () => {
+        setValue(editor, []);
+        onChange([]);
+      }),
     suggestion,
     popoverKeyHandlerRef,
     dismissPopover: ({ refocus }: { refocus: boolean }) => {
-      if (externalEditor.close(editor, { refocus })) {
-        if (!refocus) {
-          settleDocument(editor);
-        }
+      if (externalEditor.isOpen) {
+        // only an unchanged editor closes on an outside press or Escape
+        externalEditor.runAfterExit(
+          editor,
+          () => {
+            if (refocus) {
+              editor.commands.focus();
+            } else {
+              settleDocument(editor);
+            }
+          },
+          { ask: false },
+        );
         return;
       }
       if (!hasFocusedValuePicker(editor)) {

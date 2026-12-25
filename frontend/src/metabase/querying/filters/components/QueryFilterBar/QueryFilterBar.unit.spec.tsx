@@ -727,7 +727,7 @@ describe("QueryFilterBar", () => {
       await userEvent.clear(input);
       await userEvent.type(input, "[[Total] > 5");
       await userEvent.tab();
-      const button = screen.getByRole("button", { name: "Update" });
+      const button = screen.getByRole("button", { name: "Done" });
       await waitFor(() => expect(button).toBeEnabled());
       await userEvent.click(button);
 
@@ -2220,7 +2220,7 @@ describe("QueryFilterBar", () => {
     await userEvent.clear(input);
     await userEvent.type(input, "[[Discount] > 3");
     await userEvent.tab();
-    const button = screen.getByRole("button", { name: "Update" });
+    const button = screen.getByRole("button", { name: "Done" });
     await waitFor(() => expect(button).toBeEnabled());
     await userEvent.click(button);
 
@@ -2231,5 +2231,184 @@ describe("QueryFilterBar", () => {
     expect(trackSimpleEvent.mock.calls.map(([{ event }]) => event)).toEqual([
       "filter_bar_filter_edited",
     ]);
+  });
+
+  describe("custom expression editor", () => {
+    const createOrdersQuery = (
+      getFilters: (
+        findColumn: (table: string, column: string) => Lib.ColumnMetadata,
+      ) => Lib.Filterable[],
+    ) => {
+      const query = createQuery();
+      const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+      return getFilters(findColumn).reduce(
+        (query, filter) => Lib.filter(query, 0, filter),
+        query,
+      );
+    };
+
+    const greaterThan = (column: Lib.ColumnMetadata, value: number) =>
+      Lib.numberFilterClause({ operator: ">", column, values: [value] });
+
+    const clickColumnPart = (pillIndex: number, columnName: string) =>
+      userEvent.click(
+        within(screen.getAllByTestId("filter-pill")[pillIndex]).getByText(
+          columnName,
+        ),
+      );
+
+    const openFromColumnList = async (
+      pillIndex: number,
+      columnName: string,
+    ) => {
+      await clickColumnPart(pillIndex, columnName);
+      await userEvent.click(await screen.findByText("Custom expression"));
+    };
+
+    const getFormulaInput = async (formula: string) => {
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveTextContent(formula));
+      return input;
+    };
+
+    const replaceFormula = async (input: HTMLElement, formula: string) => {
+      await userEvent.clear(input);
+      await userEvent.type(input, formula);
+    };
+
+    const clickDone = async () => {
+      const button = screen.getByRole("button", { name: "Done" });
+      await waitFor(() => expect(button).toBeEnabled());
+      await userEvent.click(button);
+    };
+
+    it.each([
+      { operator: "=" as const, formula: "in([Quantity], 1, 2)" },
+      { operator: "!=" as const, formula: "notIn([Quantity], 1, 2)" },
+    ])(
+      "opens a stored $operator filter with several values as one formula",
+      async ({ operator, formula }) => {
+        // stored queries write several values as one `=` or `!=` with more arguments
+        const query = createOrdersQuery((findColumn) => [
+          Lib.expressionClause(operator, [
+            findColumn("ORDERS", "QUANTITY"),
+            1,
+            2,
+          ]),
+        ]);
+        const { onChange } = await setup({ query });
+
+        await openFromColumnList(0, "Quantity");
+        await getFormulaInput(formula);
+        await clickDone();
+
+        expect(onChange).not.toHaveBeenCalled();
+        expect(getPillTexts()).toHaveLength(1);
+      },
+    );
+
+    it("keeps the formula when its filter is gone", async () => {
+      const query = createOrdersQuery((findColumn) => [
+        greaterThan(findColumn("ORDERS", "TOTAL"), 5),
+      ]);
+      const { onChange, sendQuery } = await setup({ query });
+
+      await openFromColumnList(0, "Total");
+      const input = await getFormulaInput("[Total] > 5");
+      await replaceFormula(input, "[[Total] > 7");
+      await sendQuery(createQuery());
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      expect(
+        await screen.findByText(/The filter that you're editing has changed/),
+      ).toBeInTheDocument();
+      expect(input).toHaveTextContent("[Total] > 7");
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps the formula when the stage of its filter is gone", async () => {
+      const summarizedQuery = Lib.ensureFilterStage(createSummarizedQuery());
+      const count = columnFinder(
+        summarizedQuery,
+        Lib.filterableColumns(summarizedQuery, 1),
+      )(null, "count");
+      const query = Lib.filter(summarizedQuery, 1, greaterThan(count, 5));
+      const { onChange, sendQuery } = await setup({ query });
+
+      await openFromColumnList(0, "Count");
+      const input = await getFormulaInput("[Count] > 5");
+      await replaceFormula(input, "[[Count] > 7");
+      await sendQuery(createQuery());
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      // without its stage the formula no longer compiles, so Done reports it and writes nothing
+      expect(input).toHaveTextContent("[Count] > 7");
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("returns to the column list of the same filter on Back", async () => {
+      const query = createOrdersQuery((findColumn) => [
+        greaterThan(findColumn("ORDERS", "TOTAL"), 5),
+      ]);
+      const { onChange } = await setup({ query });
+
+      await openFromColumnList(0, "Total");
+      await getFormulaInput("[Total] > 5");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Back to the list of columns" }),
+      );
+
+      expect(await screen.findByText("Custom expression")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("custom-expression-query-editor"),
+      ).not.toBeInTheDocument();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps the edited filter when the user keeps editing after a click on another filter", async () => {
+      const query = createOrdersQuery((findColumn) => [
+        greaterThan(findColumn("ORDERS", "TOTAL"), 5),
+        greaterThan(findColumn("ORDERS", "TAX"), 1),
+      ]);
+      const { getNewQuery } = await setup({ query });
+
+      await openFromColumnList(0, "Total");
+      const input = await getFormulaInput("[Total] > 5");
+      await replaceFormula(input, "[[Total] > 7");
+      await clickColumnPart(1, "Tax");
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Keep editing" }),
+      );
+      await clickDone();
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 7",
+        "Tax is greater than 1",
+      ]);
+    });
+
+    it("runs the clicked removal once after the changed formula is discarded", async () => {
+      const query = createOrdersQuery((findColumn) => [
+        greaterThan(findColumn("ORDERS", "TOTAL"), 5),
+        greaterThan(findColumn("ORDERS", "TAX"), 1),
+      ]);
+      const { getNewQuery, onChange } = await setup({ query });
+
+      await openFromColumnList(0, "Total");
+      const input = await getFormulaInput("[Total] > 5");
+      await replaceFormula(input, "[[Total] > 7");
+      const [, taxPill] = screen.getAllByTestId("filter-pill");
+      await userEvent.click(
+        within(taxPill).getByRole("button", { name: "Remove filter" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 5",
+      ]);
+    });
   });
 });

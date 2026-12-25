@@ -1,26 +1,35 @@
-import { type KeyboardEvent, useCallback, useState } from "react";
+import { type Ref, useCallback, useState } from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
 import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpressionEditor/use-ai-formula-generation";
-import { CloseModal, useCloseModal } from "../Editor/CloseModal";
+import { CloseModal } from "../Editor/CloseModal";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
+import S from "./FormulaDraftEditor.module.css";
 import { FormulaPopoverLayout } from "./FormulaPopoverLayout";
 import {
   type FormulaDraft,
   getUnchangedQuery,
   useFormulaDraft,
 } from "./use-formula-draft";
+import { type FormulaExitGuard, usePopoverExit } from "./use-popover-exit";
+
+type FormulaDraftOptions = Parameters<typeof useFormulaDraft>[0];
 
 export type FormulaDraftPopoverProps = {
   query: Lib.Query;
   stageIndex: number;
   expressionMode: Lib.ExpressionMode;
-  clause: Lib.Expressionable;
+  /** The clause to edit; none for a new one */
+  clause: Lib.Expressionable | undefined;
   availableColumns: Lib.ColumnMetadata[];
+  getDraftQuery?: FormulaDraftOptions["getDraftQuery"];
+  exitGuard?: Ref<FormulaExitGuard>;
+  /** Adds the list of expressions and an Auto-format button */
+  hasTools?: boolean;
   onBack: () => void;
   onApply: (clause: Lib.ExpressionClause) => void;
   onCancel: () => void;
@@ -37,6 +46,9 @@ export function FormulaDraftPopover({
   expressionMode,
   clause,
   availableColumns,
+  getDraftQuery = getUnchangedQuery,
+  exitGuard,
+  hasTools = false,
   onBack,
   onApply,
   onCancel,
@@ -58,7 +70,7 @@ export function FormulaDraftPopover({
     initialClause: clause,
     availableColumns,
     database,
-    getDraftQuery: getUnchangedQuery,
+    getDraftQuery,
     hasRunStep: false,
     onApply: handleApply,
     onClose,
@@ -72,41 +84,25 @@ export function FormulaDraftPopover({
   const [hasPendingPrompt, setHasPendingPrompt] = useState(false);
   const hasUnappliedText =
     (draft.isDirty && draft.source.trim() !== "") || hasPendingPrompt;
-  const { showModal, openModal, closeModal } = useCloseModal({
-    allowPopoverExit: !hasUnappliedText,
-  });
-  const [isBackExit, setIsBackExit] = useState(false);
-
-  const handleBack = () => {
-    if (hasUnappliedText) {
-      setIsBackExit(true);
-      openModal();
-    } else {
-      onBack();
-    }
-  };
-
-  const handleKeepEditing = () => {
-    setIsBackExit(false);
-    closeModal();
-  };
-
-  // Back sits outside the editor, so this handles the Escape that nothing else consumed
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const isUnhandledEscape =
-      event.key === "Escape" &&
-      !event.defaultPrevented &&
-      !event.nativeEvent.isComposing;
-    if (isUnhandledEscape && hasUnappliedText) {
-      event.preventDefault();
-      event.stopPropagation();
-      openModal();
-    }
-  };
+  const {
+    rootRef,
+    showModal,
+    handleBack,
+    handleKeepEditing,
+    handleKeyDown,
+    handleDiscard,
+  } = usePopoverExit({ hasUnappliedText, exitGuard, onBack, onClose });
+  const [listContainer, setListContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
 
   return (
     <>
-      <Box data-ignore-editor-clicks="true" onKeyDown={handleKeyDown}>
+      <Box
+        ref={rootRef}
+        data-ignore-editor-clicks="true"
+        onKeyDown={handleKeyDown}
+      >
         <FormulaPopoverLayout onBack={handleBack}>
           <FormulaDraftEditor
             draft={draft}
@@ -115,17 +111,25 @@ export function FormulaDraftPopover({
             expressionMode={expressionMode}
             availableColumns={availableColumns}
             database={database}
-            askAi={{ generation: aiGeneration, isNewClause: false }}
+            askAi={{
+              generation: aiGeneration,
+              isNewClause: clause === undefined,
+            }}
             variant="popover"
+            expressionListContainer={hasTools ? listContainer : null}
+            hasFormatButton={hasTools}
             onCancel={onCancel}
             setHasPendingPrompt={setHasPendingPrompt}
           />
+          {hasTools && (
+            <Box ref={setListContainer} className={S.popoverExpressionList} />
+          )}
         </FormulaPopoverLayout>
       </Box>
       {showModal && (
         <CloseModal
           onKeepEditing={handleKeepEditing}
-          onDiscardChanges={isBackExit ? onBack : onClose}
+          onDiscardChanges={handleDiscard}
         />
       )}
     </>

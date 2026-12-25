@@ -8,6 +8,7 @@ import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
+import { NotebookAiFormulaGeneratorProvider } from "../../../View/NotebookContainer/NotebookAiFormulaGeneratorProvider";
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
 
 import { useAutoRun } from "./use-auto-run";
@@ -43,13 +44,15 @@ export const QuestionFilterBarHeader = ({
       bg="background_page-secondary"
       data-testid="qb-filters-panel"
     >
-      <QueryFilterBar
-        ref={filterBarRef}
-        query={query}
-        location="question_header"
-        focusHotkey="F"
-        onChange={handleChange}
-      />
+      <NotebookAiFormulaGeneratorProvider>
+        <QueryFilterBar
+          ref={filterBarRef}
+          query={query}
+          location="question_header"
+          focusHotkey="F"
+          onChange={handleChange}
+        />
+      </NotebookAiFormulaGeneratorProvider>
     </Box>
   );
 };
