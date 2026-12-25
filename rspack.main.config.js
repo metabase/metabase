@@ -313,14 +313,9 @@ const config = {
       cacheGroups: {
         vendors: {
           test: /[\\/]node_modules[\\/]/,
-          // The data-app and MCP iframes are isolated from main-app CSS/JS by
-          // design; sharing the vendor chunk would re-link them. Keep their
-          // node_modules in their own chunks.
-          //
-          // For MCP that also cuts both pages. `@modelcontextprotocol/ext-apps`
-          // reaches no entry but `app-embed-mcp`, so the shared chunk was
-          // charging `app-main` for it, while the MCP page pulled down a vendor
-          // chunk built for an app it never runs.
+          // Keep node_modules CSS in the dedicated vendor stylesheet so CSS
+          // cascade order and iframe isolation stay unchanged across pages.
+          type: "css/mini-extract",
           chunks: (chunk) =>
             chunk.canBeInitial() &&
             chunk.name !== "data-app-vendors" &&
@@ -328,11 +323,28 @@ const config = {
             chunk.name !== "app-embed-mcp",
           name: "vendor",
           priority: -10,
+          enforce: true,
+        },
+        // Split shared initial JS across app entrypoints by referencing subset
+        // (no fixed name) so entries never load modules they do not import,
+        // while avoiding duplicated app and vendor JS across bundles. Keep
+        // `styles` and `data-app-vendors` out so baseline setup stays ordered first.
+        initialJsShared: {
+          type: /^javascript\//,
+          chunks: (chunk) =>
+            chunk.canBeInitial() &&
+            chunk.name !== "styles" &&
+            chunk.name !== "data-app-vendors",
+          minChunks: 2,
+          minSize: 300_000,
+          name: false,
+          reuseExistingChunk: true,
+          priority: -15,
         },
         // Modules shared by two or more async chunks (e.g. CodeMirror, pulled
         // in by every lazily loaded editor) move into a shared async chunk
-        // instead of being copied into each one. `vendors` above only claims
-        // initial chunks, so this never grows the initial payload.
+        // instead of being copied into each one. `initialJsShared` above only
+        // claims initial chunks, so this never grows the initial payload.
         asyncCommons: {
           chunks: "async",
           minChunks: 2,
