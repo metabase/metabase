@@ -1,14 +1,9 @@
-import { useState } from "react";
 import { t } from "ttag";
 
-import type { OmniPickerItem } from "metabase/common/components/Pickers";
-import {
-  QuestionPickerModal,
-  isInCollectionTree,
-} from "metabase/common/components/Pickers";
-import { replaceCard } from "metabase/dashboard/actions";
-import { useDispatch } from "metabase/redux";
-import { Button, Flex } from "metabase/ui";
+import { editBlankCardData } from "metabase/dashboard/components/CardQuerySidebar";
+import { getSidebar } from "metabase/dashboard/selectors";
+import { useDispatch, useSelector } from "metabase/redux";
+import { Button, Flex, Icon, Text } from "metabase/ui";
 import type { VisualizationProps } from "metabase/visualizations/types";
 import type { VisualizationDefinition } from "metabase/viz-core";
 import type { Dashboard, VirtualDashboardCard } from "metabase-types/api";
@@ -20,23 +15,17 @@ type Props = VisualizationProps & {
 };
 
 function DashCardPlaceholderInner({
-  dashboard,
   dashcard,
   isDashboard,
   isEditing,
   isEditingParameter,
 }: Props) {
-  const [isQuestionPickerOpen, setQuestionPickerOpen] = useState(false);
   const dispatch = useDispatch();
-
-  const handleSelectQuestion = (nextCard: OmniPickerItem) => {
-    if (typeof nextCard.id === "number") {
-      dispatch(
-        replaceCard({ dashcardId: dashcard.id, nextCardId: nextCard.id }),
-      );
-      setQuestionPickerOpen(false);
-    }
-  };
+  // PROTOTYPE: in "Card builder", the card stays blank while the side panel
+  // asks for its data, and it offers to pick its data there
+  const sidebar = useSelector(getSidebar);
+  const isPickingData =
+    sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
 
   if (!isDashboard) {
     return null;
@@ -44,71 +33,34 @@ function DashCardPlaceholderInner({
 
   const pointerEvents = isEditingParameter ? "none" : "all";
 
-  const shouldDisableItem = (item: OmniPickerItem) => {
-    // don't allow adding items that are already saved in a different dashboard
-    // proably only applicable to search and recents
-    if (isInCollectionTree(item) && item.dashboard_id) {
-      if (item.dashboard_id !== dashboard.id) {
-        return true;
-      }
-    }
-    if (item.model === "dashboard" && item.id !== dashboard.id) {
-      return true;
-    }
-    return false;
-  };
-
+  // PROTOTYPE: a blank card has a title and one button, which opens the panel's default view
+  // however the card was started
   return (
-    <>
-      <Flex
-        p={2}
-        style={{ flex: 1, pointerEvents }}
-        opacity={isEditingParameter ? 0.25 : 1}
-      >
-        {isEditing && (
-          <Flex
-            direction="column"
-            align="center"
-            justify="center"
-            gap="sm"
-            w="100%"
-          >
-            <Button
-              onClick={() => setQuestionPickerOpen(true)}
-              style={{ pointerEvents }}
-              onMouseDown={preventDragging}
-              onPointerDown={preventDragging}
-            >{t`Select question`}</Button>
-          </Flex>
-        )}
-      </Flex>
-      {isQuestionPickerOpen && (
-        <div
-          style={{ display: "contents" }}
-          onMouseDown={preventDragging}
-          onPointerDown={preventDragging}
-        >
-          <QuestionPickerModal
-            title={t`Pick what you want to replace this with`}
-            value={
-              dashboard.collection_id
-                ? {
-                    id: dashboard.collection_id,
-                    model: "collection",
-                  }
-                : undefined
-            }
-            options={{ hasConfirmButtons: false }}
-            // TODO: account for restrictions on adding personal
-            // questions to public dashboards
-            models={["card", "dataset", "metric", "dashboard"]}
-            onChange={handleSelectQuestion}
-            onClose={() => setQuestionPickerOpen(false)}
-            isDisabledItem={shouldDisableItem}
-          />
-        </div>
+    <Flex
+      p={2}
+      pos="relative"
+      style={{ flex: 1, pointerEvents }}
+      opacity={isEditingParameter ? 0.25 : 1}
+    >
+      {isEditing && (
+        <Text pos="absolute" top={11} left={15} fw="bold" lh={1.22}>
+          {t`New question`}
+        </Text>
       )}
-    </>
+      {isEditing && !isPickingData && (
+        <Flex align="center" justify="center" w="100%">
+          <Button
+            variant="light"
+            color="neutral"
+            leftSection={<Icon name="add" />}
+            onClick={() => dispatch(editBlankCardData(dashcard.id))}
+            style={{ pointerEvents }}
+            onMouseDown={preventDragging}
+            onPointerDown={preventDragging}
+          >{t`Add data`}</Button>
+        </Flex>
+      )}
+    </Flex>
   );
 }
 

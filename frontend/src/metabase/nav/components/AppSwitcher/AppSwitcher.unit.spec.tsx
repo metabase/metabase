@@ -40,7 +40,13 @@ import type { AppSwitcherApp } from "./types";
 const FIRST_NAME = "Testy";
 const USER = createMockUser({ first_name: FIRST_NAME });
 
-const REGULAR_ITEMS = [FIRST_NAME, USER.email, "Help", "Sign out"];
+const REGULAR_ITEMS = [
+  FIRST_NAME,
+  USER.email,
+  "Prototype settings",
+  "Help",
+  "Sign out",
+];
 const ADMIN_ITEMS = [...REGULAR_ITEMS, "Main app", "Admin"];
 
 const WITH_AREAS = [...ADMIN_ITEMS, "Data studio", "Monitor", "Embedding hub"];

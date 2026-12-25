@@ -165,6 +165,7 @@ export function DashboardTabs({
                 canRename={isEditing && hasMultipleTabs}
                 showMenu={isEditing}
                 menuItems={menuItems}
+                data-dashboard-tab-id={tab.id}
               />
             </Sortable>
           ))

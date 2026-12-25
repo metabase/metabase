@@ -131,10 +131,21 @@
  * stylesheet is imported by `GridLayout`, which now lives in the dashboard
  * chunk, so it is injected after this one. At equal specificity that made its
  * `z-index: 2` win and the placeholder covered the card being dragged.
+ *
+ * It shows where the dragged card lands, in the style of `.dropGhost`, which shows where a
+ * question dragged from the sidebar lands.
  */
 .DashEditing :global(.react-grid-item.react-grid-placeholder) {
   z-index: 0;
-  background-color: var(--mb-color-background_page-secondary) !important;
+  box-sizing: border-box;
+  border: 2px solid var(--mb-color-core-brand);
+  border-radius: 0.75rem;
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-core-brand) 8%,
+    transparent
+  ) !important;
+  opacity: 1;
   transition: all 0.15s linear;
 }
 

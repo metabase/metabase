@@ -47,12 +47,14 @@ import { PrintContext } from "../contexts/PrintContext";
 import { ScrollContainerProvider } from "../contexts/ScrollContainerContext";
 import {
   closeSidebar,
+  openAddChartSidebar,
   openHistorySidebar,
   resetDocuments,
   setChildTargetId,
   setHasUnsavedChanges,
 } from "../documents.slice";
 import { useDocumentEditor } from "../hooks/use-document-editor";
+import { useInsertCardEmbed } from "../hooks/use-insert-card-embed";
 import { usePrintContextValue } from "../hooks/use-print-context-value";
 import { useSyncCommentsSidebar } from "../hooks/use-sync-comments-sidebar";
 import {
@@ -61,7 +63,9 @@ import {
   getSidebarMode,
 } from "../selectors";
 
+import { DocumentAddPanel } from "./DocumentAddPanel";
 import { DocumentArchivedEntityBanner } from "./DocumentArchivedEntityBanner";
+import { DocumentCardPanel } from "./DocumentCardPanel";
 import { DocumentHeader } from "./DocumentHeader";
 import styles from "./DocumentPage.module.css";
 import { DocumentRevisionHistorySidebar } from "./DocumentRevisionHistorySidebar";
@@ -219,6 +223,15 @@ export const DocumentPage = () => {
     dispatch(openHistorySidebar());
   }, [dispatch]);
 
+  // PROTOTYPE: the dashboard's "Add" panel, in a document
+  const canAddCharts = canWrite;
+  const insertCardEmbed = useInsertCardEmbed(editorInstance);
+  const handleAddChart = () => {
+    dispatch(
+      sidebarMode === "add-chart" ? closeSidebar() : openAddChartSidebar(),
+    );
+  };
+
   const focusEditorBody = useCallback(() => {
     editorInstance?.commands.focus("start");
   }, [editorInstance]);
@@ -260,6 +273,8 @@ export const DocumentPage = () => {
                     isBookmarked={isBookmarked}
                     onTitleChange={setDocumentTitle}
                     onTitleSubmit={focusEditorBody}
+                    onAddChart={canAddCharts ? handleAddChart : undefined}
+                    hasCompactHeader
                     onSave={() => {
                       if (isNewDocument) {
                         setCollectionPickerMode("save");
@@ -301,6 +316,21 @@ export const DocumentPage = () => {
                   />
                 </Box>
               )}
+
+            {sidebarMode === "card-panel" &&
+              selectedQuestionId &&
+              selectedEmbedIndex !== null &&
+              editorInstance && (
+                <DocumentCardPanel
+                  cardId={selectedQuestionId}
+                  embedIndex={selectedEmbedIndex}
+                  editorInstance={editorInstance}
+                />
+              )}
+
+            {sidebarMode === "add-chart" && canAddCharts && (
+              <DocumentAddPanel onAddCard={insertCardEmbed} />
+            )}
 
             {sidebarMode === "timeline-events" &&
               selectedQuestionId &&

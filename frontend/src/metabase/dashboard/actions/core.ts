@@ -1,6 +1,6 @@
 import { createAction } from "@reduxjs/toolkit";
 
-import type { Dispatch } from "metabase/redux/store";
+import type { Dispatch, StoreDashboard } from "metabase/redux/store";
 import { type Location, navigate } from "metabase/router";
 import type {
   DashCardId,
@@ -49,7 +49,8 @@ export const cancelEditingDashboard =
 
 export type SetDashboardAttributesOpts = {
   id: DashboardId;
-  attributes: Partial<Dashboard>;
+  attributes: Partial<Dashboard> &
+    Pick<StoreDashboard, "prototypeCacheStrategy">;
   isDirty?: boolean;
 };
 export const SET_DASHBOARD_ATTRIBUTES =

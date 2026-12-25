@@ -6,9 +6,13 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import { useHelpLink } from "metabase/common/hooks";
 import { getUser } from "metabase/current-user";
 import { PaletteShortcutsModal } from "metabase/palette/components/PaletteShortcutsModal";
+import {
+  PROTOTYPE_SETTINGS,
+  PrototypeSettingsMenuItem,
+} from "metabase/prototype";
 import { useSelector } from "metabase/redux";
 import { useLocation } from "metabase/router";
-import { Avatar, Box, Group, Menu, Stack, Text } from "metabase/ui";
+import { Avatar, Box, Divider, Group, Menu, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import { AboutModal } from "./AboutModal";
@@ -47,6 +51,10 @@ export function AppSwitcher({ className }: AppSwitcherProps) {
         <Menu.Dropdown w={320} px="0">
           <ProfileMenuItem />
           <AppLinksSection />
+          <Divider w="100%" my="sm" />
+          <Box px="lg">
+            <PrototypeSettingsMenuItem settings={PROTOTYPE_SETTINGS} />
+          </Box>
           <HelpMenuSection
             helpLink={helpLink}
             onAboutClick={openAbout}

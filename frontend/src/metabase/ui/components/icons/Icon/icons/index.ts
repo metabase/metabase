@@ -3,6 +3,7 @@ import type { IconName } from "metabase-types/api/icon";
 import one_million_component from "./1m.svg?component";
 import ten_thousand_component from "./10k.svg?component";
 import add_component from "./add.svg?component";
+import add_card_component from "./add_card.svg?component";
 import add_collection_component from "./add_collection.svg?component";
 import add_column_component from "./add_column.svg?component";
 import add_comment_component from "./add_comment.svg?component";
@@ -313,6 +314,7 @@ import zoom_out_component from "./zoom_out.svg?component";
 export const Icons: Record<IconName, React.FC> = {
   add: add_component,
   add_collection: add_collection_component,
+  add_card: add_card_component,
   add_column: add_column_component,
   add_data: add_data_component,
   add_folder: add_folder_component,

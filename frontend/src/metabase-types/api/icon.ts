@@ -4,6 +4,7 @@
 export type IconName =
   | "add"
   | "add_collection"
+  | "add_card"
   | "add_column"
   | "add_data"
   | "add_folder"

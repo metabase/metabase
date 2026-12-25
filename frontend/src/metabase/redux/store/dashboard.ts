@@ -1,4 +1,5 @@
 import type {
+  CacheStrategy,
   Card,
   CardId,
   DashCardDataMap,
@@ -23,7 +24,9 @@ export type DashboardSidebarName =
   | "settings"
   | "sharing"
   | "info"
-  | "events";
+  | "events"
+  // PROTOTYPE: builds a card's query on the dashboard
+  | "cardQuery";
 
 interface BaseSidebarState {
   name?: DashboardSidebarName;
@@ -88,6 +91,8 @@ export type StoreDashboard = Omit<Dashboard, "dashcards" | "tabs"> & {
   dashcards: DashCardId[];
   tabs?: StoreDashboardTab[];
   isDirty?: boolean;
+  /** PROTOTYPE: the caching policy picked while editing, until "Save" stores it */
+  prototypeCacheStrategy?: CacheStrategy;
 };
 
 export type StoreDashcard = DashboardCard & {

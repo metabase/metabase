@@ -23,6 +23,13 @@
   overflow: hidden;
 }
 
+/* PROTOTYPE: what the notebook of the card panel covers after "Expand" */
+@media screen {
+  .contentArea {
+    position: relative;
+  }
+}
+
 .mainContent {
   flex: 1;
   display: flex;

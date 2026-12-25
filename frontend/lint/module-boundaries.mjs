@@ -289,6 +289,7 @@ const elements = [
     enforcePublicApi: true,
   }),
   createElement({ type: "shared", name: "plugins" }),
+  createElement({ type: "shared", name: "prototype", enforcePublicApi: true }),
   createElement({ type: "shared", name: "pulse" }),
   createElement({ type: "shared", name: "querying" }),
   createElement({ type: "shared", name: "questions" }),

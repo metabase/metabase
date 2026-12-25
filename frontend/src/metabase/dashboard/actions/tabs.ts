@@ -14,7 +14,6 @@ import type {
   TabDeletionId,
 } from "metabase/redux/store";
 import { isVirtualDashCard } from "metabase/utils/dashboard";
-import { getPositionForNewDashCard } from "metabase/utils/dashboard_grid";
 import { checkNotNull } from "metabase/utils/types";
 import type {
   DashCardId,
@@ -517,18 +516,18 @@ export const tabsReducer = createReducer<DashboardState>(
         const dashcards = dashboardState.dashcards;
         const dashboards = dashboardState.dashboards;
 
-        const { row, col } = getPositionForNewDashCard(
-          getExistingDashCards(
-            dashboards,
-            dashcards,
-            dashboardId,
-            destinationTabId,
-          ),
-          dashCard.size_x,
-          dashCard.size_y,
+        // the card goes under the last card of the tab
+        const destinationCards = getExistingDashCards(
+          dashboards,
+          dashcards,
+          dashboardId,
+          destinationTabId,
         );
-        dashCard.row = row;
-        dashCard.col = col;
+        dashCard.row = Math.max(
+          0,
+          ...destinationCards.map((card) => card.row + card.size_y),
+        );
+        dashCard.col = 0;
 
         dashCard.dashboard_tab_id = destinationTabId;
         dashCard.isDirty = true;
