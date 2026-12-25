@@ -107,6 +107,42 @@
               (is (not= (hash-input-for-user-id user-id-1 {} field)
                         (hash-input-for-user-id user-id-2 {"State" "NY"} field))))))))))
 
+(deftest advanced-field-values-hash-includes-attribute-remappings-test
+  (testing "two sandboxes with the same user attributes but different attribute remappings give different hash inputs"
+    (mt/with-premium-features #{:sandboxes}
+      (mt/with-temp-copy-of-db
+        (let [field      (t2/select-one :model/Field :id (mt/id :categories :name))
+              hash-input (fn [remapped-field-id]
+                           (met/with-gtaps-for-user! :rasta
+                             {:gtaps      {:categories {:remappings {"State" [:dimension [:field remapped-field-id nil]]}}}
+                              :attributes {"State" "CA"}}
+                             (ee-params.field-values/hash-input-for-sandbox field)))]
+          (is (= (hash-input (mt/id :categories :name))
+                 (hash-input (mt/id :categories :name))))
+          (is (not= (hash-input (mt/id :categories :name))
+                    (hash-input (mt/id :categories :id)))))))))
+
+(deftest edited-sandbox-gives-new-advanced-field-values-test
+  (testing "after an admin edits a sandbox's attribute remappings, the user's values follow the edited sandbox"
+    (mt/with-premium-features #{:sandboxes}
+      (met/with-gtaps! {:gtaps      {:people {:remappings {"src" [:dimension [:field (mt/id :people :source) nil]]}}}
+                        :attributes {"src" "Affiliate"}}
+        (let [field-id   (mt/id :people :state)
+              values     (fn []
+                           (set (map first (:values (mt/user-http-request :rasta :get 200 (format "field/%d/values" field-id))))))
+              allowed    (fn []
+                           (set (map first (mt/rows (mt/user-http-request :rasta :post 202 "dataset"
+                                                                          (mt/mbql-query people {:breakout [$state]}))))))
+              sandbox-id (t2/select-one-pk :model/Sandbox :table_id (mt/id :people) :group_id (u/the-id &group))]
+          (testing "before the edit the values are those of the rows the sandbox allows"
+            (let [allowed-before (allowed)]
+              (is (seq allowed-before))
+              (is (= allowed-before (values)))))
+          (t2/update! :model/Sandbox :id sandbox-id
+                      {:attribute_remappings {"src" [:dimension [:field (mt/id :people :state) nil]]}})
+          (testing "after the edit the values are those of the rows the edited sandbox allows"
+            (is (= (allowed) (values)))))))))
+
 (deftest advanced-field-values-hash-test-2
   (mt/with-premium-features #{:sandboxes}
     (testing "gtap with card and remappings"

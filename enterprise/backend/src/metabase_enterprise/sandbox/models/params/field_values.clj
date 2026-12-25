@@ -36,7 +36,7 @@
 (defn- field->sandbox-attributes-for-current-user
   "Returns the gtap attributes for current user that applied to `field`.
 
-  The gtap-attributes is a list with 3 elements:
+  The gtap-attributes is a list with 4 elements:
   1. card-id - for GTAP that use a saved question
   2. the timestamp when the saved question was last updated
   3. a map:
@@ -44,6 +44,7 @@
       - with an entry for every user-attribute in the GTAP's `attribute_remappings`
       - value is the user-attribute of current user corresponding to the key
     for native query, this map will be the login-attributes of user
+  4. the GTAP's `attribute_remappings`, so that a change to which columns the attributes filter gives a new hash
 
   The query processor applies *every* attribute remapping when it runs the sandboxed query —
   including remappings whose target is a column of a joined table, or a column referenced by
@@ -59,7 +60,7 @@
   And users with login-attributes {\"State\" \"CA\"}
 
   ;; (field-id->gtap-attributes-for-current-user (t2/select-one Field :id 3))
-  ;; -> [1, {\"State\" \"CA\"}]"
+  ;; -> [1, <the card's updated_at>, {\"State\" \"CA\"}, {\"State\" [:dimension [:field 3 nil]]}]"
   [{table-id :table_id, :as _field}]
   (when-let [sandbox (table-id->sandbox table-id)]
     (let [login-attributes     (api/current-user-attributes)
@@ -73,7 +74,8 @@
          ;; if they change login attributes
          login-attributes
          (into {} (for [k (keys attribute-remappings)]
-                    [k (get login-attributes k)])))])))
+                    [k (get login-attributes k)])))
+       attribute-remappings])))
 
 (defenterprise hash-input-for-sandbox
   "Returns a hash-input for FieldValues if the field is sandboxed.
