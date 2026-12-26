@@ -15,6 +15,7 @@ import {
   setupDocumentErrorEndpoint,
   setupEntityRevisionsEndpoint,
   setupLibraryEndpoints,
+  setupLogRecentItemEndpoint,
   setupNotFoundCardEndpoints,
   setupPersistentDocumentEndpoints,
   setupRecentViewsEndpoints,
@@ -34,9 +35,15 @@ import {
 import { Route } from "metabase/router";
 import { defer } from "metabase/utils/promise";
 import type { SimpleEventSchema } from "metabase-types/analytics";
-import type { Document, DocumentContent, Revision } from "metabase-types/api";
+import type {
+  Collection,
+  Document,
+  DocumentContent,
+  Revision,
+} from "metabase-types/api";
 import {
   createMockCollection,
+  createMockCollectionItem,
   createMockDocument,
   createMockDocumentContent,
   createMockRevision,
@@ -81,12 +88,14 @@ const createDocument = (opts?: Partial<Document>) =>
   });
 
 interface SetupOpts {
+  collections?: Collection[];
   initialRoute?: string;
   documents?: Document[];
   holdUpdatesUntil?: Promise<void>;
 }
 
 const setup = ({
+  collections = [],
   initialRoute = `/document/${DOCUMENT_ID}`,
   documents = [createDocument()],
   holdUpdatesUntil,
@@ -97,14 +106,26 @@ const setup = ({
   setupUsersEndpoints([CURRENT_USER]);
   setupRecentViewsEndpoints([]);
   setupCollectionsEndpoints({
-    collections: [],
+    collections,
     rootCollection: ROOT_COLLECTION,
   });
-  setupCollectionByIdEndpoint({ collections: [ROOT_COLLECTION] });
+  setupCollectionByIdEndpoint({
+    collections: [ROOT_COLLECTION, ...collections],
+  });
   setupCollectionItemsEndpoint({
     collection: ROOT_COLLECTION,
-    collectionItems: [],
+    collectionItems: collections.map((collection) =>
+      createMockCollectionItem({
+        id: Number(collection.id),
+        model: "collection",
+        name: collection.name,
+        can_write: collection.can_write,
+      }),
+    ),
   });
+  collections.forEach((collection) =>
+    setupCollectionItemsEndpoint({ collection, collectionItems: [] }),
+  );
   const updateStoredDocument = new Map(
     documents.map((document) => {
       setupCommentEndpoints([], {
@@ -409,6 +430,44 @@ describe("DocumentPage lifecycle", () => {
           method: "GET",
         }),
       ).toHaveLength(0);
+    });
+
+    it("offers the collection from the URL as the place to save a new document", async () => {
+      const collection = createMockCollection({
+        id: 5,
+        name: "Marketing",
+        can_write: true,
+      });
+      const created = createDocument({ collection_id: collection.id });
+      setupCreateDocumentEndpoint(created);
+      setupLogRecentItemEndpoint();
+      const { router } = setup({
+        collections: [collection],
+        initialRoute: "/document/new?collectionId=5",
+        documents: [created],
+      });
+
+      await userEvent.type(await findTitleInput(), "Test Document");
+      await typeInEditor("This is a paragraph");
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Save" }),
+      );
+      expect(
+        await screen.findByText("Where should we save this document?"),
+      ).toBeInTheDocument();
+      const selectButton = await screen.findByTestId(
+        "entity-picker-select-button",
+      );
+      await waitFor(() => expect(selectButton).toBeEnabled());
+      await userEvent.click(selectButton);
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toMatch(/^\/document\/1(-|$)/),
+      );
+      expect(getLastRequestBody("/api/document", "POST")).toMatchObject({
+        name: "Test Document",
+        collection_id: 5,
+      });
     });
 
     it("shows an error toast and keeps the document unsaved when creating fails", async () => {

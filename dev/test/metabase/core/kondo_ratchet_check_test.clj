@@ -155,10 +155,10 @@
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
       (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters (constantly (into (set (keys (:ignore-counts ratchets)))
-                                                                                (keys (:ignore-counts test-ratchets))))
-                                  kondo-ratchet/config-suppressions (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})
-                                  kondo-ratchet/scan          (constantly occurrences)]
+                                                                                            (keys (:ignore-counts test-ratchets))))
+                                              kondo-ratchet/config-suppressions (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})
+                                              kondo-ratchet/scan          (constantly occurrences)]
         {:lines   (str/split-lines
                    (with-out-str
                      (try
@@ -396,9 +396,9 @@
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
       (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{})
-                                  kondo-ratchet/scan                  (constantly [])
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+                                              kondo-ratchet/scan                  (constantly [])
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (let [out (with-out-str
                     (is (thrown? clojure.lang.ExceptionInfo (kondo-ratchet/check))))]
           (is (= [(str (.getPath test-budgets) " is not normalized -- run `./bin/mage kondo-ratchets-shrink`"

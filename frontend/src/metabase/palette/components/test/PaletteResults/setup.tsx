@@ -22,6 +22,7 @@ import { useCommandPalette } from "metabase/palette/hooks/useCommandPalette";
 import { Route, useLocation } from "metabase/router";
 import { parseSearchQuery } from "metabase/utils/browser";
 import type {
+  Collection,
   CollectionItem,
   Database,
   RecentItem,
@@ -156,6 +157,9 @@ export interface CommonSetupProps {
   isAdmin?: boolean;
   databases?: Database[];
   metabotPermissions?: Partial<UserMetabotPermissions>;
+  collections?: Collection[];
+  initialRoute?: string;
+  routePath?: string;
 }
 
 export const commonSetup = ({
@@ -168,6 +172,9 @@ export const commonSetup = ({
   isAdmin = false,
   databases = [DATABASE],
   metabotPermissions,
+  collections = [],
+  initialRoute,
+  routePath = "*",
 }: CommonSetupProps = {}) => {
   setupDatabasesEndpoints(databases);
   setupUserMetabotPermissionsEndpoint(
@@ -176,7 +183,10 @@ export const commonSetup = ({
   setupSearchEndpoints(searchItems);
   setupRecentViewsEndpoints(recents);
   setupCollectionByIdEndpoint({
-    collections: [createMockCollection({ id: "root", can_write: true })],
+    collections: [
+      createMockCollection({ id: "root", can_write: true }),
+      ...collections,
+    ],
   });
   const adminState = isAdmin
     ? createMockAdminState({
@@ -225,10 +235,17 @@ export const commonSetup = ({
   }
 
   return renderWithProviders(
-    <Route path="*" element={<TestComponent q={query} isLoggedIn />} />,
+    <>
+      <Route
+        path={routePath}
+        element={<TestComponent q={query} isLoggedIn />}
+      />
+      {routePath !== "*" && <Route path="*" element={null} />}
+    </>,
     {
       withKBar: true,
       withRouter: true,
+      initialRoute,
       storeInitialState,
     },
   );
