@@ -4,6 +4,7 @@
    [cljs.analyzer :as ana]
    [cljs.compiler :as comp]
    [cljs.env :as env]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [shadow.build.closure :as closure]
    [shadow.build.compiler])
@@ -181,3 +182,61 @@
     (and (= :release (:shadow.build/mode build-state))
          (seq (get-in build-state [:compiler-options :metabase/shared-literals])))
     (update-in [:compiler-options :closure-configurators] (fnil conj []) add-define-shared-literals-pass)))
+
+;;; Closure strips JSDoc from release builds, compiles multi-arity functions to 1-arg `switch (arguments.length)`
+;;; wrappers, and emits 0-byte files for dev-only entries such as `metabase.util.devtools`. Emitting `.d.ts` files
+;;; alongside the `:entries` with `any`-typed exports matches the types TypeScript infers from `target/cljs_dev`,
+;;; keeping both `tsc` and type-aware `oxlint` rules (including existing `no-unsafe-call` suppressions) identical.
+
+(def ^:private ts-reserved-words
+  #{"break" "case" "catch" "class" "const" "continue" "debugger" "default" "delete" "do" "else" "enum" "export"
+    "extends" "false" "finally" "for" "function" "if" "import" "in" "instanceof" "new" "null" "return" "super"
+    "switch" "this" "throw" "true" "try" "typeof" "var" "void" "while" "with"})
+
+(defn- valid-ts-ident? [s]
+  (and (boolean (re-matches #"^[A-Za-z_$][A-Za-z0-9_$]*$" s))
+       (not (contains? ts-reserved-words s))))
+
+(defn- entry-export->dts-line [idx export-name]
+  (if (valid-ts-ident? export-name)
+    (str "export declare const " export-name ": any;")
+    (let [tmp (str "_cljs_export_" idx)]
+      (str "declare const " tmp ": any;\n"
+           "export { " tmp " as " (pr-str export-name) " };"))))
+
+(defn- entry-dts-content
+  "Render TypeScript declaration contents for all exported vars of `ns-sym` in `compiler-env`."
+  [compiler-env ns-sym]
+  (let [defs (->> (get-in compiler-env [::ana/namespaces ns-sym :defs])
+                  vals
+                  (filter #(or (get-in % [:meta :export])
+                               (get-in % [:meta :export-as])))
+                  (sort-by #(:line % 0)))
+        lines (map-indexed
+               (fn [idx {def-name :name, :as ns-def}]
+                 (let [export-as   (get-in ns-def [:meta :export-as])
+                       export-name (cond
+                                     (string? export-as) export-as
+                                     (ident? export-as)  (name export-as)
+                                     :else               (str (comp/munge (name def-name))))]
+                   (entry-export->dts-line idx export-name)))
+               defs)]
+    (if (seq lines)
+      (str (str/join "\n" lines) "\n")
+      "export {};\n")))
+
+(defn emit-entry-dts
+  "Build hook that writes `.d.ts` files alongside each `:npm-module` `:entries` file in release builds."
+  {:shadow.build/stage :flush}
+  [{:keys [compiler-env build-options sources], :shadow.build/keys [config mode], :as build-state}]
+  (when (and (= :release mode)
+             (= :npm-module (:target config)))
+    (let [out-dir (:output-dir build-options)
+          by-ns   (into {} (keep (fn [src] (when-let [ns-sym (:ns src)] [ns-sym src]))) (vals sources))]
+      (doseq [ns-sym (:entries config)]
+        (let [out-name (or (:output-name (get by-ns ns-sym))
+                           (str (comp/munge (str ns-sym)) ".js"))
+              dts-file (io/file out-dir (str/replace out-name #"\.js$" ".d.ts"))]
+          (io/make-parents dts-file)
+          (spit dts-file (entry-dts-content compiler-env ns-sym))))))
+  build-state)

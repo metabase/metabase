@@ -1,0 +1,121 @@
+name: Prepare CLJS
+description: >-
+  Populate target/cljs_release from the exact content-addressed actions/cache entry,
+  falling back to a run artifact and finally a local shadow-cljs release compile.
+  Optionally hardlinks target/cljs_dev to target/cljs_release so dev-path consumers
+  (tsc, oxlint, Jest, node:test, Cypress, Storybook) work without config drift.
+
+inputs:
+  link-dev:
+    description: Hardlink target/cljs_dev to target/cljs_release after restore or build.
+    required: false
+    default: "true"
+  try-artifact:
+    description: Try downloading a pre-built run artifact on cache miss before compiling locally.
+    required: false
+    default: "true"
+  artifact-name:
+    description: Optional run artifact name override. Defaults to cljs-release-<head sha>.
+    required: false
+    default: ""
+  prepare-backend-on-miss:
+    description: Run ./.github/actions/prepare-backend before a fallback compile. Set false if already run.
+    required: false
+    default: "true"
+  save-cache:
+    description: Save target/cljs_release to actions/cache when a fallback compile runs.
+    required: false
+    default: "false"
+  verify-ana:
+    description: Verify shadow-cljs analyzer inputs are covered by cache-keys.sh after compiling.
+    required: false
+    default: "false"
+  java-version:
+    description: JDK version used for the cache key and fallback prepare-backend.
+    required: false
+    default: "25"
+
+runs:
+  using: composite
+  steps:
+    - name: Compute CLJS cache spec
+      id: spec
+      shell: bash
+      env:
+        JAVA_VERSION: ${{ inputs.java-version }}
+      run: |
+        set -euo pipefail
+        rm -rf target/cljs_release target/cljs_dev
+        .github/scripts/cache-keys.sh --cljs | tee -a "$GITHUB_OUTPUT"
+
+    - name: Restore CLJS release from cache
+      id: restore
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.spec.outputs.cljs-release-path }}
+        key: ${{ steps.spec.outputs.cljs-release-key }}
+
+    - name: Download pre-built CLJS artifact
+      id: artifact
+      if: steps.restore.outputs.cache-hit != 'true' && inputs.try-artifact == 'true'
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.artifact-name || format('cljs-release-{0}', github.event.pull_request.head.sha || github.sha) }}
+        path: ${{ steps.spec.outputs.cljs-release-path }}
+
+    - name: Prepare back-end environment (CLJS miss)
+      if: >-
+        steps.restore.outputs.cache-hit != 'true'
+        && steps.artifact.outcome != 'success'
+        && inputs.prepare-backend-on-miss == 'true'
+      uses: ./.github/actions/prepare-backend
+      with:
+        java-version: ${{ inputs.java-version }}
+
+    - name: Compile CLJS release (fallback)
+      id: compile
+      if: >-
+        steps.restore.outputs.cache-hit != 'true'
+        && steps.artifact.outcome != 'success'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Unset MB_RUN_MODE so shadow-cljs's -Dmb.run.mode=dev does not clash with job env.
+        env -u MB_RUN_MODE bun run build-release:cljs
+
+    - name: Verify CLJS cache key covers analyzer inputs
+      if: steps.compile.outcome == 'success' && inputs.verify-ana == 'true'
+      shell: bash
+      run: .github/scripts/cache-keys.sh --verify-cljs-ana .shadow-cljs/builds/app/release/ana
+
+    - name: Save CLJS release to cache
+      if: steps.compile.outcome == 'success' && inputs.save-cache == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ steps.spec.outputs.cljs-release-path }}
+        key: ${{ steps.spec.outputs.cljs-release-key }}
+
+    - name: Verify CLJS outputs and link target/cljs_dev
+      shell: bash
+      env:
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        ARTIFACT_OUTCOME: ${{ steps.artifact.outcome }}
+        LINK_DEV: ${{ inputs.link-dev }}
+      run: |
+        set -euo pipefail
+        test -s target/cljs_release/cljs.core.js
+        test -s target/cljs_release/metabase.lib.js.d.ts
+        if [ "$LINK_DEV" = "true" ]; then
+          rm -rf target/cljs_dev
+          cp -al target/cljs_release target/cljs_dev 2>/dev/null || cp -R target/cljs_release target/cljs_dev
+        fi
+        if [ "$CACHE_HIT" = "true" ]; then
+          source_kind="cache"
+        elif [ "$ARTIFACT_OUTCOME" = "success" ]; then
+          source_kind="artifact"
+        else
+          source_kind="built"
+        fi
+        echo "CLJS release ready (source=$source_kind, link-dev=$LINK_DEV)"

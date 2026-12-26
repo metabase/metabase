@@ -210,6 +210,7 @@
          "main-test" ; bin/release-list
          "metabase.deps-edn-test"
          "metabase.driver."
+         "metabase.shadow." ; dev/shadow CLJS build hooks, outside the module system
          "metabase.test."
          "metabase.test.data."
          "metabuild-common."])) ; utils for build scripts
