@@ -15,6 +15,9 @@
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.funnysql.util :as funnysql.util]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -566,6 +569,23 @@
 
 ;;; --------------------------------- GET /api/database/:id/autocomplete_suggestions ---------------------------------
 
+(def ^:private autocomplete-limit
+  "The most suggestions that an autocomplete endpoint returns."
+  50)
+
+(mr/def ::autocomplete-suggestion
+  "A suggestion for the SQL editor, the same for tables, fields, cards and card columns."
+  [:map
+   {:closed true}
+   [:id     {:optional true, :description "The card's id. Only cards have it, to build a `{{#id-name}}` tag."} ms/PositiveInt]
+   [:name   {:description "The name of the table, field, card or column."} :string]
+   [:detail {:description "What to show next to the name."} :string]])
+
+(defn- column-detail
+  "The detail of a field or a card column, from the name of its table or card and the types that it has."
+  [source-name database-type semantic-type]
+  (str/join " " (remove nil? [source-name database-type semantic-type])))
+
 (defn- autocomplete-tables [db-id like-pattern limit]
   (warehouses-rest.db/autocomplete-tables db-id like-pattern limit))
 
@@ -580,6 +600,15 @@
   [database-id search-card-slug include-dashboard-questions?]
   (warehouses-rest.db/autocomplete-cards database-id search-card-slug include-dashboard-questions?))
 
+(defn- card-detail
+  "The detail of a Card, from its type and the name of its collection."
+  [{card-type :type, collection-name :collection_name}]
+  (let [collection-name (or collection-name (tru "Our analytics"))]
+    (case card-type
+      :question (tru "Question in {0}" collection-name)
+      :model    (tru "Model in {0}" collection-name)
+      :metric   (tru "Metric in {0}" collection-name))))
+
 (defn- autocomplete-fields [db-id like-pattern limit]
   (warehouses-rest.db/autocomplete-fields db-id like-pattern limit))
 
@@ -589,22 +618,18 @@
         take-tables (min tbl-count (- limit (/ fld-count 2)))
         take-fields (- limit take-tables)]
     (concat (for [{table-name :name} (take take-tables tables)]
-              [table-name "Table"])
-            (for [{:keys [table_name base_type semantic_type name]} (take take-fields fields)]
-              [name (str table_name
-                         " "
-                         base_type
-                         (when semantic_type
-                           (str " " semantic_type)))]))))
+              {:name table-name, :detail "Table"})
+            (for [{:keys [table_name database_type semantic_type name]} (take take-fields fields)]
+              {:name name, :detail (column-detail table_name database_type semantic_type)}))))
 
-(defn- autocomplete-suggestions
+(mu/defn- autocomplete-suggestions :- [:sequential ::autocomplete-suggestion]
   "`like-pattern` is a `LIKE` right-hand side (see [[funnysql.util/like-substring]] and [[funnysql.util/like-prefix]]) matched against
   lowercased table and field names."
-  [db-id like-pattern]
-  (let [limit  50
-        tables (mi/readable (autocomplete-tables db-id like-pattern limit))
-        fields (readable-fields-only (autocomplete-fields db-id like-pattern limit))]
-    (autocomplete-results tables fields limit)))
+  [db-id        :- ms/PositiveInt
+   like-pattern :- [:or :string vector?]]
+  (let [tables (mi/readable (autocomplete-tables db-id like-pattern autocomplete-limit))
+        fields (readable-fields-only (autocomplete-fields db-id like-pattern autocomplete-limit))]
+    (autocomplete-results tables fields autocomplete-limit)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -620,9 +645,8 @@
   This is intended for use with the ACE Editor when the User is typing raw SQL. Suggestions include matching `Tables`
   and `Fields` in this `Database`.
 
-  Tables are returned in the format `[table_name \"Table\"]`;
-  When Fields have a semantic_type, they are returned in the format `[field_name \"table_name base_type semantic_type\"]`
-  When Fields lack a semantic_type, they are returned in the format `[field_name \"table_name base_type\"]`"
+  Each suggestion has the `name` of the table or field and a `detail`. The detail of a table is `Table`. The detail of a
+  field is `table_name database_type semantic_type`, without the last part when the field has no semantic type."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [prefix substring]} :- [:map {:closed true}
@@ -649,16 +673,14 @@
 ;;
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
-;;
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case
-                      :metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :get "/:id/card_autocomplete_suggestions"
+                      :metabase/validate-defendpoint-query-params-use-kebab-case]}
+(api.macros/defendpoint :get "/:id/card_autocomplete_suggestions" :- [:sequential ::autocomplete-suggestion]
   "Return a list of `Card` autocomplete suggestions for a given `query` in a given `Database`.
 
-  This is intended for use with the ACE Editor when the User is typing in a template tag for a `Card`, e.g. {{#...}}."
+  This is intended for use with the ACE Editor when the User is typing in a template tag for a `Card`, e.g. {{#...}}.
+
+  Each suggestion has the `id` and `name` of the Card, and a `detail` with its type and collection."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [query include_dashboard_questions]} :- [:map {:closed true}
@@ -668,9 +690,51 @@
   (try
     (->> (autocomplete-cards id query include_dashboard_questions)
          mi/readable
-         (map #(select-keys % [:id :name :type :collection_name])))
+         (map (fn [{:keys [id name] :as card}]
+                {:id id, :name name, :detail (card-detail card)})))
     (catch Throwable e
-      (log/warnf "Error with autocomplete: %s" (ex-message e)))))
+      (log/warnf "Error with autocomplete: %s" (ex-message e))
+      [])))
+
+(defn- card-column-suggestions
+  "Suggestions for the columns that SQL can select from `{{#card-id}}`, by the names that they have in SQL."
+  [metadata-provider {card-id :id, card-name :name}]
+  (let [query (lib/query metadata-provider (lib.metadata/card metadata-provider card-id))]
+    (for [{:keys [database-type semantic-type], column-name :lib/source-column-alias} (lib/returned-columns query)]
+      {:name column-name, :detail (column-detail card-name database-type semantic-type)})))
+
+(api.macros/defendpoint :get "/:id/card-column-autocomplete-suggestions" :- [:sequential ::autocomplete-suggestion]
+  "Return a list of autocomplete suggestions for the columns of the Cards with `card-ids` in this `Database`, for a given
+  `prefix` or `substring`. Should only specify one, but `substring` will have priority if both are present.
+
+  This is intended for use when the User is typing SQL that references Cards, e.g. {{#123}}. Cards that the User can't
+  read, or that belong to another Database, are left out.
+
+  Each suggestion has the `name` that the column has in SQL and a `detail`, which is
+  `card_name database_type semantic_type`, without the types that the column doesn't have."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]
+   {:keys [card-ids prefix substring]} :- [:map {:closed true}
+                                           [:card-ids  {:optional true} (ms/QueryVectorOf ms/PositiveInt)]
+                                           [:prefix    {:optional true} [:maybe ms/NonBlankString]]
+                                           [:substring {:optional true} [:maybe ms/NonBlankString]]]]
+  (api/read-check (warehouses/get-database id))
+  (when (and (str/blank? prefix) (str/blank? substring))
+    (throw (ex-info (tru "Must include prefix or search") {:status-code 400})))
+  (try
+    (let [metadata-provider (lib-be/application-database-metadata-provider id)
+          search            (u/lower-case-en (or substring prefix))
+          matches?          (if substring str/includes? str/starts-with?)]
+      (->> (warehouses-rest.db/autocomplete-column-cards id card-ids)
+           mi/readable
+           (mapcat #(card-column-suggestions metadata-provider %))
+           (filter #(matches? (u/lower-case-en (:name %)) search))
+           (take autocomplete-limit)
+           ;; inside the `try`, so that an error in a Card's query is caught
+           vec))
+    (catch Throwable e
+      (log/warnf "Error with autocomplete: %s" (ex-message e))
+      [])))
 
 ;;; ------------------------------------------ GET /api/database/:id/fields ------------------------------------------
 

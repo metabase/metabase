@@ -2,6 +2,7 @@
   "Tests for /api/database endpoints."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.warehouses-rest.api-test]}}}}}}
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.scheduler :as qs]
@@ -1497,27 +1498,29 @@
                                           :prefix prefix))]
     (testing "GET /api/database/:id/autocomplete_suggestions"
       (doseq [[prefix expected] {"u"   [["USERS" "Table"]
-                                        ["USER_ID" "CHECKINS :type/Integer :type/FK"]
-                                        ["USER_ID" "ORDERS :type/Integer :type/FK"]]
+                                        ["USER_ID" "CHECKINS INTEGER :type/FK"]
+                                        ["USER_ID" "ORDERS INTEGER :type/FK"]]
                                  "c"   [["CATEGORIES" "Table"]
                                         ["CHECKINS" "Table"]
-                                        ["CATEGORY" "PRODUCTS :type/Text :type/Category"]
-                                        ["CATEGORY_ID" "VENUES :type/Integer :type/FK"]
-                                        ["CITY" "PEOPLE :type/Text :type/City"]
-                                        ["CREATED_AT" "ORDERS :type/DateTimeWithLocalTZ :type/CreationTimestamp"]
-                                        ["CREATED_AT" "PEOPLE :type/DateTimeWithLocalTZ :type/CreationTimestamp"]
-                                        ["CREATED_AT" "PRODUCTS :type/DateTimeWithLocalTZ :type/CreationTimestamp"]
-                                        ["CREATED_AT" "REVIEWS :type/DateTimeWithLocalTZ :type/CreationTimestamp"]]
+                                        ["CATEGORY" "PRODUCTS CHARACTER VARYING :type/Category"]
+                                        ["CATEGORY_ID" "VENUES INTEGER :type/FK"]
+                                        ["CITY" "PEOPLE CHARACTER VARYING :type/City"]
+                                        ["CREATED_AT" "ORDERS TIMESTAMP WITH TIME ZONE :type/CreationTimestamp"]
+                                        ["CREATED_AT" "PEOPLE TIMESTAMP WITH TIME ZONE :type/CreationTimestamp"]
+                                        ["CREATED_AT" "PRODUCTS TIMESTAMP WITH TIME ZONE :type/CreationTimestamp"]
+                                        ["CREATED_AT" "REVIEWS TIMESTAMP WITH TIME ZONE :type/CreationTimestamp"]]
                                  "cat" [["CATEGORIES" "Table"]
-                                        ["CATEGORY" "PRODUCTS :type/Text :type/Category"]
-                                        ["CATEGORY_ID" "VENUES :type/Integer :type/FK"]]}]
-        (is (= expected (prefix-fn (mt/id) prefix)))))))
+                                        ["CATEGORY" "PRODUCTS CHARACTER VARYING :type/Category"]
+                                        ["CATEGORY_ID" "VENUES INTEGER :type/FK"]]}]
+        (is (= (for [[suggestion-name detail] expected]
+                 {:name suggestion-name, :detail detail})
+               (prefix-fn (mt/id) prefix)))))))
 
 (deftest autocomplete-suggestions-honors-user-set-semantic-type-and-visibility-test
   (testing "GET /api/database/:id/autocomplete_suggestions honors the user's semantic_type/visibility_type"
     (let [field-id  (mt/id :venues :price)
-          base-type (t2/select-one-fn :base_type :model/Field :id field-id)
-          venues-row (fn [] (first (filter (fn [[_ desc]] (str/starts-with? desc "VENUES "))
+          database-type (t2/select-one-fn :database_type :model/Field :id field-id)
+          venues-row (fn [] (first (filter (fn [{:keys [detail]}] (str/starts-with? detail "VENUES "))
                                            (mt/user-http-request :rasta :get 200
                                                                  (format "database/%d/autocomplete_suggestions" (mt/id))
                                                                  :prefix "price"))))]
@@ -1526,7 +1529,7 @@
         (testing "a user-set semantic_type replaces the sync value"
           (try
             (field-user-settings/upsert-field-user-settings! {:id field-id} {:semantic_type :type/Currency})
-            (is (= ["PRICE" (str "VENUES " base-type " :type/Currency")] (venues-row)))
+            (is (= {:name "PRICE", :detail (str "VENUES " database-type " :type/Currency")} (venues-row)))
             (finally
               (field-user-settings/delete-field-user-settings! (field-user-settings/ids-of-fields [field-id])))))
         (testing "a user-set sensitive visibility_type hides the Field"
@@ -1569,9 +1572,9 @@
             (let [my-results (prefix-fn (u/the-id tmp-db) "My")]
               ;; for this prefix, we should a mixture of 25 fields and 25 tables
               (is (= 50 (count my-results)))
-              (is (= 25 (-> (filter #(str/starts-with? % "My Field") (map first my-results))
+              (is (= 25 (-> (filter #(str/starts-with? % "My Field") (map :name my-results))
                             count)))
-              (is (= 25 (-> (filter #(str/starts-with? % "My Table") (map first my-results))
+              (is (= 25 (-> (filter #(str/starts-with? % "My Table") (map :name my-results))
                             count))))
             (testing " behaves differently with search and prefix query params"
               (is (= 0 (count (prefix-fn (u/the-id tmp-db) "a"))))
@@ -1589,9 +1592,9 @@
         (mt/with-temp [:model/Card       card-1     (card-with-native-query "Maz Quote Views Per Month" :collection_id (:id collection))
                        :model/Card       card-2     (card-with-native-query "Maz Quote Views Per Day" :type :model)
                        :model/Card       card-3     (card-with-native-query "Maz Quote Views Per Day")]
-          (let [card->result {card-1 (assoc (select-keys card-1 [:id :name]) :type "question", :collection_name (:name collection))
-                              card-2 (assoc (select-keys card-2 [:id :name]) :type "model", :collection_name nil)
-                              card-3 (assoc (select-keys card-3 [:id :name]) :type "question", :collection_name nil)}]
+          (let [card->result {card-1 (assoc (select-keys card-1 [:id :name]) :detail "Question in Maz Analytics")
+                              card-2 (assoc (select-keys card-2 [:id :name]) :detail "Model in Our analytics")
+                              card-3 (assoc (select-keys card-3 [:id :name]) :detail "Question in Our analytics")}]
             (testing "exclude cards without perms"
               (mt/with-non-admin-groups-no-root-collection-perms
                 (is (= [(card->result card-1)]
@@ -1619,6 +1622,117 @@
                        (mt/user-http-request :rasta :get 403
                                              (format "database/%d/card_autocomplete_suggestions" database-id)
                                              :query "maz")))))))))))
+
+(defn- card-column-suggestions
+  "The response of the card column autocomplete endpoint of the test Database for Rasta."
+  [& params]
+  (apply mt/user-http-request :rasta :get 200
+         (format "database/%d/card-column-autocomplete-suggestions" (mt/id))
+         params))
+
+(deftest card-column-autocomplete-suggestions-match-test
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions"
+    (mt/with-temp [:model/Card {venues-id :id} {:name "My Venues", :dataset_query (mt/mbql-query venues)}
+                   :model/Card {counts-id :id} {:name          "My Counts"
+                                                :dataset_query (mt/mbql-query venues {:aggregation [[:count]]
+                                                                                      :breakout    [$category_id]})}]
+      (testing "substring matches anywhere in the name, in any case"
+        (is (= [{:name "LATITUDE", :detail "My Venues DOUBLE PRECISION :type/Latitude"}
+                {:name "LONGITUDE", :detail "My Venues DOUBLE PRECISION :type/Longitude"}]
+               (card-column-suggestions :card-ids venues-id :substring "tUd"))))
+      (testing "prefix matches only the start of the name"
+        (is (= [] (card-column-suggestions :card-ids venues-id :prefix "tud")))
+        (is (= ["LATITUDE"] (map :name (card-column-suggestions :card-ids venues-id :prefix "lat")))))
+      (testing "substring has priority over prefix"
+        (is (= ["LATITUDE"] (map :name (card-column-suggestions :card-ids venues-id :prefix "x" :substring "latit")))))
+      (testing "columns of several cards, including one without a semantic type or a field"
+        (is (= [{:name "CATEGORY_ID", :detail "My Venues INTEGER :type/FK"}
+                {:name "CATEGORY_ID", :detail "My Counts INTEGER :type/FK"}]
+               (card-column-suggestions :card-ids venues-id :card-ids counts-id :substring "category")))
+        (is (=? [{:name "count", :detail #"My Counts :type/\w+.*"}]
+                (card-column-suggestions :card-ids venues-id :card-ids counts-id :substring "count"))))
+      (testing "no cards have no columns"
+        (is (= [] (card-column-suggestions :substring "a"))))
+      (testing "the search is required"
+        (mt/user-http-request :rasta :get 400
+                              (format "database/%d/card-column-autocomplete-suggestions" (mt/id))
+                              :card-ids venues-id)))))
+
+(deftest card-column-autocomplete-suggestions-limit-test
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns at most 50 suggestions"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query   (mt/native-query {:query "SELECT 1"})
+                                              :result_metadata (for [i (range 60)]
+                                                                 {:name         (str "COL_" i)
+                                                                  :display_name (str "Col " i)
+                                                                  :base_type    :type/Integer})}]
+      (is (= 50 (count (card-column-suggestions :card-ids card-id :substring "col")))))))
+
+(deftest card-column-autocomplete-suggestions-without-types-test
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions leaves out types that a column doesn't have"
+    (mt/with-temp [:model/Card {card-id :id} {:name            "My Card"
+                                              :dataset_query   (mt/native-query {:query "SELECT 1"})
+                                              :result_metadata [{:name         "ONE"
+                                                                 :display_name "One"
+                                                                 :base_type    :type/Integer}]}]
+      (is (= [{:name "ONE", :detail "My Card"}]
+             (card-column-suggestions :card-ids card-id :substring "one"))))))
+
+(deftest card-column-autocomplete-suggestions-sql-names-test
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns names that SQL can select from the card"
+    (mt/with-column-remappings [venues.category_id categories.name
+                                venues.price       {1 "Cheap", 2 "OK", 3 "Pricey", 4 "Very pricey"}]
+      (let [query (mt/mbql-query venues
+                    {:joins [{:source-table $$categories
+                              :alias        "Cat"
+                              :fields       :all
+                              :condition    [:= $category_id &Cat.categories.id]}]})]
+        (mt/with-temp [:model/Card {card-id :id, :as card} {:dataset_query   query
+                                                            :result_metadata (-> (mt/user-http-request
+                                                                                  :crowberto :post 202 "dataset" query)
+                                                                                 (get-in [:data :results_metadata :columns]))}]
+          (testing "sanity check: the card's own metadata has remapped columns and other names for the joined columns"
+            (is (some :remapped_from (:result_metadata card)))
+            (is (set/subset? #{"ID_2" "NAME_2"} (into #{} (map :name) (:result_metadata card)))))
+          (let [column-names (into #{}
+                                   (mapcat #(map :name (card-column-suggestions :card-ids card-id :substring %)))
+                                   ["a" "e" "i" "o"])]
+            (is (= #{"ID" "NAME" "CATEGORY_ID" "LATITUDE" "LONGITUDE" "PRICE" "Cat__ID" "Cat__NAME"}
+                   column-names))
+            (doseq [column-name column-names]
+              (testing column-name
+                (is (=? {:status "completed"}
+                        (mt/user-http-request
+                         :crowberto :post 202 "dataset"
+                         (let [tag (str "#" card-id)]
+                           (mt/native-query
+                            {:query         (format "SELECT \"%s\" FROM {{%s}} LIMIT 1" column-name tag)
+                             :template-tags {tag {:id           tag
+                                                  :name         tag
+                                                  :display-name tag
+                                                  :type         :card
+                                                  :card-id      card-id}}})))))))))))))
+
+(deftest card-column-autocomplete-suggestions-permissions-test
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions"
+    (mt/with-temp [:model/Collection {collection-id :id} {}
+                   :model/Card       {hidden-id :id}  {:dataset_query (mt/mbql-query venues), :collection_id collection-id}
+                   :model/Card       {visible-id :id} {:name "Visible", :dataset_query (mt/mbql-query venues)}
+                   :model/Database   {other-db-id :id} {}]
+      (testing "leaves out cards that the user can't read"
+        (mt/with-non-admin-groups-no-collection-perms collection-id
+          (is (= [{:name "PRICE", :detail "Visible INTEGER :type/Category"}]
+                 (card-column-suggestions :card-ids hidden-id :card-ids visible-id :substring "price")))))
+      (testing "leaves out cards of another database"
+        (is (= []
+               (mt/user-http-request :crowberto :get 200
+                                     (format "database/%d/card-column-autocomplete-suggestions" other-db-id)
+                                     :card-ids visible-id :substring "price"))))
+      (testing "requires access to the database"
+        (mt/with-no-data-perms-for-all-users!
+          (is (= "You don't have permissions to do that."
+                 (mt/user-http-request :rasta :get 403
+                                       (format "database/%d/card-column-autocomplete-suggestions" (mt/id))
+                                       :card-ids visible-id :substring "price"))))))))
 
 (driver/register! ::no-nested-query-support
                   :parent :sql-jdbc

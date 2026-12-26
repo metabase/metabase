@@ -3766,6 +3766,9 @@
            driver
            events
            funnysql
+           lib
+           lib.be
+           lib.metadata
            lib.schema
            models
            permissions

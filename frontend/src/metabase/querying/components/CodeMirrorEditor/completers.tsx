@@ -4,26 +4,19 @@ import slugg from "slugg";
 import { t } from "ttag";
 
 import {
-  useLazyGetCardQuery,
-  useLazyGetCardQueryMetadataQuery,
   useLazyListAutocompleteSuggestionsQuery,
   useLazyListCardAutocompleteSuggestionsQuery,
+  useLazyListCardColumnAutocompleteSuggestionsQuery,
   useListSnippetsQuery,
 } from "metabase/api";
-import { selectMetadataProvider } from "metabase/metadata-store";
-import { useStore } from "metabase/redux";
 import { useSetting } from "metabase/settings";
-import { isNotNull } from "metabase/utils/types";
-import * as Lib from "metabase-lib";
-import type { Card, CardId, DatabaseId } from "metabase-types/api";
-
-import { getCardColumnListInfo } from "../DataReference/utils";
+import type { CardId, DatabaseId } from "metabase-types/api";
 
 import { source } from "./language";
-import { getCardAutocompleteResultMeta, matchTagAtCursor } from "./util";
+import { matchTagAtCursor } from "./util";
 
 // Keep this in sync with the limit in the backend code at
-// `autocomplete-suggestions` in src/metabase/warehouses_rest/api.clj
+// `autocomplete-limit` in src/metabase/warehouses_rest/api.clj
 const AUTOCOMPLETE_SUGGESTIONS_LIMIT = 50;
 
 type SchemaCompletionOptions = {
@@ -87,21 +80,18 @@ export function useSchemaCompletion({ databaseId }: SchemaCompletionOptions) {
 
       const seen = new Set();
 
-      const deduped = data.filter(([value]) => {
-        if (seen.has(value)) {
+      const deduped = data.filter(({ name }) => {
+        if (seen.has(name)) {
           return false;
         }
-        seen.add(value);
+        seen.add(name);
         return true;
       });
 
       return {
         from: word.from,
         to: suffix?.to,
-        options: deduped.map(([value, meta]) => ({
-          label: value,
-          detail: meta,
-        })),
+        options: deduped.map(({ name, detail }) => ({ label: name, detail })),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
             // If there are more suggestions than the limit, we want subsequent
@@ -196,9 +186,9 @@ export function useCardTagCompletion({ databaseId }: CardTagCompletionOptions) {
         // -1 because we want to include the # in the autocomplete
         from: tag.content.from - 1,
         to: tag.content.to,
-        options: data.map(({ id, name, type, collection_name }) => ({
+        options: data.map(({ id, name, detail }) => ({
           label: `#${id}-${slugg(name)}`,
-          detail: getCardAutocompleteResultMeta(type, collection_name),
+          detail,
           apply: tag.hasClosingTag
             ? `#${id}-${slugg(name)}`
             : `#${id}-${slugg(name)} }}`,
@@ -219,54 +209,33 @@ export function useCardTagCompletion({ databaseId }: CardTagCompletionOptions) {
 }
 
 type ReferencedCardCompletionOptions = {
+  databaseId?: DatabaseId | null;
   referencedCardIds: CardId[];
 };
 
 // Completes column names of cards referenced in the query through a
 // card tag (eg. `{{ #42-named-card-tag }}`)
 export function useReferencedCardCompletion({
+  databaseId,
   referencedCardIds,
 }: ReferencedCardCompletionOptions) {
-  const store = useStore();
-  const [getCard] = useLazyGetCardQuery();
-  const [getCardQueryMetadata] = useLazyGetCardQueryMetadataQuery();
+  const matchStyle = useSetting("native-query-autocomplete-match-style");
 
-  const getCardColumns = useCallback(async (): Promise<
-    { card: Card; column: Lib.ColumnDisplayInfo }[]
-  > => {
-    const shouldCache = true;
-    const cards = await Promise.all(
-      referencedCardIds.map(async (id) => {
-        const [{ data: card }] = await Promise.all([
-          getCard({ id }, shouldCache),
-          getCardQueryMetadata(id, shouldCache),
-        ]);
-        return card;
-      }),
-    );
-
-    return cards.filter(isNotNull).flatMap((card) => {
-      const metadataProvider = selectMetadataProvider(
-        store.getState(),
-        card.database_id ?? null,
-      );
-      const columnListInfo = getCardColumnListInfo(metadataProvider, card.id);
-      if (columnListInfo == null) {
-        return [];
-      }
-
-      const { query, stageIndex, columns } = columnListInfo;
-      return columns.map((column) => ({
-        card,
-        column: Lib.displayInfo(query, stageIndex, column),
-      }));
-    });
-  }, [referencedCardIds, getCard, getCardQueryMetadata, store]);
+  const [listCardColumnAutocompleteSuggestions] =
+    useLazyListCardColumnAutocompleteSuggestionsQuery();
 
   return useCallback(
     async function completeReferencedCardIdentifiers(
       context: CompletionContext,
     ) {
+      if (
+        matchStyle === "off" ||
+        databaseId == null ||
+        referencedCardIds.length === 0
+      ) {
+        return null;
+      }
+
       const tag = matchTagAtCursor(context.state, {
         allowOpenEnded: true,
         position: context.pos,
@@ -285,24 +254,41 @@ export function useReferencedCardCompletion({
 
       const suffix = matchAfter(context, /\w+/);
 
-      const results = await getCardColumns();
-      if (results.length === 0) {
+      const shouldCache = true;
+      const { data } = await listCardColumnAutocompleteSuggestions(
+        {
+          databaseId,
+          cardIds: referencedCardIds,
+          [matchStyle]: word.text,
+        },
+        shouldCache,
+      );
+      if (!data || data.length === 0) {
         return null;
       }
 
       return {
         from: word.from,
         to: suffix?.to,
+        options: data.map(({ name, detail }) => ({ label: name, detail })),
         validFor(text: string) {
+          if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
+            // If there are more suggestions than the limit, we want subsequent
+            // edits to fetch more completions because we can't assume that we've seen all
+            // suggestions
+            return false;
+          }
+
           return text.startsWith(word.text);
         },
-        options: results.map(({ card, column }) => ({
-          label: column.name,
-          detail: [card.name, column.databaseType].filter(isNotNull).join(" "),
-        })),
       };
     },
-    [getCardColumns],
+    [
+      databaseId,
+      matchStyle,
+      referencedCardIds,
+      listCardColumnAutocompleteSuggestions,
+    ],
   );
 }
 

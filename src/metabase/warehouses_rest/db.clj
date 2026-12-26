@@ -153,6 +153,17 @@
                          [(u/qualified-key (t2/table-name :model/Card) :id) :desc]] ; sort by most recently created after sorting by type
               :limit    50}))
 
+(mu/defn autocomplete-column-cards
+  "The Cards with `card-ids` in the Database with `database-id`, in id order, with the columns needed to check
+  permissions and label their columns."
+  [database-id :- ::lib.schema.id/database
+   card-ids    :- [:maybe [:sequential ::lib.schema.id/card]]]
+  (when (seq card-ids)
+    (t2/select [:model/Card :id :type :database_id :name :collection_id]
+               :id          [:in card-ids]
+               :database_id database-id
+               {:order-by [[:id :asc]]})))
+
 (mu/defn autocomplete-fields
   "Up to `limit` name, type, id, and Table of the active, non-sensitive Fields of active Tables of the Database with
   `database-id` whose lower-cased name matches the SQL LIKE `like-pattern` (a Honey SQL LIKE right-hand side, see
@@ -164,7 +175,7 @@
   ;; adding a index on `lower(metabase_field.name)` for ordering (trgm index having on impact on queries with index).
   ;; Pgsql now has an index on that (see migration `v49.2023-01-24T12:00:00`) as other dbms do not support indexes on
   ;; expressions.
-  (t2/select [:model/Field :name :base_type :semantic_type :id :table_id [:table.name :table_name]]
+  (t2/select [:model/Field :name :database_type :semantic_type :id :table_id [:table.name :table_name]]
              (u/qualified-key (t2/table-name :model/Field) :active)          true
              (u/qualified-key (t2/table-name :model/Field) :visibility_type) [:not-in ["sensitive" "retired"]]
              :table.db_id                    database-id

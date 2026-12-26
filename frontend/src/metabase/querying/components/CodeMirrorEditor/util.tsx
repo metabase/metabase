@@ -7,7 +7,7 @@ import { getEngineNativeType } from "metabase/databases/utils/engine";
 import { METAKEY } from "metabase/utils/browser";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import type { CardId, CardType } from "metabase-types/api";
+import type { CardId } from "metabase-types/api";
 
 import type { Location, SelectionRange as Range } from "../../editor/types";
 
@@ -40,26 +40,6 @@ export function convertSelectionToRange(
     end: convertIndexToPosition(value, selection.to),
   };
 }
-
-export const getCardAutocompleteResultMeta = (
-  type: CardType,
-  collectionName: string | null,
-) => {
-  const collection = collectionName ?? t`Our analytics`;
-  if (type === "question") {
-    return t`Question in ${collection}`;
-  }
-
-  if (type === "model") {
-    return t`Model in ${collection}`;
-  }
-
-  if (type === "metric") {
-    return t`Metric in ${collection}`;
-  }
-
-  throw new Error(`Unknown question.type(): ${type}`);
-};
 
 export type TagMatch = {
   type: "variable" | "snippet" | "card";

@@ -1,5 +1,11 @@
-import type { CardType } from "./card";
+import type { CardId } from "./card";
 import type { DatabaseId } from "./database";
+
+export type AutocompleteSuggestion = {
+  id?: CardId; // only for cards
+  name: string;
+  detail: string;
+};
 
 export type AutocompleteRequest = {
   databaseId: DatabaseId;
@@ -7,16 +13,14 @@ export type AutocompleteRequest = {
   substring?: string;
 };
 
-export type AutocompleteSuggestion = [string, string];
-
 export type CardAutocompleteRequest = {
   databaseId: DatabaseId;
   query: string;
 };
 
-export type CardAutocompleteSuggestion = {
-  id: number;
-  name: string;
-  type: CardType;
-  collection_name: string | null;
+export type CardColumnAutocompleteRequest = {
+  databaseId: DatabaseId;
+  cardIds: CardId[];
+  prefix?: string;
+  substring?: string;
 };

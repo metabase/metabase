@@ -226,6 +226,13 @@ nav: false
   question's id. Clients that pass the returned id to endpoints that accept only models, such as
   `POST /api/model-index`, must first turn the question into a model with `PUT /api/card/:id` and `"type": "model"`.
 
+- The SQL autocomplete endpoints now return the same kind of suggestion: an object with a `name` and a `detail`. The
+  `detail` is text to show next to the name.
+  - `GET /api/database/:id/autocomplete_suggestions` returned `[name, detail]` arrays. The `detail` of a field now has
+    the field's database type, such as `INTEGER`, instead of its base type, such as `:type/Integer`.
+  - `GET /api/database/:id/card_autocomplete_suggestions` no longer returns `type` and `collection_name`. The `detail`
+    describes both, such as `Model in Our analytics`. It still returns `id` and `name`.
+
 ## Metabase 0.66.4
 
 - `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/ee/<type>-test/:id/run`,

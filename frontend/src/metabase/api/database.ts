@@ -2,7 +2,7 @@ import type {
   AutocompleteRequest,
   AutocompleteSuggestion,
   CardAutocompleteRequest,
-  CardAutocompleteSuggestion,
+  CardColumnAutocompleteRequest,
   CreateDatabaseRequest,
   Database,
   DatabaseAnonymousReach,
@@ -307,13 +307,24 @@ export const databaseApi = Api.injectEndpoints({
       providesTags: () => provideAutocompleteSuggestionListTags(),
     }),
     listCardAutocompleteSuggestions: builder.query<
-      CardAutocompleteSuggestion[],
+      AutocompleteSuggestion[],
       CardAutocompleteRequest
     >({
       query: ({ databaseId, ...params }) => ({
         method: "GET",
         url: `/api/database/${databaseId}/card_autocomplete_suggestions`,
         params,
+      }),
+      providesTags: () => provideCardAutocompleteSuggestionListTags(),
+    }),
+    listCardColumnAutocompleteSuggestions: builder.query<
+      AutocompleteSuggestion[],
+      CardColumnAutocompleteRequest
+    >({
+      query: ({ databaseId, cardIds, ...params }) => ({
+        method: "GET",
+        url: `/api/database/${databaseId}/card-column-autocomplete-suggestions`,
+        params: { ...params, "card-ids": cardIds },
       }),
       providesTags: () => provideCardAutocompleteSuggestionListTags(),
     }),
@@ -352,4 +363,5 @@ export const {
   useAddSampleDatabaseMutation,
   useListCardAutocompleteSuggestionsQuery,
   useLazyListCardAutocompleteSuggestionsQuery,
+  useLazyListCardColumnAutocompleteSuggestionsQuery,
 } = databaseApi;
