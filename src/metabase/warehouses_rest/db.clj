@@ -84,8 +84,8 @@
 
 (mu/defn autocomplete-tables
   "Up to `limit` id, Database id, schema, and name rows of the active, visible Tables of the Database with
-  `database-id` whose lower-cased name matches the SQL LIKE `like-pattern` (a Honey SQL LIKE right-hand side, see
-  `metabase.util.honey-sql-2/like-substring`/`like-prefix`), in name order."
+  `database-id` whose lower-cased name matches `like-pattern` (a `LIKE` right-hand side, see
+  [[funnysql.util/like-substring]] and [[funnysql.util/like-prefix]]), in name order."
   [database-id  :- ::lib.schema.id/database
    like-pattern :- [:or :string vector?]
    limit        :- ms/PositiveInt]
@@ -165,8 +165,8 @@
 
 (mu/defn autocomplete-fields
   "The name, database type, id, Table id and Table name of up to `limit` active, non-sensitive Fields of active Tables
-  of the Database with `database-id` whose lower-cased name matches the SQL LIKE `like-pattern` (a Honey SQL LIKE
-  right-hand side, see `metabase.util.honey-sql-2/like-substring`/`like-prefix`), in field then table name order."
+  of the Database with `database-id` whose lower-cased name matches `like-pattern` (a `LIKE` right-hand side, see
+  [[funnysql.util/like-substring]] and [[funnysql.util/like-prefix]]), in field then table name order."
   [database-id  :- ::lib.schema.id/database
    like-pattern :- [:or :string vector?]
    limit        :- ms/PositiveInt]
