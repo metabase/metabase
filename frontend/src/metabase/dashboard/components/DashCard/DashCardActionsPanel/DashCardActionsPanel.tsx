@@ -11,7 +11,7 @@ import {
   supportsInlineParameters,
 } from "metabase/dashboard/utils";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import { Box, Icon } from "metabase/ui";
+import { Box, Icon, UnstyledButton } from "metabase/ui";
 import {
   isQuestionDashCard,
   isVirtualDashCard,
@@ -31,6 +31,7 @@ import type {
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 import { canEditQuestion } from "../DashCardMenu/utils";
+import { canShowQueryRecency } from "../utils";
 
 import { ActionSettingsButtonConnected } from "./ActionSettingsButton/ActionSettingsButton";
 import { ChartSettingsButton } from "./ChartSettingsButton/ChartSettingsButton";
@@ -142,6 +143,32 @@ function DashCardActionsPanelInner({
         onClose={() => setIsDashCardTabMenuOpen(false)}
         onOpen={() => setIsDashCardTabMenuOpen(true)}
       />,
+    );
+  }
+
+  if (dashcard && canShowQueryRecency(dashcard, series)) {
+    const showQueryRecency =
+      dashcard.visualization_settings?.["card.show_query_recency"] === true;
+    const label = t`Show query timestamp`;
+
+    buttons.push(
+      <DashCardActionButton
+        key="query-recency"
+        as={UnstyledButton}
+        aria-label={label}
+        aria-pressed={showQueryRecency}
+        tooltip={label}
+        onClick={() =>
+          handleOnUpdateVisualizationSettings({
+            "card.show_query_recency": !showQueryRecency,
+          })
+        }
+      >
+        <DashCardActionButton.Icon
+          name="time_history"
+          c={showQueryRecency ? "brand" : undefined}
+        />
+      </DashCardActionButton>,
     );
   }
 

@@ -1,10 +1,12 @@
 import type { MouseEvent } from "react";
 
 import { getVirtualCardType } from "metabase/dashboard/utils";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 import type {
   BaseDashboardCard,
   Card,
   DashCardDataSeries,
+  DashCardSeries,
   DashCardSeriesItem,
   VisualizerColumnValueSource,
   VisualizerDataSourceId,
@@ -21,6 +23,14 @@ const VIZ_WITH_CUSTOM_MAPPING_UI = ["heading", "placeholder"];
 /** Keeps a click on an interactive element inside a dashcard from starting a grid drag. */
 export function preventDragOrInputFocus(event: MouseEvent) {
   event.stopPropagation();
+}
+
+/** A single timestamp can describe a card with one underlying query. */
+export function canShowQueryRecency(
+  dashcard: BaseDashboardCard,
+  series: DashCardSeries,
+) {
+  return isQuestionDashCard(dashcard) && series.length === 1;
 }
 
 export function shouldShowParameterMapper({

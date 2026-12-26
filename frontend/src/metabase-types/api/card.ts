@@ -349,6 +349,9 @@ export type ColumnSettings = TimeOnlyOptions & {
  * result column names.
  */
 export type VisualizationSettings = {
+  /** Show the query or cache timestamp on a dashboard card. */
+  "card.show_query_recency"?: boolean;
+
   /** Show value labels directly on supported chart marks. */
   "graph.show_values"?: boolean;
 

@@ -9,6 +9,16 @@
   border-radius: inherit;
 }
 
+.WithQueryRecency {
+  display: flex;
+  flex-direction: column;
+
+  .Visualization {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+}
+
 .VirtualDashCardOverlayText {
   color: var(--mb-color-text-secondary);
 }
