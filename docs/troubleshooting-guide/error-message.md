@@ -21,6 +21,7 @@ For example, this SQL error tells you that the function `DATEFROMPARTS` does not
 
 ## Questions and dashboards
 
+- [Sorry, you don't have permission to see this card](./cant-see-results.md).
 - [Your question took too long](./timeout.md).
 - [Still waiting...](./my-dashboard-is-slow.md).
 

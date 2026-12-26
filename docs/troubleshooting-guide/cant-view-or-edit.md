@@ -15,19 +15,9 @@ summary: Figure out why you can't see or change a question, dashboard, or dashbo
 
 ## Can't view cards on a dashboard
 
-1. Check the collections where each question (or card) on the dashboard is saved.
-2. If a saved question is in a collection that you don't have access to, you'll need to ask someone with edit access to the collection to:
-   - Grant you permission to the collection.
-   - Or, to move the saved question to a collection that you have permissions to.
-3. If the steps above don't solve your problem, ask your Metabase admin if you have [permission to the database that's used by the question](../permissions/data.md#blocked-view-data-permission).
+You can have access to a dashboard without having access to all of its cards. For example, a card's question might be saved in someone's personal collection.
 
-**Explanation**
-
-Moving a dashboard to a different collection doesn't move the dashboard's questions into that collection.
-
-If the saved questions are stored in a restricted collection (such as someone's personal folder), then other groups won't be able to view those cards.
-
-Someone with edit permissions (your Metabase admin is probably a safe bet) will need to move those questions into a collection that you have permissions to.
+Ask your Metabase admin to check your permissions. Admins can follow the steps in [Someone can't see a question's results](./cant-see-results.md).
 
 ## Related problems
 
