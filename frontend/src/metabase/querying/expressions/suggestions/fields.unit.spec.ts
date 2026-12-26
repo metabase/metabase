@@ -5,6 +5,7 @@ import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
+import type { Field } from "metabase-types/api";
 import {
   createMockDatabase,
   createMockField,
@@ -18,8 +19,12 @@ import { queryWithAggregation, sharedProvider } from "../test/shared";
 import { complete } from "./__support__";
 import { suggestFields } from "./fields";
 
+type SetupOpts = {
+  fields?: Field[];
+};
+
 describe("suggestFields", () => {
-  function setup() {
+  function setup({ fields }: SetupOpts = {}) {
     const NAME = createMockField({
       id: 1,
       name: "NAME",
@@ -43,7 +48,7 @@ describe("suggestFields", () => {
     });
 
     const TABLE = createMockTable({
-      fields: [NAME, EMAIL, SEATS],
+      fields: fields ?? [NAME, EMAIL, SEATS],
     });
 
     const DATABASE = createMockDatabase({
@@ -176,6 +181,27 @@ describe("suggestFields", () => {
     const complete = setup();
     const results = complete("[Em|a]");
     expect(results).toEqual({ ...RESULTS, to: 5 });
+  });
+
+  it("should highlight a long name once when typing more than 32 characters of it", () => {
+    const complete = setup({
+      fields: [
+        createMockField({
+          name: "SHIPPING_POSTAL_CODE",
+          display_name: "Customer shipping address postal code",
+          base_type: "type/String",
+        }),
+      ],
+    });
+    const results = complete("Customer shipping address postal cod|");
+    expect(results).toMatchObject({
+      options: [
+        {
+          displayLabel: "Customer shipping address postal code",
+          matches: [[0, 35]],
+        },
+      ],
+    });
   });
 
   it("should suggest foreign fields", () => {
