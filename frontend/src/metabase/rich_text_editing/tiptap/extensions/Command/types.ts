@@ -7,6 +7,7 @@ export interface CommandOption {
   icon?: IconName;
   text?: string;
   label: string;
+  aliases?: string[];
   command: string;
   isAllowedAtPosition?: (editor: Editor) => boolean;
 }

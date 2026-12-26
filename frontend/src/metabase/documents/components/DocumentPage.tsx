@@ -282,6 +282,7 @@ export const DocumentPage = () => {
                     editable={canWrite && !isSaving}
                     isLoading={isDocumentLoading}
                     editorContainerRef={editorContainerRef}
+                    withBlockInsertMenu
                   />
                 </Box>
               </ScrollContainerProvider>

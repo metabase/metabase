@@ -2,7 +2,7 @@ import { t } from "ttag";
 
 import type { EditorCapabilities } from "metabase/rich_text_editing/tiptap/EditorHost";
 
-import type { CommandSection } from "./types";
+import type { CommandOption, CommandSection } from "./types";
 
 export type MetabotCommandConfig = {
   name: string;
@@ -50,26 +50,31 @@ export const getAllCommandSections = (
         {
           text: "H1",
           label: t`Heading 1`,
+          aliases: ["h1"],
           command: "heading1",
         },
         {
           text: "H2",
           label: t`Heading 2`,
+          aliases: ["h2"],
           command: "heading2",
         },
         {
           text: "H3",
           label: t`Heading 3`,
+          aliases: ["h3"],
           command: "heading3",
         },
         {
           icon: "list",
           label: t`Bullet list`,
+          aliases: ["ul"],
           command: "bulletList",
         },
         {
           icon: "ordered_list",
           label: t`Numbered list`,
+          aliases: ["ol"],
           command: "orderedList",
         },
         {
@@ -85,4 +90,12 @@ export const getAllCommandSections = (
       ],
     },
   ];
+};
+
+export const isCommandOptionMatch = (option: CommandOption, query: string) => {
+  const lowerQuery = query.toLowerCase();
+  return (
+    option.label.toLowerCase().includes(lowerQuery) ||
+    (option.aliases ?? []).some((alias) => alias.startsWith(lowerQuery))
+  );
 };

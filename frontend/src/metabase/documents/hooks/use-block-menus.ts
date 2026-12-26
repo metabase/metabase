@@ -6,7 +6,6 @@ import { useEffect, useState } from "react";
 
 import { useSelector } from "metabase/redux";
 import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
-import { documentWithAnchor } from "metabase/urls";
 import { isWithinIframe } from "metabase/utils/iframe";
 
 interface UseBlockMenusOptions {
@@ -20,7 +19,7 @@ interface UseBlockMenusOptions {
 }
 
 /**
- * Shared hook for block-level floating menus (anchor links on left, comments on right).
+ * Shared hook for the block-level floating comments menu.
  * Used by Heading, Paragraph, Blockquote, BulletList, OrderedList, and CodeBlock node views.
  */
 export function useBlockMenus({
@@ -59,14 +58,6 @@ export function useBlockMenus({
       open: floatingOpen,
     });
 
-  const { refs: anchorRefs, floatingStyles: anchorFloatingStyles } =
-    useFloating({
-      placement: "left",
-      whileElementsMounted: autoUpdate,
-      strategy: "fixed",
-      open: floatingOpen,
-    });
-
   useEffect(() => {
     if (!rendered) {
       setRendered(true);
@@ -83,14 +74,12 @@ export function useBlockMenus({
     isTopLevelBlock &&
     !isWithinIframe() &&
     hasContent;
-  const anchorUrl = document ? documentWithAnchor(document, _id) : "";
 
   // Merges the viewport IntersectionObserver ref with the floating-ui
-  // reference setters into a single stable callback ref.
+  // reference setter into a single stable callback ref.
   const setReferenceElement = useMergedRef<HTMLElement>(
     viewportRef,
     commentsRefs.setReference,
-    anchorRefs.setReference,
   );
 
   return {
@@ -102,12 +91,9 @@ export function useBlockMenus({
     unresolvedCommentsCount,
     document,
     shouldShowMenus,
-    anchorUrl,
     setReferenceElement,
     commentsRefs,
     commentsFloatingStyles,
-    anchorRefs,
-    anchorFloatingStyles,
   };
 }
 

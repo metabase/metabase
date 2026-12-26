@@ -125,6 +125,8 @@ type SetupProps = {
   recentItems?: RecentItem[];
   searchItems?: SearchResult[];
   newQuestionModals?: NewQuestionModals;
+  isInSupportingText?: boolean;
+  insertsNewBlock?: boolean;
 };
 
 const TEST_NEW_QUESTION_MODALS = {
@@ -150,6 +152,8 @@ const setup = ({
   recentItems = RECENT_ITEMS,
   searchItems = SEARCH_ITEMS,
   newQuestionModals = TEST_NEW_QUESTION_MODALS,
+  isInSupportingText = false,
+  insertsNewBlock,
 }: SetupProps = {}) => {
   const ref = createRef<CommandSuggestionRef>();
   const command = jest.fn();
@@ -159,7 +163,9 @@ const setup = ({
       focus: jest.fn(),
     },
     schema: { nodes: {} },
-    isActive: jest.fn(),
+    isActive: jest.fn(
+      (name: string) => isInSupportingText && name === "supportingText",
+    ),
   };
 
   setupSearchEndpoints(searchItems);
@@ -178,6 +184,7 @@ const setup = ({
       metabotCommand={metabotCommand}
       newQuestionOptions={newQuestionOptions}
       newQuestionModals={newQuestionModals}
+      insertsNewBlock={insertsNewBlock}
     />,
     { storeInitialState: createMockState({ settings: mockSettings({}) }) },
   );
@@ -508,6 +515,40 @@ describe("CommandSuggestion", () => {
         expect(await screen.findByText("Ask Ada")).toBeInTheDocument();
         await expectStandardCommandsToBePresent();
       });
+    });
+  });
+
+  describe("selection in the supporting text of a chart", () => {
+    it("does not offer a chart or Metabot at the selection", async () => {
+      setup({
+        isInSupportingText: true,
+        metabotCommand: { name: "Metabot" },
+      });
+
+      expect(
+        await screen.findByRole("option", { name: "Link" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("option", { name: "Chart" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("option", { name: "Ask Metabot" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers all commands when the pick goes into a new block", async () => {
+      setup({
+        isInSupportingText: true,
+        insertsNewBlock: true,
+        metabotCommand: { name: "Metabot" },
+      });
+
+      expect(
+        await screen.findByRole("option", { name: "Chart" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("option", { name: "Ask Metabot" }),
+      ).toBeInTheDocument();
     });
   });
 
