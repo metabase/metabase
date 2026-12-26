@@ -5,8 +5,10 @@
    [metabase.lib-metric.ast.build :as ast.build]
    [metabase.lib-metric.ast.schema :as ast.schema]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.util.malli.registry :as mr]))
 
 ;;; -------------------------------------------------- Test Data --------------------------------------------------
@@ -55,26 +57,28 @@
 
 ;; A metadata provider that wraps meta/metadata-provider but also serves metric/measure metadata
 (defn- make-test-provider
-  "Create a metadata provider that delegates to meta/metadata-provider for table/column queries
-   and returns test metric/measure metadata for metric/measure queries."
-  [metric-metadata measure-metadata]
-  (reify lib.metadata.protocols/MetadataProvider
-    (metadatas [_this metadata-spec]
-      (case (:lib/type metadata-spec)
-        :metadata/metric
-        (if (contains? (:id metadata-spec) (:id metric-metadata))
-          [metric-metadata]
-          [])
-        :metadata/measure
-        (if (and measure-metadata (contains? (:id metadata-spec) (:id measure-metadata)))
-          [measure-metadata]
-          [])
-        ;; Delegate to base provider for everything else
-        (lib.metadata.protocols/metadatas meta/metadata-provider metadata-spec)))
-    (database [_this]
-      (lib.metadata.protocols/database meta/metadata-provider))
-    (setting [_this setting-key]
-      (lib.metadata.protocols/setting meta/metadata-provider setting-key))))
+  "Create a metadata provider that delegates to `base-provider` (default meta/metadata-provider) for
+   table/column queries and returns test metric/measure metadata for metric/measure queries."
+  ([metric-metadata measure-metadata]
+   (make-test-provider meta/metadata-provider metric-metadata measure-metadata))
+  ([base-provider metric-metadata measure-metadata]
+   (reify lib.metadata.protocols/MetadataProvider
+     (metadatas [_this metadata-spec]
+       (case (:lib/type metadata-spec)
+         :metadata/metric
+         (if (contains? (:id metadata-spec) (:id metric-metadata))
+           [metric-metadata]
+           [])
+         :metadata/measure
+         (if (and measure-metadata (contains? (:id metadata-spec) (:id measure-metadata)))
+           [measure-metadata]
+           [])
+         ;; Delegate to base provider for everything else
+         (lib.metadata.protocols/metadatas base-provider metadata-spec)))
+     (database [_this]
+       (lib.metadata.protocols/database base-provider))
+     (setting [_this setting-key]
+       (lib.metadata.protocols/setting base-provider setting-key)))))
 
 (defn- sample-definition []
   {:lib/type          :metric/definition
@@ -172,6 +176,24 @@
       (is (= :source/measure (get-in ast [:expression :ast :source :node/type]))))
     (testing "extracts sum aggregation"
       (is (= :aggregation/sum (get-in ast [:expression :ast :source :aggregation :node/type]))))))
+
+(deftest ^:parallel from-definition-metric-on-card-without-table-id-test
+  (testing "a metric on a model with no :table-id reads from the card and has no :base-table (#89704)"
+    (let [card-mp (lib.tu/metadata-provider-with-card-from-query
+                   meta/metadata-provider
+                   1
+                   (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                   {:type :model})
+          metric  (assoc (sample-metric-metadata)
+                         :dataset-query (-> (lib/query card-mp (lib.metadata/card card-mp 1))
+                                            (lib/aggregate (lib/count))))
+          ast     (ast.build/from-definition
+                   (assoc (sample-definition) :metadata-provider (make-test-provider card-mp metric nil)))
+          source  (get-in ast [:expression :ast :source])]
+      (is (nil? (:table-id metric)))
+      (is (nil? (me/humanize (mr/explain ::ast.schema/ast ast))))
+      (is (= 1 (:source-card-id source)))
+      (is (not (contains? source :base-table))))))
 
 (deftest ^:parallel aggregation-preserves-source-field-test
   (testing "aggregation field refs with :source-field (implicit join) carry it through to the column node"
