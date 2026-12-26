@@ -207,6 +207,17 @@
                                     (lib.options/with-options {}))
                           "Doohickey"]]))))
 
+(deftest ^:parallel underlying-records-distinct-where-test
+  (testing "Drilling into DistinctIf filters by both the breakout and the condition (#90605)"
+    (let [products (lib/distinct-where (meta/field-metadata :orders :product-id)
+                                       (lib/> (meta/field-metadata :orders :total) 100))
+          query    (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                       (lib/aggregate (lib/with-expression-name products "Products in large orders"))
+                       (lib/breakout (meta/field-metadata :products :category)))]
+      (underlying-state query 0 15 ["Doohickey"]
+                        (constantly [[:= {} [:field {} (meta/id :products :category)] "Doohickey"]
+                                     [:> {} [:field {} (meta/id :orders :total)] 100]])))))
+
 (deftest ^:parallel underlying-records-apply-test-count-where-79023
   ;; Direct reproduction of #79023: a pivot table summarized with a
   ;; `CountIf([Source] = "Invite")` aggregation and broken out by a dimension.
