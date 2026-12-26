@@ -125,12 +125,33 @@ jobs:
         uses: ./.github/actions/prepare-frontend
         with:
           node-version: "${{ needs.setup.outputs.node_version || '22' }}"
+      - name: Font subset cache spec
+        id: font-subsets-spec
+        if: inputs.commit == '' && !contains(github.ref, 'release-x')
+        run: .github/scripts/cache-keys.sh font-subsets >> "$GITHUB_OUTPUT"
+      - name: Restore generated font subsets
+        id: font-subsets
+        if: steps.font-subsets-spec.outputs.font-subsets-key != ''
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.font-subsets-spec.outputs.font-subsets-path }}
+          key: ${{ steps.font-subsets-spec.outputs.font-subsets-key }}
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
         with:
           java-version: "${{ needs.setup.outputs.java_version || 25 }}"
       - name: Build
         run: ./bin/build.sh
+      # Only the EE trunk build saves the shared cache to avoid duplicate uploads.
+      - name: Save generated font subsets
+        if: >-
+          matrix.edition == 'ee' && github.repository == 'metabase/metabase' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/master' && steps.font-subsets-spec.outputs.font-subsets-key != '' &&
+          steps.font-subsets.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.font-subsets-spec.outputs.font-subsets-path }}
+          key: ${{ steps.font-subsets-spec.outputs.font-subsets-key }}
       - name: Upload bundle stats
         if: ${{ matrix.edition == 'ee' && env.EMIT_BUNDLE_STATS == 'true' }}
         continue-on-error: true

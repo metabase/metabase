@@ -14,6 +14,7 @@ const { resolve } = require("path");
 const path = require("path");
 
 const postcssConfig = require("./postcss.config.js");
+const { browserslist } = require("./package.json");
 
 const {
   LICENSE_TEXT,
@@ -32,11 +33,15 @@ const {
   getBannerOptions,
 } = require("./frontend/build/shared/rspack/get-banner-options");
 const {
+  JSON_SOURCE_MAP_RULE,
+} = require("./frontend/build/shared/rspack/json-source-map-rule");
+const {
   FONT_FACES_RULE,
   FONT_FACES_VIRTUAL_MODULE,
   fontAssetName,
 } = require("./frontend/build/shared/rspack/fonts");
 const { SVGO_CONFIG } = require("./frontend/build/shared/rspack/svgo-config");
+const { SWC_LOADER } = require("./frontend/build/shared/rspack/swc-loader");
 const {
   COMPRESSION_CONFIG,
 } = require("./frontend/build/shared/rspack/compression");
@@ -124,16 +129,24 @@ const config = {
   module: {
     rules: [
       SIDE_EFFECT_FREE_RULE,
+      ...(IS_DEV_MODE ? [JSON_SOURCE_MAP_RULE] : []),
       {
         test: /\.(tsx?|jsx?)$/,
         exclude: /node_modules|cljs/,
+        // Keep the existing transform for dev and instrumented builds.
         use: [
-          {
-            loader: "babel-loader",
-            options: {
-              cacheDirectory: BABEL_CONFIG.cacheDirectory,
-            },
-          },
+          IS_DEV_MODE || process.env.INSTRUMENT_COVERAGE === "true"
+            ? {
+                loader: "babel-loader",
+                options: { cacheDirectory: BABEL_CONFIG.cacheDirectory },
+              }
+            : {
+                ...SWC_LOADER,
+                options: {
+                  ...SWC_LOADER.options,
+                  env: { targets: browserslist },
+                },
+              },
         ],
       },
       {
@@ -207,12 +220,16 @@ const config = {
         ],
       },
 
-      {
-        test: /\.js$/,
-        exclude: /node_modules/,
-        enforce: "pre",
-        use: ["source-map-loader"],
-      },
+      ...(IS_DEV_MODE
+        ? [
+            {
+              test: /\.js$/,
+              exclude: /node_modules/,
+              enforce: "pre",
+              use: ["source-map-loader"],
+            },
+          ]
+        : []),
 
       {
         test: /\.svg/,
