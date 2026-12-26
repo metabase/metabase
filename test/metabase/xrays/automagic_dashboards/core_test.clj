@@ -413,6 +413,43 @@
                          (ex-message e))))
                   (:name card)))))))))
 
+(deftest internal-remap-column-of-model-generates-runnable-cards-test
+  (testing "X-ray of a model makes no card from an internal remap column, which a query on the model can't reference"
+    (mt/with-temp [:model/Dimension   _ {:field_id (mt/id :venues :price), :name "Country", :type :internal}
+                   :model/FieldValues _ {:field_id              (mt/id :venues :price)
+                                         :values                [1 2 3 4]
+                                         :human_readable_values ["US" "FR" "DE" "CA"]}]
+      (let [mp    (mt/metadata-provider)
+            query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+        (mt/with-temp [:model/Card {model-id :id} (assoc (mt/card-with-source-metadata-for-query query) :type :model)]
+          (mt/with-test-user :crowberto
+            (let [model     (t2/select-one :model/Card :id model-id)
+                  dashboard (magic/automagic-analysis model {})
+                  cards     (into [] (comp (keep :card) (filter :dataset_query)) (:dashcards dashboard))]
+              (is (some #(= "Country" (:name %)) (:result_metadata model)))
+              (is (seq cards))
+              (doseq [card cards]
+                (is (= :completed
+                       (try
+                         (:status (qp/process-query (lib-be/normalize-query (:dataset_query card))))
+                         (catch Exception e
+                           (ex-message e))))
+                    (:name card))))))))))
+
+(deftest external-remap-column-of-model-is-not-a-dimension-test
+  (testing "X-ray of a model makes no card from an external remap column, which a query on the model doesn't return"
+    (mt/with-column-remappings [orders.product_id products.category]
+      (let [mp    (mt/metadata-provider)
+            query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+        (mt/with-temp [:model/Card {model-id :id} (assoc (mt/card-with-source-metadata-for-query query) :type :model)]
+          (mt/with-test-user :crowberto
+            (let [model       (t2/select-one :model/Card :id model-id)
+                  remap-label (some #(when (:remapped_from %) (:display_name %)) (:result_metadata model))
+                  card-names  (into [] (keep (comp :name :card)) (:dashcards (magic/automagic-analysis model {})))]
+              (is (some? remap-label))
+              (is (seq card-names))
+              (is (not-any? #(str/includes? % remap-label) card-names)))))))))
+
 (deftest ensure-field-dimension-bindings-test
   (testing "A very simple card with two plain fields should return the singe assigned dimension for each field."
     (mt/dataset test-data

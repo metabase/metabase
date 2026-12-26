@@ -1505,6 +1505,7 @@
  [metabase.lib.card
   ->card-metadata-columns
   card->underlying-query
+  card-returned-columns
   model-preserved-keys]
  [lib.column-group
   columns-group-columns

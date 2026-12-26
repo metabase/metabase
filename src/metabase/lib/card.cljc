@@ -273,7 +273,9 @@
              result-cols)))))
 
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]
-  "Get a normalized version of the saved metadata associated with Card metadata."
+  "Get a normalized version of the saved metadata associated with Card metadata: the columns that a query that uses the
+  Card as its source returns. The saved metadata can also have the columns that remappings add to the Card's own
+  results; those are left out."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    card                  :- ::lib.schema.metadata/card]
   (when-not (contains? *card-metadata-columns-card-ids* (:id card))
@@ -296,7 +298,8 @@
                ;; do not truncate the desired column aliases coming back in card metadata, if the query returns a
                ;; 'crazy long' column name then we need to use that in the next stage.
                ;; See [[metabase.lib.card-test/propagate-crazy-long-identifiers-from-card-metadata-test]]
-               (lib.field.util/add-source-and-desired-aliases-xform metadata-providerable (lib.util.unique-name-generator/non-truncating-unique-name-generator))
+               (comp (lib.field.util/add-source-and-desired-aliases-xform metadata-providerable (lib.util.unique-name-generator/non-truncating-unique-name-generator))
+                     (remove :remapped-from))
                (cond-> result-cols
                  (seq model-cols) (merge-model-metadata model-cols {:native-model? native-model?}))))))))
 

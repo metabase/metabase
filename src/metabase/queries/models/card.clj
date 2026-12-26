@@ -519,12 +519,13 @@
   [[update-cards!]] resets those of archived cards."
   [cards+changes]
   (let [targets (into {}
-                      (keep (fn [[{:keys [id database_id]} changes]]
+                      (keep (fn [[{:keys [id database_id] :as card} changes]]
                               (when (and (contains? changes :result_metadata) (not (:archived changes)))
                                 [id (when-let [result-metadata (:result_metadata changes)]
-                                      (lib/->card-metadata-columns
+                                      (lib/card-returned-columns
                                        (lib-be/application-database-metadata-provider database_id)
-                                       result-metadata))])))
+                                       (lib-be/instance->metadata (assoc card :result_metadata result-metadata)
+                                                                  :metadata/card)))])))
                       cards+changes)]
     (when (seq targets)
       (reset-values-sources!

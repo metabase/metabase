@@ -661,6 +661,29 @@
                   :lib/desired-column-alias "Total_number_of_people_from_each_state_separated_by_00028d48"}]
                 (lib/returned-columns query 1)))))))
 
+(deftest ^:parallel card-returned-columns-without-remapped-columns-test
+  (testing "the columns that remappings add to a Card's own results are not returned when the Card is a source"
+    (doseq [[remapping remapped-column] {"internal" {:id nil, :table-id nil}
+                                         "external" {:id (meta/id :categories :name), :table-id (meta/id :categories)}}]
+      (testing (str remapping " remapping")
+        (let [query (lib/query meta/metadata-provider (meta/table-metadata :venues))
+              cols  (lib/returned-columns query)
+              mp    (lib.tu/mock-metadata-provider
+                     meta/metadata-provider
+                     {:cards [{:id              1
+                               :name            "Venues"
+                               :database-id     (meta/id)
+                               :dataset-query   query
+                               :result-metadata (conj (mapv #(cond-> % (= (:name %) "CATEGORY_ID") (assoc :remapped-to "LABEL"))
+                                                            cols)
+                                                      (merge {:lib/type      :metadata/column
+                                                              :name          "LABEL"
+                                                              :base-type     :type/Text
+                                                              :remapped-from "CATEGORY_ID"}
+                                                             remapped-column))}]})]
+          (is (= (map :name cols)
+                 (map :name (lib.card/card-returned-columns mp (lib.metadata/card mp 1))))))))))
+
 (deftest ^:parallel card-returned-columns-propagate-inactive-test
   (let [card-query (lib/query
                     meta/metadata-provider

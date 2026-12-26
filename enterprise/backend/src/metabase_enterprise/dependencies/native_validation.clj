@@ -161,12 +161,12 @@
            table-spec)))
 
 (defn- card-column-exists?
-  "Check if a column name exists in a card's result-metadata (normalized comparison)."
+  "Whether a query that uses the card as its source can select `col-name` (normalized comparison)."
   [driver mp card-id col-name]
   (when-let [card (lib.metadata/card mp card-id)]
     (let [normalized (driver.sql/normalize-name driver col-name)]
       (some #(= (driver.sql/normalize-name driver (:name %)) normalized)
-            (:result-metadata card)))))
+            (lib/returned-columns (lib/query mp card))))))
 
 (defn- enrich-error
   "Enrich a :missing-column error with source entity information from its col-spec.

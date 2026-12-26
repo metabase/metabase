@@ -15,9 +15,9 @@
   (or (:lib/desired-column-alias column) (:name column)))
 
 (mu/defn source-columns :- [:sequential ::lib.schema.metadata/column]
-  "Get columns for a source. For cards, filters out remapped columns."
+  "Get columns for a source."
   [metadata-providerable   :- ::lib.metadata.protocols/metadata-providerable
    [source-type source-id] :- ::source-swap.schema/source]
   (case source-type
     :table (lib.metadata/fields metadata-providerable source-id)
-    :card  (into [] (remove :remapped-from) (lib.card/saved-question-metadata metadata-providerable source-id))))
+    :card  (vec (lib.card/saved-question-metadata metadata-providerable source-id))))
