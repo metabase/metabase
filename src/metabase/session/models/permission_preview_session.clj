@@ -131,13 +131,18 @@
   "The user info of a request that carries the preview token `token`, with `:previewing-admin-id` the admin, or nil
   when there is no such live preview: unknown or expired; its person gone, deactivated (a group's stand-in is inactive
   and exempt), promoted to admin, or in a tenant that can't sign in; its admin's Session ended; its admin demoted; or
-  the instance without advanced permissions. A lookup never extends the preview."
+  the instance without advanced permissions. Metabase's clock decides that a preview has expired, not the database's,
+  which may be in another time zone. A lookup never extends the preview."
   [token :- :string]
   (when (and (str/starts-with? token token-prefix)
              (premium-features/enable-advanced-permissions?))
-    (some-> (session.db/permission-preview-user-info (hash-token token) (session.query/liveness-params))
+    (when-let [{:keys [expires-at] :as info} (session.db/permission-preview-user-info (hash-token token)
+                                                                                      (session.query/liveness-params))]
+      (when (t/after? (t/offset-date-time expires-at) (t/offset-date-time))
+        (-> info
+            (dissoc :expires-at)
             (update :is-group-manager? boolean)
-            (assoc :embedding/auth-method "preview"))))
+            (assoc :embedding/auth-method "preview"))))))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
