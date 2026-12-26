@@ -5,6 +5,8 @@
    [metabase.audit-app.core :as audit]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.tools.core :as tools]
+   [metabase.metabot.tools.resources :as read-resource]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.test :as mt]
    [metabase.util.json :as json]))
@@ -1304,3 +1306,191 @@
         (testing label
           (is (str/includes? xml "Foreign key fields from related tables") "premise: the section renders")
           (is (not (re-find #"(?i)for SQL queries" xml))))))))
+
+(def ^:private state-field {:field_id 71 :name "acct_state" :display_name "Acct State" :type :string})
+(def ^:private city-field {:field_id 72 :name "acct_city" :display_name "Acct City" :type :string})
+
+(defn- linked-table
+  "A linked table entry that the foreign key `fk-name` leads to, with the fields `fields`."
+  [table-id fk-name fields]
+  {:id table-id :type :table :name "accounts" :database_schema "public"
+   :related_by {:id (hash fk-name) :name fk-name} :fields fields})
+
+(defn- entity-with-links
+  "A table that `linked-tables` are linked to."
+  [table-id linked-tables]
+  {:id table-id :type :table :name (str "table_" table-id) :database_id 1 :database_engine "postgres"
+   :related_tables linked-tables})
+
+(defn- linked-field-text
+  "The text that a linked table has for its only field `field`."
+  [field]
+  (->> (llm-shape/table->xml (entity-with-links 1 [(linked-table 9 "account_id" [field])]))
+       (re-find #"(?s)<related-table [^>]*>\n(.*?)\n?</related-table>")
+       second))
+
+(defn- composed-text
+  "The text of one `read_resource` call that reads `entities`."
+  [entities]
+  (:output (tools/compose read-resource/read-resource-tool
+                          (for [{:keys [id type] :as entity} entities]
+                            {:item              {:uri (str "metabase://" (name type) "/" id "/fields")}
+                             :failed?           false
+                             :output            (llm-shape/entity->xml entity)
+                             :structured-output entity})
+                          nil)))
+
+(defn- match-count [re text] (count (re-seq re text)))
+
+(deftest ^:parallel related-table-field-line-test
+  (is (= "52 STATE string: \"The state of the account's address\""
+         (linked-field-text {:field_id 52 :name "STATE" :display_name "State" :type :string :database_type "CHARACTER"
+                             :description "The state of the account's address"})))
+  (testing "without a description"
+    (doseq [description [nil "" " "]]
+      (is (= "52 STATE string"
+             (linked-field-text {:field_id 52 :name "STATE" :type :string :description description}))))))
+
+(deftest ^:parallel related-table-field-line-long-description-test
+  (testing "the description of a linked field is never cut"
+    (let [description (str (str/join (repeat 119 "word ")) "last.")]
+      (is (= 600 (count description)))
+      (is (= (str "52 STATE string: \"" description "\"")
+             (linked-field-text {:field_id 52 :name "STATE" :type :string :description description}))))))
+
+(deftest ^:parallel related-table-field-line-escape-test
+  (testing "text from the database cannot end the line or open an element"
+    (is (= (str "60 cust, st&lt;cd x unknown -> PUB&lt;LIC.PEO PLE.ID"
+                " display_name=\"Say &quot;hi&quot; &lt;b&gt;\\u000anow\""
+                " database_type=\"my&quot;type&lt;\\u000az\""
+                ": \"a \\\"q\\\" &lt;b&gt;\\nline\"")
+           (linked-field-text {:field_id              60
+                               :name                  "cust, st<cd\nx"
+                               :display_name          "Say \"hi\" <b>\nnow"
+                               :type                  nil
+                               :database_type         "my\"type<\nz"
+                               :fk_target_portable_fk ["db" "PUB<LIC" "PEO\nPLE" "ID"]
+                               :description           "a \"q\" <b>\nline"}))))
+  (testing "every kind of line break"
+    (doseq [line-break ["\n" "\r" "\r\n" "\u000b" "\f" "\u0085" "\u2028" "\u2029"]]
+      (let [text (linked-field-text {:field_id              60
+                                     :name                  (str "a" line-break "b")
+                                     :display_name          (str "c" line-break "d")
+                                     :type                  nil
+                                     :database_type         (str "e" line-break "f")
+                                     :fk_target_portable_fk ["db" "s" (str "t" line-break "u") "id"]
+                                     :description           (str "g" line-break "h")})]
+        (testing (pr-str line-break)
+          (is (str/starts-with? text "60 a b unknown -> s.t u.id display_name="))
+          (is (not (re-find #"\R" text))))))))
+
+(deftest ^:parallel related-table-field-line-fk-target-test
+  (are [expected portable-fk] (= expected
+                                 (linked-field-text {:field_id 37 :name "USER_ID" :display_name "User ID" :type :number
+                                                     :fk_target_portable_fk portable-fk}))
+    "37 USER_ID number -> PUBLIC.PEOPLE.ID"     ["db" "PUBLIC" "PEOPLE" "ID"]
+    "37 USER_ID number -> PEOPLE.ID"            ["db" nil "PEOPLE" "ID"]
+    "37 USER_ID number -> PUBLIC.PEOPLE.doc.id" ["db" "PUBLIC" "PEOPLE" "doc" "id"]
+    "37 USER_ID number"                         nil))
+
+(deftest ^:parallel related-table-field-line-display-name-test
+  (testing "a display name that is another spelling of the name is left out"
+    (doseq [[field-name display-name] [["USER_ID" "User ID"]
+                                       ["createdAt" "Created At"]
+                                       ["discount_%" "Discount (%)"]
+                                       ["n_a" "N/A"]
+                                       ["名前" "名前"]
+                                       ["state" nil]
+                                       ["state" ""]]]
+      (is (= (str "1 " field-name " string")
+             (linked-field-text {:field_id 1 :name field-name :display_name display-name :type :string})))))
+  (testing "any other display name is shown"
+    (doseq [[field-name display-name] [["canceled_at" "Cancel At"]
+                                       ["cust_st_cd" "Customer State"]
+                                       ["price" "Price ($)"]
+                                       ["growth" "Growth %"]
+                                       ["order" "Order #"]
+                                       ["名前" "氏名"]
+                                       ;; only the vowel signs differ
+                                       ["की" "कि"]]]
+      (is (= (str "1 " field-name " string display_name=\"" display-name "\"")
+             (linked-field-text {:field_id 1 :name field-name :display_name display-name :type :string}))))))
+
+(deftest ^:parallel related-table-field-line-database-type-test
+  (testing "an empty type"
+    (is (= "88 tags unknown database_type=\"_text\""
+           (linked-field-text {:field_id 88 :name "tags" :type nil :database_type "_text"})))
+    (is (= "88 tags unknown"
+           (linked-field-text {:field_id 88 :name "tags" :type nil :database_type nil}))))
+  (testing "a coercion"
+    (is (= "89 created datetime database_type=\"BIGINT\""
+           (linked-field-text {:field_id 89 :name "created" :type :datetime :database_type "BIGINT"
+                               :coercion_strategy "Coercion/UNIXSeconds->DateTime"}))))
+  (testing "a normal type"
+    (is (= "90 total number"
+           (linked-field-text {:field_id 90 :name "total" :type :number :database_type "DOUBLE"})))))
+
+(deftest ^:parallel related-table-listed-once-test
+  (let [fields [state-field]
+        entity (entity-with-links 1 [(linked-table 9 "from_account_id" fields)
+                                     (linked-table 9 "to_account_id" fields)])]
+    (doseq [[label xml] {"table" (llm-shape/table->xml entity)
+                         "model" (llm-shape/model->xml (assoc entity :type :model))}]
+      (testing label
+        (is (= 1 (match-count #"acct_state" xml)))
+        (is (re-find #"related_by_field_name=\"from_account_id\"[^>]*>\n71 acct_state string\n</related-table>" xml))
+        (is (re-find #"related_by_field_name=\"to_account_id\"[^>]*>\nfields: see table 9 above</related-table>"
+                     xml))))))
+
+(deftest ^:parallel related-table-reference-needs-equal-fields-test
+  (testing "entries of one table with different fields both keep their fields"
+    (let [xml (llm-shape/table->xml
+               (entity-with-links 1 [(linked-table 9 "from_account_id" [state-field])
+                                     (linked-table 9 "to_account_id" [city-field])]))]
+      (is (= 1 (match-count #"acct_state" xml)))
+      (is (= 1 (match-count #"acct_city" xml)))
+      (is (not (str/includes? xml "see table"))))))
+
+(deftest ^:parallel related-table-without-fields-gets-no-reference-test
+  (testing "an entry without fields has no list to refer to"
+    (let [xml (llm-shape/table->xml
+               (assoc (entity-with-links 1 [(linked-table 9 "from_account_id" [])
+                                            (linked-table 9 "to_account_id" [])
+                                            (linked-table 9 "owner_id" [state-field])])
+                      :related_tables_without_fields [(linked-table 9 "payer_id" [])]))]
+      (doseq [fk-name ["from_account_id" "to_account_id" "owner_id" "payer_id"]]
+        (is (str/includes? xml (format "related_by_field_name=\"%s\"" fk-name))))
+      (is (not (str/includes? xml "see table"))))))
+
+(deftest ^:parallel linked-fields-model-is-no-own-list-test
+  (testing "a model can have the same ID as a linked table, but it is another item"
+    (let [fields [state-field]
+          text   (composed-text [(entity-with-links 1 [(linked-table 9 "account_id" fields)])
+                                 {:id 9 :type :model :name "accounts model" :database_id 1 :fields fields}])]
+      (is (= 2 (match-count #"acct_state" text)))
+      (is (not (str/includes? text "see table"))))))
+
+(deftest ^:parallel linked-fields-own-list-wins-test
+  (testing "the table's own list is the complete one, also when it comes last"
+    (let [fields [state-field]
+          text   (composed-text [(entity-with-links 1 [(linked-table (int 9) "from_account_id" fields)
+                                                       (linked-table (int 9) "to_account_id" fields)])
+                                 (entity-with-links 2 [(linked-table (int 9) "account_id" fields)])
+                                 (assoc (entity-with-links 9 nil) :fields fields)])]
+      (is (= 3 (match-count #"fields: see table 9 below" text)))
+      (is (not (str/includes? text "above")))
+      (is (= 0 (match-count #"Each field line has" text)))
+      (is (= 1 (match-count #"acct_state" text)))
+      (is (str/includes? text "<field id=\"71\" name=\"acct_state\"")))))
+
+(deftest ^:parallel related-tables-legend-test
+  (let [xml    (fn [& linked-tables] (llm-shape/table->xml (entity-with-links 1 linked-tables)))
+        fields [state-field]]
+    (testing "once, when entries have fields"
+      (let [text (xml (linked-table 8 "a_id" fields) (linked-table 9 "b_id" fields))]
+        (is (= 1 (match-count #"Each field line has" text)))
+        (is (str/includes? text (str "Each field line has: ID, name and type (one word). After them, only when they "
+                                     "apply: \"->\" and the target of a foreign key, display_name, database_type, "
+                                     "and the description in quotes.\n<related-table")))))
+    (testing "not there when no entry has fields"
+      (is (= 0 (match-count #"Each field line has" (xml (linked-table 8 "a_id" []) (linked-table 9 "b_id" []))))))))

@@ -92,6 +92,7 @@
    [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.warehouses.core :as warehouses]
    [ring.util.codec :as codec]
@@ -1384,6 +1385,18 @@
     ;; fallback — should not happen, but better than EDN
     (llm-shape/entity->xml structured)))
 
+(mu/defn- with-linked-fields-listed-once :- [:sequential :map]
+  "Return the `entries` of one call with the fields of each linked table written in one place only.
+
+  Only the `:output` text changes, never the `:structured-output`.
+  See [[metabase.metabot.tools.shared.llm-shape/list-linked-fields-once]]."
+  [entries :- [:sequential :map]]
+  (let [originals (mapv #(when-not (:failed? %) (:structured-output %)) entries)]
+    (mapv (fn [entry original listed-once]
+            (cond-> entry
+              (not= original listed-once) (assoc :output (format-content listed-once))))
+          entries originals (llm-shape/list-linked-fields-once originals))))
+
 (defn- resource-element
   "Wrap a resource body in XML, escaping its URI attribute."
   [uri body]
@@ -1505,7 +1518,7 @@
           error-length (quot max-batch-error-length (max 1 (count (filter :failed? entries))))]
       (cond-> {:output (str "<resources>\n"
                             (str/join "\n"
-                                      (for [{:keys [item output failed?]} entries]
+                                      (for [{:keys [item output failed?]} (with-linked-fields-listed-once entries)]
                                         (resource-element (:uri item)
                                                           (if failed?
                                                             (str "**Error:** " (text-preview output error-length count))
