@@ -245,6 +245,17 @@ describe("QueryBuilder > models list view", () => {
     expect(await screen.findByTestId("list-view")).toBeInTheDocument();
   });
 
+  it("warns in model settings that the list view won't be supported", async () => {
+    const { store } = await setupModel();
+
+    await openMetadataEditor(store);
+    await clickEditorTab(store, "Settings");
+
+    expect(screen.getByTestId("model-list-view-alert")).toHaveTextContent(
+      "The List view won't be supported in a future release. Use the Table view instead.",
+    );
+  });
+
   it("keeps the list view on a duplicate of the model", async () => {
     await setupModel({ card: createModel({ display: "list" }) });
     expect(await screen.findByTestId("list-view")).toBeInTheDocument();

@@ -2,7 +2,15 @@ import { t } from "ttag";
 
 import { useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
-import { Button, Group, SegmentedControl, Stack, Text } from "metabase/ui";
+import {
+  Alert,
+  Button,
+  Group,
+  Icon,
+  SegmentedControl,
+  Stack,
+  Text,
+} from "metabase/ui";
 import type { ComputedVisualizationSettings } from "metabase/viz-core";
 import type { CardDisplayType } from "metabase-types/api";
 
@@ -77,6 +85,14 @@ export const DatasetEditorSettingsSidebar = ({
               }
             >{t`Customize the List layout`}</Button>
           )}
+          <Alert
+            size="compact"
+            variant="light"
+            icon={<Icon name="info" />}
+            data-testid="model-list-view-alert"
+          >
+            {t`The List view won't be supported in a future release. Use the Table view instead.`}
+          </Alert>
         </Stack>
       </Stack>
     </Stack>
