@@ -5,6 +5,8 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.app-db.core :as mdb]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.lib-be.core :as lib-be]
    [metabase.search.config :as search.config]
    [metabase.search.debug :as search.debug]
@@ -90,10 +92,52 @@
   (for [model (keys (search.spec/specifications))]
     {:model model}))
 
-;; Read the effective configuration after startup applies config.yml.
+;; Holds a volatile that names the refresh job allowed to publish. Replacing it, as a restart does, retires any
+;; job still running against the old one.
+(def ^:private engine-refresh
+  (system/mutable-component-handle ::engine-refresh (constantly nil)))
+
+(defn- bit [x]
+  (if x 1 0))
+
+(defn- refresh-engine-gauges! [job-box]
+  (let [{:keys [default mismatch?]} (search.engine/default-selection)
+        active                      (set (search.engine/active-engines default))
+        ;; Capability checks can probe the app DB, so finish them before taking the lock.
+        gauges                      (mapv (fn [engine]
+                                            [{:engine (name engine)}
+                                             (bit (= default engine))
+                                             (bit (= :ok (search.engine/engine-status engine active)))])
+                                          (search.engine/known-engines))]
+    ;; A DB probe can finish after cancellation. Only publish while this job is still the current one.
+    (mc/with-slot-lock engine-refresh
+      (when (identical? job-box @engine-refresh)
+        (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (bit mismatch?))
+        (doseq [[labels default? active?] gauges]
+          (analytics/set-gauge! :metabase-search/engine-default labels default?)
+          (analytics/set-gauge! :metabase-search/engine-active labels active?))))))
+
+;; Checking pgvector support can hit the app DB. Keep it off the scrape thread, and run one refresh at a time.
+(defn- request-engine-refresh! []
+  (when (mdb/db-is-set-up?)
+    (mc/with-slot-lock engine-refresh
+      (let [job-box (system/ensure-started! engine-refresh #(volatile! nil) #(some-> @% future-cancel))]
+        (when (or (nil? @job-box) (realized? @job-box))
+          (vreset! job-box
+                   (future
+                     (try
+                       ;; Futures inherit the caller's bindings. Probe the instance even from a worktree.
+                       (mdb/with-default-worktree-scope
+                         (refresh-engine-gauges! job-box))
+                       (catch InterruptedException e (throw e))
+                       (catch Exception e
+                         (log/warn e "Failed to refresh search engine metrics"))))))))))
+
+;; An early scrape can consume the refresh interval before the app DB is ready, or start a refresh that reads the
+;; settings before config.yml applies. Stopping retires that refresh, so it can't publish over this one.
 (defmethod startup/def-startup-logic! ::engine-gauges [_]
-  (let [{:keys [mismatch?]} (search.engine/default-selection)]
-    (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (if mismatch? 1 0))))
+  (system/stop! engine-refresh)
+  (request-engine-refresh!))
 
 (defmethod analytics.core/known-labels :metabase-search/reindex-lease-events
   [_]
@@ -103,25 +147,9 @@
                 :refused-in-transaction :cleanup-error]]
     {:engine engine, :event event}))
 
-(defmethod analytics.core/known-labels :metabase-search/engine-default
-  [_]
-  (analytics.core/known-labels :metabase-search/engine-active))
-
-(defmethod analytics.core/known-labels :metabase-search/engine-active
-  [_]
-  (for [e (search.engine/known-engines)]
-    {:engine (name e)}))
-
-(defmethod analytics.core/initial-value :metabase-search/engine-default
-  [_ {:keys [engine]}]
-  (if (= engine (name (search.engine/default-engine))) 1 0))
-
-(defmethod analytics.core/initial-value :metabase-search/engine-active
-  [_ {:keys [engine]}]
-  ;; Can the engine serve queries: in-place always can, indexed engines only while their index is maintained.
-  (if (= :ok (search.engine/engine-status (keyword "search.engine" engine)))
-    1
-    0))
+(defmethod analytics.core/pull-collector ::engine-gauges [_]
+  {:min-interval-s 60
+   :f              request-engine-refresh!})
 
 (defn supports-index?
   "Does this instance support a search index, of any sort?"
