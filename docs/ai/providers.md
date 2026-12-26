@@ -104,6 +104,8 @@ Supported models:
 | DeepSeek V4 Pro 0423   | `deepseek/deepseek-v4-pro`        | 1,048,576               |
 | DeepSeek V4 Pro 0813   | `deepseek/deepseek-v4-pro-0813`   | 1,048,575               |
 | Gemini 3.8 Flash       | `google/gemini-3.8-flash`         | 1,048,576               |
+| Mistral 5 Flash        | `mistralai/mistral-5-flash`       | 1,048,576               |
+| Mistral Large 4        | `mistralai/mistral-large-4-0`     | 1,048,576               |
 | Mistral Medium 3.5     | `mistralai/mistral-medium-3-5`    | 262,144                 |
 | Kimi K3                | `moonshotai/kimi-k3`              | 1,048,576               |
 | GPT-5.4                | `openai/gpt-5.4`                  | 922,000                 |
