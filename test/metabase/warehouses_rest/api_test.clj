@@ -2170,29 +2170,42 @@
 
 (deftest sync-schema-executes-when-executor-busy-test
   (testing "POST /api/database/:id/sync_schema should execute sync even when quick-task executor is busy (GHY-3254)"
-    (let [sync-called?  (promise)
-          blocker-latch (CountDownLatch. 1)
+    (let [gate-started?    (promise)
+          gate-latch       (CountDownLatch. 1)
+          blocker-started? (promise)
+          blocker-latch    (CountDownLatch. 1)
+          sync-called?     (promise)
           ;; Run on a pool of our own: the shared one is process-wide and holds fire-and-forget tasks left
           ;; behind by earlier tests, each with the default two-hour timeout. One of those still running
           ;; ahead of the blocker delays everything below it past the deref timeout, which is what happens
           ;; on driver CI, where those leftover tasks are real syncs over the network.
-          pool          (Executors/newSingleThreadExecutor)]
+          pool             (Executors/newSingleThreadExecutor)]
       (mt/with-temp [:model/Database {db-id :id} {:engine "h2" :details (:details (mt/db))}]
         (with-redefs [quick-task/executor                      (delay pool)
                       sync-metadata/sync-db-metadata-explicit! (deliver-when-db sync-called? db-id)
                       analyze/analyze-db-explicit!             (constantly nil)]
-          ;; Submit a blocking task with a 1-second timeout so it gets cancelled quickly.
-          ;; This simulates a stuck sync (e.g., hanging JDBC connection) that exceeds
-          ;; the quick-task timeout and gets evicted.
-          (mt/with-dynamic-fn-redefs [quick-task/task-timeout-ms (constantly 1000)]
-            (quick-task/submit-task! (fn [] (.await blocker-latch))))
           (try
+            ;; Hold the single-thread executor until both the stuck task and the HTTP sync request are queued,
+            ;; so a slow cold HTTP request cannot arrive after the blocker has already timed out.
+            (.submit pool ^Runnable (fn []
+                                      (deliver gate-started? true)
+                                      (.await gate-latch)))
+            (is (true? (deref gate-started? 10000 :gate-never-started)))
+            (mt/with-dynamic-fn-redefs [quick-task/task-timeout-ms (constantly 250)]
+              (quick-task/submit-task! (fn []
+                                         (deliver blocker-started? true)
+                                         (.await blocker-latch))))
             (mt/user-http-request :crowberto :post 200 (format "database/%d/sync_schema" db-id))
-            ;; The sync task is queued behind the blocker. After the blocker times out
-            ;; and is cancelled, the sync task should execute.
+            (is (not (realized? blocker-started?)))
+            (is (not (realized? sync-called?)))
+            (.countDown gate-latch)
+            ;; After the gate opens, the blocker runs, hits its timeout, and gets evicted so the queued sync runs.
+            ;; Allow 60s headroom for >10s CI GC pauses.
             (testing "sync executes after stuck task is evicted"
-              (is (true? (deref sync-called? 10000 :sync-never-called))))
+              (is (true? (deref blocker-started? 10000 :blocker-never-started)))
+              (is (true? (deref sync-called? 60000 :sync-never-called))))
             (finally
+              (.countDown gate-latch)
               (.countDown blocker-latch)
               (.shutdownNow pool))))))))
 
