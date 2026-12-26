@@ -22,6 +22,7 @@
    [metabase.test.data.interface :as tx]
    [metabase.test.data.sql-jdbc :as sql-jdbc.tx]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.warehouses.core :as warehouses]
    [toucan2.core :as t2]
    [toucan2.tools.with-temp :as t2.with-temp])
@@ -412,6 +413,38 @@
        (fn [^Connection conn]
          (is (false?
               (sql-jdbc.sync.interface/have-select-privilege? driver/*driver* conn "default" "fake_table"))))))))
+
+(deftest schema-exists?-test
+  (mt/test-driver :starburst
+    (testing "only schemas in the catalog of the connection count"
+      (is (true? (driver/schema-exists? :starburst (mt/id) "default")))
+      (is (false? (driver/schema-exists? :starburst (mt/id) (mt/random-name))))
+      ;; `tiny` is a schema of the built-in `tpch` catalog, not of the test catalog
+      (is (false? (driver/schema-exists? :starburst (mt/id) "tiny"))))))
+
+(deftest transform-write-operations-test
+  (mt/test-driver :starburst
+    (let [schema   (str "write_test_" (u/lower-case-en (mt/random-name)))
+          table    (keyword schema "t")
+          database (lib.metadata/database (mt/metadata-provider))]
+      (try
+        (testing "create-schema-if-needed! creates the schema and tolerates an existing one"
+          (driver/create-schema-if-needed! :starburst (mt/id) schema)
+          (driver/create-schema-if-needed! :starburst (mt/id) schema)
+          (is (true? (driver/schema-exists? :starburst (mt/id) schema))))
+        (testing "execute-raw-queries! writes in autocommit mode and returns the rows affected"
+          (is (= [{:rows-affected 2}]
+                 (driver/execute-raw-queries!
+                  :starburst (mt/id)
+                  [[(format "CREATE TABLE \"%s\".\"t\" AS SELECT * FROM (VALUES 1, 2) AS v(x)" schema)]]))))
+        (testing "drop-table! drops the table and table-exists? then answers false"
+          (is (true? (driver/table-exists? :starburst database {:schema schema :name "t"})))
+          (driver/drop-table! :starburst (mt/id) table)
+          (is (false? (driver/table-exists? :starburst database {:schema schema :name "t"}))))
+        (testing "table-exists? answers false for a schema that does not exist"
+          (is (false? (driver/table-exists? :starburst database {:schema (mt/random-name) :name "t"}))))
+        (finally
+          (driver/execute-raw-queries! :starburst (mt/id) [[(format "DROP SCHEMA IF EXISTS \"%s\" CASCADE" schema)]]))))))
 
 (deftest ^:parallel url-building-details-reject-separators-test
   (doseq [details [{:host "localhost" :port 8080 :catalog "c" :schema "a?b"}
