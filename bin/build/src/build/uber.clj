@@ -31,7 +31,9 @@
     Zip64Mode
     ZipArchiveEntry
     ZipArchiveOutputStream
-    ZipFile)
+    ZipFile
+    ZipShort
+    ZipUtil)
    (org.apache.commons.compress.parallel InputStreamSupplier)))
 
 (set! *warn-on-reflection* true)
@@ -212,6 +214,32 @@
          (and (= path (.getName entry))
               (= ZipEntry/DEFLATED (.getMethod entry))))))
 
+(def ^:private timestamp-extra-header-ids
+  "ZIP extra-field IDs for NTFS timestamps (0x000a), Extended Timestamp UT (0x5455), and Info-ZIP New Unix (0x7875)."
+  [(ZipShort. 0x000a)
+   (ZipShort. 0x5455)
+   (ZipShort. 0x7875)])
+
+;; 1980-01-02T00:00:00Z is representable as a plain DOS timestamp in every timezone.
+(def ^:private dos-fallback-time-ms 315619200000)
+
+(defn- set-dos-time! ^ZipArchiveEntry [^ZipArchiveEntry entry ^FileTime file-time]
+  (when file-time
+    (let [millis (.toMillis file-time)]
+      ;; `ZipArchiveEntry/setLastModifiedTime` writes 72 bytes of NTFS extra fields per entry
+      ;; across the local and central headers. Plain DOS timestamps need zero extra fields.
+      (.setTime entry (long (if (ZipUtil/isDosTime millis)
+                              millis
+                              dos-fallback-time-ms)))))
+  entry)
+
+(defn- strip-timestamp-extras ^ZipArchiveEntry [^ZipArchiveEntry entry]
+  (let [^ZipArchiveEntry copy (.clone entry)]
+    (doseq [^ZipShort header-id timestamp-extra-header-ids]
+      (when (.getExtraField copy header-id)
+        (.removeExtraField copy header-id)))
+    copy))
+
 (defn- write-uberjar!
   [{:keys [^Map entries ^HashSet dirs]} ^File uber-file ^Manifest manifest]
   (io/make-parents uber-file)
@@ -235,13 +263,13 @@
           (.addArchiveEntry scatter
                             (doto (ZipArchiveEntry. ^String path)
                               (.setMethod ZipEntry/DEFLATED)
-                              (.setLastModifiedTime (source-time source)))
+                              (set-dos-time! (source-time source)))
                             (reify InputStreamSupplier
                               (get [_] (open-source source))))))
       ;; compresses on every core, and shuts the pool down once done
       (.writeTo scatter zos)
       (doseq [{:keys [^ZipFile zip ^ZipArchiveEntry entry]} raw]
-        (.addRawArchiveEntry zos entry (.getRawInputStream zip entry))))))
+        (.addRawArchiveEntry zos (strip-timestamp-extras entry) (.getRawInputStream zip entry))))))
 
 (defn uber
   "Build an uberjar like `clojure.tools.build.api/uber`, with these differences:
