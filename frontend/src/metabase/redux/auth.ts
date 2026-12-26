@@ -22,6 +22,7 @@ import * as Urls from "metabase/urls";
 import { isSmallScreen, reload } from "metabase/utils/dom";
 import { isResourceNotFoundError } from "metabase/utils/errors";
 import { loadLocalization } from "metabase/utils/localization";
+import { forgetSkeletonMemory } from "metabase/utils/skeleton-memory";
 import type { LoginData } from "metabase-types/api";
 
 export const REFRESH_LOCALE = "metabase/user/REFRESH_LOCALE";
@@ -147,6 +148,9 @@ export const logout = createAsyncThunk(
     try {
       const state = getState();
       const user = getUser(state);
+
+      // Layouts that loading skeletons remember from this user's pages
+      forgetSkeletonMemory();
 
       if (user?.sso_source === "saml") {
         const { "saml-logout-url": samlLogoutUrl } =

@@ -16,8 +16,18 @@ export function ensureChartIsActive() {
   ensureEchartsContainerHasSvg();
 }
 
+/**
+ * Gets the chart, once it has loaded and is shown. When a dashboard card's data
+ * loads, its chart is drawn unseen and out of reach under the card's loading
+ * skeleton before fading in, all inside a region marked `aria-busy`. Hovering or
+ * clicking it there does nothing, so a chart in that region doesn't match.
+ */
 export function echartsContainer() {
-  return cy.findByTestId("chart-container");
+  return cy.findByTestId(
+    (testId, element) =>
+      testId === "chart-container" &&
+      element?.closest('[aria-busy="true"]') == null,
+  );
 }
 
 export function echartsTriggerBlur() {

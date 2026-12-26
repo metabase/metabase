@@ -1,18 +1,13 @@
-@keyframes fading {
-  0% {
-    opacity: 0.0625;
-  }
+.root {
+  display: flex;
+  min-height: 0;
 
-  50% {
-    opacity: 0.125;
-  }
-
-  100% {
-    opacity: 0.0625;
-  }
+  /* Axes are borders in currentColor, which makes them the color of a bone */
+  color: var(--mb-color-background_surface-disabled);
 }
 
-.animated {
-  opacity: 0.1;
-  animation: fading 1.5s infinite;
+.shape {
+  flex: 1 1 0;
+  mask-repeat: no-repeat;
+  mask-position: center;
 }
