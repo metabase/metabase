@@ -84,8 +84,8 @@
     query))
 
 (defn- without-joined-stages
-  "Return `stage` with joins that lack their `:stages`. References in those belong to the joined query, which has
-  columns of its own that can have the same names or IDs as the columns of `stage`."
+  "Return `stage` with the `:stages` of each of its joins removed. References in those belong to the joined query, which
+  has columns of its own that can have the same names or IDs as the columns of `stage`."
   [stage]
   (m/update-existing stage :joins (partial mapv #(dissoc % :stages))))
 
@@ -93,9 +93,10 @@
   "Return `(f stage)` with the `:stages` of the joins of `stage` left as they are and hidden from `f`, which must keep
   the number and the order of the joins."
   [stage f]
-  (let [joins (:joins stage)]
+  (let [restore-stages (fn [old-join new-join]
+                         (m/assoc-some new-join :stages (:stages old-join)))]
     (-> (f (without-joined-stages stage))
-        (m/update-existing :joins (partial mapv #(m/assoc-some %2 :stages (:stages %1)) joins)))))
+        (m/update-existing :joins #(mapv restore-stages (:joins stage) %)))))
 
 (defn- update-stale-references-in-stage
   "Fix stale references in `stage-number` stage of `query-modfied`.
@@ -179,6 +180,12 @@
         result)
       query)))
 
+(defn- own-column-options?
+  "Whether `opts` are the options of a reference to a column of the stage itself or of the previous stage, not to one of
+  a joined or implicitly joined table, which can have the same name."
+  [opts]
+  (not (or (:join-alias opts) (:source-field opts))))
+
 (defn- remove-local-references [query stage-number unmodified-query-for-stage target-op target-opts target-ref-id]
   (let [stage (lib.util/query-stage query stage-number)
         to-remove (mapcat
@@ -188,8 +195,9 @@
                             (keep (fn [clause]
                                     (match/match-one clause
                                       [(op :guard (= op target-op))
-                                       (opts :guard (or (empty? target-opts)
-                                                        (set/subset? (set target-opts) (set opts))))
+                                       (opts :guard (if (empty? target-opts)
+                                                      (own-column-options? opts)
+                                                      (set/subset? (set target-opts) (set opts))))
                                        (id :guard (= id target-ref-id))] [location clause]))))))
                    (stage-paths query stage-number))
         dead-joins (volatile! (transient []))]
@@ -423,7 +431,8 @@
   "Replacements for the references in stage `next-stage-number` to `col`, a column that stage `stage-number` returned
   before the change and returns as `replaced-col` after it, as `[reference replacement keep-bucketing?]` tuples. A
   reference keeps its own bucketing when the column keeps its type, that is, when `keep-bucketing?` is true, unless its
-  truncation unit is finer than the column's new one, in which case that unit is dropped."
+  truncation unit is finer than the column's new one, in which case that unit is dropped. `keep-bucketing?` also tells
+  whether the references to a custom column that `reference` defines keep theirs."
   [query stage-number next-stage-number [col replaced-col]]
   (let [target-ref-id   (:lib/desired-column-alias col)
         replaced-ref    (lib.ref/ref (lib.field.util/update-keys-for-col-from-previous-stage replaced-col))
@@ -437,7 +446,7 @@
                  (in-place-of target-ref))
              keep-bucketing?])
           (match/match-many (without-joined-stages (lib.util/query-stage query next-stage-number))
-            [:field _ (id :guard (= id target-ref-id))] &match))))
+            [:field (_ :guard own-column-options?) (id :guard (= id target-ref-id))] &match))))
 
 (defn- typed-expression
   [query stage-number expression]
@@ -450,7 +459,7 @@
 
 (defn- refresh-stored-type
   "Recalculate the type that the custom column definition `expression` stores in its options, if it stores one and is
-  not a reference."
+  not a reference. A definition that is no longer a valid expression loses its stored type."
   [query stage-number expression]
   (if (or (lib.util/ref-clause? expression)
           (not (:effective-type (lib.options/options expression))))
@@ -483,14 +492,15 @@
 (defn- update-indirect-references
   "Update stage `stage-number` of `query` after references in its custom column definitions were replaced. Each
   reference to a column whose type is no longer the one it has in `unmodified-query` gets the new type and loses its
-  bucketing. `target` is the clause that was replaced in this stage together with the references to it, or nil."
+  bucketing. `target` is the clause that was replaced in this stage, or nil. The column that it defines is skipped,
+  because the replacement already updated the references to it."
   [query stage-number unmodified-query target]
   (let [indexes (keep-indexed (fn [index expression]
                                 (when (not= expression target)
                                   index))
                               (:expressions (lib.util/query-stage unmodified-query stage-number)))]
     ;; A column can be defined before the columns it uses, so one pass over the definitions may not be enough. Without
-    ;; cyclic definitions, as many passes as there are columns always are.
+    ;; cyclic definitions, one pass per column is always enough.
     (loop [query query, column-types {}, passes (count indexes)]
       (let [[new-query new-column-types] (reduce (partial update-references-to-column unmodified-query stage-number)
                                                  [query column-types]
@@ -584,28 +594,40 @@
                   (dissoc &match :effective-type))]
     (not (lib.equality/= a-conds b-conds))))
 
+(defn- remove-clause-from-list
+  "Remove `clause` from the list at `location` of `stage`. Unlike [[lib.util/remove-clause]], this never drops a
+  `:fields` list, which would mean all fields."
+  [stage location clause]
+  (let [clause-uuid (lib.options/uuid clause)]
+    (update-in stage location (partial into [] (remove #(= (lib.options/uuid %) clause-uuid))))))
+
+(defn- duplicate-clauses
+  "The clauses in the list at `location` of `stage` that repeat an earlier one. Order bys that differ only in direction
+  are duplicates, because the later one has no effect."
+  [stage location]
+  (let [distinct-key (if (= location [:order-by])
+                       (fn [[_direction _opts expression]]
+                         (lib.schema.util/mbql-clause-distinct-key expression))
+                       lib.schema.util/mbql-clause-distinct-key)]
+    (->> (get-in stage location)
+         (group-by distinct-key)
+         vals
+         (mapcat rest))))
+
 (defn- remove-duplicate-clauses
   "Remove the breakouts, order bys and fields of `query` that repeat an earlier one in the same list, and the clauses in
   later stages that use the removed ones."
   [query]
-  (let [remove-one (fn [stage-number location query clause]
-                     (remove-replace-location
-                      query stage-number query location clause
-                      ;; [[lib.util/remove-clause]] can drop the whole `:fields` list, which means all fields.
-                      (fn [stage location clause]
-                        (update-in stage location (partial into [] (remove #(= (lib.options/uuid %)
-                                                                               (lib.options/uuid clause))))))))]
-    (reduce (fn [query [stage-number location]]
-              (->> (get-in (lib.util/query-stage query stage-number) location)
-                   (group-by lib.schema.util/mbql-clause-distinct-key)
-                   vals
-                   (mapcat rest)
-                   (reduce (partial remove-one stage-number location) query)))
-            query
-            (for [stage-number (range (count (:stages query)))
-                  location     (stage-paths query stage-number)
-                  :when        (#{:breakout :order-by :fields} (last location))]
-              [stage-number location]))))
+  (reduce (fn [query [stage-number location]]
+            (reduce (fn [query clause]
+                      (remove-replace-location query stage-number query location clause remove-clause-from-list))
+                    query
+                    (duplicate-clauses (lib.util/query-stage query stage-number) location)))
+          query
+          (for [stage-number (range (count (:stages query)))
+                location     (stage-paths query stage-number)
+                :when        (#{:breakout :order-by :fields} (last location))]
+            [stage-number location])))
 
 (mu/defn- replace-expression-removing-erroneous-parts :- ::lib.schema/query
   [unmodified-query :- ::lib.schema/query

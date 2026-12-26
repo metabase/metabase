@@ -711,14 +711,24 @@
                   (lib/expression "Next day" (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)))]
     (lib/breakout query (lib/with-temporal-bucket (expression-column query "Next day") unit))))
 
+(defn- replace-first-expression
+  [query replacement new-name]
+  (lib/replace-clause query 0 (first (lib/expressions query 0)) (lib/with-expression-name replacement new-name)))
+
 (defn- rename-next-day
   "Replace the `Next day` expression of stage 0 with `replacement`, or with itself, under the name `Tomorrow`."
   [query replacement]
-  (let [[expr] (lib/expressions query 0)]
-    (lib/replace-clause query 0 expr (lib/with-expression-name (or replacement expr) "Tomorrow"))))
+  (replace-first-expression query (or replacement (first (lib/expressions query 0))) "Tomorrow"))
 
 (defn- unbucketed? [options]
   (not (contains? options :temporal-unit)))
+
+(defn- unbucketed-integer? [options]
+  (and (unbucketed? options)
+       (= (:effective-type options) :type/Integer)))
+
+(defn- expression-names [query stage-number]
+  (map (comp :lib/expression-name lib.options/options) (lib/expressions query stage-number)))
 
 (deftest ^:parallel replace-expression-keeps-bucketing-of-references-test
   (let [base-query (-> (next-day-query :month)
@@ -756,22 +766,22 @@
               (lib/breakouts renamed 1)))
       (is (=? [[:> {} [:field unbucketed? "Tomorrow"] 3]] (lib/filters renamed 1))))))
 
-(defn- expression-with-alias-query
-  "Orders with custom column `A` defined as `expression`, `B` defined as `A`, and `C` defined as `B`."
-  [expression]
+(defn- coalesce-of [query expression-name]
+  (lib/coalesce (lib/expression-ref query expression-name) (lib/expression-ref query expression-name)))
+
+(defn- dependent-expressions-query
+  "Orders with custom column `A` defined as `expression`, `B` as `(definition-fn query \"A\")` and `C` as
+  `(definition-fn query \"B\")`."
+  [expression definition-fn]
   (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
       (lib/expression "A" expression)
-      (as-> $q (lib/expression $q "B" (lib/expression-ref $q "A")))
-      (as-> $q (lib/expression $q "C" (lib/expression-ref $q "B")))))
-
-(defn- replace-first-expression
-  [query replacement new-name]
-  (lib/replace-clause query 0 (first (lib/expressions query 0)) (lib/with-expression-name replacement new-name)))
+      (as-> $q (lib/expression $q "B" (definition-fn $q "A")))
+      (as-> $q (lib/expression $q "C" (definition-fn $q "B")))))
 
 (deftest ^:parallel replace-expression-keeps-aliases-test
   (let [quantity+1 (lib/+ (meta/field-metadata :orders :quantity) 1)
         total*2    (lib/* (meta/field-metadata :orders :total) 2)
-        query      (expression-with-alias-query quantity+1)
+        query      (dependent-expressions-query quantity+1 lib/expression-ref)
         query      (-> query
                        (lib/filter (lib/> (lib/expression-ref query "B") 3))
                        (lib/breakout (lib/expression-ref query "B")))]
@@ -790,6 +800,7 @@
 
 (deftest ^:parallel replace-expression-keeps-bucketing-of-aliases-test
   (let [next-day (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)
+        number   (lib/+ (meta/field-metadata :orders :quantity) 1)
         query    (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
                      (lib/expression "A" next-day)
                      (as-> $q (lib/expression $q "B" (lib/with-temporal-bucket (lib/expression-ref $q "A") :month))))]
@@ -798,7 +809,7 @@
               (lib/expressions (replace-first-expression query next-day "A2")))))
     (testing "a replacement of another type drops the bucketing"
       (is (=? [some? [:expression #(and (unbucketed? %) (= (:lib/expression-name %) "B")) "A2"]]
-              (lib/expressions (replace-first-expression query (lib/+ (meta/field-metadata :orders :quantity) 1) "A2")))))))
+              (lib/expressions (replace-first-expression query number "A2")))))))
 
 (deftest ^:parallel replace-expression-keeps-later-stage-aliases-test
   (let [query   (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
@@ -813,26 +824,10 @@
       (is (=? [[:> {} [:expression unbucketed? "B"] "2026-01-01"]] (lib/filters renamed 1)))
       (is (=? [[:expression {:temporal-unit :month} "B"]] (lib/breakouts renamed 1))))))
 
-(defn- alias-of [query expression-name]
-  (lib/expression-ref query expression-name))
-
-(defn- coalesce-of [query expression-name]
-  (lib/coalesce (lib/expression-ref query expression-name) (lib/expression-ref query expression-name)))
-
-(defn- dependent-expressions-query
-  "Orders with custom column `A` defined as `expression`, `B` as `(definition-fn query \"A\")` and `C` as
-  `(definition-fn query \"B\")`."
-  [expression definition-fn]
-  (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
-      (lib/expression "A" expression)
-      (as-> $q (lib/expression $q "B" (definition-fn $q "A")))
-      (as-> $q (lib/expression $q "C" (definition-fn $q "B")))))
-
 (deftest ^:parallel retype-expression-updates-indirect-references-test
   (let [next-day (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)
-        number   (lib/+ (meta/field-metadata :orders :quantity) 1)
-        retyped? #(and (unbucketed? %) (= :type/Integer (:effective-type %)))]
-    (doseq [[message definition-fn] {"a plain reference"   alias-of
+        number   (lib/+ (meta/field-metadata :orders :quantity) 1)]
+    (doseq [[message definition-fn] {"a plain reference"   lib/expression-ref
                                      "a larger expression" coalesce-of}]
       (testing (str "references to a column that uses a retyped column through " message)
         (let [query    (dependent-expressions-query next-day definition-fn)
@@ -846,9 +841,10 @@
               same     (replace-first-expression
                         query (lib/datetime-add (meta/field-metadata :orders :created-at) 2 :day) "A2")]
           (testing "get the new type and lose their bucketing"
-            (is (=? [[:not-null {} [:expression retyped? "B"]]] (lib/filters retyped 0)))
-            (is (=? [[:expression retyped? "B"] [:expression retyped? "C"]] (lib/breakouts retyped 0)))
-            (is (=? [[:field retyped? "C"]] (lib/breakouts retyped 1))))
+            (is (=? [[:not-null {} [:expression unbucketed-integer? "B"]]] (lib/filters retyped 0)))
+            (is (=? [[:expression unbucketed-integer? "B"] [:expression unbucketed-integer? "C"]]
+                    (lib/breakouts retyped 0)))
+            (is (=? [[:field unbucketed-integer? "C"]] (lib/breakouts retyped 1))))
           (testing "keep their bucketing when the type stays the same"
             (is (=? [[:expression {:temporal-unit :month} "B"] [:expression {:temporal-unit :month} "C"]]
                     (lib/breakouts same 0)))
@@ -874,7 +870,7 @@
           query   (lib/swap-clauses query 0 a c)
           query   (lib/breakout query (lib/expression-ref query "C"))
           retyped (lib/replace-clause query a (lib/with-expression-name (lib/concat "a" "b") "A"))]
-      (is (= ["C" "B" "A"] (map (comp :lib/expression-name lib.options/options) (lib/expressions retyped))))
+      (is (= ["C" "B" "A"] (expression-names retyped 0)))
       (is (=? [[:expression {:effective-type :type/Text} "C"]] (lib/breakouts retyped))))))
 
 (deftest ^:parallel retype-expression-updates-later-stage-expressions-test
@@ -886,13 +882,14 @@
                                                        (expression-column $q "A") (expression-column $q "A"))))
                       (as-> $q (lib/breakout $q (lib/with-temporal-bucket (lib/expression-ref $q "B") :month))))
           retyped (replace-first-expression query (lib/+ (meta/field-metadata :orders :quantity) 1) "A2")]
-      (is (=? [[:expression #(and (unbucketed? %) (= :type/Integer (:effective-type %))) "B"]]
+      (is (=? [[:expression unbucketed-integer? "B"]]
               (lib/breakouts retyped 1))))))
 
 (deftest ^:parallel retype-expression-removes-conflicting-indirect-clauses-test
-  (testing "with type checks, clauses that do not fit the new type of an indirect reference are removed"
-    (binding [lib.schema.expression/*suppress-expression-type-check?* false]
-      (doseq [definition-fn [alias-of coalesce-of]]
+  (binding [lib.schema.expression/*suppress-expression-type-check?* false]
+    (doseq [[message definition-fn] {"a plain reference"   lib/expression-ref
+                                     "a larger expression" coalesce-of}]
+      (testing (str "with type checks, clauses that do not fit the new type of " message " are removed")
         (let [query   (dependent-expressions-query (meta/field-metadata :orders :created-at) definition-fn)
               query   (-> query
                           (lib/filter (lib/not-null (lib/expression-ref query "B")))
@@ -909,45 +906,49 @@
           units))
 
 (deftest ^:parallel retype-expression-grouped-by-several-units-test
-  (let [next-day (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)
-        number   (lib/+ (meta/field-metadata :orders :quantity) 1)
-        names    (fn [query stage-number]
-                   (map (comp :lib/expression-name lib.options/options) (lib/expressions query stage-number)))]
-    (doseq [definition-fn [alias-of coalesce-of]
-            column-name   ["A" "B" "C"]]
-      (testing (str "groupings of " column-name " that a new type makes equal are merged")
-        (let [query   (dependent-expressions-query next-day definition-fn)
-              column  (expression-column query column-name)
-              query   (-> query
-                          (breakout-by-units column [:month :year])
-                          (lib/order-by (lib/with-temporal-bucket (lib/ref column) :month))
-                          (lib/order-by (lib/with-temporal-bucket (lib/ref column) :year))
-                          (lib/aggregate (lib/count)))
-              retyped (replace-first-expression query number "A")]
-          (is (= ["A" "B" "C"] (names retyped 0)))
-          (is (=? [[:expression unbucketed? column-name]] (lib/breakouts retyped)))
-          (is (=? [[:asc {} [:expression unbucketed? column-name]]] (lib/order-bys retyped)))
-          (is (=? [[:count {}]] (lib/aggregations retyped))))))
-    (testing "in a later stage"
-      (let [query   (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
-                        (lib/expression "A" next-day)
-                        lib/append-stage
-                        (as-> $q (lib/expression $q "B" (lib/coalesce (expression-column $q "A") (expression-column $q "A"))))
-                        (as-> $q (breakout-by-units $q (expression-column $q "B") [:month :year])))
-            retyped (replace-first-expression query number "A")]
-        (is (= ["B"] (names retyped 1)))
-        (is (=? [[:expression unbucketed? "B"]] (lib/breakouts retyped 1)))))
-    (testing "later stages keep what uses the remaining grouping and lose what uses the merged one"
-      (let [query   (dependent-expressions-query next-day alias-of)
+  (doseq [[message definition-fn] {"plain references"   lib/expression-ref
+                                   "larger expressions" coalesce-of}
+          column-name             ["A" "B" "C"]]
+    (testing (str "groupings and sorts of " column-name " that a new type makes equal are merged, with " message)
+      (let [query   (dependent-expressions-query (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)
+                                                 definition-fn)
+            column  (expression-column query column-name)
             query   (-> query
-                        (breakout-by-units (expression-column query "B") [:month :year])
-                        lib/append-stage)
-            [month year] (lib/filterable-columns query)
-            query   (-> query
-                        (lib/filter (lib/not-null month))
-                        (lib/filter (lib/is-null year)))
-            retyped (replace-first-expression query number "A")]
-        (is (=? [[:not-null {} [:field unbucketed? "B"]]] (lib/filters retyped 1)))))))
+                        (breakout-by-units column [:month :year])
+                        (lib/order-by (lib/with-temporal-bucket (lib/ref column) :month))
+                        (lib/order-by (lib/with-temporal-bucket (lib/ref column) :year))
+                        (lib/aggregate (lib/count)))
+            retyped (replace-first-expression query (lib/+ (meta/field-metadata :orders :quantity) 1) "A")]
+        (is (= ["A" "B" "C"] (expression-names retyped 0)))
+        (is (=? [[:expression unbucketed? column-name]] (lib/breakouts retyped)))
+        (is (=? [[:asc {} [:expression unbucketed? column-name]]] (lib/order-bys retyped)))
+        (is (=? [[:count {}]] (lib/aggregations retyped)))))))
+
+(deftest ^:parallel retype-expression-grouped-by-several-units-in-later-stage-test
+  (testing "a later stage's groupings that a new type makes equal are merged"
+    (let [query   (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                      (lib/expression "A" (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day))
+                      lib/append-stage
+                      (as-> $q (lib/expression $q "B" (lib/coalesce
+                                                       (expression-column $q "A") (expression-column $q "A"))))
+                      (as-> $q (breakout-by-units $q (expression-column $q "B") [:month :year])))
+          retyped (replace-first-expression query (lib/+ (meta/field-metadata :orders :quantity) 1) "A")]
+      (is (= ["B"] (expression-names retyped 1)))
+      (is (=? [[:expression unbucketed? "B"]] (lib/breakouts retyped 1))))))
+
+(deftest ^:parallel retype-expression-merged-groupings-used-in-later-stage-test
+  (testing "a later stage keeps what uses the remaining grouping and loses what uses the merged one"
+    (let [query        (dependent-expressions-query
+                        (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day) lib/expression-ref)
+          query        (-> query
+                           (breakout-by-units (expression-column query "B") [:month :year])
+                           lib/append-stage)
+          [month year] (lib/filterable-columns query)
+          query        (-> query
+                           (lib/filter (lib/not-null month))
+                           (lib/filter (lib/is-null year)))
+          retyped      (replace-first-expression query (lib/+ (meta/field-metadata :orders :quantity) 1) "A")]
+      (is (=? [[:not-null {} [:field unbucketed? "B"]]] (lib/filters retyped 1))))))
 
 (deftest ^:parallel replace-expression-keeps-joined-query-references-test
   (let [next-day (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)
@@ -970,7 +971,7 @@
           (is (= (stages query) (stages retyped)))
           (is (=? [:expression {:effective-type :type/Integer} "B"] (lhs retyped)))))
       (testing "when the outer column is renamed"
-        (let [query   (dependent-expressions-query next-day alias-of)
+        (let [query   (dependent-expressions-query next-day lib/expression-ref)
               query   (-> query
                           (lib/filter (lib/not-null (lib/expression-ref query "A")))
                           (joining "A" "A"))
@@ -1012,6 +1013,84 @@
               removed (lib/remove-clause query 0 (first (lib/aggregations query 0)))]
           (is (= (joined-stages query) (joined-stages removed)))
           (is (=? [:field {} "QUANTITY"] (lhs removed))))))))
+
+(defn- join-in-next-stage
+  "Append a stage to `query` that joins `joined` as `J` on `column-name` = `J.joined-column-name`, and breaks out by
+  `J.joined-column-name`."
+  [query column-name joined joined-column-name]
+  (let [query         (lib/append-stage query)
+        joined-column (-> (m/find-first (comp #{joined-column-name} :name) (lib/returned-columns joined))
+                          (lib/with-join-alias "J"))
+        condition     (lib/= (expression-column query column-name) joined-column)]
+    (-> query
+        (lib/join (lib/with-join-alias (lib/join-clause joined [condition]) "J"))
+        (lib/breakout joined-column))))
+
+(deftest ^:parallel earlier-stage-change-keeps-references-to-joined-columns-test
+  (let [orders         (lib/query meta/metadata-provider (meta/table-metadata :orders))
+        next-day       #(lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)
+        unjoined?      #(not (contains? % :join-alias))
+        join-condition #(-> % (lib/joins 1) first lib/join-conditions first)]
+    (testing "a later stage's references to a joined column stay the same when a column of the same name is"
+      (let [joined (-> orders (lib/expression "A" (next-day)) lib/append-stage)
+            query  (-> orders
+                       (lib/expression "A" (next-day))
+                       (lib/expression "B" (next-day))
+                       (join-in-next-stage "B" joined "A"))]
+        (doseq [[message changed]
+                {"renamed" (replace-first-expression query (next-day) "A2")
+                 "retyped" (replace-first-expression query (lib/+ (meta/field-metadata :orders :quantity) 1) "A")
+                 "removed" (lib/remove-clause query 0 (first (lib/expressions query 0)))}]
+          (testing message
+            (is (=? [:= {} [:field unjoined? "B"] [:field {:join-alias "J"} "A"]] (join-condition changed)))
+            (is (=? [[:field {:join-alias "J"} "A"]] (lib/breakouts changed 1))))))
+      (testing "replaced as an aggregation"
+        (let [counts  #(-> orders
+                           (lib/aggregate (lib/count))
+                           (lib/breakout (meta/field-metadata :orders :quantity)))
+              query   (join-in-next-stage (counts) "QUANTITY" (lib/append-stage (counts)) "count")
+              changed (lib/replace-clause query 0
+                                          (first (lib/aggregations query 0))
+                                          (lib/sum (meta/field-metadata :orders :total)))]
+          (is (=? [:= {} [:field unjoined? "QUANTITY"] [:field {:join-alias "J"} "count"]] (join-condition changed)))
+          (is (=? [[:field {:join-alias "J"} "count"]] (lib/breakouts changed 1))))))))
+
+(deftest ^:parallel earlier-stage-change-keeps-references-to-implicitly-joined-columns-test
+  (testing "a later stage's reference to an implicitly joined column stays the same when a column of the same name is"
+    (let [next-day   #(lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)
+          joined-ref (lib/ensure-uuid [:field {:base-type :type/Text, :source-field (meta/id :orders :product-id)} "A"])
+          query      (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                         (lib/expression "A" (next-day))
+                         (lib/expression "B" (next-day))
+                         lib/append-stage
+                         (lib/filter (lib/not-null joined-ref)))]
+      (doseq [[message changed] {"renamed" (replace-first-expression query (next-day) "A2")
+                                 "removed" (lib/remove-clause query 0 (first (lib/expressions query 0)))}]
+        (testing message
+          (is (=? [[:not-null {} [:field {:source-field (meta/id :orders :product-id)} "A"]]]
+                  (lib/filters changed 1))))))))
+
+(deftest ^:parallel retype-expression-sorted-in-both-directions-test
+  (testing "of the sorts by a column that a new type makes equal, only the first is kept"
+    (let [query   (lib/expression (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                  "A" (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day))
+          column  (expression-column query "A")
+          query   (-> query
+                      (lib/order-by (lib/with-temporal-bucket (lib/ref column) :month) :asc)
+                      (lib/order-by (lib/with-temporal-bucket (lib/ref column) :year) :desc))
+          retyped (replace-first-expression query (lib/+ (meta/field-metadata :orders :quantity) 1) "A")]
+      (is (=? [[:asc {} [:expression unbucketed? "A"]]] (lib/order-bys retyped))))))
+
+(deftest ^:parallel retype-expression-used-in-fields-test
+  (testing "fields that a new type makes equal are merged"
+    (let [query   (lib/expression (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                  "A" (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day))
+          column  (expression-column query "A")
+          query   (lib/with-fields query [(lib/with-temporal-bucket (lib/ref column) :month)
+                                          (lib/with-temporal-bucket (lib/ref column) :year)])
+          retyped (replace-first-expression query (lib/+ (meta/field-metadata :orders :quantity) 1) "A")]
+      (is (=? [[:expression {:temporal-unit :month} "A"] [:expression {:temporal-unit :year} "A"]] (lib/fields query)))
+      (is (=? [[:expression unbucketed? "A"]] (lib/fields retyped))))))
 
 (deftest ^:parallel replace-aggregation-keeps-later-stage-aliases-test
   (let [query    (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
