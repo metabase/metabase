@@ -548,9 +548,11 @@
 (deftest validate-metabot-provider-managed-model-allow-list-test
   (mt/with-premium-features #{:metabase-ai-managed}
     (with-connections [configured-anthropic (connection "metabase" "metabase")]
-      (testing "accepts an allow-listed managed wire family and model"
-        (mt/with-temporary-setting-values [llm-metabot-provider "metabase/anthropic/claude-sonnet-4-6"]
-          (is (= "metabase/anthropic/claude-sonnet-4-6" (metabot.settings/llm-metabot-provider)))))
+      (testing "accepts each allow-listed managed model: the default, and the one older selections saved"
+        (doseq [model-ref ["metabase/anthropic/claude-sonnet-5-5"
+                           "metabase/anthropic/claude-sonnet-4-6"]]
+          (mt/with-temporary-setting-values [llm-metabot-provider model-ref]
+            (is (= model-ref (metabot.settings/llm-metabot-provider))))))
       (testing "rejects a wire family the proxy does not serve"
         (doseq [model-ref ["metabase/foobar/some-model"
                            "metabase/openai/gpt-4.1-mini"
