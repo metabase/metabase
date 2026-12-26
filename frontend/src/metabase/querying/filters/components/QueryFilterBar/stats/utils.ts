@@ -43,16 +43,11 @@ export const getValueCountsQuery = (
   );
 };
 
-export const parseValueCounts = ({
-  rows,
-  cols,
-}: Pick<DatasetData, "rows" | "cols">): Map<string, number> | null => {
-  const isDisplayColumn = cols.map((col) => col.remapped_from !== undefined);
-  const valueCountRows = rows.map((row) =>
-    row.filter((_, index) => !isDisplayColumn[index]),
-  );
+export const parseValueCounts = (
+  rows: DatasetData["rows"],
+): Map<string, number> | null => {
   const counts = new Map(
-    valueCountRows.flatMap(([value, count]): [string, number][] =>
+    rows.flatMap(([value, count]): [string, number][] =>
       value !== null && value !== undefined && typeof count === "number"
         ? [[String(value), count]]
         : [],
