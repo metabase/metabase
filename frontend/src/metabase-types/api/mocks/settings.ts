@@ -188,6 +188,7 @@ export const createMockSettings = (
 ): EnterpriseSettings => ({
   "analytics-uuid": "eefb3320-1d3f-4686-a22a-1d30ae729525",
   "admin-email": "admin@metabase.test",
+  "aggregated-query-row-limit": null,
   "airgap-enabled": false,
   "custom-viz-enabled": false,
   "custom-viz-plugin-dev-mode-enabled": false,
@@ -445,6 +446,7 @@ export const createMockSettings = (
   "default-embedding-themes-seeded": true,
   "notebook-native-preview-sidebar-width": null,
   "query-analysis-enabled": false,
+  "unaggregated-query-row-limit": null,
   "check-for-updates": true,
   "trial-banner-dismissal-timestamp": null,
   "license-token-missing-banner-dismissal-timestamp": [],
