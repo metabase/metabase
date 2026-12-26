@@ -46,6 +46,7 @@
   metabase.util.match/match-one                                          :all
   metabase.util.match/replace                                            :all
   metabase.util.match/replace-in                                         :all
+  metabase.util.recognitum.malli/defproven                               :all
   ;; TODO (Cam 2026-05-21) I'm not really sure about `defprotocol`, `deftype`, `defrecord`, `proxy`, `reify`, etc., I
   ;; think idiomatically these should probably not have blank lines but we can worry about that later
   defprotocol                                                            :all
@@ -62,6 +63,8 @@
   potemkin/defrecord+                                                    :all
   potemkin/deftype+                                                      :all
   proxy                                                                  :all
+  recognitum.core/defchecks                                              :all
+  recognitum.core/defproven                                              :all
   reify                                                                  :all
   ;; TODO (Cam 2026-05-21) -- save these for a follow-on PR
   defmacro                                                               :all
@@ -127,6 +130,8 @@
   potemkin/defrecord+                                                                         [[:block 2] [:inner 1]]
   potemkin/deftype+                                                                           [[:block 2] [:inner 1]]
   potemkin/import-vars                                                                        [[:default]]
+  recognitum.core/defchecks                                                                   [[:inner 0] [:inner 1]]
+  recognitum.core/defproven                                                                   [[:block 2] [:inner 1]]
   taoensso.nippy/extend-freeze                                                                [[:inner 0]]
   taoensso.nippy/extend-thaw                                                                  [[:inner 0]]
   throttle.core/with-throttling                                                               [[:block 1]]
@@ -355,6 +360,7 @@
   metabase.util.malli/with                                                                    [[:default]]
   metabase.util.malli/with-api-error-message                                                  [[:default]]
   metabase.util.namespaces/import-fns                                                         [[:default]]
+  metabase.util.recognitum.malli/defproven                                                    [[:block 2] [:inner 1]]
   metabase.util/auto-retry                                                                    [[:block 1]]
   metabase.util/case-enum                                                                     [[:block 1]]
   metabase.util/for-map                                                                       [[:block 1]]

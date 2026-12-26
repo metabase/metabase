@@ -54,6 +54,7 @@
    [metabase.util.json :as json]
    [metabase.util.match :as match]
    [metabase.util.random :as u.random]
+   [metabase.util.recognitum :as u.rec]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.model :as t2.model]
@@ -528,6 +529,17 @@
              :input_schemas    []
              :output_namespace ""
              :status           :unprovisioned}))})
+
+;; The test opening of proven models: test setup may insert their rows directly, the test body may not. `with-temp`
+;; opens the model for its insert only, and gives the body the scope it had before.
+(methodical/defmethod t2.with-temp/do-with-temp* :around ::u.rec/proven-model
+  [model explicit-attributes f]
+  (let [outer @#'u.rec/*open-models*]
+    (u.rec/with-unproven-write [model] "test setup: `with-temp` inserts the row"
+      (next-method model explicit-attributes
+                   (fn [temp-object]
+                     (with-bindings {#'u.rec/*open-models* outer}
+                       (f temp-object)))))))
 
 (def ^:private dimension-lock
   "Serialises temporary Dimensions against each other.
