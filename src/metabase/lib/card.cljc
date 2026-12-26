@@ -300,6 +300,13 @@
                (cond-> result-cols
                  (seq model-cols) (merge-model-metadata model-cols {:native-model? native-model?}))))))))
 
+(mu/defn remove-remapped-columns :- [:sequential ::lib.schema.metadata/lib-or-legacy-column]
+  "Remove the columns that remappings add from `columns`, the result metadata of a Card in either key style. The Card's
+  own results have those columns, but a query that uses the Card as its source does not return them. For a saved Card,
+  prefer the [[metabase.lib.metadata.calculation/returned-columns]] of such a query, which already leaves them out."
+  [columns :- [:maybe [:sequential ::lib.schema.metadata/lib-or-legacy-column]]]
+  (into [] (remove (some-fn :remapped-from :remapped_from)) columns))
+
 (mu/defn saved-question-metadata :- ::maybe-columns
   "Metadata associated with a Saved Question with `card-id`."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable

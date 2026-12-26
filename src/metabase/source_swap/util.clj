@@ -20,4 +20,4 @@
    [source-type source-id] :- ::source-swap.schema/source]
   (case source-type
     :table (lib.metadata/fields metadata-providerable source-id)
-    :card  (into [] (remove :remapped-from) (lib.card/saved-question-metadata metadata-providerable source-id))))
+    :card  (lib.card/remove-remapped-columns (lib.card/saved-question-metadata metadata-providerable source-id))))
