@@ -5,6 +5,7 @@ import {
 import { EditorState } from "@codemirror/state";
 import fetchMock from "fetch-mock";
 
+import { setupCardQueryMetadataEndpoint } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderWithProviders, waitFor } from "__support__/ui";
@@ -17,7 +18,12 @@ import type {
   CardAutocompleteSuggestion,
   NativeQuerySnippet,
 } from "metabase-types/api";
-import { createMockCard, createMockColumn } from "metabase-types/api/mocks";
+import {
+  createMockCard,
+  createMockCardQueryMetadata,
+  createMockColumn,
+} from "metabase-types/api/mocks";
+import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import {
   useCardTagCompletion,
@@ -582,7 +588,7 @@ describe("useReferencedCardCompletion", () => {
     results = MOCK_RESULTS,
     cardIds = results.map((card) => card.id).filter(isNotNull),
   }: {
-    results?: Partial<Card>[];
+    results?: Card[];
     cardIds?: number[];
   } = {}) {
     for (const id of cardIds) {
@@ -592,6 +598,12 @@ describe("useReferencedCardCompletion", () => {
         status: 200,
         body: card,
       });
+      if (card) {
+        setupCardQueryMetadataEndpoint(
+          card,
+          createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),
+        );
+      }
     }
 
     const complete = completer(() =>
@@ -649,6 +661,59 @@ describe("useReferencedCardCompletion", () => {
       ],
     });
     expect(fetchMock.callHistory.calls(url)).toHaveLength(1);
+  });
+
+  it("should not return remapped columns, which a query on the card does not have", async () => {
+    const { complete } = setup({
+      results: [
+        createMockCard({
+          id: 42,
+          name: "Orders",
+          result_metadata: [
+            createMockColumn({
+              name: "PRODUCT_ID",
+              database_type: "int4",
+              remapped_to: "TITLE",
+            }),
+            createMockColumn({
+              name: "TITLE",
+              database_type: "varchar",
+              remapped_from: "PRODUCT_ID",
+            }),
+          ],
+        }),
+      ],
+    });
+    const results = await complete("SELECT T|");
+    expect(results).toEqual({
+      from: 7,
+      validFor: expect.any(Function),
+      options: [{ label: "PRODUCT_ID", detail: "Orders int4" }],
+    });
+  });
+
+  it("should omit the database type when a column does not have one", async () => {
+    const { complete } = setup({
+      results: [
+        createMockCard({
+          id: 42,
+          name: "Orders",
+          result_metadata: [
+            createMockColumn({
+              id: undefined,
+              name: "count",
+              database_type: undefined,
+            }),
+          ],
+        }),
+      ],
+    });
+    const results = await complete("SELECT c|");
+    expect(results).toEqual({
+      from: 7,
+      validFor: expect.any(Function),
+      options: [{ label: "count", detail: "Orders" }],
+    });
   });
 });
 

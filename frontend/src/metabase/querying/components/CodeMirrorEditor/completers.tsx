@@ -5,18 +5,19 @@ import { t } from "ttag";
 
 import {
   useLazyGetCardQuery,
+  useLazyGetCardQueryMetadataQuery,
   useLazyListAutocompleteSuggestionsQuery,
   useLazyListCardAutocompleteSuggestionsQuery,
   useListSnippetsQuery,
 } from "metabase/api";
+import { selectMetadataProvider } from "metabase/metadata-store";
+import { useStore } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
-import type {
-  Card,
-  CardId,
-  DatabaseId,
-  DatasetColumn,
-} from "metabase-types/api";
+import * as Lib from "metabase-lib";
+import type { Card, CardId, DatabaseId } from "metabase-types/api";
+
+import { getCardColumnListInfo } from "../DataReference/utils";
 
 import { source } from "./language";
 import { getCardAutocompleteResultMeta, matchTagAtCursor } from "./util";
@@ -226,26 +227,41 @@ type ReferencedCardCompletionOptions = {
 export function useReferencedCardCompletion({
   referencedCardIds,
 }: ReferencedCardCompletionOptions) {
+  const store = useStore();
   const [getCard] = useLazyGetCardQuery();
+  const [getCardQueryMetadata] = useLazyGetCardQueryMetadataQuery();
 
   const getCardColumns = useCallback(async (): Promise<
-    { card: Card; field: DatasetColumn }[]
+    { card: Card; column: Lib.ColumnDisplayInfo }[]
   > => {
     const shouldCache = true;
-    const data = await Promise.all(
-      referencedCardIds.map((id) => getCard({ id }, shouldCache)),
+    const cards = await Promise.all(
+      referencedCardIds.map(async (id) => {
+        const [{ data: card }] = await Promise.all([
+          getCard({ id }, shouldCache),
+          getCardQueryMetadata(id, shouldCache),
+        ]);
+        return card;
+      }),
     );
 
-    return data
-      .map((item) => item.data)
-      .filter(isNotNull)
-      .flatMap((card) =>
-        (card.result_metadata ?? []).map((field) => ({
-          card,
-          field,
-        })),
+    return cards.filter(isNotNull).flatMap((card) => {
+      const metadataProvider = selectMetadataProvider(
+        store.getState(),
+        card.database_id ?? null,
       );
-  }, [referencedCardIds, getCard]);
+      const columnListInfo = getCardColumnListInfo(metadataProvider, card.id);
+      if (columnListInfo == null) {
+        return [];
+      }
+
+      const { query, stageIndex, columns } = columnListInfo;
+      return columns.map((column) => ({
+        card,
+        column: Lib.displayInfo(query, stageIndex, column),
+      }));
+    });
+  }, [referencedCardIds, getCard, getCardQueryMetadata, store]);
 
   return useCallback(
     async function completeReferencedCardIdentifiers(
@@ -280,9 +296,9 @@ export function useReferencedCardCompletion({
         validFor(text: string) {
           return text.startsWith(word.text);
         },
-        options: results.map((column) => ({
-          label: column.field.name,
-          detail: `${column.card.name} ${column.field.database_type}`,
+        options: results.map(({ card, column }) => ({
+          label: column.name,
+          detail: [card.name, column.databaseType].filter(isNotNull).join(" "),
         })),
       };
     },

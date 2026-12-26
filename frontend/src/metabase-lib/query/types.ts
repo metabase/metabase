@@ -204,6 +204,7 @@ export type ColumnDisplayInfo = {
   longDisplayName: string;
   semanticType: string | null;
   effectiveType: string;
+  databaseType?: string;
 
   isCalculated: boolean;
   isFromJoin: boolean;

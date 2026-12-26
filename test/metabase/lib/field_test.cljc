@@ -367,6 +367,19 @@
                 "Grandparent: Parent: Child"]
                display-names))))))
 
+(deftest ^:parallel display-info-database-type-test
+  (testing "display-info includes the database type of columns that have one"
+    (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                    (lib/expression "double price" (lib/* (meta/field-metadata :venues :price) 2)))
+          database-type (fn [column-name]
+                          (->> (lib/returned-columns query)
+                               (m/find-first #(= (:name %) column-name))
+                               (lib/display-info query -1)
+                               :database-type))]
+      (is (= (:database-type (meta/field-metadata :venues :price))
+             (database-type "PRICE")))
+      (is (nil? (database-type "double price"))))))
+
 (deftest ^:parallel joined-field-display-name-test
   (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
                   (lib/join (lib/join-clause (meta/table-metadata :categories)

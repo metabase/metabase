@@ -296,7 +296,7 @@
     :long-display-name (lib.metadata.calculation/display-name query stage-number col :long)}
    ;; Include description and fingerprint if they're present on the column. Only proper fields or columns from a model
    ;; have these, not aggregations or expressions.
-   (u/select-non-nil-keys col [:description :fingerprint])
+   (u/select-non-nil-keys col [:description :fingerprint :database-type])
    ;; if this column comes from a source Card (Saved Question/Model/etc.) use the name of the Card as the 'table' name
    ;; rather than the ACTUAL table name.
    (when (= (:lib/source col) :source/card)
