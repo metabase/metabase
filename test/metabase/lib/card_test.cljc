@@ -2,7 +2,7 @@
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.set :as set]
-   [clojure.test :refer [are deftest is testing]]
+   [clojure.test :refer [deftest is testing]]
    [medley.core :as m]
    [metabase.lib.breakout-test]
    [metabase.lib.card :as lib.card]
@@ -298,19 +298,6 @@
                         :fk-target-field-id nil}]
       (is (=? expected-col
               (#'lib.card/->card-metadata-column meta/metadata-provider col card-id field))))))
-
-(deftest ^:parallel remove-remapped-columns-test
-  (testing "removes remapped columns in either key style, and keeps the columns that they are remapped from"
-    (are [columns] (= ["ID" "CATEGORY_ID"]
-                      (map :name (lib/remove-remapped-columns columns)))
-      [{:lib/type :metadata/column, :name "ID", :base-type :type/Integer}
-       {:lib/type :metadata/column, :name "CATEGORY_ID", :base-type :type/Integer, :remapped-to "NAME"}
-       {:lib/type :metadata/column, :name "NAME", :base-type :type/Text, :remapped-from "CATEGORY_ID"}]
-      [{:name "ID", :display_name "ID", :base_type :type/Integer}
-       {:name "CATEGORY_ID", :display_name "Category ID", :base_type :type/Integer, :remapped_to "NAME"}
-       {:name "NAME", :display_name "Name", :base_type :type/Text, :remapped_from "CATEGORY_ID"}]))
-  (testing "nil columns"
-    (is (= [] (lib/remove-remapped-columns nil)))))
 
 (deftest ^:parallel source-card-type-test
   (is (= :model (lib.card/source-card-type (lib.tu/query-with-source-model))))
@@ -673,6 +660,29 @@
                   :lib/source-column-alias  "Total_number_of_people_from_each_state_separated_by_00028d48"
                   :lib/desired-column-alias "Total_number_of_people_from_each_state_separated_by_00028d48"}]
                 (lib/returned-columns query 1)))))))
+
+(deftest ^:parallel card-returned-columns-without-remapped-columns-test
+  (testing "the columns that remappings add to a Card's own results are not returned when the Card is a source"
+    (doseq [[remapping remapped-column] {"internal" {:id nil, :table-id nil}
+                                         "external" {:id (meta/id :categories :name), :table-id (meta/id :categories)}}]
+      (testing (str remapping " remapping")
+        (let [query (lib/query meta/metadata-provider (meta/table-metadata :venues))
+              cols  (lib/returned-columns query)
+              mp    (lib.tu/mock-metadata-provider
+                     meta/metadata-provider
+                     {:cards [{:id              1
+                               :name            "Venues"
+                               :database-id     (meta/id)
+                               :dataset-query   query
+                               :result-metadata (conj (mapv #(cond-> % (= (:name %) "CATEGORY_ID") (assoc :remapped-to "LABEL"))
+                                                            cols)
+                                                      (merge {:lib/type      :metadata/column
+                                                              :name          "LABEL"
+                                                              :base-type     :type/Text
+                                                              :remapped-from "CATEGORY_ID"}
+                                                             remapped-column))}]})]
+          (is (= (map :name cols)
+                 (map :name (lib.card/card-returned-columns mp (lib.metadata/card mp 1))))))))))
 
 (deftest ^:parallel card-returned-columns-propagate-inactive-test
   (let [card-query (lib/query

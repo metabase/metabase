@@ -5,7 +5,6 @@
    [clojure.string :as str]
    [metabase.lib.aggregation :as lib.aggregation]
    [metabase.lib.breakout :as lib.breakout]
-   [metabase.lib.card :as lib.card]
    [metabase.lib.computed :as lib.computed]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.expression :as lib.expression]
@@ -143,9 +142,7 @@
    options        :- ::lib.metadata.calculation/visible-columns.options]
   (when card-id
     (when-let [card (lib.metadata/card query card-id)]
-      (not-empty
-       (lib.card/remove-remapped-columns
-        (lib.metadata.calculation/returned-columns query stage-number card options))))))
+      (not-empty (lib.metadata.calculation/returned-columns query stage-number card options)))))
 
 ;;; TODO (Cam 8/6/25) -- this should probably live in [[metabase.lib.metric]]
 (mu/defn- metric-visible-columns :- [:maybe ::lib.metadata.calculation/visible-columns]
