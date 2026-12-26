@@ -1,6 +1,7 @@
 export * from "./actions";
 export * from "./activity";
 export * from "./alert";
+export * from "./autocomplete";
 export * from "./automagic-dashboards";
 export * from "./bookmark";
 export * from "./card";

@@ -20,11 +20,14 @@ import { waitForRequestsToSettle } from "__support__/utils";
 import * as Browser from "metabase/utils/browser";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
-import type {
-  CardAutocompleteSuggestion,
-  NativeQuerySnippet,
-} from "metabase-types/api";
-import { createMockDatabase } from "metabase-types/api/mocks";
+import type { NativeQuerySnippet } from "metabase-types/api";
+import {
+  createMockCardAutocompleteSuggestion,
+  createMockCardColumnAutocompleteSuggestion,
+  createMockDatabase,
+  createMockFieldAutocompleteSuggestion,
+  createMockTableAutocompleteSuggestion,
+} from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import {
@@ -320,12 +323,11 @@ describe("CodemirrorEditor", () => {
     setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        {
+        createMockCardColumnAutocompleteSuggestion({
           name: "A_UNIQUE_COLUMN_NAME",
-          quoted_name: '"A_UNIQUE_COLUMN_NAME"',
           card_name: "Referenced Question",
           database_type: "int4",
-        },
+        }),
       ],
     });
     setup({ text: "SELECT * FROM {{#42-referenced-question}}" });
@@ -347,12 +349,12 @@ describe("CodemirrorEditor", () => {
     setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        {
+        createMockCardColumnAutocompleteSuggestion({
           name: "Cat__UNIQUE",
           quoted_name: '"Cat__UNIQUE"',
           card_name: "Referenced Question",
           database_type: "int4",
-        },
+        }),
       ],
     });
     const { onChange } = setup({ text: "SELECT  FROM {{#42-question}}" });
@@ -369,12 +371,12 @@ describe("CodemirrorEditor", () => {
   });
 
   it("completes card names inside a card tag", async () => {
-    const suggestion: CardAutocompleteSuggestion = {
+    const suggestion = createMockCardAutocompleteSuggestion({
       id: 51,
       name: "A People Question",
       type: "question",
       collection_name: null,
-    };
+    });
     setupDatabaseCardAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [suggestion],
@@ -394,13 +396,11 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        {
-          type: "field",
+        createMockFieldAutocompleteSuggestion({
           name: "SEATS",
-          quoted_name: '"SEATS"',
           table_name: "ACCOUNTS",
           database_type: "INTEGER",
-        },
+        }),
       ],
     });
     setup({ engine: "h2" });
@@ -420,27 +420,21 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        {
-          type: "field",
+        createMockFieldAutocompleteSuggestion({
           name: "ACCOUNT_ID",
-          quoted_name: '"ACCOUNT_ID"',
           table_name: "FEEDBACK",
           database_type: "INTEGER",
-        },
-        {
-          type: "field",
+        }),
+        createMockFieldAutocompleteSuggestion({
           name: "ACCOUNT_ID",
-          quoted_name: '"ACCOUNT_ID"',
           table_name: "INVOICES",
           database_type: "INTEGER",
-        },
-        {
-          type: "field",
+        }),
+        createMockFieldAutocompleteSuggestion({
           name: "ACCOUNT_ID",
-          quoted_name: '"ACCOUNT_ID"',
           table_name: "ANALYTIC_EVENTS",
           database_type: "INTEGER",
-        },
+        }),
       ],
     });
     setup();
@@ -463,13 +457,11 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        {
-          type: "field",
+        createMockFieldAutocompleteSuggestion({
           name: "order_mode",
-          quoted_name: '"order_mode"',
           table_name: "ORDERS",
           database_type: "VARCHAR",
-        },
+        }),
       ],
     });
     setup({
@@ -488,28 +480,25 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        { type: "table", name: "products", quoted_name: null },
-        {
-          type: "field",
+        createMockTableAutocompleteSuggestion({
+          name: "products",
+          quoted_name: null,
+        }),
+        createMockFieldAutocompleteSuggestion({
           name: "group_id",
-          quoted_name: '"group_id"',
           table_name: "orders",
           database_type: "INTEGER",
-        },
-        {
-          type: "field",
+        }),
+        createMockFieldAutocompleteSuggestion({
           name: "price",
-          quoted_name: '"price"',
           table_name: "products",
           database_type: "DOUBLE",
-        },
-        {
-          type: "field",
+        }),
+        createMockFieldAutocompleteSuggestion({
           name: "product_id",
-          quoted_name: '"product_id"',
           table_name: "orders",
           database_type: "INTEGER",
-        },
+        }),
       ],
     });
     setup({ engine: "mongo" });
