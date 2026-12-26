@@ -160,7 +160,10 @@
    output table's Fields, so the overrides keep showing on the new Fields after the swap."
   [card-id table-id]
   (let [card            (replacement.db/card card-id)
-        result-metadata (:result_metadata card)
+        result-metadata (map lib/lib-metadata-column->legacy-metadata-column
+                             (lib/saved-question-metadata
+                              (lib-be/application-database-metadata-provider (:database_id card))
+                              card-id))
         fields          (replacement.db/active-fields-of-table table-id)
         field-by-name   (m/index-by :name fields)
         id->overrides   (reduce (fn [id->overrides col-meta]

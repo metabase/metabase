@@ -254,8 +254,12 @@
 
 (defn linked-entities
   "Identify the pk field of the model with `pk_ref`, and then find any fks that have that pk as a target."
-  [{{field-ref :pk_ref} :model-index {rsmd :result_metadata} :model}]
-  (when-let [field-id (:id (some #(when ((comp #{field-ref} :field_ref) %) %) rsmd))]
+  [{{field-ref :pk_ref} :model-index, {model-id :id, database-id :database_id} :model}]
+  (when-let [field-id (let [metadata-provider (lib-be/application-database-metadata-provider database-id)]
+                        (:id (lib/find-column-for-legacy-ref
+                              (lib/query metadata-provider (lib.metadata/card metadata-provider model-id))
+                              field-ref
+                              (lib/saved-question-metadata metadata-provider model-id))))]
     (let [fields (t2/hydrate (xrays.db/fields-targeting field-id) :table :can_read)]
       (for [{:keys [table_id id] :as field} fields
             :when (mi/can-read? field)]

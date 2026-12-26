@@ -39,7 +39,13 @@ export function TableDetailPage() {
   const tableQuery = useSelector((state) => getTableQuery(state, table));
   const objectQuery = useMemo(() => {
     return tableQuery && table
-      ? filterByPk(tableQuery, table.fields ?? [], rowId)
+      ? filterByPk(
+          tableQuery,
+          (table.fields ?? []).map((field) =>
+            Lib.fromLegacyColumn(tableQuery, -1, field),
+          ),
+          rowId,
+        )
       : undefined;
   }, [rowId, table, tableQuery]);
 

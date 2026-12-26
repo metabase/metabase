@@ -42,10 +42,10 @@
                 (testing "Looking up the field by name or named field ref works,
                           returning the metadata description of the field."
                   (is (=? {:name      "DISCOUNT"
-                           :field_ref [:field "DISCOUNT" {:base-type :type/Float}]}
+                           :base_type :type/Float}
                           (magic.util/->field root "DISCOUNT"))))
                 (is (=? {:name      "DISCOUNT"
-                         :field_ref [:field "DISCOUNT" {:base-type :type/Float}]}
+                         :base_type :type/Float}
                         (magic.util/->field
                          root
                          [:field {:base-type :type/Float, :lib/uuid (str (random-uuid))} "DISCOUNT"])))))))))))

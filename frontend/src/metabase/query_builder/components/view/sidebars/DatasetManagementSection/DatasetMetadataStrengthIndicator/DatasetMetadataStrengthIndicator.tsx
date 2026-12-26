@@ -3,8 +3,10 @@ import { useHoverDirty } from "react-use";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
+import { getCardQuery } from "metabase/querying/common/utils";
 import { Box, Tooltip } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
+import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import { getDatasetMetadataCompletenessPercentage } from "metabase-lib/v1/metadata/utils/models";
 
@@ -53,24 +55,48 @@ function formatPercentage(percentage: number): string {
   return (percentage * 100).toFixed() + "%";
 }
 
+function getFields(dataset: Question) {
+  const query = getCardQuery(
+    Lib.metadataProvider(dataset.databaseId(), dataset.metadata()),
+    dataset.id(),
+  );
+  if (query == null) {
+    return [];
+  }
+  return Lib.returnedColumns(query, STAGE_INDEX).map((column) => {
+    const { name, displayName, description, semanticType } = Lib.displayInfo(
+      query,
+      STAGE_INDEX,
+      column,
+    );
+    return {
+      name,
+      display_name: displayName,
+      description,
+      semantic_type: semanticType,
+    };
+  });
+}
+
 type Props = {
   dataset: Question;
   className?: string;
 };
 
+const STAGE_INDEX = -1;
 const TOOLTIP_DELAY = 700;
 
 export function DatasetMetadataStrengthIndicator({ dataset, ...props }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   // react-use types the ref as non-null but only reads `.current`.
   const isHovering = useHoverDirty(rootRef as RefObject<Element>);
-  const resultMetadata = dataset.getResultMetadata();
+  const fields = getFields(dataset);
 
-  if (!Array.isArray(resultMetadata) || resultMetadata.length === 0) {
+  if (fields.length === 0) {
     return null;
   }
 
-  const percentage = getDatasetMetadataCompletenessPercentage(resultMetadata);
+  const percentage = getDatasetMetadataCompletenessPercentage(fields);
   const indicationColor = getIndicationColor(percentage, isHovering);
 
   return (

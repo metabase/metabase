@@ -20,6 +20,9 @@
    [metabase.dependencies.core :as dependencies]
    [metabase.documents.schema :as documents.schema]
    [metabase.graph.core :as graph]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.validate :as lib.schema.validate]
@@ -468,12 +471,28 @@
                                                    :else
                                                    subject-key)))))
 
+(defn- add-card-columns
+  "`cards` with their columns, in legacy form, as the `:result_metadata` of those that have any."
+  [cards]
+  (doseq [[database-id cards] (group-by :database_id cards)
+          :let [metadata-provider (lib-be/application-database-metadata-provider database-id)]]
+    (lib.metadata/bulk-metadata metadata-provider :metadata/card (map :id cards))
+    (lib.metadata/bulk-metadata metadata-provider :metadata/column
+                                (into #{} (comp (mapcat :result_metadata) (keep :id)) cards)))
+  (for [{card-id :id, database-id :database_id, :as card} cards]
+    (cond-> card
+      (seq (:result_metadata card))
+      (assoc :result_metadata (mapv lib/lib-metadata-column->legacy-metadata-column
+                                    (lib/saved-question-metadata
+                                     (lib-be/application-database-metadata-provider database-id)
+                                     card-id))))))
+
 (defn- hydrate-entities-without-subjects
   "`entities` of `entity-type`, a type whose entities have no subject, hydrated with what the dependency graph
   responses show."
   [entity-type entities]
   (case entity-type
-    :card (-> entities
+    :card (-> (add-card-columns entities)
               (t2/hydrate :creator :dashboard :document [:collection :is_personal])
               (hydrate-root-collections nil)
               (revisions/with-last-edit-info :card))

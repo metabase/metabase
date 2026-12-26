@@ -1,6 +1,7 @@
 import type { ComboboxItem } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type {
+  CardId,
   DatasetColumn,
   Field,
   FieldValue,
@@ -51,6 +52,17 @@ export const getQueryAndColumns = (
       { query, column: Lib.fromLegacyColumn(query, STAGE_INDEX, field) },
     ]),
   );
+};
+
+export const getCardQuery = (
+  metadataProvider: Lib.MetadataProvider,
+  cardId: CardId,
+): Lib.Query | undefined => {
+  const cardMetadata = Lib.cardMetadata(metadataProvider, cardId);
+  if (cardMetadata == null) {
+    return undefined;
+  }
+  return Lib.queryFromTableOrCardMetadata(metadataProvider, cardMetadata);
 };
 
 export const getPrimarySourceMetadata = (

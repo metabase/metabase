@@ -9,6 +9,7 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { DetailViewPage } from "metabase/detail-view/components";
 import { filterByPk, getRowName } from "metabase/detail-view/utils";
 import { useMetadataProvider } from "metabase/metadata-store";
+import { getCardQuery } from "metabase/querying/common/utils";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setDetailView } from "metabase/redux/app";
 import { useParams } from "metabase/router";
@@ -16,7 +17,6 @@ import { getIsNavbarOpen } from "metabase/selectors/app";
 import * as Urls from "metabase/urls";
 import { extractRemappedColumns } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
-import type { CardId } from "metabase-types/api";
 
 type ModelDetailPageParams = {
   slug: string;
@@ -46,7 +46,7 @@ export function ModelDetailPage() {
     }
     const cardQuery = getCardQuery(metadataProvider, card.id);
     return cardQuery != null
-      ? filterByPk(cardQuery, card.result_metadata ?? [], rowId)
+      ? filterByPk(cardQuery, Lib.returnedColumns(cardQuery, -1), rowId)
       : undefined;
   }, [rowId, card, cardMetadata, metadataProvider]);
 
@@ -99,14 +99,4 @@ export function ModelDetailPage() {
       rowId={rowId}
     />
   );
-}
-
-function getCardQuery(
-  metadataProvider: Lib.MetadataProvider,
-  cardId: CardId,
-): Lib.Query | undefined {
-  const cardMetadata = Lib.cardMetadata(metadataProvider, cardId);
-  return cardMetadata != null
-    ? Lib.queryFromTableOrCardMetadata(metadataProvider, cardMetadata)
-    : undefined;
 }

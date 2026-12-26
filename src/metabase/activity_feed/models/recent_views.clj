@@ -37,6 +37,9 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.batch-processing.core :as grouper]
    [metabase.config.core :as config]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.models.resolution :as models.resolution]
    [metabase.util :as u]
@@ -246,6 +249,19 @@
   (-> (group-by (comp :load view-spec) (filter view-spec views))
       (update-vals #(m/index-by :id ((:load (view-spec (first %))) (mapv :model_id %))))))
 
+(defn- add-card-columns
+  "`id->object` with the columns of the Cards that have any, in legacy form, as their `:result_metadata`."
+  [id->object]
+  (into id->object
+        (for [[database-id cards] (group-by :database_id (filter (comp seq :result_metadata) (vals id->object)))
+              :let [metadata-provider (lib-be/application-database-metadata-provider database-id)
+                    _                 (lib.metadata/bulk-metadata metadata-provider :metadata/card (map :id cards))
+                    _                 (lib.metadata/bulk-metadata metadata-provider :metadata/column
+                                                                  (into #{} (comp (mapcat :result_metadata) (keep :id)) cards))]
+              {card-id :id, :as card} cards]
+          [card-id (assoc card :result_metadata (mapv lib/lib-metadata-column->legacy-metadata-column
+                                                      (lib/saved-question-metadata metadata-provider card-id)))])))
+
 (defn- post-process [model-objects options recent-view]
   (when recent-view
     (when-let [model-object (get-in model-objects [(:load (view-spec recent-view)) (:model_id recent-view)])]
@@ -296,7 +312,8 @@
                 [:models {:optional true} [:maybe [:sequential (into [:enum] rv-models)]]]]]
    (let [models (:models options)
          recent-items (do-query user-id context models)
-         model-objects (load-model-objects recent-items)
+         model-objects (cond-> (load-model-objects recent-items)
+                         (:include-metadata? options) (update-vals add-card-columns))
          view-items (into []
                           (comp
                            (keep (partial post-process model-objects options))

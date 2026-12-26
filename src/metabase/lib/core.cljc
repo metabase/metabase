@@ -1505,7 +1505,8 @@
  [metabase.lib.card
   ->card-metadata-columns
   card->underlying-query
-  model-preserved-keys]
+  model-preserved-keys
+  saved-question-metadata]
  [lib.column-group
   columns-group-columns
   group-columns]

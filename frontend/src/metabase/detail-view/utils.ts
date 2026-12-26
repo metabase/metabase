@@ -22,7 +22,6 @@ import {
 import type {
   ColumnSettings,
   DatasetColumn,
-  Field,
   RowValue,
   Series,
   Table,
@@ -220,22 +219,21 @@ export const getTableQuery = createSelector(
 
 export function filterByPk(
   query: Lib.Query,
-  columns: (DatasetColumn | Field)[],
+  columns: Lib.ColumnMetadata[],
   rowId: string | number | undefined,
 ) {
   if (typeof rowId === "undefined") {
     return undefined;
   }
 
-  const pks = columns.filter(isPK);
+  const pks = columns.filter(Lib.isPrimaryKey);
 
   if (pks.length !== 1) {
     return undefined;
   }
 
-  const [pk] = pks;
+  const [column] = pks;
   const stageIndex = -1;
-  const column = Lib.fromLegacyColumn(query, stageIndex, pk);
   const filterClause =
     typeof rowId === "number"
       ? Lib.numberFilterClause({

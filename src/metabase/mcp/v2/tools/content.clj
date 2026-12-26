@@ -484,8 +484,12 @@
                                (cond-> col
                                  (contains? restricted (:table_id col)) (dissoc :fingerprint)))))))
 
-(defn- fields-include [row]
-  {:result_metadata (vec (strip-restricted-fingerprints (:result_metadata row)))})
+(defn- fields-include [{card-id :id, database-id :database_id}]
+  {:result_metadata (->> (lib/saved-question-metadata (lib-be/application-database-metadata-provider database-id)
+                                                      card-id)
+                         (map lib/lib-metadata-column->legacy-metadata-column)
+                         strip-restricted-fingerprints
+                         vec)})
 
 (defn- settings-include
   "The `visualization_settings` section: the card's stored settings, verbatim and in the shape
