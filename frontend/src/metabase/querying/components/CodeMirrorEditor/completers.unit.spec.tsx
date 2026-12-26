@@ -12,6 +12,8 @@ import type { State } from "metabase/redux/store";
 import type {
   AutocompleteMatchStyle,
   AutocompleteSuggestion,
+  CardAutocompleteSuggestion,
+  CardColumnAutocompleteSuggestion,
   NativeQuerySnippet,
 } from "metabase-types/api";
 
@@ -71,8 +73,18 @@ function completer(
 describe("useSchemaCompletion", () => {
   const DATABASE_ID = 1;
   const MOCK_RESULTS: AutocompleteSuggestion[] = [
-    { name: "SEATS", detail: "ACCOUNTS INTEGER" },
-    { name: "SOURCE", detail: "PEOPLE VARCHAR :type/State" },
+    {
+      name: "SEATS",
+      table_name: "ACCOUNTS",
+      database_type: "INTEGER",
+      semantic_type: null,
+    },
+    {
+      name: "SOURCE",
+      table_name: "PEOPLE",
+      database_type: "VARCHAR",
+      semantic_type: "type/State",
+    },
   ];
 
   function setup({
@@ -163,7 +175,7 @@ describe("useSchemaCompletion", () => {
         },
         {
           label: "SOURCE",
-          detail: "PEOPLE VARCHAR :type/State",
+          detail: "PEOPLE VARCHAR type/State",
         },
       ],
     });
@@ -174,8 +186,18 @@ describe("useSchemaCompletion", () => {
     const { complete, url } = setup({
       matchStyle: "prefix",
       results: [
-        { name: "SOURCE", detail: "ACCOUNTS VARCHAR" },
-        { name: "SOURCE", detail: "ANALYTICS INTEGER" },
+        {
+          name: "SOURCE",
+          table_name: "ACCOUNTS",
+          database_type: "VARCHAR",
+          semantic_type: null,
+        },
+        {
+          name: "SOURCE",
+          table_name: "ANALYTICS",
+          database_type: "INTEGER",
+          semantic_type: null,
+        },
       ],
     });
     const results = await complete("SELECT S|");
@@ -226,7 +248,7 @@ describe("useSchemaCompletion", () => {
           },
           {
             label: "SOURCE",
-            detail: "PEOPLE VARCHAR :type/State",
+            detail: "PEOPLE VARCHAR type/State",
           },
         ],
       });
@@ -255,10 +277,17 @@ describe("useSchemaCompletion", () => {
           },
           {
             label: "SOURCE",
-            detail: "PEOPLE VARCHAR :type/State",
+            detail: "PEOPLE VARCHAR type/State",
           },
         ],
       });
+    });
+  });
+
+  it("should describe tables", async () => {
+    const { complete } = setup({ results: [{ name: "ACCOUNTS" }] });
+    expect(await complete("SELECT * FROM A|")).toMatchObject({
+      options: [{ label: "ACCOUNTS", detail: "Table" }],
     });
   });
 });
@@ -386,16 +415,18 @@ describe("useSnippetCompletion", () => {
 
 describe("useCardTagCompletion", () => {
   const DATABASE_ID = 1;
-  const MOCK_RESULTS: AutocompleteSuggestion[] = [
+  const MOCK_RESULTS: CardAutocompleteSuggestion[] = [
     {
       id: 51,
       name: "Foo Bar",
-      detail: "Question in Custom collection",
+      type: "question",
+      collection_name: "Custom collection",
     },
     {
       id: 42,
       name: "Bar Baz",
-      detail: "Metric in Custom collection",
+      type: "metric",
+      collection_name: "Custom collection",
     },
   ];
 
@@ -404,7 +435,7 @@ describe("useCardTagCompletion", () => {
     results = MOCK_RESULTS,
   }: {
     databaseId?: number;
-    results?: AutocompleteSuggestion[];
+    results?: CardAutocompleteSuggestion[];
   } = {}) {
     const url = `path:/api/database/${databaseId}/card_autocomplete_suggestions`;
     fetchMock.get(url, results);
@@ -532,9 +563,13 @@ describe("useCardTagCompletion", () => {
 
 describe("useReferencedCardCompletion", () => {
   const DATABASE_ID = 1;
-  const MOCK_RESULTS: AutocompleteSuggestion[] = [
-    { name: "Foobar", detail: "Referenced Question varchar" },
-    { name: "Bar", detail: "Referenced Question varchar" },
+  const MOCK_RESULTS: CardColumnAutocompleteSuggestion[] = [
+    {
+      name: "Foobar",
+      card_name: "Referenced Question",
+      database_type: "varchar",
+    },
+    { name: "Bar", card_name: "Referenced Question", database_type: "varchar" },
   ];
 
   function setup({
@@ -546,7 +581,7 @@ describe("useReferencedCardCompletion", () => {
     databaseId?: number;
     cardIds?: number[];
     matchStyle?: AutocompleteMatchStyle;
-    results?: AutocompleteSuggestion[];
+    results?: CardColumnAutocompleteSuggestion[];
   } = {}) {
     const state = createMockState({
       settings: mockSettings({

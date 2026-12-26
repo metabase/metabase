@@ -17,7 +17,7 @@ import * as Browser from "metabase/utils/browser";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type {
-  AutocompleteSuggestion,
+  CardAutocompleteSuggestion,
   NativeQuerySnippet,
 } from "metabase-types/api";
 import { createMockDatabase } from "metabase-types/api/mocks";
@@ -313,7 +313,11 @@ describe("CodemirrorEditor", () => {
   it("completes columns of the cards referenced in the query", async () => {
     fetchMock.get("path:/api/database/1/autocomplete_suggestions", []);
     fetchMock.get("path:/api/database/1/card-column-autocomplete-suggestions", [
-      { name: "A_UNIQUE_COLUMN_NAME", detail: "Referenced Question int4" },
+      {
+        name: "A_UNIQUE_COLUMN_NAME",
+        card_name: "Referenced Question",
+        database_type: "int4",
+      },
     ]);
     setup({ text: "SELECT * FROM {{#42-referenced-question}}" });
 
@@ -327,10 +331,11 @@ describe("CodemirrorEditor", () => {
   });
 
   it("completes card names inside a card tag", async () => {
-    const suggestion: AutocompleteSuggestion = {
+    const suggestion: CardAutocompleteSuggestion = {
       id: 51,
       name: "A People Question",
-      detail: "Question in Our analytics",
+      type: "question",
+      collection_name: null,
     };
     fetchMock.get("path:/api/database/1/card_autocomplete_suggestions", [
       suggestion,
@@ -349,7 +354,14 @@ describe("CodemirrorEditor", () => {
   it("lists tables, columns and keywords together in the completions", async () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
-      suggestions: [{ name: "SEATS", detail: "ACCOUNTS INTEGER" }],
+      suggestions: [
+        {
+          name: "SEATS",
+          table_name: "ACCOUNTS",
+          database_type: "INTEGER",
+          semantic_type: null,
+        },
+      ],
     });
     setup({ engine: "h2" });
 
@@ -368,11 +380,23 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        { name: "ACCOUNT_ID", detail: "FEEDBACK INTEGER :type/FK" },
-        { name: "ACCOUNT_ID", detail: "INVOICES INTEGER :type/FK" },
         {
           name: "ACCOUNT_ID",
-          detail: "ANALYTIC_EVENTS INTEGER :type/FK",
+          table_name: "FEEDBACK",
+          database_type: "INTEGER",
+          semantic_type: "type/FK",
+        },
+        {
+          name: "ACCOUNT_ID",
+          table_name: "INVOICES",
+          database_type: "INTEGER",
+          semantic_type: "type/FK",
+        },
+        {
+          name: "ACCOUNT_ID",
+          table_name: "ANALYTIC_EVENTS",
+          database_type: "INTEGER",
+          semantic_type: "type/FK",
         },
       ],
     });
@@ -384,7 +408,7 @@ describe("CodemirrorEditor", () => {
 
     await waitFor(async () => {
       const completions = await findCompletions();
-      expect(completions).toContain("ACCOUNT_IDFEEDBACK INTEGER :type/FK");
+      expect(completions).toContain("ACCOUNT_IDFEEDBACK INTEGER type/FK");
     });
     const accountIds = (await findCompletions()).filter((completion) =>
       completion.startsWith("ACCOUNT_ID"),
@@ -395,7 +419,14 @@ describe("CodemirrorEditor", () => {
   it("lists local aliases of the query in the completions", async () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
-      suggestions: [{ name: "order_mode", detail: "ORDERS VARCHAR" }],
+      suggestions: [
+        {
+          name: "order_mode",
+          table_name: "ORDERS",
+          database_type: "VARCHAR",
+          semantic_type: null,
+        },
+      ],
     });
     setup({
       engine: "h2",
@@ -413,10 +444,25 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        { name: "products", detail: "Table" },
-        { name: "group_id", detail: "orders INTEGER" },
-        { name: "price", detail: "products DOUBLE" },
-        { name: "product_id", detail: "orders INTEGER" },
+        { name: "products" },
+        {
+          name: "group_id",
+          table_name: "orders",
+          database_type: "INTEGER",
+          semantic_type: null,
+        },
+        {
+          name: "price",
+          table_name: "products",
+          database_type: "DOUBLE",
+          semantic_type: null,
+        },
+        {
+          name: "product_id",
+          table_name: "orders",
+          database_type: "INTEGER",
+          semantic_type: null,
+        },
       ],
     });
     setup({ engine: "mongo" });

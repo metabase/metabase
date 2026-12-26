@@ -2,7 +2,9 @@ import type {
   AutocompleteRequest,
   AutocompleteSuggestion,
   CardAutocompleteRequest,
+  CardAutocompleteSuggestion,
   CardColumnAutocompleteRequest,
+  CardColumnAutocompleteSuggestion,
   CreateDatabaseRequest,
   Database,
   DatabaseAnonymousReach,
@@ -307,7 +309,7 @@ export const databaseApi = Api.injectEndpoints({
       providesTags: () => provideAutocompleteSuggestionListTags(),
     }),
     listCardAutocompleteSuggestions: builder.query<
-      AutocompleteSuggestion[],
+      CardAutocompleteSuggestion[],
       CardAutocompleteRequest
     >({
       query: ({ databaseId, ...params }) => ({
@@ -318,7 +320,7 @@ export const databaseApi = Api.injectEndpoints({
       providesTags: () => provideCardAutocompleteSuggestionListTags(),
     }),
     listCardColumnAutocompleteSuggestions: builder.query<
-      AutocompleteSuggestion[],
+      CardColumnAutocompleteSuggestion[],
       CardColumnAutocompleteRequest
     >({
       query: ({ databaseId, cardIds, ...params }) => ({

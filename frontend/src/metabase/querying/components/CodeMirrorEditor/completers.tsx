@@ -10,14 +10,27 @@ import {
   useListSnippetsQuery,
 } from "metabase/api";
 import { useSetting } from "metabase/settings";
-import type { CardId, DatabaseId } from "metabase-types/api";
+import { isNotNull } from "metabase/utils/types";
+import type {
+  AutocompleteSuggestion,
+  CardId,
+  DatabaseId,
+} from "metabase-types/api";
 
 import { source } from "./language";
-import { matchTagAtCursor } from "./util";
+import { getCardAutocompleteResultMeta, matchTagAtCursor } from "./util";
 
 // Keep this in sync with the limit in the backend code at
 // `autocomplete-limit` in src/metabase/warehouses_rest/api.clj
 const AUTOCOMPLETE_SUGGESTIONS_LIMIT = 50;
+
+function getSchemaSuggestionDetail(suggestion: AutocompleteSuggestion) {
+  if (!("table_name" in suggestion)) {
+    return t`Table`;
+  }
+  const { table_name, database_type, semantic_type } = suggestion;
+  return [table_name, database_type, semantic_type].filter(isNotNull).join(" ");
+}
 
 type SchemaCompletionOptions = {
   databaseId?: DatabaseId | null;
@@ -91,7 +104,10 @@ export function useSchemaCompletion({ databaseId }: SchemaCompletionOptions) {
       return {
         from: word.from,
         to: suffix?.to,
-        options: deduped.map(({ name, detail }) => ({ label: name, detail })),
+        options: deduped.map((suggestion) => ({
+          label: suggestion.name,
+          detail: getSchemaSuggestionDetail(suggestion),
+        })),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
             // If there are more suggestions than the limit, we want subsequent
@@ -186,9 +202,9 @@ export function useCardTagCompletion({ databaseId }: CardTagCompletionOptions) {
         // -1 because we want to include the # in the autocomplete
         from: tag.content.from - 1,
         to: tag.content.to,
-        options: data.map(({ id, name, detail }) => ({
+        options: data.map(({ id, name, type, collection_name }) => ({
           label: `#${id}-${slugg(name)}`,
-          detail,
+          detail: getCardAutocompleteResultMeta(type, collection_name),
           apply: tag.hasClosingTag
             ? `#${id}-${slugg(name)}`
             : `#${id}-${slugg(name)} }}`,
@@ -270,7 +286,10 @@ export function useReferencedCardCompletion({
       return {
         from: word.from,
         to: suffix?.to,
-        options: data.map(({ name, detail }) => ({ label: name, detail })),
+        options: data.map(({ name, card_name, database_type }) => ({
+          label: name,
+          detail: [card_name, database_type].filter(isNotNull).join(" "),
+        })),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
             // If there are more suggestions than the limit, we want subsequent
