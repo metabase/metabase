@@ -26,6 +26,7 @@
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.models.pulse-test :as pulse-test]
+   [metabase.pulse.send :as pulse.send]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.query-processor.test :as qp]
@@ -375,6 +376,172 @@
               (let [{pulse-id :id} (mt/user-http-request :rasta :post 200 "pulse" payload)]
                 (testing "and is filed in that collection"
                   (is (= coll-id (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))))))))))))
+
+(defn- venues-count-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))))
+
+(defn- do-with-dashboard-with-unreadable-card!
+  "Call `f` with the ids of a dashboard in a collection All Users can curate, its two cards, one in that collection
+  (`:readable-id`) and one in the collection `:hidden-coll-id` that All Users cannot see (`:unreadable-id`), and
+  `:card-refs` to both that attach the second one as CSV."
+  [f]
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-temp [:model/Collection    {coll-id :id}          {}
+                   :model/Collection    {hidden-coll-id :id}   {}
+                   :model/Card          {readable-id :id}      {:name          "Readable Toucans"
+                                                                :collection_id coll-id
+                                                                :dataset_query (venues-count-query)}
+                   :model/Card          {unreadable-id :id}    {:name          "Hidden Toucans"
+                                                                :description   "Hidden description"
+                                                                :collection_id hidden-coll-id
+                                                                :dataset_query (venues-count-query)}
+                   :model/Dashboard     {dash-id :id}          {:name "Toucan KPIs" :collection_id coll-id}
+                   :model/DashboardCard {readable-dc-id :id}   {:dashboard_id dash-id :card_id readable-id}
+                   :model/DashboardCard {unreadable-dc-id :id} {:dashboard_id dash-id :card_id unreadable-id :row 4}]
+      (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+      (mt/with-model-cleanup [:model/Pulse]
+        (f {:dashboard-id   dash-id
+            :hidden-coll-id hidden-coll-id
+            :readable-id    readable-id
+            :unreadable-id  unreadable-id
+            :card-refs      [{:id readable-id :include_csv false :include_xls false :dashboard_card_id readable-dc-id}
+                             {:id unreadable-id :include_csv true :include_xls false :dashboard_card_id unreadable-dc-id}]})))))
+
+(defn- pulse-card-ids [pulse-id]
+  (t2/select-fn-set :card_id :model/PulseCard :pulse_id pulse-id))
+
+(defn- card-names
+  "The id of each Card of `pulse` with its name, nil where the response hides it."
+  [pulse]
+  (into {} (map (juxt :id :name)) (:cards pulse)))
+
+(deftest dashboard-subscription-with-cards-the-creator-cannot-read-test
+  (testing "POST /api/pulse: a dashboard subscription with a card its creator cannot read is created (#18154)"
+    (do-with-dashboard-with-unreadable-card!
+     (fn [{:keys [dashboard-id readable-id unreadable-id card-refs]}]
+       (let [payload {:name "Toucan KPIs" :dashboard_id dashboard-id :cards card-refs :channels [daily-email-channel]}]
+         (testing "by a non-admin who cannot read the card, which is stored with its attachment choice but not shown"
+           (let [{pulse-id :id :as pulse} (mt/user-http-request :rasta :post 200 "pulse" payload)]
+             (is (=? [{:id readable-id :name "Readable Toucans" :include_csv false}
+                      {:id          unreadable-id
+                       :include_csv true
+                       :name        (symbol "nil #_\"key is not present.\"")
+                       :description (symbol "nil #_\"key is not present.\"")}]
+                     (:cards pulse)))
+             (is (= #{readable-id unreadable-id} (pulse-card-ids pulse-id)))
+             (testing "GET /api/pulse/:id and GET /api/pulse do not show it either"
+               (is (= {readable-id "Readable Toucans" unreadable-id nil}
+                      (card-names (mt/user-http-request :rasta :get 200 (str "pulse/" pulse-id)))))
+               (let [listed (m/find-first #(= pulse-id (:id %))
+                                          (mt/user-http-request :rasta :get 200 "pulse" :dashboard_id dashboard-id))]
+                 (is (= {readable-id "Readable Toucans" unreadable-id nil}
+                        (card-names listed)))
+                 (testing "and GET /api/pulse gives it the download level of a card that cannot be downloaded"
+                   (is (= {readable-id "full" unreadable-id "none"}
+                          (into {} (map (juxt :id :download_perms)) (:cards listed)))))))
+             (testing "while an admin sees it"
+               (is (= {readable-id "Readable Toucans" unreadable-id "Hidden Toucans"}
+                      (card-names (mt/user-http-request :crowberto :get 200 (str "pulse/" pulse-id))))))))
+         (testing "a pulse that is not a dashboard subscription is still refused"
+           (is (= "You don't have permissions to do that."
+                  (mt/user-http-request :rasta :post 403 "pulse" (dissoc payload :dashboard_id))))))))))
+
+(deftest dashboard-subscription-update-with-cards-the-creator-cannot-read-test
+  (testing "PUT /api/pulse/:id: the creator saves the subscription with a card they cannot read, keeping its attachment
+              choice (#18154)"
+    (do-with-dashboard-with-unreadable-card!
+     (fn [{:keys [dashboard-id readable-id unreadable-id card-refs]}]
+       (let [{pulse-id :id} (mt/user-http-request :rasta :post 200 "pulse"
+                                                  {:name         "Toucan KPIs"
+                                                   :dashboard_id dashboard-id
+                                                   :cards        (take 1 card-refs)
+                                                   :channels     [daily-email-channel]})]
+         (is (= {readable-id "Readable Toucans" unreadable-id nil}
+                (card-names (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id)
+                                                  {:name "Renamed" :cards card-refs}))))
+         (is (= #{readable-id unreadable-id} (pulse-card-ids pulse-id)))
+         (is (t2/select-one-fn :include_csv :model/PulseCard :pulse_id pulse-id :card_id unreadable-id)))))))
+
+(deftest dashboard-subscription-recipient-cannot-see-unreadable-cards-test
+  (testing "GET /api/pulse/:id: a recipient does not see the name of a card they cannot read on an admin's subscription"
+    (do-with-dashboard-with-unreadable-card!
+     (fn [{:keys [dashboard-id readable-id unreadable-id card-refs]}]
+       (let [{pulse-id :id} (mt/user-http-request :crowberto :post 200 "pulse"
+                                                  {:name         "Toucan KPIs"
+                                                   :dashboard_id dashboard-id
+                                                   :cards        card-refs
+                                                   :channels     [(assoc daily-email-channel
+                                                                         :recipients [{:id (mt/user->id :rasta)}])]})]
+         (is (= {readable-id "Readable Toucans" unreadable-id nil}
+                (card-names (mt/user-http-request :rasta :get 200 (str "pulse/" pulse-id)))))
+         (is (= {readable-id "Readable Toucans" unreadable-id nil}
+                (card-names (m/find-first #(= pulse-id (:id %))
+                                          (mt/user-http-request :rasta :get 200 "pulse" :creator_or_recipient true))))))))))
+
+(defn- send-subscription!
+  "Send the saved subscription `pulse-id` as the scheduler does. Returns its email, summarized with whether the body
+  names each card and with the file name of each CSV attachment."
+  [pulse-id]
+  (let [email (-> (pulse.test-util/with-captured-channel-send-messages!
+                    (pulse.send/send-pulse! (models.pulse/retrieve-pulse pulse-id)))
+                  :channel/email
+                  first)]
+    (when email
+      (let [summary (mt/summarize-multipart-single-email email #"Readable Toucans" #"Hidden Toucans")]
+        {:body (m/find-first #(contains? % "Readable Toucans") (:message summary))
+         :csvs (into #{} (comp (filter #(= "text/csv" (:content-type %))) (map :file-name)) (:message summary))}))))
+
+(deftest dashboard-subscription-sends-only-cards-the-creator-can-read-test
+  (testing "A saved subscription sends a card and its attachment only while its creator can read the card (#18154)"
+    (mt/with-fake-inbox
+      (do-with-dashboard-with-unreadable-card!
+       (fn [{:keys [dashboard-id hidden-coll-id card-refs]}]
+         (let [{pulse-id :id} (mt/user-http-request :rasta :post 200 "pulse"
+                                                    {:name         "Toucan KPIs"
+                                                     :dashboard_id dashboard-id
+                                                     :cards        card-refs
+                                                     :channels     [(assoc daily-email-channel
+                                                                           :recipients [{:id (mt/user->id :crowberto)}])]})
+               {only-id :id}  (mt/user-http-request :rasta :post 200 "pulse"
+                                                    {:name         "Toucan KPIs attachments"
+                                                     :dashboard_id dashboard-id
+                                                     :cards        card-refs
+                                                     :channels     [(assoc daily-email-channel
+                                                                           :details    {:attachment_only true}
+                                                                           :recipients [{:id (mt/user->id :crowberto)}])]})]
+           (testing "before the creator can read it, a recipient who can read it gets neither the card nor its CSV"
+             (is (=? {:body {"Readable Toucans" true "Hidden Toucans" false} :csvs #{}}
+                     (send-subscription! pulse-id)))
+             (testing "and an attachment-only channel whose one attachment is that card attaches nothing"
+               (is (=? {:csvs #{}} (send-subscription! only-id)))))
+           (perms/grant-collection-read-permissions! (perms-group/all-users) hidden-coll-id)
+           (testing "once the creator can read it, the card and its CSV come back"
+             (is (=? {:body {"Readable Toucans" true "Hidden Toucans" true} :csvs #(= 1 (count %))}
+                     (send-subscription! pulse-id)))
+             (is (=? {:csvs #(= 1 (count %))}
+                     (send-subscription! only-id))))))))))
+
+(deftest dashboard-subscription-test-send-leaves-out-cards-the-creator-cannot-read-test
+  (testing "POST /api/pulse/test: the sender gets the dashboard without the cards the sender cannot read, and so does
+            every recipient, even one who can read them (#18154)"
+    (do-with-dashboard-with-unreadable-card!
+     (fn [{:keys [dashboard-id card-refs]}]
+       (mt/with-fake-inbox
+         (let [messages (pulse.test-util/with-captured-channel-send-messages!
+                          (is (= {:ok true}
+                                 (mt/user-http-request :rasta :post 200 "pulse/test"
+                                                       {:name         "Toucan KPIs"
+                                                        :dashboard_id dashboard-id
+                                                        :cards        card-refs
+                                                        :channels     [(assoc daily-email-channel
+                                                                              :recipients [(mt/fetch-user :rasta)
+                                                                                           (mt/fetch-user :crowberto)])]}))))]
+           (is (=? {:message    [{"Readable Toucans" true "Hidden Toucans" false} some?]
+                    :recipients #{"rasta@metabase.com" "crowberto@metabase.com"}}
+                   (mt/summarize-multipart-single-email (-> messages :channel/email first)
+                                                        #"Readable Toucans"
+                                                        #"Hidden Toucans")))))))))
 
 (deftest create-pulse-in-root-collection-without-root-write-test
   (testing "POST /api/pulse"
