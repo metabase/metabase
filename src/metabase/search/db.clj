@@ -90,6 +90,14 @@
     (cond->> (mdb/streaming-reducible-query query)
       (= :mysql (mdb/db-type)) (eduction (map coerce-booleans)))))
 
+(defn- doc-ids-query
+  "The query for the distinct document ids `search-model` produces under `where-clause`."
+  [search-model where-clause]
+  ;; A spec join can repeat a row, so select distinct ids.
+  (-> (ingestion.query/spec-index-query-where search-model where-clause)
+      (dissoc :select)
+      (assoc :select-distinct [(ingestion.query/doc-id-select-item search-model)])))
+
 (mu/defn spec-index-doc-ids-reducible
   "A reducible of at most `limit` distinct document ids `search-model` produces under `where-clause`, each row as
   `{:id id}`.
@@ -100,11 +108,16 @@
   [search-model :- :string
    where-clause :- vector?
    limit        :- pos-int?]
-  (mdb/streaming-reducible-query
-   (-> (ingestion.query/spec-index-query-where search-model where-clause)
-       (dissoc :select)
-       (assoc :select-distinct [(ingestion.query/doc-id-select-item search-model)]
-              :limit           limit))))
+  (mdb/streaming-reducible-query (assoc (doc-ids-query search-model where-clause) :limit limit)))
+
+(mu/defn spec-index-doc-ids :- [:set :any]
+  "The distinct ids of the documents `search-model` produces under `where-clause`, by one plain query on the current
+  connection.
+  For a bounded where-clause, such as one batch's ids. It opens no transaction of its own, so a failure inside an
+  enclosing transaction aborts that transaction on PostgreSQL."
+  [search-model :- :string
+   where-clause :- vector?]
+  (into #{} (map :id) (t2/query (doc-ids-query search-model where-clause))))
 
 (mu/defn spec-index-row
   "A probe row when the `search-model` row with the underlying model PK `id` is indexable, or nil."
@@ -245,38 +258,90 @@
                           [:= :table_schema [:database]]
                           [:= :table_name table-name]]}))
 
+(defn- unless-newer
+  "The value to assign a column of an existing row: `new-value`, unless `since` is given and the row's `updated_at` is
+  at or after it, in which case the row's `current-value`."
+  [current-value new-value updated-at since]
+  (if since
+    [:case [:< updated-at since] new-value :else current-value]
+    new-value))
+
 (defn- postgres-batch-upsert-query
-  [table entries]
+  [table entries since]
   ;; The entries are not guaranteed to be homogeneous -- some may be missing nullable columns -- so
   ;; the updated columns come from the keys of *all* of them.
   (let [update-keys (vec (disj (set (mapcat keys entries)) :id :model :model_id))
-        excluded-kw (fn [column] (keyword (str "excluded." (name column))))]
+        qualified   (fn [prefix column] (keyword (str prefix "." (name column))))]
     {:insert-into   table
      :values        entries
      :on-conflict   [:model :model_id]
-     :do-update-set (with-meta (zipmap update-keys (map excluded-kw update-keys))
+     ;; PostgreSQL evaluates every assignment against the row as it was before the update.
+     :do-update-set (with-meta (into {}
+                                     (map (fn [column]
+                                            [column (unless-newer (qualified (name table) column)
+                                                                  (qualified "excluded" column)
+                                                                  (qualified (name table) :updated_at)
+                                                                  since)]))
+                                     update-keys)
                                {:allow-subquery true})}))
 
 (mu/defn postgres-batch-upsert!
   "Upsert `entries` into the search index `table` on `conn`, overwriting every other column on a
-  `(model, model_id)` conflict."
+  `(model, model_id)` conflict.
+  Given `since`, leave a conflicting row whose `updated_at` is at or after it."
   [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    table   :- [:or :keyword :string]
-   entries :- [:sequential SearchIndexRow]]
+   entries :- [:sequential SearchIndexRow]
+   since   :- [:maybe (ms/InstanceOfClass java.time.temporal.Temporal)]]
   (when (seq entries)
-    (t2/query conn (postgres-batch-upsert-query table entries))))
+    (t2/query conn (postgres-batch-upsert-query table entries since))))
 
 (mu/defn mysql-batch-upsert!
-  "Upsert search index entries by `(model, model_id)`, replacing every other supplied column."
+  "Upsert search index entries by `(model, model_id)`, replacing every other supplied column.
+  Given `since`, leave an existing row whose `updated_at` is at or after it."
   [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    table   :- [:or :keyword :string]
-   entries :- [:sequential SearchIndexRow]]
+   entries :- [:sequential SearchIndexRow]
+   since   :- [:maybe (ms/InstanceOfClass java.time.temporal.Temporal)]]
   (when (seq entries)
-    (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
+    (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)
+          ;; MySQL applies the assignments in order, and each later one reads the values set before it. Assign
+          ;; `updated_at` last, so every column's condition reads the row's own time.
+          columns     (cond-> (vec (sort (disj update-keys :updated_at)))
+                        (contains? update-keys :updated_at) (conj :updated_at))
+          assignment  (fn [column] (unless-newer column [:values column] :updated_at since))]
       (t2/query conn {:insert-into             table
                       :values                  entries
-                      :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
+                      :on-duplicate-key-update (with-meta (apply array-map (mapcat (juxt identity assignment) columns))
                                                           {:allow-subquery true})}))))
+
+(mu/defn index-keys :- [:set [:tuple :string :string]]
+  "The `[model model_id]` keys of `entries` that have a row in the search index `table`, matching `where` when given."
+  [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   table   :- [:or :keyword :string]
+   entries :- [:sequential SearchIndexRow]
+   where   :- [:maybe vector?]]
+  (into #{}
+        (map (juxt :model :model_id))
+        (t2/query conn {:select [:model :model_id]
+                        :from   [(keyword table)]
+                        :where  [:and
+                                 (into [:or]
+                                       (for [[model model-entries] (group-by :model entries)]
+                                         [:and
+                                          [:= :model model]
+                                          [:in :model_id (mapv (comp str :model_id) model-entries)]]))
+                                 where]})))
+
+(mu/defn current-timestamp :- (ms/InstanceOfClass java.time.temporal.Temporal)
+  "The app DB's clock, on the same base as the `updated_at` of search index rows.
+  Reads it on `conn` when given, otherwise on a connection of its own."
+  ([]
+   (t2/with-connection [conn (mdb/app-db)]
+     (current-timestamp conn)))
+  ([conn :- (ms/InstanceOfClass java.sql.Connection)]
+   ;; H2's clock is finer than the column, so a row stamped with its value would not compare equal to it.
+   (t/truncate-to (:now (t2/query-one conn {:select [[[:clock-timestamp] :now]]})) :micros)))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."
@@ -321,21 +386,20 @@
   (t2/delete! :conn conn table))
 
 (mu/defn delete-index-batch! :- nat-int?
-  "Delete one batch of search index rows and return the number deleted, on `conn` when given."
-  ([target :- ::funnysql.schema/clause.delete-from
-    model  :- :string
-    ids    :- [:sequential :string]]
-   (delete-index-batch! nil target model ids))
-  ([conn   :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
-    target :- ::funnysql.schema/clause.delete-from
-    model  :- :string
-    ids    :- [:sequential :string]]
-   ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
-   (let [statement {:delete-from target
-                    :where       [:and [:= :model model] [:in :model_id ids]]}]
-     (if conn
-       (t2/query-one conn statement)
-       (t2/query-one statement)))))
+  "Delete one batch of search index rows, on `conn` when given, and return the number deleted.
+  Given `where`, delete only the rows that match it too."
+  [conn   :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   target :- ::funnysql.schema/clause.delete-from
+   model  :- :string
+   ids    :- [:sequential :string]
+   where  :- [:maybe vector?]]
+  ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
+  (let [statement {:delete-from target
+                   :where       (cond-> [:and [:= :model model] [:in :model_id ids]]
+                                  where (conj where))}]
+    (if conn
+      (t2/query-one conn statement)
+      (t2/query-one statement))))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`, on `conn`."

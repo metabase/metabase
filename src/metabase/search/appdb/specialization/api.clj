@@ -57,13 +57,14 @@
   db-type)
 
 (defmulti batch-delete!
-  "Delete one batch of model IDs, on `conn` when given, and return the number of rows deleted. Call [[delete-rows!]] to
-  handle batching."
-  {:arglists '([table model ids] [conn table model ids])}
+  "Delete one batch of model IDs, on `conn` when given, and return the number of rows deleted.
+  Given `where`, delete only the rows that match it too. Call [[delete-rows!]] to handle batching."
+  {:arglists '([conn table model ids where])}
   db-type)
 
 (mu/defn delete-rows! :- nat-int?
-  "Delete the search index rows for `model` and `model-ids`, on `conn` when given, and return the number deleted."
+  "Delete the search index rows for `model` and `model-ids`, on `conn` when given, and return the number deleted.
+  Given `where`, delete only the rows that match it too."
   ([table     :- [:or :keyword :string]
     model     :- [:or :keyword :string]
     model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
@@ -72,9 +73,20 @@
     table     :- [:or :keyword :string]
     model     :- [:or :keyword :string]
     model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+   (delete-rows! conn table model model-ids nil))
+  ([conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table     :- [:or :keyword :string]
+    model     :- [:or :keyword :string]
+    model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]
+    where     :- [:maybe vector?]]
    (mdb/sum-batched mdb/delete-partition-size
-                    (partial batch-delete! conn (keyword table) (name model))
+                    #(batch-delete! conn (keyword table) (name model) % where)
                     (map str model-ids))))
+
+(defmulti batch-upsert-unless-newer!
+  "Like [[batch-upsert!]], but leave a row whose `updated_at` is at or after `since`."
+  {:arglists '([conn table-name entries since])}
+  db-type)
 
 (defmulti extra-entry-fields
   "Populate additional fields only present for this database driver's index table"

@@ -51,6 +51,11 @@
            (t2/delete! :model/SearchIndexMetadata :version (search.index/index-version))
            (search.index/delete-obsolete-tables!))))))
 
+(defn- every-id
+  "A `present-doc-ids` for tests whose documents exist only in the index."
+  [_model ids]
+  (set ids))
+
 (deftest ^:parallel lease-and-metadata-identity-test
   (is (= (search.index/index-version)
          (:version (search.lease/coordinates :search.engine/appdb))))
@@ -68,6 +73,7 @@
                    (#'search.index/safe-batch-upsert! conn :pending
                                                       :search_index_intentionally_missing
                                                       (constantly nil)
+                                                      specialization/batch-upsert!
                                                       [{:model "card", :model_id "1"}]))))))
 
 (deftest strict-rebuild-leaves-out-rejected-documents-test
@@ -75,7 +81,7 @@
         rejection  (fn [state] (SQLException. "rejected" ^String state))
         index!     (fn [documents rejected-ids error & {:keys [build-failures] :or {build-failures 0}}]
                      (let [written (atom [])]
-                       (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [_table batch]
+                       (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [_table _since batch]
                                                                                 (when (some (comp rejected-ids :id) batch)
                                                                                   (throw error))
                                                                                 (swap! written into (map :id) batch)
@@ -130,8 +136,10 @@
             (binding [search.ingestion/*fail-on-error* true]
               (testing "PostgreSQL rejects the document"
                 (is (thrown-with-msg? Exception #"too long for tsvector"
-                                      (#'search.index/batch-update! pending [(second documents)]))))
-              (is (= {"card" 2} (search.index/index-docs! :search/reindexing documents rebuild)))
+                                      (#'search.index/batch-update! pending (search.db/current-timestamp)
+                                                                    [(second documents)]))))
+              (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids every-id]
+                (is (= {"card" 2} (search.index/index-docs! :search/reindexing documents rebuild))))
               (is (= #{"1" "3"} (t2/select-fn-set :model_id pending))))))))))
 
 (deftest touch-active-index-outside-transactions-only-test
@@ -167,7 +175,9 @@
                 peer-cache {mdb/default-worktree-id {:active old-active, :pending nil, :next-sync-at Long/MAX_VALUE}}
                 pending    (search.index/maybe-create-pending!)
                 rebuild    (search.index/rebuild-context pending)]
-            (search.index/index-docs! :search/reindexing initial rebuild)
+            ;; These cards exist only in the index.
+            (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids every-id]
+              (search.index/index-docs! :search/reindexing initial rebuild))
             (testing "A peer with no cached pending name writes to the rebuilding table"
               (mc/with-bindings {handle peer-cache}
                 (search.engine/update! :search.engine/appdb [(document "1" "Renamed before publication")])
@@ -1095,20 +1105,22 @@
       (let [active-tbl    (search.index/active-table)
             pending-tbl   (search.index/gen-table-name)
             pending-lost? (atom false)
-            real-upsert   specialization/batch-upsert!
+            real-upsert   specialization/batch-upsert-unless-newer!
             docs          (mapv (fn [i] {:model "card" :id (str i) :name (str "Reindex doc " i)
                                          :display_data {} :legacy_input {} :archived false})
                                 (range 1 6))]
         (try
           (search.index/create-table! pending-tbl)
           (is (zero? (t2/count active-tbl)) "active index starts empty")
-          (with-redefs [search.index/insert-batch-size 1
+          (with-redefs [search.index/insert-batch-size              1
                         ;; Real pending table until the first batch is written, then the tracking atom
                         ;; "loses" it -- exactly what a background resync did mid-reindex in the incident.
-                        search.index/pending-table     (fn [] (when-not @pending-lost? pending-tbl))
-                        specialization/batch-upsert!   (fn [conn t entries]
-                                                         (reset! pending-lost? true)
-                                                         (real-upsert conn t entries))]
+                        search.index/pending-table                  (fn [] (when-not @pending-lost? pending-tbl))
+                        specialization/batch-upsert-unless-newer!   (fn [conn t entries since]
+                                                                      (reset! pending-lost? true)
+                                                                      (real-upsert conn t entries since))
+                        ;; These cards exist only in the index.
+                        search.ingestion/present-doc-ids            every-id]
             ;; *force-sync* false so we exercise the real reindex write path (not the dual-write path)
             (binding [search.ingestion/*force-sync* false]
               (#'search.index/index-docs! :search/reindexing docs)))
@@ -1128,19 +1140,21 @@
     (search.tu/with-temp-index-table
       (let [active-tbl  (search.index/active-table)
             atom-blank? (atom false)
-            real-upsert specialization/batch-upsert!
+            real-upsert specialization/batch-upsert-unless-newer!
             docs        (mapv (fn [i] {:model "card" :id (str i) :name (str "Init doc " i)
                                        :display_data {} :legacy_input {} :archived false})
                               (range 1 4))]
         (is (zero? (t2/count active-tbl)) "active index starts empty")
-        (with-redefs [search.index/insert-batch-size 1
+        (with-redefs [search.index/insert-batch-size            1
                       ;; No pending table at all; the active reference is "lost" after the first write to
                       ;; prove the destination captured at the start is used for the whole build.
-                      search.index/pending-table    (constantly nil)
-                      search.index/active-table     (fn [] (when-not @atom-blank? active-tbl))
-                      specialization/batch-upsert!  (fn [conn t entries]
-                                                      (reset! atom-blank? true)
-                                                      (real-upsert conn t entries))]
+                      search.index/pending-table                (constantly nil)
+                      search.index/active-table                 (fn [] (when-not @atom-blank? active-tbl))
+                      specialization/batch-upsert-unless-newer! (fn [conn t entries since]
+                                                                  (reset! atom-blank? true)
+                                                                  (real-upsert conn t entries since))
+                      ;; These cards exist only in the index.
+                      search.ingestion/present-doc-ids          every-id]
           (binding [search.ingestion/*force-sync* false]
             (#'search.index/index-docs! :search/reindexing docs)))
         (is @atom-blank? "the test simulated losing active-table tracking after the first write")
@@ -1215,6 +1229,7 @@
               ;; `DO UPDATE SET` clause.
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Currently tracked index does not exist"
                                     (#'search.index/safe-batch-upsert! conn :active table-name (constantly table-name)
+                                                                       specialization/batch-upsert!
                                                                        [{:model "card" :model_id "1" :name "x"}])))
               (testing "\nthe enclosing transaction remains usable"
                 (is (true? (t2/exists? :model/User)))))))))))
@@ -1259,9 +1274,9 @@
         (let [statements (atom 0)
               upsert!    (mt/original-fn #'search.db/mysql-batch-upsert!)]
           (mt/with-dynamic-fn-redefs [search.db/mysql-max-allowed-packet (constantly 8000)
-                                      search.db/mysql-batch-upsert!      (fn [conn table entries]
+                                      search.db/mysql-batch-upsert!      (fn [conn table entries since]
                                                                            (swap! statements inc)
-                                                                           (upsert! conn table entries))]
+                                                                           (upsert! conn table entries since))]
             (memoize/memo-clear! @#'search.mysql/max-allowed-packet)
             (try
               (t2/with-connection [conn]
@@ -1280,10 +1295,10 @@
       (search.tu/with-temp-index-table
         (let [upsert! (mt/original-fn #'search.db/mysql-batch-upsert!)]
           (mt/with-dynamic-fn-redefs [search.db/mysql-max-allowed-packet (constantly 8000)
-                                      search.db/mysql-batch-upsert!      (fn [conn table entries]
+                                      search.db/mysql-batch-upsert!      (fn [conn table entries since]
                                                                            (when (some #(= "2" (str (:model_id %))) entries)
                                                                              (throw (ex-info "Packet for query is too large. Change the 'max_allowed_packet' variable." {})))
-                                                                           (upsert! conn table entries))]
+                                                                           (upsert! conn table entries since))]
             (memoize/memo-clear! @#'search.mysql/max-allowed-packet)
             (try
               (t2/with-connection [conn]
@@ -1410,31 +1425,34 @@
 
 (deftest except-writes-skips-a-batch-it-cannot-write-test
   (search.tu/with-temp-index-table
-    (let [table     (search.index/active-table)
-          upsert!   specialization/batch-upsert!
-          documents (for [id [1 2]]
-                      (#'search.ingestion/->document {:model "card", :id id, :name (str "Card " id)}))
-          oversized (ex-info "MySQL rejected max_allowed_packet" {})
-          index!    (fn [policy error]
-                      (t2/delete! table)
-                      ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
-                      (with-redefs [search.index/insert-batch-size 1
-                                    specialization/batch-upsert!   (fn [conn t entries]
-                                                                     (if (some #(= "1" (str (:model_id %))) entries)
-                                                                       (throw error)
-                                                                       (upsert! conn t entries)))]
-                        (try
-                          (binding [search.ingestion/*fail-on-error* policy]
-                            (search.index/index-docs! :search/reindexing
-                                                      documents
-                                                      (search.index/rebuild-context table)))
-                          (t2/select-fn-set :model_id table)
-                          (catch Exception e
-                            (ex-message e)))))]
-      (testing "a failed batch write is skipped, and later batches land"
-        (is (= #{"2"} (index! :except-writes oversized))))
-      (testing "a strict rebuild aborts on any failed write"
-        (is (= (ex-message oversized) (index! true oversized)))))))
+    (mt/with-temp [:model/Card {unwritable :id} {}
+                   :model/Card {writable :id}   {}]
+      (let [table     (search.index/active-table)
+            upsert!   specialization/batch-upsert-unless-newer!
+            documents (for [id [unwritable writable]]
+                        (#'search.ingestion/->document {:model "card", :id id, :name (str "Card " id)}))
+            oversized (ex-info "MySQL rejected max_allowed_packet" {})
+            index!    (fn [policy error]
+                        (t2/delete! table)
+                        ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
+                        (with-redefs [search.index/insert-batch-size               1
+                                      specialization/batch-upsert-unless-newer!
+                                      (fn [conn t entries since]
+                                        (if (some #(= (str unwritable) (str (:model_id %))) entries)
+                                          (throw error)
+                                          (upsert! conn t entries since)))]
+                          (try
+                            (binding [search.ingestion/*fail-on-error* policy]
+                              (search.index/index-docs! :search/reindexing
+                                                        documents
+                                                        (search.index/rebuild-context table)))
+                            (t2/select-fn-set :model_id table)
+                            (catch Exception e
+                              (ex-message e)))))]
+        (testing "a failed batch write is skipped, and later batches land"
+          (is (= #{(str writable)} (index! :except-writes oversized))))
+        (testing "a strict rebuild aborts on any failed write"
+          (is (= (ex-message oversized) (index! true oversized))))))))
 
 (deftest except-writes-fill-keeps-documents-past-the-failure-budget-test
   (let [records (for [id (range 160)] {:id id, :model "card"})
@@ -1446,7 +1464,8 @@
         fill!   (fn [policy]
                   (binding [search.ingestion/*fail-on-error* policy]
                     (search.index/index-docs! :search/reindexing (#'search.ingestion/query->documents records))))]
-    (mt/with-dynamic-fn-redefs [search.ingestion/->document build]
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document     build
+                                search.ingestion/present-doc-ids every-id]
       (testing "filling an active table writes every document that built, though 11 of 160 failed"
         (search.tu/with-temp-index-table
           (fill! :except-writes)
@@ -1455,3 +1474,228 @@
         (search.tu/with-temp-index-table
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 11 of 160 documents"
                                 (fill! true))))))))
+
+(deftest rebuild-keeps-writes-made-after-it-read-test
+  ;; Another node can rename or delete a document between the rebuild reading it and writing it.
+  (search.tu/with-temp-index-table
+    ;; Commit, so the rebuild and the incremental writes use connections of their own, as in production.
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {renamed :id}   {:name "Old name"}
+                     :model/Collection {deleted :id}   {:name "Deleted"}
+                     :model/Collection {refreshed :id} {:name "Indexed name"}]
+        (let [table    (search.index/active-table)
+              read     (into [] (#'search.ingestion/query->documents
+                                 (#'search.ingestion/spec-index-reducible
+                                  "collection" [:in :this.id [renamed deleted refreshed]])))
+              by-id    #(some (fn [doc] (when (= % (:id doc)) doc)) read)
+              ;; The index holds what each collection was before the rebuild started.
+              _        (search.index/index-docs! :search/updating read)
+              ;; The rebuild read a newer name than the index holds for this one.
+              read     (mapv #(cond-> % (= refreshed (:id %)) (assoc :name "Rebuilt name" :view_count 7)) read)
+              rebuild  (reify clojure.lang.IReduceInit
+                         (reduce [_ rf init]
+                           ;; Incremental updates, after the rebuild started and before it wrote.
+                           (t2/update! :model/Collection :id renamed {:name "New name"})
+                           (search.index/index-docs! :search/updating [(assoc (by-id renamed) :name "New name")])
+                           (t2/delete! :model/Collection :id deleted)
+                           (search.engine/delete! :search.engine/appdb "collection" [(str deleted)])
+                           (reduce rf init read)))
+              names    #(into {}
+                              (map (juxt :model_id :name))
+                              (t2/query {:select [:model_id :name] :from [table] :where [:= :model "collection"]}))]
+          (search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table))
+          (is (= {(str renamed)   "New name"
+                  (str refreshed) "Rebuilt name"}
+                 (select-keys (names) (map str [renamed deleted refreshed]))))
+          (testing "a column that sorts after updated_at takes the rebuild's value too"
+            (is (= 7 (t2/select-one-fn :view_count table :model "collection" :model_id (str refreshed))))))))))
+
+(deftest rebuild-rereads-a-document-whose-row-it-left-test
+  ;; An incremental write can land after the rebuild read a document, carrying a version that write read earlier.
+  ;; Under a lease, with no ingestion worker, the re-read runs on the rebuild's thread once the batch has committed.
+  (search.tu/with-temp-index-table
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {id :id} {:name "Second edit"}]
+        (let [table   (search.index/active-table)
+              read    (into [] (#'search.ingestion/query->documents
+                                (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+              rebuild (reify clojure.lang.IReduceInit
+                        (reduce [_ rf init]
+                          (search.index/index-docs! :search/updating [(assoc (first read) :name "First edit")])
+                          (reduce rf init read)))]
+          (let [coordinate {:engine "appdb", :version (str (random-uuid)), :lang_code "en"}]
+            (try
+              (is (:acquired? (search.lease/do-with-lease
+                               coordinate
+                               #(search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table)))))
+              (finally
+                (t2/delete! :search_index_lease :version (:version coordinate)))))
+          (is (= "Second edit" (t2/select-one-fn :name table :model "collection" :model_id (str id)))))))))
+
+(deftest rebuild-row-not-yet-read-changes-during-the-scan-test
+  ;; The scan can return a row as it was when its statement started, after an incremental write changed or deleted it.
+  (search.tu/with-temp-index-table
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {a :id} {:name "Collection A"}
+                     :model/Collection {b :id} {:name "Collection B"}
+                     :model/Collection {c :id} {:name "Collection C"}]
+        (let [table   (search.index/active-table)
+              upsert! specialization/batch-upsert-unless-newer!
+              read    #(#'search.ingestion/query->documents
+                        (#'search.ingestion/spec-index-reducible "collection" [:in :this.id %]))
+              changed (promise)
+              ;; Rename one collection the scan has not written yet and delete another, on connections of their own.
+              change! (fn [entries]
+                        (let [[renamed deleted] (remove (set (map :model_id entries)) [a b c])]
+                          (t2/with-connection [_ (mdb/app-db)]
+                            (t2/update! :model/Collection :id renamed {:name "New name"})
+                            (search.index/index-docs! :search/updating (into [] (read [renamed])))
+                            (t2/delete! :model/Collection :id deleted)
+                            (search.engine/delete! :search.engine/appdb "collection" [(str deleted)]))
+                          (deliver changed [(str renamed) (str deleted)])))]
+          (with-redefs [search.index/insert-batch-size            1
+                        specialization/batch-upsert-unless-newer! (fn [conn t entries since]
+                                                                    (when-not (realized? changed)
+                                                                      (change! entries))
+                                                                    (upsert! conn t entries since))]
+            (search.index/index-docs! :search/reindexing (read [a b c]) (search.index/rebuild-context table)))
+          (let [[renamed deleted] (deref changed 1000 nil)]
+            (is (= {renamed "New name"}
+                   (select-keys (t2/select-fn->fn :model_id :name table :model "collection") [renamed deleted])))))))))
+
+(deftest rebuild-rereads-nothing-when-it-left-no-row-test
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/Collection {id :id} {}]
+      (let [table  (search.index/active-table)
+            docs   (into [] (#'search.ingestion/query->documents
+                             (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+            reread (atom [])]
+        (search.index/index-docs! :search/updating docs)
+        (mt/with-dynamic-fn-redefs [search.ingestion/ingest-maybe-async! (fn [updates & _] (swap! reread into updates))]
+          (is (= {"collection" 1}
+                 (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table)))))
+        (is (= [] @reread))))))
+
+(deftest rebuild-keeps-an-uncommitted-incremental-write-test
+  ;; The incremental write's statement runs before the rebuild's scan. It holds its row when the rebuild writes the same
+  ;; document, and commits afterwards.
+  ;; A strict rebuild writes a rejected batch again, document by document, which hides a key conflict that a lenient one
+  ;; skips the batch for.
+  (doseq [indexed? [true false]
+          policy   [true :except-writes]]
+    (testing (format "the index has %s row for the document, and the failure policy is %s"
+                     (if indexed? "a" "no") policy)
+      (search.tu/with-temp-index-table
+        (mt/test-helpers-set-global-values!
+          (mt/with-temp [:model/Collection {id :id} {:name "Old name"}]
+            (let [table    (search.index/active-table)
+                  read     (into [] (#'search.ingestion/query->documents
+                                     (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+                  _        (when indexed?
+                             (search.index/index-docs! :search/updating read))
+                  rebuild  (search.index/rebuild-context table (search.db/current-timestamp))
+                  upsert!  specialization/batch-upsert-unless-newer!
+                  written  (promise)
+                  writing  (promise)
+                  writer   (future
+                             (t2/with-transaction [conn]
+                               ;; The rename commits with the index write, so the rebuild's re-read finds it.
+                               (t2/query conn {:update :collection, :set {:name "New name"}, :where [:= :id id]})
+                               (specialization/batch-upsert! conn table
+                                                             [(#'search.index/document->entry
+                                                               (assoc (first read) :name "New name"))])
+                               (deliver written true)
+                               (deref writing 10000 nil)
+                               ;; Let the rebuild's statement reach the held row. Committing before it does gives the
+                               ;; same result, only without the wait.
+                               (Thread/sleep 300)))]
+              (try
+                (when-not (deref written 10000 false)
+                  ;; Rethrow what stopped the writer.
+                  (deref writer 0 nil)
+                  (throw (ex-info "The incremental write did not run" {})))
+                (with-redefs [specialization/batch-upsert-unless-newer! (fn [& args]
+                                                                          (deliver writing true)
+                                                                          (apply upsert! args))]
+                  (binding [search.ingestion/*fail-on-error* policy]
+                    (is (= {"collection" 1} (search.index/index-docs! :search/reindexing read rebuild)))))
+                @writer
+                (is (= "New name" (t2/select-one-fn :name table :model "collection" :model_id (str id))))
+                (finally
+                  (deliver writing true))))))))))
+
+;; A document can come back, as when a table is unhidden, while the cleanup checks whether it is gone.
+(deftest rebuild-keeps-a-document-restored-during-its-delete-check-test
+  (search.tu/with-temp-index-table
+    ;; Commit, so the check and the restoring write each use a connection of their own.
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/Collection {id :id} {:name "Restored"}]
+        (let [table    (search.index/active-table)
+              docs     (into [] (#'search.ingestion/query->documents
+                                 (#'search.ingestion/spec-index-reducible "collection" [:= :this.id id])))
+              indexed? #(t2/exists? table :model "collection" :model_id (str id))
+              rebuild! (fn [during-check!]
+                         (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids (fn [_model _ids]
+                                                                                        (during-check!)
+                                                                                        #{})]
+                           (search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table))))]
+          (testing "the row of a document that stays deleted is removed"
+            (rebuild! (constantly nil))
+            (is (false? (indexed?))))
+          (testing "the row that a restore writes after the check began is kept"
+            (rebuild! #(search.index/index-docs! :search/updating docs))
+            (is (true? (indexed?)))))))))
+
+(deftest rebuild-survives-a-failed-delete-check-test
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/Collection {coll-id :id} {:name "Gone"}
+                   :model/Card       {card-id :id} {:name "Gone"}]
+      (let [table    (search.index/active-table)
+            ids      {"collection" coll-id, "card" card-id}
+            docs     (into [] (mapcat (fn [[model id]]
+                                        (#'search.ingestion/query->documents
+                                         (#'search.ingestion/spec-index-reducible model [:= :this.id id]))))
+                           ids)
+            indexed? #(t2/exists? table :model % :model_id (str (ids %)))
+            rebuild! #(search.index/index-docs! :search/reindexing docs (search.index/rebuild-context table))
+            delete!  (mt/original-fn #'specialization/delete-rows!)
+            ;; A real statement error, which aborts the enclosing transaction on PostgreSQL unless it is isolated.
+            fail!    #(t2/query {:select [:*] :from [:search_index_intentionally_missing]})]
+        ;; Each model fails in turn, so the failure comes both before and after the other model's cleanup.
+        (doseq [step    [:check :delete]
+                failing (keys ids)
+                :let    [other  (first (remove #{failing} (keys ids)))
+                         ;; Every document reads as deleted.
+                         check  (fn [model _ids]
+                                  (if (and (= failing model) (= :check step))
+                                    (fail!)
+                                    #{}))
+                         ;; On H2 the batch write deletes the model's stale rows through the same function.
+                         delete (fn [conn table model ids where]
+                                  (if (and (= failing model) (= :delete step) (= := (first where)))
+                                    (fail!)
+                                    (delete! conn table model ids where)))]]
+          (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids check
+                                      specialization/delete-rows!      delete]
+            (testing (format "a lenient rebuild survives a failed %s for the %s and still cleans up the %s"
+                             (name step) failing other)
+              (t2/with-transaction [_]
+                (binding [search.ingestion/*fail-on-error* :except-writes
+                          search.ingestion/*force-sync*    true]
+                  (rebuild!))
+                (is (true? (indexed? failing)))
+                (is (false? (indexed? other)))
+                (testing "\nthe enclosing transaction remains usable"
+                  (is (true? (t2/exists? :model/User))))))
+            (testing (format "a strict rebuild propagates a failed %s" (name step))
+              (binding [search.ingestion/*fail-on-error* true]
+                (is (thrown-with-msg? Exception #"(?i)search_index_intentionally_missing" (rebuild!)))))))
+        (testing "a lenient rebuild stops on an interrupt wrapped in another exception"
+          (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids
+                                      (fn [_model _ids] (throw (ex-info "Wrapped" {} (InterruptedException.))))]
+            ;; Toucan wraps what escapes a connection's body, so look for the interrupt among the causes.
+            (let [error        (binding [search.ingestion/*fail-on-error* :except-writes]
+                                 (try (rebuild!) nil (catch Exception e e)))
+                  interrupted? (Thread/interrupted)]
+              (is (some #(instance? InterruptedException %) (u/full-exception-chain error)))
+              (is interrupted? "the thread's interrupt flag is restored"))))))))
