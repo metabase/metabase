@@ -5,6 +5,12 @@ import {
 import { EditorState } from "@codemirror/state";
 import fetchMock from "fetch-mock";
 
+import {
+  setupDatabaseAutocompleteSuggestionsEndpoint,
+  setupDatabaseCardAutocompleteSuggestionsEndpoint,
+  setupDatabaseCardColumnAutocompleteSuggestionsEndpoint,
+  setupNativeQuerySnippetEndpoints,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderWithProviders, waitFor } from "__support__/ui";
@@ -16,6 +22,7 @@ import type {
   CardColumnAutocompleteSuggestion,
   NativeQuerySnippet,
 } from "metabase-types/api";
+import { createMockNativeQuerySnippet } from "metabase-types/api/mocks";
 
 import {
   useCardTagCompletion,
@@ -105,7 +112,10 @@ describe("useSchemaCompletion", () => {
     });
 
     const url = `path:/api/database/${databaseId}/autocomplete-suggestions`;
-    fetchMock.get(url, results);
+    setupDatabaseAutocompleteSuggestionsEndpoint({
+      databaseId,
+      suggestions: results,
+    });
 
     const complete = completer(
       () => useSchemaCompletion({ databaseId: DATABASE_ID }),
@@ -339,11 +349,9 @@ describe("useSchemaCompletion", () => {
 });
 
 describe("useSnippetCompletion", () => {
-  const MOCK_RESULTS: Partial<NativeQuerySnippet>[] = [
-    { name: "Foobar" },
-    {
-      name: "Barbaz",
-    },
+  const MOCK_RESULTS = [
+    createMockNativeQuerySnippet({ id: 1, name: "Foobar" }),
+    createMockNativeQuerySnippet({ id: 2, name: "Barbaz" }),
   ];
 
   const url = "path:/api/native-query-snippet";
@@ -351,9 +359,9 @@ describe("useSnippetCompletion", () => {
   async function setup({
     results = MOCK_RESULTS,
   }: {
-    results?: Partial<NativeQuerySnippet>[];
+    results?: NativeQuerySnippet[];
   } = {}) {
-    fetchMock.get(url, results);
+    setupNativeQuerySnippetEndpoints({ snippets: results });
 
     const complete = completer(() => useSnippetCompletion());
 
@@ -484,7 +492,10 @@ describe("useCardTagCompletion", () => {
     results?: CardAutocompleteSuggestion[];
   } = {}) {
     const url = `path:/api/database/${databaseId}/card-autocomplete-suggestions`;
-    fetchMock.get(url, results);
+    setupDatabaseCardAutocompleteSuggestionsEndpoint({
+      databaseId,
+      suggestions: results,
+    });
 
     const complete = completer(() => useCardTagCompletion({ databaseId }));
 
@@ -642,7 +653,10 @@ describe("useReferencedCardCompletion", () => {
     });
 
     const url = `path:/api/database/${databaseId}/card-column-autocomplete-suggestions`;
-    fetchMock.get(url, results);
+    setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
+      databaseId,
+      suggestions: results,
+    });
 
     const complete = completer(
       () =>

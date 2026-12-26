@@ -1,12 +1,13 @@
 jest.unmock("@uiw/react-codemirror");
 
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupDatabaseAutocompleteSuggestionsEndpoint,
+  setupDatabaseCardAutocompleteSuggestionsEndpoint,
   setupDatabaseCardColumnAutocompleteSuggestionsEndpoint,
+  setupNativeQuerySnippetEndpoints,
 } from "__support__/server-mocks";
 import {
   fireEvent,
@@ -61,9 +62,7 @@ function setup({
   const onRunQuery = jest.fn();
   const onFormatQuery = jest.fn();
 
-  fetchMock.get("path:/api/native-query-snippet", {
-    body: snippets,
-  });
+  setupNativeQuerySnippetEndpoints({ snippets });
 
   const database = createSampleDatabase(engine ? { engine } : undefined);
   const metadata = createMockMetadata({
@@ -376,9 +375,10 @@ describe("CodemirrorEditor", () => {
       type: "question",
       collection_name: null,
     };
-    fetchMock.get("path:/api/database/1/card-autocomplete-suggestions", [
-      suggestion,
-    ]);
+    setupDatabaseCardAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [suggestion],
+    });
     setup({ text: "SELECT * FROM " });
 
     await waitForRequestsToSettle();
@@ -552,8 +552,14 @@ describe("CodemirrorEditor", () => {
 
   describe("keyboard shortcuts", () => {
     beforeEach(() => {
-      fetchMock.get("path:/api/database/1/autocomplete-suggestions", []);
-      fetchMock.get("path:/api/database/1/card-autocomplete-suggestions", []);
+      setupDatabaseAutocompleteSuggestionsEndpoint({
+        databaseId: 1,
+        suggestions: [],
+      });
+      setupDatabaseCardAutocompleteSuggestionsEndpoint({
+        databaseId: 1,
+        suggestions: [],
+      });
     });
 
     async function typeAtEnd(keys: string) {
@@ -623,14 +629,14 @@ describe("CodemirrorEditor", () => {
         id: MONGO_DB_ID,
         engine: "mongo",
       });
-      fetchMock.get(
-        `path:/api/database/${MONGO_DB_ID}/autocomplete-suggestions`,
-        [],
-      );
-      fetchMock.get(
-        `path:/api/database/${MONGO_DB_ID}/card-autocomplete-suggestions`,
-        [],
-      );
+      setupDatabaseAutocompleteSuggestionsEndpoint({
+        databaseId: MONGO_DB_ID,
+        suggestions: [],
+      });
+      setupDatabaseCardAutocompleteSuggestionsEndpoint({
+        databaseId: MONGO_DB_ID,
+        suggestions: [],
+      });
       const mongoProvider = createMetadataProvider({
         databaseId: MONGO_DB_ID,
         metadata: createMockMetadata({ databases: [mongoDatabase] }),
