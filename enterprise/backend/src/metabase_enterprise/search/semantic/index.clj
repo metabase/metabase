@@ -688,7 +688,6 @@
    [:database_id :database_id]
    [:last_editor_id :last_editor_id]
    [:name :name]
-   [:content :content]
    [:display_type :display_type]
    [:archived :archived]
    [:official_collection :official_collection]
@@ -972,7 +971,7 @@
         {:keys [ctes query]} (flatten-ctes hybrid-query)
         all-ctes (conj ctes [:hybrid_results query])
         full-query {:with all-ctes
-                    :select [:id :model_id :model :content :verified :legacy_input
+                    :select [:id :model_id :model :verified :legacy_input
                              :semantic_rank :semantic_distance :keyword_rank
                              [(collections.curation/curated-index-honeysql identity
                                                                            (collections.curation/official-signals))
