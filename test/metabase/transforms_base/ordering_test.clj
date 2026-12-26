@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.driver :as driver]
+   [metabase.driver.sql.util :as sql.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.compile :as qp.compile]
@@ -10,6 +12,8 @@
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.ordering :as ordering]
    [metabase.transforms.execute :as transforms.execute]
+   [metabase.transforms.test-util :as transforms.tu]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (defn- default-schema-or-public []
@@ -29,15 +33,18 @@
                                [(lib/= (lib.metadata/field mp (mt/id :orders :product_id))
                                        (lib.metadata/field mp (mt/id :products :id)))]))))
 
-(defn- make-transform [query & [name schema]]
-  (let [name (or name (mt/random-name))
-        schema (or schema (default-schema-or-public))]
-    {:source {:type :query
-              :query query}
-     :name (str "transform_" name)
-     :target {:schema schema
-              :name name
-              :type "table"}}))
+(defn- make-transform
+  ([query]
+   (make-transform query (mt/random-name)))
+  ([query name]
+   (make-transform query name (default-schema-or-public)))
+  ([query name schema]
+   {:source {:type :query
+             :query query}
+    :name (str "transform_" name)
+    :target {:schema schema
+             :name name
+             :type "table"}}))
 
 (use-fixtures :once (fn [thunk]
                       (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
@@ -69,68 +76,81 @@
   (mt/with-metadata-provider (mt/id)
     (transforms-base.i/table-dependencies transform)))
 
+(defn- native-source-query [table]
+  (native-query (:query (qp.compile/compile (lib/limit (table-query (mt/id table)) 100)))))
+
 (deftest not-run-transform-dependency-ordering-test
-  (mt/test-driver (mt/normal-driver-select {:+parent :sql-jdbc})
-    (testing "dependencies are correctly identified when no transforms have been run yet"
-      (mt/with-temp [:model/Transform {t1 :id} (make-transform
-                                                (native-query "SELECT * FROM orders LIMIT 100")
-                                                "orders_transform")
-                     :model/Transform {t2 :id} (make-transform
-                                                (native-query "SELECT * FROM products LIMIT 100")
-                                                "products_transform")
-                     :model/Transform {t3 :id} (make-transform
-                                                (native-query "SELECT * FROM orders_transform ot
-                                                                  LEFT JOIN products p
-                                                                  ON ot.product_id = p.id
-                                                                  LIMIT 100")
-                                                "orders_transform_products")
-                     :model/Transform {t4 :id} (make-transform
-                                                (native-query "SELECT * FROM orders_transform ot
-                                                                  LEFT JOIN products_transform pt
-                                                                  ON ot.product_id = pt.id
-                                                                  LIMIT 100")
-                                                "orders_transform_products_transform")]
-        (is (= #{{:transform t1} {:transform t2}}
-               (transform-deps-for-db (t2/select-one :model/Transform  :id t4))))
-        (is (= {t1 #{}
-                t2 #{}
-                t3 #{t1}
-                t4 #{t1 t2}}
-               (:dependencies (ordering/transform-ordering #{t1 t2 t3 t4} (t2/select :model/Transform :id [:in [t1 t2 t3 t4]])))))))
-    (testing "dependencies are correctly identified when some transform have been run and some haven't"
-      (mt/with-temp [:model/Transform {t1 :id :as transform1} (make-transform
-                                                               (native-query "SELECT * FROM checkins LIMIT 100")
-                                                               "checkins_transform")
-                     :model/Transform {t2 :id} (make-transform
-                                                (native-query "SELECT * FROM venues LIMIT 100")
-                                                "venues_transform")
-                     :model/Transform {t3 :id} (make-transform
-                                                (native-query "SELECT * FROM venues_transform vt
-                                                                  LEFT JOIN checkins_transform ct
-                                                                  ON vt.id = ct.venue_id
-                                                                  LIMIT 100")
-                                                "venues_transform_2")]
-        (try
-          (transforms.execute/execute! transform1 {:run-method :manual})
-          (let [table1 (t2/select-one-pk :model/Table :name "checkins_transform")]
-            (is (= #{{:table table1} {:transform t2}}
-                   (transform-deps-for-db (t2/select-one :model/Transform  :id t3)))))
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
+    (let [schema (or (sql.tx/session-schema driver/*driver*) (:default_schema (mt/db)))
+          quote-table (partial sql.u/quote-name driver/*driver* :table)
+          quoted-target (partial quote-table schema)
+          products (lib.metadata/table (mt/metadata-provider) (mt/id :products))]
+      (testing "dependencies are correctly identified when no transforms have been run yet"
+        (mt/with-temp [:model/Transform {t1 :id}
+                       (make-transform (native-source-query :orders) "orders_transform" schema)
+                       :model/Transform {t2 :id}
+                       (make-transform (native-source-query :products) "products_transform" schema)
+                       :model/Transform {t3 :id}
+                       (make-transform
+                        (native-query (format "SELECT * FROM %s ot LEFT JOIN %s p ON ot.product_id = p.id"
+                                              (quoted-target "orders_transform")
+                                              (quote-table (:schema products) (:name products))))
+                        "orders_transform_products" schema)
+                       :model/Transform {t4 :id}
+                       (make-transform
+                        (native-query (format "SELECT * FROM %s ot LEFT JOIN %s pt ON ot.product_id = pt.id"
+                                              (quoted-target "orders_transform")
+                                              (quoted-target "products_transform")))
+                        "orders_transform_products_transform" schema)]
+          (is (= #{{:transform t1} {:table (:id products)}}
+                 (transform-deps-for-db (t2/select-one :model/Transform :id t3))))
+          (is (= #{{:transform t1} {:transform t2}}
+                 (transform-deps-for-db (t2/select-one :model/Transform :id t4))))
           (is (= {t1 #{}
                   t2 #{}
-                  t3 #{t1 t2}}
-                 (:dependencies (ordering/transform-ordering #{t1 t2 t3} (t2/select :model/Transform :id [:in [t1 t2 t3]])))))
-          (finally
-            (t2/delete! :model/Table :name "checkins_transform")))))))
+                  t3 #{t1}
+                  t4 #{t1 t2}}
+                 (:dependencies (ordering/transform-ordering #{t1 t2 t3 t4}
+                                                             (t2/select :model/Transform :id [:in [t1 t2 t3 t4]])))))))
+      (testing "dependencies are correctly identified when some transforms have been run and some haven't"
+        (let [checkins-target (u/lower-case-en (mt/random-name))
+              user-id (mt/user->id :crowberto)]
+          (mt/with-temp [:model/Transform {t1 :id :as transform1}
+                         (assoc (make-transform (native-source-query :checkins) checkins-target schema)
+                                :creator_id user-id)
+                         :model/Transform {t2 :id}
+                         (make-transform (native-source-query :venues) "venues_transform" schema)
+                         :model/Transform {t3 :id}
+                         (make-transform
+                          (native-query (format "SELECT * FROM %s vt LEFT JOIN %s ct ON vt.id = ct.venue_id"
+                                                (quoted-target "venues_transform")
+                                                (quoted-target checkins-target)))
+                          "venues_transform_2" schema)]
+            (try
+              (transforms.execute/execute! transform1 {:run-method :manual :user-id user-id})
+              (let [table1 (t2/select-one-fn :target_table_id :model/Transform :id t1)]
+                (is (some? table1))
+                (is (= #{{:table table1} {:transform t2}}
+                       (transform-deps-for-db (t2/select-one :model/Transform :id t3)))))
+              (is (= {t1 #{}
+                      t2 #{}
+                      t3 #{t1 t2}}
+                     (:dependencies (ordering/transform-ordering #{t1 t2 t3}
+                                                                 (t2/select :model/Transform :id [:in [t1 t2 t3]])))))
+              (finally
+                (transforms.tu/drop-target! (:target transform1))))))))))
 
 (deftest ^:parallel bigquery-native-transform-dependency-ordering-test
-  (mt/test-driver :biquery-cloud-sdk
+  (mt/test-driver :bigquery-cloud-sdk
     (let [[dataset] (sql.tx/qualified-name-components :bigquery-cloud-sdk nil)]
       (testing "dependencies are correctly identified when some transform have been run and some haven't"
-        (mt/with-temp [:model/Transform {t1 :id} (make-transform
-                                                  (native-query (format "SELECT * FROM `%s.checkins` LIMIT 100" dataset))
-                                                  "checkins_transform" dataset)
-                       :model/Table {table1 :id} {:schema dataset
+        (mt/with-temp [:model/Table {table1 :id} {:db_id  (mt/id)
+                                                  :schema dataset
                                                   :name   "checkins_transform"}
+                       :model/Transform {t1 :id}
+                       (assoc (make-transform (native-query (format "SELECT * FROM `%s.checkins` LIMIT 100" dataset))
+                                              "checkins_transform" dataset)
+                              :target_table_id table1)
                        :model/Transform {t2 :id} (make-transform
                                                   (native-query (format "SELECT * FROM `%s.venues` LIMIT 100" dataset))
                                                   "venues_transform" dataset)
@@ -145,7 +165,8 @@
           (is (= {t1 #{}
                   t2 #{}
                   t3 #{t1 t2}}
-                 (:dependencies (ordering/transform-ordering #{t1 t2 t3} (t2/select :model/Transform :id [:in [t1 t2 t3]]))))))))))
+                 (:dependencies (ordering/transform-ordering #{t1 t2 t3}
+                                                             (t2/select :model/Transform :id [:in [t1 t2 t3]]))))))))))
 
 (deftest ^:parallel basic-dependencies-test
   (mt/with-temp [:model/Transform {t1 :id} (make-transform
@@ -355,15 +376,16 @@
 
 (deftest lazy-table-dependencies-backfill-test
   (testing "a transform with no cached :table_dependencies is reported in :uncached and persisted"
-    (mt/test-driver (mt/normal-driver-select {:+parent :sql-jdbc})
+    (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
       (mt/with-temp [:model/Transform {id :id} (make-transform
                                                 (table-query (mt/id :orders)))]
         ;; simulate a row created before the column existed
         (t2/update! (t2/table-name :model/Transform) :id id {:table_dependencies nil})
         (mt/with-metadata-provider (mt/id)
-          (let [all (t2/select [:model/Transform :id :target :target_table_id :created_at :table_dependencies])
-                {:keys [uncached]} (ordering/transform-ordering #{id} all)]
-            (is (contains? uncached id))
+          (let [transforms (t2/select [:model/Transform :id :target :target_table_id :created_at :table_dependencies]
+                                      :id id)
+                {:keys [uncached]} (ordering/transform-ordering #{id} transforms)]
+            (is (= {id #{{:table (mt/id :orders)}}} uncached))
             (ordering/persist-table-dependencies! uncached)
             (is (= [{:table (mt/id :orders)}]
                    (t2/select-one-fn :table_dependencies :model/Transform :id id)))))))))
