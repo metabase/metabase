@@ -560,6 +560,23 @@
            [:strong :style-map "20"] " of " [:strong :style-map "21"] " rows."]]
          (render-truncation-warning' 20 21))))
 
+(deftest ^:synchronized table-truncation-warning-names-the-drawn-row-count-test
+  (testing "the \"Showing N of M rows\" notice names as many rows as the table draws (#82070)"
+    (let [data      {:cols [{:name "n" :display_name "N" :base_type :type/Integer}]
+                     :rows (mapv vector (range 150))}
+          rendered  (fn []
+                      (html (:content (body/render :table :inline pacific-tz {:visualization_settings {}} nil data))))
+          body-rows (fn [html-str] (dec (count (re-seq #"<tr" html-str))))]
+      (testing "with the limit at its default, 20 rows are drawn and the notice says 20"
+        (let [html-str (rendered)]
+          (is (= 20 (body-rows html-str)))
+          (is (re-find #"Showing .*>20<.* of .*>150<.* rows" html-str))))
+      (testing "with the limit set above the 100-row cap, 100 rows are drawn and the notice says 100"
+        (mt/with-temporary-setting-values [attachment-table-row-limit 500]
+          (let [html-str (rendered)]
+            (is (= 100 (body-rows html-str)))
+            (is (re-find #"Showing .*>100<.* of .*>150<.* rows" html-str))))))))
+
 ;; Test rendering a bar graph
 ;;
 ;; These test render the bar graph to ensure no exceptions are thrown, then look at the flattened HTML data structures

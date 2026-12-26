@@ -224,6 +224,11 @@
    [:cached                  {:optional true} [:maybe :string]]
    [:tenant_id               {:optional true} [:maybe :int]]])
 
+(mu/defn table-row-limit :- pos-int?
+  "The most rows a flat `:table` card draws: [[channel.settings/attachment-table-row-limit]], capped at 100."
+  []
+  (min (channel.settings/attachment-table-row-limit) 100))
+
 (mu/defn- prep-for-html-rendering
   "Convert the query results (`cols` and `rows`) into a formatted seq of rows (list of strings) that can be rendered as
   HTML"
@@ -231,7 +236,7 @@
     card        :- [:maybe ::card]
     {:keys [cols rows viz-settings], :as _data} :- ::QPResultData]
    (let [visible-cols (table-data/visible-columns cols)
-         row-limit    (min (channel.settings/attachment-table-row-limit) 100)]
+         row-limit    (table-row-limit)]
      (cons
       (query-results->header-row card visible-cols)
       (query-results->row-seq timezone-id
@@ -546,7 +551,7 @@
                                       filtered-cols
                                       viz-settings
                                       minibar-cols)
-                                     (render-truncation-warning (channel.settings/attachment-table-row-limit) (count rows))]]
+                                     (render-truncation-warning (table-row-limit) (count rows))]]
     table-body))
 
 (mu/defmethod render :table :- ::RenderedPartCard
