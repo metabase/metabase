@@ -55,10 +55,39 @@
    "row" "pivot" "scatter" "waterfall" "sankey" "scalar"
    "smartscalar" "gauge" "progress" "funnel" "object" "map"])
 
+(def max-decimals
+  "The most decimal places a column can be given. The frontend formats numbers with `Intl.NumberFormat`, whose
+  `maximumFractionDigits` stops at 20."
+  20)
+
+(def columns-arg-schema
+  "The `columns` of a chart's visualization settings, as the model gives them: a number format for each column it
+  names. `metabase.metabot.tools.charts.settings` turns them into `:column_settings`."
+  [:sequential {:min 1
+                :description (str "Number formats for columns of the query's results. Give only the columns whose "
+                                  "format the user asked about, or that hold a percentage. Leave out the rest: they "
+                                  "keep their default format.")}
+   [:map {:closed true}
+    [:column {:optional true
+              :description (str "The name of the column in the query's results, such as a SQL alias or the name "
+                                "of an aggregation. It can be left out when the results have one numeric column.")}
+     :string]
+    [:format {:optional true
+              :description (str "`percent` shows a fraction as a percentage: 0.423 as 42.3%. Use it only for a "
+                                "column whose values are fractions, where 1 means 100%. Never use it for values "
+                                "already on a 0-100 scale, which would show 42.3 as 4,230%. Left out, the column "
+                                "keeps the format it has.")}
+     [:enum "percent"]]
+    [:decimals {:optional true
+                :description "The number of decimal places to show. Left out, the column keeps its precision."}
+     [:int {:min 0 :max max-decimals}]]]])
+
 (def visualization-arg
-  "The optional `visualization` argument of the tools that build a query: the chart type the query is drawn as."
+  "The optional `visualization` argument of the tools that build a query: the chart type the query is drawn as, and
+  the number formats of its columns."
   [:visualization {:optional true} [:map {:closed true}
-                                    [:chart_type (into [:enum] chart-types)]]])
+                                    [:chart_type (into [:enum] chart-types)]
+                                    [:columns {:optional true} columns-arg-schema]]])
 
 (defn visualization-chart-type
   "The chart type keyword a `visualization` argument names, or `:table` when it names none. The tool args keep

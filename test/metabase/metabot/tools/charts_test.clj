@@ -445,3 +445,166 @@
               (invoke "edit_chart"
                       (assoc chart-args :chart_id "c-1" :new_viz_settings {:chart_type "pie"})
                       {}))))))
+
+;;; ------------------------------------------- Column formats ---------------------------------------------------
+
+(def ^:private rating-rate-by-category
+  "A count and a rate, the average rating over 5, by category."
+  (-> (lib/query meta/metadata-provider (meta/table-metadata :products))
+      (lib/aggregate (lib/count))
+      (lib/aggregate (lib/with-expression-name
+                       (lib// (lib/avg (meta/field-metadata :products :rating)) 5)
+                       "rating_rate"))
+      (lib/breakout (meta/field-metadata :products :category))))
+
+(def ^:private rate-key "[\"name\",\"rating_rate\"]")
+
+(deftest create-chart-column-formats-test
+  ;; Working out a query's columns needs a user who may run it, and an admin may run this mock database's.
+  (mt/with-test-user :crowberto
+    (testing "create_chart gives the chart the column settings of its formats, and leaves the other columns alone"
+      (let [memory (atom {:state {:queries {"q-1" rating-rate-by-category}}})
+            result (binding [shared/*memory-atom* memory]
+                     (test-util/call-tool charts/create-chart-tool
+                                          {:data_source  {:query_id "q-1"}
+                                           :viz_settings {:chart_type "bar"
+                                                          :columns    [{:column "rating_rate" :format "percent"
+                                                                        :decimals 1}]}
+                                           :title        "Rating by category"
+                                           :description  "Average rating over 5 by category."}))
+            settings {rate-key {:number_style "percent" :decimals 1}}]
+        (testing "in the chart the user is shown"
+          (is (=? {:data-parts [{:data {:display                "bar"
+                                        :visualization_settings {:column_settings settings}}}]}
+                  result)))
+        (testing "in the structured output that chart memory is made from"
+          (is (=? {:structured-output {:column-settings settings
+                                       :title           "Rating by category"}}
+                  result)))
+        (testing "in what the model reads"
+          (is (str/includes? (:output result)
+                             "Column formats: [{\"column\":\"rating_rate\",\"format\":\"percent\",\"decimals\":1}]")))))))
+
+(deftest create-chart-without-column-formats-test
+  (testing "a chart without formats has no visualization settings, as before"
+    (let [entity (get-in (run-create-chart) [:data-parts 0 :data])]
+      (is (not (contains? entity :visualization_settings))))))
+
+(defn- formatted-chart-state
+  "Conversation state with the chart `c-1` of [[rating-rate-by-category]], drawn as bars with its rate as a percent to
+  2 places and its count with no decimals."
+  []
+  {:queries {"q-1" rating-rate-by-category}
+   :charts  {"c-1" {:chart_id               "c-1"
+                    :query_id               "q-1"
+                    :queries                [rating-rate-by-category]
+                    :title                  "Rating by category"
+                    :description            "Average rating over 5 by category."
+                    :visualization_settings {:chart_type      :bar
+                                             :column_settings {rate-key                {:number_style "percent"
+                                                                                        :decimals     2}
+                                                               "[\"name\",\"count\"]" {:decimals 0}}}}}})
+
+(deftest edit-chart-formatting-only-test
+  ;; Working out a query's columns needs a user who may run it, and an admin may run this mock database's.
+  (mt/with-test-user :crowberto
+    (testing "an edit of one setting of one column keeps the chart type, the title, the description and other settings"
+      (let [memory   (atom {:state (formatted-chart-state) :context {}})
+            result   (binding [shared/*memory-atom* memory]
+                       (test-util/call-tool charts/edit-chart-tool
+                                            {:chart_id         "c-1"
+                                             :new_viz_settings {:columns [{:column "rating_rate" :decimals 1}]}}))
+            settings {rate-key                {:number_style "percent" :decimals 1}
+                      "[\"name\",\"count\"]" {:decimals 0}}
+            chart-id (get-in result [:structured-output :chart-id])]
+        (is (=? {:data-parts        [{:data {:display                "bar"
+                                             :title                  "Rating by category"
+                                             :description            "Average rating over 5 by category."
+                                             :visualization_settings {:column_settings settings}
+                                             :query                  {:query (links/->frontend-query
+                                                                              rating-rate-by-category)}}}]
+                 :structured-output {:chart-type      :bar
+                                     :column-settings settings}}
+                result))
+        (testing "the edited chart is a new chart, and the old one is kept as it was"
+          (is (not= "c-1" chart-id))
+          (let [state (:state (swap! memory #'agent/update-memory [{:type :tool-output :result result}]))]
+            (is (=? {:charts {chart-id {:title                  "Rating by category"
+                                        :visualization_settings {:chart_type :bar :column_settings settings}}
+                              "c-1"    (get-in (formatted-chart-state) [:charts "c-1"])}}
+                    state))))))))
+
+(deftest edit-chart-formatting-only-keeps-frontend-display-test
+  (mt/with-test-user :crowberto
+    (testing "a format-only edit of a chart whose type the frontend picks leaves the type to the frontend"
+      (let [state  (-> (formatted-chart-state)
+                       (assoc-in [:charts "c-1" :visualization_settings] {:chart_type nil}))
+            result (binding [shared/*memory-atom* (atom {:state state :context {}})]
+                     (test-util/call-tool charts/edit-chart-tool
+                                          {:chart_id         "c-1"
+                                           :new_viz_settings {:columns [{:column "rating_rate" :format "percent"}]}}))]
+        (is (not (contains? (get-in result [:data-parts 0 :data]) :display)))
+        (is (nil? (get-in result [:structured-output :chart-type])))))))
+
+(deftest edit-chart-keeps-viewed-description-test
+  (mt/with-test-user :crowberto
+    (testing "an edit that gives no description keeps the description of a chart from the viewing context"
+      (let [state  {:queries {"q-1" rating-rate-by-category}
+                    :charts  {"c-1" {:chart_id     "c-1"
+                                     :query_id     "q-1"
+                                     :queries      [rating-rate-by-category]
+                                     :chart_config {:title        "Ratings"
+                                                    :description  "Average rating over 5 by category."
+                                                    :display_type "bar"}}}}
+            result (binding [shared/*memory-atom* (atom {:state state :context {}})]
+                     (test-util/call-tool charts/edit-chart-tool
+                                          {:chart_id         "c-1"
+                                           :new_viz_settings {:columns [{:column "rating_rate" :format "percent"}]}}))]
+        (is (=? {:data-parts [{:data {:display     "bar"
+                                      :title       "Ratings"
+                                      :description "Average rating over 5 by category."}}]}
+                result))))))
+
+(deftest edit-chart-type-only-keeps-column-formats-test
+  (testing "a change of chart type alone keeps the column settings"
+    (let [result (binding [shared/*memory-atom* (atom {:state (formatted-chart-state) :context {}})]
+                   (test-util/call-tool charts/edit-chart-tool {:chart_id         "c-1"
+                                                                :new_viz_settings {:chart_type "line"}
+                                                                :title            "Rating by category, as lines"}))]
+      (is (=? {:data-parts [{:data {:display                "line"
+                                    :title                  "Rating by category, as lines"
+                                    :visualization_settings {:column_settings
+                                                             (get-in (formatted-chart-state)
+                                                                     [:charts "c-1" :visualization_settings
+                                                                      :column_settings])}}}]}
+              result)))))
+
+(deftest edit-chart-nothing-to-change-test
+  (testing "an edit that gives neither a chart type nor column formats changes nothing"
+    (is (=? {:error {:class :recoverable :code ::edit-chart-tools/nothing-to-change}}
+            (invoke "edit_chart" {:chart_id "c-1" :new_viz_settings {}} (formatted-chart-state))))))
+
+(deftest construct-notebook-query-column-formats-test
+  (testing "construct_notebook_query gives its chart the column settings of its formats"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [table  [(:name (mt/db)) "PUBLIC" "VENUES"]
+            query  {:lib/type "mbql/query"
+                    :database (:name (mt/db))
+                    :stages   [{:lib/type     "mbql.stage/mbql"
+                                :source-table table
+                                :aggregation  [["count" {}]
+                                               ["/" {:name "price_rate" :display-name "price_rate"}
+                                                ["sum" {} ["field" {} (conj table "PRICE")]]
+                                                400]]}]}
+            result (binding [shared/*memory-atom* (atom {:state {}})]
+                     (test-util/call-tool construct/construct-notebook-query-tool
+                                          {:query         query
+                                           :visualization {:chart_type "table"
+                                                           :columns    [{:column "price_rate" :format "percent"}]}
+                                           :title         "Price rate"
+                                           :description   "Total price over the most it could be."}))]
+        (is (=? {:data-parts        [{:data {:visualization_settings
+                                             {:column_settings {"[\"name\",\"price_rate\"]"
+                                                                {:number_style "percent"}}}}}]
+                 :structured-output {:column-settings {"[\"name\",\"price_rate\"]" {:number_style "percent"}}}}
+                result))))))

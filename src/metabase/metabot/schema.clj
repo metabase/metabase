@@ -4,6 +4,7 @@
    [malli.transform :as mtx]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.lib.util :as lib.util]
    [metabase.metabot.query-repair :as query-repair]
    [metabase.metabot.schema.v2 :as schema.v2]
@@ -123,9 +124,14 @@
    [:chart_id {:optional true} [:maybe :string]]
    [:query_id {:optional true} [:maybe :string]]
    [:queries {:optional true} [:maybe [:sequential [:maybe ::query]]]]
+   ;; The title and description a tool gave the chart, which an edit of the chart that gives none keeps.
+   [:title {:optional true} [:maybe :string]]
+   [:description {:optional true} [:maybe :string]]
    [:visualization_settings {:optional true}
     [:maybe [:map {:closed true}
-             [:chart_type {:optional true} [:maybe [:or :string :keyword]]]]]]
+             [:chart_type {:optional true} [:maybe [:or :string :keyword]]]
+             ;; The number formats the model gave the chart's columns. See `metabase.metabot.tools.charts.settings`.
+             [:column_settings {:optional true} [:maybe ::lib.schema.visualization/column-settings]]]]]
    [:timeline_events {:optional true} [:maybe [:sequential ::chart-timeline-event]]]
    [:chart_config {:optional true} [:maybe ::chart-config]]])
 

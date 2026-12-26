@@ -10,6 +10,7 @@ import type {
   MetabotCodeEdit,
   MetabotTodoItem,
   SuggestedTransform,
+  VisualizationSettings,
 } from "metabase-types/api";
 
 export const toolInputAvailableSchema = Yup.object({
@@ -100,6 +101,11 @@ export type GeneratedCard = {
   description?: string;
   query: GeneratedQuery;
   display?: CardDisplayType;
+  /**
+   * The settings Metabot gave the chart, such as a column's number format.
+   * Charts without any, including those of older messages, leave it out.
+   */
+  visualization_settings?: VisualizationSettings;
 };
 
 export type GeneratedDashboard = {

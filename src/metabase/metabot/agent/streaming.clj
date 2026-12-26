@@ -174,15 +174,17 @@
 
   The frontend runs and renders `query` in the conversation.
   The caller must supply a distinct `entity-id` (card ID) and
-  `query-id`, plus a `title`; `display` and `description` are included when present."
-  [{:keys [entity-id query-id query display title description]}]
+  `query-id`, plus a `title`; `display` and `description` are included when present, and so is
+  `column-settings`, the `:column_settings` the frontend draws the chart with, under `:visualization_settings`."
+  [{:keys [entity-id query-id query display title description column-settings]}]
   (generated-entity-part
    (cond-> {:type  "card"
             :id    entity-id
             :title title
             :query {:id query-id :query query}}
-     display     (assoc :display (some-> display name))
-     description (assoc :description description))))
+     display               (assoc :display (some-> display name))
+     description           (assoc :description description)
+     (seq column-settings) (assoc :visualization_settings {:column_settings column-settings}))))
 
 (defn dashboard-entity-part
   "Return a `generated_entity` dashboard data part. `url` is the navigation path the

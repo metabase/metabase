@@ -698,14 +698,17 @@
                                    (pr-str visualization_settings))}))
 
 (defn chart->xml
-  "Format chart for LLM consumption - simplified version.
+  "Format chart for LLM consumption - simplified version. `column-formats` are the number formats of the chart's
+   columns, as the model gives them.
    For full chart representation, use visualization->xml."
-  [{:keys [chart-id query-id chart-type]}]
+  [{:keys [chart-id query-id chart-type column-formats]}]
   (render-llm-template
    :chart
    {:chart_id chart-id
     :chart_query_id query-id
-    :chart_type (if chart-type (clojure.core/name chart-type) "table")}))
+    :chart_type (if chart-type (clojure.core/name chart-type) "table")
+    :chart_columns_json (when (seq column-formats)
+                          (escape-xml-content (json/encode column-formats)))}))
 
 (defn question->xml
   "Format question for LLM consumption.

@@ -58,7 +58,42 @@ describe("conversationChartUrl", () => {
     expect(Lib.rawNativeQuery(query)).toBe(sql);
   });
 
+  it("leaves the display unlocked for a chart with no type, so the frontend picks it", () => {
+    const url = conversationChartUrl({
+      queries: [Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY)],
+      visualization_settings: {},
+    });
+    const { serializedCard } = parseHash(
+      new URL(checkNotNull(url), "http://localhost").hash,
+    );
+    expect(deserializeCard(checkNotNull(serializedCard)).displayIsLocked).toBe(
+      false,
+    );
+  });
+
   it("returns undefined when the chart has no query", () => {
     expect(conversationChartUrl({ queries: [] })).toBeUndefined();
+  });
+});
+
+describe("conversationChartUrl column settings", () => {
+  it("keeps the column settings of a conversation chart", () => {
+    const columnSettings = { '["name","rate"]': { decimals: 1 } };
+    const url = conversationChartUrl({
+      queries: [Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY)],
+      visualization_settings: {
+        chart_type: "line",
+        column_settings: columnSettings,
+      },
+    });
+    const card = deserializeCard(
+      checkNotNull(
+        parseHash(new URL(checkNotNull(url), "http://localhost").hash)
+          .serializedCard,
+      ),
+    );
+    expect(card.visualization_settings).toEqual({
+      column_settings: columnSettings,
+    });
   });
 });
