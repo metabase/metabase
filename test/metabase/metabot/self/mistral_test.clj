@@ -84,6 +84,8 @@
 
 (deftest ^:parallel reasoning-model?-test
   (testing "exactly the whitelist streams renderable thinking; aliases are not resolved"
+    (is (true?  (mistral/reasoning-model? "mistral-5-flash")))
+    (is (true?  (mistral/reasoning-model? "mistral-large-4-0")))
     (is (true?  (mistral/reasoning-model? "mistral-medium-3-5")))
     (is (false? (mistral/reasoning-model? "mistral-medium-latest")))
     (is (false? (mistral/reasoning-model? "mistral-large-2")))
@@ -109,6 +111,28 @@
       (is (nil? (:reasoning_effort
                  (mistral/mistral-request-body {:model "mistral-large-2"
                                                 :input [{:role :user :content "hi"}]})))))))
+
+(deftest ^:parallel request-body-thinking-only-model-test
+  (doseq [model ["mistral-5-flash" "mistral-large-4-0"]
+          :let  [body-for #(mistral/mistral-request-body
+                            (merge {:model model :input [{:role :user :content "hi"}]} %))]]
+    (testing model
+      (testing "chat asks for high effort"
+        (is (= "high" (:reasoning_effort (body-for {})))))
+      (testing "structured output and :reasoning? false get low effort, because the model rejects none"
+        (is (= "low" (:reasoning_effort (body-for {:schema {:type "object"}}))))
+        (is (= "low" (:reasoning_effort (body-for {:reasoning? false})))))
+      (testing "only a forced tool call raises a cap below the floor"
+        (are [opts expected] (= expected (:max_tokens (body-for opts)))
+          {:schema {:type "object"} :max-tokens 512}  2048
+          {:schema {:type "object"} :max-tokens 4096} 4096
+          {:max-tokens 512}                           512))))
+  (testing "a model that accepts none keeps a small cap on a forced tool call"
+    (is (=? {:reasoning_effort "none" :max_tokens 512}
+            (mistral/mistral-request-body {:model      "mistral-medium-3-5"
+                                           :input      [{:role :user :content "hi"}]
+                                           :schema     {:type "object"}
+                                           :max-tokens 512})))))
 
 (deftest ^:parallel request-body-replays-think-chunks-test
   (let [input [{:role :user :content "check the weather"}
@@ -471,8 +495,12 @@
                                                        req))
                                                {:status 200 :body {:data [{:id "mistral-large-2512"}
                                                                           {:id "mistral-medium-3-5"}
+                                                                          {:id "mistral-large-4-0"}
+                                                                          {:id "mistral-5-flash"}
                                                                           {:id "codestral-2508"}]}})]
-      (is (= {:models [{:id "mistral-medium-3-5" :display_name "Mistral Medium 3.5"}]}
+      (is (= {:models [{:id "mistral-5-flash" :display_name "Mistral 5 Flash"}
+                       {:id "mistral-large-4-0" :display_name "Mistral Large 4"}
+                       {:id "mistral-medium-3-5" :display_name "Mistral Medium 3.5"}]}
              (mistral/list-models {:credentials byok-credentials}))))))
 
 (deftest list-models-matches-aliases-and-dedupes-test

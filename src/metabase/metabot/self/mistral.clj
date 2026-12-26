@@ -27,8 +27,14 @@
 
 (def supported-models
   "Mistral models offered in the Metabot model picker, keyed by model id.
-  `list-models` returns the intersection of this map with the `/models` catalog."
-  {"mistral-medium-3-5" {:display-name "Mistral Medium 3.5" :context-window 262144}})
+  `list-models` returns the intersection of this map with the `/models` catalog.
+
+  `:thinking-only?` marks a model that rejects `reasoning_effort \"none\"` (see [[thinking-only-model?]])."
+  {;; https://docs.mistral.ai/models/mistral-5-flash
+   "mistral-5-flash"    {:display-name "Mistral 5 Flash"    :context-window 1048576 :thinking-only? true}
+   ;; https://docs.mistral.ai/models/mistral-large-4-0
+   "mistral-large-4-0"  {:display-name "Mistral Large 4"    :context-window 1048576 :thinking-only? true}
+   "mistral-medium-3-5" {:display-name "Mistral Medium 3.5" :context-window 262144}})
 
 (mu/defn context-window-tokens :- [:maybe :int]
   "The input context window for `model`, or nil when it isn't one we know.
@@ -50,6 +56,16 @@
   "Registry capability. Mistral answers from the model name."
   [{:keys [model]} :- adapter/ResolvedRef]
   (reasoning-model? model))
+
+(defn- thinking-only-model?
+  "Whether `model` always reasons, and so rejects `reasoning_effort \"none\"`.
+
+  Mistral documents this for Large 4, whose lowest effort is `low`
+  (https://docs.mistral.ai/inference/conversations/reasoning).
+  For 5 Flash, OpenRouter's catalog lists reasoning as mandatory, with efforts `low`, `high` and `max`
+  (https://openrouter.ai/api/v1/models)."
+  [model]
+  (boolean (get-in supported-models [(str model) :thinking-only?])))
 
 (defn- whitelisted-id
   "The [[supported-models]] id that a `/models` catalog entry resolves to, or nil when unsupported.
@@ -94,6 +110,14 @@
   {:role    "assistant"
    :content [{:type "thinking" :thinking [{:type "text" :text (:text part)}]}]})
 
+(def ^:private forced-tool-call-token-floor
+  "Smallest `max_tokens` a forced tool call on a thinking-only model may be capped at.
+
+  The reasoning of these models cannot be turned off, and it counts as output tokens.
+  A small caller cap (the conversation-title path sends 512) could run out before the tool call is emitted.
+  Same floor as the OpenRouter, Z.AI, Moonshot, vLLM and Google adapters."
+  2048)
+
 (mu/defn mistral-request-body
   "Build the Chat Completions request body for an LLM request.
 
@@ -105,9 +129,11 @@
     `:prompt-cache-key` — the conversation id — is forwarded when present.
   - Whitelisted models get a `reasoning_effort` directive and replay their in-turn reasoning as think chunks
     (see [[think-message]]).
+  - A [[thinking-only-model?]] gets \"low\" where the others get \"none\", and a `max_tokens` floor on forced tool
+    calls (see [[forced-tool-call-token-floor]]).
 
   A caller that names no `:max-tokens` gets [[core/chat-max-output-tokens]]."
-  [{:keys [model prompt-cache-key reasoning? schema max-tokens] :as opts
+  [{:keys [model prompt-cache-key reasoning? schema tool_choice max-tokens] :as opts
     :or   {model default-model reasoning? true}} :- core/LLMRequestOpts]
   ;; mistral-medium-3-5 accepts exactly "high" and "none" — the server 400s the other four
   ;; enum values, enumerating these two (probed 2026-09-01) — and its server default sends NO
@@ -115,18 +141,24 @@
   ;; every chat turn (a trivial prompt went from 4 to 247). "none" on the structured path is
   ;; forward-protection should the server default ever change, not a change to today's
   ;; behavior. https://docs.mistral.ai/studio/conversations/reasoning
-  (let [whitelisted? (reasoning-model? model)
+  (let [whitelisted?   (reasoning-model? model)
+        thinking-only? (thinking-only-model? model)
+        forced?        (or (some? schema) (= "required" (some-> tool_choice name)))
         ;; One binding gates both the "high" directive and the replay hook, so
         ;; they cannot desynchronize: with :reasoning? false or on the
         ;; structured path the hook is nil, which also strips :reasoning parts
         ;; from the replayed input, honoring the LLMRequestOpts contract.
-        thinking?    (and whitelisted? reasoning? (not schema))]
+        thinking?      (and whitelisted? reasoning? (not schema))]
     (-> (chat-completions/request-body
          (assoc opts :model model :max-tokens (or max-tokens core/chat-max-output-tokens))
          (when thinking? {:reasoning-part->message think-message}))
         (dissoc :stream_options)
-        (cond-> prompt-cache-key (assoc :prompt_cache_key prompt-cache-key)
-                whitelisted?     (assoc :reasoning_effort (if thinking? "high" "none"))))))
+        (cond-> prompt-cache-key             (assoc :prompt_cache_key prompt-cache-key)
+                whitelisted?                 (assoc :reasoning_effort (cond
+                                                                        thinking?      "high"
+                                                                        thinking-only? "low"
+                                                                        :else          "none"))
+                (and thinking-only? forced?) (update :max_tokens max forced-tool-call-token-floor)))))
 
 (mu/defn mistral-raw
   "Perform a streaming request to the Mistral Chat Completions API.

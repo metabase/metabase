@@ -239,7 +239,9 @@
    :moonshot          {"kimi-k3"                      32000
                        "kimi-k2.6"                    32000
                        "kimi-k2.7-code"               32000}
-   :mistral           {"mistral-medium-3-5"           32000
+   :mistral           {"mistral-5-flash"              32000
+                       "mistral-large-4-0"            32000
+                       "mistral-medium-3-5"           32000
                        "mistral-medium-latest"        32000}
    :xai               {"grok-4.7"                     32000
                        "grok-4.3"                     32000}
