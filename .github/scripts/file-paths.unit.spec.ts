@@ -166,6 +166,7 @@ describe("file-paths.yaml", () => {
     "frontend_loki_all",
     "e2e_all",
     "embedding_sdk_components",
+    "embedding_sdk_backward_compatibility",
     "embedding_sdk_host_sample_apps",
     "ci_scripts",
   ])("runs %s when the test gate changes", (filter) => {
@@ -240,6 +241,7 @@ describe("file-paths.yaml", () => {
   it.each([
     "e2e/support/ci_conductor.ts",
     "e2e/support/ci_conductor.unit.spec.ts",
+    "e2e/support/helpers/e2e-visual-tests-helpers.js",
     "e2e/coverage/manifest.unit.spec.js",
   ])("runs the frontend unit tests when %s changes", (path) => {
     expect(matches("frontend_specs", path)).toBe(true);
@@ -460,5 +462,24 @@ describe("file-paths.yaml", () => {
     expect(matches("build_uberjar", file)).toBe(true);
     expect(matches("build_embedding_sdk_package", file)).toBe(true);
     expect(matches("ci_scripts", file)).toBe(true);
+  });
+
+  it.each([
+    "enterprise/frontend/src/embedding-sdk-package/index.ts",
+    "frontend/src/metabase/App.tsx",
+    "src/metabase/lib/core.cljc",
+    "e2e/test-component/scenarios/embedding-sdk/sdk-question.cy.spec.tsx",
+    ".github/workflows/embedding-sdk-component-tests.yml",
+  ])("runs SDK backward compatibility for %s", (path) => {
+    expect(matches("embedding_sdk_backward_compatibility", path)).toBe(true);
+  });
+
+  it.each([
+    "src/metabase/api/card.clj",
+    "enterprise/backend/src/metabase_enterprise/audit_app/core.clj",
+    "modules/drivers/postgres/src/metabase/driver/postgres.clj",
+  ])("skips SDK backward compatibility for backend-only change %s", (path) => {
+    expect(matches("embedding_sdk_backward_compatibility", path)).toBe(false);
+    expect(matches("embedding_sdk_components", path)).toBe(true);
   });
 });

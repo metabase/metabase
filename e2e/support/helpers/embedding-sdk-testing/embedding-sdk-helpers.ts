@@ -9,7 +9,6 @@ import {
   restore,
   updateSetting,
 } from "e2e/support/helpers";
-import { enableJwtAuth } from "e2e/support/helpers/e2e-jwt-helpers";
 
 export const getSignedJwtForUser = async ({
   user = USERS.admin,
@@ -72,20 +71,8 @@ export const mockAuthProviderAndJwtSignIn = (
 };
 
 export function signInAsAdminAndEnableEmbeddingSdk() {
-  restore();
-
+  restore("embedding-sdk");
   cy.signInAsAdmin();
-  activateToken("bleeding-edge");
-  enableJwtAuth();
-  cy.request("PUT", "/api/setting", {
-    "enable-embedding-sdk": true,
-
-    // Needed so CORS headers (e.g. Access-Control-Expose-Headers) are sent in responses,
-    // and we can assert them in tests.
-    // Component tests don't send an Origin header (same-origin), so
-    // the middleware skips CORS headers entirely.
-    "embedding-app-origins-sdk": "http://localhost:*",
-  });
 }
 
 export function signInAsAdminAndSetupGuestEmbedding({

@@ -728,6 +728,18 @@
                                        {:message (.getMessage e), :status-code 400}
                                        (ex-data e)))))))
 
+(mu/defn sync-restored-token! :- :nil
+  "Synchronously refresh the restored test snapshot's premium token unless it is absent or already has a fresh
+  status held in memory. Returns nil."
+  []
+  (when-let [token (premium-features.settings/premium-embedding-token)]
+    (let [{:keys [token-hash fetched-at]} (:entry (state))]
+      (when-not (and (= token-hash (hash-token token))
+                     fetched-at
+                     (t/before? (t/instant) (t/plus fetched-at grace-period)))
+        (refresh-now!))))
+  nil)
+
 (defn -airgap-enabled
   "Getter for [[metabase.premium-features.settings/airgap-enabled]]"
   []

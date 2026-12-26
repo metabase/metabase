@@ -1061,3 +1061,51 @@
        (mt/with-premium-features features
          (is (= expected (premium-features/enable-writable-connection?)))
          (is (= expected (:writable_connection (premium-features/token-features)))))))))
+
+(deftest sync-restored-token-test
+  (let [token-a  (tu/random-token)
+        token-b  (tu/random-token)
+        requests (atom [])]
+    (mt/with-dynamic-fn-redefs [token-check/http-fetch (fn [_ token _]
+                                                         (let [requested (swap! requests conj token)
+                                                               features  (cond
+                                                                           (= token token-b) ["audit-app"]
+                                                                           (= [token-a] requested) ["sandboxes"]
+                                                                           :else ["sso"])]
+                                                           {:status 200
+                                                            :body   (json/encode (assoc good-status :features features))}))]
+      (testing "loads features synchronously when no token status is held"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a] @requests))
+          (is (= #{"sandboxes"} (token-check/*token-features*)))))
+      (testing "does not fetch features when the restored snapshot has no premium token"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token nil]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a] @requests))
+          (is (= #{} (token-check/*token-features*)))))
+      (testing "reuses the same fresh token status without requesting it again"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a] @requests))
+          (is (= #{"sandboxes"} (token-check/*token-features*)))))
+      (testing "requests fresh features every time the restored token changes"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token token-b]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a token-b] @requests))
+          (is (= #{"audit-app"} (token-check/*token-features*))))
+        (mt/with-temporary-raw-setting-values [premium-embedding-token token-a]
+          (is (nil? (token-check/sync-restored-token!)))
+          (is (= [token-a token-b token-a] @requests))
+          (is (= #{"sso"} (token-check/*token-features*))))))))
+
+(deftest sync-restored-stale-token-test
+  (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
+    (mt/with-clock #t "2026-01-01T00:00:00Z[UTC]"
+      (with-store [_ (constantly good-status)]
+        (token-check/refresh-now!)))
+    (mt/with-clock #t "2026-01-03T00:00:00Z[UTC]"
+      (with-store [calls (constantly (assoc good-status :features ["audit-app"]))]
+        (is (nil? (token-check/sync-restored-token!)))
+        (is (= 1 @calls))
+        (is (= #{"audit-app"} (token-check/*token-features*)))))))

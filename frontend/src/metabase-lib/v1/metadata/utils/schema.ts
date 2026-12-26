@@ -1,4 +1,4 @@
-import { humanize, titleize } from "metabase/utils/formatting";
+import { humanize, titleize } from "metabase/utils/formatting/strings";
 import type { DatabaseId, SchemaId, SchemaName } from "metabase-types/api";
 
 export const UNNAMED_SCHEMA_NAME = "";

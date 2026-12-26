@@ -17,6 +17,7 @@ import {
   updateSetting,
   withSampleDatabase,
 } from "e2e/support/helpers";
+import { enableJwtAuth } from "e2e/support/helpers/e2e-jwt-helpers";
 
 const {
   STATIC_ORDERS_ID,
@@ -69,6 +70,18 @@ describe("snapshots", () => {
         "e2e/support/cypress_sample_instance_data.json",
         instanceData,
       );
+
+      if (IS_ENTERPRISE) {
+        restore("default");
+        cy.signInAsAdmin();
+        activateToken("bleeding-edge");
+        enableJwtAuth();
+        cy.request("PUT", "/api/setting", {
+          "enable-embedding-sdk": true,
+          "embedding-app-origins-sdk": "http://localhost:*",
+        });
+        snapshot("embedding-sdk");
+      }
 
       restore("blank");
     });

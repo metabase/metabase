@@ -8,12 +8,20 @@ on:
         required: false
         type: string
         default: ""
+      run-backward-compatibility:
+        description: Whether to run the backward compatibility job against commit N-1's JAR.
+        required: false
+        type: boolean
+        default: true
 
 env:
   DISPLAY: "" # https://github.com/cypress-io/cypress/issues/4034
   TERM: xterm
   TZ: US/Pacific # to make Node match the instance tz
   MB_EDITION: "ee"
+  # Keep H2 in memory for SDK component tests only so snapshot restores avoid disk fsyncs
+  # without changing other E2E shards.
+  MB_DB_IN_MEMORY: "true"
   CI_CONDUCTOR_BASE_URL: ${{ vars.CI_CONDUCTOR_BASE_URL }}
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
   REPO_ID: ${{ github.event.repository.id }}
@@ -34,7 +42,7 @@ jobs:
     name: "SDK component tests (React ${{ matrix.react-version }})"
     needs: runners
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests'] }}
-    timeout-minutes: 45
+    timeout-minutes: 35
     strategy:
       matrix:
         react-version: [19]
@@ -77,16 +85,17 @@ jobs:
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
 
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
+
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+
       - name: Retrieve Embedding SDK dist artifact
         uses: actions/download-artifact@v8
         with:
           name: embedding-sdk-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ github.workspace }}/resources/embedding-sdk
-
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
 
       - name: Prepare Cypress environment
         id: cypress-prep
@@ -116,21 +125,6 @@ jobs:
             echo "No failed-spec list from attempt $RERUN_PREV_ATTEMPT; running the full suite."
           fi
 
-      # esbuild resolves every import in the spec bundle's graph, even the ones tree shaking then drops.
-      # The cljs imports resolve into target/cljs_dev, so the compiled CLJS has to exist before Cypress runs.
-      # run-tests.yml compiles it in parallel with the uberjar build, so downloading is ~10x faster than compiling here.
-      - name: Download pre-built CLJS
-        id: prebuilt-cljs
-        uses: actions/download-artifact@v8
-        continue-on-error: true
-        with:
-          name: e2e-cljs-${{ github.event.pull_request.head.sha || github.sha }}
-          path: target/cljs_dev
-
-      - name: Compile CLJS
-        if: steps.prebuilt-cljs.outcome != 'success'
-        run: bun run build-pure:cljs
-
       - name: Run Metabase
         run: node e2e/runner/run_cypress_ci.js start
 
@@ -150,9 +144,11 @@ jobs:
 
       - name: Run component tests for Embedding SDK
         id: run-tests
+        timeout-minutes: 20
         shell: bash
         env:
           CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
+          CYPRESS_justInTimeCompile: "false"
           SPECS: ${{ env.specs }}
           # record video for re-runs of previously failed specs
           CYPRESS_VIDEO: ${{ env.specs && 'true' || 'false' }}
@@ -161,7 +157,10 @@ jobs:
           if [ -n "$SPECS" ]; then
             SPEC_ARGS=(--spec "$SPECS")
           fi
-          node e2e/runner/run_cypress_ci.js component "${SPEC_ARGS[@]}"
+          rc=0
+          node e2e/runner/run_cypress_ci.js component "${SPEC_ARGS[@]}" || rc=$?
+          echo "completed=true" >> "$GITHUB_OUTPUT"
+          exit "$rc"
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 
@@ -180,13 +179,14 @@ jobs:
 
       - name: Quarantine gate
         if: ${{ !cancelled() && steps.run-tests.outcome == 'failure' }}
-        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' }}
+        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' && steps.run-tests.outputs.completed == 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: e2e
           test-suite: ${{ env.CI_CONDUCTOR_TEST_SUITE }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+          incomplete-run: ${{ steps.run-tests.outputs.completed != 'true' }}
 
       - name: "SDK component tests > Upload Cypress Artifacts upon failure"
         uses: actions/upload-artifact@v7
@@ -224,31 +224,11 @@ jobs:
 
              await core.summary.addRaw(summary).write();
 
-  decide-target-ref:
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
-    timeout-minutes: 5
-    outputs:
-      target-ref: ${{ steps.get-target-ref.outputs.value }}
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          fetch-depth: 2
-
-      - name: Decide ref to checkout
-        id: get-target-ref
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "value=${{ github.base_ref }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
-          fi
-
-  # This job ensures that the Embedding SDK package from the current commit (N) works with the
-  # Embedding SDK Bundle (Metabase JAR) from the previous commit (N-1).
-  # N - 1 is a target of a pull request, or a literal previous commit when this job is run on push in a branch.
+  # Test commit N's SDK against an older Metabase JAR and its matching specs.
   sdk-component-tests-backward-compatibility:
     name: "SDK component tests (Backward compatibility)"
-    needs: [decide-target-ref, runners]
+    if: ${{ inputs.run-backward-compatibility }}
+    needs: runners
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests-backward-compatibility'] }}
     timeout-minutes: 45
     env:
@@ -266,10 +246,32 @@ jobs:
       CYPRESS_MB_PRO_SELF_HOSTED_TOKEN: ${{ secrets.STAGING_MB_PRO_SELF_HOSTED_TOKEN }}
 
     steps:
-      - name: Check out the code from the previous commit
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
-          ref: ${{ needs.decide-target-ref.outputs.target-ref }}
+          ref: ${{ github.base_ref || github.sha }}
+          fetch-depth: 11
+
+      - name: Select base commit for backward compatibility
+        id: base
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # On push, also build from the first parent if the artifact search misses.
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            git checkout --detach HEAD^1
+          fi
+
+          commits=$(git rev-list --first-parent -n 10 HEAD)
+          while read -r sha; do
+            artifact_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=metabase-ee-$sha-uberjar&per_page=1" \
+              --jq '.artifacts[0] | select(.expired == false) | .id') || continue
+            if [[ -n "$artifact_id" ]]; then
+              git checkout --detach "$sha"
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done <<< "$commits"
 
       - name: Prepare Docker containers
         uses: ./.github/actions/e2e-prepare-containers
@@ -285,32 +287,37 @@ jobs:
           mysql: false
           mongo: false
 
-      - name: Get the actual commit SHA from the checked out branch
-        id: get-commit-sha
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
+      # Older base trees still import CLJS transitively via e2e-visual-tests-helpers or schema.ts.
+      # Once the base branch drops those imports, this step skips Compile CLJS.
+      - name: Check whether base tree needs CLJS
+        id: cljs-check
+        run: |
+          if grep -q 'from "metabase/viz-core"' e2e/support/helpers/e2e-visual-tests-helpers.js \
+            || grep -q 'from "metabase/utils/formatting"' frontend/src/metabase-lib/v1/metadata/utils/schema.ts; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
+
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
 
-      - name: Attempt to retrieve the ee uberjar artifact from the previous commit
+      - name: Attempt to retrieve the ee uberjar artifact from the selected base
         id: download-uberjar
+        if: steps.base.outputs.sha != ''
         uses: ./.github/actions/fetch-artifact
         with:
-          commit: ${{ steps.get-commit-sha.outputs.sha }}
+          commit: ${{ steps.base.outputs.sha }}
           edition: ee
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
         continue-on-error: true # do not break the whole job if this step doesn't succeed
 
-      # Build the uberjar from the previous commit only if we couldn't fetch it.
-      # `step.foo.OUTCOME` is important because it looks at the step status *before* continue-on-error is applied.
-      # Do not confuse it with the `step.foo.conclusion`.
-      - name: Build MB uberjar from the commit N-1
+      # Use outcome so a failed download still triggers the build despite continue-on-error.
+      - name: Build MB uberjar from the checked-out base
         if: steps.download-uberjar.outcome != 'success'
         run: ./bin/build.sh
 
@@ -348,11 +355,8 @@ jobs:
             echo "No failed-spec list from attempt $RERUN_PREV_ATTEMPT; running the full suite."
           fi
 
-      # esbuild resolves every import in the spec bundle's graph, even the ones tree shaking then drops.
-      # The cljs imports resolve into target/cljs_dev, so the compiled CLJS has to exist before Cypress runs.
-      # The checked-out tree is the previous commit, which the current run's CLJS artifact was not built from,
-      # so compile from source instead of downloading.
       - name: Compile CLJS
+        if: steps.cljs-check.outputs.needed == 'true'
         # shadow-cljs starts its JVM with the dev run mode, which would clash with the job's MB_RUN_MODE.
         run: env -u MB_RUN_MODE bun run build-pure:cljs
 
@@ -371,9 +375,11 @@ jobs:
 
       - name: Run component tests for Embedding SDK
         id: run-tests
+        timeout-minutes: 25
         shell: bash
         env:
           CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
+          CYPRESS_justInTimeCompile: "false"
           SPECS: ${{ env.specs }}
           # record video for re-runs of previously failed specs
           CYPRESS_VIDEO: ${{ env.specs && 'true' || 'false' }}
@@ -382,9 +388,12 @@ jobs:
           if [ -n "$SPECS" ]; then
             SPEC_ARGS=(--spec "$SPECS")
           fi
+          rc=0
           node e2e/runner/run_cypress_ci.js component \
             --expose grepTags="-@skip-backward-compatibility" \
-            "${SPEC_ARGS[@]}"
+            "${SPEC_ARGS[@]}" || rc=$?
+          echo "completed=true" >> "$GITHUB_OUTPUT"
+          exit "$rc"
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 
@@ -403,13 +412,14 @@ jobs:
 
       - name: Quarantine gate
         if: ${{ !cancelled() && steps.run-tests.outcome == 'failure' }}
-        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' }}
+        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' && steps.run-tests.outputs.completed == 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: e2e
           test-suite: ${{ env.CI_CONDUCTOR_TEST_SUITE }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+          incomplete-run: ${{ steps.run-tests.outputs.completed != 'true' }}
 
       - name: Upload Cypress Artifacts upon failure
         uses: actions/upload-artifact@v7
