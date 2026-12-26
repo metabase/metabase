@@ -7,7 +7,7 @@ import { useDashboardContext } from "metabase/dashboard/context";
 import { isDashboardOrTabEmpty } from "metabase/dashboard/utils";
 import { useDispatch } from "metabase/redux";
 import { downloadDashboardToPdf } from "metabase/redux/downloads";
-import type { ActionIconProps } from "metabase/ui";
+import { type ActionIconProps, Tooltip } from "metabase/ui";
 import { checkNotNull } from "metabase/utils/types";
 
 export const ExportAsPdfButton = (
@@ -30,14 +30,19 @@ export const ExportAsPdfButton = (
     return null;
   }
 
+  const label = t`Download as PDF`;
+
+  // In untitled embeds the button can be absolutely positioned, leaving ToolbarButton's tooltip wrapper empty.
   return (
-    <ToolbarButton
-      icon="download"
-      onClick={saveAsPDF}
-      loading={loading}
-      tooltipLabel={t`Download as PDF`}
-      data-testid="export-as-pdf-button"
-      {...props}
-    />
+    <Tooltip label={label}>
+      <ToolbarButton
+        icon="download"
+        onClick={saveAsPDF}
+        loading={loading}
+        aria-label={label}
+        data-testid="export-as-pdf-button"
+        {...props}
+      />
+    </Tooltip>
   );
 };
