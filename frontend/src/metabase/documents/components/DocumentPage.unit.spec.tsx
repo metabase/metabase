@@ -8,10 +8,12 @@ import {
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCommentEndpoints,
+  setupDatabasesEndpoints,
   setupDocumentEndpoints,
   setupDocumentErrorEndpoint,
   setupTimelinesEndpoints,
   setupUpdateDocumentErrorEndpoint,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import {
   act,
@@ -64,6 +66,8 @@ interface SetupOpts {
 }
 
 const setup = ({ canWrite = true, withCardEmbed = false }: SetupOpts = {}) => {
+  setupDatabasesEndpoints([]);
+  setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupDocumentEndpoints(
     createMockDocument({
@@ -112,6 +116,8 @@ const setupDocumentError = ({ status }: { status: number }) => {
 };
 
 const setupNewDocument = () => {
+  setupDatabasesEndpoints([]);
+  setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupTimelinesEndpoints([]);
 
