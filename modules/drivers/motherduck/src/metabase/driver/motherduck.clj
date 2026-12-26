@@ -210,7 +210,7 @@
   [driver messages]
   (condp re-matches (str (first messages))
     #"^FATAL: invalid username/password$"
-    :password-incorrect
+    :access-token-incorrect
 
     #"^FATAL: could not connect to database: .*no database/share named .* found$"
     :database-name-incorrect
