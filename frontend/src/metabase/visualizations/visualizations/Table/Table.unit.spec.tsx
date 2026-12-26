@@ -1184,6 +1184,32 @@ describe("orders table grid", () => {
       await userEvent.click(screen.getByText("Outside the table"));
       expect(getSelectedCellTexts()).toEqual([]);
     });
+
+    it("copies a range in table order after sorting a column with a numeric name", () => {
+      const cols = ["2025", "2024"].map((name) =>
+        createMockNumericColumn({ name, display_name: name }),
+      );
+      const rows = [
+        [10, 20],
+        [30, 40],
+      ];
+      const series = createMockSingleSeries(
+        { display: "table" },
+        { data: { cols, rows } },
+      );
+      renderWithProviders(
+        <Visualization rawSeries={[series]} isDashboard {...GRID_RECT} />,
+      );
+
+      clickHeader("2025");
+      const body = within(getBody());
+      click(body.getByText("20"));
+      click(body.getByText("30"), { shiftKey: true });
+      fireEvent.keyDown(window, { key: "c", metaKey: true });
+
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith("2025\t2024\n30\t40\n10\t20");
+    });
   });
 
   it("should keep the DOM nodes of the rows that stay visible during scrolling", () => {
