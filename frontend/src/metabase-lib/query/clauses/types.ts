@@ -33,6 +33,7 @@ export type ClauseArgDefinition = {
     | (ExpressionParts | ExpressionArg)[];
   template?: string;
   optional?: boolean;
+  literal?: boolean;
 };
 
 export type MBQLClauseDefinition = {
@@ -72,4 +73,5 @@ export type MBQLClauseFunctionConfig = {
   validator?: (...args: any) => string | undefined;
   description?(database: DatabaseOptions, reportTimezone?: string): string;
   docsPage?: string;
+  aliases: readonly string[];
 };

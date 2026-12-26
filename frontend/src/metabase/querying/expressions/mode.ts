@@ -2,7 +2,7 @@ import { t } from "ttag";
 
 import * as Lib from "metabase-lib";
 
-import { getClauseDefinition, isDefinedClause } from "./clause";
+import { clausesForMode, getClauseDefinition, isDefinedClause } from "./clause";
 import { DiagnosticError } from "./errors";
 
 const MODE_DISPLAY_NAMES: Record<Lib.ExpressionMode, () => string> = {
@@ -15,12 +15,17 @@ export function expressionModeDisplayName(expressionMode: Lib.ExpressionMode) {
   return MODE_DISPLAY_NAMES[expressionMode]();
 }
 
+/**
+ * Whether the editor offers the function in this mode, as autocomplete does. The formula check
+ * uses `checkExpressionModeSupportsClause`, which also allows Offset outside summaries.
+ */
 export function expressionModeSupportsClause(
   expressionMode: Lib.ExpressionMode,
   operator: string,
 ) {
-  const error = checkExpressionModeSupportsClause(expressionMode, operator);
-  return error === null;
+  return clausesForMode(expressionMode).some(
+    (clause) => clause.name === operator,
+  );
 }
 
 export function checkExpressionModeSupportsClause(

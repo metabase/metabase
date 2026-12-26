@@ -238,11 +238,10 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
 
     it("should support custom columns", () => {
       H.addCustomColumn();
-      H.enterCustomColumnDetails({
+      H.applyNotebookExpression({
         formula: "Price * 10",
         name: "Mega price",
       });
-      cy.button("Done").click();
 
       cy.findByRole("button", { name: /Summarize/ }).click();
 
@@ -308,6 +307,7 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
       horizontal?: number;
       vertical?: number;
       index: number;
+      itemId?: string;
     };
 
     type MoveElementInStepOpts = MoveElementOpts & {
@@ -319,6 +319,7 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
       horizontal,
       vertical,
       index,
+      itemId = "notebook-cell-item",
     }: MoveElementOpts) {
       cy.findByText(name).as("dragElement");
       H.moveDnDKitElementByAlias("@dragElement", {
@@ -327,14 +328,21 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
         useMouseEvents: true,
       });
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
-      cy.findAllByTestId("notebook-cell-item")
+      cy.findAllByTestId(itemId)
         .eq(index)
-        .should("have.text", name);
+        .should(($item) => {
+          expect(H.getNotebookClauseName($item[0])).to.equal(name);
+        });
     }
 
     function verifyDragAndDrop() {
       H.getNotebookStep("expression").within(() => {
-        moveElement({ name: "E1", horizontal: 100, index: 1 });
+        moveElement({
+          name: "E1",
+          itemId: "expression-pill",
+          horizontal: 100,
+          index: 1,
+        });
       });
       H.getNotebookStep("summarize").within(() => {
         cy.findByTestId("aggregate-step").within(() => {
@@ -471,7 +479,7 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
       .and("include.text", 'SUM("PUBLIC"."PRODUCTS"."PRICE") AS "sum_3"');
   });
 
-  it("should not shrink the remove clause button (metabase#50128)", () => {
+  it("should let users remove a column with a long name (metabase#50128)", () => {
     const CUSTOM_COLUMN_LONG_NAME = "very-very-very-long-name";
 
     // The issue is reproducible on all viewports, but the smaller the viewport is,
@@ -494,10 +502,16 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     );
     H.openNotebook();
 
-    assertNotebookClauses({
-      filter: `${CUSTOM_COLUMN_LONG_NAME} < 1000000`,
-      clauseCount: 4,
-    });
+    H.verifyNotebookQuery("Orders", [
+      {
+        expressions: [CUSTOM_COLUMN_LONG_NAME],
+        filters: [`${CUSTOM_COLUMN_LONG_NAME} < 1000000`],
+        aggregations: [`Average of ${CUSTOM_COLUMN_LONG_NAME}`],
+        breakouts: [CUSTOM_COLUMN_LONG_NAME],
+        sort: [{ column: CUSTOM_COLUMN_LONG_NAME, order: "asc" }],
+      },
+    ]);
+    removeColumn();
 
     cy.log("legacy filter step");
     cy.window().then(() => {
@@ -505,43 +519,19 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     });
     H.visitQuestion("@questionId");
     H.openNotebook();
-    assertNotebookClauses({
-      filter: `${CUSTOM_COLUMN_LONG_NAME} is less than 1000000`,
-      clauseCount: 5,
-    });
+    H.getNotebookStep("filter")
+      .findByText(`${CUSTOM_COLUMN_LONG_NAME} is less than 1000000`)
+      .should("be.visible");
+    removeColumn();
 
-    function assertNotebookClauses({
-      filter,
-      clauseCount,
-    }: {
-      filter: string;
-      clauseCount: number;
-    }) {
-      H.verifyNotebookQuery("Orders", [
-        {
-          expressions: [CUSTOM_COLUMN_LONG_NAME],
-          filters: [filter],
-          aggregations: [`Average of ${CUSTOM_COLUMN_LONG_NAME}`],
-          breakouts: [CUSTOM_COLUMN_LONG_NAME],
-          sort: [{ column: CUSTOM_COLUMN_LONG_NAME, order: "asc" }],
-        },
-      ]);
-
-      cy.findAllByTestId("notebook-cell-item")
-        .filter(`:contains(${CUSTOM_COLUMN_LONG_NAME})`)
-        .should("have.length", clauseCount)
-        .then((items) => {
-          for (let index = 0; index < items.length; ++index) {
-            cy.wrap(items[index]).within(() => {
-              assertRemoveClauseIconSize();
-            });
-          }
-        });
-    }
-
-    function assertRemoveClauseIconSize() {
-      cy.findByLabelText("close icon").invoke("outerWidth").should("eq", 16);
-      cy.findByLabelText("close icon").invoke("outerHeight").should("eq", 16);
+    function removeColumn() {
+      H.getNotebookStep("expression")
+        .button(`Remove ${CUSTOM_COLUMN_LONG_NAME}`)
+        .scrollIntoView()
+        .click();
+      H.modal().button("Remove").click();
+      H.getNotebookStep("data").button("Custom column").should("be.visible");
+      H.getNotebookStep("expression").should("not.exist");
     }
   });
 
@@ -771,8 +761,7 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
 
     H.openNotebook();
     H.addCustomColumn();
-    H.enterCustomColumnDetails({ formula: "[Tax]", name: CUSTOM_COLUMN_NAME });
-    cy.button("Done").click();
+    H.applyNotebookExpression({ formula: "[Tax]", name: CUSTOM_COLUMN_NAME });
 
     // Click Visualize without saving the question
     cy.button("Visualize").click();

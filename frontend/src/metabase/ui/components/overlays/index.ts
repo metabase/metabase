@@ -6,4 +6,5 @@ export * from "./Modal";
 export * from "./PortalContainer";
 export * from "./Popover";
 export * from "./Overlay";
+export { OverlayStackItem } from "./overlay-stack";
 export * from "./Tooltip";

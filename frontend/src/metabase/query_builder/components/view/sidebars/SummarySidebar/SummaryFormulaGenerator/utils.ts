@@ -36,7 +36,7 @@ type FormulaReferenceDisplayInfo = (
 type FormulaRequestResult =
   | {
       status: "ok";
-      request: Omit<GenerateCustomExpressionRequest, "metabot_id">;
+      request: GenerateCustomExpressionRequest;
     }
   | { status: "error"; message: string };
 

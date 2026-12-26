@@ -210,10 +210,9 @@ describe("scenarios > data studio > measures > queries", () => {
         });
 
         H.getNotebookStep("summarize").button("Custom column").click();
-        H.enterCustomColumnDetails({
+        H.applyNotebookExpression({
           formula: `floor([${MEASURE_NAME}] * 2)`,
           name: "Double measure",
-          clickDone: true,
         });
 
         H.getNotebookStep("filter", { stage: 1 })
@@ -361,10 +360,9 @@ describe("scenarios > data studio > measures > queries", () => {
 
     H.summarize({ mode: "notebook" });
     H.popover().findByText("Custom Expression").click();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       formula: `Sum([${MEASURE_NAME}])`,
       name: "Table Measure Sum",
-      clickDone: true,
     });
 
     H.visualize();
@@ -395,10 +393,9 @@ describe("scenarios > data studio > measures > queries", () => {
 
     H.summarize({ mode: "notebook" });
     H.popover().findByText("Custom Expression").click();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       formula: `Sum([${MEASURE_NAME}])`,
       name: "Table Measure Sum",
-      clickDone: true,
     });
 
     cy.findByTestId("dataset-edit-bar").button("Save changes").click();

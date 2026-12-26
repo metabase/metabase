@@ -1,3 +1,4 @@
+import cx from "classnames";
 import type { SyntheticEvent, TransitionEventHandler } from "react";
 import { forwardRef, useEffect, useState } from "react";
 import type { ResizableBoxProps, ResizeCallbackData } from "react-resizable";
@@ -12,14 +13,17 @@ import {
 } from "metabase/querying/notebook/components/Notebook";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
-import { Box, Flex, rem } from "metabase/ui";
+import { Box, Flex, rem, useElementSize } from "metabase/ui";
 
 import { setNotebookNativePreviewSidebarWidth } from "../../../../actions";
 import { getUiControls } from "../../../../store/selectors";
 import { canShowNativePreview } from "../../ViewHeader/utils";
 
 import { FilterBarStep } from "./FilterBarStep";
+import { NotebookAiFormulaGeneratorProvider } from "./NotebookAiFormulaGeneratorProvider";
+import S from "./NotebookContainer.module.css";
 import { NotebookNativePreview } from "./NotebookNativePreview";
+import { getSidePanelPlacement } from "./utils";
 
 // There must exist some transition time, no matter how short,
 // because we need to trigger the 'onTransitionEnd' in the component
@@ -43,9 +47,12 @@ export const NotebookContainer = ({
   setQueryBuilderMode,
 }: NotebookContainerProps) => {
   const [shouldShowNotebook, setShouldShowNotebook] = useState(isOpen);
+  const [sidePanelContainer, setSidePanelContainer] =
+    useState<HTMLDivElement | null>(null);
   const isFilterBarEnabled = useSelector(getIsWebApp);
   const hasFilterBar = isFilterBarEnabled && !readOnly;
   const { width: windowWidth } = useWindowSize();
+  const { ref: containerRef, width: containerWidth } = useElementSize();
 
   useEffect(() => {
     if (isOpen) {
@@ -85,6 +92,17 @@ export const NotebookContainer = ({
   };
 
   const shouldShowFullWidthNativePreview = useIsSmallScreen();
+  let nativePreviewWidth = 0;
+  if (renderNativePreview) {
+    nativePreviewWidth = shouldShowFullWidthNativePreview
+      ? containerWidth
+      : sidebarWidth;
+  }
+  const sidePanelPlacement = getSidePanelPlacement({
+    containerWidth,
+    previewWidth: nativePreviewWidth,
+    minNotebookWidth,
+  });
   const transformStyle = isOpen ? "translateY(0)" : "translateY(-100%)";
 
   const Handle = forwardRef<
@@ -121,6 +139,7 @@ export const NotebookContainer = ({
 
   return (
     <Flex
+      ref={containerRef}
       pos="absolute"
       inset={0}
       bg="background_page-primary"
@@ -138,20 +157,34 @@ export const NotebookContainer = ({
           miw={{ lg: minNotebookWidth }}
           style={{ flex: 1, overflowY: "auto" }}
         >
-          <Notebook
-            question={question.setType("question")}
-            isDirty={isDirty}
-            isRunnable={isRunnable}
-            isResultDirty={isResultDirty}
-            reportTimezone={reportTimezone}
-            readOnly={readOnly}
-            updateQuestion={updateQuestion}
-            runQuestionQuery={runQuestionQuery}
-            setQueryBuilderMode={setQueryBuilderMode}
-            hasVisualizeButton={hasVisualizeButton}
-            FilterBarStep={hasFilterBar ? FilterBarStep : undefined}
-          />
+          <NotebookAiFormulaGeneratorProvider>
+            <Notebook
+              question={question.setType("question")}
+              isDirty={isDirty}
+              isRunnable={isRunnable}
+              isResultDirty={isResultDirty}
+              reportTimezone={reportTimezone}
+              readOnly={readOnly}
+              updateQuestion={updateQuestion}
+              runQuestionQuery={runQuestionQuery}
+              setQueryBuilderMode={setQueryBuilderMode}
+              hasVisualizeButton={hasVisualizeButton}
+              sidePanelContainer={sidePanelContainer}
+              FilterBarStep={hasFilterBar ? FilterBarStep : undefined}
+            />
+          </NotebookAiFormulaGeneratorProvider>
         </Box>
+      )}
+
+      {shouldShowNotebook && (
+        <Flex
+          ref={setSidePanelContainer}
+          className={cx({
+            [S.sidePanelOverlay]: sidePanelPlacement === "overlay",
+          })}
+          miw={0}
+          data-testid="notebook-side-panel"
+        />
       )}
 
       {renderNativePreview && (

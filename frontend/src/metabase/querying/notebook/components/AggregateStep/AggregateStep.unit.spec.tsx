@@ -8,7 +8,6 @@ import {
   createMockState,
 } from "__support__/state";
 import {
-  act,
   getIcon,
   queryIcon,
   renderWithProviders,
@@ -23,11 +22,12 @@ import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
-import type { DatabaseFeature } from "metabase-types/api";
+import type { DatabaseFeature, TestAggregationSpec } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
   createMockCard,
   createMockColumn,
+  createMockMeasure,
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
@@ -38,10 +38,12 @@ import {
 
 import { DEFAULT_QUESTION, createMockNotebookStep } from "../../test-utils";
 import type { NotebookQueryUpdateOptions, NotebookStep } from "../../types";
+import { NotebookEditorProvider } from "../NotebookEditorProvider";
+import { SummarizeStep } from "../SummarizeStep";
 
-import { AggregateStep } from "./AggregateStep";
-
-function createMetricAggregatedQuery() {
+function createMetricAggregatedQuery(
+  aggregation: TestAggregationSpec = { type: "metric", id: 1 },
+) {
   const metric = createMockCard({
     id: 1,
     name: "Revenue",
@@ -62,16 +64,24 @@ function createMetricAggregatedQuery() {
       ],
     }),
   });
+  const measure = createMockMeasure({
+    name: "Net sales",
+    table_id: ORDERS_ID,
+    definition: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: ORDERS_ID } }],
+    }),
+  });
   const metadata = createMockMetadata({
     databases: [createSampleDatabase()],
     questions: [metric],
+    measures: [measure],
   });
 
   return Lib.createTestQuery(createMetadataProvider({ metadata }), {
     stages: [
       {
         source: { type: "table", id: ORDERS_ID },
-        aggregations: [{ type: "metric", id: metric.id }],
+        aggregations: [aggregation],
         breakouts: [
           {
             type: "column",
@@ -153,15 +163,17 @@ function setup({ step = createMockNotebookStep() }: SetupOpts = {}) {
   setupDatabaseEndpoints(createSampleDatabase());
 
   renderWithProviders(
-    <AggregateStep
-      step={step}
-      stageIndex={step.stageIndex}
-      query={step.query}
-      color="core-summarize"
-      isLastOpened={false}
-      reportTimezone="UTC"
-      updateQuery={updateQuery}
-    />,
+    <NotebookEditorProvider>
+      <SummarizeStep
+        step={step}
+        stageIndex={step.stageIndex}
+        query={step.query}
+        color="core-summarize"
+        isLastOpened={false}
+        reportTimezone="UTC"
+        updateQuery={updateQuery}
+      />
+    </NotebookEditorProvider>,
     {
       storeInitialState: createMockState({
         qb: createMockQueryBuilderState({
@@ -214,7 +226,7 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
     };
 
     return (
-      <AggregateStep
+      <SummarizeStep
         step={step}
         stageIndex={step.stageIndex}
         query={step.query}
@@ -226,13 +238,18 @@ function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
     );
   }
 
-  renderWithProviders(<AggregateStepWithQueryUpdates />, {
-    storeInitialState: createMockState({
-      qb: createMockQueryBuilderState({
-        card: createMockCard(),
+  renderWithProviders(
+    <NotebookEditorProvider>
+      <AggregateStepWithQueryUpdates />
+    </NotebookEditorProvider>,
+    {
+      storeInitialState: createMockState({
+        qb: createMockQueryBuilderState({
+          card: createMockCard(),
+        }),
       }),
-    }),
-  });
+    },
+  );
 
   function getRecentAggregation() {
     expect(onQueryChange).toHaveBeenCalled();
@@ -266,7 +283,7 @@ function getPredicateColumnName(
     : undefined;
 }
 
-async function enterCustomExpression({
+async function addCustomExpression({
   formula,
   name,
 }: {
@@ -274,16 +291,14 @@ async function enterCustomExpression({
   name: string;
 }) {
   const input = await screen.findByTestId("custom-expression-query-editor");
-  await waitFor(() => expect(input).toHaveProperty("readOnly", false));
-  await userEvent.clear(input);
   await userEvent.type(input, formula);
-  await act(async () => {
-    input.blur();
-  });
-
-  const nameInput = screen.getByTestId("expression-name");
-  await userEvent.clear(nameInput);
-  await userEvent.type(nameInput, name);
+  await userEvent.dblClick(screen.getByText("New summary"));
+  await userEvent.type(
+    await screen.findByLabelText("Rename New summary"),
+    `${name}{Enter}`,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Done" }));
 }
 
 describe("AggregateStep", () => {
@@ -422,19 +437,58 @@ describe("AggregateStep", () => {
     expect(Lib.aggregations(nextQuery, 0)).toHaveLength(0);
   });
 
-  it("should open a metric aggregation with a breakout in the expression editor", async () => {
-    setup({
-      step: createMockNotebookStep({ query: createMetricAggregatedQuery() }),
-    });
+  it.each<{
+    aggregation: TestAggregationSpec;
+    formula: string;
+    inPopover: boolean;
+  }>([
+    {
+      aggregation: { type: "metric", id: 1 },
+      formula: "[Revenue]",
+      inPopover: true,
+    },
+    {
+      aggregation: { type: "measure", id: 1 },
+      formula: "[Net sales]",
+      inPopover: true,
+    },
+    {
+      aggregation: {
+        type: "operator",
+        operator: "*",
+        args: [
+          { type: "metric", id: 1 },
+          { type: "literal", value: 2 },
+        ],
+      },
+      formula: "[Revenue] * 2",
+      inPopover: false,
+    },
+  ])(
+    "should open $formula with a breakout in the expression editor",
+    async ({ aggregation, formula, inPopover }) => {
+      setup({
+        step: createMockNotebookStep({
+          type: "summarize",
+          query: createMetricAggregatedQuery(aggregation),
+        }),
+      });
 
-    await userEvent.click(screen.getByText("Revenue"));
+      const [pill] = within(
+        screen.getByTestId("aggregate-step"),
+      ).getAllByTestId("notebook-cell-item");
+      await userEvent.click(pill);
 
-    await waitFor(() =>
-      expect(screen.getByTestId("custom-expression-query-editor")).toHaveValue(
-        "[Revenue]",
-      ),
-    );
-  });
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("custom-expression-query-editor"),
+        ).toHaveValue(formula),
+      );
+      expect(screen.queryAllByTestId("clause-popover")).toHaveLength(
+        inPopover ? 1 : 0,
+      );
+    },
+  );
 
   it("should update a named custom aggregation that uses `in` to use `notIn`", async () => {
     const { getRecentAggregation } = setupWithQueryUpdates({
@@ -445,11 +499,10 @@ describe("AggregateStep", () => {
 
     await userEvent.click(screen.getByText("Pick a function or metric"));
     await userEvent.click(await screen.findByText("Custom Expression"));
-    await enterCustomExpression({
+    await addCustomExpression({
       formula: "countIf(in([[ID], 1, 2))",
       name: "CountIfIn",
     });
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     expect(await screen.findByText("CountIfIn")).toBeInTheDocument();
     expect(getRecentAggregation()).toMatchObject({
@@ -462,11 +515,13 @@ describe("AggregateStep", () => {
     });
 
     await userEvent.click(screen.getByText("CountIfIn"));
-    await enterCustomExpression({
-      formula: "countIf(notIn([[ID], 1, 2))",
-      name: "CountIfIn",
-    });
-    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).not.toHaveValue(""));
+    await userEvent.clear(input);
+    await userEvent.click(input);
+    await userEvent.paste("countIf(notIn([ID], 1, 2))");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
 
     expect(await screen.findByText("CountIfIn")).toBeInTheDocument();
     expect(getRecentAggregation()).toMatchObject({
@@ -515,11 +570,10 @@ describe("AggregateStep", () => {
       }),
     });
 
-    await userEvent.click(screen.getByText("Sum(Total)"));
-    const nameInput = await screen.findByTestId("expression-name");
+    await userEvent.dblClick(screen.getByText("Sum(Total)"));
+    const nameInput = await screen.findByLabelText("Rename Sum(Total)");
     await userEvent.clear(nameInput);
-    await userEvent.type(nameInput, "Revenue");
-    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+    await userEvent.type(nameInput, "Revenue{Enter}");
 
     expect(await screen.findByText("Revenue")).toBeInTheDocument();
     await waitFor(() => {
@@ -537,7 +591,7 @@ describe("AggregateStep", () => {
 
   it("should keep a renamed aggregation when renaming the custom columns of later stages fails", async () => {
     jest
-      .spyOn(FormulaEditor, "renameAggregationDependents")
+      .spyOn(FormulaEditor, "renameDependentFormulas")
       .mockRejectedValue(new Error("chunk failure"));
     const consoleError = jest
       .spyOn(console, "error")
@@ -577,11 +631,10 @@ describe("AggregateStep", () => {
       }),
     });
 
-    await userEvent.click(screen.getByText("Sum(Total)"));
-    const nameInput = await screen.findByTestId("expression-name");
+    await userEvent.dblClick(screen.getByText("Sum(Total)"));
+    const nameInput = await screen.findByLabelText("Rename Sum(Total)");
     await userEvent.clear(nameInput);
-    await userEvent.type(nameInput, "Revenue");
-    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+    await userEvent.type(nameInput, "Revenue{Enter}");
 
     expect(await screen.findByText("Revenue")).toBeInTheDocument();
     await waitFor(() => {

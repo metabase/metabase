@@ -7,34 +7,40 @@ describe("issue #55984", () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsNormalUser();
-    H.openOrdersTable({ mode: "notebook" });
   });
 
-  it("should not overflow the suggestion tooltip when a suggestion name is too long, with or without spaces (metabase#55984)", () => {
+  it("should let users select long column suggestions with or without spaces (metabase#55984)", () => {
+    cy.clock(Date.now(), ["Date"]);
     const longName =
       "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt";
     const longNameWithoutSpaces = longName.replaceAll(" ", "_");
 
-    H.addCustomColumn();
-    H.enterCustomColumnDetails({ formula: "[Total]", name: longName });
-    cy.button("Done").click();
-
-    H.getNotebookStep("expression").icon("add").click();
-    H.enterCustomColumnDetails({
-      formula: "[Total]",
-      name: longNameWithoutSpaces,
-    });
-    cy.button("Done").click();
-
+    H.createQuestion(
+      {
+        query: {
+          "source-table": ORDERS_ID,
+          expressions: {
+            [longName]: ["+", ["field", ORDERS.TOTAL, null], 1],
+            [longNameWithoutSpaces]: ["+", ["field", ORDERS.TOTAL, null], 2],
+          },
+        },
+      },
+      { visitQuestion: true },
+    );
+    H.openNotebook();
     H.summarize({ mode: "notebook" });
     H.popover().findByText("Custom Expression").click();
     H.CustomExpressionEditor.type("[lo");
-    // The list scrolls vertically, so the second long suggestion can be out of view
-    H.CustomExpressionEditor.completion(longName).should("exist");
-    H.CustomExpressionEditor.completion(longNameWithoutSpaces).should("exist");
-    H.CustomExpressionEditor.completions().should(($el) => {
-      expect(H.isScrollableHorizontally($el[0])).to.be.false;
+    H.CustomExpressionEditor.completions().should(($list) => {
+      expect(H.isScrollableHorizontally($list[0])).to.equal(false);
     });
+    H.CustomExpressionEditor.completion(longName).should("be.visible");
+    H.CustomExpressionEditor.completion(longNameWithoutSpaces).scrollIntoView();
+    H.CustomExpressionEditor.readyCompletion(longNameWithoutSpaces).click();
+    H.CustomExpressionEditor.value().should(
+      "contain",
+      `[${longNameWithoutSpaces}]`,
+    );
   });
 });
 
@@ -48,11 +54,10 @@ describe("issue 55622", () => {
     H.openPeopleTable({ mode: "notebook" });
     H.getNotebookStep("data").button("Summarize").click();
     H.popover().findByText("Custom Expression").click();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       formula: 'datetimeDiff(Max([Created At]), max([Birth Date]), "minute")',
       name: "Aggregation",
     });
-    H.popover().button("Done").click();
     H.visualize();
     H.assertQueryBuilderRowCount(1);
   });
@@ -125,17 +130,15 @@ describe("Issue 12938", () => {
     cy.realPress("Escape");
 
     H.addCustomColumn();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       formula: "concat(floor([Rating]), [Title])",
       name: "RatingTitle",
-      clickDone: true,
     });
 
     H.getNotebookStep("expression").icon("add").click();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       formula: 'concat(hour([Created At]), ":", minute([Created At]))',
       name: "HourMinute",
-      clickDone: true,
     });
 
     H.visualize(({ body }) => {
@@ -276,11 +279,10 @@ describe("issue 52451", () => {
   it("should be possible to use a custom expression in a join condition from the same stage in the LHS (metabase#52451)", () => {
     H.openOrdersTable({ mode: "notebook" });
     H.addCustomColumn();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       name: "Expr",
       formula: "[ID] * 1000",
     });
-    H.popover().button("Done").click();
     H.join();
     H.miniPicker().within(() => {
       cy.findByText("Sample Database").click();
@@ -333,102 +335,12 @@ describe("issue 56602", () => {
       cy.findByText(ordersModelDetails.name).click();
     });
     H.addCustomColumn();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       name: expressionName,
-      formula: `coalesce([User -> Birth Date], [${ordersModelDetails.name} -> Created At])`,
+      formula: `coalesce([User → Birth Date], [${ordersModelDetails.name} → Created At])`,
     });
-    H.popover().button("Done").click();
     H.visualize();
     H.tableInteractive().should("be.visible");
     H.tableInteractiveHeader().should("contain", expressionName);
-  });
-});
-
-describe("issue 62987", () => {
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsNormalUser();
-    H.createQuestion(
-      {
-        query: { "source-table": ORDERS_ID },
-      },
-      { visitQuestion: true },
-    );
-
-    H.openNotebook();
-    H.summarize({ mode: "notebook" });
-    H.popover().findByText("Custom Expression").click();
-  });
-
-  it("should list non-aggregation functions in the function browser of a custom aggregation (metabase#62987)", () => {
-    H.expressionEditorWidget().button("Function browser").click();
-    H.CustomExpressionEditor.functionBrowser().within(() => {
-      cy.findByText("CountIf").should("be.visible");
-      cy.findByText("notEmpty").should("be.visible");
-    });
-  });
-});
-
-describe("issue 63180", () => {
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsNormalUser();
-    H.createQuestion(
-      {
-        query: {
-          "source-table": ORDERS_ID,
-          expressions: {
-            Foo: ["+", 1, 2],
-          },
-        },
-      },
-      { visitQuestion: true },
-    );
-
-    H.openNotebook();
-  });
-
-  it("should not be possible to close the custom expression editor when creating a new expression from a combine or extract shortcut (metabase#63180)", () => {
-    function testCombineColumns() {
-      H.getNotebookStep("expression").icon("add").click();
-      H.expressionEditorWidget().within(() => {
-        cy.findByText("Combine columns").click();
-        cy.button("Done").scrollIntoView().click();
-      });
-
-      cy.log("clicking outside the editor should not close it");
-      H.getNotebookStep("data").click();
-      H.expressionEditorWidget().should("be.visible");
-      H.modal().should("not.exist");
-
-      cy.log("clearing the expression should allow clicking outside to work");
-      H.CustomExpressionEditor.clear();
-      H.getNotebookStep("data").click();
-      H.expressionEditorWidget().should("not.exist");
-      H.modal().should("not.exist");
-    }
-
-    function testExtractColumns() {
-      H.getNotebookStep("expression").icon("add").click();
-      H.expressionEditorWidget().within(() => {
-        cy.findByText("Extract columns").click();
-        cy.findByText("Email").click();
-        cy.findByText("Domain").click();
-      });
-
-      cy.log("clicking outside the editor should not close it");
-      H.getNotebookStep("data").click();
-      H.expressionEditorWidget().should("be.visible");
-      H.modal().should("not.exist");
-
-      cy.log("clearing the expression should allow clicking outside to work");
-      H.CustomExpressionEditor.clear();
-      H.getNotebookStep("data").click();
-      H.expressionEditorWidget().should("not.exist");
-      H.modal().should("not.exist");
-    }
-
-    testCombineColumns();
-    testExtractColumns();
   });
 });

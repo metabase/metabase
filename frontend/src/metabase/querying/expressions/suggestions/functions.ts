@@ -7,9 +7,9 @@ import { getSupportedClauses } from "../clause";
 import { tokenAtPos } from "../position";
 import { GROUP } from "../pratt";
 
+import { clauseMatcher } from "./function-matcher";
 import {
   expressionClauseCompletion,
-  fuzzyMatcher,
   isFieldReference,
   isPotentialFunctionPrefix,
 } from "./util";
@@ -17,18 +17,27 @@ import {
 export type Options = {
   expressionMode: Lib.ExpressionMode;
   database: Pick<Database, "features"> | undefined;
+  hasCodeAssistance?: boolean;
 };
 
-export function suggestFunctions({ expressionMode, database }: Options) {
+export function suggestFunctions({
+  expressionMode,
+  database,
+  hasCodeAssistance = false,
+}: Options) {
   if (expressionMode !== "expression" && expressionMode !== "filter") {
     return null;
   }
 
   const functions = getSupportedClauses({ expressionMode, database }).map(
-    (func) => expressionClauseCompletion(func, { type: "function" }),
+    (func) =>
+      expressionClauseCompletion(func, {
+        type: "function",
+        hasPlaceholders: hasCodeAssistance,
+      }),
   );
 
-  const matcher = fuzzyMatcher(functions);
+  const { match, toResult } = clauseMatcher(functions, hasCodeAssistance);
 
   return function (context: CompletionContext) {
     const source = context.state.doc.toString();
@@ -44,15 +53,11 @@ export function suggestFunctions({ expressionMode, database }: Options) {
 
     // do not expand template if the next token is a (
     const next = tokenAtPos(source, token.end + 1);
-    const options = matcher(token.text).map((option) => ({
+    const options = match(token.text).map((option) => ({
       ...option,
       apply: next?.type === GROUP ? undefined : option.apply,
     }));
 
-    return {
-      from: token.start,
-      to: token.end,
-      options,
-    };
+    return toResult({ from: token.start, to: token.end, options });
   };
 }

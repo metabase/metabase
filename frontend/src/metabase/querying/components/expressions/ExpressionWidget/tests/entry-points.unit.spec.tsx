@@ -14,7 +14,13 @@ import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { AggregationPicker } from "metabase/querying/common/components/AggregationPicker";
 import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
 import { AggregateStep } from "metabase/querying/notebook/components/AggregateStep";
+import {
+  type AiFormulaGenerator,
+  AiFormulaGeneratorProvider,
+} from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
 import { ExpressionStep } from "metabase/querying/notebook/components/ExpressionStep/ExpressionStep";
+import { FilterStep } from "metabase/querying/notebook/components/FilterStep";
+import { NotebookEditorProvider } from "metabase/querying/notebook/components/NotebookEditorProvider";
 import { createMockNotebookStep } from "metabase/querying/notebook/test-utils";
 import * as Lib from "metabase-lib";
 import {
@@ -63,15 +69,17 @@ function setupExpressionStep({
   const step = createMockNotebookStep({ type: "expression", query });
   setupDatabaseEndpoints(database);
   renderWithProviders(
-    <ExpressionStep
-      step={step}
-      color="background_surface-brand-strong"
-      stageIndex={step.stageIndex}
-      query={step.query}
-      updateQuery={jest.fn()}
-      isLastOpened={false}
-      reportTimezone="UTC"
-    />,
+    <NotebookEditorProvider>
+      <ExpressionStep
+        step={step}
+        color="background_surface-brand-strong"
+        stageIndex={step.stageIndex}
+        query={step.query}
+        updateQuery={jest.fn<Promise<void>, [Lib.Query]>()}
+        isLastOpened={false}
+        reportTimezone="UTC"
+      />
+    </NotebookEditorProvider>,
   );
 }
 
@@ -111,22 +119,44 @@ function setupAggregationPicker({
   );
 }
 
-function setupAggregateStep({
+const AVAILABLE_AI_GENERATOR: AiFormulaGenerator = {
+  access: "available",
+  generate: async () => ({ status: "cancelled" }),
+};
+
+function setupClauseStep({
   query = createOrdersQuery(),
   database = createSampleDatabase(),
-}: SetupOpts = {}) {
-  const step = createMockNotebookStep({ type: "summarize", query });
+  type = "summarize",
+  aiGenerator,
+}: SetupOpts & {
+  type?: "summarize" | "filter";
+  aiGenerator?: AiFormulaGenerator;
+} = {}) {
+  const step = createMockNotebookStep({ type, query });
+  const StepComponent = type === "filter" ? FilterStep : AggregateStep;
   setupDatabaseEndpoints(database);
+  const notebookStep = (
+    <NotebookEditorProvider>
+      <StepComponent
+        step={step}
+        color="core-summarize"
+        stageIndex={step.stageIndex}
+        query={step.query}
+        updateQuery={jest.fn<Promise<void>, [Lib.Query]>()}
+        isLastOpened={false}
+        reportTimezone="UTC"
+      />
+    </NotebookEditorProvider>
+  );
   renderWithProviders(
-    <AggregateStep
-      step={step}
-      color="core-summarize"
-      stageIndex={step.stageIndex}
-      query={step.query}
-      updateQuery={jest.fn()}
-      isLastOpened={false}
-      reportTimezone="UTC"
-    />,
+    aiGenerator ? (
+      <AiFormulaGeneratorProvider generator={aiGenerator}>
+        {notebookStep}
+      </AiFormulaGeneratorProvider>
+    ) : (
+      notebookStep
+    ),
     {
       storeInitialState: createMockState({
         entities: createMockEntitiesState({ databases: [database] }),
@@ -161,6 +191,16 @@ describe("ExpressionWidget > entry points > focus (metabase#54722)", () => {
     expect(await findFocusedEditor()).toHaveAttribute("role", "textbox");
   });
 
+  it("should name the editor of a new custom column", async () => {
+    setupExpressionStep();
+
+    await userEvent.click(screen.getByRole("img", { name: "add icon" }));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Expression" }),
+    ).toBeInTheDocument();
+  });
+
   it("should focus the editor when opening a custom aggregation", async () => {
     setupAggregationPicker();
 
@@ -171,8 +211,8 @@ describe("ExpressionWidget > entry points > focus (metabase#54722)", () => {
 });
 
 describe("ExpressionWidget > entry points > aggregation picker search", () => {
-  it("should insert the template of a function picked from the search, go back on Cancel and close on Escape", async () => {
-    setupAggregateStep({
+  it("should start a new summary with the template of a function picked from the search", async () => {
+    setupClauseStep({
       database: createSampleDatabase({
         features: [...COMMON_DATABASE_FEATURES, "distinct-where"],
       }),
@@ -187,18 +227,113 @@ describe("ExpressionWidget > entry points > aggregation picker search", () => {
 
     await findFocusedEditor();
     expect(getEditorValue()).toBe("DistinctIf(column, condition)");
+    expect(screen.getByText("New summary")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Find...")).not.toBeInTheDocument();
+  });
+});
 
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(await screen.findByPlaceholderText("Find...")).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("custom-expression-query-editor"),
-    ).not.toBeInTheDocument();
+describe("ExpressionWidget > entry points > filter picker search", () => {
+  const template = "between(column, start, end)";
+  const prompt = "Add filters to narrow your answer";
 
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByPlaceholderText("Find...")).not.toBeInTheDocument(),
+  async function pickFunction(addButton: HTMLElement) {
+    await userEvent.click(addButton);
+    await userEvent.type(
+      await screen.findByPlaceholderText("Find..."),
+      "between(",
     );
-    expect(screen.getByText("Pick a function or metric")).toBeInTheDocument();
+  }
+
+  it("should start a new filter with the selected function template and hide the add control", async () => {
+    setupClauseStep({ type: "filter" });
+
+    await pickFunction(screen.getByText(prompt));
+    await findFocusedEditor();
+    expect(getEditorValue()).toBe(template);
+    expect(screen.getByText("New filter")).toBeInTheDocument();
+    expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("add icon")).not.toBeInTheDocument();
+  });
+
+  it("should only replace an edit to an existing filter with the selected template after discard", async () => {
+    const query = Lib.filter(
+      createOrdersQuery(),
+      0,
+      Lib.expressionClause(">", [1, 0]),
+    );
+    setupClauseStep({ type: "filter", query });
+
+    await userEvent.click(screen.getByText("1 is greater than 0"));
+    await findFocusedEditor();
+    await pressKey("Home");
+    await typeText("2");
+    expect(getEditorValue()).toBe("21 > 0");
+
+    await pickFunction(screen.getByLabelText("add icon"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(getEditorValue()).toBe("21 > 0");
+
+    await pickFunction(screen.getByLabelText("add icon"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    await waitFor(() => expect(getEditorValue()).toBe(template));
+  });
+});
+
+describe("ExpressionWidget > entry points > function templates with Ask AI", () => {
+  it("should start a filter function picked from the search in code, and type into its first placeholder", async () => {
+    setupClauseStep({ type: "filter", aiGenerator: AVAILABLE_AI_GENERATOR });
+
+    await userEvent.click(
+      screen.getByText("Add filters to narrow your answer"),
+    );
+    await userEvent.type(
+      await screen.findByPlaceholderText("Find..."),
+      "between(",
+    );
+    await findFocusedEditor();
+    await typeText("T");
+
+    expect(getEditorValue()).toBe("between(T, start, end)");
+    expect(
+      screen.queryByRole("textbox", { name: "Prompt for AI" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should start a summary function picked from the search in code, and type into its first placeholder", async () => {
+    setupClauseStep({
+      database: createSampleDatabase({
+        features: [...COMMON_DATABASE_FEATURES, "distinct-where"],
+      }),
+      aiGenerator: AVAILABLE_AI_GENERATOR,
+    });
+
+    await userEvent.click(screen.getByText("Pick a function or metric"));
+    await userEvent.type(screen.getByPlaceholderText("Find..."), "Distinc");
+    await userEvent.click(await screen.findByText("DistinctIf"));
+    await findFocusedEditor();
+    await typeText("T");
+
+    expect(getEditorValue()).toBe("DistinctIf(T, condition)");
+    expect(
+      screen.queryByRole("textbox", { name: "Prompt for AI" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should start a blank custom filter in Ask AI", async () => {
+    setupClauseStep({ type: "filter", aiGenerator: AVAILABLE_AI_GENERATOR });
+
+    await userEvent.click(
+      screen.getByText("Add filters to narrow your answer"),
+    );
+    await userEvent.click(await screen.findByText("Custom Expression"));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Prompt for AI" }),
+    ).toHaveFocus();
   });
 });
 
@@ -337,17 +472,13 @@ describe("ExpressionWidget > entry points > offset", () => {
     expect(labels).not.toContain("Offset");
 
     await replaceFormula("Offset([Total], -1)");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(
       await screen.findByText("OFFSET is not supported in custom columns"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect(
-        screen.queryByTestId("custom-expression-query-editor"),
-      ).not.toBeInTheDocument(),
-    );
+    expect(
+      screen.queryByRole("button", { name: "Done" }),
+    ).not.toBeInTheDocument();
   });
 
   it("should suggest and accept offset() in a custom aggregation once it has a name", async () => {

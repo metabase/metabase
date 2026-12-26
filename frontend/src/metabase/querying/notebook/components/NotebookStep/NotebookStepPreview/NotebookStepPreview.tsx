@@ -1,75 +1,45 @@
 import cx from "classnames";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
+import { useMount } from "react-use";
 import { t } from "ttag";
 
-import { getErrorMessage } from "metabase/api/utils";
 import CS from "metabase/css/core/index.css";
-import { HEADER_HEIGHT, ROW_HEIGHT } from "metabase/data-grid/constants";
-import {
-  type DraftQuestionBuilder,
-  useQuestionFromOptsBuilder,
-} from "metabase/metadata-store";
-import { Box, Button, Flex, Icon } from "metabase/ui";
-import { getScrollBarSize } from "metabase/utils/dom";
-import { checkNotNull } from "metabase/utils/types";
-import Visualization from "metabase/visualizations/components/Visualization";
-import * as Lib from "metabase-lib";
-import type { Dataset } from "metabase-types/api";
+import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
+import type { ExpressionPartsPrinter } from "metabase/querying/expressions";
+import { Box, Flex, Icon } from "metabase/ui";
 
 import type { NotebookStep } from "../../../types";
 
-import S from "./NotebookStepPreview.module.css";
-import type { QuestionResultLoaderChildrenProps } from "./QuestionResultLoader";
-import { QuestionResultLoader } from "./QuestionResultLoader";
-
-const PREVIEW_ROWS_LIMIT = 10;
-
-const getPreviewQuestion = (
-  step: NotebookStep,
-  buildQuestion: DraftQuestionBuilder,
-) => {
-  const { stageIndex } = step;
-  const previewQuery = checkNotNull(step.previewQuery);
-  const limit = Lib.currentLimit(previewQuery, stageIndex);
-  const hasSuitableLimit = limit !== null && limit <= PREVIEW_ROWS_LIMIT;
-  const queryWithLimit = hasSuitableLimit
-    ? previewQuery
-    : Lib.limit(previewQuery, stageIndex, PREVIEW_ROWS_LIMIT);
-
-  return buildQuestion({ dataset_query: Lib.toJsQuery(queryWithLimit) })
-    .setDisplay("table")
-    .setSettings({ "table.pivot": false });
-};
+import {
+  CustomColumnPreview,
+  CustomColumnPreviewBoundary,
+  CustomColumnPreviewLoader,
+  FilterPreview,
+} from "./CustomColumnPreview";
+import { StepResultPreview } from "./StepResultPreview";
+import { type StepPreviewRun, getStepPreviewRun } from "./step-preview-run";
+import { useSummaryPreviewPrinter } from "./use-summary-preview-printer";
 
 type NotebookStepPreviewProps = {
   step: NotebookStep;
+  runId: number;
+  onRefreshDraft: (() => void) | null;
   onClose: () => void;
 };
 
 export const NotebookStepPreview = ({
   step,
+  runId,
+  onRefreshDraft,
   onClose,
 }: NotebookStepPreviewProps) => {
-  const buildQuestion = useQuestionFromOptsBuilder();
-  const previewQuestion = useMemo(
-    () => getPreviewQuestion(step, buildQuestion),
-    [step, buildQuestion],
-  );
-  const [activeQuestion, setActiveQuestion] = useState(previewQuestion);
-
-  const refresh = () => {
-    setActiveQuestion(previewQuestion);
-  };
-
-  const isDirty = useMemo(
-    () => activeQuestion.isDirtyComparedTo(previewQuestion),
-    [activeQuestion, previewQuestion],
-  );
+  const labelId = useId();
+  const summaryPrinter = useSummaryPreviewPrinter(step.type === "summarize");
 
   return (
     <Box pt="lg" data-testid="preview-root">
       <Flex justify="space-between" align="center" mb="sm">
-        <span className={CS.textBold}>{t`Preview`}</span>
+        <span id={labelId} className={CS.textBold}>{t`Preview`}</span>
         <Flex align="flex-end">
           <Icon
             name="close"
@@ -82,73 +52,94 @@ export const NotebookStepPreview = ({
           />
         </Flex>
       </Flex>
-      {isDirty ? (
-        <Flex
-          align="center"
-          justify="center"
-          className={cx(
-            CS.bordered,
-            CS.shadowed,
-            CS.rounded,
-            CS.bgWhite,
-            CS.p4,
-          )}
-        >
-          <Button onClick={refresh}>{t`Refresh`}</Button>
-        </Flex>
+      {summaryPrinter.isLoading ? (
+        <CustomColumnPreviewLoader />
       ) : (
-        <QuestionResultLoader question={activeQuestion}>
-          {({ rawSeries, result, error }) => (
-            <VisualizationPreview
-              rawSeries={rawSeries}
-              result={result}
-              error={error}
-            />
-          )}
-        </QuestionResultLoader>
+        <StepPreviewContent
+          step={step}
+          runId={runId}
+          labelId={labelId}
+          summaryPrinter={summaryPrinter.printer}
+          onRefreshDraft={onRefreshDraft}
+        />
       )}
     </Box>
   );
 };
 
-type VisualizationPreviewProps = Pick<
-  QuestionResultLoaderChildrenProps,
-  "rawSeries" | "result" | "error"
->;
+type StepPreviewContentProps = {
+  step: NotebookStep;
+  runId: number;
+  labelId: string;
+  summaryPrinter: ExpressionPartsPrinter | null;
+  onRefreshDraft: (() => void) | null;
+};
 
-export const VisualizationPreview = ({
-  rawSeries,
-  result,
-  error,
-}: VisualizationPreviewProps) => {
-  const errorPayload = error || result?.error;
-  const err = errorPayload
-    ? getErrorMessage(errorPayload, t`Could not fetch preview`)
-    : null;
+/** Mounts once the preview can be built, so that its first run is the one that it shows. */
+const StepPreviewContent = ({
+  step,
+  runId,
+  labelId,
+  summaryPrinter,
+  onRefreshDraft,
+}: StepPreviewContentProps) => {
+  const buildQuestion = useQuestionFromOptsBuilder();
+  const stepRun = useMemo(
+    () => getStepPreviewRun(step, buildQuestion, summaryPrinter),
+    [step, buildQuestion, summaryPrinter],
+  );
+  const [activeRun, setActiveRun] = useState(stepRun);
+  const [activeRunId, setActiveRunId] = useState(runId);
+  if (runId !== activeRunId) {
+    setActiveRunId(runId);
+    setActiveRun(stepRun);
+  }
 
+  const isStepChanged = useMemo(
+    () => activeRun.question.isDirtyComparedTo(stepRun.question),
+    [activeRun, stepRun],
+  );
+  const isStale = onRefreshDraft !== null || isStepChanged;
+  const refresh = onRefreshDraft ?? (() => setActiveRun(stepRun));
+  // a preview that opens with an edited draft shows that draft, not the applied formula
+  useMount(() => onRefreshDraft?.());
+  // the preview stays mounted across runs to keep its rows, so a crash ends with its run
+  const [crashedRun, setCrashedRun] = useState<StepPreviewRun | null>(null);
+  const hasCrashed = crashedRun === activeRun;
+
+  const { columnPreview } = activeRun;
+  if (columnPreview) {
+    return (
+      <CustomColumnPreviewBoundary
+        hasCrashed={hasCrashed}
+        onCrash={() => setCrashedRun(activeRun)}
+      >
+        {columnPreview.type === "filter" ? (
+          <FilterPreview
+            labelId={labelId}
+            preview={columnPreview}
+            question={activeRun.question}
+            isStale={isStale}
+            onRefresh={refresh}
+          />
+        ) : (
+          <CustomColumnPreview
+            labelId={labelId}
+            preview={columnPreview}
+            question={activeRun.question}
+            isStale={isStale}
+            onRefresh={refresh}
+          />
+        )}
+      </CustomColumnPreviewBoundary>
+    );
+  }
   return (
-    <Visualization
-      rawSeries={rawSeries ?? undefined}
-      error={err}
-      queryBuilderMode="notebook"
-      className={cx(
-        S.PreviewVisualization,
-        CS.bordered,
-        CS.shadowed,
-        CS.rounded,
-        CS.bgWhite,
-        {
-          [CS.p2]: err,
-        },
-      )}
-      style={{
-        height: err ? "auto" : getPreviewHeightForResult(result),
-      }}
+    <StepResultPreview
+      key={activeRunId}
+      question={activeRun.question}
+      isStale={isStale}
+      onRefresh={refresh}
     />
   );
 };
-
-function getPreviewHeightForResult(result: Dataset | null) {
-  const rowCount = result ? result.data.rows.length : 1;
-  return rowCount * ROW_HEIGHT + HEADER_HEIGHT + getScrollBarSize() + 2;
-}

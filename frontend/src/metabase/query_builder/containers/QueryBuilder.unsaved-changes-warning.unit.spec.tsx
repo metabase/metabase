@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 
+import { callMockEvent } from "__support__/events";
 import { getPillTexts, pickColumnAndOperator } from "__support__/filter-bar";
 import {
   setupCardQueryMetadataEndpoint,
@@ -39,6 +40,8 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import { updateUrl } from "../actions/url";
+
 import {
   TEST_DB,
   TEST_MODEL_CARD,
@@ -47,6 +50,7 @@ import {
   TEST_NATIVE_CARD,
   TEST_STRUCTURED_CARD,
   TEST_UNSAVED_NATIVE_CARD,
+  TEST_UNSAVED_STRUCTURED_CARD,
   revertNotebookQueryChange,
   setup,
   triggerMetadataChange,
@@ -924,6 +928,293 @@ describe("QueryBuilder - unsaved changes warning", () => {
       expect(
         screen.queryByTestId("leave-confirmation"),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("unapplied custom expression drafts in the notebook", () => {
+    const NEW_QUESTION_NOTEBOOK_ROUTE = `/question/notebook#${serializeCardForUrl(
+      TEST_UNSAVED_STRUCTURED_CARD,
+    )}`;
+    const SAVED_QUESTION_NOTEBOOK_ROUTE = `/question/${TEST_STRUCTURED_CARD.id}/notebook`;
+    const SAVED_QUESTION_VIEW_PATHNAME = `/question/${TEST_STRUCTURED_CARD.id}-orders-question`;
+    const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
+
+    type Router = Awaited<ReturnType<typeof setup>>["router"];
+
+    const setupNewQuestionNotebook = () =>
+      setup({ card: null, initialRoute: NEW_QUESTION_NOTEBOOK_ROUTE });
+
+    const setupSavedQuestionNotebook = () =>
+      setup({
+        card: TEST_STRUCTURED_CARD,
+        initialRoute: SAVED_QUESTION_NOTEBOOK_ROUTE,
+      });
+
+    async function typeNewColumnFormula(formula: string) {
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Custom column" }),
+      );
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await userEvent.click(input);
+      await userEvent.paste(formula);
+      return input;
+    }
+
+    function isUnloadGuarded(
+      mockEventListener: Awaited<ReturnType<typeof setup>>["mockEventListener"],
+    ) {
+      const { preventDefault } = callMockEvent(
+        mockEventListener,
+        "beforeunload",
+      );
+      return preventDefault.mock.calls.length > 0;
+    }
+
+    async function answerLeaveDialog(button: "Cancel" | "Discard changes") {
+      const modal = await screen.findByTestId("leave-confirmation");
+      expect(screen.getAllByTestId("leave-confirmation")).toHaveLength(1);
+      expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+      await userEvent.click(
+        within(modal).getByRole("button", { name: button }),
+      );
+    }
+
+    async function leaveAndAnswer(
+      router: Router,
+      button: "Cancel" | "Discard changes",
+      destination = "/redirect",
+    ) {
+      act(() => {
+        router.navigate(destination);
+      });
+      await answerLeaveDialog(button);
+    }
+
+    async function expectToLeaveWithoutAsking(router: Router) {
+      act(() => {
+        router.navigate("/redirect");
+      });
+      await waitFor(() => expect(router.location.pathname).toBe("/redirect"));
+      expect(
+        screen.queryByTestId("leave-confirmation"),
+      ).not.toBeInTheDocument();
+    }
+
+    async function expectDraftKept(input: HTMLElement, formula: string) {
+      expect(input).toHaveValue(formula);
+      await waitFor(() => expect(input).toHaveFocus());
+    }
+
+    it("asks once before leaving a new question with a draft, keeps the draft and its focus on Cancel, and leaves on Discard changes", async () => {
+      const { router } = await setupNewQuestionNotebook();
+      const input = await typeNewColumnFormula("'wow'");
+
+      await leaveAndAnswer(router, "Cancel");
+      expect(router.location.pathname).toBe("/question/notebook");
+      await expectDraftKept(input, "'wow'");
+
+      await leaveAndAnswer(router, "Discard changes");
+      await waitFor(() => expect(router.location.pathname).toBe("/redirect"));
+    });
+
+    it("replaces the editor dialog with one leave dialog when a navigation happens while the editor asks", async () => {
+      const { router } = await setupNewQuestionNotebook();
+      const input = await typeNewColumnFormula("'wow'");
+      await userEvent.keyboard("{Escape}");
+      await screen.findByText(CLOSE_MODAL_TITLE);
+
+      await leaveAndAnswer(router, "Cancel");
+
+      expect(router.location.pathname).toBe("/question/notebook");
+      await expectDraftKept(input, "'wow'");
+    });
+
+    it("asks once before leaving a saved question with an applied change and a draft", async () => {
+      const { router } = await setupSavedQuestionNotebook();
+      await triggerNotebookQueryChange();
+      await waitForSaveToBeEnabled();
+      const input = await typeNewColumnFormula("123 + 45");
+
+      await leaveAndAnswer(router, "Cancel");
+      await expectDraftKept(input, "123 + 45");
+
+      await leaveAndAnswer(router, "Discard changes");
+      await waitFor(() => expect(router.location.pathname).toBe("/redirect"));
+      expect(
+        screen.queryByTestId("leave-confirmation"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    });
+
+    it("asks before leaving a saved question with only a draft", async () => {
+      const { router } = await setupSavedQuestionNotebook();
+      await typeNewColumnFormula("123 + 45");
+
+      await leaveAndAnswer(router, "Cancel");
+      expect(router.location.pathname).not.toBe("/redirect");
+    });
+
+    it("asks before leaving a new column that has only a name", async () => {
+      const { router } = await setupNewQuestionNotebook();
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Custom column" }),
+      );
+      await userEvent.dblClick(await screen.findByText("Untitled"));
+      await userEvent.type(
+        screen.getByRole("textbox", { name: "Rename Untitled" }),
+        "Plan label{Enter}",
+      );
+
+      await leaveAndAnswer(router, "Cancel");
+      expect(router.location.pathname).toBe("/question/notebook");
+    });
+
+    it("does not guard a draft in a full-app embedding iframe", async () => {
+      const { router, mockEventListener } = await setupSavedQuestionNotebook();
+      window.overrideIsWithinIframe = true;
+      await typeNewColumnFormula("123 + 45");
+
+      expect(isUnloadGuarded(mockEventListener)).toBe(false);
+      await expectToLeaveWithoutAsking(router);
+    });
+
+    it("asks once before the bottom Visualize button leaves a draft", async () => {
+      const { router } = await setupSavedQuestionNotebook();
+      await typeNewColumnFormula("123 + 45");
+
+      await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
+      const editorDialog = await screen.findByRole("dialog", {
+        name: CLOSE_MODAL_TITLE,
+      });
+      expect(
+        screen.queryByTestId("leave-confirmation"),
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        within(editorDialog).getByRole("button", { name: "Discard changes" }),
+      );
+
+      await waitFor(() =>
+        expect(router.location.pathname).toBe(SAVED_QUESTION_VIEW_PATHNAME),
+      );
+      expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("leave-confirmation"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("asks before a link opens another question, such as New > SQL query, and keeps the draft on Cancel", async () => {
+      const { router } = await setupNewQuestionNotebook();
+      const input = await typeNewColumnFormula("'wow'");
+
+      await leaveAndAnswer(
+        router,
+        "Cancel",
+        `/question#${serializeCardForUrl(TEST_UNSAVED_NATIVE_CARD)}`,
+      );
+
+      expect(router.location.pathname).toBe("/question/notebook");
+      await expectDraftKept(input, "'wow'");
+    });
+
+    it("asks before New > Question replaces a new question on the same path, and opens the other question once on Discard changes", async () => {
+      const otherCard = createMockUnsavedCard({
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+          }),
+        ),
+      });
+      const otherQuestionHash = `#${serializeCardForUrl(otherCard)}`;
+      const otherQuestionRoute = `/question/notebook${otherQuestionHash}`;
+      const { router } = await setupNewQuestionNotebook();
+      const input = await typeNewColumnFormula("'wow'");
+      const { hash } = router.location;
+
+      await leaveAndAnswer(router, "Cancel", otherQuestionRoute);
+      expect(router.location.hash).toBe(hash);
+      expect(input).toHaveValue("'wow'");
+
+      await leaveAndAnswer(router, "Discard changes", otherQuestionRoute);
+      await waitFor(() => expect(router.location.hash).toBe(otherQuestionHash));
+      expect(
+        screen.queryByTestId("leave-confirmation"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument();
+    });
+
+    it("keeps the draft through the builder's own URL update", async () => {
+      const { router, store } = await setupSavedQuestionNotebook();
+      await triggerNotebookQueryChange();
+      await waitForSaveToBeEnabled();
+      const input = await typeNewColumnFormula("123 + 45");
+      const { pathname, hash } = router.location;
+
+      await act(() => store.dispatch(updateUrl(null, { dirty: true })));
+
+      await waitFor(() =>
+        expect(`${router.location.pathname}${router.location.hash}`).not.toBe(
+          `${pathname}${hash}`,
+        ),
+      );
+      expect(
+        screen.queryByTestId("leave-confirmation"),
+      ).not.toBeInTheDocument();
+      expect(input).toHaveValue("123 + 45");
+    });
+
+    describe("Back", () => {
+      afterEach(() => {
+        window.history.replaceState(null, "", "/");
+      });
+
+      it("asks before Back leaves the notebook of a saved question with a draft", async () => {
+        const { router } = await setup({
+          card: TEST_STRUCTURED_CARD,
+          syncWindowLocation: true,
+        });
+        await userEvent.click(screen.getByTestId("notebook-button"));
+        const input = await typeNewColumnFormula("123 + 45");
+        const notebookPathname = router.location.pathname;
+
+        act(() => router.back());
+        await answerLeaveDialog("Cancel");
+
+        expect(router.location.pathname).toBe(notebookPathname);
+        await expectDraftKept(input, "123 + 45");
+      });
+    });
+
+    it("guards unload while a draft exists, and does not ask after the draft is discarded", async () => {
+      const { router, mockEventListener } = await setupNewQuestionNotebook();
+      await typeNewColumnFormula("'wow'");
+      await leaveAndAnswer(router, "Cancel");
+      expect(isUnloadGuarded(mockEventListener)).toBe(true);
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument(),
+      );
+
+      await expectToLeaveWithoutAsking(router);
+    });
+
+    it("does not ask after the draft is applied to a new question", async () => {
+      const { router } = await setupNewQuestionNotebook();
+      await typeNewColumnFormula("1 + 1");
+      await leaveAndAnswer(router, "Cancel");
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Done" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("expression-editor"),
+        ).not.toBeInTheDocument(),
+      );
+
+      await expectToLeaveWithoutAsking(router);
     });
   });
 

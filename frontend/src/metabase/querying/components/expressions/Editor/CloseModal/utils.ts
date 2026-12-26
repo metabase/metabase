@@ -47,11 +47,15 @@ export function useCloseModal({
     };
   }, [allowPopoverExit]);
 
+  const openModal = useCallback(() => {
+    setShowModal(true);
+  }, []);
+
   const closeModal = useCallback(() => {
     setShowModal(false);
   }, []);
 
-  return { showModal, closeModal };
+  return { showModal, openModal, closeModal };
 }
 
 function isInActiveElement(target: EventTarget | null): boolean {

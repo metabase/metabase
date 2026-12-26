@@ -8,8 +8,6 @@
    [metabase-enterprise.metabot.usage :as ee.usage]
    [metabase.api.common :as api]
    [metabase.llm.test-util :as llm.tu]
-   [metabase.metabot.api.custom-expression :as custom-expression]
-   [metabase.metabot.config :as metabot.config]
    [metabase.metabot.conversation-title :as conversation-title]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self.openrouter :as openrouter]
@@ -288,14 +286,34 @@
           (mt/with-model-cleanup [:model/AiUsageLog :model/User]
             (let [[{user-id :id}] (user/create-users! [{:email (mt/random-email)}])]
               (is (= {:expression "Average([Total])" :name "Average total"}
-                     (mt/with-current-user user-id
-                       (#'custom-expression/generate {:mode        "aggregation"
-                                                      :prompt      "average total"
-                                                      :columns     [{:name "[Total]" :type "number"}]
-                                                      :database_id (mt/id)
-                                                      :metabot_id  metabot.config/internal-metabot-id}))))
+                     (mt/user-http-request user-id :post 200 "custom-expression/generate"
+                                           {:mode        "aggregation"
+                                            :prompt      "average total"
+                                            :columns     [{:name "[Total]" :type "number"}]
+                                            :database_id (mt/id)})))
               (is (= ["custom_expression_generate"]
                      (t2/select-fn-vec :source :model/AiUsageLog :user_id user-id))))))))))
+
+(deftest generate-checks-message-limit-on-each-request-test
+  (testing "generate refuses a request right after one that reaches the message limit"
+    (mt/with-premium-features #{:ai-controls}
+      (ee.usage/clear-limit-cache!)
+      (mt/with-temporary-setting-values [metabot-limit-unit            "messages"
+                                         metabot-quota-reached-message "test limit reached"]
+        (mt/with-temp [:model/MetabotGroupLimit _ {:group_id (u/the-id (perms/all-users-group)) :max_usage 1}]
+          (mut/with-fake-llm! [sent {:expression "Average([Total])" :name "Average total"}]
+            (t2/with-transaction [_conn nil {:rollback-only true}]
+              (let [[{user-id :id}] (user/create-users! [{:email (mt/random-email)}])
+                    generate!       #(mt/user-http-request user-id :post % "custom-expression/generate"
+                                                           {:mode        "aggregation"
+                                                            :prompt      "average total"
+                                                            :columns     [{:name "[Total]" :type "number"}]
+                                                            :database_id (mt/id)})]
+                (is (= {:expression "Average([Total])" :name "Average total"}
+                       (generate! 200)))
+                (is (=? {:message "test limit reached"}
+                        (generate! 429)))
+                (is (= 1 (count @sent)))))))))))
 
 ;;; ------------------------------------------ check-usage-limits! ------------------------------------------
 

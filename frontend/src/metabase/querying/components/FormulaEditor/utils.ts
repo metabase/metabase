@@ -359,23 +359,13 @@ export async function renameFormula(
   };
 }
 
-/**
- * Replaces a custom column with an edited formula, and returns the custom column's new name.
- *
- * A custom name stays. A name generated from the formula follows the new formula, unless it
- * still describes it. The formulas that refer to the custom column follow the same rule.
- */
-export async function editExpression(
+export function getEditedExpression(
   query: Lib.Query,
   stageIndex: number,
   expression: Lib.ExpressionClause,
   { name: sourceName, clause }: NamedExpression,
   hasCustomName: boolean,
-): Promise<{
-  query: Lib.Query;
-  name: string;
-  renamedExpressions: FormulaRename[];
-}> {
+) {
   const { displayName } = Lib.displayInfo(query, stageIndex, expression);
   const name =
     hasCustomName || isDefaultFormulaName(displayName, sourceName)
@@ -386,6 +376,34 @@ export async function editExpression(
     stageIndex,
     expression,
     Lib.withExpressionName(clause, name),
+  );
+  return { query: editedQuery, name };
+}
+
+/**
+ * Replaces a custom column with an edited formula, and returns the custom column's new name.
+ *
+ * A custom name stays. A name generated from the formula follows the new formula, unless it
+ * still describes it. The formulas that refer to the custom column follow the same rule.
+ */
+export async function editExpression(
+  query: Lib.Query,
+  stageIndex: number,
+  expression: Lib.ExpressionClause,
+  formula: NamedExpression,
+  hasCustomName: boolean,
+): Promise<{
+  query: Lib.Query;
+  name: string;
+  renamedExpressions: FormulaRename[];
+}> {
+  const { displayName } = Lib.displayInfo(query, stageIndex, expression);
+  const { query: editedQuery, name } = getEditedExpression(
+    query,
+    stageIndex,
+    expression,
+    formula,
+    hasCustomName,
   );
   if (name === displayName) {
     return { query: editedQuery, name, renamedExpressions: [] };

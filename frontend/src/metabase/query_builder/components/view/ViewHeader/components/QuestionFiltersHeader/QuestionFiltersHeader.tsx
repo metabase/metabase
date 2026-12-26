@@ -3,6 +3,7 @@ import type { QueryBuilderMode } from "metabase/redux/store";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
+import { NotebookAiFormulaGeneratorProvider } from "../../../View/NotebookContainer/NotebookAiFormulaGeneratorProvider";
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
 
 interface FilterHeaderProps {
@@ -27,11 +28,13 @@ export function QuestionFiltersHeader({
   }
 
   return (
-    <FilterPanel
-      query={query}
-      onChange={handleChange}
-      className={ViewTitleHeaderS.FilterPanel}
-    />
+    <NotebookAiFormulaGeneratorProvider>
+      <FilterPanel
+        query={query}
+        onChange={handleChange}
+        className={ViewTitleHeaderS.FilterPanel}
+      />
+    </NotebookAiFormulaGeneratorProvider>
   );
 }
 

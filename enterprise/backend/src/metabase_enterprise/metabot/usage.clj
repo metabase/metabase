@@ -41,10 +41,10 @@
     "user-intent-classification"})
 
 (def ^:private message-sources
-  "The sources whose agent loops count as messages under a message limit: a chat turn, a Slack turn, a document
-  generation and a custom expression generation, each a prompt the user sent. Every other source runs through the
-  limit check but never adds to the count."
-  #{"metabot_agent" "slackbot" "document_generate_content" "custom_expression_generate"})
+  "The sources whose agent loops count as messages under a message limit: a chat turn, a Slack turn and a document
+  generation, each a prompt the user sent. Every other source runs through the limit check but never adds to the
+  count, unless it is a one-call feature that a user triggers."
+  #{"metabot_agent" "slackbot" "document_generate_content"})
 
 (def ^:private retired-profile-ids
   "Profile ids that `ai_usage_log` rows hold, but that no registered profile has any more."

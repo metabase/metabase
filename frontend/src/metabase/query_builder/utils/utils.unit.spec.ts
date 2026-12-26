@@ -3,6 +3,8 @@ import { createMockLocation } from "__support__/state";
 import { getNextId } from "__support__/utils";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import type { DraftQuestionBuilder } from "metabase/metadata-store";
+import type { QueryBuilderState } from "metabase/redux/store";
+import type { Action } from "metabase/router";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
@@ -15,7 +17,11 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { getTableUrlForPristineQuestion, isNavigationAllowed } from ".";
+import {
+  getTableUrlForPristineQuestion,
+  isNavigationAllowed,
+  isQueryBuilderUrlUpdate,
+} from ".";
 
 const structuredQuery = Lib.createTestJsQuery(
   SAMPLE_PROVIDER,
@@ -748,5 +754,85 @@ describe("getTableUrlForPristineQuestion", () => {
     expect(
       getTableUrlForPristineQuestion(native, buildDraftQuestion),
     ).toBeNull();
+  });
+});
+
+describe("isQueryBuilderUrlUpdate", () => {
+  const card = createMockCard();
+  const currentState = { card, cardId: card.id, questionVisitId: "visit-1" };
+
+  it.each<{
+    name: string;
+    action: Action;
+    state: unknown;
+    current: QueryBuilderState["currentState"];
+    expected: boolean;
+  }>([
+    {
+      name: "a push that the builder made for the current card",
+      action: "PUSH",
+      state: { ...currentState },
+      current: currentState,
+      expected: true,
+    },
+    {
+      name: "a replace that the builder made for the current card",
+      action: "REPLACE",
+      state: { ...currentState },
+      current: currentState,
+      expected: true,
+    },
+    {
+      name: "Back or Forward to an entry of the same card",
+      action: "POP",
+      state: { ...currentState },
+      current: currentState,
+      expected: false,
+    },
+    {
+      name: "an equal copy of the card, as an older entry has",
+      action: "PUSH",
+      state: { ...currentState, card: { ...card } },
+      current: currentState,
+      expected: false,
+    },
+    {
+      name: "the same card from another visit",
+      action: "PUSH",
+      state: { ...currentState, questionVisitId: "visit-2" },
+      current: currentState,
+      expected: false,
+    },
+    {
+      name: "a link without builder state",
+      action: "PUSH",
+      state: undefined,
+      current: currentState,
+      expected: false,
+    },
+    {
+      name: "a state without a visit",
+      action: "PUSH",
+      state: { card },
+      current: { card },
+      expected: false,
+    },
+    {
+      name: "an empty visit",
+      action: "PUSH",
+      state: { card, questionVisitId: "" },
+      current: { card, questionVisitId: "" },
+      expected: false,
+    },
+    {
+      name: "no current state",
+      action: "PUSH",
+      state: { ...currentState },
+      current: null,
+      expected: false,
+    },
+  ])("returns $expected for $name", ({ action, state, current, expected }) => {
+    const location = createMockLocation({ pathname: "/question/1", state });
+    expect(isQueryBuilderUrlUpdate(location, action, current)).toBe(expected);
   });
 });

@@ -15,6 +15,8 @@ import {
   type Token,
 } from "../pratt";
 
+import { withPlaceholders } from "./placeholders";
+import { signatureSnippet } from "./signature";
 import type { ExpressionSuggestion } from "./types";
 
 export function expressionClauseCompletion(
@@ -22,17 +24,31 @@ export function expressionClauseCompletion(
   {
     type,
     matches,
+    hasPlaceholders = false,
   }: {
     type: string;
     matches?: [number, number][];
+    hasPlaceholders?: boolean;
   },
 ): ExpressionSuggestion {
-  const completion = snippetCompletion(expressionClauseSnippet(clause), {
+  const options = {
     type,
     label: clause.displayName,
     displayLabel: clause.displayName,
-  });
-  return { ...completion, icon: "function", matches };
+  };
+  if (!hasPlaceholders) {
+    const completion = snippetCompletion(
+      expressionClauseSnippet(clause),
+      options,
+    );
+    return { ...completion, icon: "function", matches };
+  }
+  const template = signatureSnippet(clause);
+  const completion = withPlaceholders(
+    snippetCompletion(template, options),
+    template,
+  );
+  return { ...completion, icon: "function", clauseName: clause.name, matches };
 }
 
 export function expressionClauseSnippet(clause: Lib.MBQLClauseFunctionConfig) {
@@ -89,4 +105,37 @@ export function isPotentialFunctionPrefix(token: Token) {
 
 export function isFieldReference(token: Token | null) {
   return token != null && token.type === FIELD;
+}
+
+/**
+ * The words of a label in lower case, with camelCase split: "datetimeAdd" gives "datetime" and
+ * "add".
+ */
+function getWords(label: string) {
+  return label
+    .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((labelWord) => labelWord.length > 0);
+}
+
+/**
+ * True when the label has the letters of the word in order. A one-letter word only matches the
+ * start of a word of the label, like "a" in "Created At" or in "datetimeAdd".
+ */
+export function hasLettersInOrder(label: string, word: string) {
+  const text = label.toLowerCase();
+  if (word.length === 1) {
+    return getWords(label).some((labelWord) =>
+      labelWord.startsWith(word.toLowerCase()),
+    );
+  }
+  let position = 0;
+  for (const letter of word.toLowerCase()) {
+    position = text.indexOf(letter, position) + 1;
+    if (position === 0) {
+      return false;
+    }
+  }
+  return true;
 }

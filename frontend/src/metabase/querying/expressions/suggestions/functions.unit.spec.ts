@@ -204,6 +204,48 @@ describe("suggestFunctions", () => {
     });
   });
 
+  describe("with code assistance", () => {
+    async function getOptions(doc: string) {
+      const source = suggestFunctions({
+        expressionMode: "expression",
+        database: createSampleDatabase(),
+        hasCodeAssistance: true,
+      });
+      const result = await complete(source, doc);
+      return result?.options ?? [];
+    }
+
+    it("should suggest a function by its alias", async () => {
+      const [first] = await getOptions("ifnull|");
+      expect(first).toMatchObject({
+        label: "coalesce",
+        matchedAlias: "ifnull",
+      });
+    });
+
+    it("should suggest a function by the start of its alias", async () => {
+      expect(await getOptions("ifnu|")).toContainEqual(
+        expect.objectContaining({ label: "coalesce", matchedAlias: "ifnull" }),
+      );
+    });
+
+    it("should put the functions whose name starts with the word before alias matches", async () => {
+      const labels = (await getOptions("len|")).map((option) => option.label);
+      expect(labels[0]).toBe("length");
+    });
+
+    it("should not suggest functions that the database cannot run", async () => {
+      const source = suggestFunctions({
+        expressionMode: "expression",
+        database: createSampleDatabase({ features: [] }),
+        hasCodeAssistance: true,
+      });
+      const result = await complete(source, "datediff|");
+      const labels = result?.options.map((option) => option.label);
+      expect(labels).not.toContain("datetimeDiff");
+    });
+  });
+
   describe("expressionMode = aggregation", () => {
     const expressionMode = "aggregation";
 
