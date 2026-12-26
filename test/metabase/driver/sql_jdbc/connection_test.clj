@@ -202,6 +202,7 @@
                                                    {:host "localhost"
                                                     :port 5432
                                                     :user "cam"
+                                                    :use-auth-provider true
                                                     :auth-provider :aws-iam
                                                     :ssl false
                                                     :db "metabase"}))))
@@ -213,6 +214,7 @@
                                                    {:host "localhost"
                                                     :port 3306
                                                     :user "root"
+                                                    :use-auth-provider true
                                                     :auth-provider :aws-iam
                                                     :ssl false
                                                     :db "metabase"})))
@@ -223,10 +225,50 @@
                                                    {:host "localhost"
                                                     :port 3306
                                                     :user "root"
+                                                    :use-auth-provider true
                                                     :auth-provider :aws-iam
                                                     :ssl true
                                                     :additional-options "sslMode=require"
                                                     :db "metabase"}))))))
+
+#_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
+(deftest ^:parallel test-aws-iam-ignored-when-auth-provider-disabled
+  (testing "Switching from AWS IAM back to password auth ignores stale :auth-provider (#90733)"
+    (doseq [use-auth-provider [false nil]]
+      (testing (format "Postgres with :use-auth-provider %s" (pr-str use-auth-provider))
+        (doseq [ssl? [true false]]
+          (let [spec (sql-jdbc.conn/connection-details->spec
+                      :postgres
+                      {:host "localhost"
+                       :port 5432
+                       :user "cam"
+                       :password "secret"
+                       :use-auth-provider use-auth-provider
+                       :auth-provider :aws-iam
+                       :ssl ssl?
+                       :dbname "metabase"})]
+            (is (= "postgresql" (:subprotocol spec)))
+            (is (= "org.postgresql.Driver" (:classname spec)))
+            (is (nil? (:wrapperPlugins spec)))
+            (is (not (contains? spec :auth-provider)))
+            (is (not (contains? spec :use-auth-provider))))))
+      (testing (format "MySQL with :use-auth-provider %s" (pr-str use-auth-provider))
+        (doseq [ssl? [true false]]
+          (let [spec (sql-jdbc.conn/connection-details->spec
+                      :mysql
+                      {:host "localhost"
+                       :port 3306
+                       :user "root"
+                       :password "secret"
+                       :use-auth-provider use-auth-provider
+                       :auth-provider :aws-iam
+                       :ssl ssl?
+                       :dbname "metabase"})]
+            (is (= "mysql" (:subprotocol spec)))
+            (is (= "org.mariadb.jdbc.Driver" (:classname spec)))
+            (is (nil? (:wrapperPlugins spec)))
+            (is (not (contains? spec :auth-provider)))
+            (is (not (contains? spec :use-auth-provider)))))))))
 
 ;; H2 only tunnels a `tcp://` connection that already has an open tunnel, so this driver opens one the way every other
 ;; JDBC driver does

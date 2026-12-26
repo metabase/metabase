@@ -1179,8 +1179,9 @@
   {:sslmode "disable"})
 
 (defmethod sql-jdbc.conn/connection-details->spec :postgres
-  [_ {ssl? :ssl, :keys [auth-provider], :as details-map}]
-  (let [use-iam? (= (some-> auth-provider keyword) :aws-iam)
+  [_ {ssl? :ssl, :keys [auth-provider use-auth-provider], :as details-map}]
+  (let [use-iam? (and (boolean use-auth-provider)
+                      (= (some-> auth-provider keyword) :aws-iam))
         props (-> details-map
                   (update :port (fn [port]
                                   (if (string? port)
@@ -1197,13 +1198,11 @@
                   ;; internal property values back; only merge in the ones the driver might recognize
                   (merge ssl-prms (select-keys props (keys ssl-prms))))
                 (merge disable-ssl-params props))
-        props (if use-iam?
-                (-> props
-                    (assoc :subprotocol "aws-wrapper:postgresql"
-                           :classname "software.amazon.jdbc.ds.AwsWrapperDataSource"
-                           :wrapperPlugins "iam")
-                    (dissoc :auth-provider :use-auth-provider))
-                props)
+        props (cond-> (dissoc props :auth-provider :use-auth-provider)
+                use-iam?
+                (assoc :subprotocol "aws-wrapper:postgresql"
+                       :classname "software.amazon.jdbc.ds.AwsWrapperDataSource"
+                       :wrapperPlugins "iam"))
         props (as-> props it
                 (set/rename-keys it {:dbname :db})
                 (driver-api/spec :postgres it)
