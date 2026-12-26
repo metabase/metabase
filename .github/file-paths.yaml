@@ -432,6 +432,7 @@ build_uberjar:
   - *embedding_sdk_host_sample_apps
   - *workflows
   - *cross_version
+  - ".github/scripts/uberjar-content-key.sh"
 
 yaml:
   - "**/*.yml"
