@@ -276,26 +276,53 @@
    (when table
      (search.db/table-exists? conn (table-name table)))))
 
+(def ^:private late-initializations
+  (system/mutable-component-handle ::late-initializations (constantly {})))
+
+(def ^:private late-init-retry-ns
+  "How long after a late initialization ends this process waits before it starts another."
+  (long (* 5 1e9)))
+
 (defn- request-late-init!
-  "Start to build the default worktree's index in the background, unless another build holds its lease."
+  "Sync the tracking state in the background, and build the default worktree's index if the sync finds none, unless
+  another build holds its lease. Does nothing while this process is already trying, or within [[late-init-retry-ns]] of
+  its last attempt."
   []
-  ;; A lease cannot be acquired inside a transaction, and a future inherits the caller's.
-  (mdb/do-after-commit
-   #(future
-      (try
-        ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds
-        ;; hold only the default worktree's rows, as in [[metabase.search.core/init-index!]].
-        (mdb/with-default-worktree-scope
-          (search.lease/do-with-lease
-           (search.lease/coordinates :search.engine/appdb)
-           (fn [] (search.engine/init! :search.engine/appdb {:force-reset? false}))
-           {:wait? false}))
-        (catch Exception e
-          (log/error e "The late initialization of the appdb search index failed"))))))
+  (let [coordinate (search.lease/coordinates :search.engine/appdb)
+        key        [(mdb/unique-identifier) coordinate]
+        ;; A nil retry time marks an attempt still running.
+        waiting?   (fn [now-ns [_ retry-at]] (or (nil? retry-at) (> retry-at now-ns)))]
+    ;; A lease cannot be acquired inside a transaction, and a future inherits the caller's. Claim the attempt after the
+    ;; commit too, or a rollback would leave it marked as running.
+    (mdb/do-after-commit
+     (fn []
+       (let [now-ns   (now)
+             [before] (mc/swap-vals! late-initializations
+                                     (fn [attempts]
+                                       (let [recent (into {} (filter #(waiting? now-ns %)) attempts)]
+                                         (if (contains? recent key)
+                                           recent
+                                           (assoc recent key nil)))))]
+         (when-not (some->> (find before key) (waiting? now-ns))
+           (future
+             (try
+               ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds hold only the
+               ;; default worktree's rows, as in [[metabase.search.core/init-index!]].
+               (mdb/with-default-worktree-scope
+                 (when-not (:active (sync-tracking-atoms!))
+                   (log/warn "Triggering a late initialization of the appdb search index.")
+                   (search.lease/do-with-lease coordinate
+                                               #(search.engine/init! :search.engine/appdb {:force-reset? false})
+                                               {:wait? false})))
+               (catch Exception e
+                 (log/error e "The late initialization of the appdb search index failed"))
+               (finally
+                 (mc/swap! late-initializations assoc key (+ (now) late-init-retry-ns)))))))))))
 
 (defn- index-not-found!
   "Throw because no search index can serve queries. `index-state` is the tracking state before the last sync, and
-  `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
+  `cause` is the query failure that showed the index was gone, if any. In prod, also request a build of the index,
+  which starts none while one runs or soon after one ended."
   [index-state cause]
   (let [forced-init? (when config/is-prod?
                        (if (mdb/non-default-worktree?)
@@ -303,7 +330,6 @@
                          ;; does not wait for. No build starts while one runs, or soon after one failed.
                          (some? (search.worktree/request-index-build!))
                          (do
-                           (log/warn "Triggering a late initialization of the appdb search index.")
                            (request-late-init!)
                            true)))]
     (throw (ex-info "Search Index not found."
@@ -314,10 +340,7 @@
                      :lang_code               (i18n/site-locale-string)
                      :forced-init?            (boolean forced-init?)
                      :index-state-before      index-state
-                     :index-state-after       (tracked)
-                     ;; the same worktree as the tracking state, also for a thread that works in every worktree
-                     :index-metadata          (mdb/with-worktree-scope (index-worktree-id)
-                                                (search.db/index-metadata-for-engine :appdb))}
+                     :index-state-after       (tracked)}
                     cause))))
 
 (defn- synced-active-table!
@@ -326,6 +349,23 @@
   (let [index-state (tracked)]
     (or (:active (sync-tracking-atoms!))
         (index-not-found! index-state cause))))
+
+(defn- untracked-in-prod?
+  "Whether this is a production node that tracks no active table of the default worktree."
+  []
+  (and config/is-prod? (not (mdb/non-default-worktree?)) (nil? (:active (tracked)))))
+
+(defn queryable-table
+  "The table that a search should query, or nil when there is none.
+  This is [[active-table]], except that a production node which tracks none reads its name from the metadata. That read
+  does not wait for the tracking lock, which a builder can hold across DDL and ANALYZE. The sync that needs the lock
+  runs in the background."
+  []
+  (if (untracked-in-prod?)
+    (when-let [table (when-not *mocking-tables* (:active (database-indexes)))]
+      (request-late-init!)
+      table)
+    (active-table)))
 
 (defn- isolate-write!
   "Run `f` directly unless already in a transaction, in which case use a savepoint so the caller can catch an error
@@ -348,18 +388,25 @@
   "Call `f` with the active index table and return its result.
 
   The tracking state syncs only every few minutes, so it can track no table after another node built the index, or a
-  table that is gone. Then this syncs the tracking state and uses the table that the sync finds. When there is no
-  index, it throws an ex-info with `:search/index-not-found?` in its ex-data.
+  table that is gone. Then this syncs the tracking state and uses the table that the sync finds. In prod, a node that
+  tracks no table reads its name from the metadata instead of waiting for the sync. When there is no index, it throws an
+  ex-info with `:search/index-not-found?` in its ex-data.
 
   Inside a transaction, each call of `f` runs in its own savepoint on PostgreSQL, so a query of a missing table does not
   abort the caller's transaction before the sync and the retry."
   [f]
-  (let [table (or (active-table)
+  (let [table (or (queryable-table)
+                  (when (untracked-in-prod?)
+                    (index-not-found! (tracked) nil))
                   (u/prog1 (synced-active-table! nil)
                     (log/warn "The appdb search index was found only after a sync of the tracking state.")))]
     (try
       (isolate-read #(f table))
       (catch Exception e
+        ;; A worktree's search also queries the default worktree's index. When that one is missing, this one is not
+        ;; stale, and a sync could wait for the builder.
+        (when (:search/index-not-found? (ex-data e))
+          (throw e))
         ;; Rule out the error coming from stale index metadata. The sync keeps only tables that exist.
         (let [index-state (tracked)
               active      (try
@@ -565,6 +612,51 @@
     (catch Exception e
       (log/warnf "Failed to analyze index table %s: %s" table-name (ex-message e)))))
 
+(mu/defn active-index-complete? :- :boolean
+  "Whether the current active index has a recorded successful population."
+  []
+  (or *mocking-tables*
+      (some? (search.db/active-index-completion (index-coordinate)))))
+
+(defn reusable?
+  "Whether there is an active index that exists and is fully populated, so an initialization can keep it.
+  Syncs the tracking state first, since another node may have replaced the index since the last sync."
+  []
+  (with-index-worktree-scope
+    (when-not *mocking-tables*
+      ;; Syncing under an obsolete locale would track the old locale's tables for the whole process. Hold the lock for
+      ;; the check too, so a rebuild for a new locale cannot publish its tables in between.
+      (mc/with-slot-lock indexes-component
+        (search.lease/assert-coordinate-current!)
+        (sync-tracking-atoms!)))
+    (and (exists? (active-table))
+         (active-index-complete?))))
+
+(mu/defn- update-active-destination! :- :boolean
+  "Call `update!` with a connection that holds the lease and `rebuild`. Returns true.
+  Throws a `::destination-replaced` error, and rolls back, unless it updated the one row of the active table."
+  [update! :- fn?
+   rebuild :- ::search.schema/rebuild-context]
+  (if *mocking-tables*
+    true
+    (search.lease/do-with-mutation-connection
+     (fn [conn]
+       (when-not (= 1 (update! conn rebuild))
+         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild, :type ::destination-replaced})))
+       true))))
+
+(mu/defn invalidate-completion! :- :boolean
+  "Clear the completion time of the active table of `rebuild`, before its rows change.
+  Throws a `::destination-replaced` error when the table is no longer active."
+  [rebuild :- ::search.schema/rebuild-context]
+  (update-active-destination! search.db/invalidate-active-completion! rebuild))
+
+(mu/defn complete-rebuild! :- :boolean
+  "Record that the active table of `rebuild` is fully populated.
+  Throws a `::destination-replaced` error when the table is no longer active."
+  [rebuild :- ::search.schema/rebuild-context]
+  (update-active-destination! search.db/record-active-completion! rebuild))
+
 (defn- activate-pending-table!
   [{:keys [coordinate table] :as rebuild}]
   (when (and rebuild (mdb/in-transaction?) (not *mocking-tables*))
@@ -601,15 +693,23 @@
             (when pending
               (analyze-table! pending)
               (let [active (do-with-metadata-connection
-                            #(some-> (search-index-metadata/activate-named-pending!
-                                      % :appdb (index-version) pending)
-                                     keyword))]
+                            (fn [conn]
+                              (let [active (some-> (search-index-metadata/activate-named-pending!
+                                                    conn :appdb (index-version) pending)
+                                                   keyword)]
+                                ;; Roll back rather than activate a table with no completion time.
+                                (when (and rebuild
+                                           (= active pending)
+                                           (not= 1 (search.db/record-active-completion! conn rebuild)))
+                                  (throw (ex-info "Could not record the completion of the search rebuild"
+                                                  {:rebuild rebuild, :type ::destination-replaced})))
+                                active)))]
                 (when-not (= active pending)
                   ;; Another process replaced or retired our pending metadata between the sync and the fenced
                   ;; transaction; the table we built is left for orphan cleanup.
                   (sync-tracking-atoms!)
                   (throw (ex-info "Pending index was replaced before it could be activated"
-                                  {:active active, :pending pending})))
+                                  {:active active, :pending pending, :type ::destination-replaced})))
                 (track-tables! {:active active, :pending nil})
                 (log/infof "Activated pending index %s" active)))
             ;; Did *we* do a rotation?
@@ -733,7 +833,7 @@
   Commits after each batch.
 
   A full reindex passes the `reindex-table` captured by [[index-docs!]] and writes only there.
-  Incremental and in-place updates pass nil and dual-write to the active and pending tables so an
+  Incremental updates pass nil and dual-write to the active and pending tables so an
   in-progress rebuild stays current."
   [reindex-table documents]
   ;; Protect against tests that nuke the appdb
@@ -874,6 +974,7 @@
                                           (strict-batch-update! reindex-table batch rejected)
                                           (batch-update! reindex-table batch)))))
                            (partial merge-with +)
+                           {}
                            document-reducible)
          (when strict?
            (assert-few-left-out! @built @rejected @build-failures)))))))
@@ -941,9 +1042,9 @@
       (when-not *mocking-tables*
         ;; Syncing under an obsolete locale would track the old locale's tables for the whole process.
         (search.lease/assert-coordinate-current!)
-        ;; A lease covers one locale and version, while the table cache is shared by the process.
-        (when (or (search.lease/leased?) (nil? (active-table)))
-          (sync-tracking-atoms!)))
+        ;; A rebuild then writes to the active table, and checks the metadata says it is still active.
+        ;; The tracked state can lag the metadata for minutes, so read the metadata.
+        (sync-tracking-atoms!))
       (when (or force-reset? (not (exists? (active-table))))
         (reset-index!)))))
 

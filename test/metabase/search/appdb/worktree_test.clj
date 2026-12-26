@@ -94,15 +94,6 @@
                                (is (= {:active main-table}
                                       (-> (mdb/with-all-worktrees-scope (#'search.index/sync-tracking-atoms!))
                                           (dissoc :next-sync-at)))))
-                             (testing "the missing-index error of a thread working in every worktree shows only main's metadata"
-                               (let [index-names (mdb/with-all-worktrees-scope
-                                                   (try
-                                                     (#'search.index/index-not-found! nil nil)
-                                                     (catch clojure.lang.ExceptionInfo e
-                                                       (into #{} (map (comp keyword :index_name)) (:index-metadata (ex-data e))))))]
-                                 (is (= {:main true, :worktree false}
-                                        {:main     (contains? index-names main-table)
-                                         :worktree (contains? index-names worktree-table)}))))
                              worktree-table)
                            (finally
                              (t2/delete! :model/RemoteSyncWorktree :id worktree-id)))]
@@ -123,15 +114,18 @@
         (let [init (promise)]
           ;; A version of its own, so the lease that the other case may still be releasing does not refuse this one.
           (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
-            (with-redefs [config/is-prod?     true
-                          search.engine/init! (fn [_engine _opts]
-                                                (deliver init {:scope (mdb/worktree-scope), :leased? (search.lease/leased?)}))]
+            (with-redefs [config/is-prod?                  true
+                          search.index/sync-tracking-atoms! (constantly {})
+                          search.engine/init!              (fn [_engine _opts]
+                                                             (deliver init {:scope   (mdb/worktree-scope)
+                                                                            :leased? (search.lease/leased?)}))]
               (is (=? {:search/index-not-found? true}
-                      (mdb/with-all-worktrees-scope
-                        (call #(try
-                                 (#'search.index/index-not-found! nil nil)
-                                 (catch clojure.lang.ExceptionInfo e
-                                   (ex-data e)))))))
+                      (mc/with-bindings {@#'search.index/late-initializations {}}
+                        (mdb/with-all-worktrees-scope
+                          (call #(try
+                                   (#'search.index/index-not-found! nil nil)
+                                   (catch clojure.lang.ExceptionInfo e
+                                     (ex-data e))))))))
               (is (= {:scope mdb/default-worktree-scope, :leased? true}
                      (deref init 10000 ::timed-out))))))))))
 
