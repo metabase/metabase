@@ -82,3 +82,10 @@ To edit the [formatting](./visualization-settings/formatting.md) of the metric, 
 ## Limitations and alternatives
 
 Currently, you can't change the color or orientation of the funnel, or add breakouts. Consider using a [bar or row chart](./line-bar-and-area-charts.md) for more flexible visualization options.
+
+## Further reading
+
+- [Sankey charts](./sankey.md)
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Summarizing and grouping](../query-builder/summarizing-and-grouping.md)
+- [Formatting values on a chart](./visualization-settings/formatting.md)

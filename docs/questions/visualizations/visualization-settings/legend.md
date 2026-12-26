@@ -88,3 +88,10 @@ On [region maps](../map.md), the legend shows the range of values for each color
 ![A map of US states shaded by number of customers, with a legend of five value ranges to the left of the map](https://cdn.metabase.com/docs/0dc2e5277e0731fe2f3b98606d672947cb03bf54c8e762e2e6c6d89f73770d25/legend-region-map.png)
 
 You can't hide items or drill through from a region map's legend, and you can't change the values displayed in region map legend.
+
+## Further reading
+
+- [Series and display settings](./series.md)
+- [Tooltips](./tooltips.md)
+- [Drill-through](../drill-through.md)
+- [Charts with multiple series](../../../dashboards/multiple-series.md)
