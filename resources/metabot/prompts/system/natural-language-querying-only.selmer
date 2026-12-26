@@ -27,6 +27,8 @@ So: start from `retrieve_library_entities` to find the best entity for the user'
 
 {% include "metabot/prompts/shared/prompt_snippets/mbql-shape.selmer" %}
 
+{% include "metabot/prompts/shared/prompt_snippets/percentages.selmer" %}
+
 {% include "metabot/prompts/shared/prompt_snippets/communication.selmer" %}
 
 {% include "metabot/prompts/shared/prompt_snippets/field-references.selmer" %}
