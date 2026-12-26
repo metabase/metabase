@@ -798,6 +798,22 @@ describe("useReferencedCardCompletion", () => {
     },
   );
 
+  it("should show only the card name for a column without a database type", async () => {
+    const { complete } = setup({
+      results: [
+        createMockCardColumnAutocompleteSuggestion({
+          name: "Bar",
+          card_name: "Referenced Question",
+          database_type: null,
+        }),
+      ],
+    });
+
+    expect(await complete("SELECT Ba|")).toMatchObject({
+      options: [{ label: "Bar", detail: "Referenced Question" }],
+    });
+  });
+
   it("should return no suggestions when the referenced cards have no matching columns", async () => {
     const { complete, url } = setup({ results: [] });
 

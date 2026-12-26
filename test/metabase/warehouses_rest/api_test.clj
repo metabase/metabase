@@ -1706,7 +1706,7 @@
                  (calls [id-1 id-2 id-3 id-4 id-5]))))))))
 
 (deftest card-column-autocomplete-suggestions-without-database-type-test
-  (testing "GET /api/database/:id/card-column-autocomplete-suggestions leaves out columns without a saved database type"
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns no database type when none is saved"
     (mt/with-temp [:model/Card {card-id :id} {:name            "My Card"
                                               :dataset_query   (lib/native-query (mt/metadata-provider) "SELECT 1")
                                               :result_metadata [{:name          "PRICE_1"
@@ -1720,8 +1720,28 @@
                                                                  :id           (mt/id :venues :price)
                                                                  :display_name "Price 3"
                                                                  :base_type    :type/Integer}]}]
-      (is (= [{:name "PRICE_1", :card_name "My Card", :database_type "SMALLINT"}]
+      (is (= [{:name "PRICE_1", :card_name "My Card", :database_type "SMALLINT"}
+              {:name "PRICE_2", :card_name "My Card", :database_type nil}
+              {:name "PRICE_3", :card_name "My Card", :database_type nil}]
              (card-column-suggestions :card-ids card-id :substring "price"))))))
+
+(deftest card-column-autocomplete-suggestions-best-matches-first-test
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns the best matches first, within the limit"
+    (let [card (fn [column-names]
+                 {:dataset_query   (lib/native-query (mt/metadata-provider) "SELECT 1")
+                  :result_metadata (for [column-name column-names]
+                                     {:name          column-name
+                                      :display_name  column-name
+                                      :base_type     :type/Integer
+                                      :database_type "INTEGER"})})]
+      (mt/with-temp [:model/Card {card-1-id :id} (card (map #(str "VALID_" %) (range 60)))
+                     :model/Card {card-2-id :id} (card ["IDENTITY" "ID"])]
+        (doseq [[match-style expected] {:substring (into ["ID" "IDENTITY"] (map #(str "VALID_" %)) (range 48))
+                                        :prefix    ["ID" "IDENTITY"]}]
+          (testing match-style
+            (is (= expected
+                   (map :name (card-column-suggestions :card-ids card-1-id :card-ids card-2-id
+                                                       match-style "id"))))))))))
 
 (deftest card-column-autocomplete-suggestions-sql-names-test
   (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns names that SQL can select from the card"

@@ -567,7 +567,8 @@
 ;;; --------------------------------- GET /api/database/:id/autocomplete-suggestions ---------------------------------
 
 (def ^:private autocomplete-limit
-  "The most suggestions that the endpoints for tables and fields, and for card columns, return."
+  "The limit on the tables and on the fields that the endpoint for tables and fields looks up, and on the suggestions
+  that the endpoint for card columns returns."
   50)
 
 (mr/def ::table-autocomplete-suggestion
@@ -601,9 +602,11 @@
 (mr/def ::card-column-autocomplete-suggestion
   [:map
    {:closed true}
-   [:name          {:description "The alias that the column has in the Card's query, without quotes."} :string]
+   [:name          {:description (str "The alias that the column has in the Card's query, without quotes. When the "
+                                      "saved metadata has no alias, the column's name in that metadata.")}
+    :string]
    [:card_name     :string]
-   [:database_type :string]])
+   [:database_type [:maybe :string]]])
 
 (defn- autocomplete-tables [db-id like-pattern limit]
   (warehouses-rest.db/autocomplete-tables db-id like-pattern limit))
@@ -654,7 +657,7 @@
   present, `substring` is used.
 
   This is intended for use when the User is typing SQL. Suggestions include matching `Tables` and `Fields` in this
-  `Database`.
+  `Database`. Matching ignores case. The list is limited, so it can leave out matches.
 
   Tables are returned with the `type` `table` and their `name`. Fields are returned with the `type` `field`, their
   `name`, `table_name` and `database_type`. Names are returned without quotes, and Tables without their schema."
@@ -694,27 +697,37 @@
        (map #(select-keys % [:id :name :type :collection_name]))))
 
 (mu/defn- card-column-suggestions :- [:sequential ::card-column-autocomplete-suggestion]
-  "Suggestions for the columns in the saved `:result_metadata` of a Card, by their aliases in the Card's query. Leaves
-  out remapped columns and columns without a database type."
+  "Suggestions for the columns in the saved `:result_metadata` of a Card, without the remapped columns."
   [{card-name :name, columns :result_metadata} :- [:map
                                                    [:name            :string]
                                                    [:result_metadata [:maybe [:sequential :map]]]]]
   (for [{database-type :database_type, remapped-from :remapped_from, :as column} columns
-        :when (and database-type (not remapped-from))]
+        :when (not remapped-from)]
     {:name          ((some-fn :lib/desired-column-alias :name) column)
      :card_name     card-name
      :database_type database-type}))
 
 (mu/defn- card-column-autocomplete-suggestions :- [:sequential ::card-column-autocomplete-suggestion]
-  "Suggestions for the columns of the readable Cards with `card-ids` whose lowercased name satisfies `matches?`."
-  [db-id    :- ::lib.schema.id/database
-   card-ids :- [:maybe [:sequential ::lib.schema.id/card]]
-   matches? :- ifn?]
-  (into []
-        (comp (mapcat card-column-suggestions)
-              (filter (comp matches? u/lower-case-en :name))
-              (take autocomplete-limit))
-        (mi/readable (warehouses-rest.db/autocomplete-column-cards db-id card-ids))))
+  "Suggestions for the columns whose names contain `search`, or start with it when `match-style` is `:prefix`, in any
+  case. The columns are those of the readable Cards with `card-ids`. The best matches come first: names equal to
+  `search`, then names that start with it."
+  [db-id       :- ::lib.schema.id/database
+   card-ids    :- [:maybe [:sequential ::lib.schema.id/card]]
+   search      :- ms/NonBlankString
+   match-style :- [:enum :prefix :substring]]
+  (let [search     (u/lower-case-en search)
+        match-rank (fn [suggestion]
+                     (let [column-name (u/lower-case-en (:name suggestion))]
+                       (cond
+                         (= column-name search)                0
+                         (str/starts-with? column-name search) 1
+                         (and (= match-style :substring)
+                              (str/includes? column-name search)) 2)))]
+    (->> (mi/readable (warehouses-rest.db/autocomplete-column-cards db-id card-ids))
+         (mapcat card-column-suggestions)
+         (filter match-rank)
+         (sort-by match-rank)
+         (take autocomplete-limit))))
 
 (api.macros/defendpoint :get "/:id/card-column-autocomplete-suggestions"
   :- [:sequential ::card-column-autocomplete-suggestion]
@@ -722,12 +735,16 @@
   `prefix` or `substring`. One of them is required. If both are present, `substring` is used.
 
   This is intended for use when the User is typing SQL that references Cards, e.g. {{#123}}. Accepts at most 50
-  `card-ids`, and returns at most 50 suggestions, from the Cards in order of id. Archived Cards are included. Cards that
-  the User can't read or that belong to another Database are left out, and so are columns that have no `database_type` in
-  the saved `result_metadata` of their Card.
+  `card-ids`. Archived Cards are included. Cards that the User can't read or that belong to another Database are left
+  out.
 
-  Columns are returned with the `name` that is their alias in the Card's query, without quotes, their `database_type`
-  and the `card_name` of their Card."
+  The columns come from the saved `result_metadata` of the Cards, without the columns that display remapped values.
+  Matching ignores case. At most 50 suggestions are returned: first the columns whose name is the searched text, then
+  those whose name starts with it, then the others.
+
+  Columns are returned with their `name`, the `card_name` of their Card, and their `database_type`, which is null when
+  the saved metadata has none. The `name` is the alias of the column in the Card's query, without quotes. When the saved
+  metadata has no alias, it is the column's name there."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ::lib.schema.id/database]]
    {:keys [card-ids prefix substring]} :- [:map {:closed true}
@@ -738,10 +755,9 @@
                                            [:substring {:optional true} [:maybe ms/NonBlankString]]]]
   (api/read-check (warehouses/get-database id))
   (api/check-400 (or substring prefix) (tru "Must include prefix or substring"))
-  (let [search (u/lower-case-en (or substring prefix))]
-    (card-column-autocomplete-suggestions id card-ids (if substring
-                                                        #(str/includes? % search)
-                                                        #(str/starts-with? % search)))))
+  (if substring
+    (card-column-autocomplete-suggestions id card-ids substring :substring)
+    (card-column-autocomplete-suggestions id card-ids prefix :prefix)))
 
 ;;; ------------------------------------------ GET /api/database/:id/fields ------------------------------------------
 

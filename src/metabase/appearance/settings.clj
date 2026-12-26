@@ -482,7 +482,8 @@ See [fonts](../configuring-metabase/fonts.md).")
   (deferred-tru
    (str "How the native query editor matches the names of tables, fields and card columns when it autocompletes them. "
         "Can be \"substring\", \"prefix\", or \"off\". Matching by substring can be slow on larger instances, "
-        "which can use \"prefix\" or \"off\" instead. Card names, snippets and keywords are always autocompleted."))
+        "which can use \"prefix\" or \"off\" instead. Card names, snippets, keywords "
+        "and names that the query already uses are always autocompleted."))
   :visibility :public
   :export?    true
   :type       :keyword

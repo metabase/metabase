@@ -12,6 +12,7 @@ import {
   useListSnippetsQuery,
 } from "metabase/api";
 import { useSetting } from "metabase/settings";
+import { isNotNull } from "metabase/utils/types";
 import type {
   AutocompleteSuggestion,
   CardId,
@@ -268,7 +269,7 @@ export function useReferencedCardCompletion({
             shouldCache,
           ),
         getDetail: ({ card_name, database_type }) =>
-          `${card_name} ${database_type}`,
+          [card_name, database_type].filter(isNotNull).join(" "),
       });
     },
     [
