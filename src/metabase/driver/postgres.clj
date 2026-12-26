@@ -822,7 +822,13 @@
     (condp #(isa? %2 %1) base-type
       :type/PostgresBitString (h2x/cast :varbit raw-value)
       :type/IPAddress    (h2x/cast :inet raw-value)
-      :type/PostgresEnum (enum-cast database-type raw-value)
+      :type/PostgresEnum (if-let [enum-type (or (not-empty database-type)
+                                                (not-empty (h2x/database-type sql.qp/*parent-honeysql-col-type-info*)))]
+                           (enum-cast enum-type raw-value)
+                           (throw (ex-info (tru "Cannot cast value to PostgreSQL enum without a database type")
+                                           {:type      driver-api/qp.error-type.invalid-query
+                                            :raw-value raw-value
+                                            :opts      opts})))
       ((get-method sql.qp/->honeysql [:sql :value])
        driver [:value opts raw-value]))))
 
