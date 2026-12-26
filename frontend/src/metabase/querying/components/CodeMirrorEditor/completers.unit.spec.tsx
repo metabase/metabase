@@ -685,9 +685,11 @@ describe("useReferencedCardCompletion", () => {
       ],
     });
     const results = await complete("SELECT T|");
-    expect(results?.options).toEqual([
-      { label: "PRODUCT_ID", detail: "Orders int4" },
-    ]);
+    expect(results).toEqual({
+      from: 7,
+      validFor: expect.any(Function),
+      options: [{ label: "PRODUCT_ID", detail: "Orders int4" }],
+    });
   });
 });
 
