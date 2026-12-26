@@ -11,7 +11,7 @@
 //   - it already strips ANSI colour codes from failure bodies, so messages
 //     arrive plain (unlike a raw jest console dump);
 //   - it entity-escapes (rather than CDATA-wraps) those bodies, which
-//     `parseJunit`'s `elementBody` already decodes.
+//     the shared JUnit parser already decodes.
 //
 // FILE / IDENTITY NOTE: `jest.config.js` sets jest-junit's `addFileAttribute`,
 // so each <testcase> carries the source path as a `file` attribute, which the
