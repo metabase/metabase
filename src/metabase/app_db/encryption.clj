@@ -40,6 +40,7 @@
    [:core_user :settings]
    [:channel :details]
    [:api_key :key]
+   [:http_request_secret :value]
    [:auth_identity :credentials]
    [:workspace_database :database_details]
    [:exploration_query_result :chart_stats]
