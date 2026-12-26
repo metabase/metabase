@@ -15,7 +15,9 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [next.jdbc :as jdbc]
-   [next.jdbc.result-set :as jdbc.rs]))
+   [next.jdbc.result-set :as jdbc.rs])
+  (:import
+   (java.sql Connection Savepoint SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -255,8 +257,35 @@
   (and (semantic.util/table-exists? pgvector (:metadata-table-name index-metadata))
        (semantic.util/table-exists? pgvector (:control-table-name index-metadata))))
 
+(defn- undefined-table? [^SQLException e]
+  ;; 42P01: undefined_table; 3F000: invalid_schema_name
+  (contains? #{"42P01" "3F000"} (.getSQLState e)))
+
+(defn- nil-if-undefined-table
+  "Returns the result of `thunk`, or nil when it fails because a table or schema is missing.
+  On a connection inside a transaction that failure leaves the transaction usable.
+  Any other `SQLException` propagates unchanged."
+  [pgvector thunk]
+  ;; A failed statement aborts an open Postgres transaction, so inside one `thunk` runs under a savepoint that is
+  ;; rolled back on a missing table. The savepoint is released either way, so repeated calls in one transaction do
+  ;; not stack savepoints. On any other error it is left for the caller's rollback.
+  (let [in-tx?    (and (instance? Connection pgvector) (not (.getAutoCommit ^Connection pgvector)))
+        savepoint (when in-tx? (.setSavepoint ^Connection pgvector))
+        release!  #(when in-tx? (.releaseSavepoint ^Connection pgvector ^Savepoint savepoint))]
+    (try
+      (u/prog1 (thunk)
+        (release!))
+      (catch SQLException e
+        (when-not (undefined-table? e)
+          (throw e))
+        (when in-tx?
+          (.rollback ^Connection pgvector ^Savepoint savepoint)
+          (release!))
+        nil))))
+
 (defn get-active-index-state
   "Returns the currently active index configuration, or nil if none active.
+  Also nil when the bookkeeping tables do not exist yet.
 
   Expect a map with:
   - :index
@@ -264,19 +293,22 @@
   - :metadata-row
      The metadata record for this index, as returned by next.jdbc. Keys are unqualified."
   [pgvector index-metadata]
-  (when (control-and-metadata-tables-exist? pgvector index-metadata)
-    (let [{:keys [metadata-table-name
-                  control-table-name]}
-          index-metadata
-          ;; Returns nil if no active index is set (active_id is null).
-          active-row-sql      (-> {:select [:m.*]
-                                   :from   [[(keyword control-table-name)  :c]]
-                                   :join   [[(keyword metadata-table-name) :m] [:= :m.id :c.active_id]]}
-                                  (sql/format :quoted true))
-          active-row          (jdbc/execute-one! pgvector active-row-sql {:builder-fn jdbc.rs/as-unqualified-lower-maps})]
-      (when active-row
-        {:index (row->index active-row)
-         :metadata-row active-row}))))
+  (let [{:keys [metadata-table-name
+                control-table-name]}
+        index-metadata
+        ;; Returns nil if no active index is set (active_id is null).
+        active-row-sql (-> {:select [:m.*]
+                            :from   [[(keyword control-table-name)  :c]]
+                            :join   [[(keyword metadata-table-name) :m] [:= :m.id :c.active_id]]}
+                           (sql/format :quoted true))
+        ;; Every search runs this lookup first, so it is one statement: a missing table reads as no active index,
+        ;; rather than probing the catalog for each table beforehand.
+        active-row     (nil-if-undefined-table
+                        pgvector
+                        #(jdbc/execute-one! pgvector active-row-sql {:builder-fn jdbc.rs/as-unqualified-lower-maps}))]
+    (when active-row
+      {:index (row->index active-row)
+       :metadata-row active-row})))
 
 (defn activate-index!
   "Sets the specified index as active by updating the control table. The index-id is the `id` column value for
