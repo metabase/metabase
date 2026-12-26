@@ -12,6 +12,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.options :as lib.options]
    [metabase.query-processor.test :as qp]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -387,49 +388,52 @@
 
 (deftest ^:synchronized weekday-numbers-and-names-test
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
-    (doseq [first-day                [:sunday :monday :saturday]
-            ;; Adjusting the site locale to get different languages and first day of the week. It should be ignored!
-            site-locale              ["en_US" "es_ES"]
-            ;; For each of two languages and two regions, we check that:
-            ;; 1. the locale's first day of the week is ignored, and
-            ;; 2. the names are correctly translated for the *user* locale.
-            [user-locale exp-names] [;; US uses Sunday=1 in both English and Spanish.
-                                     ["en_US" weekdays-english]
-                                     ["es_US" weekdays-spanish]
-                                     ;; Europe uses Monday=1 in both English and Spanish.
-                                     ["en_UK" weekdays-english]
-                                     ["es_ES" weekdays-spanish]]]
-      ;; Metabase queries should return weekday numbers based on the *setting*, not the locales.
-      ;; This fixed set of dates from checkins runs Monday to Sunday when sorted ascending by date.
-      (let [known-week  ["2013-02-18"   ; Monday
-                         "2013-02-19"   ; Tuesday
-                         "2013-02-20"   ; Wednesday
-                         "2013-02-21"   ; Thursday
-                         "2013-02-22"   ; Friday
-                         "2013-03-16"   ; Saturday
-                         "2013-03-16"   ; Saturday
-                         "2013-04-28"]  ; Sunday
-            ;; The absolute weekdays are fixed above, but the numbering depends on the `start-of-week` setting.
-            exp-numbers (case first-day
-                          :saturday [3 4 5 6 7 1 2]
-                          :sunday   [2 3 4 5 6 7 1]
-                          :monday   [1 2 3 4 5 6 7])]
-        (mt/with-temporary-setting-values [start-of-week first-day
-                                           site-locale   site-locale]
-          (mt/with-user-locale user-locale
-            ;; Fetching [number name date].
-            (let [results (mt/formatted-rows
-                           [int str]
-                           (mt/run-mbql-query checkins
-                             {:fields      [[:expression "weekday"] [:expression "name"]]
-                              :expressions {:weekday [:get-day-of-week $date]
-                                            :name    [:day-name [:expression "weekday"]]}
-                              :filter      (into [:= $date] known-week)
-                              :order-by    [[:asc $date]]}))]
-              (testing "weekday numbers disregard site and user locales, and respect `start-of-week` setting"
-                (is (=? exp-numbers (map first results))))
-              (testing "weekday names are correctly translated by *user* locale, though weekday differs across locales"
-                (is (=? exp-names   (map second results)))))))))))
+    ;; Changing `site-locale` normally triggers appdb search reindexing, which this expression test does not exercise.
+    (binding [search.ingestion/*disable-updates* true]
+      ;; Adjusting the site locale to get different languages and first day of the week. It should be ignored!
+      (doseq [site-locale ["en_US" "es_ES"]]
+        (mt/with-temporary-setting-values [site-locale site-locale]
+          (doseq [first-day               [:sunday :monday :saturday]
+                  ;; For each of two languages and two regions, we check that:
+                  ;; 1. the locale's first day of the week is ignored, and
+                  ;; 2. the names are correctly translated for the *user* locale.
+                  [user-locale exp-names] [;; US uses Sunday=1 in both English and Spanish.
+                                           ["en_US" weekdays-english]
+                                           ["es_US" weekdays-spanish]
+                                           ;; Europe uses Monday=1 in both English and Spanish.
+                                           ["en_UK" weekdays-english]
+                                           ["es_ES" weekdays-spanish]]]
+            ;; Metabase queries should return weekday numbers based on the *setting*, not the locales.
+            ;; This fixed set of dates from checkins runs Monday to Sunday when sorted ascending by date.
+            (let [known-week  ["2013-02-18"   ; Monday
+                               "2013-02-19"   ; Tuesday
+                               "2013-02-20"   ; Wednesday
+                               "2013-02-21"   ; Thursday
+                               "2013-02-22"   ; Friday
+                               "2013-03-16"   ; Saturday
+                               "2013-03-16"   ; Saturday
+                               "2013-04-28"]  ; Sunday
+                  ;; The absolute weekdays are fixed above, but the numbering depends on the `start-of-week` setting.
+                  exp-numbers (case first-day
+                                :saturday [3 4 5 6 7 1 2]
+                                :sunday   [2 3 4 5 6 7 1]
+                                :monday   [1 2 3 4 5 6 7])]
+              (mt/with-temporary-setting-values [start-of-week first-day]
+                (mt/with-user-locale user-locale
+                  ;; Fetching [number name date].
+                  (let [results (mt/formatted-rows
+                                 [int str]
+                                 (mt/run-mbql-query checkins
+                                   {:fields      [[:expression "weekday"] [:expression "name"]]
+                                    :expressions {:weekday [:get-day-of-week $date]
+                                                  :name    [:day-name [:expression "weekday"]]}
+                                    :filter      (into [:= $date] known-week)
+                                    :order-by    [[:asc $date]]}))]
+                    (testing "weekday numbers disregard site and user locales, and respect `start-of-week` setting"
+                      (is (=? exp-numbers (map first results))))
+                    (testing (str "weekday names are correctly translated by *user* locale, "
+                                  "though weekday differs across locales")
+                      (is (=? exp-names   (map second results))))))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                     JOINS                                                      |
