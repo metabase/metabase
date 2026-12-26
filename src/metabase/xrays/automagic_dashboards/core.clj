@@ -423,22 +423,22 @@
                  (group-by :table_id))
             u/the-id)
       (if (table-like? source)
-        (let [card-columns  (when (mi/instance-of? :model/Card source)
+        (let [columns       (lib/remove-remapped-columns (:result_metadata source))
+              card-columns  (when (mi/instance-of? :model/Card source)
                               (lib/->card-metadata-columns (lib-be/application-database-metadata-provider (u/the-id db))
                                                            (u/the-id source)
-                                                           (:result_metadata source)))
-              source-fields (for [[field card-column] (map vector
-                                                           (:result_metadata source)
-                                                           (or card-columns (repeat nil)))
-                                  :when (not (:remapped-from card-column))]
-                              (as-> field field
-                                (update field :base_type keyword)
-                                (update field :semantic_type keyword)
-                                (mi/instance :model/Field field)
-                                (analyze/run-classifiers field {})
-                                (assoc field :db db :xrays/database-id (u/the-id db))
-                                (cond-> field
-                                  card-column (assoc :xrays/card-column card-column))))]
+                                                           columns))
+              source-fields (map (fn [field card-column]
+                                   (as-> field field
+                                     (update field :base_type keyword)
+                                     (update field :semantic_type keyword)
+                                     (mi/instance :model/Field field)
+                                     (analyze/run-classifiers field {})
+                                     (assoc field :db db :xrays/database-id (u/the-id db))
+                                     (cond-> field
+                                       card-column (assoc :xrays/card-column card-column))))
+                                 columns
+                                 (or card-columns (repeat nil)))]
           (constantly source-fields))
         (constantly [])))))
 

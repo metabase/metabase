@@ -522,11 +522,9 @@
                       (keep (fn [[{:keys [id database_id]} changes]]
                               (when (and (contains? changes :result_metadata) (not (:archived changes)))
                                 [id (when-let [result-metadata (:result_metadata changes)]
-                                      (into []
-                                            (remove :remapped-from)
-                                            (lib/->card-metadata-columns
-                                             (lib-be/application-database-metadata-provider database_id)
-                                             result-metadata)))])))
+                                      (lib/->card-metadata-columns
+                                       (lib-be/application-database-metadata-provider database_id)
+                                       (lib/remove-remapped-columns result-metadata)))])))
                       cards+changes)]
     (when (seq targets)
       (reset-values-sources!
