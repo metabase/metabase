@@ -26,6 +26,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
+   [metabase.query-processor.pivot :as qp.pivot]
    [metabase.request.core :as request]
    [metabase.secrets.core :as secret]
    [metabase.settings.core :as setting :refer [defsetting]]
@@ -1742,6 +1743,34 @@
             (is (= expected
                    (map :name (card-column-suggestions :card-ids card-1-id :card-ids card-2-id
                                                        match-style "id"))))))))))
+
+(deftest card-column-autocomplete-suggestions-pivot-test
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns the columns of a pivot question that has run"
+    (mt/with-column-remappings [orders.product_id products.title]
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                      (lib/aggregate (lib/count))
+                      (lib/breakout (lib.metadata/field mp (mt/id :orders :user_id)))
+                      (lib/breakout (lib.metadata/field mp (mt/id :orders :product_id))))]
+        (mt/with-temp [:model/Card {card-id :id} (mt/card-with-metadata
+                                                  {:name                   "Pivot"
+                                                   :display                :pivot
+                                                   :dataset_query          query
+                                                   :visualization_settings {:pivot_table.column_split
+                                                                            {:rows    ["USER_ID"]
+                                                                             :columns ["PRODUCT_ID"]
+                                                                             :values  ["count"]}}})]
+          (binding [qp.pivot/*check-pivot-parity?* false]
+            (mt/user-http-request :crowberto :post 202 (format "card/pivot/%d/query" card-id)))
+          (is (= [{:name "USER_ID", :card_name "Pivot", :database_type "INTEGER"}
+                  {:name "PRODUCT_ID", :card_name "Pivot", :database_type "INTEGER"}]
+                 (card-column-suggestions :card-ids card-id :substring "_id")))
+          (is (= [] (card-column-suggestions :card-ids card-id :substring "title"))))))))
+
+(deftest card-column-autocomplete-suggestions-archived-test
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions includes archived cards"
+    (mt/with-temp [:model/Card {card-id :id} (mt/card-with-metadata {:dataset_query (venues-query), :archived true})]
+      (is (= ["PRICE"] (map :name (card-column-suggestions :card-ids card-id :substring "price")))))))
 
 (deftest card-column-autocomplete-suggestions-sql-names-test
   (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns names that SQL can select from the card"

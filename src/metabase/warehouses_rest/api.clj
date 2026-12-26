@@ -697,15 +697,16 @@
        (map #(select-keys % [:id :name :type :collection_name]))))
 
 (mu/defn- card-column-suggestions :- [:sequential ::card-column-autocomplete-suggestion]
-  "Suggestions for the columns in the saved `:result_metadata` of a Card, without the remapped columns."
+  "Suggestions for the columns in the saved `:result_metadata` of a Card, without the remapped columns. The keys of a
+  column can be in snake_case or, for a pivot question that has run, in kebab-case."
   [{card-name :name, columns :result_metadata} :- [:map
                                                    [:name            :string]
                                                    [:result_metadata [:maybe [:sequential :map]]]]]
-  (for [{database-type :database_type, remapped-from :remapped_from, :as column} columns
-        :when (not remapped-from)]
+  (for [column columns
+        :when  (not ((some-fn :remapped_from :remapped-from) column))]
     {:name          ((some-fn :lib/desired-column-alias :name) column)
      :card_name     card-name
-     :database_type database-type}))
+     :database_type ((some-fn :database_type :database-type) column)}))
 
 (mu/defn- card-column-autocomplete-suggestions :- [:sequential ::card-column-autocomplete-suggestion]
   "Suggestions for the columns whose names contain `search`, or start with it when `match-style` is `:prefix`, in any

@@ -798,6 +798,14 @@ describe("useReferencedCardCompletion", () => {
     },
   );
 
+  it("should reuse the response for a repeated search", async () => {
+    const { complete, url } = setup();
+    await complete("SELECT Ba|");
+    await complete("SELECT Ba|");
+
+    expect(fetchMock.callHistory.calls(url)).toHaveLength(1);
+  });
+
   it("should show only the card name for a column without a database type", async () => {
     const { complete } = setup({
       results: [
