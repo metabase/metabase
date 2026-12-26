@@ -522,13 +522,22 @@
 
 (defn swap-tables
   "`sql` with each table reference that [[replace-names]] would replace under the `:tables` of `replacements` written
-  as its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes
-  its own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema. A name the dialect
-  reserves is quoted in both places. A replaced table with no alias that is not in FROM or a JOIN, such as the table
-  a statement writes, is given no alias, since not every dialect takes one there; no unaliased reference to a table
-  of that name then takes an alias in that statement, and `orders.id` and `public.orders.id` become
-  `<replacement>.id`. A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written, or becomes
-  `<replacement>` when it names a table given no alias.
+  as its replacement, and every other character as given.
+
+  By default, a replaced table in FROM or a JOIN that has no alias takes its own name as alias, so `orders.id` still
+  resolves; `public.orders.id` loses its schema. A name the dialect reserves is quoted in both places. A replaced
+  table with no alias that is not in FROM or a JOIN, such as the table a statement writes, is given no alias, since
+  not every dialect takes one there; no unaliased reference to a table of that name then takes an alias in that
+  statement, and `orders.id` and `public.orders.id` become `<replacement>.id`.
+
+  When `:alias?` in `replacements` is false, no replaced table is given an alias. `public.orders.id` becomes
+  `<replacement>.id`, and so does `orders.id` when a replaced table of that name has no alias in the statement.
+
+  On Oracle, a table read with a `PARTITION (...)` or `SUBPARTITION (...)` clause is given no alias in either mode,
+  and the qualifiers that name it become `<replacement>`.
+
+  A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written, or becomes `<replacement>` when it names
+  a table given no alias.
 
   Returns `{:sql swapped}`, or `{:reason reason :detail detail}` when a reference cannot be replaced in the text:
   `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap;

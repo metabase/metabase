@@ -20,7 +20,8 @@
    [metabase.util :as u])
   (:import
    (com.mchange.v2.c3p0 DataSources)
-   (io.prometheus.client Collector GaugeMetricFamily)
+   (io.prometheus.client Collector Collector$MetricFamilySamples Collector$MetricFamilySamples$Sample
+                         CollectorRegistry GaugeMetricFamily)
    (java.lang.management ManagementFactory)))
 
 (set! *warn-on-reflection* true)
@@ -260,6 +261,54 @@
    (approx= expected actual 0.001))
   ([expected actual epsilon]
    (< (abs (- actual expected)) epsilon)))
+
+(defn counter-total
+  "The sum of every series of the counter `metric` in `system`, whatever its labels."
+  [system metric]
+  ;; The Prometheus client drops a `_total` suffix from a counter's family name and adds it back to its samples.
+  (let [family-name (-> (str (namespace metric) "_" (name metric))
+                        (str/replace "-" "_")
+                        (str/replace #"_total$" ""))
+        sample-name (str family-name "_total")]
+    (->> (enumeration-seq (.metricFamilySamples ^CollectorRegistry (registry/raw (:registry system))))
+         (filter #(= family-name (.name ^Collector$MetricFamilySamples %)))
+         (mapcat #(.samples ^Collector$MetricFamilySamples %))
+         (filter #(= sample-name (.name ^Collector$MetricFamilySamples$Sample %)))
+         (map #(.value ^Collector$MetricFamilySamples$Sample %))
+         (reduce + 0.0))))
+
+(deftest counter-total-sums-every-series-test
+  (testing "counter-total sums a counter across all its label values"
+    (mt/with-prometheus-system! [_ system]
+      (prometheus/inc! :metabase-notification/send-ok {:payload-type :notification/card} 1)
+      (prometheus/inc! :metabase-notification/send-ok {:payload-type :notification/dashboard} 2)
+      (is (approx= 3 (counter-total system :metabase-notification/send-ok))))))
+
+(deftest counter-total-unlabeled-counter-test
+  (testing "counter-total reads a counter without labels"
+    (mt/with-prometheus-system! [_ system]
+      (prometheus/inc! :metabase-email/messages)
+      (prometheus/inc! :metabase-email/messages)
+      (is (approx= 2 (counter-total system :metabase-email/messages))))))
+
+(deftest counter-total-counter-named-total-test
+  (testing "counter-total reads a counter whose name ends in -total"
+    (mt/with-prometheus-system! [_ system]
+      (prometheus/inc! :metabase-sql-tools/operations-total {:parser "macaw" :operation "replace-names"} 1)
+      (prometheus/inc! :metabase-sql-tools/operations-total {:parser "sqlglot" :operation "returned-columns"} 1)
+      (is (approx= 2 (counter-total system :metabase-sql-tools/operations-total))))))
+
+(deftest counter-total-ignores-other-counters-test
+  (testing "counter-total counts only the given counter"
+    (mt/with-prometheus-system! [_ system]
+      (prometheus/inc! :metabase-email/message-errors)
+      (is (approx= 0 (counter-total system :metabase-email/messages)))
+      (is (approx= 1 (counter-total system :metabase-email/message-errors))))))
+
+(deftest counter-total-without-series-test
+  (testing "counter-total is 0 for a labeled counter that has no series"
+    (mt/with-prometheus-system! [_ system]
+      (is (approx= 0 (counter-total system :metabase-source-swap/regenerating-rename-failures))))))
 
 (deftest inc!-test
   (testing "inc throws when called with an unknown metric"
