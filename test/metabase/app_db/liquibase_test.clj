@@ -9,6 +9,7 @@
    [metabase.app-db.liquibase.mysql :as liquibase.mysql]
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
+   [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.test-util :as mdb.test-util]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
@@ -139,23 +140,25 @@
 (deftest auto-release-session-lock-test
   (mt/test-drivers #{:mysql :postgres}
     (testing "Session lock is released on conn close"
-      ;; Session lock provided automatically by the com.github.blagerweij/liquibase-sessionlock dependency
-      (mt/with-temp-empty-app-db [_conn driver/*driver*]
-        (let [;; use data-source so with-liquibase opens and closes the conn itself
-              data-source (mdb/data-source)
-              lock        (fn [^Liquibase liquibase]
-                            (->> liquibase
-                                 .getDatabase
-                                 (.getLockService (LockServiceFactory/getInstance))
-                                 .acquireLock))]
-          (liquibase/with-liquibase [liquibase1 data-source]
-            (is (lock liquibase1) "Can initially acquire session lock")
-            (is (lock liquibase1) "Can require acquire session lock on same liquibase")
-            (liquibase/with-liquibase [liquibase2 data-source]
-              (is (not (lock liquibase2)) "Cannot acquire session lock on a different liquibase while it is taken")))
-          (liquibase/with-liquibase [liquibase3 data-source]
-            ;; This will fail if the com.github.blagerweij/liquibase-sessionlock dep is not present
-            (is (lock liquibase3) "Can acquire session lock when conn closed without lock release")))))))
+      ;; Session lock provided automatically by the com.github.blagerweij/liquibase-sessionlock dependency.
+      ;; Disable temp-DB pooling so closing the holder physically disconnects instead of running pool cleanup.
+      (mt/with-dynamic-fn-redefs [impl/pool-temp-app-db? (constantly false)]
+        (mt/with-temp-empty-app-db [_conn driver/*driver*]
+          (let [;; use data-source so with-liquibase opens and closes the conn itself
+                data-source (mdb/data-source)
+                lock        (fn [^Liquibase liquibase]
+                              (->> liquibase
+                                   .getDatabase
+                                   (.getLockService (LockServiceFactory/getInstance))
+                                   .acquireLock))]
+            (liquibase/with-liquibase [liquibase1 data-source]
+              (is (lock liquibase1) "Can initially acquire session lock")
+              (is (lock liquibase1) "Can require acquire session lock on same liquibase")
+              (liquibase/with-liquibase [liquibase2 data-source]
+                (is (not (lock liquibase2)) "Cannot acquire session lock on a different liquibase while it is taken")))
+            (liquibase/with-liquibase [liquibase3 data-source]
+              ;; This will fail if the com.github.blagerweij/liquibase-sessionlock dep is not present
+              (is (lock liquibase3) "Can acquire session lock when conn closed without lock release"))))))))
 
 (deftest unrun-migrations-closes-its-connections-test
   (testing "Checking for unrun migrations closes every connection it opens, so none stays idle in a transaction (#42862)"
