@@ -22,9 +22,11 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private visualize-steering
-  (message/raw (str "Rendering the visualization in the interactive UI. This is the final "
-                    "answer — do not call an execute tool afterwards, and do not tell the "
-                    "user to switch display types or open a Metabase panel or sidebar.")))
+  (message/raw (str "Sent the visualization to the client to display inline. You cannot see it. You may say briefly "
+                    "that you sent it, but do not say it is shown or above, or describe what it looks like; rows you "
+                    "fetched with an execute tool are fine to discuss. Stop here — do not call an execute tool unless "
+                    "the user asks or says no chart appeared, and do not tell the user to switch display types or "
+                    "open a Metabase panel or sidebar.")))
 
 (defn- resolve-visualizable-handle!
   "Assert `handle` exists and belongs to the caller, throwing a teaching error otherwise.
@@ -102,9 +104,9 @@
     :string]])
 
 (registry/deftool visualize-query
-  "Visualize a query as an interactive chart or table, rendered inline in the conversation. Pass exactly one of: query_handle (preferred — a handle from execute_query or execute_sql, MBQL or native SQL) or query (a fresh query, in the same dialect execute_query takes). The chart type is inferred from the result shape.
+  "Send a query to the client to display inline as an interactive chart or table. Pass exactly one of: query_handle (preferred — a handle from execute_query or execute_sql, MBQL or native SQL) or query (a fresh query, in the same dialect execute_query takes). The chart type is inferred from the result shape.
 
-Use this for any request to show, display, visualize, plot, chart, or present results — for example `Show me customers`, `Show me orders by month`, `Display revenue by region`, `Visualize active users over time`. Rendering the visualization IS the final answer: do not call execute_query or execute_sql afterwards to restate the numbers, and do not tell the user to change display types or open the Metabase query builder, a panel, or a sidebar — this is a lightweight inline visualization, not the full Metabase UI."
+Use this for any request to show, display, visualize, plot, chart, or present results — for example `Show me customers`, `Show me orders by month`, `Display revenue by region`, `Visualize active users over time`. The visualization IS the final answer, but you cannot see it: do not say it is shown or above or describe how it looks, do not call execute_query or execute_sql afterwards unless the user asks or says no chart appeared, and do not tell the user to change display types or open the Metabase query builder, a panel, or a sidebar — this is a lightweight inline visualization, not the full Metabase UI. If no chart appeared, answer from rows you already have, rerun execute_query with an MBQL query_handle, or, only for a read-only SELECT you ran yourself, rerun execute_sql with the same database_id, sql and template_tag_values; otherwise say the chart did not load."
   {:name                    "visualize_query"
    :default-access          :allowed
    :scope                   (v2.resources/resource-scope v2.resources/visualize-query-uri)
@@ -131,7 +133,7 @@ Use this for any request to show, display, visualize, plot, chart, or present re
     :string]])
 
 (registry/deftool render-drill-through
-  "Render the drill-through visualization the user just navigated into. Use this — not an execute tool — when the user asks to show a result and their message carries a handle UUID; it is the exact follow-up for the phrase `Show me the result`. Pass that UUID through as query_handle without running the query yourself. Like visualize_query, this renders a lightweight inline visualization and is the final answer: do not restate the numbers with an execute tool, and do not tell the user to change display types or open a Metabase panel or sidebar."
+  "Render the drill-through visualization the user just navigated into. Use this — not an execute tool — when the user asks to show a result and their message carries a handle UUID; it is the exact follow-up for the phrase `Show me the result`. Pass that UUID through as query_handle without running the query yourself. Like visualize_query, this sends a lightweight inline visualization to the client and is the final answer. You cannot see it: do not say it is shown or describe how it looks, do not call an execute tool unless the user asks or says no chart appeared, and do not tell the user to change display types or open a Metabase panel or sidebar."
   {:name                "render_drill_through"
    :default-access      :allowed
    :scope               (v2.resources/resource-scope v2.resources/render-drill-through-uri)
