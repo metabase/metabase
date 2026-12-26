@@ -607,7 +607,7 @@
    {:closed true}
    [:name          {:description "The alias that the column has in the Card's query, without quotes."} :string]
    [:card_name     :string]
-   [:database_type [:maybe :string]]])
+   [:database_type :string]])
 
 (defn- autocomplete-tables [db-id like-pattern limit]
   (warehouses-rest.db/autocomplete-tables db-id like-pattern limit))
@@ -706,15 +706,21 @@
       [])))
 
 (defn- card-column-suggestions
-  "Suggestions for the columns that SQL can select from `{{#card-id}}`, by their aliases in the Card's query. A Card
-  without saved `:result-metadata` has none: Lib would infer its columns from tables and Cards that the User might not
-  have access to."
+  "Suggestions for the columns that SQL can select from `{{#card-id}}`, by their aliases in the Card's query. Leaves out
+  columns without a database type in the saved `:result-metadata` of the Card: Lib would take it, or the columns of a
+  Card without saved metadata, from tables and Cards that the User might not have access to."
   [metadata-provider {card-id :id, card-name :name}]
-  (let [card (lib.metadata/card metadata-provider card-id)]
-    (when (seq (:result-metadata card))
-      (for [{:keys [database-type], column-name :lib/source-column-alias}
-            (lib/returned-columns (lib/query metadata-provider card))]
-        {:name          column-name
+  (let [card                (lib.metadata/card metadata-provider card-id)
+        name->database-type (into {}
+                                  (keep (fn [column]
+                                          (when-let [database-type ((some-fn :database-type :database_type) column)]
+                                            [(:name column) database-type])))
+                                  (:result-metadata card))]
+    (when (seq name->database-type)
+      (for [column (lib/returned-columns (lib/query metadata-provider card))
+            :let   [database-type (name->database-type (:name column))]
+            :when  database-type]
+        {:name          (:lib/source-column-alias column)
          :card_name     card-name
          :database_type database-type}))))
 
@@ -723,9 +729,9 @@
   `prefix` or `substring`. One of them is required. If both are present, `substring` is used.
 
   This is intended for use when the User is typing SQL that references Cards, e.g. {{#123}}. Returns at most 50
-  suggestions, from the Cards in order of id. Archived Cards are included. Cards that the User can't read, that belong
-  to another Database, or that have no saved `result_metadata` are left out. If the columns of one of the Cards can't
-  be computed, the list is empty.
+  suggestions, from the Cards in order of id. Archived Cards are included. Cards that the User can't read or that
+  belong to another Database are left out, and so are columns that have no `database_type` in the saved
+  `result_metadata` of their Card. If the columns of one of the Cards can't be computed, the list is empty.
 
   Columns are returned with the `name` that is their alias in the Card's query, without quotes, their `database_type`
   and the `card_name` of their Card."

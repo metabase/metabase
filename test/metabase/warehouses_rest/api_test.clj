@@ -1661,20 +1661,29 @@
   (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns at most 50 suggestions"
     (mt/with-temp [:model/Card {card-id :id} {:dataset_query   (mt/native-query {:query "SELECT 1"})
                                               :result_metadata (for [i (range 60)]
-                                                                 {:name         (str "COL_" i)
-                                                                  :display_name (str "Col " i)
-                                                                  :base_type    :type/Integer})}]
+                                                                 {:name          (str "COL_" i)
+                                                                  :display_name  (str "Col " i)
+                                                                  :base_type     :type/Integer
+                                                                  :database_type "INTEGER"})}]
       (is (= 50 (count (card-column-suggestions :card-ids card-id :substring "col")))))))
 
 (deftest card-column-autocomplete-suggestions-without-database-type-test
-  (testing "GET /api/database/:id/card-column-autocomplete-suggestions works for a column without a database type"
+  (testing "GET /api/database/:id/card-column-autocomplete-suggestions leaves out columns without a saved database type"
     (mt/with-temp [:model/Card {card-id :id} {:name            "My Card"
                                               :dataset_query   (mt/native-query {:query "SELECT 1"})
-                                              :result_metadata [{:name         "ONE"
-                                                                 :display_name "One"
+                                              :result_metadata [{:name          "PRICE_1"
+                                                                 :display_name  "Price 1"
+                                                                 :base_type     :type/Integer
+                                                                 :database_type "SMALLINT"}
+                                                                {:name         "PRICE_2"
+                                                                 :display_name "Price 2"
+                                                                 :base_type    :type/Integer}
+                                                                {:name         "PRICE_3"
+                                                                 :id           (mt/id :venues :price)
+                                                                 :display_name "Price 3"
                                                                  :base_type    :type/Integer}]}]
-      (is (= [{:name "ONE", :card_name "My Card", :database_type nil}]
-             (card-column-suggestions :card-ids card-id :substring "one"))))))
+      (is (= [{:name "PRICE_1", :card_name "My Card", :database_type "SMALLINT"}]
+             (card-column-suggestions :card-ids card-id :substring "price"))))))
 
 (deftest card-column-autocomplete-suggestions-sql-names-test
   (testing "GET /api/database/:id/card-column-autocomplete-suggestions returns names that SQL can select from the card"
@@ -1762,8 +1771,11 @@
                                  (into #{}
                                        (mapcat #(map :name (card-column-suggestions :card-ids card-id :substring %)))
                                        ["count" "price" "name"])))]
-            (testing "with inferred metadata"
-              (is (= #{"count"} (column-names card))))
+            (testing "with the metadata of the metric's own column"
+              (is (= #{"count"} (column-names (assoc card :result_metadata [{:name          "count"
+                                                                             :display_name  "Count"
+                                                                             :base_type     :type/Integer
+                                                                             :database_type "BIGINT"}])))))
             (testing "with empty metadata"
               (is (= #{} (column-names (assoc card :result_metadata [])))))))))))
 

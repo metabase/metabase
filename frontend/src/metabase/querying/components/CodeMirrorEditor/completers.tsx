@@ -10,7 +10,6 @@ import {
   useListSnippetsQuery,
 } from "metabase/api";
 import { useSetting } from "metabase/settings";
-import { isNotNull } from "metabase/utils/types";
 import type {
   AutocompleteSuggestion,
   CardId,
@@ -289,7 +288,7 @@ export function useReferencedCardCompletion({
         to: suffix?.to,
         options: data.map(({ name, card_name, database_type }) => ({
           label: name,
-          detail: [card_name, database_type].filter(isNotNull).join(" "),
+          detail: `${card_name} ${database_type}`,
         })),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {

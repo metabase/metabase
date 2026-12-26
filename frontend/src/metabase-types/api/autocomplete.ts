@@ -45,5 +45,5 @@ export type CardColumnAutocompleteRequest = {
 export type CardColumnAutocompleteSuggestion = {
   name: string;
   card_name: string;
-  database_type: string | null;
+  database_type: string;
 };
