@@ -79,8 +79,9 @@
   (let [{:keys [group-ids conn-impersonations]} (impersonations-for-current-user-and-db (u/the-id db-or-id))]
     (when (and (seq conn-impersonations) (sandboxed? db-or-id))
       (throw (ex-info (tru "Conflicting sandboxing and impersonation policies found.")
-                      {:user-id api/*current-user-id*
-                       :database-id (u/id db-or-id)})))
+                      {:user-id              api/*current-user-id*
+                       :access-policy-error? true
+                       :database-id          (u/id db-or-id)})))
     (when (and (seq conn-impersonations)
                (enforce-impersonations? db-or-id conn-impersonations group-ids))
       conn-impersonations)))
@@ -99,8 +100,9 @@
       (when conn-impersonations
         (when (> (count role-attributes) 1)
           (throw (ex-info (tru "Multiple conflicting connection impersonation policies found for current user")
-                          {:user-id api/*current-user-id*
-                           :conn-impersonations conn-impersonations})))
+                          {:user-id              api/*current-user-id*
+                           :access-policy-error? true
+                           :conn-impersonations  conn-impersonations})))
         (when (not-empty role-attributes)
           (let [conn-impersonation (first conn-impersonations)
                 role-attribute     (:attribute conn-impersonation)
@@ -113,20 +115,23 @@
             (cond
               (nil? role)
               (throw (ex-info (tru "User does not have attribute required for connection impersonation.")
-                              {:user-id api/*current-user-id*
-                               :conn-impersonations conn-impersonations}))
+                              {:user-id               api/*current-user-id*
+                               :access-policy-error? true
+                               :conn-impersonations   conn-impersonations}))
 
               (or (not (string? role))
                   (str/blank? role))
               (throw (ex-info (tru "Connection impersonation attribute is invalid: role must be a single non-empty string.")
-                              {:user-id api/*current-user-id*
-                               :conn-impersonations conn-impersonations}))
+                              {:user-id               api/*current-user-id*
+                               :access-policy-error? true
+                               :conn-impersonations   conn-impersonations}))
 
               (and default-role
                    (= (u/lower-case-en role) (u/lower-case-en default-role)))
               (throw (ex-info (tru "Connection impersonation attribute is invalid: role must not be the database default role.")
-                              {:user-id api/*current-user-id*
-                               :conn-impersonations conn-impersonations}))
+                              {:user-id               api/*current-user-id*
+                               :access-policy-error? true
+                               :conn-impersonations   conn-impersonations}))
 
               :else
               role)))))))

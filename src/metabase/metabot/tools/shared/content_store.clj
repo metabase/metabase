@@ -23,12 +23,14 @@
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.tools.shared :as shared]
    [metabase.models.interface :as mi]
+   [metabase.premium-features.core :as premium-features]
    [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.setup :as qp.setup]
    [metabase.serialization.protocol.mp :as serialization.protocol.mp]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
@@ -199,26 +201,34 @@
                     (or (:permissions-error? data) (= 403 (:status-code data))))
                  (u/full-exception-chain e))))
 
-(defn card-sources-accessible?
+(defn run-permitted?
   "Whether the query processor's own permission check lets the current user run `normalized`.
 
-  Always true for an admin, without running the check. Throws when the check fails for a reason that is not a
-  permission refusal."
+  Throws when the check fails for a reason that is not a permission refusal."
+  [normalized]
+  (try
+    ;; the run path preprocesses as the current user, then checks the preprocessed query: that is where the
+    ;; saved questions under a card, their result_metadata and the EE block rule are checked
+    (qp.setup/with-qp-setup [query normalized]
+      (let [preprocessed (qp.preprocess/preprocess query)]
+        (qp.perms/check-query-permissions* preprocessed)
+        ;; the query processor asserts this only when it runs the query
+        (when (:impersonation/role preprocessed)
+          (premium-features/assert-has-feature :advanced-permissions (tru "Advanced Permissions"))))
+      true)
+    (catch clojure.lang.ExceptionInfo e
+      ;; preprocessing wraps a refusal from a middleware in a `:type :qp` error, and a refusal such as the
+      ;; database-routing destination check carries only `:status-code 403`
+      (if (permission-refusal? e)
+        false
+        (throw e)))))
+
+(defn card-sources-accessible?
+  "[[run-permitted?]], but always true for an admin, without running the check."
   [normalized]
   ;; an admin has every data permission, so skip the preprocess
   (or api/*is-superuser?*
-      (try
-        ;; the run path preprocesses as the current user, then checks the preprocessed query: that is where the
-        ;; saved questions under a card, their result_metadata and the EE block rule are checked
-        (qp.setup/with-qp-setup [query normalized]
-          (qp.perms/check-query-permissions* (qp.preprocess/preprocess query))
-          true)
-        (catch clojure.lang.ExceptionInfo e
-          ;; preprocessing wraps a refusal from a middleware in a `:type :qp` error, and a refusal such as the
-          ;; database-routing destination check carries only `:status-code 403`
-          (if (permission-refusal? e)
-            false
-            (throw e))))))
+      (run-permitted? normalized)))
 
 (defn- preprocessing-failure?
   "Whether `e` is the failure of a preprocessing middleware, which the query processor wraps with the middleware as

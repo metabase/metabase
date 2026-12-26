@@ -210,6 +210,30 @@
     :text (str "Call `search` to find curated tables, models, or metrics and build the query on those instead. "
                "A table related to a curated one may be joined, but not used as the query's source.")}])
 
+;;; Permissions
+
+(def ^:private same-data-advice
+  "Do not retry with other columns of the same data. If the query joins other data, a query without it may still run.")
+
+(defpipeline-error query-not-permitted!
+  "The query reads data that the user cannot access, such as the tables under a model that they can open."
+  [{:uses #{}
+    :text (str "Tell the user that they need access to that data. "
+               same-data-advice)}])
+
+(defpipeline-error query-access-rules-failed!
+  "A sandbox, database routing or connection impersonation cannot be applied to the user, for example because a user
+  attribute is missing or two groups conflict."
+  [{:uses #{}
+    :text (str "Tell the user to ask an admin to check their groups and user attributes. "
+               same-data-advice)}])
+
+(defpipeline-error query-source-unavailable!
+  "The query reads an inactive table, or a saved question or model while nested queries are disabled."
+  [{:uses #{}
+    :text (str "Tell the user why the query cannot run. "
+               same-data-advice)}])
+
 ;;; Table resolution
 
 (defrecoverable unknown-table!

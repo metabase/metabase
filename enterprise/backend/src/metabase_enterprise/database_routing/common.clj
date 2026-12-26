@@ -78,17 +78,19 @@
         ;; non-superusers get an error
         (nil? database-name)
         (throw (ex-info (tru "Required user attribute is missing. Cannot route to a Destination Database.")
-                        {:database-name database-name
-                         :router-database-id (:id db)
-                         :status-code 400}))
+                        {:database-name         database-name
+                         :router-database-id    (:id db)
+                         :access-policy-error? true
+                         :status-code           400}))
 
         :else
         (or (database-routing.db/destination-database-id (:id db) database-name)
             (throw (ex-info (tru "Database Routing error: No Destination Database with slug `{0}` found."
                                  database-name)
-                            {:database-name database-name
-                             :router-database-id (:id db)
-                             :status-code 400})))))))
+                            {:database-name         database-name
+                             :router-database-id    (:id db)
+                             :access-policy-error? true
+                             :status-code           400})))))))
 
 (defn router-db->destination-db-id
   "The ID of the destination database that the current user's queries against `db`, the Lib metadata of a Database,

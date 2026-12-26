@@ -3874,15 +3874,45 @@
                           quoted-diagnostic "\nFix that part of the query and retry.")
                      text)))))))))
 
-(deftest preprocessing-permission-failure-allows-construction-test
+(deftest unavailable-source-is-refused-test
+  (mt/with-temp [:model/Card {eid :entity_id} {:type          :model
+                                               :dataset_query (lib/query (mt/metadata-provider)
+                                                                         (lib.metadata/table (mt/metadata-provider)
+                                                                                             (mt/id :venues)))}]
+    (let [query    {:lib/type "mbql/query", :stages [{:lib/type "mbql.stage/mbql", :source-card eid}]}
+          refused! (fn [message]
+                     (doseq [tool [construct/construct-notebook-query-tool
+                                   slackbot-query/slackbot-construct-notebook-query-tool]]
+                       (let [{:keys [class code text]} (test-util/tool-failure tool {:query query :reasoning "venues"})]
+                         (is (= :recoverable class))
+                         (is (= :metabase.metabot.tools.recoverable.pipeline/query-source-unavailable code))
+                         (is (str/starts-with? text message))
+                         (is (str/includes? text "Do not retry"))
+                         (is (not (re-find #"(?i)venues" text))))))]
+      (testing "a model over an inactive table"
+        (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
+          (doseq [user [:rasta :crowberto]]
+            (mt/with-test-user user
+              (refused! "A table that this query reads is no longer active")))))
+      (testing "a model while nested queries are disabled"
+        (mt/with-temp-env-var-value! ["MB_ENABLE_NESTED_QUERIES" "false"]
+          (doseq [user [:rasta :crowberto]]
+            (mt/with-test-user user
+              (refused! "Nested queries are disabled"))))))))
+
+(deftest preprocessing-permission-failure-is-refused-test
   (mt/with-current-user (mt/user->id :crowberto)
     (let [forbidden (ex-info "private permission detail" {:status-code 403})
           query     {:lib/type "mbql/query"
                      :stages [{:lib/type "mbql.stage/mbql"
                                :source-table [(:name (mt/db)) "PUBLIC" "ORDERS"]}]}]
       (mt/with-dynamic-fn-redefs [qp.add-implicit-clauses/add-implicit-clauses (fn [_] (throw forbidden))]
-        (is (map? (get-in (construct/execute-representations-query query {:preprocess-check? true})
-                          [:structured-output :query])))))))
+        (let [error (try
+                      (construct/execute-representations-query query {:preprocess-check? true})
+                      nil
+                      (catch clojure.lang.ExceptionInfo e e))]
+          (is (=? {:agent-error? true, :error :query-not-permitted, :status-code 403} (ex-data error)))
+          (is (not (str/includes? (str (ex-message error)) "private"))))))))
 
 (deftest construct-tools-reject-misplaced-metrics-test
   (mt/with-current-user (mt/user->id :crowberto)
