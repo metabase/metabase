@@ -47,6 +47,8 @@ const setup = ({
   onToggleBookmark = jest.fn(),
   onArchive = jest.fn(),
   onShowHistory = jest.fn(),
+  canRestoreBackup = false,
+  onRestoreBackup = jest.fn(),
   // Unjustified type cast. FIXME
   printContext = undefined as PrintContextValue | undefined,
   comments = new Array<Comment>(),
@@ -65,6 +67,8 @@ const setup = ({
     onToggleBookmark,
     onArchive,
     onShowHistory,
+    canRestoreBackup,
+    onRestoreBackup,
   };
 
   setupCommentEndpoints(comments, {
@@ -445,6 +449,35 @@ describe("DocumentHeader", () => {
       expect(screen.queryByText("Duplicate")).not.toBeInTheDocument();
       expect(screen.queryByText("Bookmark")).not.toBeInTheDocument();
       expect(screen.queryByText("Move to trash")).not.toBeInTheDocument();
+    });
+
+    it("should not offer to restore edits when there is no backup", async () => {
+      setup({ canRestoreBackup: false });
+      await userEvent.click(screen.getByLabelText("More options"));
+
+      expect(screen.queryByText("Restore edits")).not.toBeInTheDocument();
+    });
+
+    it("should not offer to restore edits when user cannot write", async () => {
+      setup({ canRestoreBackup: true, canWrite: false });
+      await userEvent.click(screen.getByLabelText("More options"));
+
+      expect(screen.queryByText("Restore edits")).not.toBeInTheDocument();
+    });
+
+    it("should ask to restore the edits of a saved document", async () => {
+      const { onRestoreBackup } = setup({ canRestoreBackup: true });
+      await userEvent.click(screen.getByLabelText("More options"));
+      await userEvent.click(screen.getByText("Restore edits"));
+
+      expect(onRestoreBackup).toHaveBeenCalledTimes(1);
+    });
+
+    it("should offer to restore the edits of a new document", async () => {
+      setup({ canRestoreBackup: true, isNewDocument: true });
+      await userEvent.click(screen.getByLabelText("More options"));
+
+      expect(screen.getByText("Restore edits")).toBeInTheDocument();
     });
 
     it("should not be present when document is archived", () => {
