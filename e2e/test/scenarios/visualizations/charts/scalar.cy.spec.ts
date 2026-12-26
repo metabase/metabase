@@ -331,7 +331,9 @@ describe("scenarios > visualizations > trend chart on dashboards and public ques
           ],
         },
       },
-      cardDetails: { size_x: 8, size_y: 4 },
+      // too short to list both comparisons, so the next tab stop is the row
+      // that opens the panel with the rest
+      cardDetails: { size_x: 8, size_y: 2 },
     }).then(({ body: { dashboard_id } }) => {
       H.visitDashboard(dashboard_id);
     });

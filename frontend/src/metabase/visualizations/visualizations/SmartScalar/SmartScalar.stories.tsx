@@ -73,8 +73,8 @@ const MOCK_MULTI_COMPARISON_SERIES = mockSeries({
   ],
 });
 
-// short dashcards show the compact row with a "+N" badge; the extra
-// comparisons live in the hover panel
+// dashcards list every comparison that fits, else the compact row with a "+N"
+// badge and the rest in the hover panel
 export const DashcardMultipleComparisons: StoryFn = () => (
   <VisualizationWrapper>
     <Flex gap="lg" align="flex-start" wrap="wrap" p="lg">
@@ -99,8 +99,13 @@ export const DashcardMultipleComparisons: StoryFn = () => (
   </VisualizationWrapper>
 );
 
-// spec min-heights at which a dashcard lists every comparison, per tier
+// the shortest dashcards that list three comparisons in each tier, then taller
+// ones that keep the value centered
 const TALL_CARD_SIZES = [
+  { width: 256, height: 141 },
+  { width: 345, height: 160 },
+  { width: 345, height: 195 },
+  { width: 433, height: 200 },
   { width: 256, height: 240 },
   { width: 345, height: 256 },
   { width: 433, height: 264 },

@@ -935,6 +935,7 @@ class Visualization extends PureComponent<
                   >
                     <CardVisualization
                       actionButtons={actionButtons}
+                      hasCardLevelFilters={cardLevelFilters != null}
                       // NOTE: CardVisualization class used as a selector for tests
                       className={cx(
                         "CardVisualization",
