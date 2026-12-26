@@ -5,6 +5,7 @@ import { shouldSchemaBePassedAsQueryParam } from "metabase/api";
 import { isTypePK } from "metabase-lib/v1/types/utils/isa";
 import type {
   AutocompleteSuggestion,
+  CardColumnAutocompleteSuggestion,
   Database,
   DatabaseAnonymousReach,
   DatabaseId,
@@ -61,6 +62,19 @@ export function setupDatabaseAutocompleteSuggestionsEndpoint({
 }) {
   fetchMock.get(
     `path:/api/database/${databaseId}/autocomplete-suggestions`,
+    suggestions,
+  );
+}
+
+export function setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
+  databaseId,
+  suggestions,
+}: {
+  databaseId: DatabaseId;
+  suggestions: CardColumnAutocompleteSuggestion[];
+}) {
+  fetchMock.get(
+    `path:/api/database/${databaseId}/card-column-autocomplete-suggestions`,
     suggestions,
   );
 }

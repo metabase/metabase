@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
-import { setupDatabaseAutocompleteSuggestionsEndpoint } from "__support__/server-mocks";
+import {
+  setupDatabaseAutocompleteSuggestionsEndpoint,
+  setupDatabaseCardColumnAutocompleteSuggestionsEndpoint,
+} from "__support__/server-mocks";
 import {
   fireEvent,
   renderWithProviders,
@@ -311,15 +314,21 @@ describe("CodemirrorEditor", () => {
   });
 
   it("completes columns of the cards referenced in the query", async () => {
-    fetchMock.get("path:/api/database/1/autocomplete-suggestions", []);
-    fetchMock.get("path:/api/database/1/card-column-autocomplete-suggestions", [
-      {
-        name: "A_UNIQUE_COLUMN_NAME",
-        quoted_name: '"A_UNIQUE_COLUMN_NAME"',
-        card_name: "Referenced Question",
-        database_type: "int4",
-      },
-    ]);
+    setupDatabaseAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [],
+    });
+    setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [
+        {
+          name: "A_UNIQUE_COLUMN_NAME",
+          quoted_name: '"A_UNIQUE_COLUMN_NAME"',
+          card_name: "Referenced Question",
+          database_type: "int4",
+        },
+      ],
+    });
     setup({ text: "SELECT * FROM {{#42-referenced-question}}" });
 
     await waitForRequestsToSettle();
@@ -332,15 +341,21 @@ describe("CodemirrorEditor", () => {
   });
 
   it("inserts the quoted name and keeps the rest of the line", async () => {
-    fetchMock.get("path:/api/database/1/autocomplete-suggestions", []);
-    fetchMock.get("path:/api/database/1/card-column-autocomplete-suggestions", [
-      {
-        name: "Cat__UNIQUE",
-        quoted_name: '"Cat__UNIQUE"',
-        card_name: "Referenced Question",
-        database_type: "int4",
-      },
-    ]);
+    setupDatabaseAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [],
+    });
+    setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [
+        {
+          name: "Cat__UNIQUE",
+          quoted_name: '"Cat__UNIQUE"',
+          card_name: "Referenced Question",
+          database_type: "int4",
+        },
+      ],
+    });
     const { onChange } = setup({ text: "SELECT  FROM {{#42-question}}" });
 
     await waitForRequestsToSettle();
