@@ -89,6 +89,11 @@ For module-scoped runs — useful when validating a branch's blast radius — pa
 ./bin/test-agent :modules '[sql-parsing query-processor]'
 # Driver tests: --drivers=LIST adds the driver aliases and sets DRIVERS=LIST in one step.
 ./bin/test-agent --drivers=mysql,h2,postgres :module enterprise/workspaces
+# --drivers does not change the app DB. For code that reads the app DB (views, logging), start a
+# container and pass the matching --app-db: postgres, mysql or mariadb mean -latest; or name one,
+# e.g. --app-db=postgres-oldest after ./bin/mage start-db postgres oldest.
+./bin/mage start-db postgres latest
+./bin/test-agent --app-db=postgres :only '[metabase.foo-test]'
 ```
 
 Once again, do not use `clj -X:dev:test` directly — its progress-bar output is hard to parse.
