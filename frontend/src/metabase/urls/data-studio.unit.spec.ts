@@ -4,6 +4,7 @@ import {
   dataStudioDataModelSegment,
   dataStudioDataModelSegmentDependencies,
   dataStudioDataModelSegmentRevisions,
+  dataStudioGuide,
   dataStudioLibrary,
   dataStudioTable,
   dataStudioTableFields,
@@ -15,6 +16,12 @@ describe("urls > data-studio", () => {
   describe("dataStudio", () => {
     it("should return root URL", () => {
       expect(dataStudio()).toBe("/data-studio");
+    });
+  });
+
+  describe("dataStudioGuide", () => {
+    it("should return guide URL", () => {
+      expect(dataStudioGuide()).toBe("/data-studio/guide");
     });
   });
 
@@ -139,6 +146,14 @@ describe("urls > data-studio", () => {
     it("should return data model segment URL", () => {
       expect(dataStudioDataModelSegment(params)).toBe(
         "/data-studio/data/database/1/schema/1:public/table/42/segments/123",
+      );
+    });
+
+    it("should append a slug when the segment name is given", () => {
+      expect(
+        dataStudioDataModelSegment({ ...params, segmentName: "Big Orders" }),
+      ).toBe(
+        "/data-studio/data/database/1/schema/1:public/table/42/segments/123-big-orders",
       );
     });
 

@@ -2,6 +2,7 @@ import { t } from "ttag";
 
 import { CodeEditor } from "metabase/common/components/CodeEditor";
 import { EmbedServerSnippetLanguageSelect } from "metabase/embedding/components/EmbedServerSnippetLanguageSelect/EmbedServerSnippetLanguageSelect";
+import { MissingEmbeddingSecretAlert } from "metabase/embedding/components/MissingEmbeddingSecretAlert";
 import { MoreServerSnippetExamplesLink } from "metabase/embedding/components/MoreServerSnippetExamplesLink/MoreServerSnippetExamplesLink";
 import { Card, Flex, Stack, Text } from "metabase/ui";
 
@@ -21,9 +22,9 @@ export const ServerCodeCard = ({
   serverSnippetData,
   onCopy,
 }: ServerCodeCardProps) => (
-  <Card p="md">
+  <Card p="lg">
     <Flex align="baseline" justify="space-between">
-      <Text size="lg" fw="bold" mb="md">
+      <Text size="lg" fw="bold" mb="lg">
         {t`Server code`}
       </Text>
 
@@ -35,6 +36,8 @@ export const ServerCodeCard = ({
     </Flex>
 
     <Stack gap="sm">
+      <MissingEmbeddingSecretAlert />
+
       <CodeEditor
         language={serverSnippetData.serverSnippetOption.language}
         value={serverSnippetData.serverSnippetOption.source}

@@ -9,7 +9,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
-  (:import [java.io Reader]))
+  (:import (java.io Reader)))
 
 (set! *warn-on-reflection* true)
 
@@ -27,7 +27,7 @@
 
 (mu/defn- decode-token :- :map
   "Given an encrypted airgap token, decrypts it and returns a TokenStatus"
-  [token]
+  [token :- :string]
   (when-not (token? token)
     (throw (ex-info "Malformed airgap token" {:token token})))
   (let [token         (str/replace token #"^airgap_" "")

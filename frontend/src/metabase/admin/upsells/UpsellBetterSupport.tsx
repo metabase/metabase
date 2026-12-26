@@ -1,16 +1,14 @@
 import { c, t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellBanner } from "metabase/common/components/upsells/components";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
-import { getPlan } from "metabase/common/utils/plan";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { getSetting } from "metabase/selectors/settings";
+import { getPlan, getSetting } from "metabase/settings";
 import { Text } from "metabase/ui";
 
 export const UpsellBetterSupport = ({ location }: { location: string }) => {
   const campaign = "better-hosting";
-  const { triggerUpsellFlow } = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
   });
@@ -25,12 +23,11 @@ export const UpsellBetterSupport = ({ location }: { location: string }) => {
 
   return (
     <UpsellBanner
-      title={t`Get expert help`}
+      upsellAction={upsellAction}
       campaign={campaign}
-      buttonText={t`Try for free`}
-      buttonLink={UPGRADE_URL}
       location={location}
-      onClick={triggerUpsellFlow}
+      title={t`Get expert help`}
+      buttonText={t`Try for free`}
     >
       <Text size="sm">
         {t`Unlimited support from success engineers whenever you need it with any paid plan.`}{" "}

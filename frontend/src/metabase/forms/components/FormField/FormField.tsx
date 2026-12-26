@@ -33,23 +33,39 @@ export const FormField = forwardRef(function FormField(
   const hasTitle = Boolean(title);
   const hasDescription = Boolean(description);
   const hasError = Boolean(error);
+  const hasInput = Boolean(children);
+  const labelGap = hasDescription ? "xxxs" : "xs";
 
   return (
-    <Flex {...props} ref={ref} direction="column" mb="md">
+    <Flex {...props} ref={ref} direction="column">
       {(hasTitle || hasDescription) && (
         <Box>
-          <Flex align="center" mb={hasDescription ? "xs" : undefined}>
+          {/* Same spacing under the label as the metabase/ui input label; none when nothing
+              follows it. lh="md" is 122%, so the row's line height is fixed in px from fz="md"
+              and the smaller "(optional)" inherits that same height. */}
+          <Flex
+            align="center"
+            fz="md"
+            lh="md"
+            mb={hasDescription || hasInput ? labelGap : undefined}
+          >
             {hasTitle && (
               <Text
                 component="label"
-                c={hasError ? "error" : "text-primary"}
+                c={hasError ? "feedback-negative" : "text-primary"}
                 htmlFor={htmlFor}
                 fw="bold"
                 fz="md"
+                lh="md"
               >
                 {title}
                 {hasError && (
-                  <Text component="span" c="error" role="alert">
+                  <Text
+                    component="span"
+                    c="feedback-negative"
+                    lh="md"
+                    role="alert"
+                  >
                     : {error}
                   </Text>
                 )}
@@ -61,17 +77,22 @@ export const FormField = forwardRef(function FormField(
                 c={"text-secondary"}
                 fw="900"
                 fz="sm"
-                ml="xs"
+                lh="inherit"
+                ml="xxs"
               >{t`(optional)`}</Text>
             )}
             {(infoLabel || infoTooltip) && (
               <Tooltip multiline label={infoTooltip}>
                 {infoLabel ? (
-                  <Text c="text-secondary" mb="sm" fz="md" ml="auto">
+                  <Text c="text-secondary" fz="md" lh="md" ml="auto">
                     {infoLabel}
                   </Text>
                 ) : (
-                  <Icon c="background-tertiary-inverse" ml="sm" name="info" />
+                  <Icon
+                    c="background_page-tertiary-inverse"
+                    ml="sm"
+                    name="info"
+                  />
                 )}
               </Tooltip>
             )}

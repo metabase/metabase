@@ -1,10 +1,14 @@
 (ns metabase-enterprise.replacement.models.replacement-run
   (:require
+   [metabase-enterprise.replacement.db :as replacement.db]
    [metabase-enterprise.replacement.protocols :as replacement.protocols]
-   [metabase.app-db.core :as mdb]
+   [metabase-enterprise.replacement.schema :as replacement.schema]
+   [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -13,89 +17,89 @@
 (methodical/defmethod t2/table-name :model/ReplacementRun [_model] :source_replacement_run)
 
 (derive :model/ReplacementRun :metabase/model)
+(derive :model/ReplacementRun :hook/worktree-id)
+
+(def ^:private terminal-statuses
+  #{:succeeded :failed :canceled :timeout})
+
+(t2/define-before-update :model/ReplacementRun
+  [run]
+  (let [changes (t2/changes run)]
+    (cond-> run
+      (and (contains? terminal-statuses (keyword (:status changes))) (not (contains? changes :end_time)))
+      (assoc :end_time (mi/now)))))
 
 (t2/deftransforms :model/ReplacementRun
   {:status             mi/transform-keyword
    :source_entity_type mi/transform-keyword
    :target_entity_type mi/transform-keyword})
 
-(defn create-run!
-  "Insert a new pending run. It becomes active when [[start-run!]] is called."
-  [source-type source-id target-type target-id user-id]
-  (t2/insert-returning-instance! :model/ReplacementRun
-                                 {:source_entity_type source-type
-                                  :source_entity_id   source-id
-                                  :target_entity_type target-type
-                                  :target_entity_id   target-id
-                                  :user_id            user-id
-                                  :status             :pending
-                                  :is_active          nil
-                                  :progress           0.0}))
-
-(defn start-run!
-  "Mark the active run as started."
-  [run-id]
-  (t2/update! :model/ReplacementRun
-              :id run-id
-              {:status    :started
-               :is_active true}))
-
-(defn update-progress!
-  "Update progress on the active run."
-  [run-id progress]
-  (t2/update! :model/ReplacementRun
-              :id run-id
-              :is_active true
-              {:progress progress}))
-
-(defn succeed-run!
-  "Mark the active run as succeeded."
-  [run-id]
-  (t2/update! :model/ReplacementRun
-              :id run-id
-              :is_active true
-              {:status    :succeeded
-               :progress  1.0
-               :is_active nil
-               :end_time  :%now}))
-
-(defn fail-run!
-  "Mark the active run as failed."
-  [run-id message]
-  (t2/update! :model/ReplacementRun
-              :id run-id
-              :is_active true
-              {:status    :failed
-               :is_active nil
-               :end_time  :%now
-               :message   message}))
-
-(defn cancel-run!
-  "Mark the active run as canceled."
-  [run-id]
-  (t2/update! :model/ReplacementRun
-              :id run-id
-              :is_active true
-              {:status    :canceled
-               :is_active nil
-               :end_time  :%now
-               :message   "Canceled by user"}))
-
-(defn timeout-old-runs!
-  "Time out all active runs older than the specified age."
-  [age unit]
-  (t2/update! :model/ReplacementRun
-              :is_active true
-              :start_time [:< (h2x/add-interval-honeysql-form (mdb/db-type) :%now (- age) unit)]
-              {:status    :timeout
-               :is_active nil
-               :end_time  :%now
-               :message   "Timed out by metabase"}))
-
 (defn active-run
   "Return the single active run, or nil."
   []
-  (t2/select-one :model/ReplacementRun :is_active true))
+  (replacement.db/active-run))
+
+;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn create-run!
+  "Insert a new pending run. It becomes active when [[start-run!]] is called."
+  [source-type :- ::replacement.schema/source-entity-type
+   source-id   :- ::replacement.schema/source-entity-id
+   target-type :- ::replacement.schema/source-entity-type
+   target-id   :- ::replacement.schema/source-entity-id
+   user-id     :- [:maybe ::lib.schema.id/user]]
+  (replacement.db/insert-run! {:source_entity_type source-type
+                               :source_entity_id   source-id
+                               :target_entity_type target-type
+                               :target_entity_id   target-id
+                               :user_id            user-id
+                               :status             :pending
+                               :is_active          nil
+                               :progress           0.0}))
+
+(mu/defn start-run!
+  "Mark the run with `run-id` as started and active."
+  [run-id :- ::replacement.schema/run-id]
+  (replacement.db/update-run! run-id
+                              {:status    :started
+                               :is_active true}))
+
+(mu/defn update-progress!
+  "Update progress on the active run."
+  [run-id   :- ::replacement.schema/run-id
+   progress :- number?]
+  (replacement.db/update-active-run! run-id {:progress progress}))
+
+(mu/defn succeed-run!
+  "Mark the active run as succeeded."
+  [run-id :- ::replacement.schema/run-id]
+  (replacement.db/update-active-run! run-id
+                                     {:status    :succeeded
+                                      :progress  1.0
+                                      :is_active nil}))
+
+(mu/defn fail-run!
+  "Mark the active run as failed."
+  [run-id  :- ::replacement.schema/run-id
+   message :- [:maybe :string]]
+  (replacement.db/update-active-run! run-id
+                                     {:status    :failed
+                                      :is_active nil
+                                      :message   message}))
+
+(mu/defn cancel-run!
+  "Mark the active run as canceled."
+  [run-id :- ::replacement.schema/run-id]
+  (replacement.db/update-active-run! run-id
+                                     {:status    :canceled
+                                      :is_active nil
+                                      :message   "Canceled by user"}))
+
+(mu/defn timeout-old-runs!
+  "Time out all active runs older than `age` `unit`s."
+  [age  :- ms/PositiveInt
+   unit :- :keyword]
+  (replacement.db/time-out-active-runs-older-than! age unit))
 
 (def ^:private ^:const progress-batch-size
   "Write progress to DB every N items (and always on the final item)."
@@ -135,7 +139,7 @@
                    (deliver on-complete :run/cancelled))
                  (throw (ex-info "Run canceled" {:run-id run-id})))))))
        (canceled? [_]
-         (not (:is_active (t2/select-one [:model/ReplacementRun :is_active] :id run-id))))
+         (not (:is_active (replacement.db/run-active-flag run-id))))
        (start-run! [_]
          (start-run! run-id))
        (succeed-run! [_]
@@ -144,7 +148,12 @@
          (when on-complete
            (deliver on-complete :run/success)))
        (fail-run! [_ throwable]
-         (log/errorf throwable "Replacement run %d failed" run-id)
+         (log/errorf "Replacement run %d failed: %s" run-id (ex-message throwable))
          (fail-run! run-id (ex-message throwable))
          (when on-complete
            (deliver on-complete :run/fail)))))))
+
+;;; ----------------------------------------------------- Specs ------------------------------------------------------
+
+(defmethod app-db-copy/spec :model/ReplacementRun [_model]
+  {:skip? true})

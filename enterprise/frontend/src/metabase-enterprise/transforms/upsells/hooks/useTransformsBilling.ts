@@ -1,6 +1,6 @@
-import { getIsHosted } from "metabase/databases/selectors";
+import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { getUserIsAdmin } from "metabase/selectors/user";
+import { useSetting } from "metabase/settings";
 import {
   useGetBillingInfoQuery,
   useListAddOnsQuery,
@@ -8,7 +8,7 @@ import {
 
 export function useTransformsBilling() {
   const isAdmin = useSelector(getUserIsAdmin);
-  const isHosted = useSelector(getIsHosted);
+  const isHosted = useSetting("is-hosted?");
 
   const {
     data: addOns,
@@ -22,7 +22,9 @@ export function useTransformsBilling() {
     data: billingInfo,
     error: billingInfoError,
     isLoading: billingInfoLoading,
-  } = useGetBillingInfoQuery();
+  } = useGetBillingInfoQuery(undefined, {
+    skip: !isAdmin,
+  });
 
   const hadTransforms =
     billingInfo?.data?.previous_add_ons?.some(

@@ -14,19 +14,25 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.model-persistence.core :as model-persistence]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.query-processor.compile :as qp.compile]
+   [metabase.query-processor.middleware.catch-exceptions :as qp.catch-exceptions]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.parameters.values :as params.values]
    [metabase.query-processor.test :as qp]
+   [metabase.query-processor.util.persisted-cache :as qp.persistence]
+   [metabase.request.core :as request]
    [metabase.system.core :as system]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2])
   (:import
-   (clojure.lang ExceptionInfo)))
+   (clojure.lang ExceptionInfo)
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -107,10 +113,13 @@
 
 (deftest ^:parallel variable-value-test-10
   (testing "BigInteger value"
-    (is (= 9223372036854775808
-           (value-for-tag
-            {:name "id", :id test-uuid, :display-name "ID", :type :number}
-            [{:type :category, :target [:variable [:template-tag {:id test-uuid}]], :value "9223372036854775808"}])))))
+    (let [v (value-for-tag
+             {:name "id", :id test-uuid, :display-name "ID", :type :number}
+             [{:type :category, :target [:variable [:template-tag {:id test-uuid}]], :value "9223372036854775808"}])]
+      (is (= 9223372036854775808 v))
+      ;; `=` does not distinguish BigInteger from BigInt; drivers dispatch parameter binding on class.
+      ;; Unimportant to the product that it's a BigInteger, but if not this test isn't testing what was intended:
+      (is (instance? java.math.BigInteger v)))))
 
 (deftest ^:parallel variable-multiple-values-test
   (testing "Allows multiple bindings of the same tag"
@@ -170,7 +179,7 @@
              {:name         "checkin_date"
               :display-name "Checkin Date"
               :type         :dimension
-              :dimension    [:field (meta/id :checkins :date) nil]
+              :field-id     (meta/id :checkins :date)
               :widget-type  :date/all-options}
              [{:type   :date/range
                :target [:dimension [:template-tag "checkin_date"]]
@@ -191,7 +200,7 @@
               :id           test-uuid
               :display-name "Checkin Date"
               :type         :dimension
-              :dimension    [:field (meta/id :checkins :date) nil]
+              :field-id     (meta/id :checkins :date)
               :widget-type  :date/all-options}
              [{:type   :date/range
                :target [:dimension [:template-tag {:id test-uuid}]]
@@ -220,7 +229,7 @@
                {:name         "timestamp"
                 :display-name "Sighting Timestamp"
                 :type         :dimension
-                :dimension    [:field (meta/id :checkins :date) nil]
+                :field-id     (meta/id :checkins :date)
                 :widget-type  :date/range}
                [{:type   :date/range
                  :target [:dimension [:template-tag "timestamp"]]
@@ -240,7 +249,7 @@
               :display-name "Checkin Date"
               :type         :dimension
               :widget-type  :date/all-options
-              :dimension    [:field (meta/id :checkins :date) nil]}
+              :field-id     (meta/id :checkins :date)}
              nil)))))
 
 (deftest ^:parallel field-filter-id-requiring-parsing-test
@@ -258,7 +267,7 @@
               :display-name "ID"
               :type         :dimension
               :widget-type  :number
-              :dimension    [:field (meta/id :checkins :id) nil]}
+              :field-id     (meta/id :checkins :id)}
              [{:type :id, :target [:dimension [:template-tag "id"]], :value "5"}])))))
 
 (deftest ^:parallel field-filter-with-required-but-no-value-test
@@ -272,8 +281,23 @@
            :type         :dimension
            :widget-type  :date/all-options
            :required     true
-           :dimension    [:field (meta/id :checkins :date) nil]}
+           :field-id     (meta/id :checkins :date)}
           nil)))))
+
+(deftest ^:parallel temporal-unit-with-required-but-no-value-test
+  (let [tag {:name         "unit"
+             :display-name "Unit updated"
+             :type         :temporal-unit
+             :required     true
+             :field-id     (meta/id :orders :created-at)}]
+    (testing "required but unspecified"
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"\QYou'll need to pick a value for 'Unit updated' before this query can run.\E"
+           (value-for-tag tag nil))))
+    (testing "required with a default"
+      (is (=? {:value "year"}
+              (value-for-tag (assoc tag :default "year") nil))))))
 
 (deftest ^:parallel field-filter-with-required-and-default-test
   (testing "required and default specified"
@@ -292,7 +316,7 @@
               :widget-type  :date/range
               :required     true
               :default      "2015-04-01~2015-05-01"
-              :dimension    [:field (meta/id :checkins :date) nil]}
+              :field-id     (meta/id :checkins :date)}
              nil)))))
 
 (deftest ^:parallel field-filter-multiple-values-for-same-tag-test
@@ -312,13 +336,28 @@
               :display-name "Checkin Date"
               :type         :dimension
               :widget-type  :date/all-options
-              :dimension    [:field (meta/id :checkins :date) nil]}
+              :field-id     (meta/id :checkins :date)}
              [{:type   :date/range
                :target [:dimension [:template-tag "checkin_date"]]
                :value  "2015-01-01~2016-09-01"}
               {:type   :date/single
                :target [:dimension [:template-tag "checkin_date"]]
                :value  "2015-07-01"}])))))
+
+(deftest ^:parallel field-filter-false-value-test
+  (testing "a false value is a value, not the absence of one"
+    (is (=? {:field {:id (meta/id :venues :price)}
+             :value {:type  :category
+                     :value false}}
+            (value-for-tag
+             {:name         "price"
+              :display-name "Price"
+              :type         :dimension
+              :widget-type  :category
+              :dimension    [:field (meta/id :venues :price) nil]}
+             [{:type   :category
+               :target [:dimension [:template-tag "price"]]
+               :value  false}])))))
 
 (deftest ^:parallel field-filter-default-values-test
   (mt/with-metadata-provider meta/metadata-provider
@@ -335,7 +374,7 @@
                {:name         "checkin_date"
                 :display-name "Checkin Date"
                 :type         :dimension
-                :dimension    [:field (meta/id :checkins :date) nil]
+                :field-id     (meta/id :checkins :date)
                 :default      "past5days"
                 :widget-type  :date/all-options}
                nil))))))
@@ -354,12 +393,12 @@
                {:name         "checkin_date"
                 :display-name "Checkin Date"
                 :type         :dimension
-                :dimension    [:field (meta/id :checkins :date) nil]
+                :field-id     (meta/id :checkins :date)
                 :widget-type  :date/all-options}
                nil))))))
 
 (mu/defn- query->params-map
-  ([inner-query]
+  ([inner-query :- ::mbql.s/SourceQuery]
    (query->params-map meta/metadata-provider inner-query))
   ([metadata-provider :- ::lib.schema.metadata/metadata-provider
     inner-query       :- ::mbql.s/SourceQuery]
@@ -373,7 +412,7 @@
                          :template-tags {"x" {:name         "x"
                                               :display-name "X"
                                               :type         :dimension
-                                              :dimension    [:field Integer/MAX_VALUE nil]}})]
+                                              :field-id     Integer/MAX_VALUE}})]
         (is (thrown?
              clojure.lang.ExceptionInfo
              (query->params-map query)))))))
@@ -385,7 +424,7 @@
             mp         (lib.tu/metadata-provider-with-cards-for-queries
                         meta/metadata-provider
                         [{:database (meta/id)
-                          :type     "native"
+                          :type     :native
                           :native   {:query test-query}}])]
         (is (=? {:card-id 1, :query test-query, :parameters nil}
                 (value-for-tag
@@ -396,13 +435,131 @@
                   :card-id      1}
                  [])))))))
 
+(defn- native-card-query-with-refs
+  "A native query with SQL `sql` and a `{{#id}}` card template tag for each of `card-ids`."
+  [sql & card-ids]
+  {:database (meta/id)
+   :type     :native
+   :native   {:query         sql
+              :template-tags (into {}
+                                   (for [card-id card-ids
+                                         :let    [tag-name (str "#" card-id)]]
+                                     [tag-name {:name tag-name, :display-name tag-name, :type :card, :card-id card-id}]))}})
+
+(defn- diamond-metadata-provider
+  "Card 4 references Cards 2 and 3, which both reference Card 1."
+  []
+  (lib.tu/metadata-provider-with-cards-for-queries
+   meta/metadata-provider
+   [(native-card-query-with-refs "SELECT 1")
+    (native-card-query-with-refs "SELECT * FROM {{#1}}" 1)
+    (native-card-query-with-refs "SELECT * FROM {{#1}}" 1)
+    (native-card-query-with-refs "SELECT * FROM {{#2}} JOIN {{#3}} ON true" 2 3)]))
+
+(defn- referenced-card-compiles
+  "Calls `thunk`, returning a map of Card ID to the number of times its query was compiled."
+  [thunk]
+  (let [compiled (atom [])
+        compile  (mt/original-fn #'qp.compile/compile)]
+    (mt/with-dynamic-fn-redefs [qp.compile/compile (fn [query]
+                                                     (swap! compiled conj (get-in query [:info :card-id]))
+                                                     (compile query))]
+      (thunk))
+    (frequencies @compiled)))
+
+(defn- value-for-card-tag [mp card-id]
+  (value-for-tag mp {:name (str "#" card-id), :display-name (str "#" card-id), :type :card, :card-id card-id} []))
+
+(deftest ^:parallel card-query-referenced-through-several-paths-test
+  (testing "A Card referenced through several paths is compiled once per query processor run"
+    (mt/with-test-user :rasta
+      (driver/with-driver :h2
+        (let [mp (diamond-metadata-provider)]
+          (mt/with-metadata-provider mp
+            (is (= {4 1, 3 1, 2 1, 1 1}
+                   (referenced-card-compiles #(is (= "SELECT * FROM (SELECT * FROM (SELECT 1)) JOIN (SELECT * FROM (SELECT 1)) ON true"
+                                                     (:query (value-for-card-tag mp 4)))))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-per-run-test
+  (testing "Separate query processor runs compile a referenced Card separately"
+    (mt/with-test-user :rasta
+      (driver/with-driver :h2
+        (let [mp (diamond-metadata-provider)]
+          (is (= {2 2, 1 2}
+                 (referenced-card-compiles
+                  (fn []
+                    (mt/with-metadata-provider mp (value-for-card-tag mp 2))
+                    (mt/with-metadata-provider mp (value-for-card-tag mp 2)))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-unused-outside-a-run-test
+  (testing "Outside a query processor run, every reference to a Card compiles it"
+    (mt/with-test-user :rasta
+      (driver/with-driver :h2
+        (let [mp (diamond-metadata-provider)]
+          (is (= {2 2, 1 2}
+                 (referenced-card-compiles
+                  (fn []
+                    (value-for-card-tag mp 2)
+                    (value-for-card-tag mp 2))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-per-user-test
+  (testing "The compiled query of a referenced Card is not shared between users, whose sandboxes and impersonation differ"
+    (driver/with-driver :h2
+      (let [mp (diamond-metadata-provider)]
+        (mt/with-metadata-provider mp
+          (is (= {2 2, 1 2}
+                 (referenced-card-compiles
+                  (fn []
+                    (mt/with-test-user :rasta (value-for-card-tag mp 2))
+                    (mt/with-test-user :lucky (value-for-card-tag mp 2))
+                    (mt/with-test-user :lucky (value-for-card-tag mp 2)))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-per-superuser-flag-test
+  (testing "The same user compiling a referenced Card inside `as-admin` does not reuse the compile made outside it"
+    (driver/with-driver :h2
+      (let [mp (diamond-metadata-provider)]
+        (mt/with-metadata-provider mp
+          (is (= {2 2, 1 2}
+                 (referenced-card-compiles
+                  (fn []
+                    (mt/with-test-user :rasta
+                      (value-for-card-tag mp 2)
+                      (request/as-admin (value-for-card-tag mp 2))
+                      (request/as-admin (value-for-card-tag mp 2))))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-per-compile-setting-test
+  (testing "A compile with parameters inlined or persisted models disabled does not reuse a compile made without"
+    (mt/with-test-user :rasta
+      (driver/with-driver :h2
+        (let [mp (diamond-metadata-provider)]
+          (mt/with-metadata-provider mp
+            (is (= {2 3, 1 3}
+                   (referenced-card-compiles
+                    (fn []
+                      (value-for-card-tag mp 2)
+                      (binding [driver/*compile-with-inline-parameters* true]
+                        (value-for-card-tag mp 2))
+                      (model-persistence/with-persisted-substituion-disabled
+                        (value-for-card-tag mp 2))))))))))))
+
+(deftest ^:parallel card-referenced-through-several-paths-compiled-once-per-compile-test
+  (testing "Compiling a query compiles each Card it references once, with no store or metadata provider cache bound"
+    (driver/with-driver :h2
+      (let [mp      (diamond-metadata-provider)
+            compile #(qp.compile/compile (lib/query mp (lib.metadata/card mp 4)))]
+        (testing "for a user"
+          (is (= {nil 1, 2 1, 3 1, 1 1}
+                 (referenced-card-compiles #(mt/with-test-user :rasta (compile))))))
+        (testing "with no user, as for a public link"
+          (is (= {nil 1, 2 1, 3 1, 1 1}
+                 (referenced-card-compiles compile))))))))
+
 (deftest ^:parallel card-query-test-2
   (mt/with-test-user :rasta
     (testing "Card query template tag generates native query for MBQL query"
       (driver/with-driver :h2
         (let [mbql-query   (lib.tu.macros/mbql-query venues
-                             {:database (meta/id)
-                              :filter   [:< [:field $price nil] 3]})
+                             {:filter [:< $price 3]})
               expected-sql (str "SELECT "
                                 "\"PUBLIC\".\"VENUES\".\"ID\" AS \"ID\", "
                                 "\"PUBLIC\".\"VENUES\".\"NAME\" AS \"NAME\", "
@@ -431,6 +588,7 @@
   (mt/with-test-user :rasta
     (testing "Persisted Models are substituted"
       ;; legacy test -- don't hardcode driver names in new tests going forward.
+      ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
       #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
       (mt/test-driver :postgres
         ;; TODO (Cam 7/16/25) -- rework this to use metadata providers -- we support model persisted info directly from
@@ -438,6 +596,7 @@
         (mt/with-persistence-enabled! [persist-models!]
           (let [mp         (mt/metadata-provider)
                 mbql-query (lib/query mp (lib.metadata/table mp (mt/id :categories)))]
+            ;; persist-models! and the persistence job machinery need real app-db rows
             #_{:clj-kondo/ignore [:discouraged-var]}
             (mt/with-temp [:model/Card model {:name          "model"
                                               :type          :model
@@ -468,7 +627,7 @@
                                                order by c_orig.id desc limit 3"
                                                    (u/the-id model))
                           tag-name         (format "#%d" (u/the-id model))]
-                      (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec (mt/db))
+                      (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
                                      [update-query])
                       (is (= [["Winery" "Winery from cached table"]
                               ["Wine Bar" "Wine Bar from cached table"]
@@ -503,7 +662,7 @@
                              :template-tags {"#1" {:id           "#1"
                                                    :name         "#1"
                                                    :display-name "#1"
-                                                   :type         "card"
+                                                   :type         :card
                                                    :card-id      1}}}
                   :database (meta/id)}])
             tag      {:name         "card-template-tag-test"
@@ -526,7 +685,80 @@
                  (:card-id exc-data))))
         (testing "tag"
           (is (= tag
-                 (:tag exc-data))))))))
+                 (:tag exc-data))))
+        (testing "error type"
+          (is (= :missing-required-parameter
+                 (:error_type (qp.catch-exceptions/exception-response e)))))))))
+
+(defn- reject-app-db-lookup
+  "Throw a real app DB error, the way a failed Toucan query does, without leaving the transaction aborted."
+  [& _]
+  (t2/with-transaction [_conn]
+    (t2/query {:select [:no_such_column] :from [(t2/table-name :model/Field)]})))
+
+(defn- card-tag
+  "A `:card` template tag for Card 1."
+  []
+  {:name "#1", :display-name "#1", :type :card, :card-id 1})
+
+(defn- thrown-by
+  "Call `thunk` and return the exception it throws."
+  [thunk]
+  (try
+    (thunk)
+    nil
+    (catch Throwable e
+      e)))
+
+(defn- error-type
+  "The `:error_type` that the QP gives to a client for the exception `e`."
+  [e]
+  (:error_type (qp.catch-exceptions/exception-response e)))
+
+(deftest ^:parallel app-db-failure-in-persisted-cache-check-is-internal-test
+  (testing "An app DB failure while Metabase resolves a referenced question is an internal error, not a parameter error"
+    (mt/with-test-user :rasta
+      (let [mp (lib.tu/metadata-provider-with-cards-for-queries
+                meta/metadata-provider
+                [{:database (meta/id), :type :native, :native {:query "SELECT 1"}}])
+            e  (mt/with-dynamic-fn-redefs [qp.persistence/can-substitute?                       (constantly true)
+                                           params.values/persisted-cache-allowed-for-current-user? reject-app-db-lookup]
+                 (thrown-by #(value-for-tag mp (card-tag) [])))]
+        (is (= :qp (error-type e)))
+        (testing "the chain still says which question failed"
+          (is (some #(= {:card-query-error? true, :card-id 1}
+                        (select-keys (ex-data %) [:card-query-error? :card-id]))
+                    (u/full-exception-chain e))))))))
+
+(deftest ^:parallel app-db-failure-in-card-lookup-is-internal-test
+  (testing "An app DB failure while the QP loads a referenced question is an internal error, not a parameter error"
+    (mt/with-test-user :rasta
+      (let [fetch-card (fn [& _]
+                         (try
+                           (reject-app-db-lookup)
+                           (catch Exception e
+                             (throw (ex-info "Error fetching metadata with spec" {} e)))))
+            e          (mt/with-dynamic-fn-redefs [lib.metadata/card fetch-card]
+                         (thrown-by #(value-for-tag (card-tag) [])))]
+        (is (= :qp (error-type e)))))))
+
+(deftest ^:parallel untyped-value-parse-error-stays-invalid-parameter-test
+  (testing "A value that does not parse is still a parameter error"
+    (let [e (thrown-by #(query->params-map
+                         {:native        "SELECT {{n}}"
+                          :template-tags {"n" {:id "n-tag", :name "n", :display-name "N", :type :number}}
+                          :parameters    [{:type :number, :target [:variable [:template-tag "n"]], :value "abc"}]}))]
+      (is (= :invalid-parameter (error-type e))))))
+
+(deftest ^:parallel typed-cause-keeps-its-type-test
+  (testing "A cause with its own `:type` keeps it, also when a SQLException is below it"
+    (let [e (mt/with-dynamic-fn-redefs [lib.metadata/card (fn [& _]
+                                                            (throw (ex-info "x"
+                                                                            {:type :missing-required-parameter}
+                                                                            (SQLException. "y"))))]
+              (thrown-by #(value-for-tag (card-tag) [])))]
+      (is (= :missing-required-parameter (:type (ex-data e))))
+      (is (= :missing-required-parameter (error-type e))))))
 
 (deftest ^:synchronized card-query-permissions-test
   (testing "We should be able to run a query referenced via a template tag if we have perms for the Card in question (#12354)"
@@ -619,13 +851,13 @@
                                            :content "venues WHERE price = 4"}]})
           query (-> (lib/native-query mp "SELECT * FROM {{snippet:expensive_venues}}")
                     ;; force unnormalized snippet names
-                    (lib/update-query-stage 0 assoc :template-tags {"snippet:expensive_venues" {:type         :snippet
-                                                                                                :name         "snippet:expensive_venues"
-                                                                                                :display-name "Expensive Venues"
-                                                                                                :snippet-name "expensive_venues"
-                                                                                                :snippet-id   1}}))]
-      (is (=  {"snippet: expensive_venues" (lib/parsed-referenced-query-snippet-param 1 "venues WHERE price = 4")}
-              (params.values/stage->params-map query (lib/query-stage query -1)))))))
+                    (lib/update-query-stage 0 assoc :template-tags [{:type         :snippet
+                                                                     :name         "snippet:expensive_venues"
+                                                                     :display-name "Expensive Venues"
+                                                                     :snippet-name "expensive_venues"
+                                                                     :snippet-id   1}]))]
+      (is (= {"snippet: expensive_venues" (lib/parsed-referenced-query-snippet-param 1 "venues WHERE price = 4")}
+             (params.values/stage->params-map query (lib/query-stage query -1)))))))
 
 (deftest ^:parallel table-tag-test
   (testing "Table template tag produces a ReferencedTableQuery"
@@ -697,17 +929,20 @@
            (query->params-map query))))))
 
 (deftest ^:parallel dont-be-too-strict-test
-  (testing "values-for-tag should allow unknown keys (used only by FE) (#13868)"
-    (testing "\nUnknown key 'filteringParameters'"
+  (testing "values-for-tag should allow the extra keys the FE sends along (#13868)"
+    ;; `:filteringParameters` used to stand in for "some key the FE tacked on". Template tags and parameters are
+    ;; closed schemas now, and the request decoder drops whatever they do not declare before a query gets here, so
+    ;; the keys that actually have to survive are the *declared* ones nothing in this code path reads.
+    (testing "\nExtra declared key 'id'"
       (testing "in tag"
         (is (= "2"
                (value-for-tag
-                {:name                "id"
-                 :display-name        "ID"
-                 :type                :text
-                 :required            true
-                 :default             "100"
-                 :filteringParameters "222b245f"}
+                {:name         "id"
+                 :display-name "ID"
+                 :type         :text
+                 :required     true
+                 :default      "100"
+                 :id           "222b245f"}
                 [{:type   :category
                   :target [:variable [:template-tag "id"]]
                   :value  "2"}]))))
@@ -719,10 +954,10 @@
                  :type         :text
                  :required     true
                  :default      "100"}
-                [{:type                :category
-                  :target              [:variable [:template-tag "id"]]
-                  :value               "2"
-                  :filteringParameters "222b245f"}])))))))
+                [{:type   :category
+                  :target [:variable [:template-tag "id"]]
+                  :value  "2"
+                  :id     "222b245f"}])))))))
 
 (deftest ^:parallel parse-card-include-parameters-test
   (testing "Parsing a Card reference should return a `ReferencedCardQuery` record that includes its parameters (#12236)"
@@ -760,7 +995,7 @@
                                    :name         "filter"
                                    :display-name "Filter"
                                    :type         :dimension
-                                   :dimension    [:field (meta/id :products :category) nil]
+                                   :field-id     (meta/id :products :category)
                                    :widget-type  :category
                                    :default      ["Gizmo" "Gadget"]
                                    :required     true}}
@@ -799,7 +1034,7 @@
                                    :name         "filter"
                                    :display-name "Filter"
                                    :type         :dimension
-                                   :dimension    [:field (meta/id :products :category) nil]
+                                   :field-id     (meta/id :products :category)
                                    :widget-type  :category
                                    :default      ["Gizmo" "Gadget"]}}
                   :parameters    [{:type    :string/=
@@ -834,7 +1069,7 @@
                                               :display-name "Checkin Date"
                                               :type         :dimension
                                               :widget-type  :date/all-options
-                                              :dimension    [:field (meta/id :checkins :date) nil]}}
+                                              :field-id     (meta/id :checkins :date)}}
               :parameters    [{:type   :date/range
                                :target [:dimension [:template-tag "checkin_date"]]
                                :value  "2015-01-01~2016-09-01"}
@@ -854,7 +1089,7 @@
                                    :name         "filter"
                                    :display-name "Filter"
                                    :type         :dimension
-                                   :dimension    [:field (meta/id :products :category) nil]
+                                   :field-id     (meta/id :products :category)
                                    :widget-type  :category}}
                   :parameters    [{:type    :string/=
                                    :id      "abc123"
@@ -916,7 +1151,7 @@
 (deftest ^:parallel handle-dashboard-parameters-without-values-test
   (testing "dash params for a template tag may have no :value or :default (#38012)"
     (let [template-tags {"createdAt" {:type         :dimension
-                                      :dimension    [:field (meta/id :orders :created-at) nil]
+                                      :field-id     (meta/id :orders :created-at)
                                       :name         "createdAt"
                                       :id           "4636d745-1467-4a70-ba20-2a08069d77ff"
                                       :display-name "CreatedAt"

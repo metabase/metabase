@@ -2,6 +2,7 @@ import type { ColorName } from "metabase/ui/colors";
 import type {
   CardType,
   Collection,
+  CollectionAuthorityLevel,
   CollectionItemModel,
   CollectionType,
   IconName,
@@ -19,13 +20,16 @@ export type IconModel =
   | "transform"
   | "user"
   | "nativequerysnippet"
-  | "pythonlibrary";
+  | "pythonlibrary"
+  | "glossary"
+  | "dataapp"
+  | "transformtest";
 
 export type ObjectWithModel = {
-  id?: unknown;
+  id?: number | string;
   model: IconModel;
-  authority_level?: "official" | string | null;
-  collection_authority_level?: "official" | string | null;
+  authority_level?: CollectionAuthorityLevel;
+  collection_authority_level?: CollectionAuthorityLevel;
   moderated_status?: "verified" | string | null;
   display?: VisualizationDisplay | null;
   type?: CollectionType | CardType;
@@ -59,6 +63,11 @@ export const modelIconMap: Record<IconModel, IconName> = {
   transform: "transform",
   user: "person",
   pythonlibrary: "code_block",
+  glossary: "glossary",
+  exploration: "telescope",
+  dataapp: "app",
+  "data-app": "app",
+  transformtest: "test_tube",
 };
 
 export type IconData = {

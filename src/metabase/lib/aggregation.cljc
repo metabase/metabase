@@ -1,5 +1,4 @@
 (ns metabase.lib.aggregation
-  {:clj-kondo/ignore [:unused-excluded-var]}
   (:refer-clojure :exclude [count distinct max min select-keys mapv empty? not-empty #?(:clj doseq) #?(:clj for)])
   (:require
    [clojure.string :as str]
@@ -44,10 +43,15 @@
 (mu/defn resolve-aggregation-by-name :- ::lib.schema.aggregation/aggregation
   "Attempt to find an aggregation with `ag-name`. This is mostly for dealing with super broken `:field` refs in
   parameters that do stuff like `[:field \"count\" nil]` inside [[metabase.lib.field.resolution]]."
-  ([query stage-number ag-name]
+  ([query        :- ::lib.schema/query
+    stage-number :- :int
+    ag-name      :- :string]
    (resolve-aggregation-by-name query stage-number (aggregations query stage-number) ag-name))
 
-  ([query stage-number ags ag-name :- :string]
+  ([query        :- ::lib.schema/query
+    stage-number :- :int
+    ags          :- [:maybe [:sequential ::lib.schema.aggregation/aggregation]]
+    ag-name      :- :string]
    ;; PERF: Index these by name on the stage?
    (m/find-first
     (fn [aggregation]
@@ -161,10 +165,38 @@
     :cum-count   "count"
     :count-where "count_where"))
 
+;;; -------- Field.settings → aggregation inheritance policy (see #83416) --------
+;;;
+;;; Field.settings is a grab-bag — value-formatting (currency, decimals, date style…), per-row cell
+;;; behavior (view_as:link, click_behavior), and cell-generic layout (show_mini_bar, text_align). Only
+;;; a subset makes sense to flow into an aggregation.
+
+(def ^:private cell-generic-settings-keys
+  "Pure cell-level visual settings — meaningful for any aggregation that produces a cell."
+  #{:show_mini_bar :text_wrapping :text_align})
+
+(def ^:private value-formatting-settings-keys
+  "Settings that describe how the field's own values are rendered — number and date formatting plus
+  cell-generic layout. Safe to inherit for aggregations whose output IS a value of the operand's type
+  (sum/avg/max/min/median/stddev/cum-sum/sum-where/percentile).
+
+  Anything outside the number-formatting, date-formatting, and cell-generic categories is dropped. In
+  particular, per-row cell behavior (view_as:link templates, click_behavior) can't resolve against an
+  aggregated row (#83416)."
+  (into cell-generic-settings-keys
+        [;; number formatting
+         :number_style :currency :currency_style :currency_position :currency_in_header
+         :number_separators :decimals :scale :prefix :suffix
+         :duration_unit :duration_style :duration_precision
+         ;; date/time formatting (only meaningful when the aggregation preserves datetime: min/max/median)
+         :date_style :date_separator :date_abbreviate :time_enabled :time_style]))
+
 (defmethod lib.metadata.calculation/metadata-method ::quantity-aggregation
   [query stage-number clause]
-  (assoc ((get-method lib.metadata.calculation/metadata-method ::aggregation) query stage-number clause)
-         :semantic-type :type/Quantity))
+  (let [base ((get-method lib.metadata.calculation/metadata-method ::aggregation) query stage-number clause)]
+    (-> (dissoc base :settings)
+        (m/assoc-some :settings (not-empty (select-keys (:settings base) cell-generic-settings-keys)))
+        (assoc :semantic-type :type/Quantity))))
 
 (lib.hierarchy/derive ::quantity-aggregation ::aggregation)
 (lib.hierarchy/derive ::count-aggregation ::quantity-aggregation)
@@ -250,9 +282,21 @@
   [_query _stage-number _clause]
   "percentile")
 
+(defn- without-duration-style
+  "Removes the duration number style from settings, for an aggregation whose result is not a duration."
+  [settings]
+  (cond-> settings
+    (= (:number_style settings) "duration")
+    (dissoc :number_style :duration_unit :duration_style :duration_precision)))
+
+(defmethod lib.metadata.calculation/metadata-method :var
+  [query stage-number clause]
+  (let [base ((get-method lib.metadata.calculation/metadata-method ::no-semantic-type) query stage-number clause)]
+    (-> (dissoc base :settings)
+        (m/assoc-some :settings (not-empty (without-duration-style (:settings base)))))))
+
 (lib.hierarchy/derive ::no-semantic-type ::aggregation)
-(doseq [tag [:percentile :var]]
-  (lib.hierarchy/derive tag ::no-semantic-type))
+(lib.hierarchy/derive :var ::no-semantic-type)
 
 ;; The default preserves the semantic type.
 ;; But for ::no-semantic-type we should drop
@@ -261,6 +305,24 @@
   [query stage-number clause]
   (dissoc ((get-method lib.metadata.calculation/metadata-method ::aggregation) query stage-number clause)
           :semantic-type))
+
+(mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
+  "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
+  absent. It does not check whether the driver supports the type."
+  [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
+  (get (lib.options/options clause) :percentile-type :continuous))
+
+(lib.hierarchy/derive :percentile ::aggregation)
+
+;; A continuous `:percentile` drops the semantic type, as it did before the `:percentile-type` option existed. A
+;; discrete `:percentile` returns an actual value of the column, so it keeps the semantic type, like `:min`. `:median`
+;; is not handled here: it keeps the semantic type whatever its percentile type.
+(defmethod lib.metadata.calculation/metadata-method :percentile
+  [query stage-number clause]
+  (let [parent (case (percentile-type clause)
+                 :discrete   ::aggregation
+                 :continuous ::no-semantic-type)]
+    ((get-method lib.metadata.calculation/metadata-method parent) query stage-number clause)))
 
 ;;; we don't currently have sophisticated logic for generating nice display names for filter clauses.
 ;;;
@@ -299,12 +361,12 @@
 (defmethod lib.metadata.calculation/metadata-method ::aggregation
   [query stage-number [_tag _opts first-arg :as clause]]
   (merge
-   ;; flow the `:options` from the field we're aggregating. This is important, for some reason.
-   ;; See [[metabase.query-processor.aggregation-test/field-settings-for-aggregate-fields-test]]
+   ;; Flow :semantic-type and value-formatting :settings from the aggregated-over field; drop per-row cell
+   ;; behavior and other categories that can't apply to an aggregated row.
    (when first-arg
-     ;; This might be an inner aggregation expression without an ident of its own, but that's fine since we're only
-     ;; here for its type!
-     (select-keys (lib.metadata.calculation/metadata query stage-number first-arg) [:settings :semantic-type]))
+     (let [col (lib.metadata.calculation/metadata query stage-number first-arg)]
+       (m/assoc-some (select-keys col [:semantic-type])
+                     :settings (not-empty (select-keys (:settings col) value-formatting-settings-keys)))))
    ((get-method lib.metadata.calculation/metadata-method :default) query stage-number clause)))
 
 (lib.common/defop count       [] [x])
@@ -338,7 +400,8 @@
 
 (mu/defn aggregate :- ::lib.schema/query
   "Adds an aggregation to query."
-  ([query aggregable]
+  ([query      :- ::lib.schema/query
+    aggregable :- ::aggregable]
    (aggregate query -1 aggregable))
 
   ([query        :- ::lib.schema/query
@@ -351,27 +414,34 @@
 
 (mu/defn aggregations :- [:maybe [:sequential ::lib.schema.aggregation/aggregation]]
   "Get the aggregations in a given stage of a query."
-  ([query]
+  ([query :- ::lib.schema/query]
    (aggregations query -1))
 
   ([query        :- ::lib.schema/query
     stage-number :- :int]
    (not-empty (:aggregation (lib.util/query-stage query stage-number)))))
 
+(mu/defn aggregation-column :- ::lib.metadata.calculation/column-metadata-with-source
+  "Given an `aggregation-clause` from [[aggregations]], returns the column it produces, with the name its result column
+  gets before the stage deduplicates its column names."
+  [query              :- ::lib.schema/query
+   stage-number       :- :int
+   aggregation-clause :- ::lib.schema.aggregation/aggregation]
+  (let [metadata (lib.metadata.calculation/metadata query stage-number aggregation-clause)]
+    (-> metadata
+        (u/assoc-default :effective-type (or (:base-type metadata) :type/*))
+        (assoc :lib/source      :source/aggregations
+               :lib/source-uuid (lib.options/uuid aggregation-clause)))))
+
 (mu/defn aggregations-metadata :- [:maybe [:sequential ::lib.metadata.calculation/column-metadata-with-source]]
   "Get metadata about the aggregations in a given stage of a query."
-  ([query]
+  ([query :- ::lib.schema/query]
    (aggregations-metadata query -1))
 
   ([query        :- ::lib.schema/query
     stage-number :- :int]
    (some->> (not-empty (:aggregation (lib.util/query-stage query stage-number)))
-            (into [] (map (fn [aggregation]
-                            (let [metadata (lib.metadata.calculation/metadata query stage-number aggregation)]
-                              (-> metadata
-                                  (u/assoc-default :effective-type (or (:base-type metadata) :type/*))
-                                  (assoc :lib/source      :source/aggregations
-                                         :lib/source-uuid (lib.options/uuid aggregation))))))))))
+            (into [] (map #(aggregation-column query stage-number %))))))
 
 (mr/def ::operator-with-columns
   [:merge
@@ -398,7 +468,7 @@
 (mu/defn available-aggregation-operators :- [:maybe [:sequential ::operator-with-columns]]
   "Returns the available aggregation operators for the stage with `stage-number` of `query`.
   If `stage-number` is omitted, uses the last stage."
-  ([query]
+  ([query :- ::lib.schema/query]
    (available-aggregation-operators query -1))
 
   ([query :- ::lib.schema/query
@@ -426,22 +496,6 @@
                   (map #(assoc % :lib/type :operator/aggregation)))
             lib.schema.aggregation/aggregation-operators)))))
 
-(mu/defn aggregation-clause :- ::lib.schema.aggregation/aggregation
-  "Returns a standalone aggregation clause for an `aggregation-operator` and
-  a `column`.
-  For aggregations requiring an argument `column` is mandatory, otherwise
-  it is optional."
-  ([aggregation-operator :- ::lib.schema.aggregation/operator]
-   (if-not (:requires-column? aggregation-operator)
-     (lib.options/ensure-uuid [(:short aggregation-operator) {}])
-     (throw (ex-info (lib.util/format "aggregation operator %s requires an argument"
-                                      (:short aggregation-operator))
-                     {:aggregation-operator aggregation-operator}))))
-
-  ([aggregation-operator :- ::lib.schema.aggregation/operator
-    column]
-   (lib.options/ensure-uuid [(:short aggregation-operator) {} (lib.common/->op-arg column)])))
-
 (mr/def ::selected-operator-with-columns
   [:merge
    ::lib.schema.aggregation/operator
@@ -449,16 +503,44 @@
     [:columns {:optional true} [:sequential ::lib.schema.metadata/column]]
     [:selected? {:optional true} :boolean]]])
 
+(mu/defn aggregation-clause :- ::lib.schema.aggregation/aggregation
+  "Returns a standalone aggregation clause for an `aggregation-operator` and
+  a `column`.
+  For aggregations requiring an argument `column` is mandatory, otherwise
+  it is optional."
+  ([aggregation-operator :- ::selected-operator-with-columns]
+   (if-not (:requires-column? aggregation-operator)
+     (lib.options/ensure-uuid [(:short aggregation-operator) {}])
+     (throw (ex-info (lib.util/format "aggregation operator %s requires an argument"
+                                      (:short aggregation-operator))
+                     {:aggregation-operator aggregation-operator}))))
+
+  ([aggregation-operator :- ::selected-operator-with-columns
+    column                :- :metabase.lib.common/op-arg]
+   (lib.options/ensure-uuid [(:short aggregation-operator) {} (lib.common/->op-arg column)])))
+
+(defn discrete-percentile?
+  "Whether `clause` is a `:percentile` or `:median` clause with the `:discrete` percentile type."
+  [clause]
+  (boolean (and (lib.util/clause-of-type? clause #{:median :percentile})
+                (= (percentile-type clause) :discrete))))
+
 (mu/defn selected-aggregation-operators :- [:maybe [:sequential ::selected-operator-with-columns]]
-  "Mark the operator and the column (if any) in `agg-operators` selected by `agg-clause`."
+  "Mark the operator and the column (if any) in `agg-operators` selected by `agg-clause`. No operator is marked for a
+  discrete `:median`."
   [agg-operators :- [:maybe [:sequential ::operator-with-columns]]
-   agg-clause]
+   agg-clause    :- ::lib.schema.aggregation/aggregation]
   (when (seq agg-operators)
-    (let [[op _ agg-col] agg-clause
-          agg-temporal-unit (-> agg-col lib.options/options :temporal-unit)]
+    (let [[op _ agg-col]    agg-clause
+          agg-temporal-unit (-> agg-col lib.options/options :temporal-unit)
+          ;; [[aggregation-clause]] builds a clause with empty options, so picking a column for the `:median`
+          ;; operator would turn a discrete median into a continuous one. With no operator selected, the FE edits
+          ;; the clause as a custom expression instead.
+          selected-op       (when-not (discrete-percentile? agg-clause)
+                              op)]
       (mapv (fn [agg-op]
               (cond-> agg-op
-                (= (:short agg-op) op)
+                (= (:short agg-op) selected-op)
                 (-> (assoc :selected? true)
                     (m/update-existing
                      :columns
@@ -482,7 +564,8 @@
     (-> (lib/query ...)
         (lib/aggregate (lib/avg ...))
         (as-> <> (lib/order-by <> (lib/aggregation-ref <> 0))))"
-  ([query ag-index]
+  ([query    :- ::lib.schema/query
+    ag-index :- nat-int?]
    (aggregation-ref query -1 ag-index))
 
   ([query        :- ::lib.schema/query
@@ -530,7 +613,7 @@
 
 (mu/defn remove-all-aggregations :- ::lib.schema/query
   "Remove all aggregations from a query stage."
-  ([query]
+  ([query :- ::lib.schema/query]
    (remove-all-aggregations query -1))
 
   ([query        :- ::lib.schema/query

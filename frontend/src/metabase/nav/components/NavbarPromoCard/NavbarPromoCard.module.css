@@ -3,15 +3,11 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--mb-color-brand);
+  color: var(--mb-color-core-brand);
 }
 
 .DismissIconButtonWrapper {
-  color: var(--mb-color-text-tertiary);
-}
-
-.DismissIconButtonWrapper:hover {
-  color: var(--mb-color-text-secondary);
+  composes: textSecondaryHoverPrimary from "style";
 }
 
 .Body {

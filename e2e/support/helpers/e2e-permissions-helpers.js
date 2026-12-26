@@ -7,12 +7,6 @@ export function selectSidebarItem(item) {
   cy.findAllByRole("menuitem").contains(item).click();
 }
 
-export function assertSidebarItems(items) {
-  cy.findAllByRole("menuitem").each(($menuItem, index) =>
-    cy.wrap($menuItem).should("have.text", items[index]),
-  );
-}
-
 export function modifyPermission(
   item,
   permissionIndex,
@@ -28,10 +22,8 @@ export function modifyPermission(
         cy.findByRole("switch")
           .as("toggle")
           .then(($el) => {
-            if (
-              $el.attr("aria-checked") !== shouldPropagateToChildren.toString()
-            ) {
-              cy.get("@toggle").click();
+            if ($el.prop("checked") !== shouldPropagateToChildren) {
+              cy.get("@toggle").click({ force: true });
             }
           });
       }
@@ -66,16 +58,6 @@ export function assertPermissionTable(rows) {
     getPermissionRowPermissions(item).each(($permissionEl, index) => {
       cy.wrap($permissionEl).should("have.text", permissions[index]);
     });
-  });
-}
-
-export function assertPermissionOptions(options) {
-  popover().within(() => {
-    cy.findAllByRole("option")
-      .should("have.length", options.length)
-      .each(($accessEl, index) => {
-        cy.wrap($accessEl).findByText(options[index]);
-      });
   });
 }
 
@@ -118,7 +100,7 @@ export function savePermissions() {
 
 export function selectImpersonatedAttribute(attribute) {
   cy.findByRole("dialog").within(() => {
-    cy.findByRole("textbox", { name: "User attribute" }).click();
+    cy.findByRole("combobox", { name: "User attribute" }).click();
   });
 
   popover().findByText(attribute).click();

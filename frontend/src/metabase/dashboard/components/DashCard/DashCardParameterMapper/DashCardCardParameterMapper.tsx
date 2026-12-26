@@ -1,6 +1,9 @@
+import { useMemo } from "react";
 import { t } from "ttag";
 
 import { isActionDashCard } from "metabase/actions/utils";
+import { skipToken } from "metabase/api";
+import { useListMetricDimensionsQuery } from "metabase/api/metric";
 import {
   getDashcardParameterMappingOptions,
   getEditingParameter,
@@ -18,17 +21,19 @@ import type { State } from "metabase/redux/store";
 import { getIsRecentlyAutoConnectedDashcard } from "metabase/redux/undo";
 import { Box, Flex, Icon, Text, Transition } from "metabase/ui";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
-import { getMobileHeight } from "metabase/visualizations/shared/utils/sizes";
+import { getMobileHeight } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import { isDateParameter } from "metabase-lib/v1/parameters/utils/parameter-type";
 import { isParameterVariableTarget } from "metabase-lib/v1/parameters/utils/targets";
 import type {
   Card,
   DashboardCard,
+  MetricDimension,
   Parameter,
   ParameterTarget,
   VirtualCard,
 } from "metabase-types/api";
+import { isStructuredDimensionTarget } from "metabase-types/guards";
 
 import { DashCardCardParameterMapperContent } from "./DashCardCardParameterMapperContent";
 import S from "./DashCardParameterMapper.module.css";
@@ -79,18 +84,42 @@ export function DashCardCardParameterMapper({
   editingParameterInlineDashcard,
   compact,
 }: DashcardCardParameterMapperProps) {
+  const metricId = card.type === "metric" ? card.id : undefined;
+  const isMetric = metricId != null;
+  const { data: metricDimensionsData } = useListMetricDimensionsQuery(
+    isMetric ? { metricId } : skipToken,
+  );
+  const offeredMappingOptions = useMemo(() => {
+    return isMetric
+      ? getMetricMappingOptions(
+          mappingOptions,
+          metricDimensionsData?.added ?? [],
+        )
+      : mappingOptions;
+  }, [isMetric, mappingOptions, metricDimensionsData?.added]);
+  const findSelectedMappingOption = (options: ParameterMappingOption[]) =>
+    getMappingOptionByTarget(
+      options,
+      target,
+      question,
+      editingParameter ?? undefined,
+    );
+  // A metric card can be mapped to a column that is not one of the metric's dimensions, such as one
+  // whose dimension was removed. The filter still applies to the card, so the column is still shown.
+  const selectedMappingOption =
+    findSelectedMappingOption(offeredMappingOptions) ??
+    (isMetric ? findSelectedMappingOption(mappingOptions) : undefined);
+  const visibleMappingOptions = useMemo(() => {
+    return selectedMappingOption &&
+      !offeredMappingOptions.includes(selectedMappingOption)
+      ? [...offeredMappingOptions, selectedMappingOption]
+      : offeredMappingOptions;
+  }, [offeredMappingOptions, selectedMappingOption]);
   const isQuestion = isQuestionDashCard(dashcard);
   const hasSeries = isQuestion && dashcard.series && dashcard.series.length > 0;
   const isAction = isActionDashCard(dashcard);
-  const isDisabled = mappingOptions.length === 0 || isAction;
+  const isDisabled = visibleMappingOptions.length === 0 || isAction;
   const isNative = isQuestion && isNativeDashCard(dashcard);
-
-  const selectedMappingOption = getMappingOptionByTarget(
-    mappingOptions,
-    target,
-    question,
-    editingParameter ?? undefined,
-  );
 
   const layoutHeight = isMobile
     ? getMobileHeight(dashcard.card.display, dashcard.size_y)
@@ -116,7 +145,7 @@ export function DashCardCardParameterMapper({
       w="100%"
       pos="relative"
       my={!isMobile && dashcard.size_y < 2 ? "0" : "0.5rem"}
-      py="lg"
+      py="xl"
     >
       {hasSeries && (
         <Box maw="100px" mb="sm" fz="0.83em" className={S.CardLabel}>
@@ -130,7 +159,7 @@ export function DashCardCardParameterMapper({
         dashcard={dashcard}
         question={question}
         editingParameter={editingParameter}
-        mappingOptions={mappingOptions}
+        mappingOptions={visibleMappingOptions}
         isQuestion={isQuestion}
         editingParameterInlineDashcard={editingParameterInlineDashcard}
         card={card}
@@ -164,11 +193,11 @@ export function DashCardCardParameterMapper({
               <Icon name="sparkles" size="16" />
               <Text
                 component="span"
-                ml="xs"
+                ml="xxs"
                 fw="bold"
                 fz="sm"
                 lh={1}
-                color="text-tertiary"
+                c="text-secondary"
               >{t`Auto-connected`}</Text>
             </Flex>
           );
@@ -180,6 +209,43 @@ export function DashCardCardParameterMapper({
         )}
     </Flex>
   );
+}
+
+function getMetricMappingOptions(
+  mappingOptions: ParameterMappingOption[],
+  dimensions: MetricDimension[],
+): ParameterMappingOption[] {
+  const optionByFieldId = new Map<number, ParameterMappingOption>();
+  for (const option of mappingOptions) {
+    if (!isStructuredDimensionTarget(option.target)) {
+      continue;
+    }
+    const fieldReference = option.target[1];
+    if (
+      fieldReference[0] === "field" &&
+      typeof fieldReference[1] === "number" &&
+      !optionByFieldId.has(fieldReference[1])
+    ) {
+      optionByFieldId.set(fieldReference[1], option);
+    }
+  }
+
+  return dimensions.flatMap((dimension) => {
+    for (const source of dimension.sources ?? []) {
+      const mappingOption = optionByFieldId.get(source["field-id"]);
+      if (mappingOption) {
+        return [
+          {
+            name: dimension.display_name,
+            icon: mappingOption.icon,
+            isForeign: false,
+            target: mappingOption.target,
+          },
+        ];
+      }
+    }
+    return [];
+  });
 }
 
 export const DashCardCardParameterMapperConnected = connect(mapStateToProps)(

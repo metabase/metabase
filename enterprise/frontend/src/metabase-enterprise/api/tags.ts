@@ -3,6 +3,7 @@ import type { TagDescription } from "@reduxjs/toolkit/query";
 import type { TagType } from "metabase/api/tags";
 import {
   TAG_TYPES,
+  invalidateRemoteSyncContentTags,
   provideCollectionTags,
   provideDatabaseTags,
   provideFieldListTags,
@@ -10,22 +11,39 @@ import {
   provideUserTags,
 } from "metabase/api/tags";
 import {
+  type ActionDependencyNode,
+  type ActionTest,
+  type ActionTestDependencyNode,
   type CardDependencyNode,
+  type CardTest,
+  type CardTestDependencyNode,
   DEPENDENCY_TYPES,
   type DashboardDependencyNode,
+  type DataAppDependencyNode,
+  type DataTestRun,
   type DependencyGraph,
   type DependencyNode,
   type DocumentDependencyNode,
   type MeasureDependencyNode,
+  type MeasureTest,
+  type MeasureTestDependencyNode,
   type PythonLibrary,
   type SandboxDependencyNode,
   type SegmentDependencyNode,
+  type SegmentTest,
+  type SegmentTestDependencyNode,
+  type Session,
   type SnippetDependencyNode,
   type SourceReplacementRun,
   type SupportAccessGrant,
   type TableDependencyNode,
+  type TestFixture,
+  type TestFixtureDependencyNode,
+  type TestFixtureId,
+  type TestSuite,
   type TransformDependencyNode,
-  type Workspace,
+  type TransformTest,
+  type TransformTestDependencyNode,
 } from "metabase-types/api";
 
 export const ENTERPRISE_TAG_TYPES = [
@@ -36,22 +54,30 @@ export const ENTERPRISE_TAG_TYPES = [
   "sandbox",
   "git-tree",
   "git-file-content",
-  "collection-dirty-entities",
-  "collection-is-dirty",
   "remote-sync-branches",
-  "remote-sync-current-task",
-  "remote-sync-has-remote-changes",
   "source-replacement-run",
   "python-transform-library",
   "support-access-grant",
   "support-access-grant-current",
   "library-collection",
   "ai-controls-permissions",
+  "ai-controls-mcp-permissions",
   "ai-controls-usage-instance-limit",
   "ai-controls-usage-group-limits",
   "ai-controls-usage-tenant-limits",
   "data-complexity-scores",
-  "workspace",
+  "security-advisory",
+  "security-health-check",
+  "session",
+  "transform-test",
+  "card-test",
+  "segment-test",
+  "action-test",
+  "measure-test",
+  "test-fixture",
+  "data-test-run",
+  "test-suite",
+  "test-suite-run",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];
@@ -80,6 +106,18 @@ export function invalidateTags(
   tags: TagDescription<EnterpriseTagType>[],
 ): TagDescription<EnterpriseTagType>[] {
   return !error ? tags : [];
+}
+
+export function invalidateEnterpriseRemoteSyncContentTags(): TagDescription<EnterpriseTagType>[] {
+  return [
+    ...invalidateRemoteSyncContentTags(),
+    tag("transform-job"),
+    tag("python-transform-library"),
+  ];
+}
+
+export function provideMfaStatusTags(): TagDescription<EnterpriseTagType>[] {
+  return [tag("mfa-status")];
 }
 
 export function providePythonLibraryTags(
@@ -187,6 +225,48 @@ function provideMeasureDependencyNodeTags(
   ];
 }
 
+function provideActionDependencyNodeTags(
+  node: ActionDependencyNode,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("action", node.id),
+    ...(node.data.creator != null ? provideUserTags(node.data.creator) : []),
+    ...(node.data.collection != null
+      ? provideCollectionTags(node.data.collection)
+      : []),
+  ];
+}
+
+function provideDataAppDependencyNodeTags(
+  node: DataAppDependencyNode,
+): TagDescription<EnterpriseTagType>[] {
+  // the data app endpoints tag apps by their slug, not their id
+  return [idTag("data-app", node.data.name)];
+}
+
+function provideSavedTestDependencyNodeTags(
+  node:
+    | TransformTestDependencyNode
+    | CardTestDependencyNode
+    | SegmentTestDependencyNode
+    | MeasureTestDependencyNode
+    | ActionTestDependencyNode,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag(node.type, node.id),
+    ...(node.data.creator != null ? provideUserTags(node.data.creator) : []),
+  ];
+}
+
+function provideTestFixtureDependencyNodeTags(
+  node: TestFixtureDependencyNode,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("test-fixture", node.id),
+    ...(node.data.creator != null ? provideUserTags(node.data.creator) : []),
+  ];
+}
+
 export function provideDependencyNodeTags(
   node: DependencyNode,
 ): TagDescription<EnterpriseTagType>[] {
@@ -209,6 +289,18 @@ export function provideDependencyNodeTags(
       return provideSegmentDependencyNodeTags(node);
     case "measure":
       return provideMeasureDependencyNodeTags(node);
+    case "action":
+      return provideActionDependencyNodeTags(node);
+    case "data-app":
+      return provideDataAppDependencyNodeTags(node);
+    case "transform-test":
+    case "card-test":
+    case "segment-test":
+    case "measure-test":
+    case "action-test":
+      return provideSavedTestDependencyNodeTags(node);
+    case "test-fixture":
+      return provideTestFixtureDependencyNodeTags(node);
   }
 }
 
@@ -240,6 +332,18 @@ export function provideSupportAccessGrantListTags(
   ];
 }
 
+export function provideSessionTags(
+  session: Session,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("session", session.id), ...provideUserTags(session.user)];
+}
+
+export function provideSessionListTags(
+  sessions: Session[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("session"), ...sessions.flatMap(provideSessionTags)];
+}
+
 export function provideSourceReplacementRunTags(
   run: SourceReplacementRun,
 ): TagDescription<EnterpriseTagType>[] {
@@ -255,14 +359,135 @@ export function provideSourceReplacementRunListTags(
   ];
 }
 
-export function provideWorkspaceTags(
-  workspace: Workspace,
+export function provideTransformTestTags(
+  test: TransformTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("workspace", workspace.id)];
+  return [idTag("transform-test", test.id), ...provideDataTestDatabaseTags()];
 }
 
-export function provideWorkspaceListTags(
-  workspaces: Workspace[],
+// `database_refusal` and `can_run` depend on how the test's database is configured
+function provideDataTestDatabaseTags(): TagDescription<EnterpriseTagType>[] {
+  return [listTag("database")];
+}
+
+export function provideTransformTestListTags(
+  tests: TransformTest[],
 ): TagDescription<EnterpriseTagType>[] {
-  return [listTag("workspace"), ...workspaces.flatMap(provideWorkspaceTags)];
+  return [
+    listTag("transform-test"),
+    ...tests.flatMap(provideTransformTestTags),
+  ];
+}
+
+export function provideCardTestTags(
+  test: CardTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("card-test", test.id),
+    idTag("card", test.card_id),
+    ...provideDataTestDatabaseTags(),
+  ];
+}
+
+export function provideCardTestListTags(
+  tests: CardTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("card-test"), ...tests.flatMap(provideCardTestTags)];
+}
+
+export function provideSegmentTestTags(
+  test: SegmentTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("segment-test", test.id),
+    idTag("segment", test.segment_id),
+    ...provideDataTestDatabaseTags(),
+  ];
+}
+
+export function provideSegmentTestListTags(
+  tests: SegmentTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("segment-test"), ...tests.flatMap(provideSegmentTestTags)];
+}
+
+export function provideActionTestTags(
+  test: ActionTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("action-test", test.id),
+    idTag("action", test.action_id),
+    ...provideDataTestDatabaseTags(),
+  ];
+}
+
+export function provideActionTestListTags(
+  tests: ActionTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("action-test"), ...tests.flatMap(provideActionTestTags)];
+}
+
+export function provideMeasureTestTags(
+  test: MeasureTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("measure-test", test.id),
+    idTag("measure", test.measure_id),
+    ...provideDataTestDatabaseTags(),
+  ];
+}
+
+export function provideMeasureTestListTags(
+  tests: MeasureTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("measure-test"), ...tests.flatMap(provideMeasureTestTags)];
+}
+
+export function provideDataTestRunTags(
+  run: DataTestRun,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("data-test-run", run.id)];
+}
+
+export function provideDataTestRunListTags(
+  runs: DataTestRun[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
+}
+
+export function provideTestSuiteTags(
+  suite: TestSuite,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("test-suite", suite.id)];
+}
+
+export function provideTestSuiteListTags(
+  suites: TestSuite[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("test-suite"), ...suites.flatMap(provideTestSuiteTags)];
+}
+
+export function provideTestFixtureTags(
+  fixture: TestFixture,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("test-fixture", fixture.id)];
+}
+
+export function provideTestFixtureListTags(
+  fixtures: TestFixture[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("test-fixture"), ...fixtures.flatMap(provideTestFixtureTags)];
+}
+
+export function provideTestFixtureTestsTags(
+  fixtureId: TestFixtureId,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("test-fixture", fixtureId),
+    listTag("transform-test"),
+    listTag("card-test"),
+    listTag("segment-test"),
+    listTag("action-test"),
+    listTag("measure-test"),
+  ];
 }

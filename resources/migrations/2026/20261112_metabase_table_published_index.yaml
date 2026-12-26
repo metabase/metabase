@@ -1,0 +1,15 @@
+## The published Table index was created and dropped within v66. Keep its identity and rollback for earlier v66
+## databases, but do not build it on a v65 upgrade. t5r8wm drops it only where it already exists.
+
+databaseChangeLog:
+  - changeSet:
+      id: mwdy5s
+      validCheckSum: ANY
+      author: ranquild
+      comment: Retired temporary published Table index; v66 drops its columns
+      changes:
+        - empty: {}
+      rollback:
+        - dropIndex:
+            tableName: metabase_table
+            indexName: idx_metabase_table_published_db_id_collection_id

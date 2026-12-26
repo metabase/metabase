@@ -3,9 +3,12 @@
    [clojure.math :as math]
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.search.appdb.specialization.api :as specialization]
-   [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.search.db :as search.db]
+   [metabase.util :as u]))
+
+(set! *warn-on-reflection* true)
 
 (defmethod specialization/table-schema :h2 [base-schema]
   (into [[:id :bigint :auto-increment :primary-key]
@@ -18,23 +21,29 @@
    (fn [template] (format template prefix table-name))
    ["CREATE UNIQUE INDEX %s_identity_idx ON %s (model, model_id)"]))
 
+(defmethod specialization/batch-delete! :h2
+  ([table model ids] (specialization/batch-delete! nil table model ids))
+  ([conn table model ids]
+   (search.db/delete-index-batch! conn table model ids)))
+
 (def ^:private upsert-lock (Object.))
 
-(defmethod specialization/batch-upsert! :h2 [table entries]
-  ;; it's in memory, let's just do it quick and dirty (HoneySQL can't speak MERGE WITH)
-  ;; TODO just generate raw SQL
-  (locking upsert-lock
-    (when (seq entries)
-      (doseq [[model model-entries] (group-by :model entries)]
-        (let [ids (map (comp str :model_id) model-entries)]
-          (t2/delete! table :model model :model_id [:in ids])))
-      (t2/insert! table entries))))
+(defmethod specialization/batch-upsert! :h2
+  ([table entries] (specialization/batch-upsert! nil table entries))
+  ([conn table entries]
+   ;; it's in memory, let's just do it quick and dirty (HoneySQL can't speak MERGE WITH)
+   ;; TODO just generate raw SQL
+   (locking upsert-lock
+     (when (seq entries)
+       (doseq [[model model-entries] (group-by :model entries)]
+         (specialization/delete-rows! conn table model (map :model_id model-entries)))
+       (search.db/insert-rows! conn table entries)))))
 
 (defn- wildcard-tokens [search-term]
   (->> (str/split search-term #"\s+")
        (map #(u/lower-case-en (str/trim %)))
        (remove str/blank?)
-       (map (fn [s] (str "%" s "%")))))
+       (map funnysql.util/like-substring)))
 
 (defmethod specialization/base-query :h2
   [active-table search-term search-ctx select-items]
@@ -51,7 +60,7 @@
   {:search_terms        (:searchable_text entity)
    :native_search_terms (str/join " " (keep entity [:searchable_text :native_query]))})
 
-(defmethod specialization/text-score :h2 []
+(defmethod specialization/text-score :h2 [_search-ctx]
   [:inline 1])
 
 (defmethod specialization/view-count-percentile-query :h2
@@ -64,4 +73,4 @@
 
 (defmethod specialization/index-size-estimate :h2
   [table-name]
-  (t2/count table-name))
+  (search.db/index-entry-count table-name))

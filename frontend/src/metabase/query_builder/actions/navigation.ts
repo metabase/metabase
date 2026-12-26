@@ -1,21 +1,25 @@
-import type { Location } from "history";
+import type { ThunkDispatch, UnknownAction } from "@reduxjs/toolkit";
 import _ from "underscore";
 
+import { metabotApi } from "metabase/metabot/api";
 import { createThunkAction } from "metabase/redux";
-import { resetUIControls } from "metabase/redux/query-builder";
-import type { Dispatch } from "metabase/redux/store";
-import { getLocation } from "metabase/selectors/routing";
+import type { Dispatch, State } from "metabase/redux/store";
+import type { Action, Location } from "metabase/router";
+import { isObject, isQuestionCard } from "metabase-types/guards";
 
+import { resetQuestionHistory, resetUIControls } from "../store/actions";
 import {
   getCard,
   getDatasetEditorTab,
   getQueryBuilderMode,
+  getQuestionHistorySnapshot,
   getZoomedObjectId,
-} from "../selectors";
+} from "../store/selectors";
 import { getQueryBuilderModeFromLocation } from "../typed-utils";
 
 import { setCardAndRun } from "./core/core";
 import { type QueryParams, initializeQB } from "./core/initializeQB";
+import { recordQuestionChange } from "./history/record";
 import { resetRowZoom } from "./object-detail";
 import { cancelQuery } from "./querying";
 import { setCurrentState } from "./state";
@@ -25,13 +29,20 @@ import { zoomInRow } from "./zoom";
 export const POP_STATE = "metabase/qb/POP_STATE";
 export const popState = createThunkAction(
   POP_STATE,
-  (location) => async (dispatch, getState) => {
+  (location: Location<unknown>) => async (dispatch, getState) => {
     dispatch(cancelQuery());
 
+    const state = isObject(location.state) ? location.state : {};
+    const objectId =
+      typeof state.objectId === "number" || typeof state.objectId === "string"
+        ? state.objectId
+        : undefined;
     const zoomedObjectId = getZoomedObjectId(getState());
     if (zoomedObjectId) {
-      const { state, query } = getLocation(getState());
-      const previouslyZoomedObjectId = state?.objectId || query?.objectId;
+      // The POP has already committed, so `location` is the entry we navigated
+      // to; its state/search hold the object we were previously zoomed into.
+      const previouslyZoomedObjectId =
+        objectId || new URLSearchParams(location.search).get("objectId");
 
       if (
         previouslyZoomedObjectId &&
@@ -44,10 +55,24 @@ export const popState = createThunkAction(
       return;
     }
 
-    const card = getCard(getState());
-    if (location.state && location.state.card) {
-      if (!_.isEqual(card, location.state.card)) {
-        const isEmptyQuery = !location.state.card.dataset_query.database;
+    // Ad hoc question URLs can omit visualization settings.
+    const historyCard =
+      isObject(state.card) && state.card.visualization_settings === undefined
+        ? { ...state.card, visualization_settings: {} }
+        : state.card;
+    if (isQuestionCard(historyCard)) {
+      const historyState = {
+        card: historyCard,
+        cardId: typeof state.cardId === "number" ? state.cardId : undefined,
+        questionVisitId:
+          typeof state.questionVisitId === "string"
+            ? state.questionVisitId
+            : undefined,
+        objectId,
+      };
+      const card = getCard(getState());
+      if (!_.isEqual(card, state.card)) {
+        const isEmptyQuery = !historyState.card.dataset_query.database;
 
         if (isEmptyQuery) {
           // We are being navigated back to empty notebook editor without data source selected.
@@ -55,12 +80,35 @@ export const popState = createThunkAction(
           // Do not run the question as the query without data source is invalid.
           await dispatch(initializeQB(location, {}));
         } else {
+          const previousQuestionVisitId =
+            getState().qb.currentState?.questionVisitId;
+          const isSameVisit =
+            previousQuestionVisitId !== undefined &&
+            previousQuestionVisitId === historyState.questionVisitId;
+          const snapshotBeforePop = getQuestionHistorySnapshot(getState());
+
           await dispatch(
-            setCardAndRun(location.state.card, { shouldUpdateUrl: false }),
+            setCardAndRun(historyState.card, { shouldUpdateUrl: false }),
           );
-          await dispatch(setCurrentState(location.state));
-          await dispatch(resetUIControls());
+          await dispatch(setCurrentState(historyState));
+
+          const isArchived = getCard(getState())?.archived;
+          await dispatch(
+            resetUIControls({ keepSummarySidebar: isSameVisit && !isArchived }),
+          );
+
+          if (isSameVisit) {
+            dispatch(
+              recordQuestionChange(snapshotBeforePop, {
+                source: "browser-history",
+              }),
+            );
+          } else {
+            dispatch(resetQuestionHistory());
+          }
         }
+      } else {
+        await dispatch(setCurrentState(historyState));
       }
     }
 
@@ -83,8 +131,8 @@ export const popState = createThunkAction(
       );
     }
 
-    if (location.state?.objectId) {
-      await dispatch(zoomInRow({ objectId: location.state.objectId }));
+    if (objectId) {
+      await dispatch(zoomInRow({ objectId }));
     }
   },
 );
@@ -99,7 +147,12 @@ const getURL = (location: Location, { includeMode = false } = {}) =>
 
 // Logic for handling location changes, dispatched by top-level QueryBuilder component
 export const locationChanged =
-  (location: Location, nextLocation: Location, nextParams: QueryParams) =>
+  (
+    location: Location,
+    nextLocation: Location,
+    nextParams: QueryParams,
+    navigationType: Action,
+  ) =>
   (dispatch: Dispatch) => {
     if (location !== nextLocation) {
       // Treat both undefined and null as "no state" — the browser leaves
@@ -110,7 +163,8 @@ export const locationChanged =
       const urlChanged =
         getURL(nextLocation, { includeMode: true }) !==
         getURL(location, { includeMode: true });
-      if (nextLocation.action === "POP") {
+      if (navigationType === "POP") {
+        dispatch(cancelSummaryFormulaRequests());
         if (urlChanged) {
           // the browser forward/back button was pressed
           dispatch(popState(nextLocation));
@@ -123,7 +177,7 @@ export const locationChanged =
           }
         }
       } else if (
-        (nextLocation.action === "PUSH" || nextLocation.action === "REPLACE") &&
+        (navigationType === "PUSH" || navigationType === "REPLACE") &&
         // ignore PUSH/REPLACE with `state` because they were initiated by the `updateUrl` action
         isExternalUrlChange
       ) {
@@ -132,3 +186,9 @@ export const locationChanged =
       }
     }
   };
+
+export const cancelSummaryFormulaRequests =
+  () => (dispatch: ThunkDispatch<State, unknown, UnknownAction>) =>
+    dispatch(metabotApi.util.getRunningMutationsThunk())
+      .filter(({ arg }) => arg.endpointName === "generateCustomExpression")
+      .forEach((request) => request.abort());

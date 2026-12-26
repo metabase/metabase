@@ -3,17 +3,17 @@
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
+   [metabase.usage-metadata.db :as usage-metadata.db]
    [metabase.usage-metadata.extract :as usage-metadata.extract]
-   [metabase.usage-metadata.models.source-dimension-daily]
-   [metabase.usage-metadata.models.source-dimension-profile-daily]
-   [metabase.usage-metadata.models.source-metric-daily]
-   [metabase.usage-metadata.models.source-segment-composite-daily]
-   [metabase.usage-metadata.models.source-segment-daily]
+   [metabase.usage-metadata.models.source-dimension-daily :as source-dimension-daily]
+   [metabase.usage-metadata.models.source-dimension-profile-daily :as source-dimension-profile-daily]
+   [metabase.usage-metadata.models.source-metric-daily :as source-metric-daily]
+   [metabase.usage-metadata.models.source-segment-composite-daily :as source-segment-composite-daily]
+   [metabase.usage-metadata.models.source-segment-daily :as source-segment-daily]
    [metabase.usage-metadata.settings :as usage-metadata.settings]
    [metabase.usage-metadata.store :as usage-metadata.store]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [toucan2.core :as t2]
    [toucan2.realize :as t2.realize])
   (:import
    (java.nio ByteBuffer)
@@ -24,12 +24,12 @@
 (def ^:private utc-zone-offset
   (t/zone-offset "Z"))
 
-(def ^:private rollup-models
-  [:model/SourceSegmentDaily
-   :model/SourceSegmentCompositeDaily
-   :model/SourceMetricDaily
-   :model/SourceDimensionDaily
-   :model/SourceDimensionProfileDaily])
+(def ^:private delete-rollups-before-fns
+  [source-segment-daily/delete-segment-rollups-for-cleanup!
+   source-segment-composite-daily/delete-segment-composite-rollups-for-cleanup!
+   source-metric-daily/delete-metric-rollups-for-cleanup!
+   source-dimension-daily/delete-dimension-rollups-for-cleanup!
+   source-dimension-profile-daily/delete-dimension-profile-rollups-for-cleanup!])
 
 (def ^:private low-cardinality-threshold
   30)
@@ -90,11 +90,7 @@
   Identical hashes produce identical facts, so collapse at the DB and iterate
   unique hashes. Per-execution totals come from multiplying by `:n`."
   [bucket-date]
-  (t2/select [:model/QueryExecution :hash [:%count.* :n]]
-             {:where    [:and
-                         [:>= :started_at (utc-day-start bucket-date)]
-                         [:<  :started_at (utc-day-end bucket-date)]]
-              :group-by [:hash]}))
+  (usage-metadata.db/query-execution-hash-counts (utc-day-start bucket-date) (utc-day-end bucket-date)))
 
 (defn- add-skip [stats reason n]
   (update-in stats [:skipped-rows reason] (fnil + 0) n))
@@ -215,19 +211,29 @@
     :else
     nil))
 
-(defn- field-fingerprint
-  [field-id]
-  (some-> (t2/select-one-fn :fingerprint :metabase_field :id field-id)
-          decode-fingerprint))
+(defn- profiled-dimension-row?
+  [{:keys [source_type ownership_mode field_id]}]
+  (and (= source_type :table)
+       (= ownership_mode :direct)
+       (pos-int? field_id)))
+
+(defn- field-fingerprints
+  "The decoded fingerprints of the Fields with `field-ids`, by Field id."
+  [field-ids]
+  (into {}
+        (keep (fn [[field-id fingerprint]]
+                (when-let [fingerprint (decode-fingerprint fingerprint)]
+                  [field-id fingerprint])))
+        (when (seq field-ids)
+          (usage-metadata.db/raw-field-fingerprints (vec field-ids)))))
 
 (defn- profile-rows-for-dimensions
   [bucket-date dimension-rows]
-  (into []
-        (mapcat (fn [{:keys [source_type source_id ownership_mode field_id count]}]
-                  (when (and (= source_type :table)
-                             (= ownership_mode :direct)
-                             (pos-int? field_id))
-                    (when-let [fingerprint (field-fingerprint field_id)]
+  (let [profiled     (filter profiled-dimension-row? dimension-rows)
+        fingerprints (field-fingerprints (into #{} (map :field_id) profiled))]
+    (into []
+          (mapcat (fn [{:keys [source_type source_id field_id count]}]
+                    (when-let [fingerprint (get fingerprints field_id)]
                       (for [{:keys [observation_type observation_value]} (fingerprint-observations fingerprint)]
                         {:source_type       source_type
                          :source_id         source_id
@@ -236,8 +242,8 @@
                          :observation_type  observation_type
                          :observation_value observation_value
                          :bucket_date       bucket-date
-                         :count             count})))))
-        dimension-rows))
+                         :count             count}))))
+          profiled)))
 
 (defn- process-query-row
   [bucket-date hash->count stats {:keys [query_hash query]}]
@@ -285,8 +291,7 @@
                               stats
                               (mdb/streaming-reducible
                                (fn [conn]
-                                 (t2/reducible-select :conn conn [:model/Query :query_hash :query]
-                                                      :query_hash [:in hash-chunk])))))
+                                 (usage-metadata.db/queries-reducible conn hash-chunk)))))
                            initial-stats
                            (partition-all hash-chunk-size raw-hashes))
          seen-hashes      (:seen-hashes after-stream)
@@ -325,8 +330,8 @@
   [retention-days today]
   (let [retention-days (max 1 (or retention-days 1))
         cutoff-day     (t/minus today (t/days retention-days))]
-    (doseq [model rollup-models]
-      (t2/delete! model :bucket_date [:< cutoff-day]))
+    (doseq [delete-before! delete-rollups-before-fns]
+      (delete-before! cutoff-day))
     cutoff-day))
 
 (defn run-batch!

@@ -13,15 +13,15 @@
 
 (api.macros/defendpoint :get "/:id"
   "docstring"
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   {:id (str id)})
 
 (api.macros/defendpoint :post "/:id"
   "docstring"
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
-   {:keys [value]} :- [:map
+   {:keys [value]} :- [:map {:closed true}
                        [:value ::lib.schema.common/non-blank-string]]]
   {:id    (str id)
    :value value})
@@ -29,7 +29,7 @@
 (api.macros/defendpoint :post "/export"
   "docstring"
   [_route-params
-   {:keys [collection settings]} :- [:map
+   {:keys [collection settings]} :- [:map {:closed true}
                                      [:collection [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
                                      [:settings   [:maybe ms/BooleanValue]]
                                      [:data-model ms/MaybeBooleanValue]]]
@@ -38,38 +38,35 @@
 (api.macros/defendpoint :get "/rename"
   "this one renames query parameter trying to trick us (actually doesn't really trick us much anymore with defendpoint 2)"
   [_route-params
-   {c :count} :- [:map
+   {c :count} :- [:map {:closed true}
                   [:count {:optional true} ms/PositiveInt]]]
   {:count c})
 
 (api.macros/defendpoint :put "/complex/:id"
   "More complex body schema"
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
-   {:keys [data]} :- [:map
-                      [:data [:map
+   {:keys [data]} :- [:map {:closed true}
+                      [:data [:map {:closed true}
                               [:name {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
                               [:dashcards (ms/maps-with-unique-key
-                                           [:sequential [:map
+                                           [:sequential [:map {:closed true}
                                                          [:id int?]
-                                                         [:params {:optional true} [:maybe [:sequential [:map
+                                                         [:params {:optional true} [:maybe [:sequential [:map {:closed true}
                                                                                                          [:param_id ::lib.schema.common/non-blank-string]
-                                                                                                         [:target  :any]]]]]]]
+                                                                                                         [:target  :string]]]]]]]
                                            :id)]]]]]
   {:id id :data data})
 
 (api.macros/defendpoint :post "/:id/upload"
   "docstring"
   {:multipart true}
-  [{:keys [id]} :- [:map
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
-   _body
-   {{:strs [file]} :multipart-params, :as _request} :- [:map
-                                                        [:multipart-params
-                                                         [:map
-                                                          [:file (mu/with ms/File {:description "File to upload"})]]]]]
+   {:keys [file]} :- [:map {:closed true}
+                      [:file (mu/with ms/File {:description "File to upload"})]]]
   {:id id :data file})
 
 (deftest ^:parallel defendpoint->openapi-test
@@ -120,12 +117,12 @@
            {:parameters [{:in       :query
                           :name     "collection"
                           :required true
-                          :schema   {:oneOf [{:type :array :items {:type :integer :minimum 1}}
+                          :schema   {:anyOf [{:type :array :items {:type :integer :minimum 1}}
                                              {:type :null}]}}
                          {:in       :query
                           :name     "settings"
                           :required true
-                          :schema   {:oneOf [{:type :boolean} {:type :null}]}}
+                          :schema   {:anyOf [{:type :boolean} {:type :null}]}}
                          {:in       :query
                           :name     "data-model"
                           :required false
@@ -161,14 +158,14 @@
                  {:type     :object
                   :required ["dashcards"]
                   :properties
-                  {"name"      {:oneOf [{:$ref "#/components/schemas/metabase.lib.schema.common.non-blank-string"}
+                  {"name"      {:anyOf [{:$ref "#/components/schemas/metabase.lib.schema.common.non-blank-string"}
                                         {:type :null}]}
                    "dashcards" {:type :array
                                 :description string?
                                 :items       {:type       :object
                                               :required   ["id"]
                                               :properties {"id"     {:type :integer}
-                                                           "params" {:oneOf [{:type  :array
+                                                           "params" {:anyOf [{:type  :array
                                                                               :items {:type       :object
                                                                                       :required   ["param_id" "target"]
                                                                                       :properties {"param_id" {}
@@ -184,13 +181,69 @@
            :components {:schemas {"metabase.lib.schema.common.non-blank-string" {:type :string, :minLength 1}}}}
           (open-api/open-api-spec (api.macros/ns-handler 'metabase.api.open-api-test) ""))))
 
+(def ^:private root-open-api-result
+  ;; Generating the full spec is immutable and expensive, so share one build across the root-spec tests.
+  (delay
+    (try
+      {:spec (open-api/root-open-api-object #'routes/routes)}
+      (catch clojure.lang.ExceptionInfo e
+        {:error e}))))
+
+(defn- root-open-api-spec []
+  (let [{:keys [spec error]} @root-open-api-result]
+    (if error
+      (throw error)
+      spec)))
+
 (deftest ^:parallel openapi-all-routes
   (testing "Make sure we can successfully generate an OpenAPI spec for the entire API"
-    (is (open-api/root-open-api-object #'routes/routes))))
+    (let [paths (:paths (root-open-api-spec))]
+      (is (get-in paths ["/api/testing/restore/{name}" :post]))
+      (is (true? (get-in paths ["/api/measure" :post :requestBody :required])))
+      (is (not (get-in paths ["/api/action/{id}/execute" :post :requestBody :required])))
+      (testing "Offset paging is documented on endpoints that use it"
+        (doseq [[path method expected] [["/api/cache" :get #{"limit" "offset"}]
+                                        ["/api/collection/root/items" :get #{"limit" "offset"}]
+                                        ["/api/card/{id}/series" :get #{"limit"}]
+                                        ["/api/cache" :put #{}]
+                                        ["/api/dashboard/save" :post #{}]
+                                        ["/api/collection/root/items/metadata" :get #{}]]]
+          (testing (str method " " path)
+            (let [operation (get-in paths [path method])
+                  paging    (filter #(and (= :query (:in %)) (#{"limit" "offset"} (:name %)))
+                                    (:parameters operation))]
+              (is (some? operation))
+              (is (= expected (set (map :name paging))))
+              (is (every? #(and (= :integer (get-in % [:schema :type]))
+                                (false? (:required %)))
+                          paging)))))))))
+
+(deftest direct-paging-reads-are-declared-test
+  (when config/ee-available?
+    (require 'metabase-enterprise.api-routes.routes))
+  ;; Only check direct reads. Helpers can page on behalf of a handler, and request/paged? can reject paging.
+  (doseq [nmspace (all-ns)
+          [[method route] {:keys [form]}] (api.macros/ns-routes nmspace)
+          param (into #{} (keep {'request/limit :limit, 'request/offset :offset})
+                      (tree-seq coll? seq (:body form)))]
+    (testing (str (ns-name nmspace) " " method " " route)
+      (is (contains? (set (get-in form [:metadata :paging])) param)))))
+
+(defn- undeclared-empty-schemas
+  "The malli forms that make generating the OpenAPI spec of the root routes fail for compiling to a JSON Schema that
+  accepts anything without saying so."
+  []
+  (when-let [e (:error @root-open-api-result)]
+    (or (some (comp :forms ex-data) (take-while some? (iterate ex-cause e)))
+        (throw e))))
+
+(deftest ^:parallel openapi-no-undeclared-empty-schemas-test
+  (testing "every endpoint schema that compiles to a JSON Schema accepting anything says so with :json-schema"
+    (is (= nil (undeclared-empty-schemas)))))
 
 (deftest ^:parallel openapi-info-version-test
   (testing "OpenAPI spec includes required info.version field (see #67748)"
-    (let [spec (open-api/root-open-api-object #'routes/routes)]
+    (let [spec (root-open-api-spec)]
       (is (= "3.1.0" (:openapi spec)))
       (is (= "Metabase API" (get-in spec [:info :title])))
       (is (= (:tag config/mb-version-info) (get-in spec [:info :version]))))))
@@ -200,10 +253,10 @@
          (->
           (api.macros/defendpoint :get "add/:a"
             "Adds id, qp-one, qp-two, and body."
-            [{:keys [a]} :- [:map [:a :int]]
-             {:keys [b c]} :- [:map [:b :int] [:c :int]]
-             {:keys [d]} :- [:map [:d :int]]
-             {{e :e} :headers} :- [:map [:headers [:map [:e :int]]]]]
+            [{:keys [a]} :- [:map {:closed true} [:a :int]]
+             {:keys [b c]} :- [:map {:closed true} [:b :int] [:c :int]]
+             {:keys [d]} :- [:map {:closed true} [:d :int]]
+             {{e :e} :headers} :- [:map {:closed true} [:headers [:map {:closed true} [:e :int]]]]]
             (+ a b c d e))
           (api.macros/call-core-fn
            {:a 5}                   ;; route params

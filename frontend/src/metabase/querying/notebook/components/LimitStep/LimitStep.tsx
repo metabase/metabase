@@ -2,7 +2,6 @@ import type { ChangeEvent, FocusEvent } from "react";
 import { useState } from "react";
 import { t } from "ttag";
 
-import CS from "metabase/css/core/index.css";
 import * as Lib from "metabase-lib";
 
 import { LimitInput } from "../../../components/LimitInput";
@@ -21,10 +20,15 @@ export function LimitStep({
   const { stageIndex } = step;
 
   const limit = Lib.currentLimit(query, stageIndex);
+  const limitReadOnly =
+    readOnly ||
+    (limit === 0 &&
+      Lib.aggregations(query, stageIndex).length > 0 &&
+      Lib.breakouts(query, stageIndex).length === 0);
   const [value, setValue] = useState(typeof limit === "number" ? limit : "");
 
   const updateLimit = (nextLimit: number) => {
-    if (isLimitValid(nextLimit)) {
+    if (!limitReadOnly && isLimitValid(nextLimit)) {
       updateQuery(Lib.limit(query, stageIndex, nextLimit));
     }
   };
@@ -45,7 +49,6 @@ export function LimitStep({
   return (
     <NotebookCell color={color}>
       <LimitInput
-        className={CS.mb1}
         type="number"
         min={1}
         value={value}
@@ -53,7 +56,7 @@ export function LimitStep({
         small
         onBlur={handleBlur}
         onChange={handleChange}
-        readOnly={readOnly}
+        readOnly={limitReadOnly}
       />
     </NotebookCell>
   );

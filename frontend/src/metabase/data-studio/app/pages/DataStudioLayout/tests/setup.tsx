@@ -1,27 +1,23 @@
-import { Route } from "react-router";
+import type { ReactNode } from "react";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
-  setupGetCurrentWorkspaceEndpoint,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
-  setupRemoteSyncEndpoints,
+  setupRemoteSyncHasSyncedContentEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
-import { createMockState } from "metabase/redux/store/mocks";
-import type {
-  Collection,
-  RemoteSyncEntity,
-  TokenFeatures,
-  WorkspaceInstance,
-} from "metabase-types/api";
+import { Route } from "metabase/router";
+import type { TokenFeatures } from "metabase-types/api";
 import {
-  createMockDirtyCardEntity,
-  createMockDirtyTransformEntity,
   createMockLibraryCollection,
   createMockSettings,
   createMockTokenFeatures,
@@ -31,173 +27,72 @@ import {
 
 import { DataStudioLayout } from "../DataStudioLayout";
 
-interface RemoteSyncSettings {
-  enabled: boolean;
-  branch: string | null;
-  type: "read-only" | "read-write";
-  transforms: boolean;
-}
-
-const createRemoteSyncSettings = ({
-  enabled = false,
-  branch = null,
-  type = "read-write",
-  transforms = false,
-}: Partial<RemoteSyncSettings> = {}) => ({
-  "remote-sync-enabled": enabled,
-  "remote-sync-branch": branch,
-  "remote-sync-type": type,
-  "remote-sync-transforms": transforms,
-});
-
-const setupRemoteSyncSettingsEndpoints = (
-  settings: Partial<RemoteSyncSettings> = {},
-  tokenFeatures?: Partial<TokenFeatures>,
-) => {
-  const remoteSyncSettings = createRemoteSyncSettings(settings);
-  setupPropertiesEndpoints(
-    createMockSettings({
-      ...remoteSyncSettings,
-      "token-features": createMockTokenFeatures(tokenFeatures),
-    }),
-  );
-};
-
-const setupDirtyEndpoints = ({
-  dirty = [],
-  collections = [],
-}: {
-  dirty?: RemoteSyncEntity[];
-  collections?: Collection[];
-} = {}) => {
-  const changedCollections: Record<number, boolean> = {};
-  for (const entity of dirty) {
-    if (entity.collection_id != null) {
-      changedCollections[entity.collection_id] = true;
-    }
-  }
-
-  setupRemoteSyncEndpoints({
-    dirty,
-    changedCollections,
-    branches: ["main"],
-  });
-
-  setupCollectionsEndpoints({ collections });
-};
-
-const setupNavbarEndpoints = (isOpened = true) => {
-  setupUserKeyValueEndpoints({
-    namespace: "data_studio",
-    key: "isNavbarOpened",
-    value: isOpened,
-  });
-};
-
-// ============================================================================
-// Store State Helpers
-// ============================================================================
-
-interface StoreStateOptions {
-  isAdmin?: boolean;
-  canManageWorkspaces?: boolean;
-  remoteSyncSettings?: Partial<RemoteSyncSettings>;
-  tokenFeatures?: Partial<TokenFeatures>;
-}
-
-const createStoreState = ({
-  isAdmin = true,
-  canManageWorkspaces = false,
-  remoteSyncSettings = {},
-  tokenFeatures,
-}: StoreStateOptions = {}) => {
-  const settings = createRemoteSyncSettings(remoteSyncSettings);
-
-  return createMockState({
-    currentUser: createMockUser({
-      is_superuser: isAdmin,
-      permissions: {
-        can_access_data_model: isAdmin,
-        can_access_db_details: false,
-        can_manage_workspaces: canManageWorkspaces,
-      },
-    }),
-    settings: mockSettings({
-      ...settings,
-      "token-features": createMockTokenFeatures(tokenFeatures),
-    }),
-  });
-};
-
 interface SetupOpts {
-  remoteSyncEnabled?: boolean;
   remoteSyncBranch?: string | null;
   isAdmin?: boolean;
-  canManageWorkspaces?: boolean;
-  currentWorkspace?: WorkspaceInstance | null;
-  hasDirtyChanges?: boolean;
-  hasTransformDirtyChanges?: boolean;
-  remoteSyncTransforms?: boolean;
+  isDataAnalyst?: boolean;
   isNavbarOpened?: boolean;
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
   tokenFeatures?: Partial<TokenFeatures>;
+  transformsEnabled?: boolean;
+  transformsSetupComplete?: boolean;
+  initialRoute?: string;
+  renderRoutes?: () => ReactNode;
 }
 
 export const setup = ({
-  remoteSyncEnabled = true,
   remoteSyncBranch = null,
   isAdmin = true,
-  canManageWorkspaces = false,
-  currentWorkspace = null,
-  hasDirtyChanges = false,
-  hasTransformDirtyChanges = false,
-  remoteSyncTransforms = false,
+  isDataAnalyst = false,
   isNavbarOpened = true,
   enterprisePlugins,
   tokenFeatures,
+  transformsEnabled = false,
+  transformsSetupComplete = false,
+  initialRoute = "/",
+  renderRoutes,
 }: SetupOpts = {}) => {
-  // Build collections list
-  const collections: Collection[] = [];
-  if (hasDirtyChanges) {
-    collections.push(createMockLibraryCollection());
-  }
-  if (hasTransformDirtyChanges) {
-    collections.push(createMockTransformsCollection());
-  }
-
-  // Build dirty entities list
-  const dirty: RemoteSyncEntity[] = [];
-  if (hasDirtyChanges) {
-    dirty.push(createMockDirtyCardEntity());
-  }
-  if (hasTransformDirtyChanges) {
-    dirty.push(createMockDirtyTransformEntity());
-  }
-
-  const remoteSyncSettings: Partial<RemoteSyncSettings> = {
-    enabled: remoteSyncEnabled,
-    branch: remoteSyncBranch,
-    type: "read-write",
-    transforms: remoteSyncTransforms,
-  };
-
-  setupSettingsEndpoints([]);
-  setupRemoteSyncSettingsEndpoints(remoteSyncSettings, tokenFeatures);
-  setupDirtyEndpoints({ dirty, collections });
-  setupNavbarEndpoints(isNavbarOpened);
-  setupLibraryEndpoints(false);
-  setupGetCurrentWorkspaceEndpoint(currentWorkspace);
-  setupUserKeyValueEndpoints({
-    namespace: "user_acknowledgement",
-    key: "upsell-remote-sync-dev-instance",
-    value: false,
+  const settings = createMockSettings({
+    "git-sync-enabled": remoteSyncBranch != null,
+    "git-sync-branch": remoteSyncBranch,
+    "git-sync-type": "read-write",
+    "transforms-enabled": transformsEnabled,
+    "transforms-setup-complete": transformsSetupComplete,
+    "token-features": createMockTokenFeatures(tokenFeatures),
   });
 
-  const state = createStoreState({
-    isAdmin,
-    canManageWorkspaces,
-    remoteSyncSettings,
-    tokenFeatures,
+  setupSettingsEndpoints([]);
+  setupPropertiesEndpoints(settings);
+  setupCollectionsEndpoints({
+    collections: [
+      createMockLibraryCollection(),
+      createMockTransformsCollection(),
+    ],
+  });
+  setupCollectionItemsEndpoint({
+    collection: { id: "root" },
+    collectionItems: [],
+  });
+  setupUserKeyValueEndpoints({
+    namespace: "data_studio",
+    key: "isNavbarOpened",
+    value: isNavbarOpened,
+  });
+  setupLibraryEndpoints({ hasLibrary: false });
+  setupRemoteSyncHasSyncedContentEndpoint();
+  setupRemoteSyncIsDirtyEndpoint();
+  setupRemoteSyncWorktreesEndpoint();
+
+  const state = createMockState({
+    currentUser: createMockUser({
+      is_superuser: isAdmin,
+      is_data_analyst: isDataAnalyst,
+      permissions: {
+        can_access_data_model: isAdmin,
+        can_access_db_details: false,
+      },
+    }),
+    settings: mockSettings(settings),
   });
 
   if (enterprisePlugins) {
@@ -205,18 +100,12 @@ export const setup = ({
   }
 
   renderWithProviders(
-    <Route
-      path="/"
-      component={() => (
-        <DataStudioLayout>
-          <div data-testid="content">{"Content"}</div>
-        </DataStudioLayout>
-      )}
-    />,
-    {
-      storeInitialState: state,
-      withRouter: true,
-    },
+    <Route path="/" element={<DataStudioLayout />}>
+      {renderRoutes?.()}
+      <Route index element={<div data-testid="content">{"Content"}</div>} />
+      <Route path="*" element={<div data-testid="content">{"Content"}</div>} />
+    </Route>,
+    { storeInitialState: state, withRouter: true, initialRoute },
   );
 };
 
@@ -226,7 +115,6 @@ export const DEFAULT_EE_SETTINGS: Partial<SetupOpts> = {
     "remote_sync",
     "dependencies",
     "feature_level_permissions",
-    "workspaces",
   ],
   tokenFeatures: {
     remote_sync: true,
@@ -234,6 +122,5 @@ export const DEFAULT_EE_SETTINGS: Partial<SetupOpts> = {
     library: true,
     dependencies: true,
     "schema-viewer": true,
-    workspaces: true,
   },
 };

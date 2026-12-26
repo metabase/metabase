@@ -1,15 +1,14 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
 import { useField } from "formik";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { t } from "ttag";
 
 import { useGetFieldQuery } from "metabase/api";
 import { SelectButton } from "metabase/common/components/SelectButton";
 import CS from "metabase/css/core/index.css";
 import { SchemaTableAndFieldDataSelector } from "metabase/querying/common/components/DataSelector";
-import { Text } from "metabase/ui";
-import Field from "metabase-lib/v1/metadata/Field";
-import { isVirtualCardId } from "metabase-lib/v1/metadata/utils/saved-questions";
+import { Input } from "metabase/ui";
 import type { FieldId } from "metabase-types/api";
 
 import MappedFieldPickerS from "./MappedFieldPicker.module.css";
@@ -40,11 +39,9 @@ export function MappedFieldPicker({
     { skip: selectedFieldId === null },
   );
 
-  const fieldObject = useMemo(() => {
-    return field && selectedFieldId ? new Field(field) : null;
-  }, [field, selectedFieldId]);
+  const selectedField = field && selectedFieldId ? field : null;
 
-  const selectButtonRef = useRef<HTMLButtonElement>();
+  const selectButtonRef = useRef<HTMLButtonElement>(null);
 
   const focusSelectButton = useCallback(() => {
     selectButtonRef.current?.focus();
@@ -61,24 +58,26 @@ export function MappedFieldPicker({
   );
 
   const renderTriggerElement = useCallback(() => {
-    const label = fieldObject?.display_name || t`None`;
-    const tableName = fieldObject?.table?.display_name;
+    const label = selectedField?.display_name || t`None`;
+    const tableName = selectedField?.table?.display_name;
 
     return (
       <SelectButton
         classNames={{
-          root: cx(
+          input: cx(
             MappedFieldPickerS.StyledSelectButton,
             {
-              [MappedFieldPickerS.hasValue]: fieldObject,
+              [MappedFieldPickerS.hasValue]: selectedField,
             },
             className,
           ),
-          icon: MappedFieldPickerS.StyledSelectIcon,
+          section: selectedField
+            ? MappedFieldPickerS.StyledSelectSectionOnBrand
+            : undefined,
         }}
-        hasValue={!!fieldObject}
+        hasValue={!!selectedField}
         tabIndex={tabIndex}
-        ref={selectButtonRef as any}
+        ref={selectButtonRef}
         onClear={() => onChange(null)}
       >
         <span className={MappedFieldPickerS.StyledSelectButtonContent}>
@@ -86,23 +85,13 @@ export function MappedFieldPicker({
         </span>
       </SelectButton>
     );
-  }, [className, fieldObject, onChange, tabIndex]);
+  }, [className, selectedField, onChange, tabIndex]);
 
-  // DataSelector doesn't handle selectedTableId change prop nicely.
-  // During the initial load, fieldObject might have `table_id` set to `card__$ID` (retrieved from metadata)
-  // But at some point, we fetch  the field object by ID to get the real table ID and pass it to the selector
-  // Until it's fetched, we need to pass `null` as `selectedTableId` to avoid invalid selector state
-  // This should be removed once DataSelector handles prop changes better
-  const selectedTableId =
-    !fieldObject || isVirtualCardId(fieldObject.table?.id)
-      ? null
-      : fieldObject?.table?.id;
+  const selectedTableId = selectedField?.table?.id ?? null;
 
   return (
     <>
-      <Text fw="bold" c="text-secondary">
-        {label}
-      </Text>
+      <Input.Label>{label}</Input.Label>
       <SchemaTableAndFieldDataSelector
         className={cx(
           CS.flex,
@@ -113,11 +102,10 @@ export function MappedFieldPicker({
         )}
         selectedDatabaseId={databaseId}
         selectedTableId={selectedTableId}
-        selectedSchemaId={fieldObject?.table?.schema?.id}
+        selectedSchemaId={selectedField?.table?.schema}
         selectedFieldId={selectedFieldId}
         getTriggerElementContent={renderTriggerElement}
         hasTriggerExpandControl={false}
-        triggerTabIndex={tabIndex}
         setFieldFn={onFieldChange}
         onClose={focusSelectButton}
       />

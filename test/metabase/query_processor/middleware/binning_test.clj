@@ -5,80 +5,23 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.result-metadata :as lib.metadata.result-metadata]
-   [metabase.lib.normalize :as lib.normalize]
-   [metabase.lib.schema :as lib.schema]
-   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
    [metabase.query-processor.middleware.binning :as binning]
    [metabase.query-processor.preprocess :as qp.preprocess]
+   ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]))
 
-(deftest ^:parallel filter->field-map-test
-  (is (= {}
-         (#'binning/filters->field-map
-          (lib.normalize/normalize
-           ::lib.schema/filters
-           [[:and
-             [:= {} [:field {} 1] 10]
-             [:= {} [:field {} 2] 10]]]))))
-  (is (=? {1 [[:< {} [:field {} 1] 10] [:> {} [:field {} 1] 1]]
-           2 [[:> {} [:field {} 2] 20] [:< {} [:field {} 2] 10]]
-           3 [[:between {} [:field {} 3] 5 10]]}
-          (#'binning/filters->field-map
-           (lib.normalize/normalize
-            ::lib.schema/filters
-            [[:and
-              [:< {} [:field {} 1] 10]
-              [:> {} [:field {} 1] 1]
-              [:> {} [:field {} 2] 20]
-              [:< {} [:field {} 2] 10]
-              [:between {} [:field {} 3] 5 10]]])))))
+(use-fixtures :once (fixtures/initialize :db))
 
-(def ^:private test-min-max-fingerprint
-  {:type {:type/Number {:min 100 :max 1000}}})
-
-(deftest ^:parallel extract-bounds-test
-  (are [field-id->filters expected] (= expected
-                                       (#'binning/extract-bounds
-                                        1 test-min-max-fingerprint
-                                        (lib.normalize/normalize
-                                         [:map-of ::lib.schema.id/field ::lib.schema/filters]
-                                         field-id->filters)))
-    {1 [[:> {} [:field {} 1] 1]
-        [:< {} [:field {} 1] 10]]}
-    {:min-value 1, :max-value 10}
-
-    {1 [[:between {} [:field {} 1] 1 10]]}
-    {:min-value 1, :max-value 10}
-
-    {}
-    {:min-value 100, :max-value 1000}
-
-    {1 [[:> {} [:field {} 1] 500]]}
-    {:min-value 500, :max-value 1000}
-
-    {1 [[:< {} [:field {} 1] 500]]}
-    {:min-value 100, :max-value 500}
-
-    {1 [[:> {} [:field {} 1] 200] [:< {} [:field {} 1] 800] [:between {} [:field {} 1] 600 700]]}
-    {:min-value 600, :max-value 700}))
-
-(deftest ^:parallel extract-bounds-field-name-test
-  (testing "Should be able to adjust min max based on filters against named field refs. (#26202)"
-    (is (= {:min-value 1, :max-value 10}
-           (#'binning/extract-bounds
-            "foo" test-min-max-fingerprint
-            {"foo" (lib.normalize/normalize
-                    ::lib.schema/filters
-                    [[:> {} [:field {} 1] 1] [:< {} [:field {} 1] 10]])})))))
+;; Unit tests for bounds extraction live in [[metabase.lib.binning.util-test]].
 
 ;; Try an end-to-end test of the middleware
 (defn- mock-field-metadata-provider []
@@ -99,46 +42,43 @@
                      :effective-type :type/Float})]}))
 
 (defn- update-binning-strategy [mp query]
-  (-> (lib/query mp query)
-      binning/update-binning-strategy
-      lib/->legacy-MBQL))
+  (binning/update-binning-strategy (lib/query mp query)))
 
 (deftest ^:parallel update-binning-strategy-test
-  (is (= {:query    {:source-table (meta/id :checkins)
-                     :breakout     [[:field 1
+  (is (=? {:stages [{:source-table (meta/id :checkins)
+                     :breakout     [[:field
                                      {:binning
                                       {:strategy  :num-bins
                                        :num-bins  8
                                        :min-value 0.0
                                        :max-value 240.0
-                                       :bin-width 30.0}}]]}
-          :type     :query
-          :database (meta/id)}
-         (update-binning-strategy
-          (mock-field-metadata-provider)
-          {:query    {:source-table (meta/id :checkins)
-                      :breakout     [[:field 1 {:binning {:strategy :default}}]]}
-           :type     :query
-           :database (meta/id)}))))
+                                       :bin-width 30.0}}
+                                     1]]}]}
+          (update-binning-strategy
+           (mock-field-metadata-provider)
+           {:query    {:source-table (meta/id :checkins)
+                       :breakout     [[:field 1 {:binning {:strategy :default}}]]}
+            :type     :query
+            :database (meta/id)}))))
 
 (deftest ^:parallel update-binning-strategy-test-2
   (testing "should work recursively on nested queries"
-    (is (= {:query    {:source-query
-                       {:source-table (meta/id :checkins)
-                        :breakout     [[:field 1 {:binning {:strategy  :num-bins
-                                                            :num-bins  8
-                                                            :min-value 0.0
-                                                            :max-value 240.0
-                                                            :bin-width 30.0}}]]}}
-            :type     :query
-            :database (meta/id)}
-           (update-binning-strategy
-            (mock-field-metadata-provider)
-            {:query    {:source-query
-                        {:source-table (meta/id :checkins)
-                         :breakout     [[:field 1 {:binning {:strategy :default}}]]}}
-             :type     :query
-             :database (meta/id)})))))
+    (is (=? {:stages [{:source-table (meta/id :checkins)
+                       :breakout     [[:field
+                                       {:binning {:strategy  :num-bins
+                                                  :num-bins  8
+                                                  :min-value 0.0
+                                                  :max-value 240.0
+                                                  :bin-width 30.0}}
+                                       1]]}
+                      {}]}
+            (update-binning-strategy
+             (mock-field-metadata-provider)
+             {:query    {:source-query
+                         {:source-table (meta/id :checkins)
+                          :breakout     [[:field 1 {:binning {:strategy :default}}]]}}
+              :type     :query
+              :database (meta/id)})))))
 
 (deftest ^:parallel binning-nested-questions-test
   (qp.store/with-metadata-provider (lib.tu/metadata-provider-with-cards-for-queries
@@ -186,16 +126,20 @@
                       {:breakout    [[:field %lat {:binning {:strategy :default}}]
                                      [:field %lon {:binning {:strategy :default}}]]
                        :aggregation [[:count]]})]
-          (is (=? {:query {:breakout [[:field integer? {:binning {:strategy  :bin-width
-                                                                  :min-value -30.0
-                                                                  :max-value -20.0
-                                                                  :num-bins  1
-                                                                  :bin-width 10.0}}]
-                                      [:field integer? {:binning {:strategy  :bin-width
-                                                                  :min-value -60.0
-                                                                  :max-value -50.0
-                                                                  :num-bins  1
-                                                                  :bin-width 10.0}}]]}}
+          (is (=? {:stages [{:breakout [[:field
+                                         {:binning {:strategy  :bin-width
+                                                    :min-value -30.0
+                                                    :max-value -20.0
+                                                    :num-bins  1
+                                                    :bin-width 10.0}}
+                                         integer?]
+                                        [:field
+                                         {:binning {:strategy  :bin-width
+                                                    :min-value -60.0
+                                                    :max-value -50.0
+                                                    :num-bins  1
+                                                    :bin-width 10.0}}
+                                         integer?]]}]}
                   (update-binning-strategy (qp.store/metadata-provider) query)))
           (mt/with-native-query-testing-context query
             (is (= [[-30.00M -60.00M 1]]
@@ -233,21 +177,17 @@
           query            (-> query
                                (lib/breakout (lib/with-binning expr-col binning-strategy)))]
       (testing "without filter"
-        (is (=? {:query {:breakout [[:field
-                                     "foo"
-                                     {:base-type :type/Float
-                                      :binning   {:strategy :num-bins, :num-bins 10, :min-value -50.0, :max-value 175.0, :bin-width 25.0}}]]}}
-                (update-binning-strategy mp (-> query
-                                                lib.convert/->legacy-MBQL
-                                                (assoc-in [:query :source-metadata] card-cols))))))
+        (is (=? {:stages [{:breakout [[:field
+                                       {:base-type :type/Float
+                                        :binning   {:strategy :num-bins, :num-bins 10, :min-value -50.0, :max-value 175.0, :bin-width 25.0}}
+                                       "foo"]]}]}
+                (update-binning-strategy mp query))))
       (testing "with filter"
-        (is (=? {:query {:breakout [[:field
-                                     "foo"
-                                     {:base-type :type/Float
-                                      :binning   {:strategy :num-bins, :num-bins 10, :min-value 20.0, :max-value 40.0, :bin-width 2.0}}]]}}
-                (update-binning-strategy mp (-> (lib/filter query (lib/between expr-col 20 40))
-                                                lib.convert/->legacy-MBQL
-                                                (assoc-in [:query :source-metadata] card-cols)))))))))
+        (is (=? {:stages [{:breakout [[:field
+                                       {:base-type :type/Float
+                                        :binning   {:strategy :num-bins, :num-bins 10, :min-value 20.0, :max-value 40.0, :bin-width 2.0}}
+                                       "foo"]]}]}
+                (update-binning-strategy mp (lib/filter query (lib/between expr-col 20 40)))))))))
 
 (deftest ^:parallel update-original-binning-e2e-test
   (testing "#63662"

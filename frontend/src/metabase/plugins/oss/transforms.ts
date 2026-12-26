@@ -2,19 +2,37 @@ import type { ComponentType, ReactNode } from "react";
 
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
 import {
-  NotFoundPlaceholder,
   PluginPlaceholder,
+  pluginPlaceholderRoute,
 } from "metabase/plugins/components/PluginPlaceholder";
-import type { PythonTransformSourceDraft, Transform } from "metabase-types/api";
+import type { PluginRoute } from "metabase/plugins/types";
+import type {
+  CardId,
+  PythonTransformSourceDraft,
+  Transform,
+} from "metabase-types/api";
+
+import { definePluginSlot } from "../slot";
 
 // Types
 export type TransformPickerItem = OmniPickerItem & {
   model: "transform";
 };
 
+export type ModelPersistenceAlertTriggeredFrom =
+  | "model_sidebar"
+  | "database_page"
+  | "performance_page";
+
+export type ModelPersistenceAlertProps = {
+  modelId?: CardId;
+  triggeredFrom: ModelPersistenceAlertTriggeredFrom;
+};
+
 export type TransformsPlugin = {
   isEnabled: boolean;
   TransformsUpsellPage: ComponentType;
+  ModelPersistenceAlert: ComponentType<ModelPersistenceAlertProps>;
 };
 
 export type PythonTransformEditorUiOptions = {
@@ -26,15 +44,11 @@ export type PythonTransformEditorUiOptions = {
 
 export type PythonTransformEditorProps = {
   source: PythonTransformSourceDraft;
-  proposedSource?: PythonTransformSourceDraft;
   uiOptions?: PythonTransformEditorUiOptions;
   isEditMode?: boolean;
   transform?: Transform;
   readOnly?: boolean;
   onChangeSource: (source: PythonTransformSourceDraft) => void;
-  onAcceptProposed: () => void;
-  onRejectProposed: () => void;
-  onDryRunErrorChange?: (error: string | undefined) => void;
   onRunTransform?: (result: any) => void;
   onRun?: () => void;
 };
@@ -58,7 +72,7 @@ export type PythonTransformsPlugin = {
   ) => PythonTransformSourceValidationResult;
   TransformEditor: ComponentType<PythonTransformEditorProps>;
   SourceSection: ComponentType<PythonTransformSourceSectionProps>;
-  PythonRunnerSettingsPage: ComponentType;
+  pythonRunnerSettingsPage: PluginRoute;
   getAdminRoutes: () => ReactNode;
   getTransformsNavLinks: () => ReactNode;
   sharedLibImportPath: string;
@@ -67,9 +81,10 @@ export type PythonTransformsPlugin = {
 const getDefaultPluginTransforms = (): TransformsPlugin => ({
   isEnabled: true, // transforms are enabled by default in OSS
   TransformsUpsellPage: PluginPlaceholder,
+  ModelPersistenceAlert: PluginPlaceholder,
 });
 
-export const PLUGIN_TRANSFORMS = getDefaultPluginTransforms();
+export const PLUGIN_TRANSFORMS = definePluginSlot(getDefaultPluginTransforms);
 
 const getDefaultPluginTransformsPython = (): PythonTransformsPlugin => ({
   isEnabled: false,
@@ -79,18 +94,12 @@ const getDefaultPluginTransformsPython = (): PythonTransformsPlugin => ({
   getPythonSourceValidationResult: () => ({ isValid: true }),
   TransformEditor: PluginPlaceholder,
   SourceSection: PluginPlaceholder,
-  PythonRunnerSettingsPage: NotFoundPlaceholder,
+  pythonRunnerSettingsPage: pluginPlaceholderRoute,
   getAdminRoutes: () => null,
   getTransformsNavLinks: () => null,
   sharedLibImportPath: "",
 });
 
-export const PLUGIN_TRANSFORMS_PYTHON = getDefaultPluginTransformsPython();
-
-/**
- * @internal Do not call directly. Use the main reinitialize function from metabase/plugins instead.
- */
-export function reinitialize() {
-  Object.assign(PLUGIN_TRANSFORMS, getDefaultPluginTransforms());
-  Object.assign(PLUGIN_TRANSFORMS_PYTHON, getDefaultPluginTransformsPython());
-}
+export const PLUGIN_TRANSFORMS_PYTHON = definePluginSlot(
+  getDefaultPluginTransformsPython,
+);

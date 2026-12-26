@@ -44,8 +44,8 @@ export const UserTypeCell = ({
       <Box
         component="button"
         className={S.changeButton}
-        c="filter"
-        px="xs"
+        c="core-filter"
+        px="xxs"
         py={0}
       >
         <UserTypeToggle isManager={isManager} onChange={onChange} />

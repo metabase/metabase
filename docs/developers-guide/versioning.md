@@ -1,5 +1,7 @@
 ---
 title: Metabase release versioning
+summary: How Metabase version numbers work, including the license, major, point, and hotfix parts, and release terms like beta and gold.
+nav: false
 ---
 
 # Metabase release versioning
@@ -61,7 +63,7 @@ The gold release is the first stable release of a new major version of Metabase.
 
 ### Cloud builds
 
-If you see a version followed by an `-X`, like `v1.56.2-X01`, these are version numbers related to builds for customers on [Metabase Cloud](https://www.metabase.com/cloud/).
+If you see a version followed by an `-X`, like `v1.56.2-X01`, these are version numbers related to builds for customers on [Metabase Cloud](https://www.metabase.com/cloud).
 
 ## Further reading
 

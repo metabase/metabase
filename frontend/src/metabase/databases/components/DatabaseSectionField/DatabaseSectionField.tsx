@@ -1,11 +1,9 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useField } from "formik";
-import { useCallback } from "react";
+import { type JSX, useCallback } from "react";
 import { t } from "ttag";
 
-import { Button } from "metabase/common/components/Button";
-import { FormField } from "metabase/common/components/FormField";
-
-import S from "./DatabaseSectionField.module.css";
+import { Box, Button, Icon } from "metabase/ui";
 
 export interface DatabaseSectionFieldProps {
   name: string;
@@ -21,16 +19,18 @@ const DatabaseSectionField = ({
   }, [value, setValue]);
 
   return (
-    <FormField>
+    <Box mb="xl">
       <Button
-        className={S.sectionButton}
+        w="fit-content"
         type="button"
-        iconRight={value ? "chevronup" : "chevrondown"}
+        variant="transparent"
+        size="compact-md"
+        rightSection={<Icon name={value ? "chevronup" : "chevrondown"} />}
         onClick={handleClick}
       >
         {value ? t`Hide advanced options` : t`Show advanced options`}
       </Button>
-    </FormField>
+    </Box>
   );
 };
 

@@ -1,47 +1,44 @@
-import { withRouter } from "react-router";
-import { push } from "react-router-redux";
-
-import { skipToken, useGetDashboardQuery } from "metabase/api";
-import { useInitialCollectionId } from "metabase/collections/hooks";
+import { QuestionLineage } from "metabase/app/nav/QuestionLineage";
 import {
-  getCommentSidebarOpen,
-  getSidebarOpen,
-} from "metabase/documents/selectors";
-import { getMetabotVisible } from "metabase/metabot/state";
-import { AppBar as AppBarView } from "metabase/nav/components/AppBar";
-import type { AppBarProps } from "metabase/nav/components/AppBar/AppBar";
-import { QuestionLineage } from "metabase/nav/components/QuestionLineage";
-import { CollectionBreadcrumbs } from "metabase/nav/containers/CollectionBreadcrumbs";
-import { isQuestionPath } from "metabase/nav/containers/MainNavbar/getSelectedItems";
-import { zoomInRow } from "metabase/query_builder/actions";
-import {
-  getOriginalQuestion,
-  getQuestion,
-} from "metabase/query_builder/selectors";
-import { connect, useDispatch, useSelector } from "metabase/redux";
-import { closeNavbar, toggleNavbar } from "metabase/redux/app";
-import type { State } from "metabase/redux/store";
-import type { RouterProps } from "metabase/selectors/app";
-import {
-  getDetailViewState,
+  getCollectionId,
   getIsAppSwitcherVisible,
   getIsCollectionPathVisible,
   getIsLogoVisible,
   getIsMetricsViewer,
   getIsNavBarEnabled,
-  getIsNavbarOpen,
   getIsNewButtonVisible,
   getIsQuestionLineageVisible,
   getIsSearchVisible,
-} from "metabase/selectors/app";
-import { getIsEmbeddingIframe } from "metabase/selectors/embed";
-import { getUser } from "metabase/selectors/user";
+} from "metabase/app/nav/selectors";
+import { useInitialCollectionId } from "metabase/common/collections/hooks";
+import { getIsSyncUiVisible } from "metabase/common/remote-sync/selectors";
+import { getIsSidebarOpen } from "metabase/documents/selectors";
+import { getMetabotVisible } from "metabase/metabot/state";
+import { AppBar as AppBarView } from "metabase/nav/components/AppBar";
+import { CollectionBreadcrumbs } from "metabase/nav/components/CollectionBreadcrumbs";
+import { isQuestionPath } from "metabase/nav/utils";
+import { getOriginalQuestion, getQuestion } from "metabase/query_builder";
+import { useDispatch, useSelector } from "metabase/redux";
+import { closeNavbar, openNavbar, toggleNavbar } from "metabase/redux/app";
+import { useLocation, useNavigate, useParams } from "metabase/router";
+import { getDetailViewState, getIsNavbarOpen } from "metabase/selectors/app";
 import { modelToUrl } from "metabase/urls";
+import { isWithinIframe } from "metabase/utils/iframe";
 import type { SearchResult } from "metabase-types/api";
 
+type ZoomSearchResultSelection = {
+  type: "zoom";
+  objectId: SearchResult["id"];
+};
+
+type NavigateSearchResultSelection = {
+  type: "navigate";
+  url: string;
+};
+
 type SearchResultSelection =
-  | { type: "zoom"; objectId: SearchResult["id"] }
-  | { type: "navigate"; url: string };
+  | ZoomSearchResultSelection
+  | NavigateSearchResultSelection;
 
 /**
  * Decides what should happen when a search result is selected from the app bar.
@@ -58,60 +55,81 @@ export function getSearchResultSelection(
   return { type: "navigate", url: modelToUrl(result) };
 }
 
-const mapStateToProps = (state: State, props: RouterProps) => ({
-  currentUser: getUser(state),
-  isNavBarOpen: getIsNavbarOpen(state),
-  isNavBarEnabled: getIsNavBarEnabled(state, props),
-  isMetabotVisible: getMetabotVisible(state, "omnibot"),
-  isDocumentSidebarOpen: getSidebarOpen(state),
-  isCommentSidebarOpen: getCommentSidebarOpen(state),
-  isLogoVisible: getIsLogoVisible(state),
-  isSearchVisible: getIsSearchVisible(state),
-  isEmbeddingIframe: getIsEmbeddingIframe(state),
-  isNewButtonVisible: getIsNewButtonVisible(state),
-  isAppSwitcherVisible: getIsAppSwitcherVisible(state),
-  isCollectionPathVisible: getIsCollectionPathVisible(state, props),
-  isQuestionLineageVisible: getIsQuestionLineageVisible(state, props),
-  detailView: getDetailViewState(state),
-  isMetricsViewer: getIsMetricsViewer(state, props),
-});
-
-const mapDispatchToProps = {
-  onToggleNavbar: toggleNavbar,
-  onCloseNavbar: closeNavbar,
-};
-
-function AppBarContainerInner(props: AppBarProps & RouterProps) {
-  const collectionId = useInitialCollectionId(props) ?? undefined;
+export function AppBarContainer() {
   const dispatch = useDispatch();
-  const question = useSelector(getQuestion);
-  const originalQuestion = useSelector(getOriginalQuestion);
+  const navigate = useNavigate();
 
-  const { pathname } = props.location;
-  const isOnQuestionPage = pathname && isQuestionPath(pathname);
-  const dashboardId = isOnQuestionPage ? question?.dashboard()?.id : undefined;
-  const { data: dashboard } = useGetDashboardQuery(
-    dashboardId != null ? { id: dashboardId } : skipToken,
+  // These selectors derive app-bar visibility from the URL, so they take the
+  // router props rather than reading them from the store.
+  const location = useLocation();
+  const params = useParams();
+  const routerProps = { location };
+  const collectionId =
+    useInitialCollectionId({ location, params }) ?? undefined;
+
+  const isGitSyncVisible = useSelector(getIsSyncUiVisible);
+  const isNavBarOpen = useSelector(getIsNavbarOpen);
+  const isNavBarEnabled = useSelector((state) =>
+    getIsNavBarEnabled(state, routerProps),
+  );
+  const isMetabotVisible = useSelector((state) =>
+    getMetabotVisible(state, "omnibot"),
+  );
+  const isDocumentSidebarOpen = useSelector(getIsSidebarOpen);
+  const isLogoVisible = useSelector(getIsLogoVisible);
+  const isSearchVisible = useSelector(getIsSearchVisible);
+  const isEmbeddingIframe = isWithinIframe();
+  const isNewButtonVisible = useSelector(getIsNewButtonVisible);
+  const isAppSwitcherVisible = useSelector(getIsAppSwitcherVisible);
+  const isCollectionPathVisible = useSelector((state) =>
+    getIsCollectionPathVisible(state, routerProps),
+  );
+  const isQuestionLineageVisible = useSelector((state) =>
+    getIsQuestionLineageVisible(state, routerProps),
+  );
+  const detailView = useSelector(getDetailViewState);
+  const isMetricsViewer = useSelector((state) =>
+    getIsMetricsViewer(state, routerProps),
   );
 
-  const locationState = props.location.state as { cardId?: number } | undefined;
+  const question = useSelector(getQuestion);
+  const originalQuestion = useSelector(getOriginalQuestion);
+  // The breadcrumbs' current collection is derived from the active
+  // dashboard/question/document state. CollectionBreadcrumbs used to read this
+  // itself, but getCollectionId orchestrates feature state and now lives in the
+  // app tier, so the app-tier AppBar resolves it and passes it down.
+  const breadcrumbCollectionId = useSelector(getCollectionId);
 
-  const onSearchItemSelect = (result: SearchResult) => {
+  const { pathname } = location;
+  const isOnQuestionPage = pathname && isQuestionPath(pathname);
+  const dashboardId = isOnQuestionPage ? question?.dashboard()?.id : undefined;
+
+  // Unjustified type cast. FIXME
+  const locationState = location.state as { cardId?: number } | undefined;
+
+  const handleSearchItemSelect = async (result: SearchResult) => {
     const selection = getSearchResultSelection(result, locationState?.cardId);
     if (selection.type === "zoom") {
+      // Reached through an import so the app bar, which every page mounts, does
+      // not put the query builder's actions in the initial bundle. Only a search
+      // selection on an object-detail page gets here, and the query builder it
+      // zooms within is already loaded by then.
+      const { zoomInRow } = await import("metabase/query_builder");
       dispatch(zoomInRow({ objectId: selection.objectId }));
     } else {
-      dispatch(push(selection.url));
+      navigate(selection.url);
     }
   };
 
   return (
     <AppBarView
-      {...props}
+      detailView={detailView}
       collectionId={collectionId}
       collectionBreadcrumbs={
         <CollectionBreadcrumbs
-          dashboard={dashboardId != null ? dashboard : undefined}
+          collectionId={breadcrumbCollectionId ?? undefined}
+          dashboardId={dashboardId}
+          truncateLongestFirst
         />
       }
       questionLineage={
@@ -120,11 +138,23 @@ function AppBarContainerInner(props: AppBarProps & RouterProps) {
           originalQuestion={originalQuestion}
         />
       }
-      onSearchItemSelect={onSearchItemSelect}
+      isNavBarOpen={isNavBarOpen}
+      isNavBarEnabled={isNavBarEnabled}
+      isMetabotVisible={isMetabotVisible}
+      isDocumentSidebarOpen={isDocumentSidebarOpen}
+      isLogoVisible={isLogoVisible}
+      isSearchVisible={isSearchVisible}
+      isEmbeddingIframe={isEmbeddingIframe}
+      isNewButtonVisible={isNewButtonVisible}
+      isAppSwitcherVisible={isAppSwitcherVisible}
+      isCollectionPathVisible={isCollectionPathVisible}
+      isQuestionLineageVisible={isQuestionLineageVisible}
+      isMetricsViewer={isMetricsViewer}
+      isGitSyncVisible={isGitSyncVisible}
+      onSearchItemSelect={handleSearchItemSelect}
+      onToggleNavbar={() => dispatch(toggleNavbar())}
+      onOpenNavbar={() => dispatch(openNavbar())}
+      onCloseNavbar={() => dispatch(closeNavbar())}
     />
   );
 }
-
-export const AppBarContainer = withRouter(
-  connect(mapStateToProps, mapDispatchToProps)(AppBarContainerInner),
-);

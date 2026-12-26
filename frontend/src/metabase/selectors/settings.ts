@@ -1,46 +1,15 @@
 import { createSelector } from "@reduxjs/toolkit";
 
-import { getPlan } from "metabase/common/utils/plan";
+import { getUser } from "metabase/current-user";
 import type { State } from "metabase/redux/store";
+import { getPlan, getSetting } from "metabase/settings";
 import type { TokenFeature, TokenStatus, Version } from "metabase-types/api";
-
-export const getSettings: <S extends State>(state: S) => GetSettings<S> =
-  createSelector(
-    (state: State) => state.settings,
-    (settings) => settings.values,
-  );
-
-export const getSettingsLoading = createSelector(
-  (state: State) => state.settings,
-  (settings) => settings.loading,
-);
-
-type GetSettings<S extends State> = S["settings"]["values"];
-type GetSettingKey<S extends State> = keyof GetSettings<S>;
-
-export const getSetting = <S extends State, T extends GetSettingKey<S>>(
-  state: S,
-  key: T,
-): GetSettings<S>[T] => {
-  const settings = getSettings(state);
-  const setting = settings[key];
-  return setting;
-};
 
 export const isSsoEnabled = (state: State) =>
   getSetting(state, "ldap-enabled") ||
   getSetting(state, "google-auth-enabled") ||
   getSetting(state, "saml-enabled") ||
   getSetting(state, "other-sso-enabled?");
-
-export const getIsHosted = (state: State): boolean => {
-  return getSetting(state, "is-hosted?");
-};
-
-export const getTokenFeature = (state: State, feature: TokenFeature) => {
-  const tokenFeatures = getSetting(state, "token-features");
-  return tokenFeatures[feature];
-};
 
 export type StorePaths =
   /** store main page */
@@ -55,6 +24,8 @@ export type StorePaths =
   | "account/storage"
   /** EE, self-hosted upsell that communicates back with the instance */
   | "checkout/upgrade/self-hosted"
+  /** upsell entry point, the store redirects to the www upgrade page */
+  | "upgrade"
   /** transforms add-ons management page */
   | "account/transforms";
 
@@ -66,12 +37,13 @@ export function getStoreUrl(state: State, path: StorePaths = "") {
     const url = new URL(path, storeUrl);
     return url.toString();
   } catch {
-    return DEFAULT_STORE_URL;
+    return new URL(path, DEFAULT_STORE_URL).toString();
   }
 }
 
 export const migrateToCloudGuideUrl = () =>
-  "https://www.metabase.com/cloud/docs/migrate/guide";
+  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Only shown on Cloud during setup, before whitelabeling can be configured
+  "https://www.metabase.com/docs/latest/cloud/migrate/guide";
 
 export const getLearnUrl = (path = "") => {
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- This is the implementation of getLearnUrl()
@@ -120,12 +92,17 @@ export const getUrlWithUtm = createSelector(
 interface DocsUrlProps {
   page?: string;
   anchor?: string;
+  /** Link to the latest docs instead of the running version's. */
+  latest?: boolean;
   utm?: UtmProps;
 }
 
 export const getDocsUrl = (state: State, props: DocsUrlProps) => {
-  const version = getSetting(state, "version");
-  const url = getDocsUrlForVersion(version, props.page, props.anchor);
+  const url = getDocsUrlForVersion(
+    props.latest ? undefined : getSetting(state, "version"),
+    props.page,
+    props.anchor,
+  );
 
   if (!props.utm) {
     return url;
@@ -133,9 +110,6 @@ export const getDocsUrl = (state: State, props: DocsUrlProps) => {
 
   return getUrlWithUtm(state, { url, ...props.utm });
 };
-
-export const getDocsSearchUrl = (query: Record<string, string>) =>
-  `https://www.metabase.com/search?${new URLSearchParams(query)}`;
 
 export const getDocsUrlForVersion = (
   version: Version | undefined,
@@ -174,37 +148,74 @@ export const getDocsUrlForVersion = (
   return `https://www.metabase.com/docs/${tag}/${page}${anchor}`;
 };
 
-interface UpgradeUrlOpts {
-  utm_campaign?: string;
-  utm_content: string;
+export interface UpgradeUrlOpts {
+  campaign: string;
+  location: string;
+  feature?: TokenFeature;
 }
 
-export const getUpgradeUrl = createSelector(
-  (state: State) => getPlan(getSetting(state, "token-features")),
-  (state: State) => getSetting(state, "active-users-count"),
-  (_state: State, utmTags: UpgradeUrlOpts) => utmTags,
-  (plan, count, utmTags) => {
-    const url = new URL("https://www.metabase.com/upgrade");
-    const searchParams = {
-      utm_source: "product",
-      utm_medium: "upsell",
-      utm_campaign: utmTags.utm_campaign,
-      utm_content: utmTags.utm_content,
-      source_plan: plan,
-    };
-    for (const key in searchParams) {
-      const utmValue = searchParams[key as keyof typeof searchParams];
-      if (utmValue) {
-        url.searchParams.append(key, utmValue);
-      }
-    }
-    if (count != null) {
-      url.searchParams.append("utm_users", String(count));
-    }
+export type UrlModifier = (state: State, url: string) => string;
 
-    return url.toString();
-  },
-);
+function withSearchParams(
+  url: string,
+  params: Record<string, string | null | undefined>,
+) {
+  const _url = new URL(url);
+  Object.entries(params).forEach(([key, value]) => {
+    if (value) {
+      _url.searchParams.set(key, value);
+    }
+  });
+  return _url.toString();
+}
+
+export const withUtmParams =
+  ({ campaign, location }: Partial<UpgradeUrlOpts>): UrlModifier =>
+  (state, url) => {
+    const count = getSetting(state, "active-users-count");
+    return withSearchParams(
+      getUrlWithUtm(state, {
+        url,
+        utm_medium: "upsell",
+        utm_campaign: campaign,
+        utm_content: location,
+      }),
+      { utm_users: count != null ? String(count) : undefined },
+    );
+  };
+
+export const withUserDetails: UrlModifier = (state, url) => {
+  const user = getUser(state);
+  const siteName = getSetting(state, "site-name");
+  return withSearchParams(url, {
+    email: user?.email,
+    first_name: user?.first_name,
+    last_name: user?.last_name,
+    // eslint-disable-next-line metabase/no-literal-metabase-strings -- "Metabase" is the default site-name, not the admin's company
+    company: siteName !== "Metabase" ? siteName : null,
+  });
+};
+
+export const getUpgradeUrl = (
+  state: State,
+  { campaign, location, feature }: Partial<UpgradeUrlOpts> = {},
+) => {
+  const url = new URL(
+    withUtmParams({ campaign, location })(state, getStoreUrl(state, "upgrade")),
+  );
+  if (feature) {
+    url.searchParams.set("feature", feature);
+  }
+
+  const user = getUser(state);
+  const isSuperuser = Boolean(user?.is_superuser);
+  const isOss = getPlan(getSetting(state, "token-features")) === "oss";
+  const isHosted = getSetting(state, "is-hosted?");
+  const withPrefilledUserData = isSuperuser && isOss && !isHosted;
+  return withPrefilledUserData
+    ? withUserDetails(state, url.toString())
+    : url.toString();
+};
 
 /**
  * ! The tokenStatus is only visible to admins

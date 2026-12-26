@@ -6,18 +6,14 @@ export const MetricPage = {
   aboutPage: metricAboutPage,
   overviewPage: metricOverviewPage,
   queryEditor: metricQueryEditor,
-  nameInput: () => metricQueryEditor().findByPlaceholderText("New metric"),
   saveButton: () => metricQueryEditor().findByRole("button", { name: "Save" }),
-  cancelButton: () =>
-    metricQueryEditor().findByRole("button", { name: "Cancel" }),
   header: () => cy.findByTestId("metric-header"),
   moreMenu: () => cy.findByLabelText("More options"),
   aboutTab: () => MetricPage.header().findByText("About"),
   overviewTab: () => MetricPage.header().findByText("Overview"),
   definitionTab: () => MetricPage.header().findByText("Definition"),
+  dimensionsTab: () => MetricPage.header().findByText("Dimensions"),
   dependenciesTab: () => MetricPage.header().findByText("Dependencies"),
   historyTab: () => MetricPage.header().findByText("History"),
-  aboutPageDescriptionSidebar: () =>
-    metricAboutPage().findByTestId("metric-description-sidebar"),
   exploreLink: () => cy.findByTestId("explore-link"),
 };

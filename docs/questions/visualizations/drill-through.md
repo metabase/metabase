@@ -7,7 +7,7 @@ summary: Click on charts, column headers, and table cells to filter, zoom in, se
 
 Drill-through lets you explore data in your Metabase by clicking a chart, a column header, or a table cell. Each click opens a menu with options like **Filter by this value**, **See these records**, **Break out by**, and **Zoom in**. Selecting one of these options generates a new query and visualizes the result.
 
-![Drill-through menu](../images/drill-through-menu.png)
+![Drill-through menu](https://cdn.metabase.com/docs/e1b98c011d1643005e280397e85eedb8669005eef98d40643820f1e5a26cf0f8/drill-through-menu.png)
 
 ## How drill-through works
 
@@ -41,7 +41,7 @@ To drill-through a table, click either:
 
 #### Column headers
 
-![Drill-through column header menu](../images/drill-through-column-header-menu.png)
+![Drill-through column header menu](https://cdn.metabase.com/docs/869d7cc79cacdeca4c5dcffeebf37aba46c2771f0b02ae0ece45c9cdde545dc1/drill-through-column-header-menu.png)
 
 | Option                                              | When it appears                                                          |
 | --------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -52,7 +52,8 @@ To drill-through a table, click either:
 | **Distinct values**                                 | Any column when the query isn't summarized                               |
 | **Sum over time**                                   | Numeric columns when the query has a date column and isn't summarized    |
 | **Extract domain, host…** / **Extract day, month…** | URL, email, and date columns                                             |
-| **Combine columns**                                 | Text columns                                                             |
+| **Combine columns**                                 | Text columns, except custom columns                                      |
+| **Edit formula**                                    | Custom columns                                                           |
 
 #### Table cells
 
@@ -90,7 +91,7 @@ On a time series or other chart with a continuous axis, click and drag across a 
 
 #### Legend items
 
-Clicking the colored circle on a legend item toggles the series on or off. Clicking the label on the legend item opens the drill-through menu.
+Clicking the colored circle on a legend item toggles the series on or off. Clicking the label on the legend item opens the drill-through menu. See [Use the legend to explore a chart](./visualization-settings/legend.md#use-the-legend-to-explore-a-chart).
 
 Drill-through on a legend item applies to the entire series, not just one data point. For example, clicking **View these records** on a legend item shows all the rows for that series across the whole chart.
 
@@ -126,13 +127,13 @@ A custom click behavior replaces the drill-through menu with an action you defin
 
 ### Combine native SQL with full drill-through
 
-If you need native SQL but also want to use the full drill-through menu, write your SQL query as a [transform](../../data-studio/transforms/transforms-overview.md) and build the user-facing question with the query builder.
+If you need native SQL but also want to use the full drill-through menu, write your SQL query as a [transform](../../data-modeling/transforms/transforms-overview.md) and build the user-facing question with the query builder.
 
 Write the transform's SQL to return the individual records, not summarized results. Build questions on the transform's table with the query builder. These questions support the full drill-through menu.
 
 Drill-through actions can only reach data that the transform's table contains.
 
-> To create transforms, you must have transform permissions. If you use Metabase Cloud, you must also have the [transform add-on](../../data-studio/transforms/addons.md).
+> To create transforms, you must have transform permissions. If you use Metabase Cloud, you must also have the [transform add-on](../../data-modeling/transforms/addons.md).
 
 ## Drill-through and embedding
 
@@ -157,3 +158,10 @@ On a dashboard, you can replace drill-through with a different click action:
 - **[Cross-filtering](../../dashboards/interactive.md#use-a-chart-to-filter-a-dashboard):** Update a filter on cards across a dashboard
 
 Setting one of these alternatives on a card replaces the drill-through menu for that card.
+
+## Further reading
+
+- [Dashboard interactivity](../../dashboards/interactive.md)
+- [X-rays](../../exploration-and-organization/x-rays.md)
+- [Query builder](../query-builder/editor.md)
+- [Tables](./table.md)

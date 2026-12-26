@@ -13,8 +13,9 @@
   create-notification!
   list-notifications
   get-notification
-  publish-notification-update!
-  unsubscribe-user!])
+  publish-notification-updates!
+  unsubscribe-user!
+  update-notification!])
 
 (def ^{:arglists '([request respond raise])} notification-routes
   "`/api/notification` routes."

@@ -1,5 +1,6 @@
 ---
 title: Amazon Athena
+summary: Connect Metabase to Amazon Athena, including every connection and sync setting and the IAM permissions Metabase needs.
 ---
 
 # Amazon Athena
@@ -50,7 +51,7 @@ Part of IAM credentials for AWS. Metabase will encrypt these credentials.
 
 ### Additional Athena connection string options
 
-You can specify [additional options](https://docs.aws.amazon.com/athena/latest/ug/jdbc-v3-driver-advanced-connection-parameters.html) via a string, e.g., `LogPath=/tmp;ResultFetcher=S3;`.
+You can specify [additional options](https://docs.aws.amazon.com/athena/latest/ug/jdbc-v3-driver-advanced-connection-parameters.html) as a string, like `ResultFetcher=S3;`.
 
 ### Include User ID and query hash in queries
 
@@ -60,7 +61,7 @@ This can be useful for auditing and debugging, but prevents databases from cachi
 
 Turn this option **OFF** if people want to click **Run** (the play button) before applying any [Summarize](../../questions/query-builder/summarizing-and-grouping.md) or filter selections.
 
-By default, Metabase will execute a query as soon as you choose an grouping option from the **Summarize** menu or a filter condition from the [drill-through menu](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/questions/drill-through). If your database is slow, you may want to disable re-running to avoid loading data on each click.
+By default, Metabase will execute a query as soon as you choose a grouping option from the **Summarize** menu or a filter condition from the [drill-through menu](../../questions/visualizations/drill-through.md). If your database is slow, you may want to disable re-running to avoid loading data on each click.
 
 ### Choose when syncs and scans happen
 
@@ -103,7 +104,7 @@ Most issues that we see when people attempt to connect to AWS Athena involve per
 
 This policy provides read-only permissions for data in S3. You'll need to specify any S3 buckets that you want Metabase to be able to query from _as well as_ the S3 bucket provided as part of the configuration where results are written to.
 
-There may be additional permissions required for other Athena functionality, like federated queries. For details, check out the [Athena docs](https://docs.aws.amazon.com/athena/latest/ug/security-iam-athena).
+There may be additional permissions required for other Athena functionality, like federated queries. For details, check out the [Athena docs](https://docs.aws.amazon.com/athena/latest/ug/security-iam-athena.html).
 
 ```json
 {
@@ -213,17 +214,13 @@ If Metabase also needs to create tables, you'll need additional AWS Glue permiss
 
 Set up an additional connection used for write operations. See [Writable connections](../writable-connection.md).
 
-## Model features
-
-There aren't (yet) any model features available for Athena.
-
 ## Database routing
 
 With database routing, an admin can build a question once using a single data connection, and the question will run its query against a different data connection with the same schema depending on who is viewing the question.
 
 Admittedly, the name "database routing" is misleading for Athena, because the term "database" in Athena is closer to "schema" in other databases. You _can't_ use database routing to route queries between different _databases_ in Athena, but you _can_ route between different data _connections_, e.g., different regions or buckets, or different IAM users, or different data sources/catalogs.
 
-See [Database routing](../../permissions/database-routing.md).
+See [Database routing](../database-routing.md).
 
 ## Danger zone
 
@@ -232,6 +229,6 @@ See [Danger Zone](../danger-zone.md).
 ## Further reading
 
 - [Managing databases](../../databases/connecting.md)
-- [Metadata editing](../../data-modeling/metadata-editing.md)
-- [Models](../../data-modeling/models.md)
+- [Metadata editing](../../data-modeling/metadata/metadata-editing.md)
+- [Models](../../data-modeling/models/models.md)
 - [Setting data access permissions](../../permissions/data.md)

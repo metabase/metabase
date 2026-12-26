@@ -1,25 +1,24 @@
 import { useState } from "react";
-import { push } from "react-router-redux";
 import { c, t } from "ttag";
 import _ from "underscore";
 
 import { getDashboard, useUpdateCardMutation } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
-import { QuestionMoveConfirmModal } from "metabase/collections/components/CollectionBulkActions/QuestionMoveConfirmModal";
-import type { MoveDestination } from "metabase/collections/types";
+import { QuestionMoveConfirmModal } from "metabase/common/collections/components/QuestionMoveConfirmModal";
+import type { MoveDestination } from "metabase/common/collections/types";
 import {
   canonicalCollectionId,
   getEntityTypeFromCardType,
-} from "metabase/collections/utils";
+} from "metabase/common/collections/utils";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { DashboardName } from "metabase/common/components/DashboardName";
 import type { OmniPickerCollectionItem } from "metabase/common/components/Pickers";
 import { MoveModal } from "metabase/common/components/Pickers";
 import { useDispatch } from "metabase/redux";
-import { INJECT_RTK_QUERY_QUESTION_VALUE } from "metabase/redux/entities/questions-reducer";
-import { API_UPDATE_QUESTION } from "metabase/redux/query-builder";
+import { questionUpdated } from "metabase/redux/query-builder";
 import { addUndo } from "metabase/redux/undo";
-import { Box, Icon, Radio, Title } from "metabase/ui";
+import { useNavigate } from "metabase/router";
+import { Icon, Radio, Text, Title } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Card } from "metabase-types/api";
 
@@ -37,6 +36,7 @@ type ConfirmationTypes =
 
 export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
 
   const [updateCard] = useUpdateCardMutation();
 
@@ -58,7 +58,8 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
   ) => {
     const update =
       destination.model === "dashboard"
-        ? { dashboard_id: destination.id as number }
+        ? // Unjustified type cast. FIXME
+          { dashboard_id: destination.id as number }
         : {
             dashboard_id: null,
             collection_id: canonicalCollectionId(destination.id),
@@ -73,15 +74,12 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
       .then(async (updatedCard) => {
         // HACK: entity framework would previously keep the qb in sync
         // with changing where the question lived
-        dispatch({ type: API_UPDATE_QUESTION, payload: updatedCard });
-        dispatch({
-          type: INJECT_RTK_QUERY_QUESTION_VALUE,
-          payload: updatedCard,
-        });
+        dispatch(questionUpdated(updatedCard));
 
         dispatch(
           addUndo({
             message: <MoveCardToast card={card} destination={destination} />,
+            variant: destination ? undefined : "negative",
           }),
         );
 
@@ -105,24 +103,22 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
             { id: destination.id, name: "", ...dashboard },
             { editMode: true, scrollToDashcard: dashcard?.id },
           );
-          dispatch(push(url));
+          navigate(url);
         }
 
         onClose();
-      })
-      .catch((e) => {
-        setErrorMessage(getErrorMessage(e));
-        if (destination.model !== "dashboard") {
-          // we want this error to bubble up to the modal if we're not
-          // showing the dashboard confirm modal
-          throw new Error(getErrorMessage(e));
-        }
       });
   };
 
-  const handleMoveConfirm = async () => {
-    if (confirmMoveState?.destination) {
-      await handleMove(confirmMoveState?.destination, true);
+  const handleMoveConfirm = async (deleteOldDashcards?: boolean) => {
+    if (!confirmMoveState) {
+      return;
+    }
+    setErrorMessage(undefined);
+    try {
+      await handleMove(confirmMoveState.destination, deleteOldDashcards);
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error));
     }
   };
 
@@ -151,11 +147,9 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
       <ConfirmModal
         data-testid="dashboard-to-collection-move-confirmation"
         opened
-        onConfirm={() => {
-          handleMove(confirmMoveState?.destination, deleteOldDashcardsState);
-          onClose();
-        }}
+        onConfirm={() => handleMoveConfirm(deleteOldDashcardsState)}
         onClose={onClose}
+        errorMessage={errorMessage}
         title={
           <Title order={3}>
             {c(
@@ -175,9 +169,9 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
         }
         message={
           <>
-            <Box mt="-1.5rem">
+            <Text mt="-1.5rem">
               {t`It can still appear there even though you’re moving it into a collection.`}
-            </Box>
+            </Text>
             <Radio.Group
               value={`${!deleteOldDashcardsState}`}
               onChange={(val) => setDeleteOldDashcardsState(val !== "true")}
@@ -188,7 +182,7 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
                 value={"true"}
               />
               <Radio
-                mt="md"
+                mt="lg"
                 label={t`No, remove it from that dashboard`}
                 value={"false"}
               />
@@ -206,8 +200,9 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
       <ConfirmModal
         opened
         data-testid="dashboard-to-dashboard-move-confirmation"
-        onConfirm={() => handleMove(confirmMoveState.destination, true)}
+        onConfirm={() => handleMoveConfirm(true)}
         onClose={onClose}
+        errorMessage={errorMessage}
         title={
           <Title fz="1.25rem" lh={1.5}>
             {c("{0} is the name of a dashboard")
@@ -241,7 +236,7 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
             model: "card",
           },
         ]}
-        onConfirm={handleMoveConfirm}
+        onConfirm={() => handleMoveConfirm(true)}
         onClose={onClose}
         destination={confirmMoveState?.destination}
         errorMessage={errorMessage}

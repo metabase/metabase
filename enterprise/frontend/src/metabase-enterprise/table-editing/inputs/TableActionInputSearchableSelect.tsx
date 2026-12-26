@@ -82,7 +82,11 @@ export const TableActionInputSearchableSelect = ({
         const option = options.find((item) => item.value === value);
         if (option) {
           return (
-            <Text truncate="end" className={classNames?.selectLabel}>
+            <Text
+              c="inherit"
+              truncate="end"
+              className={classNames?.selectLabel}
+            >
               {option.label}
             </Text>
           );
@@ -92,7 +96,7 @@ export const TableActionInputSearchableSelect = ({
       // Display the raw value if `searchFieldId` is not provided (e.g. for FKs)
       else {
         return (
-          <Text truncate="end" className={classNames?.selectLabel}>
+          <Text c="inherit" truncate="end" className={classNames?.selectLabel}>
             {value}
           </Text>
         );
@@ -102,7 +106,7 @@ export const TableActionInputSearchableSelect = ({
     if (!value && inputProps?.placeholder) {
       return (
         <Input.Placeholder
-          c="text-tertiary"
+          c="text-disabled"
           className={classNames?.selectLabel}
         >
           {inputProps.placeholder}
@@ -113,7 +117,7 @@ export const TableActionInputSearchableSelect = ({
     if (isLoading) {
       return (
         <Input.Placeholder
-          c="text-tertiary"
+          c="text-disabled"
           className={classNames?.selectLabel}
         >
           {t`Loading...`}
@@ -124,7 +128,7 @@ export const TableActionInputSearchableSelect = ({
     // Fallback to the raw value instead of a label
     if (value) {
       return (
-        <Text truncate="end" className={classNames?.selectLabel}>
+        <Text c="inherit" truncate="end" className={classNames?.selectLabel}>
           {value}
         </Text>
       );
@@ -167,7 +171,7 @@ export const TableActionInputSearchableSelect = ({
             shouldDisplayClearButton && (
               <Icon
                 name="close"
-                c="text-tertiary"
+                c="text-secondary"
                 onClick={() => handleOptionSubmit(null)}
                 onMouseDown={(event) => event.stopPropagation()}
               />
@@ -180,7 +184,13 @@ export const TableActionInputSearchableSelect = ({
       </Combobox.Target>
 
       <Combobox.Dropdown mah="none" miw={250}>
-        <Box p="0.5rem" pb="0" bg="background-primary" pos="sticky" top={0}>
+        <Box
+          p="0.5rem"
+          pb="0"
+          bg="background_page-primary"
+          pos="sticky"
+          top={0}
+        >
           <TextInput
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
@@ -194,11 +204,11 @@ export const TableActionInputSearchableSelect = ({
           />
         </Box>
 
-        <Combobox.Options p="0.5rem">
+        <Combobox.Options>
           {options.length > 0 ? (
             options.map((item) => (
               <Combobox.Option
-                selected={value === item.value}
+                active={value === item.value}
                 value={item.value}
                 key={item.value}
               >

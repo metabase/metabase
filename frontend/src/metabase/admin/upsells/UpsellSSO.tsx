@@ -1,22 +1,20 @@
 import { t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellCard } from "metabase/common/components/upsells/UpsellCard";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
-import { hasAnySsoFeature } from "metabase/common/utils/plan";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { getSetting } from "metabase/selectors/settings";
+import { getSetting, hasAnySsoFeature } from "metabase/settings";
 import { Box, List } from "metabase/ui";
 
 export const UpsellSSO = ({ location }: { location: string }) => {
   const campaign = "sso";
-  const { triggerUpsellFlow } = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
-    campaign,
-    location,
-  });
   const tokenFeatures = useSelector((state) =>
     getSetting(state, "token-features"),
   );
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
+    campaign,
+    location,
+  });
 
   const hasSso = hasAnySsoFeature(tokenFeatures);
   const hasScim = tokenFeatures["scim"];
@@ -27,19 +25,19 @@ export const UpsellSSO = ({ location }: { location: string }) => {
 
   return (
     <UpsellCard
-      title={t`Tired of manually managing people and groups?`}
+      upsellAction={upsellAction}
       campaign={campaign}
-      buttonText={t`Try Metabase Pro`}
-      buttonLink={UPGRADE_URL}
       location={location}
+      title={t`Tired of manually managing people and groups?`}
+      buttonText={t`Try Metabase Pro`}
       style={{ maxWidth: 242 }}
-      onClick={triggerUpsellFlow}
     >
       <Box px=".5rem">
         {t`Metabase Pro and Enterprise plans include:`}
         <List size="sm">
           <List.Item>{t`SSO with SAML and JWT`}</List.Item>
-          <List.Item>{t`Metabase group sync with SAML, JWT, and LDAP`}</List.Item>
+          <List.Item>{t`Metabase group sync with SAML and JWT`}</List.Item>
+          <List.Item>{t`Metabase user attribute sync with LDAP`}</List.Item>
           <List.Item>{t`User provisioning with SCIM`}</List.Item>
         </List>
       </Box>

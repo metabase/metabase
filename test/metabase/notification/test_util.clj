@@ -2,19 +2,24 @@
   "Define the `metabase-test` channel and notification test utilities."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.notification.test-util]}}}}}}
   (:require
+   [clojure.java.io :as io]
    [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
+   [metabase.channel.email-test :as email-test]
    [metabase.channel.render.js.svg :as js.svg]
    [metabase.channel.slack :as slack]
+   [metabase.events.core :as events]
    [metabase.notification.core :as notification]
    [metabase.notification.events.notification :as events.notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.send :as notification.send]
-   [metabase.notification.task.send :as task.notification]
+   [metabase.notification.task.send-trigger :as notification.task.send-trigger]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -30,7 +35,7 @@
   [_channel-type {:keys [return-type return-value] :as _details}]
   (case return-type
     "throw"
-    (throw (ex-info "Test error" return-value))
+    (throw (ex-info "Test error" (assoc return-value :response/keys (set (keys return-value)))))
 
     "return-value"
     return-value))
@@ -53,6 +58,13 @@
   `(binding [notification.send/*default-options* {:notification/sync? true}]
      ~@body))
 
+(defn do-with-after-commit-now
+  "Calls `thunk` with the work that waits for a commit run at once, for notifications sent after a commit that a
+  test's transaction never makes."
+  [thunk]
+  (mt/with-dynamic-fn-redefs [mdb/do-after-commit (fn [after-commit] (after-commit))]
+    (thunk)))
+
 (defmacro with-javascript-visualization-stub
   "Rebind `metabase.channel.render.js.svg/*javascript-visualization*` to a stub function. Used to speed up tests that don't require the correct visualization for cards."
   [& body]
@@ -62,14 +74,14 @@
                 :content "<svg width=\"300\" height=\"130\" xmlns=\"http://www.w3.org/2000/svg\">\n  <rect width=\"200\" height=\"100\" x=\"10\" y=\"10\" rx=\"20\" ry=\"20\" fill=\"blue\" />\n</svg>"})]
      ~@body))
 
-#_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-captured-channel-send!
   [thunk]
   (with-javascript-visualization-stub
     (with-send-notification-sync
       (let [channel-messages (atom {})]
         (with-redefs [channel/send! (fn [channel message]
-                                      (swap! channel-messages update (:type channel) u/conjv message))]
+                                      (swap! channel-messages update (:type channel) u/conjv
+                                             (email-test/keep-attachment-files message)))]
           (thunk)
           @channel-messages)))))
 
@@ -94,12 +106,12 @@
   `(let [topics# ~topics]
      (try
        (doseq [topic# topics#]
-         (derive topic# :metabase/event))
+         (events/derive! topic# :metabase/event))
        (with-redefs [events.notification/supported-topics (set/union @#'events.notification/supported-topics topics#)]
          ~@body)
        (finally
          (doseq [topic# topics#]
-           (underive topic# :metabase/event))))))
+           (events/underive! topic# :metabase/event))))))
 
 (defmacro with-notification-cleanup!
   "Macro that clean ups notification related models"
@@ -120,18 +132,16 @@
 
 (def default-card-name "Card notification test card")
 
+;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-temp-notification
   "Create a temporary notification for testing."
   [{:keys [notification handlers subscriptions]} thunk]
-  (let [notification (models.notification/create-notification!
-                      notification
-                      subscriptions
-                      handlers)]
+  (let [[notification] (models.notification/create-notifications! [(assoc notification :subscriptions subscriptions :handlers handlers)])]
     (try
       (thunk (models.notification/hydrate-notification notification))
       (finally
-        (t2/delete! :model/Notification (:id notification))))))
+        (models.notification/delete-notifications! [(:id notification)])))))
 
 (defmacro with-temp-notification
   "Macro that sets up a temporary notification for testing.
@@ -228,6 +238,46 @@
         (testing (format "chanel-type = %s" channel-type)
           (assert-fn (get channel-type->captured-message channel-type)))))))
 
+(defn- tmp-dir-path
+  []
+  (.getCanonicalPath (io/file (System/getProperty "java.io.tmpdir"))))
+
+(defn- attached-files
+  "The files in the temp directory that the parts of `email`, as postal gets it, attach, each with whether it exists."
+  [email]
+  (vec (for [{:keys [content]} (:body email)
+             :when (and (instance? java.net.URL content)
+                        (= "file" (.getProtocol ^java.net.URL content)))
+             :let  [^java.io.File file (io/file content)]
+             :when (str/starts-with? (.getCanonicalPath file) (tmp-dir-path))]
+         {:file file :exists? (.exists file)})))
+
+(defn do-with-recorded-email-attachments
+  "Call `thunk` with emails recorded instead of sent, and return the [[attached-files]] of each attempt to send an
+  email, where attempt number `n` throws after it is recorded when `(fail? n)` is true."
+  [fail? thunk]
+  (let [attempts (atom [])]
+    (with-javascript-visualization-stub
+      (with-channel-fixtures [:channel/email]
+        (mt/with-dynamic-fn-redefs [email/send-email! (fn [_ email]
+                                                        (when (fail? (count (swap! attempts conj (attached-files email))))
+                                                          (throw (ex-info "Test SMTP failure" {}))))]
+          (thunk))))
+    @attempts))
+
+(defn attachment-extensions
+  "The extensions of the files of `attempt`, one of the results of [[do-with-recorded-email-attachments]]."
+  [attempt]
+  (into #{} (map #(re-find #"[a-z]+$" (.getName ^java.io.File (:file %)))) attempt))
+
+(defn left-attachment-files
+  "The files of `attempts`, as [[do-with-recorded-email-attachments]] returns them, and their directories other than
+  the temp directory, that exist."
+  [attempts]
+  (let [files (into #{} (comp cat (map :file)) attempts)
+        dirs  (remove #(= (tmp-dir-path) (.getCanonicalPath ^java.io.File %)) (map #(.getParentFile ^java.io.File %) files))]
+    (filter #(.exists ^java.io.File %) (into files dirs))))
+
 (defn slack-message->boolean [{:keys [attachments] :as result}]
   (assoc result :attachments (for [attachment-info attachments]
                                (if (:rendered-info attachment-info)
@@ -241,7 +291,7 @@
   [thunk]
   (let [emails (atom [])]
     (mt/with-dynamic-fn-redefs [email/send-email! (fn [_ email]
-                                                    (swap! emails conj email))]
+                                                    (swap! emails conj (email-test/keep-attachment-files email)))]
       (thunk)
       @emails)))
 
@@ -260,8 +310,8 @@
   [subscription-id]
   (map
    #(select-keys % [:key :schedule :data :timezone])
-   (task/existing-triggers @#'task.notification/send-notification-job-key
-                           (#'task.notification/send-notification-trigger-key subscription-id))))
+   (task/existing-triggers notification.task.send-trigger/send-notification-job-key
+                           (#'notification.task.send-trigger/send-notification-trigger-key subscription-id))))
 
 (defn notification-triggers
   "Return the quartz triggers for a notification."
@@ -274,7 +324,7 @@
   ([subscription-id cron-schedule]
    (subscription->trigger-info subscription-id cron-schedule "UTC"))
   ([subscription-id cron-schedule timezone]
-   {:key      (.getName ^org.quartz.TriggerKey (#'task.notification/send-notification-trigger-key subscription-id))
+   {:key      (.getName ^org.quartz.TriggerKey (#'notification.task.send-trigger/send-notification-trigger-key subscription-id))
     :schedule cron-schedule
     :data     {"subscription-id" subscription-id}
     :timezone timezone}))
@@ -323,12 +373,4 @@
    :file-name    (format "%s.csv" default-card-name)
    :content      java.net.URL
    :description  (format "More results for '%s'" default-card-name)
-   :content-id   false})
-
-(def xls-attachment
-  {:type         :attachment
-   :file-name    "Test card.xlsx"
-   :content-type "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-   :content      java.net.URL
-   :description  "More results for 'Test card'"
    :content-id   false})

@@ -2,14 +2,18 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.matching :as matching]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [next.jdbc]
    [toucan2.core :as t2])
-  (:import org.semver4j.Semver))
+  (:import
+   (org.semver4j Semver)))
 
 (use-fixtures :once (fixtures/initialize :test-users))
 
@@ -18,23 +22,60 @@
 (deftest ^:parallel parse-version-test
   (testing "parses standard versions"
     (doseq [input ["v1.57.0" "1.57.0" "v0.50.2" "v1.57.16"]]
-      (is (some? (matching/parse-version input)) (str "should parse: " input))))
-  (testing "edition prefix preserved — 0.57 and 1.57 are distinct for range matching"
-    (is (not= (matching/parse-version "v0.57.0")
-              (matching/parse-version "v1.57.0"))))
+      (is (some? (version/parse-version input)) (str "should parse: " input))))
+  (testing "the segments after the edition become the Semver"
+    (are [input expected] (= expected (str (version/parse-version input)))
+      "v1.63.21.1"      "63.21.1"
+      "v1.57.16"        "57.16.0"
+      "v0.65.0.14-beta" "65.0.14-beta"
+      "v0.58.0-beta"    "58.0.0-beta"
+      "1.57"            "57.0.0"))
   (testing "pre-release sorts before stable"
-    (is (.isLowerThan ^Semver (matching/parse-version "v0.58.0-beta")
-                      ^Semver (matching/parse-version "v0.58.0"))))
+    (is (.isLowerThan ^Semver (version/parse-version "v0.58.0-beta")
+                      ^Semver (version/parse-version "v0.58.0")))
+    (is (.isLowerThan ^Semver (version/parse-version "v0.65.0.14-beta")
+                      ^Semver (version/parse-version "v0.65.0.14"))))
   (testing "invalid formats return nil"
-    (are [input] (nil? (matching/parse-version input))
+    (are [input] (nil? (version/parse-version input))
       "vLOCAL_DEV"
+      "v2.57.0"
       nil
       "")))
 
-#_:clj-kondo/ignore
+(deftest ^:parallel effective-match-status-test
+  (let [advisory (fn [status] {:match_status      status
+                               :affected_versions [{:min "1.52.0" :fixed "1.58.42"}
+                                                   {:min "1.59.0" :fixed "1.64.8"}
+                                                   {:min "1.65.0" :fixed "1.65.6"}]})
+        status   (fn [stored tag] (version/effective-match-status (advisory stored) (version/parse-version tag)))]
+    (testing "out of range, the version part of the stored status is decided for the running version (GDGT-3584)"
+      (are [stored tag expected] (= expected (status stored tag))
+        :active       "v1.65.8"  :resolved
+        :error        "v1.65.8"  :not_affected
+        :unknown      "v1.65.8"  :not_affected
+        :resolved     "v1.65.8"  :resolved
+        :not_affected "v1.65.8"  :not_affected
+        :active       "v1.64.8"  :resolved
+        :active       "v1.58.42" :resolved
+        :active       "v1.65.10" :resolved
+        :active       "v1.51.9"  :resolved))
+    (testing "in range, the stored status reads as stored"
+      (are [stored tag] (= stored (status stored tag))
+        :active       "v1.65.5"
+        :active       "v1.65.0"
+        :active       "v1.64.7"
+        :active       "v1.58.41"
+        :error        "v1.59.0"
+        :unknown      "v1.52.0"
+        :not_affected "v1.65.5"
+        :resolved     "v1.65.5"))
+    (testing "a running version that does not parse keeps the stored status"
+      (are [stored] (= stored (status stored "vLOCAL_DEV"))
+        :active :error :unknown))))
+
 (deftest ^:parallel affected-by-version?-test
-  (let [v            matching/parse-version
-        in-range?    @#'matching/affected-by-version?
+  (let [v            version/parse-version
+        in-range?    version/affected-by-version?
         single-range [{:min "1.57.0" :fixed "1.57.16"}]
         multi-range  [{:min "1.57.0" :fixed "1.57.16"}
                       {:min "1.58.0" :fixed "1.58.10"}]
@@ -48,7 +89,7 @@
         false "1.57.17"                 ; one patch after fixed
         false "1.56.0"                  ; before range
         false "1.59.0"                  ; past range
-        false "0.57.5"))                ; OSS doesn't match EE range
+        true  "0.57.5"))                ; edition is ignored
     (testing "multiple ranges — any range counts"
       (are [expected version] (= expected (in-range? (v version) multi-range))
         true  "1.57.5"                  ; in first range
@@ -64,7 +105,17 @@
         false "0.50.2"
         false "1.0.0"))
     (testing "pre-release of fixed version is still in range"
-      (is (true? (in-range? (v "1.57.16-beta") single-range))))
+      (is (true? (in-range? (v "1.57.16-beta") single-range)))
+      (is (true? (in-range? (v "1.65.0.14-beta") [{:min "1.65.0" :fixed "1.65.0.14"}]))))
+    (testing "4-segment patch builds are compared on every segment (#85923)"
+      (are [expected version] (= expected (in-range? (v version) [{:min "1.59.0" :fixed "1.63.21.1"}]))
+        true  "1.63.21"                 ; base release is not mitigated
+        true  "1.63.21.0"
+        false "1.63.21.1"               ; at fixed patch build
+        false "1.63.21.2"
+        false "1.63.22")
+      (is (true? (in-range? (v "1.63.21.1") [{:min "1.59.0" :fixed "1.63.22"}]))
+          "patch build before a 3-segment fixed version is still in range"))
     (testing "empty affected_versions → never in range"
       (is (false? (in-range? (v "1.57.5") []))))
     (testing "nil version (vLOCAL_DEV / vUNKNOWN parse to nil) → never in range"
@@ -75,9 +126,11 @@
       (is (false? (in-range? nil []))))))
 
 (deftest ^:parallel evaluate-advisory-test
-  (testing ":error query-result propagates regardless of in-range?"
-    (is (= :error (matching/evaluate-advisory true  :error)))
-    (is (= :error (matching/evaluate-advisory false :error))))
+  (testing ":error only survives when the version check didn't already settle it"
+    (is (= :error (matching/evaluate-advisory true :error)))
+    (testing "out-of-range: the version alone rules the instance out, so an
+              undeterminable query must not escalate to :error"
+      (is (= :not_affected (matching/evaluate-advisory false :error)))))
   (testing "falsey query-result → :not_affected regardless of in-range?"
     (is (= :not_affected (matching/evaluate-advisory true  false)))
     (is (= :not_affected (matching/evaluate-advisory false false))))
@@ -103,21 +156,44 @@
                                 :where [:= :email "nonexistent@example.com"] :limit 1}}))))
   (testing "falls back to :default when dialect not present"
     (is (true? (matching/execute-matching-query!
-                {:some_other_db {:select [1] :from [:core_user]
-                                 :where [:= :email "nonexistent@example.com"] :limit 1}
-                 :default       {:select [1] :from [:core_user] :limit 1}}))))
+                {(first (disj #{:h2 :mysql :postgres} (mdb/db-type))) {:select [1] :from [:core_user]
+                                                                       :where [:= :email "nonexistent@example.com"] :limit 1}
+                 :default                                             {:select [1] :from [:core_user] :limit 1}}))))
   (testing "no dialect match and no default → :error"
     (is (= :error (matching/execute-matching-query!
-                   {:some_other_db {:select [1] :from [:core_user] :limit 1}}))))
+                   {(first (disj #{:h2 :mysql :postgres} (mdb/db-type))) {:select [1] :from [:core_user] :limit 1}}))))
   (testing "query against missing table returns :error"
     (is (= :error (matching/execute-matching-query!
                    {:default {:select [1] :from [:nonexistent_table_xyz] :limit 1}}))))
-  (when-not (= :h2 (mdb/db-type))
-    (testing "write query is rejected by read-only connection"
-      (matching/execute-matching-query!
-       {:default {:delete-from :core_user}})
-      (testing "no rows were actually deleted"
-        (is (pos? (t2/count :model/User)))))))
+  (testing "write query is rejected by read-only connection"
+    (matching/execute-matching-query!
+     {:default {:delete-from :core_user}})
+    (testing "no rows were actually deleted"
+      (is (pos? (t2/count :model/User))))))
+
+(defn- app-db-table-exists? [table-name]
+  (with-open [^java.sql.Connection conn (.getConnection (mdb/data-source))
+              rs   (.getTables (.getMetaData conn) nil nil table-name nil)]
+    (.next rs)))
+
+(deftest execute-matching-query-h2-ddl-test
+  (when (= :h2 (mdb/db-type))
+    (testing "a second statement smuggled in through :raw is refused, and its DDL never runs"
+      (try
+        (is (= :error (matching/execute-matching-query!
+                       {:default {:select [[[:raw "1; CREATE TABLE SEC_1459_RAW (ID INT)"]]]}})))
+        (is (not (app-db-table-exists? "SEC_1459_RAW")))
+        (finally
+          (next.jdbc/execute! (mdb/data-source) ["DROP TABLE IF EXISTS SEC_1459_RAW"]))))
+    (testing "a built-in function that writes a file is refused"
+      (let [file (java.io.File/createTempFile "sec-1459" ".txt")]
+        (.delete file)
+        (try
+          (is (= :error (matching/execute-matching-query!
+                         {:default {:select [[[:file_write [:inline "x"] (str file)]]]}})))
+          (is (not (.exists file)))
+          (finally
+            (.delete file)))))))
 
 (deftest evaluate-advisory!-test
   (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
@@ -128,7 +204,7 @@
                       :title             "Test"
                       :description       "Test"
                       :remediation       "Upgrade"
-                      :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                      :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                       :matching_query    {:default {:select [1] :from [:core_user] :limit 1}}
                       :match_status      "not_affected"
                       :published_at      #t "2026-03-24T00:00:00Z"
@@ -144,7 +220,7 @@
                       :title             "Test"
                       :description       "Test"
                       :remediation       "Upgrade"
-                      :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                      :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                       :matching_query    {:default {:select [1] :from [:core_user]
                                                     :where [:= :email "nonexistent@example.com"] :limit 1}}
                       :match_status      "active"
@@ -160,7 +236,7 @@
                       :title             "Test"
                       :description       "Test"
                       :remediation       "Upgrade"
-                      :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                      :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                       :matching_query    nil
                       :match_status      "not_affected"
                       :published_at      #t "2026-03-24T00:00:00Z"
@@ -175,7 +251,7 @@
                       :title             "Test"
                       :description       "Test"
                       :remediation       "Upgrade"
-                      :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                      :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                       :matching_query    {:default {:select [1] :from [:nonexistent_table] :limit 1}}
                       :match_status      "not_affected"
                       :published_at      #t "2026-03-24T00:00:00Z"
@@ -183,8 +259,30 @@
         (matching/evaluate-advisory! advisory)
         (is (=? {:match_status      :error
                  :last_evaluated_at some?}
+                (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))
+
+;; Out-of-range: current instance version is not covered by [0.0.1, 0.0.2).
+(deftest evaluate-advisory!-out-of-range-test
+  (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
+    ;; An advisory whose query names a table this version doesn't have yet. Reported as
+    ;; :error before, which the notification task treats the same as :active — so instances
+    ;; the version check had already cleared got notified anyway. See GDGT-2972.
+    (testing "out-of-range + query error → :not_affected, never :error"
+      (mt/with-temp [:model/SecurityAdvisory advisory
+                     {:advisory_id       "SC-MATCH-005"
+                      :severity          "high"
+                      :title             "Test"
+                      :description       "Test"
+                      :remediation       "Upgrade"
+                      :affected_versions [{:min "0.0.1" :fixed "0.0.2"}]
+                      :matching_query    {:default {:select [1] :from [:nonexistent_table] :limit 1}}
+                      :match_status      "unknown"
+                      :published_at      #t "2026-03-24T00:00:00Z"
+                      :updated_at        #t "2026-03-24T00:00:00Z"}]
+        (matching/evaluate-advisory! advisory)
+        (is (=? {:match_status      :not_affected
+                 :last_evaluated_at some?}
                 (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))
-    ;; Out-of-range: current instance version is not covered by [0.0.1, 0.0.2).
     ;; The matching_query in these tests would throw if executed — that's how we
     ;; verify the short-circuit actually avoids running the query.
     (let [past #t "2020-01-01T00:00:00Z"]
@@ -237,13 +335,16 @@
         (matching/evaluate-advisory! advisory)
         (is (=? {:match_status      :resolved
                  :last_evaluated_at some?}
-                (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))
-    ;; vLOCAL_DEV / vUNKNOWN both parse to nil. An unparseable instance version
-    ;; must never produce :active — we cannot claim an instance is affected when
-    ;; we can't even compare its version to the affected ranges.
+                (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))
+
+;; vLOCAL_DEV / vUNKNOWN both parse to nil. An unparseable instance version
+;; must never produce :active — we cannot claim an instance is affected when
+;; we can't even compare its version to the affected ranges.
+(deftest evaluate-advisory!-unparseable-version-test
+  (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
     (doseq [tag ["vLOCAL_DEV" "vUNKNOWN"]]
       (testing (str "unparseable instance version " (pr-str tag) " never yields :active")
-        (is (nil? (matching/parse-version tag)))
+        (is (nil? (version/parse-version tag)))
         (mt/with-temp [:model/SecurityAdvisory advisory
                        {:advisory_id       (str "SC-MATCH-NIL-VER-" tag)
                         :severity          "high"
@@ -251,12 +352,12 @@
                         :description       "Test"
                         :remediation       "Upgrade"
                         ;; Range that would normally match any realistic version.
-                        :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                        :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                         :matching_query    {:default {:select [1] :from [:core_user] :limit 1}}
                         :match_status      "unknown"
                         :published_at      #t "2026-03-24T00:00:00Z"
                         :updated_at        #t "2026-03-24T00:00:00Z"}]
-          (matching/evaluate-advisory! advisory (matching/parse-version tag))
+          (matching/evaluate-advisory! advisory (version/parse-version tag))
           (let [reloaded (t2/select-one :model/SecurityAdvisory :id (:id advisory))]
             (is (not= :active (:match_status reloaded)))))))))
 
@@ -276,7 +377,7 @@
                             :title             "Test"
                             :description       "Test"
                             :remediation       "Upgrade"
-                            :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                            :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                             :matching_query    query
                             :match_status      prior-status
                             :acknowledged_at   acked-at
@@ -297,7 +398,7 @@
                         :title             "Test"
                         :description       "Test"
                         :remediation       "Upgrade"
-                        :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                        :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                         :matching_query    {:default {:select [1] :from [:core_user] :limit 1}}
                         :match_status      "active"
                         :acknowledged_at   acked-at
@@ -316,7 +417,7 @@
                         :title             "Test"
                         :description       "Test"
                         :remediation       "Upgrade"
-                        :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                        :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                         :matching_query    {:default {:select [1] :from [:core_user] :limit 1}}
                         :match_status      "not_affected"
                         :published_at      #t "2026-03-24T00:00:00Z"
@@ -334,7 +435,7 @@
                     :title             "Active advisory"
                     :description       "Test"
                     :remediation       "Upgrade"
-                    :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                    :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                     :matching_query    {:default {:select [1] :from [:core_user] :limit 1}}
                     :match_status      "not_affected"
                     :published_at      #t "2026-03-24T00:00:00Z"
@@ -345,7 +446,7 @@
                     :title             "Not affected advisory"
                     :description       "Test"
                     :remediation       "Upgrade"
-                    :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                    :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                     :matching_query    {:default {:select [1] :from [:core_user]
                                                   :where [:= :email "nonexistent@example.com"] :limit 1}}
                     :match_status      "not_affected"
@@ -357,7 +458,7 @@
                     :title             "Erroring advisory"
                     :description       "Test"
                     :remediation       "Upgrade"
-                    :affected_versions [{:min "0.1.0" :fixed "99.99.99"}]
+                    :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
                     :matching_query    {:default {:select [1] :from [:nonexistent_table] :limit 1}}
                     :match_status      "not_affected"
                     :published_at      #t "2026-03-24T00:00:00Z"
@@ -430,3 +531,58 @@
             (is (= :resolved (:match_status (fetch "SC-EVAL-OOR-001"))))
             (is (= (t/instant past) (t/instant (:last_evaluated_at (fetch "SC-EVAL-OOR-002")))))
             (is (= :not_affected (:match_status (fetch "SC-EVAL-OOR-002"))))))))))
+
+(deftest evaluate-all-advisories!-exception-test
+  (testing "when evaluating an advisory throws, the version check still decides (GDGT-3584)"
+    (let [advisory (fn [advisory-id ranges]
+                     {:advisory_id       advisory-id
+                      :severity          "high"
+                      :title             "Throwing advisory"
+                      :description       "Test"
+                      :remediation       "Upgrade"
+                      :affected_versions ranges
+                      :matching_query    {:default {:select [1] :from [:core_user] :limit 1}}
+                      :match_status      "active"
+                      :published_at      #t "2026-03-24T00:00:00Z"
+                      :updated_at        #t "2026-03-24T00:00:00Z"})]
+      (mt/with-temp [:model/SecurityAdvisory out (advisory "SC-3584-THROW-OUT" [{:min "1.65.0" :fixed "1.65.6"}])
+                     :model/SecurityAdvisory in  (advisory "SC-3584-THROW-IN" [{:min "1.65.0" :fixed "1.65.9"}])]
+        (let [status (fn [id] (t2/select-one-fn :match_status :model/SecurityAdvisory :advisory_id id))]
+          (mt/with-dynamic-fn-redefs [security-center.db/advisories-reducible (constantly [out in])
+                                      matching/evaluate-advisory!             (fn [_ _] (throw (Exception. "boom")))]
+            (with-redefs [config/mb-version-info {:tag "v1.65.8"}]
+              (matching/evaluate-all-advisories!)
+              (is (= :not_affected (status "SC-3584-THROW-OUT")))
+              (is (= :error (status "SC-3584-THROW-IN"))))
+            (testing "an unparseable version cannot rule out either advisory"
+              (with-redefs [config/mb-version-info {:tag "vUNKNOWN"}]
+                (matching/evaluate-all-advisories!)
+                (is (= :error (status "SC-3584-THROW-OUT")))
+                (is (= :error (status "SC-3584-THROW-IN")))))))))))
+
+(deftest evaluate-all-advisories!-malformed-ranges-test
+  (testing "an advisory whose ranges make the version check throw does not stop the evaluation of the next one"
+    (let [advisory (fn [advisory-id ranges]
+                     {:advisory_id       advisory-id
+                      :severity          "high"
+                      :title             "Test"
+                      :description       "Test"
+                      :remediation       "Upgrade"
+                      :affected_versions ranges
+                      :matching_query    nil
+                      :match_status      "unknown"
+                      :published_at      #t "2026-03-24T00:00:00Z"
+                      :updated_at        #t "2026-03-24T00:00:00Z"})]
+      (mt/with-temp [:model/SecurityAdvisory bad  (advisory "SC-MALFORMED-BAD" [{:min 165 :fixed "1.65.6"}])
+                     :model/SecurityAdvisory good (advisory "SC-MALFORMED-GOOD" [{:min "1.65.0" :fixed "1.65.6"}])]
+        (let [status (fn [id] (t2/select-one-fn :match_status :model/SecurityAdvisory :advisory_id id))]
+          (with-redefs [config/mb-version-info {:tag "v1.65.5"}]
+            (testing "without the malformed advisory, the well-formed one is evaluated"
+              (mt/with-dynamic-fn-redefs [security-center.db/advisories-reducible (constantly [good])]
+                (matching/evaluate-all-advisories!)
+                (is (= :active (status "SC-MALFORMED-GOOD")))))
+            (t2/update! :model/SecurityAdvisory :id (:id good) {:match_status "unknown"})
+            (testing "after the malformed advisory, the well-formed one is still evaluated"
+              (mt/with-dynamic-fn-redefs [security-center.db/advisories-reducible (constantly [bad good])]
+                (is (nil? (matching/evaluate-all-advisories!)))
+                (is (= :active (status "SC-MALFORMED-GOOD")))))))))))

@@ -19,7 +19,7 @@
     }
 
     &[data-position="left"] {
-      color: var(--mb-color-brand);
+      color: var(--mb-color-core-brand);
     }
   }
 }
@@ -31,18 +31,12 @@
 .textStyleInput {
   padding: 0;
   border: 0;
-  background: transparent;
   height: 1rem;
   min-height: 1rem;
   cursor: pointer;
 
   &[data-expanded="true"] {
     cursor: text;
-  }
-
-  &[data-disabled] {
-    background: transparent;
-    cursor: not-allowed;
   }
 }
 
@@ -72,6 +66,6 @@
 
 .metricLink {
   :hover {
-    color: var(--mb-color-brand);
+    color: var(--mb-color-core-brand);
   }
 }

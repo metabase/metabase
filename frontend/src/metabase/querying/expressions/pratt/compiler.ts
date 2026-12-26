@@ -3,7 +3,12 @@ import { t } from "ttag";
 import { type NumberValue, parseNumber } from "metabase/utils/number";
 import * as Lib from "metabase-lib";
 
-import { getClauseDefinition, getMBQLName, isDefinedClause } from "../clause";
+import {
+  getClauseDefinition,
+  getMBQLName,
+  isDefinedClause,
+  takesPercentileType,
+} from "../clause";
 import { CompileError, isExpressionError } from "../errors";
 import { isBigIntLiteral, isStringLiteral } from "../literal";
 import type { Resolver } from "../resolver";
@@ -68,6 +73,7 @@ function fallbackResolver(
   _node?: Node,
 ) {
   return {
+    // Unjustified type cast. FIXME
     operator: "dimension" as Lib.ExpressionOperator,
     options: {},
     args: [name],
@@ -245,7 +251,13 @@ function compileFunctionCall(node: Node, ctx: Context): Lib.ExpressionParts {
   const clause = getClauseDefinition(operator);
   const hasOptions = clause?.hasOptions ?? false;
 
-  if (hasOptions) {
+  if (takesPercentileType(operator)) {
+    // any other trailing argument stays an argument, so the argument count check reports it
+    if (args.at(-1) === "discrete") {
+      args.pop();
+      options["percentile-type"] = "discrete";
+    }
+  } else if (hasOptions) {
     const last = args.at(-1);
     if (last === "include-current") {
       args.pop();

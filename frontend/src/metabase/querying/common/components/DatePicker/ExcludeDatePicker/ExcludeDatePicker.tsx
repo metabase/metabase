@@ -1,7 +1,6 @@
 import { type FormEvent, type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { useSetting } from "metabase/common/hooks";
 import type {
   DatePickerExtractionUnit,
   DatePickerOperator,
@@ -9,10 +8,10 @@ import type {
   ExcludeDatePickerOperator,
   ExcludeDatePickerValue,
 } from "metabase/querying/common/types";
+import { useSetting } from "metabase/settings";
 import type { PopoverBackButtonProps } from "metabase/ui";
 import {
   Box,
-  Button,
   Checkbox,
   Divider,
   Group,
@@ -21,6 +20,7 @@ import {
   Text,
 } from "metabase/ui";
 
+import { DatePickerMenuItem } from "../DatePickerMenuItem";
 import { MIN_WIDTH } from "../constants";
 import type { DatePickerSubmitButtonProps } from "../types";
 import { renderDefaultSubmitButton } from "../utils";
@@ -128,33 +128,28 @@ export function ExcludeOptionPicker({
       <Divider />
       <Box p="sm">
         {unitOptions.map((option, index) => (
-          <Button
+          <DatePickerMenuItem
             key={index}
-            c="text-primary"
-            display="block"
-            variant="subtle"
+            data-autofocus={index === 0 || undefined}
             onClick={() => onSelectUnit(option.unit)}
           >
             {option.label}
-          </Button>
+          </DatePickerMenuItem>
         ))}
         {unitOptions.length > 0 && operatorOptions.length > 0 && (
-          <Divider mx="md" my="sm" />
+          <Divider mx="lg" my="sm" />
         )}
         {operatorOptions.map((option, index) => (
-          <Button
+          <DatePickerMenuItem
             key={index}
-            c={
-              option.operator === value?.operator
-                ? "text-brand"
-                : "text-primary"
+            data-autofocus={
+              (unitOptions.length === 0 && index === 0) || undefined
             }
-            display="block"
-            variant="subtle"
+            isSelected={option.operator === value?.operator}
             onClick={() => handleChange(option.operator)}
           >
             {option.label}
-          </Button>
+          </DatePickerMenuItem>
         ))}
       </Box>
     </Box>
@@ -219,8 +214,9 @@ function ExcludeValuePicker({
     <Box component="form" miw={MIN_WIDTH} onSubmit={handleSubmit}>
       {!readOnly && <BackButton onClick={onBack}>{option?.label}</BackButton>}
       <Divider />
-      <Stack p="md">
+      <Stack p="lg">
         <Checkbox
+          data-autofocus
           checked={isAll}
           label={<Text c="text-secondary" lh="inherit">{t`Select all`}</Text>}
           onChange={(event) => handleToggleAll(event.target.checked)}
@@ -255,5 +251,5 @@ function ExcludeValuePicker({
 }
 
 function BackButton(props: PopoverBackButtonProps) {
-  return <PopoverBackButton px="md" py="sm" {...props} />;
+  return <PopoverBackButton px="lg" py="md" h="auto" {...props} />;
 }

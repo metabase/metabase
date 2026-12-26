@@ -9,8 +9,8 @@
 
 (set! *warn-on-reflection* true)
 
-#_:clj-kondo/ignore
-(defonce *reload-timestamps (atom {}))
+;; internal dev-reload state, not an API
+(defonce ^:private *reload-timestamps (atom {}))
 
 (defn system-classpath
   "Returns a sequence of File paths from the 'java.class.path' system
@@ -109,7 +109,7 @@
   (->> (for [{:keys [_file ns]} to-reload]
          (try
            (require ns :reload)
-           (swap! *reload-timestamps assoc ns (System/currentTimeMillis))
+           (swap! *reload-timestamps assoc ns (u/now-epoch-ms))
            [:reloaded ns]
            (catch Exception e
              [:failed {:ns ns :error (.getMessage e)}])))

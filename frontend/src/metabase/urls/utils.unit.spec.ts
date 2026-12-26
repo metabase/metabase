@@ -1,6 +1,8 @@
-import { api } from "metabase/api/client";
+import { setupBasename } from "__support__/basename";
+import { setBasename } from "metabase/utils/basename";
 
 import {
+  appendNameSlug,
   getSubpathSafeUrl,
   openInNewTab,
   parseBooleanParam,
@@ -8,20 +10,17 @@ import {
   parseListParam,
   parseNumberParam,
   parseStringParam,
+  stripSlugs,
 } from "./utils";
 
 const fakeBasename = "foobar";
-const originalBasename = api.basename;
 
 const mockWindowOpen = jest.spyOn(window, "open").mockImplementation();
 
 describe("utils", () => {
-  beforeEach(() => {
-    api.basename = fakeBasename;
-  });
+  setupBasename(fakeBasename);
 
   afterEach(() => {
-    api.basename = originalBasename;
     mockWindowOpen.mockClear();
   });
 
@@ -38,8 +37,8 @@ describe("utils", () => {
       expect(getSubpathSafeUrl("baz")).toBe(`${fakeBasename}/baz`);
     });
 
-    it("should return original url if `api.basename ` is empty", () => {
-      api.basename = "";
+    it("should return original url if the basename is empty", () => {
+      setBasename("");
 
       expect(getSubpathSafeUrl("baz")).toBe("baz");
     });
@@ -127,5 +126,49 @@ describe("parseListParam", () => {
   it("should return undefined for null/undefined", () => {
     expect(parseListParam(null, parseStringParam)).toBeUndefined();
     expect(parseListParam(undefined, parseStringParam)).toBeUndefined();
+  });
+
+  it("should return undefined for an absent search param", () => {
+    const params = new URLSearchParams("?other=a");
+    expect(
+      parseListParam(params.getAll("missing"), parseStringParam),
+    ).toBeUndefined();
+  });
+});
+
+describe("appendNameSlug", () => {
+  it("should append a slug of the name to the id", () => {
+    expect(appendNameSlug(12, "Orders by Month")).toBe("12-orders-by-month");
+  });
+
+  it("should return the bare id when there is no name", () => {
+    expect(appendNameSlug(12)).toBe("12");
+    expect(appendNameSlug(12, null)).toBe("12");
+    expect(appendNameSlug(12, "")).toBe("12");
+  });
+
+  it("should return the bare id when the name has no sluggable characters", () => {
+    expect(appendNameSlug(12, "🙂")).toBe("12");
+  });
+});
+
+describe("stripSlugs", () => {
+  it("should remove slugs after numeric path segments", () => {
+    expect(stripSlugs("/data-studio/transforms/12-my-transform/run")).toBe(
+      "/data-studio/transforms/12/run",
+    );
+    expect(stripSlugs("/collection/1-a/timelines/2-b/events/3-c/edit")).toBe(
+      "/collection/1/timelines/2/events/3/edit",
+    );
+  });
+
+  it("should keep paths without slugs unchanged", () => {
+    expect(stripSlugs("/data-studio/transforms/12/run")).toBe(
+      "/data-studio/transforms/12/run",
+    );
+  });
+
+  it("should keep the query string and hash", () => {
+    expect(stripSlugs("/metric/5-revenue?tab=1#x")).toBe("/metric/5?tab=1#x");
   });
 });

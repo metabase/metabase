@@ -1,10 +1,10 @@
 import { useListCollectionItemsQuery } from "metabase/api";
+import { getCollectionItemsOptions } from "metabase/common/components/Pickers/utils";
 import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { CollectionItem } from "metabase-types/api";
 
 import { useOmniPickerContext } from "../../context";
 import type { OmniPickerItem } from "../../types";
-import { getCollectionItemsOptions } from "../../utils";
 
 import { ItemList } from "./ItemList";
 
@@ -71,11 +71,7 @@ function getCollectionItems({
     );
   }
 
-  if (parentItem.type === "library") {
-    return (
-      PLUGIN_LIBRARY.getCollectionPickerItems({ parentItem, items }) ?? items
-    );
-  }
-
-  return items;
+  return (
+    PLUGIN_LIBRARY.getCollectionPickerItems({ parentItem, items }) ?? items
+  );
 }

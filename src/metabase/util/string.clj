@@ -3,7 +3,7 @@
   (:require
    [clojure.string :as str]
    [metabase.util.i18n :refer [deferred-tru]])
-  (:import [com.google.common.base Utf8]))
+  (:import (com.google.common.base Utf8)))
 
 (set! *warn-on-reflection* true)
 
@@ -51,11 +51,6 @@
         "..."
         (when (< (+ end-limit start-limit) cnt)
           (subs s (- cnt end-limit) cnt)))))))
-
-(defn valid-uuid?
-  "True if the given string is formatted like a UUID"
-  [s] (try (java.util.UUID/fromString s) true
-           (catch Exception _e false)))
 
 (defn- continuation-byte? [b]
   (= (bit-and b 0xC0) 0x80))

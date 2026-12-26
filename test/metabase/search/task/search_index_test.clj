@@ -6,9 +6,10 @@
    [metabase.search.core :as search]
    [metabase.search.task.search-index :as task]
    [metabase.search.test-util :as search.tu]
+   [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
+(use-fixtures :once (fixtures/initialize :db))
 
 ;; TODO this is coupled to appdb engines at the moment
 (defn- index-size []
@@ -34,7 +35,7 @@
       (let [initial-size (index-size)
             table-name (search.index/active-table)]
         (is (pos? initial-size))
-        (t2/delete! table-name (t2/select-one-pk table-name))
+        (t2/delete! table-name :id (t2/select-one-pk table-name))
         (is (= (dec initial-size) (index-size)))
         (testing "It can cycle the index gracefully"
           (is (search/reindex! {:async? false}))

@@ -447,7 +447,7 @@
 ;;; tests run the real parser end-to-end against the H2 test-data DB so we catch integration issues. They need the
 ;;; real application DB metadata provider, so they cannot be `^:parallel`.
 
-(deftest sql-real-tables-for-native-join-with-where-test
+(deftest ^:parallel sql-real-tables-for-native-join-with-where-test
   (testing "real tables-for-native against a plain JOIN + WHERE: both tables come through end-to-end"
     (let [sql   "SELECT o.id FROM orders o JOIN products p ON o.product_id = p.id WHERE p.category = 'Widget'"
           mp    (mt/metadata-provider)
@@ -472,142 +472,6 @@
             rows     (#'used-tables/extract-used-tables mp 99 parts)]
         (is (= #{(mt/id :orders) (mt/id :products)}
                (table-ids rows)))))))
-
-;;; ---------------------------------------- transforms ----------------------------------------
-
-(defn- transform-sql-input
-  "Build a `write_transform_sql` tool-input part."
-  ([id]
-   (transform-sql-input id {}))
-  ([id arguments]
-   {:type      :tool-input
-    :id        id
-    :function  "write_transform_sql"
-    :arguments (merge {:database_id 1
-                       :edit_action {:mode "replace" :new_content "SELECT 1"}}
-                      arguments)}))
-
-(defn- transform-sql-output
-  "Build a `write_transform_sql` tool-output part."
-  [id db-id query]
-  {:type   :tool-output
-   :id     id
-   :result {:output "ok"
-            :structured-output
-            {:transform {:id          nil
-                         :name        "T"
-                         :description ""
-                         :target      {:type "table" :name "" :database db-id :schema nil}
-                         :source      {:type  "query"
-                                       :query query}}
-             :thinking  "x"
-             :message   "Transform SQL updated successfully."}}})
-
-(defn- transform-python-input
-  "Build a `write_transform_python` tool-input part with the given `source_tables` entries."
-  [id source-tables]
-  {:type      :tool-input
-   :id        id
-   :function  "write_transform_python"
-   :arguments {:transform_name "T"
-               :edit_action    {:mode "replace" :new_content "def transform(): pass"}
-               :source_tables  (vec source-tables)}})
-
-(defn- transform-python-output
-  "Build a `write_transform_python` tool-output.
-  The structured `:transform`is intentionally sparse.
-  Extraction reads `:source_tables` from the *arguments*, not from the structured output."
-  [id]
-  {:type   :tool-output
-   :id     id
-   :result {:output            "ok"
-            :structured-output {:transform {:source {:type "python"}}
-                                :thinking  "x"
-                                :message   "Transform Python updated successfully."}}})
-
-(deftest ^:parallel transform-sql-extracts-tables-from-structured-output-test
-  (testing "write_transform_sql walks the suggested transform's native query"
-    (let [orders-id (meta/id :orders)
-          sql       "SELECT * FROM orders"]
-      (mt/with-dynamic-fn-redefs [nqa/tables-for-native (fn [_ & _] {:tables [{:table-id orders-id}]})]
-        (let [parts [(transform-sql-input "t1")
-                     (transform-sql-output "t1" (meta/id) (native-query sql))]
-              rows  (#'used-tables/extract-used-tables meta/metadata-provider 99 parts)]
-          (is (= [{:message_id 99 :table_id orders-id}]
-                 rows)))))))
-
-(deftest ^:parallel transform-sql-defensively-reads-source-tables-arg-test
-  (testing "write_transform_sql also picks up `:source_tables` from arguments when present"
-    (let [orders-id (meta/id :orders)
-          people-id (meta/id :people)
-          sql       "SELECT * FROM orders"]
-      (mt/with-dynamic-fn-redefs [nqa/tables-for-native (fn [_ & _] {:tables [{:table-id orders-id}]})]
-        (let [parts [(transform-sql-input "t1"
-                                          {:source_tables [{:alias "o" :table_id orders-id
-                                                            :schema "PUBLIC" :database_id (meta/id)}
-                                                           {:alias "p" :table_id people-id
-                                                            :schema "PUBLIC" :database_id (meta/id)}]})
-                     (transform-sql-output "t1" (meta/id) (native-query sql))]
-              rows  (#'used-tables/extract-used-tables meta/metadata-provider 99 parts)]
-          (is (= #{orders-id people-id}
-                 (table-ids rows))
-              "sql parsed `orders` and arg-declared `people` both surface, deduped")
-          (is (= 2 (count rows))))))))
-
-(deftest ^:parallel transform-sql-errored-output-skipped-test
-  (testing "an errored write_transform_sql output yields no rows"
-    (mt/with-dynamic-fn-redefs [nqa/tables-for-native (fn [_ & _] {:tables [{:table-id (meta/id :orders)}]})]
-      (let [parts [(transform-sql-input "t1")
-                   (-> (transform-sql-output "t1" (meta/id) (native-query "SELECT 1"))
-                       (assoc :error "boom"))]]
-        (is (= [] (#'used-tables/extract-used-tables meta/metadata-provider 99 parts)))))))
-
-(deftest ^:parallel transform-sql-without-query-source-yields-nothing-test
-  (testing "no rows if the suggested transform has no [:source :query] or :source_tables"
-    (let [parts [(transform-sql-input "t1")
-                 {:type   :tool-output
-                  :id     "t1"
-                  :result {:output            "ok"
-                           :structured-output {:transform {:source {:type "query"}}
-                                               :thinking  "x"
-                                               :message   "ok"}}}]]
-      (is (= [] (#'used-tables/extract-used-tables meta/metadata-provider 99 parts))))))
-
-(deftest ^:parallel transform-python-extracts-declared-source-tables-test
-  (testing "write_transform_python yields one row per declared `:source_tables` entry"
-    (let [orders-id (meta/id :orders)
-          people-id (meta/id :people)
-          parts [(transform-python-input
-                  "t1"
-                  [{:alias "o" :table_id orders-id :schema "PUBLIC" :database_id (meta/id)}
-                   {:alias "p" :table_id people-id :schema "PUBLIC" :database_id (meta/id)}])
-                 (transform-python-output "t1")]
-          rows  (#'used-tables/extract-used-tables meta/metadata-provider 99 parts)]
-      (is (= #{orders-id people-id}
-             (table-ids rows)))
-      (is (= 2 (count rows))))))
-
-(deftest ^:parallel transform-python-empty-source-tables-yields-nothing-test
-  (testing "write_transform_python with an empty source_tables list yields no rows"
-    (let [parts [(transform-python-input "t1" [])
-                 (transform-python-output "t1")]]
-      (is (= [] (#'used-tables/extract-used-tables meta/metadata-provider 99 parts))))))
-
-(deftest ^:parallel transform-python-errored-output-skipped-test
-  (testing "an errored write_transform_python output yields no rows, even if arguments declare tables"
-    (let [parts [(transform-python-input
-                  "t1"
-                  [{:alias "o" :table_id (meta/id :orders) :schema "PUBLIC" :database_id (meta/id)}])
-                 (-> (transform-python-output "t1")
-                     (assoc :error "boom"))]]
-      (is (= [] (#'used-tables/extract-used-tables meta/metadata-provider 99 parts))))))
-
-(deftest ^:parallel transform-python-orphan-input-yields-nothing-test
-  (testing "a write_transform_python tool-input without a matching tool-output yields no rows"
-    (let [parts [(transform-python-input
-                  "t1"
-                  [{:alias "o" :table_id (meta/id :orders) :schema "PUBLIC" :database_id (meta/id)}])]]
-      (is (= [] (#'used-tables/extract-used-tables meta/metadata-provider 99 parts))))))
 
 ;;; ---------------------------------------- combined tool calls ----------------------------------------
 
@@ -723,18 +587,23 @@
         ;; slot; the third can be neither run nor queued, so the default AbortPolicy rejects it -> dropped.
         (let [release (CountDownLatch. 1)
               full    (ThreadPoolExecutor. 1 1 0 TimeUnit/MILLISECONDS (ArrayBlockingQueue. 1))]
-          (try
-            (with-redefs [used-tables/waiter-executor    (delay full)
-                          used-tables/extract-and-insert! (fn [_ _] (.await release))]
+          (with-redefs [used-tables/waiter-executor    (delay full)
+                        used-tables/extract-and-insert! (fn [_ _] (.await release))]
+            (try
               (log.capture/with-log-messages-for-level [messages [metabase.metabot.used-tables :warn]]
                 (used-tables/record-used-tables! 1 [])         ; accepted: runs, parks on `release`
                 (used-tables/record-used-tables! 2 [])         ; accepted: occupies the lone queue slot
                 (is (nil? (used-tables/record-used-tables! 3 []))) ; rejected: nowhere to run or queue
                 (is (= 1.0 (mt/metric-value system :metabase-metabot/used-tables-extraction-dropped)))
-                (is (some #(re-find #"queue full" (:message %)) (messages)))))
-            (finally
-              (.countDown release)
-              (.shutdownNow full)))))
+                (is (some #(re-find #"queue full" (:message %)) (messages))))
+              (finally
+                ;; `shutdownNow` before releasing the latch, so the queued task 2 is drained without ever running.
+                ;; Await termination inside `with-redefs`: a task still in flight when the redefs unwind would hit
+                ;; the real `extract-and-insert!`, whose failure path can bump the errors counter after the next
+                ;; testing block has reset the metrics.
+                (.shutdownNow full)
+                (.countDown release)
+                (is (.awaitTermination full 2 TimeUnit/SECONDS)))))))
       (reset!)
       (testing "extract-used-tables-with-timing! counts a timeout, warns, and returns nil when extraction exceeds the cap"
         ;; Shrink extraction-timeout-ms and make extraction outlast it: the async path's `.get` times out, the worker

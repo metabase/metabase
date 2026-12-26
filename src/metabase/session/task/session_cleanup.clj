@@ -3,46 +3,48 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.triggers :as triggers]
-   [metabase.app-db.core :as mdb]
+   [java-time.api :as t]
    [metabase.config.core :as config]
    [metabase.request.core :as request]
    [metabase.session.core :as session]
-   [metabase.task.core :as task]
-   [metabase.tracing.core :as tracing]
-   [metabase.util.honey-sql-2 :as h2x]
-   [toucan2.core :as t2]))
+   [metabase.session.db :as session.db]
+   [metabase.session.models.session :as models.session]
+   [metabase.task.core :as task]))
 
 (set! *warn-on-reflection* true)
 
-(defn- cleanup-sessions!
-  "Deletes sessions from the database which are no longer valid. Removes sessions that exceed MAX_SESSION_AGE
-   (absolute lifetime) and also sessions that have been idle longer than the session-timeout setting (if configured)."
+(def ^:private ended-session-retention-days
+  "How long an ended session stays on record before the cleanup deletes its row, a constant rather than a setting, and
+  not `audit-max-retention-days`, which defaults to two years for the audit tables."
+  30)
+
+(defn- record-unrecorded-endings!
+  "Record the ending of every session that is no longer live but still has no `ended_at`: `expired` for a row past
+  its own `expires_at` or `max-session-age`, `timed-out` for one idle past the session timeout, `user-deactivated`
+  or `tenant-deactivated` for a deactivated user or tenant. Clears each key. Once recorded, an ending is final:
+  raising the idle timeout afterwards revives nothing."
   []
-  (let [oldest-allowed [:inline (h2x/add-interval-honeysql-form (mdb/db-type)
-                                                                :%now
-                                                                (- (config/config-int :max-session-age))
-                                                                :minute)]
-        timeout-seconds (request/enabled-session-timeout-seconds)
-        timeout-oldest  (when timeout-seconds
-                          [:inline (h2x/add-interval-honeysql-form (mdb/db-type)
-                                                                   :%now
-                                                                   (- timeout-seconds)
-                                                                   :second)])
-        where-clause    (if timeout-oldest
-                          [:or
-                           [:< :created_at oldest-allowed]
-                           [:< [:coalesce :last_active_at :created_at] timeout-oldest]]
-                          [:< :created_at oldest-allowed])
-        hsql            {:delete-from [(t2/table-name :model/Session)]
-                         :where       where-clause}]
-    (tracing/with-span :tasks "task.session-cleanup.delete" {:db/statement (tracing/best-effort-sanitize-sql hsql)}
-      (t2/query-one hsql))))
+  (let [unrecorded (session.db/sessions-with-unrecorded-ending (session/liveness-params))]
+    (doseq [[reason rows] (group-by :reason unrecorded)]
+      (models.session/end-sessions! (mapv :id rows) reason nil))))
+
+(defn- cleanup-sessions!
+  "Two passes over `core_session`: record the ending of every session that has stopped being live, then delete the
+  rows whose recorded ending is older than the retention period. MCP-backed rows are not sessions and are simply
+  deleted once they expire, as they always were."
+  []
+  (models.session/delete-sessions-for-mcp-cleanup! (config/config-int :max-session-age)
+                                                   (request/enabled-session-timeout-seconds))
+  (record-unrecorded-endings!)
+  (models.session/delete-sessions-for-cleanup! (t/minus (t/offset-date-time) (t/days ended-session-retention-days))))
 
 (def ^:private session-cleanup-job-key (jobs/key "metabase.task.session-cleanup.job"))
 (def ^:private session-cleanup-trigger-key (triggers/key "metabase.task.session-cleanup.trigger"))
 
-(task/defjob ^{:doc "Job that cleans up outdated sessions."}
-  SessionCleanup
+(task/defjob SessionCleanup
+  "Job that records the ending of sessions that stopped being live, and deletes those ended long ago."
+  {:saved-class "metabase.session.task.session_cleanup.SessionCleanup"
+   :worktree-scope :main}
   [_]
   (cleanup-sessions!)
   (session/prune-session-activity-cache!))

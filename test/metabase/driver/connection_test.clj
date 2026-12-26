@@ -3,10 +3,16 @@
    [clojure.test :refer :all]
    [mb.hawk.assert-exprs.approximately-equal :as =?]
    [metabase.analytics.prometheus-test :as prometheus-test]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.connection.workspaces :as driver.w]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (comment =?/keep-me)
 
@@ -15,6 +21,7 @@
     (let [details            {:host "read-host" :port 5432}
           write-data-details {:host "write-host" :port 5432}
           database           {:lib/type           :metadata/database
+                              :id                 1
                               :details            details
                               :write-data-details write-data-details}]
       (is (=? details
@@ -28,25 +35,32 @@
        (testing "effective-details returns write_data_details when :write-data and details exist"
          (testing "with kebab-case key (Lib metadata style)"
            (let [database {:lib/type           :metadata/database
+                           :id                 1
                            :details            details
                            :write-data-details write-data-details}]
              (driver.conn/with-write-connection
                (is (=? write-data-details
-                       (driver.conn/effective-details database))))))
-         (testing "with snake_case key (Toucan2 instance style)"
-           (let [database (t2/instance :model/Database
-                                       {:id                 1
-                                        :details            details
-                                        :write_data_details write-data-details})]
-             (driver.conn/with-write-connection
-               (is (=? write-data-details
                        (driver.conn/effective-details database)))))))))))
+
+(deftest effective-details-write-with-writable-connection-basic-test
+  (mt/when-ee-evailable
+   (testing "Pro and Enterprise plans use write_data_details with :writable-connection-basic"
+     (mt/with-premium-features #{:writable-connection-basic}
+       (let [write-data-details {:host "write-host" :port 5432}
+             database           {:lib/type           :metadata/database
+                                 :id                 1
+                                 :details            {:host "read-host" :port 5432}
+                                 :write-data-details write-data-details}]
+         (driver.conn/with-write-connection
+           (is (=? write-data-details
+                   (driver.conn/effective-details database)))))))))
 
 (deftest effective-details-write-fallback-test
   (mt/with-premium-features #{:writable-connection}
     (let [details {:host "read-host" :port 5432}]
       (testing "effective-details falls back to :details when :write-data but no write details"
         (let [database {:lib/type :metadata/database
+                        :id 1
                         :details details
                         :write-data-details nil}]
           (driver.conn/with-write-connection
@@ -54,6 +68,7 @@
                     (driver.conn/effective-details database)))))
         (testing "also when :write_data_details key is missing entirely"
           (let [database {:lib/type :metadata/database
+                          :id 1
                           :details details}]
             (driver.conn/with-write-connection
               (is (=? details
@@ -65,18 +80,17 @@
       (let [details            {:host "read-host" :port 5432}
             write-data-details {:host "write-host" :port 5432}
             database           {:lib/type           :metadata/database
+                                :id                 1
                                 :details            details
                                 :write-data-details write-data-details}]
         (driver.conn/with-write-connection
           (is (=? details
                   (driver.conn/effective-details database))))))))
 
-(deftest effective-details-nil-test
-  (testing "effective-details returns nil when database is nil"
-    (is (nil? (driver.conn/effective-details nil)))
-    (mt/with-premium-features #{:writable-connection}
-      (driver.conn/with-write-connection
-        (is (nil? (driver.conn/effective-details nil)))))))
+(deftest effective-details-refuses-database-instance-test
+  (testing "effective-details takes only the Lib metadata of a Database, so a Database instance fails fast"
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (driver.conn/effective-details (t2/select-one :model/Database :id (mt/id)))))))
 
 (deftest connection-telemetry-info-test
   (testing "connection-telemetry-info describes the current connection context as prose, for logging only"
@@ -93,6 +107,7 @@
     (let [details       {:host "read-host" :port 5432}
           admin-details {:host "admin-host" :port 5432 :user "root"}
           database      {:lib/type      :metadata/database
+                         :id            1
                          :details       details
                          :admin-details admin-details}]
       (is (=? details
@@ -106,16 +121,9 @@
        (testing "effective-details returns admin_details when :admin and details exist"
          (testing "with kebab-case key (Lib metadata style)"
            (let [database {:lib/type      :metadata/database
+                           :id            1
                            :details       details
                            :admin-details admin-details}]
-             (driver.conn/with-admin-connection
-               (is (=? admin-details
-                       (driver.conn/effective-details database))))))
-         (testing "with snake_case key (Toucan2 instance style)"
-           (let [database (t2/instance :model/Database
-                                       {:id            1
-                                        :details       details
-                                        :admin_details admin-details})]
              (driver.conn/with-admin-connection
                (is (=? admin-details
                        (driver.conn/effective-details database)))))))))))
@@ -125,6 +133,7 @@
     (let [details {:host "read-host" :port 5432}]
       (testing "effective-details falls back to :details when :admin but no admin details"
         (let [database {:lib/type      :metadata/database
+                        :id            1
                         :details       details
                         :admin-details nil}]
           (driver.conn/with-admin-connection
@@ -132,6 +141,7 @@
                     (driver.conn/effective-details database)))))
         (testing "also when :admin_details key is missing entirely"
           (let [database {:lib/type :metadata/database
+                          :id       1
                           :details  details}]
             (driver.conn/with-admin-connection
               (is (=? details
@@ -143,6 +153,7 @@
       (let [details       {:host "read-host" :port 5432}
             admin-details {:host "admin-host" :port 5432 :user "root"}
             database      {:lib/type      :metadata/database
+                           :id            1
                            :details       details
                            :admin-details admin-details}]
         (driver.conn/with-admin-connection
@@ -309,3 +320,16 @@
                       (driver.conn/effective-details database)))))
            (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "write-data"})))))))))
+
+(deftest write-connections-only-in-default-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (testing "default worktree writes"
+        (is (= :written (driver.conn/with-write-connection :written)))
+        (is (= :written (driver.conn/with-transform-connection :written))))
+      (mdb/with-worktree-scope worktree-id
+        (testing "worktree is refused write and transform connections"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
+                                (driver.conn/with-write-connection :written)))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
+                                (driver.conn/with-transform-connection :written))))))))

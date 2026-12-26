@@ -1,121 +1,5 @@
-import type { GithubCheck, GithubProps, Issue, ReleaseProps } from "./types";
-import {
-  getLastReleaseTag,
-  getMilestoneName,
-  getNextVersions,
-  getOSSVersion,
-} from "./version-helpers";
-
-type MilestoneState = "open" | "closed" | "all";
-
-export const getMilestones = async ({
-  github,
-  owner,
-  repo,
-  state = "all",
-}: GithubProps & { state?: MilestoneState }) => {
-  const milestones = await github.paginate(github.rest.issues.listMilestones, {
-    owner,
-    repo,
-    state,
-  });
-
-  return milestones;
-};
-
-export const findMilestone = async ({
-  version,
-  github,
-  owner,
-  repo,
-  state,
-}: ReleaseProps & { state?: MilestoneState }) => {
-  const milestones = await getMilestones({ github, owner, repo, state });
-  const expectedMilestoneName = getMilestoneName(version);
-
-  return milestones.find(
-    (milestone: { title: string; number: number }) =>
-      milestone.title === expectedMilestoneName,
-  );
-};
-
-export const closeMilestone = async ({
-  github,
-  owner,
-  repo,
-  version,
-}: ReleaseProps) => {
-  const milestone = await findMilestone({ version, github, owner, repo });
-
-  if (!milestone?.number) {
-    console.log(`No milestone found for ${version}`);
-    return;
-  }
-
-  await github.rest.issues.updateMilestone({
-    owner,
-    repo,
-    milestone_number: milestone.number,
-    state: "closed",
-  });
-};
-
-export const openNextMilestones = async ({
-  github,
-  owner,
-  repo,
-  version,
-}: ReleaseProps) => {
-  const nextMilestones = getNextVersions(version).map(versionString =>
-    getMilestoneName(versionString),
-  );
-
-  await Promise.all(
-    nextMilestones.map(milestoneName =>
-      github.rest.issues
-        .createMilestone({
-          owner,
-          repo,
-          title: milestoneName,
-        })
-        .catch(console.error),
-    ),
-  );
-};
-
-export const getMilestoneIssues = async ({
-  version,
-  github,
-  owner,
-  repo,
-  state = "closed",
-  milestoneStatus,
-}: ReleaseProps & {
-  state?: "closed" | "open";
-  milestoneStatus?: MilestoneState;
-}): Promise<Issue[]> => {
-  const milestone = await findMilestone({
-    version,
-    github,
-    owner,
-    repo,
-    state: milestoneStatus,
-  });
-
-  if (!milestone) {
-    return [];
-  }
-
-  // we have to use paginate function or the issues will be truncated to 100
-  const issues = await github.paginate(github.rest.issues.listForRepo, {
-    owner,
-    repo,
-    milestone: String(milestone.number),
-    state,
-  });
-
-  return (issues ?? []) as Issue[];
-};
+import type { GithubCheck, GithubProps, ReleaseProps } from "./types";
+import { getLastReleaseTag, getOSSVersion } from "./version-helpers";
 
 export const hasBeenReleased = async ({
   github,
@@ -160,46 +44,18 @@ export const tagRelease = async ({
   }
 };
 
-const _issueCache: Record<number, Issue> = {};
-
-export async function getIssueWithCache({
-  github,
-  owner,
-  repo,
-  issueNumber,
-}: GithubProps & { issueNumber: number }) {
-  if (_issueCache[issueNumber]) {
-    return _issueCache[issueNumber];
-  }
-
-  const issue = await github.rest.issues
-    .get({
-      owner,
-      repo,
-      issue_number: issueNumber,
-    })
-    .catch((err: Error) => {
-      console.log(err);
-      return null;
-    });
-
-  if (issue?.data) {
-    _issueCache[issueNumber] = issue.data as Issue;
-  }
-
-  return issue?.data as Issue | null;
-}
-
 function checksPassed(checks: GithubCheck[]) {
   // we need to check total checks to make sure we didn't hit a temporary state where all checks are passing
   // because only a few checks have triggered
   const MIN_TOTAL_CHECKS = 95; // v49 has 96 checks, v50 has 99 checks
 
   const failedChecks = checks.filter(
-    check => !["success", "skipped"].includes(check.conclusion ?? ""),
+    (check) => !["success", "skipped"].includes(check.conclusion ?? ""),
   );
 
-  const pendingChecks = checks.filter(check => check.status === "in_progress");
+  const pendingChecks = checks.filter(
+    (check) => check.status === "in_progress",
+  );
   const totalChecks = checks.length;
 
   const sha = checks[0]?.head_sha;
@@ -318,7 +174,7 @@ export async function hasCommitBeenReleased({
     basehead: `${lastTagSha}...refs/heads/release-x.${majorVersion}.x`,
   });
 
-  const isAheadOfLastRelease = data.commits.some(c => c.sha === ref);
+  const isAheadOfLastRelease = data.commits.some((c) => c.sha === ref);
 
   console.log({ lastTag, lastTagSha, ref, isAheadOfLastRelease });
 
@@ -343,4 +199,3 @@ export async function getOpenBackportPrs({
 
   return prs;
 }
-

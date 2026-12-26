@@ -1,4 +1,4 @@
-import { Q1_NAME } from "../constants";
+import { Q1_NAME, XV_DATABASE_NAME } from "../constants";
 
 import * as X from "./helpers";
 
@@ -6,7 +6,6 @@ const { H } = cy;
 
 describe("Cross-version questions - pivot", () => {
   it("setup: creates a pivot table", { tags: ["@source"] }, () => {
-    H.restoreCrossVersionDev("00-complete");
     cy.signIn("admin", { skipCache: true });
 
     cy.log("-- Create a pivot table --");
@@ -14,20 +13,26 @@ describe("Cross-version questions - pivot", () => {
     // in the collection picker when we attempt to save the question
     cy.visit("/collection/root");
     H.newButton("Question").click();
-    X.selectFromPopover("Sample Database");
+    X.selectFromPopover(XV_DATABASE_NAME);
     X.selectFromPopover("People");
 
     cy.log(
       "-- Add filter: Narrow down the states that start with K (only two) --",
     );
-    H.getNotebookStep("filter")
-      .findByText("Add filters to narrow your answer")
-      .click();
-    X.selectFromPopover("State");
-    cy.findByLabelText("Filter operator").click();
-    X.selectFromPopover("Starts with");
-    cy.findByLabelText("Filter value").type("K").blur();
-    cy.button("Add filter").click();
+    X.addNotebookFilter({
+      filterBarFilter: {
+        column: "State",
+        operator: "starts with",
+        values: ["K"],
+      },
+      addLegacyFilter: () => {
+        X.selectFromPopover("State");
+        cy.findByLabelText("Filter operator").click();
+        X.selectFromPopover("Starts with");
+        cy.findByLabelText("Filter value").type("K").blur();
+        cy.button("Add filter").click();
+      },
+    });
 
     cy.log("-- Add aggregation --");
     H.addSummaryField({ metric: "Count of rows" });
@@ -72,7 +77,5 @@ describe("Cross-version questions - pivot", () => {
       .and("contain", "Organic")
       .and("contain", "Row totals")
       .and("contain", "KS");
-
-    H.snapshotCrossVersionDev("01-complete");
   });
 });

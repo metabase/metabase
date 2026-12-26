@@ -2,10 +2,13 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.parameters.custom-values-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.parameters.custom-values :as custom-values]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.test.fixtures :as fixtures]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -370,6 +373,102 @@
                     nil
                     (constantly mock-default-result))))))))))
 
+(deftest ^:parallel card-source-status-test
+  (testing "the source Card of a filter, and why the filter does not take its values from it"
+    (let [mp          (mt/metadata-provider)
+          venues-name [:field (mt/id :venues :name) nil]
+          fallback    (comp :fallback custom-values/card-source-status)]
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card {card-id :id} (assoc (mt/card-with-source-metadata-for-query
+                                                       (lib/query mp (lib.metadata/table mp (mt/id :venues))))
+                                                      :name          "Source"
+                                                      :collection_id collection-id)
+                     :model/Card {archived-id :id} {:archived true}]
+        (testing "the name and collection of the Card, and no fallback when the Card returns the column"
+          (is (= {:card {:name "Source" :collection_id collection-id} :fallback nil}
+                 (custom-values/card-source-status {:card_id card-id :value_field venues-name}))))
+        (testing ":no-value-column when the Card no longer returns the column"
+          (is (= :no-value-column
+                 (fallback {:card_id card-id :value_field [:field (mt/id :checkins :date) nil]}))))
+        (testing ":archived when the Card is in the trash"
+          (is (= :archived (fallback {:card_id archived-id :value_field venues-name}))))
+        (testing ":not-found and no Card when the Card does not exist"
+          (is (= {:card nil :fallback :not-found}
+                 (custom-values/card-source-status {:card_id Integer/MAX_VALUE :value_field venues-name}))))))))
+
+(deftest ^:parallel parameter->values-input-box-test
+  (testing "a parameter whose widget is an Input box offers no values, whatever its source"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-temp [:model/Card {card-id :id} (mt/card-with-source-metadata-for-query (mt/mbql-query venues))]
+        (doseq [[widget-desc widget] [["values_query_type = none"                    {:type :string/=, :values_query_type :none}]
+                                      ;; the frontend defaults these to an Input box and never saves the default
+                                      ["string/contains, no values_query_type"      {:type :string/contains}]
+                                      ["string/starts-with, no values_query_type"   {:type :string/starts-with}]
+                                      ["number/between, no values_query_type"       {:type :number/between}]
+                                      ["number/<=, no values_query_type"            {:type :number/<=}]]
+                [source-desc source] [["a connected field" {}]
+                                      ["a static list"     {:values_source_type   :static-list
+                                                            :values_source_config {:values ["African" "American"]}}]
+                                      ["a card"            {:values_source_type   :card
+                                                            :values_source_config {:card_id     card-id
+                                                                                   :value_field (mt/$ids $venues.name)}}]]
+                query-string [nil "af"]]
+          (testing (format "widget: %s, source: %s, query: %s" widget-desc source-desc (pr-str query-string))
+            (is (= {:values          []
+                    :has_more_values false}
+                   (custom-values/parameter->values
+                    (merge {:name "Name", :slug "name", :id "_NAME_"}
+                           widget
+                           source)
+                    query-string
+                    (fn [] (throw (ex-info "Shouldn't ask the connected field for values" {}))))))))))))
+
+(deftest ^:parallel parameter->values-not-input-box-test
+  (testing "a parameter whose widget is not an Input box still offers values"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (doseq [[widget-desc widget] [["string/=, no values_query_type"        {:type :string/=}]
+                                    ["string/contains, values_query_type = list"   {:type :string/contains, :values_query_type :list}]
+                                    ["string/contains, values_query_type = search" {:type :string/contains, :values_query_type :search}]
+                                    ["number/between, values_query_type = list"    {:type :number/between, :values_query_type :list}]]]
+        (testing widget-desc
+          (is (= {:values          [["African"] ["American"]]
+                  :has_more_values false}
+                 (custom-values/parameter->values
+                  (merge {:name                 "Name"
+                          :slug                 "name"
+                          :id                   "_NAME_"
+                          :values_source_type   :static-list
+                          :values_source_config {:values ["African" "American"]}}
+                         widget)
+                  nil
+                  (fn [] (throw (ex-info "Shouldn't ask the connected field for values" {})))))))))))
+
+(deftest ^:parallel parameter->values-join-aliased-value-field-test
+  (let [mp (mt/metadata-provider)
+        venue-table (lib.metadata/table mp (mt/id :venues))
+        categories-table (lib.metadata/table mp (mt/id :categories))
+        venue-category-id (lib.metadata/field mp (mt/id :venues :category_id))
+        category-id (lib.metadata/field mp (mt/id :categories :id))
+        query (-> (lib/query mp venue-table)
+                  (lib/join (lib/join-clause categories-table
+                                             [(lib/= venue-category-id category-id)])))]
+    (binding [custom-values/*max-rows* 3]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Card {card-id :id} (mt/card-with-source-metadata-for-query query)]
+          (is (= {:has_more_values true
+                  :values          [["American"] ["Artisan"] ["Asian"]]}
+                 (custom-values/parameter->values
+                  {:name                 "Category name"
+                   :slug                 "category_name"
+                   :id                   (str (random-uuid))
+                   :type                 :string/=
+                   :values_query_type    :list
+                   :values_source_type   :card
+                   :values_source_config {:card_id     card-id
+                                          :value_field [:field "Categories__NAME" {:base-type :type/Text}]}}
+                  nil
+                  (fn [] (throw (ex-info "Couldn't get parameter values unexpectedly" {})))))))))))
+
 (deftest ^:parallel parameter->values-with-label-field-test
   ;; bind to an admin to bypass the permissions check
   (mt/with-current-user (mt/user->id :crowberto)
@@ -602,3 +701,27 @@
 (deftest ^:parallel pk-of-fk-pk-field-ids-test-6
   (testing "just a non-key"
     (is (nil? (custom-values/pk-of-fk-pk-field-ids [(mt/id :people :name)])))))
+
+(deftest ^:parallel card-query-bulk-loads-metadata-test
+  (testing "card-query bulk-loads the value-source Card's metadata up front, so resolving the value field's column hits
+            the provider cache instead of fetching one entity at a time (no N+1): a Card with more columns and more FK
+            target Tables takes the same number of loads"
+    (let [mp            (mt/metadata-provider)
+          table-query   #(lib/query mp (lib.metadata/table mp (mt/id %)))
+          card-defaults (fn [table]
+                          {:database_id     (mt/id)
+                           :table_id        (mt/id table)
+                           :type            :question
+                           :dataset_query   (table-query table)
+                           :result_metadata (lib/returned-columns (table-query table))})]
+      (mt/with-temp [:model/Card {reviews-card-id :id} (card-defaults :reviews)
+                     :model/Card {orders-card-id :id}  (card-defaults :orders)]
+        (let [counted (fn [card-id value-field]
+                        (let [card (t2/select-one :model/Card :id card-id)]
+                          (lib-be/with-metadata-provider-cache
+                            (t2/with-call-count [call-count]
+                              (#'custom-values/can-get-card-values? (#'custom-values/card-query (:id card) (:dataset_query card)) value-field)
+                              (call-count)))))]
+          (counted reviews-card-id [:field "RATING" {:base-type :type/Integer}])
+          (is (= (counted reviews-card-id [:field "RATING" {:base-type :type/Integer}])
+                 (counted orders-card-id [:field "TOTAL" {:base-type :type/Float}]))))))))

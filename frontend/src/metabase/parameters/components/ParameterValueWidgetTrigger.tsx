@@ -6,7 +6,7 @@ import {
   forwardRef,
 } from "react";
 
-import { Box, Flex, UnstyledButton } from "metabase/ui";
+import { Box, UnstyledButton } from "metabase/ui";
 
 import S from "./ParameterValueWidget.module.css";
 
@@ -42,29 +42,27 @@ function ParameterValueWidgetTriggerInner(
         // are not compatible with Ref<HTMLButtonElement> and we need to cast it to "button"
         // to sidestep this issue.
         component: UnstyledButton as unknown as "button",
-        ref: ref as Ref<HTMLButtonElement>,
+        ref: ref,
         type: "button" as const,
       }
     : {
         component: "div" as const,
+        // Unjustified type cast. FIXME
         ref: ref as Ref<HTMLDivElement>,
       };
 
   if (mimicMantine) {
     return (
-      <Flex
-        align="center"
+      <Box
         pos="relative"
         w="100%"
-        className={cx(S.TriggerContainer, {
-          [S.hasValue]: hasValue,
-        })}
+        className={S.TriggerContainer}
         aria-label={ariaLabel}
         {...htmlProps}
         {...attributes}
       >
         {children}
-      </Flex>
+      </Box>
     );
   }
 

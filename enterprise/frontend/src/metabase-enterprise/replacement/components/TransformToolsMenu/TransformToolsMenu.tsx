@@ -1,17 +1,15 @@
-import { Link } from "react-router";
 import { t } from "ttag";
 
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { Link } from "metabase/common/components/Link";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
+import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { getUserIsAdmin } from "metabase/selectors/user";
 import { Button, Icon, Menu, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 export function TransformToolsMenu() {
   const isAdmin = useSelector(getUserIsAdmin);
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   if (!isAdmin) {
     return null;
@@ -20,26 +18,27 @@ export function TransformToolsMenu() {
   return (
     <Menu>
       <Menu.Target>
-        <Tooltip
-          label={t`Transform tools can't be used when Remote Sync is in read-only mode`}
-          disabled={!isRemoteSyncReadOnly}
-        >
-          <Button
-            leftSection={<Icon name="gear" />}
-            disabled={isRemoteSyncReadOnly}
-          >
-            {t`Tools`}
-          </Button>
-        </Tooltip>
+        <Button leftSection={<Icon name="gear" />}>{t`Tools`}</Button>
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Item
-          component={Link}
-          to={Urls.transformMigrateModels()}
-          leftSection={<Icon name="model" />}
+        <Tooltip
+          label={t`Transform tools can't be used while synced content is read-only`}
+          disabled={!isRemoteSyncReadOnly}
         >
-          {t`Migrate models`}
-        </Menu.Item>
+          {isRemoteSyncReadOnly ? (
+            <Menu.Item leftSection={<Icon name="model" />} disabled>
+              {t`Migrate models`}
+            </Menu.Item>
+          ) : (
+            <Menu.Item
+              component={Link}
+              to={Urls.transformMigrateModels()}
+              leftSection={<Icon name="model" />}
+            >
+              {t`Migrate models`}
+            </Menu.Item>
+          )}
+        </Tooltip>
       </Menu.Dropdown>
     </Menu>
   );

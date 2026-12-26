@@ -1,8 +1,8 @@
 .root {
-  border-radius: var(--mantine-radius-md);
+  border-radius: var(--mantine-radius-sm);
   overflow: hidden;
 }
 
 .bordered {
-  border: 1px solid var(--mb-color-border);
+  border: 1px solid var(--mb-color-border-neutral);
 }

@@ -3,9 +3,11 @@
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.events.core :as events]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
+   [metabase.measures.db :as measures.db]
+   [metabase.measures.models.measure :as measure]
+   [metabase.measures.schema :as measures.schema]
    [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
@@ -20,113 +22,114 @@
    [:id                  ms/PositiveInt]
    [:name                ms/NonBlankString]
    [:table_id            ms/PositiveInt]
-   [:definition          :map]
+   [:definition          ::measures.schema/measure.definition]
    [:description         {:optional true} [:maybe :string]]
    [:archived            :boolean]
    [:creator_id          ms/PositiveInt]
    [:created_at          :any]
    [:updated_at          :any]
-   [:entity_id           {:optional true} [:maybe :string]]
+   [:entity_id           {:optional true} [:maybe ms/NanoIdString]]
    [:creator             {:optional true} [:maybe :map]]
+   [:table               {:optional true} [:maybe [:map
+                                                   [:id     ms/PositiveInt]
+                                                   [:db_id  ms/PositiveInt]
+                                                   [:schema [:maybe :string]]
+                                                   [:name   :string]]]]
    [:dimensions          {:optional true} [:maybe [:sequential :map]]]
    [:dimension_mappings  {:optional true} [:maybe [:sequential :map]]]
    [:result_column_name  {:optional true} [:maybe :string]]])
 
-(defn- normalize-input-definition
-  "Normalize measure definition from API input to MBQL5.
-  Accepts MBQL4 definitions for Cypress e2e test support:
-  - MBQL5 full queries (passed through)
-  - MBQL4 full queries (converted to MBQL5)
-  - MBQL4 fragments (wrapped in full query, then converted to MBQL5)"
-  [definition table-id database-id]
-  (if (seq definition)
-    (-> (case (lib/normalized-mbql-version definition)
-          (:mbql-version/mbql5 :mbql-version/legacy)
-          definition
-          ;; default: MBQL4 fragment - wrap it in a full query
-          {:database database-id
-           :type :query
-           :query (merge {:source-table table-id} definition)})
-        lib-be/normalize-query)
-    {}))
+(defn- checked-definition
+  "The normalized `definition`, after checking that it fits a Measure, for every caller of this entry point."
+  [definition]
+  (mu/validate-throw ::measures.schema/measure.definition (lib-be/normalize-query definition)))
+
+(defn create-measure!
+  "Create-check and insert a new Measure and return the hydrated Measure."
+  [{:keys [name description definition], :as body}]
+  (let [definition (checked-definition definition)]
+    (api/create-check :model/Measure (assoc body :definition definition))
+    (-> (first (measure/create-measures! [{:creator_id  api/*current-user-id*
+                                           :name        name
+                                           :description description
+                                           :definition  definition}]))
+        (t2/hydrate :creator))))
 
 (api.macros/defendpoint :post "/" :- ::measure
-  "Create a new `Measure`."
+  "Create a new `Measure`. The Measure's table is derived from its `definition`."
   [_route-params
    _query-params
-   {:keys [name description table_id definition], :as body} :- [:map
-                                                                [:name        ms/NonBlankString]
-                                                                [:table_id    ms/PositiveInt]
-                                                                [:definition  ms/Map]
-                                                                [:description {:optional true} [:maybe :string]]]]
-  (api/create-check :model/Measure body)
-  (let [database-id (t2/select-one-fn :db_id :model/Table :id table_id)
-        normalized-definition (normalize-input-definition definition table_id database-id)
-        measure (api/check-500
-                 (first (t2/insert-returning-instances! :model/Measure
-                                                        :table_id    table_id
-                                                        :creator_id  api/*current-user-id*
-                                                        :name        name
-                                                        :description description
-                                                        :definition  normalized-definition)))]
-    (events/publish-event! :event/measure-create {:object measure :user-id api/*current-user-id*})
-    (t2/hydrate measure :creator)))
+   body :- [:map {:closed true}
+            [:name        ::measures.schema/measure.name]
+            [:definition  ::measures.schema/measure.definition]
+            [:description {:optional true} [:maybe :string]]]]
+  (create-measure! body))
 
-(mu/defn- hydrated-measure [id :- ms/PositiveInt]
-  (api/read-check (t2/select-one :model/Measure :id id))
-  (metrics/sync-dimensions! :metadata/measure id)
-  (-> (t2/hydrate (t2/select-one :model/Measure :id id) :creator)
-      metrics/filter-dimensions-for-user))
+(mu/defn- hydrated-measure
+  "The Measure with `id`, after its read check, with the dimensions that the current user may see."
+  [id :- ms/PositiveInt]
+  (-> (t2/hydrate (api/read-check (measures.db/measure id)) :creator :table)
+      (merge (metrics/compute-dimensions :metadata/measure id))
+      metrics/filter-measure-dimensions-for-user))
+
+(defn- with-api-dimensions
+  "Convert a measure's dimensions/mappings from the internal kebab-case shape to the
+   snake_case API shape (see [[metabase.metrics.dimension/->api-dimension]]). Applied at the
+   response edge only, so event payloads keep the internal shape."
+  [measure]
+  (cond-> measure
+    (:dimensions measure)         (update :dimensions metrics/->api-dimensions)
+    (:dimension_mappings measure) (update :dimension_mappings metrics/->api-dimension-mappings)))
 
 (api.macros/defendpoint :get "/:id" :- ::measure
-  "Fetch `Measure` with ID."
-  [{:keys [id]} :- [:map
-                    [:id ms/PositiveInt]]]
-  (let [measure (hydrated-measure id)]
-    (assoc measure :result_column_name (metrics/aggregation-column-name (:database (:definition measure)) (:definition measure)))))
+  "Fetch `Measure` with ID, a numeric id or an entity id.
+
+   The dimensions are computed from the columns of the Measure's query on each read, so none is orphaned and
+   `include-orphaned` has no effect."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/IdOrEntityId]]
+   _query-params :- [:map {:closed true}
+                     [:include-orphaned {:optional true} [:maybe ms/BooleanValue]]]]
+  (let [measure (hydrated-measure (eid-translation/->id-or-404 :model/Measure id))]
+    (-> measure
+        (assoc :result_column_name (metrics/aggregation-column-name (:database (:definition measure)) (:definition measure)))
+        with-api-dimensions)))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::measure]
-  "Fetch *all* `Measures`."
+  "Fetch *all* `Measures`, without their dimensions."
   []
-  (as-> (t2/select :model/Measure, :archived false, {:order-by [[:%lower.name :asc]]}) measures
-    (filter mi/can-read? measures)
-    (t2/hydrate measures :creator :definition_description)))
+  (t2/hydrate (mi/readable (measures.db/unarchived-measures)) :creator :definition_description))
 
-(defn- write-check-and-update-measure!
-  "Check whether current user has write permissions, then update Measure with values in `body`. Publishes appropriate
-  event and returns updated/hydrated Measure."
+(defn write-check-and-update-measure!
+  "Applies `body` to the Measure with `id` after its update check, with `revision_message` as the message of the
+  revision, and returns the hydrated Measure."
   [id {:keys [revision_message], :as body}]
   (let [existing   (api/write-check :model/Measure id)
-        clean-body (u/select-keys-when body
-                                       :present #{:description}
-                                       :non-nil #{:archived :definition :name})
-        new-def    (when-let [def (:definition clean-body)]
-                     (let [table-id (:table_id existing)
-                           database-id (t2/select-one-fn :db_id :model/Table :id table-id)]
-                       (normalize-input-definition def table-id database-id)))
-        new-body   (merge
-                    (dissoc clean-body :revision_message)
-                    (when new-def {:definition new-def}))
+        clean-body (cond-> (u/select-keys-when body
+                                               :present #{:description}
+                                               :non-nil #{:archived :definition :name})
+                     (some? (:definition body)) (update :definition lib-be/normalize-query))
+        new-body   (dissoc clean-body :revision_message)
         changes    (when-not (= new-body existing)
                      new-body)]
+    (api/update-check existing new-body)
     (when changes
-      (t2/update! :model/Measure id changes))
-    (u/prog1 (hydrated-measure id)
-      (events/publish-event! :event/measure-update
-                             {:object <> :user-id api/*current-user-id* :revision-message revision_message}))))
+      (measure/update-measures! [(assoc (cond-> changes
+                                          (:definition changes) (update :definition checked-definition)) :id id)] {:context {:revision-message revision_message}}))
+    (hydrated-measure id)))
 
 (api.macros/defendpoint :put "/:id" :- ::measure
-  "Update a `Measure` with ID."
-  [{:keys [id]} :- [:map
-                    [:id ms/PositiveInt]]
+  "Update a `Measure` with ID, a numeric id or an entity id."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/IdOrEntityId]]
    _query-params
-   body :- [:map
-            [:name                    {:optional true} [:maybe ms/NonBlankString]]
-            [:definition              {:optional true} [:maybe :map]]
+   body :- [:map {:closed true}
+            [:name                    {:optional true} [:maybe ::measures.schema/measure.name]]
+            [:definition              {:optional true} [:maybe ::measures.schema/measure.definition]]
             [:revision_message        ms/NonBlankString]
             [:archived                {:optional true} [:maybe :boolean]]
             [:description             {:optional true} [:maybe :string]]]]
-  (write-check-and-update-measure! id body))
+  (with-api-dimensions (write-check-and-update-measure! (eid-translation/->id-or-404 :model/Measure id) body)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Dimension Value Endpoints                                                |
@@ -147,7 +150,7 @@
    - values: list of [value] or [value, display-name] tuples
    - field_id: the underlying field ID
    - has_more_values: boolean indicating if there are more values"
-  [{:keys [id dimension-key]} :- [:map
+  [{:keys [id dimension-key]} :- [:map {:closed true}
                                   [:id            ms/PositiveInt]
                                   [:dimension-key ms/UUIDString]]]
   (let [measure (hydrated-measure id)]
@@ -161,10 +164,10 @@
   "Search for values of a dimension that contain the query string.
 
    Returns field values matching the search query in the same format as the field values API."
-  [{:keys [id dimension-key]} :- [:map
+  [{:keys [id dimension-key]} :- [:map {:closed true}
                                   [:id            ms/PositiveInt]
                                   [:dimension-key ms/UUIDString]]
-   {:keys [query]}            :- [:map [:query ms/NonBlankString]]]
+   {:keys [query]}            :- [:map {:closed true} [:query ms/NonBlankString]]]
   (let [measure (hydrated-measure id)]
     (metrics/dimension-search-values
      (:dimensions measure)
@@ -177,10 +180,10 @@
   "Fetch remapped value for a specific dimension value.
 
    Returns a pair [value, display-name] if remapping exists, or [value] otherwise."
-  [{:keys [id dimension-key]} :- [:map
+  [{:keys [id dimension-key]} :- [:map {:closed true}
                                   [:id            ms/PositiveInt]
                                   [:dimension-key ms/UUIDString]]
-   {:keys [value]}             :- [:map [:value :string]]]
+   {:keys [value]}             :- [:map {:closed true} [:value :string]]]
   (let [measure (hydrated-measure id)]
     (metrics/dimension-remapped-value
      (:dimensions measure)

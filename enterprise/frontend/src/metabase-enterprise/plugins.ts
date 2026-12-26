@@ -4,10 +4,8 @@ import { PLUGIN_IS_EE_BUILD } from "metabase/plugins";
 PLUGIN_IS_EE_BUILD.isEEBuild = () => true;
 
 import "./shared";
-
 // PLUGINS THAT DON'T USE hasPremiumFeature (imported immediately):
 import "./license";
-
 // PLUGINS THAT USE hasPremiumFeature (import initialization functions):
 import { initializePlugin as initializeAdvancedPermissions } from "./advanced_permissions";
 import { initializePlugin as initializeAiControls } from "./ai-controls";
@@ -15,12 +13,13 @@ import { initializePlugin as initializeApplicationPermissions } from "./applicat
 import { initializePlugin as initializeAuditApp } from "./audit_app";
 import { initializePlugin as initializeAuth } from "./auth";
 import { initializePlugin as initializeCaching } from "./caching";
-import { initializePlugin as initializeCleanUp } from "./clean_up";
-import { initializePlugin as initializeCollections } from "./collections";
+import { initializePlugin as initializeCollectionCleanup } from "./collection-cleanup";
+import { initializePlugin as initializeContentVerification } from "./content-verification";
 import { initializePlugin as initializeContentTranslation } from "./content_translation";
-import { initializePlugin as initializeContentVerification } from "./content_verification";
 import { initializePlugin as initializeCustomViz } from "./custom_viz";
+import { initializePlugin as initializeDataApps } from "./data-apps";
 import { initializePlugin as initializeLibrary } from "./data-studio/library";
+import { initializePlugin as initializeDataTesting } from "./data-testing";
 import { initializePlugin as initializeDatabaseReplication } from "./database_replication";
 import { initializePlugin as initializeDatabaseRouting } from "./database_routing";
 import { initializePlugin as initializeDependencies } from "./dependencies";
@@ -32,7 +31,14 @@ import { initializePlugin as initializeFeatureLevelPermissions } from "./feature
 import { initializePlugin as initializeGroupManagers } from "./group_managers";
 import { initializePlugin as initializeMetabot } from "./metabot";
 import { initializePlugin as initializeModelPersistence } from "./model_persistence";
-import { initializePlugin as initializeModeration } from "./moderation";
+import { initializePlugin as initializeMonitorApiKeyUsage } from "./monitor/api-key-usage";
+import { initializePlugin as initializeMonitorContentDiagnostics } from "./monitor/content-diagnostics";
+import { initializePlugin as initializeMonitorDependencyDiagnostics } from "./monitor/dependency-diagnostics";
+import { initializePlugin as initializeMonitorSessionManagement } from "./monitor/session-management";
+import { initializePlugin as initializeTools } from "./monitor/tools";
+import { initializePlugin as initializeMultiFactorAuth } from "./multi_factor_auth";
+import { initializePlugin as initializeOfficialCollections } from "./official-collections";
+import { initializePlugin as initializePermissionPreview } from "./permission_preview";
 import { initializePlugin as initializeRemoteSync } from "./remote_sync";
 import { initializePlugin as initializeReplacement } from "./replacement";
 import { initializePlugin as initializeResourceDownloads } from "./resource_downloads";
@@ -46,7 +52,6 @@ import { initializePlugin as initializeSnippets } from "./snippets";
 import { initializePlugin as initializeSupport } from "./support";
 import { initializePlugin as initializeTableEditing } from "./table-editing";
 import { initializePlugin as initializeTenants } from "./tenants";
-import { initializePlugin as initializeTools } from "./tools";
 import { initializePlugin as initializeTransforms } from "./transforms";
 import { initializePlugin as initializeTransformsInspector } from "./transforms-inspector";
 import { initializePlugin as initializeTransformsPython } from "./transforms-python";
@@ -59,52 +64,60 @@ import { initializePlugin as initializeWritableConnection } from "./writable_con
 /**
  * Initialize all enterprise plugins that use hasPremiumFeature.
  * Must be called after token features are available.
+ * (Let's try to keep the list sorted alphabetically).
  */
 export function initializePlugins() {
-  initializeTools();
-  initializeSandboxes();
+  initializeAdvancedPermissions();
+  initializeAiControls();
+  initializeApplicationPermissions();
+  initializeAuditApp();
   initializeAuth();
   initializeCaching();
-  initializeCollections();
+  initializeCollectionCleanup();
   initializeContentTranslation();
   initializeContentVerification();
   initializeCustomViz();
+  initializeDataApps();
+  initializeDatabaseReplication();
   initializeDatabaseRouting();
-  initializeRemoteSync();
-  initializeReplacement();
-  initializeWhitelabel();
+  initializeDependencies();
   initializeEmbedding();
-  initializeEmbeddingSdk();
   initializeEmbeddingIframeSdk();
   initializeEmbeddingIframeSdkSetup();
-  initializeSnippets();
-  initializeSmtpOverride();
-  initializeSharing();
-  initializeModeration();
-  initializeAdvancedPermissions();
-  initializeAuditApp();
-  initializeMetabot();
-  initializeModelPersistence();
+  initializeEmbeddingSdk();
   initializeFeatureLevelPermissions();
-  initializeApplicationPermissions();
   initializeGroupManagers();
   initializeLibrary();
-  initializeUploadManagement();
+  initializeMetabot();
+  initializeModelPersistence();
+  initializeMonitorApiKeyUsage();
+  initializeMonitorContentDiagnostics();
+  initializeMonitorDependencyDiagnostics();
+  initializeMonitorSessionManagement();
+  initializeMultiFactorAuth();
+  initializeOfficialCollections();
+  initializePermissionPreview();
+  initializeRemoteSync();
+  initializeReplacement();
   initializeResourceDownloads();
-  initializeUserProvisioning();
-  initializeCleanUp();
-  initializeDatabaseReplication();
-  initializeTableEditing();
-  initializeDependencies();
+  initializeSandboxes();
   initializeSchemaViewer();
   initializeSecurityCenter();
   initializeSemanticSearch();
+  initializeSharing();
+  initializeSmtpOverride();
+  initializeSnippets();
+  initializeSupport();
+  initializeTableEditing();
+  initializeTenants?.();
+  initializeTools();
   initializeTransforms();
   initializeTransformsInspector();
+  initializeDataTesting();
   initializeTransformsPython();
-  initializeSupport();
-  initializeTenants?.();
-  initializeWritableConnection();
+  initializeUploadManagement();
+  initializeUserProvisioning();
+  initializeWhitelabel();
   initializeWorkspaces();
-  initializeAiControls();
+  initializeWritableConnection();
 }

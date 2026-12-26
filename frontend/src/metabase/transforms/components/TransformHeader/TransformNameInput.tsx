@@ -1,20 +1,16 @@
 import { t } from "ttag";
 
 import { useUpdateTransformMutation } from "metabase/api";
-import { PaneHeaderInput } from "metabase/data-studio/common/components/PaneHeader";
-import { useMetadataToasts } from "metabase/metadata/hooks";
+import { PaneHeaderInput } from "metabase/common/data-studio/components/PaneHeader";
+import { useMetadataToasts } from "metabase/common/hooks";
 import { NAME_MAX_LENGTH } from "metabase/transforms/constants";
 import type { Transform } from "metabase-types/api";
 
 type TransformNameInputProps = {
   transform: Transform;
-  readOnly?: boolean;
 };
 
-export const TransformNameInput = ({
-  transform,
-  readOnly,
-}: TransformNameInputProps) => {
+export const TransformNameInput = ({ transform }: TransformNameInputProps) => {
   const [updateTransform] = useUpdateTransformMutation();
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
 
@@ -36,7 +32,7 @@ export const TransformNameInput = ({
       initialValue={transform.name}
       maxLength={NAME_MAX_LENGTH}
       onChange={handleChangeName}
-      readOnly={readOnly}
+      readOnly={!transform.can_write}
     />
   );
 };

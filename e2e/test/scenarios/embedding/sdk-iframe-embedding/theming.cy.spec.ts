@@ -31,45 +31,7 @@ const DARK_THEME = {
 
 describe("scenarios > embedding > sdk iframe embedding > theming", () => {
   beforeEach(() => {
-    H.prepareSdkIframeEmbedTest({ signOut: true });
-  });
-
-  it("should apply custom themes", () => {
-    const frame = H.loadSdkIframeEmbedTestPage({
-      elements: [
-        {
-          component: "metabase-dashboard",
-          attributes: {
-            dashboardId: ORDERS_DASHBOARD_ID,
-          },
-        },
-      ],
-      metabaseConfig: {
-        theme: DARK_THEME,
-      },
-    });
-
-    cy.wait("@getDashboard");
-
-    frame.within(() => {
-      cy.findByTestId("dashboard").should(
-        "have.css",
-        "background-color",
-        DARK_THEME.colors.background,
-      );
-
-      cy.findByText("Showing first 2,000 rows").should(
-        "have.css",
-        "color",
-        DARK_THEME.colors["text-primary"],
-      );
-
-      cy.findByText("Product ID").should(
-        "have.css",
-        "color",
-        DARK_THEME.colors.brand,
-      );
-    });
+    H.prepareSdkIframeEmbedTest();
   });
 
   it("should measure table column widths based on themed font size", () => {
@@ -80,6 +42,10 @@ describe("scenarios > embedding > sdk iframe embedding > theming", () => {
     } as const satisfies MetabaseTheme;
 
     let defaultColumnWidth: number;
+
+    // Narrower than the minimum width of all columns, so the table never
+    // expands the measured columns to fill the embed
+    cy.viewport(500, 800);
 
     cy.log("1. load with default theme and measure column width");
 
@@ -95,6 +61,10 @@ describe("scenarios > embedding > sdk iframe embedding > theming", () => {
     cy.wait("@getCardQuery");
 
     defaultFrame.within(() => {
+      cy.findAllByTestId("header-cell")
+        .filter(":contains('Product ID')")
+        .should("be.visible");
+      cy.get(".mb-measurement-root").should("not.exist");
       cy.findAllByTestId("header-cell")
         .filter(":contains('Product ID')")
         .first()
@@ -123,8 +93,12 @@ describe("scenarios > embedding > sdk iframe embedding > theming", () => {
     themedFrame.within(() => {
       cy.findAllByTestId("header-cell")
         .filter(":contains('Product ID')")
+        .should("be.visible");
+      cy.get(".mb-measurement-root").should("not.exist");
+      cy.findAllByTestId("header-cell")
+        .filter(":contains('Product ID')")
         .first()
-        .then(($el) => {
+        .should(($el) => {
           const themedColumnWidth = $el[0].getBoundingClientRect().width;
           expect(themedColumnWidth).to.be.lessThan(defaultColumnWidth);
         });
@@ -162,74 +136,18 @@ describe("scenarios > embedding > sdk iframe embedding > theming", () => {
         },
       ],
       metabaseConfig: {
-        theme: LIGHT_THEME,
+        theme: DARK_THEME,
       },
       insertHtml: { beforeEmbed: THEME_SWITCHER_HTML },
     });
 
     cy.wait("@getDashboard");
 
-    cy.log("1. verify colors in light theme");
+    cy.log("1. verify colors in the initial dark theme");
 
-    frame.within(() => {
-      cy.findByTestId("dashboard").should(
-        "have.css",
-        "background-color",
-        "rgb(255, 255, 255)",
-      );
+    assertDarkTheme(frame);
 
-      cy.findByTestId("dashboard-header-container").should(
-        "have.css",
-        "background-color",
-        "rgb(255, 255, 255)",
-      );
-
-      cy.findByText("Product ID").should(
-        "have.css",
-        "color",
-        LIGHT_THEME.colors.brand,
-      );
-
-      cy.findByText("Showing first 2,000 rows").should(
-        "have.css",
-        "color",
-        LIGHT_THEME.colors["text-primary"],
-      );
-    });
-
-    cy.log("2. switch to dark theme and verify colors");
-
-    cy.get("body").within(() => {
-      cy.findByText("Dark").click();
-    });
-
-    frame.within(() => {
-      cy.findByTestId("dashboard").should(
-        "have.css",
-        "background-color",
-        DARK_THEME.colors.background,
-      );
-
-      cy.findByTestId("dashboard-header-container").should(
-        "have.css",
-        "background-color",
-        DARK_THEME.colors.background,
-      );
-
-      cy.findByText("Product ID").should(
-        "have.css",
-        "color",
-        DARK_THEME.colors.brand,
-      );
-
-      cy.findByText("Showing first 2,000 rows").should(
-        "have.css",
-        "color",
-        DARK_THEME.colors["text-primary"],
-      );
-    });
-
-    cy.log("3. switch to light theme and verify colors");
+    cy.log("2. switch to light theme and verify colors");
 
     cy.get("body").within(() => {
       cy.findByText("Light").click();
@@ -260,5 +178,41 @@ describe("scenarios > embedding > sdk iframe embedding > theming", () => {
         LIGHT_THEME.colors["text-primary"],
       );
     });
+
+    cy.log("3. switch back to dark theme and verify colors");
+
+    cy.get("body").within(() => {
+      cy.findByText("Dark").click();
+    });
+
+    assertDarkTheme(frame);
   });
 });
+
+function assertDarkTheme(frame: Cypress.Chainable<JQuery<HTMLElement>>) {
+  frame.within(() => {
+    cy.findByTestId("dashboard").should(
+      "have.css",
+      "background-color",
+      DARK_THEME.colors.background,
+    );
+
+    cy.findByTestId("dashboard-header-container").should(
+      "have.css",
+      "background-color",
+      DARK_THEME.colors.background,
+    );
+
+    cy.findByText("Product ID").should(
+      "have.css",
+      "color",
+      DARK_THEME.colors.brand,
+    );
+
+    cy.findByText("Showing first 2,000 rows").should(
+      "have.css",
+      "color",
+      DARK_THEME.colors["text-primary"],
+    );
+  });
+}

@@ -1,5 +1,3 @@
-// eslint-disable-next-line no-restricted-imports
-import styled from "@emotion/styled";
 import { Box, type BoxProps, type FloatingPosition } from "@mantine/core";
 import cx from "classnames";
 import type { MouseEvent, ReactNode, SVGAttributes } from "react";
@@ -7,10 +5,11 @@ import { forwardRef } from "react";
 
 import { ALL_COLOR_NAMES } from "metabase/ui/colors/constants/color-names";
 import type { ColorName } from "metabase/ui/colors/types";
-import type { IconName } from "metabase-types/api";
+import type { IconName } from "metabase-types/api/icon";
 
 import { Tooltip } from "../../overlays/Tooltip";
 
+import S from "./Icon.module.css";
 import { Icons } from "./icons";
 
 const PALETTE_KEYS = new Set<string>(ALL_COLOR_NAMES);
@@ -18,7 +17,7 @@ const PALETTE_KEYS = new Set<string>(ALL_COLOR_NAMES);
 /**
  * Mantine's `Box` forwards the `color` prop to the SVG as a presentation
  * attribute, so it only honors valid CSS color strings — bare palette keys
- * like `"saturated-yellow"` are silently ignored. Resolve known palette keys
+ * like `"core-yellow-saturated"` are silently ignored. Resolve known palette keys
  * to their `--mb-color-*` CSS variables; pass other strings through.
  */
 const resolveIconColor = (color: string | undefined) =>
@@ -48,12 +47,13 @@ export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
   }: IconProps,
   ref,
 ) {
-  const IconComponent = (Icons[name] ?? Icons["unknown"]).component;
+  const IconComponent = Icons[name] ?? Icons["unknown"];
 
   // Box forwards `color` as a raw SVG presentation attribute, so palette keys
-  // like "saturated-yellow" don't render — only valid CSS color strings do.
+  // like "core-yellow-saturated" don't render — only valid CSS color strings do.
   // Resolve known palette keys to their `--mb-color-*` CSS variables.
   if ("color" in restProps) {
+    // Unjustified type cast. FIXME
     restProps.color = resolveIconColor(restProps.color) as ColorName;
   }
 
@@ -84,6 +84,10 @@ export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
 });
 
 /** An icon that does not shrink when its container is too narrow **/
-export const FixedSizeIcon = styled(Icon)`
-  flex-shrink: 0;
-`;
+export const FixedSizeIcon = forwardRef<SVGSVGElement, IconProps>(
+  function FixedSizeIcon({ className, ...restProps }: IconProps, ref) {
+    return (
+      <Icon ref={ref} className={cx(S.fixedSize, className)} {...restProps} />
+    );
+  },
+);

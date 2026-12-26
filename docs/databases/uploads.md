@@ -7,7 +7,7 @@ description: How admins can enable CSV uploads by connecting a database with wri
 
 This page covers how admins can set up data uploads so people can upload CSVs to your Metabase. For _how_ to upload data once this is set up, check out [Uploading data](../exploration-and-organization/uploads.md).
 
-![Upload CSV data to a collection in Metabase](./images/upload-to-collection.png)
+![Upload CSV data to a collection in Metabase](https://cdn.metabase.com/docs/430299c84ca64b9a1e744dd88c035a17173c89e7794244a9f092e8d8bdc32b35/upload-to-collection.png)
 
 Uploading CSV data is best suited for ad hoc analysis of spreadsheet data. If you have a lot of data, or will need to update or add to that data regularly, we recommend setting up a way to load that data into a database directly, then connecting Metabase to that database.
 
@@ -19,8 +19,10 @@ To manage upload settings, admins can hit cmd/ctrl + K and search for "Settings 
 
 - [PostgreSQL](../databases/connections/postgresql.md)
 - [MySQL](../databases/connections/mysql.md)
+- [Snowflake](../databases/connections/snowflake.md)
 - [Redshift](../databases/connections/redshift.md)
-- [ClickHouse](../databases/connections/clickhouse.md) (only supported on ClickHouse Cloud)
+- [ClickHouse](../databases/connections/clickhouse.md#uploads) (ClickHouse Cloud and self-hosted single-node deployments)
+- [MotherDuck](../databases/connections/motherduck.md#uploads)
 
 ## Setting up uploads
 
@@ -34,8 +36,6 @@ There are a few things admins need to do to support CSV uploads:
 ## Connect to a database using a database user account with write access
 
 To upload data to Metabase, an admin will need to connect your Metabase to a database that supports uploads using a database user account that has write access to that database.
-
-You can also upload data to the Sample Database included with Metabase (an H2 database), though we don't recommend using the Sample Database for any data that you want to keep around.
 
 For more, check out:
 
@@ -52,7 +52,7 @@ If Metabase is connected to a database using a database user account with write 
 When people upload a CSV to a collection, Metabase will:
 
 - Create a table to store that data in the database and schema that the Admin selected to store uploads.
-- Create a [model](../data-modeling/models.md) that wraps the uploaded table, and save that model to the collection the person uploaded the CSV data to.
+- Create a [model](../data-modeling/models/models.md) that wraps the uploaded table, and save that model to the collection the person uploaded the CSV data to.
 
 ## Specify a prefix for Metabase to prepend to the uploaded tables
 
@@ -64,9 +64,16 @@ In order to upload CSVs, a person must be in a group with **View data** access o
 
 People also need [Curate access](../permissions/collections.md#curate-access) to any collection they want to upload to. The upload icon only appears in collections where they have Curate access. Everyone has Curate access to their [personal collection](../permissions/collections.md#personal-collections) by default.
 
+## Limitations
+
+Some features block uploads:
+
+- **Row and column security** (Pro and Enterprise plans): If [row and column security](../permissions/row-and-column-security.md#other-features-arent-available-to-people-with-row-and-column-security) applies to a person on any table, in any database, that person can't upload CSVs.
+- **Database routing** (Pro and Enterprise plans): You can't store uploads in a database that has [database routing](./database-routing.md#functionality-limitations) turned on, and you can't turn on routing for a database that has uploads enabled.
+
 ## Note on uploading data to a MySQL database
 
-For speeding up uploads to a MySQL database, we recommend that you set a `local_infile` to `ON`. You'll need to set this `local_infile` in MySQL, not Metabase. The command-line format is `--local-infile=ON`.
+For speeding up uploads to a MySQL database, we recommend that you set `local_infile` to `ON`. You'll need to set this `local_infile` in MySQL, not Metabase. The command-line format is `--local-infile=ON`.
 
 If `local_infile` is disabled (set to `OFF`), Metabase will automatically fall back to uploading CSVs in a much slower way.
 

@@ -4,14 +4,17 @@
   (:refer-clojure :exclude [empty? not-empty #?(:clj for)])
   (:require
    [clojure.set :as set]
+   [medley.core :as m]
    [metabase.lib.aggregation :as lib.aggregation]
    [metabase.lib.breakout :as lib.breakout]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
+   [metabase.lib.query :as lib.query]
    [metabase.lib.ref :as lib.ref]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.drill-thru :as lib.schema.drill-thru]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.util :as lib.util]
    [metabase.util.malli :as mu]
@@ -74,7 +77,7 @@
    (top-level-column query column :rename-superfluous-options? true))
   ([query                                  :- ::lib.schema/query
     column                                 :- ::lib.schema.metadata/column
-    & {:keys [rename-superfluous-options?]} :- TopLevelColumnOptions]
+    & {:keys [rename-superfluous-options?]} :- [:maybe TopLevelColumnOptions]]
    (let [top-query (top-level-query query)]
      (if (= query top-query)
        column ;; Unchanged if this is already a top-level query. That includes keeping the "superfluous" options!
@@ -131,6 +134,25 @@
   "Is column or top-level-column used in breakouts?"
   (has-source-or-underlying-source-fn :lib/breakout?))
 
+(mu/defn aggregation-in-source-card? :- :boolean
+  "Whether the [[top-level-column]] of `column` comes from a source Card whose own query computes it as an
+  aggregation, directly or in a Card further down. [[aggregation-sourced?]] does not see that aggregation, because a
+  column of a Card has `:lib/source :source/card`."
+  [query  :- ::lib.schema/query
+   column :- [:maybe ::lib.schema.metadata/column]]
+  (let [{card-id :lib/card-id, :as top-col} (some->> (not-empty column) (top-level-column query))]
+    (boolean
+     (when-let [card-query (when (= (:lib/source top-col) :source/card)
+                             (some->> card-id
+                                      (lib.metadata/card query)
+                                      :dataset-query
+                                      not-empty
+                                      (lib.query/query query)))]
+       (when-let [card-col (m/find-first #(= (:lib/desired-column-alias %) (:lib/source-column-alias top-col))
+                                         (lib.metadata.calculation/returned-columns card-query))]
+         (or (aggregation-sourced? card-query card-col)
+             (aggregation-in-source-card? card-query card-col)))))))
+
 (mu/defn strictly-underlying-aggregation? :- :boolean
   "Does the [[top-level-column]] (but not `column` itself) in `query` have :source/aggregations?"
   [query  :- ::lib.schema/query
@@ -146,7 +168,7 @@
 
   See issue #66715."
   [query :- ::lib.schema/query
-   dimensions :- [:maybe [:sequential :map]]]
+   dimensions :- [:maybe ::lib.schema.drill-thru/context.row]]
   (not-empty
    (for [dim   dimensions
          :when (top-level-column query (:column dim))]

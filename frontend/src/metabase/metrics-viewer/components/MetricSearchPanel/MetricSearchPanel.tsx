@@ -85,9 +85,11 @@ export function MetricSearchPanel() {
   const toggleLabel = isFilterPillsExpanded ? t`Hide filters` : t`Show filters`;
 
   return (
-    <Stack gap="md">
+    <Stack gap="lg">
       <Flex align="center" justify="space-between" mih="1.875rem">
-        <Text fw={700} size="lg">{t`Explore`}</Text>
+        <Text fw={700} size="lg" component="h1">
+          {t`Explore`}
+        </Text>
         {hasDefinitions && (
           <FilterPopover
             definitionSources={definitionSources}
@@ -98,15 +100,12 @@ export function MetricSearchPanel() {
               <Button
                 variant="light"
                 color="filter"
-                size="xs"
-                p="sm"
                 leftSection={
                   <Icon
                     name={hasFilters ? "filter_plus" : "filter"}
                     size={16}
                   />
                 }
-                className={hasFilters ? S.filterButtonWithCount : undefined}
               >
                 {t`Filter`}
               </Button>
@@ -115,15 +114,11 @@ export function MetricSearchPanel() {
                   <Button
                     variant="light"
                     color="filter"
-                    size="xs"
-                    py="sm"
-                    px="md"
                     aria-label={toggleLabel}
                     onClick={(event) => {
                       event.stopPropagation();
                       setIsFilterPillsExpanded((prev) => !prev);
                     }}
-                    className={S.filterButtonAttachment}
                   >
                     {filterCount}
                   </Button>
@@ -152,8 +147,8 @@ export function MetricSearchPanel() {
           <Box
             className={S.filterPillsSection}
             px="sm"
-            py="xs"
-            bg="background-filter"
+            py="xxs"
+            bg="background_page-filter"
           >
             <MetricsFilterPills
               definitionSources={definitionSources}

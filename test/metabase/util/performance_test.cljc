@@ -61,6 +61,18 @@
   (is (= [] (mapv-via-run! inc [])))
   (is (= [1 2 3 4 5] (mapv-via-run! inc (range 5)))))
 
+(deftest dropv-test
+  (is (= [3 4 5] (perf/dropv 2 [1 2 3 4 5])))
+  (is (= [1 2 3] (perf/dropv 0 [1 2 3])))
+  (is (= [] (perf/dropv 3 [1 2 3])))
+  (is (= [] (perf/dropv 5 [1 2 3])))
+  (testing "nil input"
+    (is (= [] (perf/dropv 0 nil)))
+    (is (= [] (perf/dropv 5 nil))))
+  (testing "non-vectors"
+    (is (= [3 4 5] (perf/dropv 2 '(1 2 3 4 5))))
+    (is (vector? (perf/dropv 2 '(1 2 3 4 5))))))
+
 #?(:clj
    (deftest ^:parallel transpose-test
      (is (= [[1 2 3 4] [1 2 3 4] [1 2 3 4] [1 2 3 4] [1 2 3 4]]
@@ -127,6 +139,16 @@
            (println x y)))
        #_=> "")))
 
+(deftest str-test
+  (is (= "" (perf/str nil)))
+  (is (= "1" (perf/str 1)))
+  (is (= "12" (perf/str 1 2)))
+  (is (= "1" (perf/str 1 nil)))
+  (is (= "2" (perf/str nil 2)))
+  (is (= "123" (perf/str 1 2 3)))
+  (is (= "13" (perf/str 1 nil 3)))
+  (is (= "1234567" (perf/str 1 2 3 4 5 6 7))))
+
 (deftest ^:parallel test-postwalk
   (are [before after] (= after (perf/postwalk #(cond-> %
                                                  (number? %) inc)
@@ -176,6 +198,23 @@
         #?(:clj (when (instance? clojure.lang.Sorted c)
                   (is (= (.comparator ^clojure.lang.Sorted c)
                          (.comparator ^clojure.lang.Sorted walked)))))))))
+
+(deftest ^:parallel walk-sets-test
+  (testing "a set whose elements all come back identical is returned as is"
+    (let [s #{[:a] [:b] 1}]
+      (is (identical? s (perf/walk identity identity s)))
+      (is (identical? s (perf/postwalk identity s)))))
+  (testing "every element is kept when one in the middle changes"
+    (let [s (set (range 20))]
+      (is (= (-> s (disj 10) (conj 100))
+             (perf/walk #(if (= % 10) 100 %) identity s)))))
+  (testing "a new element can equal an old one that changes later"
+    (is (= #{2 3 4}
+           (perf/walk inc identity #{1 2 3}))))
+  (testing "a changed set keeps its comparator and metadata"
+    (let [walked (perf/walk #(if (= % 2) 20 %) identity (with-meta (sorted-set-by > 1 2 3) {:x 1}))]
+      (is (= [20 3 1] (seq walked)))
+      (is (= {:x 1} (meta walked))))))
 
 (deftest test-select-keys
   (are [keys result] (= result (perf/select-keys {:a 1 :b 2 :c 3 :d 4 :e 5} keys))
@@ -245,6 +284,9 @@
                       (concat (range 1000)
                               (for [_ (range 10)]
                                 (throw (ex-info "you should not be here" {})))))))))
+
+(deftest ^:parallel mapa-test
+  (is (= [1 2 3] (vec (perf/mapa inc (range 3))))))
 
 #?(:clj
    (defspec mapv-single-coll-equivalence 100
@@ -337,3 +379,19 @@
              c2 (vec (range n))]
          (= (mapv + c1 c2)
             (perf/mapv + c1 c2))))))
+
+(deftest ^:parallel mapv-mostly-unchanged-test
+  (testing "returns the very same vector when `f` changes nothing"
+    (let [v [1 :a "b" [2]]]
+      (is (identical? v (perf/mapv-mostly-unchanged identity v))))
+    (is (= [] (perf/mapv-mostly-unchanged inc []))))
+  (testing "replaces only the elements `f` changed"
+    (let [inner [2]
+          v     [1 inner 3]
+          v'    (perf/mapv-mostly-unchanged #(if (= 3 %) 30 %) v)]
+      (is (= [1 [2] 30] v'))
+      (is (vector? v'))
+      (is (identical? inner (second v')))))
+  (testing "works on vectors that are not editable"
+    (is (= [9 2 3] (perf/mapv-mostly-unchanged #(if (= 1 %) 9 %) (subvec [0 1 2 3] 1))))
+    (is (= [:k 2] (perf/mapv-mostly-unchanged #(if (= 1 %) 2 %) (first {:k 1}))))))

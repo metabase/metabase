@@ -34,6 +34,7 @@
   []
   (count weak-map))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *computed-cache*
   "Dynamic var that holds an atom used for caching derived values for [[with-cache-sticky*]].
 
@@ -63,6 +64,7 @@
                (.set weak-map query m)
                m))))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defn ^:dynamic *cache-hit-hook*
   "A function `(f cache-key)` called whenever the sticky or ephemeral caches are hit.
 
@@ -70,6 +72,7 @@
   [cache-key]
   (log/debug (str (u/colorize :green "HIT: ") (name (first cache-key)) " " (hash (rest cache-key)))))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defn ^:dynamic *cache-miss-hook*
   "A function `(f cache-key)` called whenever the sticky or ephemeral caches are missed.
 
@@ -86,16 +89,6 @@
         (swap! *atom assoc-in cache-key output)
         (*cache-miss-hook* cache-key)
         output))))
-
-(defn with-cache-none*
-  "A dummy cache function that doesn't actually cache anything, but has the same interface as [[with-cache-sticky*]]
-  and friends.
-
-  This is useful for debugging test failures, to see if a particular instance of caching is what's breaking your test.
-
-  It always misses, running the input function every time."
-  [_query _cache-key f]
-  (f))
 
 ;; TODO: Put a macro around this for convenience.
 (defn with-cache-sticky*

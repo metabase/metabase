@@ -95,7 +95,9 @@
 
    Is lenient on case and hyphens."
   [s]
-  (get datetime-mode-map (datetime-mode->string s) s))
+  (if (or (string? s) (keyword? s))
+    (get datetime-mode-map (datetime-mode->string s) s)
+    s))
 
 (mbql-clause/define-mbql-clause :datetime :- :type/DateTime
   [:cat
@@ -183,8 +185,7 @@
                      :error/fn      (fn [{:keys [value]} _]
                                       (str "invalid timezone ID: " (pr-str value)))
                      :description   "A valid timezone ID like: \"Asia/Aden\", \"America/Cuiaba\"."
-                     ;; The timezone list is dynamic which make the .github/workflows/openapi-check.yml flaky on CI
-                     ;; so we need to hack this to write a static schema
+                     ;; The available timezone IDs depend on the JVM timezone database.
                      :json-schema   {:type "string"}}]
                    (sort (ZoneId/getAvailableZoneIds)))
        :cljs [:fn
@@ -290,12 +291,12 @@
   [:unit [:? [:schema [:ref ::relative-datetime.unit]]]])
 
 (mbql-clause/define-tuple-mbql-clause :time :- :type/Time
-  #_:timestr [:schema [:ref ::expression/string]]
+  #_:timestr [:schema [:ref ::literal/time]]
   #_:unit    [:or
               [:= {:decode/normalize common/normalize-keyword-lower} :default]
               [:ref ::temporal-bucketing/unit.time.interval]])
 
-;;; this has some stuff that's missing from [[::temporal-bucketing/unit.date-time.extract]], like `:week-of-year-iso`
+;;; TODO this has some stuff that's missing from [[::temporal-bucketing/unit.date-time.extract]], like `:week-of-year-iso`
 (mr/def ::temporal-extract.unit
   [:enum
    {:decode/normalize common/normalize-keyword-lower}

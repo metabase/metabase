@@ -1,29 +1,31 @@
 import userEvent from "@testing-library/user-event";
-import type { Location } from "history";
-import {
-  type InjectedRouter,
-  Link,
-  Route,
-  type WithRouterProps,
-  withRouter,
-} from "react-router";
+import _ from "underscore";
 
 import { renderWithProviders, screen, within } from "__support__/ui";
+import { Link } from "metabase/common/components/Link";
 import { INPUT_WRAPPER_TEST_ID } from "metabase/common/components/TabButton";
+import { UndoListing } from "metabase/common/components/UndoListing";
 import { getDefaultTab, resetTempTabId } from "metabase/dashboard/actions";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { useDashboardUrlQuery } from "metabase/dashboard/hooks/use-dashboard-url-query";
 import { getSelectedTabId } from "metabase/dashboard/selectors";
 import { createTabSlug } from "metabase/dashboard/utils";
-import { TEST_CARD } from "metabase/query_builder/containers/test-utils";
 import { useSelector } from "metabase/redux";
-import type { DashboardState, State } from "metabase/redux/store";
+import type { DashboardState } from "metabase/redux/store";
+import { Route, useLocation } from "metabase/router";
 import type { DashboardTab } from "metabase-types/api";
+import { createMockCard } from "metabase-types/api/mocks";
 import { createMockDashboardCard } from "metabase-types/api/mocks/dashboard";
 
 import { DashboardTabs } from "./DashboardTabs";
 import { TEST_DASHBOARD_STATE } from "./test-utils";
 import { useDashboardTabs } from "./use-dashboard-tabs";
+
+const TEST_CARD = createMockCard({
+  id: 1,
+  name: "Test card",
+  type: "model",
+});
 
 function setup({
   tabs,
@@ -47,21 +49,21 @@ function setup({
     },
   };
 
-  const RoutedDashboardComponent = withRouter(
-    ({ location }: { location: Location }) => {
-      const { selectedTabId } = useDashboardTabs();
-      useDashboardUrlQuery(createMockRouter(), location);
-      return (
-        <>
-          <DashboardTabs />
-          <span>Selected tab id is {selectedTabId}</span>
-          <br />
-          <span>Path is {location.pathname + location.search}</span>
-          <Link to="/someotherpath">Navigate away</Link>
-        </>
-      );
-    },
-  );
+  const RoutedDashboardComponent = () => {
+    const location = useLocation();
+    const { selectedTabId } = useDashboardTabs();
+    useDashboardUrlQuery(location);
+    return (
+      <>
+        <DashboardTabs />
+        <UndoListing />
+        <span>Selected tab id is {selectedTabId}</span>
+        <br />
+        <span>Path is {location.pathname + location.search}</span>
+        <Link to="/someotherpath">Navigate away</Link>
+      </>
+    );
+  };
 
   const OtherComponent = () => {
     const selectedTabId = useSelector(getSelectedTabId);
@@ -75,32 +77,31 @@ function setup({
     );
   };
 
+  const DashboardRoute = () => {
+    return (
+      <MockDashboardContext
+        dashboardId={1}
+        dashboard={{
+          ...TEST_DASHBOARD_STATE.dashboards[1],
+          dashcards: dashcards
+            ? Object.values(dashcards)
+            : TEST_DASHBOARD_STATE.dashboards[1].dashcards.map(
+                (dcId) => TEST_DASHBOARD_STATE.dashcards[dcId],
+              ),
+          tabs: tabs ?? TEST_DASHBOARD_STATE.dashboards[1].tabs,
+        }}
+        navigateToNewCardFromDashboard={null}
+        isEditing={isEditing}
+      >
+        <RoutedDashboardComponent />
+      </MockDashboardContext>
+    );
+  };
+
   const { store } = renderWithProviders(
     <>
-      <Route
-        path="dashboard/:slug(/:tabSlug)"
-        component={(props: WithRouterProps) => {
-          return (
-            <MockDashboardContext
-              dashboardId={1}
-              dashboard={{
-                ...TEST_DASHBOARD_STATE.dashboards[1],
-                dashcards: dashcards
-                  ? Object.values(dashcards)
-                  : TEST_DASHBOARD_STATE.dashboards[1].dashcards.map(
-                      (dcId) => TEST_DASHBOARD_STATE.dashcards[dcId],
-                    ),
-                tabs: tabs ?? TEST_DASHBOARD_STATE.dashboards[1].tabs,
-              }}
-              navigateToNewCardFromDashboard={null}
-              isEditing={isEditing}
-            >
-              <RoutedDashboardComponent {...props} />
-            </MockDashboardContext>
-          );
-        }}
-      />
-      <Route path="someotherpath" component={OtherComponent} />
+      <Route path="dashboard/:slug" element={<DashboardRoute />} />
+      <Route path="someotherpath" element={<OtherComponent />} />
     </>,
     {
       storeInitialState: { dashboard },
@@ -109,8 +110,7 @@ function setup({
     },
   );
   return {
-    getDashcards: () =>
-      Object.values((store.getState() as unknown as State).dashboard.dashcards),
+    getDashcards: () => Object.values(store.getState().dashboard.dashcards),
   };
 }
 
@@ -120,6 +120,7 @@ function queryTab(numOrName: number | string) {
 }
 
 async function selectTab(num: number) {
+  // Unjustified type cast. FIXME
   const selectedTab = queryTab(num) as HTMLElement;
   await userEvent.click(selectedTab);
   return selectedTab;
@@ -173,22 +174,6 @@ async function duplicateTab(num: number) {
 
 async function findSlug({ tabId, name }: { tabId: number; name: string }) {
   return screen.findByText(new RegExp(createTabSlug({ id: tabId, name })));
-}
-
-function createMockRouter(): InjectedRouter {
-  return {
-    push: jest.fn(),
-    replace: jest.fn(),
-    go: jest.fn(),
-    goBack: jest.fn(),
-    goForward: jest.fn(),
-    setRouteLeaveHook: jest.fn(),
-    createPath: jest.fn(),
-    createHref: jest.fn(),
-    isActive: jest.fn(),
-    // @ts-expect-error missing type definition
-    listen: jest.fn().mockReturnValue(jest.fn()),
-  };
 }
 
 describe("DashboardTabs", () => {
@@ -554,6 +539,52 @@ describe("DashboardTabs", () => {
       expect(screen.getByText("Selected tab id is -2")).toBeInTheDocument();
       expect(screen.getByText("Path is /dashboard/1")).toBeInTheDocument();
     });
+  });
+
+  it("should allow duplicating, deleting and undoing the deletion of tabs more than once (#45364)", async () => {
+    const { getDashcards } = setup({
+      tabs: [],
+      dashcards: _.mapObject(TEST_DASHBOARD_STATE.dashcards, (dashcard) => ({
+        ...dashcard,
+        dashboard_tab_id: null,
+      })),
+    });
+    const getTabNames = () =>
+      screen.getAllByRole("tab").map((tab) => tab.textContent);
+
+    await duplicateTab(1);
+    expect(getTabNames()).toEqual(["Tab 1", "Copy of Tab 1"]);
+
+    await duplicateTab(1);
+    expect(getTabNames()).toEqual(["Tab 1", "Copy of Tab 1", "Copy of Tab 1"]);
+
+    const firstTabDashcardIds = getDashcards()
+      .filter((dashcard) => dashcard.dashboard_tab_id === -1)
+      .map(({ id }) => id);
+    expect(firstTabDashcardIds).toHaveLength(2);
+
+    await deleteTab(1);
+    expect(queryTab("Tab 1")).not.toBeInTheDocument();
+
+    await userEvent.click(
+      within(await screen.findByTestId("toast-undo")).getByRole("button", {
+        name: "Undo",
+      }),
+    );
+    expect(getTabNames()).toEqual(["Tab 1", "Copy of Tab 1", "Copy of Tab 1"]);
+    expect(
+      getDashcards().filter(({ id }) => firstTabDashcardIds.includes(id)),
+    ).toEqual([
+      expect.objectContaining({ dashboard_tab_id: -1, isRemoved: false }),
+      expect.objectContaining({ dashboard_tab_id: -1, isRemoved: false }),
+    ]);
+
+    await userEvent.click(screen.getAllByRole("tab")[2]);
+    await deleteTab(1);
+    expect(getTabNames()).toEqual(["Copy of Tab 1", "Copy of Tab 1"]);
+
+    await deleteTab(1);
+    expect(getTabNames()).toEqual(["Copy of Tab 1"]);
   });
 
   describe("when navigating away from dashboard", () => {

@@ -1,8 +1,7 @@
-import type { LocationDescriptorObject } from "history";
+import { useDidUpdate } from "@mantine/hooks";
 import { useCallback, useMemo } from "react";
-import { push } from "react-router-redux";
+import { useLatest } from "react-use";
 import { jt, t } from "ttag";
-import _ from "underscore";
 
 import { useSearchQuery } from "metabase/api";
 import { EmptyState } from "metabase/common/components/EmptyState";
@@ -10,41 +9,27 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { NoObjectError } from "metabase/common/components/errors/NoObjectError";
 import {
-  filterEnabledSearchTypes,
   getFiltersFromLocation,
   getSearchTextFromLocation,
 } from "metabase/common/search";
-import {
-  SearchContextTypes,
-  SearchFilterKeys,
-} from "metabase/common/search/constants";
-import type {
-  SearchAwareLocation,
-  URLSearchFilterQueryParams,
-} from "metabase/common/search/types";
+import type { URLSearchFilterQueryParams } from "metabase/common/search/types";
 import { usePageTitle } from "metabase/hooks/use-page-title";
-import { useDispatch } from "metabase/redux";
+import type { To } from "metabase/router";
+import { queryToSearch, useLocation, useNavigate } from "metabase/router";
 import { SearchSidebar } from "metabase/search/components/SearchSidebar";
-import {
-  SearchBody,
-  SearchControls,
-  SearchMain,
-  SearchResultContainer,
-} from "metabase/search/containers/SearchApp.styled";
 import { SearchResultSection } from "metabase/search/containers/SearchResultSection";
 import { PAGE_SIZE } from "metabase/search/containers/constants";
-import { Box, Group, Paper, Text } from "metabase/ui";
-import type { SearchRequest } from "metabase-types/api";
+import {
+  getPageFromLocation,
+  getSearchAppQuery,
+} from "metabase/search/search-app-query";
+import { Box, Flex, Group, Paper, Stack, Text } from "metabase/ui";
 
-const getPageFromLocation = (location: SearchAwareLocation) => {
-  const maybePage = location.query?.page
-    ? parseInt(location.query.page, 10)
-    : 0;
-  return maybePage || 0;
-};
+import S from "./SearchApp.module.css";
 
-export function SearchApp({ location }: { location: SearchAwareLocation }) {
-  const dispatch = useDispatch();
+export function SearchApp() {
+  const location = useLocation();
+  const navigate = useNavigate();
 
   usePageTitle(t`Search`);
 
@@ -59,30 +44,18 @@ export function SearchApp({ location }: { location: SearchAwareLocation }) {
     () => getFiltersFromLocation(location),
     [location],
   );
-  const models = searchFilters[SearchFilterKeys.Type];
-
-  const query = {
-    q: searchText,
-    ..._.omit(searchFilters, SearchFilterKeys.Type),
-    models: !models
-      ? undefined
-      : filterEnabledSearchTypes(Array.isArray(models) ? models : [models]),
-    limit: PAGE_SIZE,
-    offset: PAGE_SIZE * page,
-    context: SearchContextTypes.SEARCH_APP,
-    include_dashboard_questions: true,
-  } as SearchRequest;
+  const query = useMemo(() => getSearchAppQuery(location), [location]);
 
   const onChangeLocation = useCallback(
-    (nextLocation: LocationDescriptorObject) => dispatch(push(nextLocation)),
-    [dispatch],
+    (nextLocation: To) => navigate(nextLocation),
+    [navigate],
   );
 
   const onFilterChange = useCallback(
     (newFilters: URLSearchFilterQueryParams) => {
       onChangeLocation({
-        pathname: "search",
-        query: { q: searchText.trim(), ...newFilters },
+        pathname: "/search",
+        search: queryToSearch({ q: searchText.trim(), ...newFilters }),
       });
     },
     [onChangeLocation, searchText],
@@ -90,28 +63,38 @@ export function SearchApp({ location }: { location: SearchAwareLocation }) {
 
   const advancePage = (howMany = 1) => {
     onChangeLocation({
-      pathname: "search",
-      query: {
+      pathname: "/search",
+      search: queryToSearch({
         q: searchText.trim(),
         ...searchFilters,
         page: String(page + howMany),
-      },
+      }),
     });
   };
 
-  const { data, error, isFetching, requestId } = useSearchQuery(query);
+  const { data, error, isFetching, requestId, refetch } = useSearchQuery(query);
+
+  // Opening the same search again leaves the query's arguments unchanged, so
+  // retry it here if it failed, as when a worktree's search index was still
+  // being built.
+  const latestError = useLatest(error);
+  useDidUpdate(() => {
+    if (latestError.current != null) {
+      refetch();
+    }
+  }, [location.key]);
   const list = useMemo(() => data?.data ?? [], [data?.data]);
 
   return (
-    <SearchMain direction="column" gap="2rem" m="auto" data-testid="search-app">
+    <Flex className={S.main} data-testid="search-app">
       <Text size="xl" fw={700}>
         {jt`Results for "${searchText}"`}
       </Text>
-      <SearchBody justify="center">
-        <SearchControls pb="lg">
+      <Flex className={S.body}>
+        <Stack className={S.controls}>
           <SearchSidebar value={searchFilters} onChange={onFilterChange} />
-        </SearchControls>
-        <SearchResultContainer>
+        </Stack>
+        <Box flex={1}>
           {(error || isFetching) && (
             <LoadingAndErrorWrapper error={error} loading={isFetching} />
           )}
@@ -130,6 +113,7 @@ export function SearchApp({ location }: { location: SearchAwareLocation }) {
             <Box>
               <SearchResultSection
                 totalResults={data?.total ?? 0}
+                isTotalCapped={data?.total_capped ?? false}
                 results={list}
                 searchEngine={data?.engine}
                 searchRequestId={requestId}
@@ -139,7 +123,7 @@ export function SearchApp({ location }: { location: SearchAwareLocation }) {
               />
               <Group justify="flex-end" align="center" my="1rem">
                 <PaginationControls
-                  showTotal
+                  showTotal={!data?.total_capped}
                   pageSize={PAGE_SIZE}
                   page={page}
                   itemsLength={list.length}
@@ -150,8 +134,8 @@ export function SearchApp({ location }: { location: SearchAwareLocation }) {
               </Group>
             </Box>
           )}
-        </SearchResultContainer>
-      </SearchBody>
-    </SearchMain>
+        </Box>
+      </Flex>
+    </Flex>
   );
 }

@@ -1,0 +1,9 @@
+active: false
+details:
+  auth-method: request-body
+  fe-form-type: none
+  url: https://example.com
+name: Channel details auth method request body
+type: channel/http
+serdes/meta:
+- model: Channel

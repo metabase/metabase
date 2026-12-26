@@ -1,7 +1,9 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useState } from "react";
 import _ from "underscore";
 
 import { useShowOtherUsersCollections } from "metabase/common/hooks/use-show-other-users-collections";
+import { isCuratedFilterEnabled } from "metabase/common/moderation/utils";
 import { SearchFilterKeys } from "metabase/common/search/constants";
 import type {
   FilterTypeKeys,
@@ -9,11 +11,11 @@ import type {
   SearchQueryParamValue,
   URLSearchFilterQueryParams,
 } from "metabase/common/search/types";
-import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { DropdownSidebarFilter } from "metabase/search/components/DropdownSidebarFilter";
 import { ToggleSidebarFilter } from "metabase/search/components/ToggleSidebarFilter";
 import { CreatedAtFilter } from "metabase/search/components/filters/CreatedAtFilter";
 import { CreatedByFilter } from "metabase/search/components/filters/CreatedByFilter";
+import { CuratedFilter } from "metabase/search/components/filters/CuratedFilter";
 import { LastEditedAtFilter } from "metabase/search/components/filters/LastEditedAtFilter";
 import { LastEditedByFilter } from "metabase/search/components/filters/LastEditedByFilter";
 import { NativeQueryFilter } from "metabase/search/components/filters/NativeQueryFilter";
@@ -32,13 +34,13 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
     null,
   );
 
-  const filterMap: Record<FilterTypeKeys, SearchFilterComponent> = {
+  const filterMap: Record<FilterTypeKeys, SearchFilterComponent | null> = {
     [SearchFilterKeys.Type]: TypeFilter,
     [SearchFilterKeys.CreatedBy]: CreatedByFilter,
     [SearchFilterKeys.CreatedAt]: CreatedAtFilter,
     [SearchFilterKeys.LastEditedBy]: LastEditedByFilter,
     [SearchFilterKeys.LastEditedAt]: LastEditedAtFilter,
-    [SearchFilterKeys.Verified]: PLUGIN_CONTENT_VERIFICATION.VerifiedFilter,
+    [SearchFilterKeys.Curated]: isCuratedFilterEnabled() ? CuratedFilter : null,
     [SearchFilterKeys.NativeQuery]: NativeQueryFilter,
     [SearchFilterKeys.SearchTrashedItems]: SearchTrashedItemsFilter,
     [SearchFilterKeys.PersonalCollections]: PersonalCollectionsFilter,
@@ -56,9 +58,9 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
   };
 
   const getFilter = (key: FilterTypeKeys) => {
-    const Filter: SearchFilterComponent = filterMap[key];
+    const Filter = filterMap[key];
 
-    if (!Filter.type) {
+    if (!Filter) {
       return null;
     }
 
@@ -99,7 +101,7 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
   const showOtherUsersCollections = useShowOtherUsersCollections();
 
   return (
-    <Stack gap="lg">
+    <Stack gap="xl">
       {getFilter(SearchFilterKeys.Type)}
       <Stack gap="sm">
         {getFilter(SearchFilterKeys.CreatedBy)}
@@ -109,7 +111,7 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
         {getFilter(SearchFilterKeys.CreatedAt)}
         {getFilter(SearchFilterKeys.LastEditedAt)}
       </Stack>
-      {getFilter(SearchFilterKeys.Verified)}
+      {getFilter(SearchFilterKeys.Curated)}
       {getFilter(SearchFilterKeys.NativeQuery)}
       {getFilter(SearchFilterKeys.SearchTrashedItems)}
       {showOtherUsersCollections &&

@@ -1,55 +1,56 @@
-import type { Query } from "history";
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { Priority, VisualState, useKBar, useRegisterActions } from "kbar";
 import { type PropsWithChildren, useEffect, useMemo, useState } from "react";
 import { useDebounce } from "react-use";
 import { jt, t } from "ttag";
 
 import { useListRecentsQuery, useSearchQuery } from "metabase/api";
-import { ROOT_COLLECTION } from "metabase/collections/constants";
-import { getCollection } from "metabase/collections/utils";
+import { getErrorMessage } from "metabase/api/utils/errors";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import { getCollection } from "metabase/common/collections/utils";
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
-import { useSetting } from "metabase/common/hooks";
 import { trackSearchClick } from "metabase/common/search/analytics";
+import {
+  canAccessSettings,
+  getUserIsAdmin,
+  isSettingsManagerPath,
+} from "metabase/current-user";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useSelector } from "metabase/redux";
-import {
-  getDocsSearchUrl,
-  getDocsUrl,
-  getSettings,
-} from "metabase/selectors/settings";
-import { canAccessSettings, getUserIsAdmin } from "metabase/selectors/user";
+import { queryToSearch } from "metabase/router";
 import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
+import { getSettings, useSetting } from "metabase/settings";
 import { Icon, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { modelToUrl } from "metabase/urls";
+import type { SearchQuery } from "metabase/utils/browser";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { getName } from "metabase/utils/name";
 import {
-  type RecentCollectionItem,
+  type BaseRecentCollectionItem,
   type RecentItem,
   isRecentTableItem,
 } from "metabase-types/api";
 
 import { getAdminSettingsSections } from "../constants";
 import type { PaletteAction } from "../types";
-import { filterRecentItems } from "../utils";
+import { filterRecentItems, getApiDocsUrl } from "../utils";
 
 export const useCommandPalette = ({
   disabled = false,
   locationQuery,
 }: {
   disabled: boolean;
-  locationQuery: Query;
+  locationQuery: SearchQuery;
 }) => {
   const getIcon = useGetIcon();
-  const docsUrl = useSelector((state) => getDocsUrl(state, {}));
-  const showMetabaseLinks = useSelector(getShowMetabaseLinks);
   const { isVisible } = useKBar((s) => ({
     isVisible: s.visualState !== VisualState.hidden,
   }));
 
   const isAdmin = useSelector(getUserIsAdmin);
   const canUserAccessSettings = useSelector(canAccessSettings);
+  const showMetabaseLinks = useSelector(getShowMetabaseLinks);
 
   const isSearchTypeaheadEnabled = useSetting("search-typeahead-enabled");
 
@@ -102,35 +103,6 @@ export const useCommandPalette = ({
 
   const settingValues = useSelector(getSettings);
 
-  const docsAction = useMemo<PaletteAction[]>(() => {
-    const link = debouncedSearchText
-      ? getDocsSearchUrl({ query: debouncedSearchText })
-      : docsUrl;
-    const ret: PaletteAction[] = [
-      {
-        id: "search_docs",
-        name: debouncedSearchText
-          ? t`Search documentation for "${debouncedSearchText}"`
-          : t`View documentation`,
-        section: "docs",
-        // Include search query in keywords so kbar always shows it
-        keywords: trimmedQuery,
-        icon: "document",
-        extra: {
-          href: link,
-        },
-      },
-    ];
-    return ret;
-  }, [debouncedSearchText, docsUrl, trimmedQuery]);
-
-  const showDocsAction = showMetabaseLinks && hasQuery && !disabled;
-
-  useRegisterActions(showDocsAction ? docsAction : [], [
-    docsAction,
-    showDocsAction,
-  ]);
-
   const searchResultActions = useMemo<PaletteAction[]>(() => {
     if (disabled) {
       return [];
@@ -138,10 +110,10 @@ export const useCommandPalette = ({
 
     const searchLocation = {
       pathname: "search",
-      query: {
+      search: queryToSearch({
         ...locationQuery,
         q: debouncedSearchText,
-      },
+      }),
     };
     if (!isSearchTypeaheadEnabled) {
       return [
@@ -171,7 +143,10 @@ export const useCommandPalette = ({
       return [
         {
           id: "search-error",
-          name: t`Could not load search results`,
+          name: getErrorMessage(searchError, t`Could not load search results`),
+          // Like the items around it, it matches whatever was typed, or the
+          // palette would filter it out.
+          keywords: trimmedQuery,
           section: "search",
           disabled: true,
         },
@@ -276,12 +251,12 @@ export const useCommandPalette = ({
     }
 
     return Object.entries(getAdminSettingsSections(settingValues))
-      .filter(([_slug, section]) => {
+      .filter(([slug, section]) => {
         if (section.hidden) {
           return false;
         }
 
-        if (section.adminOnly && !isAdmin) {
+        if (!isAdmin && !isSettingsManagerPath(slug)) {
           return false;
         }
 
@@ -301,6 +276,32 @@ export const useCommandPalette = ({
 
   useRegisterActions(hasQuery ? settingsActions : [], [
     settingsActions,
+    hasQuery,
+  ]);
+
+  const apiDocsActions = useMemo<PaletteAction[]>(() => {
+    // The page it opens has Metabase branding.
+    if (disabled || !showMetabaseLinks) {
+      return [];
+    }
+
+    return [
+      {
+        id: "navigate-api-docs",
+        name: t`API documentation`,
+        keywords: "api, openapi, rest, endpoint",
+        icon: "reference",
+        perform: () => {},
+        section: "basic",
+        extra: {
+          href: getApiDocsUrl(),
+        },
+      },
+    ];
+  }, [disabled, showMetabaseLinks]);
+
+  useRegisterActions(hasQuery ? apiDocsActions : [], [
+    apiDocsActions,
     hasQuery,
   ]);
 
@@ -354,6 +355,9 @@ export const getSearchResultSubtext = (wrappedSearchResult: any) => {
         <SubtitleText>{wrappedSearchResult.dashboard.name}</SubtitleText>
       </>
     );
+  } else if (wrappedSearchResult.model === "data-app") {
+    // A data app is in no collection, which getCollection would name as the root one.
+    return <SubtitleText>{t`Data app`}</SubtitleText>;
   } else {
     return (
       <SubtitleText>{getCollection(wrappedSearchResult)?.name}</SubtitleText>
@@ -408,5 +412,5 @@ const SubtitleText = ({ children }: PropsWithChildren) => (
 
 const isRecentCollectionItem = (
   item: OmniPickerItem,
-): item is RecentCollectionItem =>
+): item is BaseRecentCollectionItem =>
   ["collection", "dashboard", "card", "dataset", "metric"].includes(item.model);

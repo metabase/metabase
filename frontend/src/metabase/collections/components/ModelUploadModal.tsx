@@ -1,21 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 
-import { useListCollectionItemsQuery } from "metabase/api";
+import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import type { OnFileUpload } from "metabase/common/collections/types";
 import { UploadMode } from "metabase/redux/store/upload";
-import {
-  Button,
-  Flex,
-  Icon,
-  Modal,
-  Radio,
-  Select,
-  Stack,
-  Text,
-} from "metabase/ui";
+import { Button, Icon, Modal, Radio, Select, Stack, Text } from "metabase/ui";
 import type { CollectionId, TableId } from "metabase-types/api";
-
-import type { OnFileUpload } from "../types";
 
 import { findLastEditedCollectionItem } from "./utils";
 
@@ -33,38 +24,38 @@ export function ModelUploadModal({
   const [uploadMode, setUploadMode] = useState<UploadMode>(UploadMode.create);
   const [tableId, setTableId] = useState<TableId | null>(null);
 
-  const { data, isLoading } = useListCollectionItemsQuery({
-    id: collectionId,
-    models: ["dataset"],
-  });
+  const { data, isLoading } = useListCollectionItemsQuery(
+    opened ? { id: collectionId, models: ["card", "dataset"] } : skipToken,
+  );
 
-  const uploadableModels = useMemo(
-    () => data?.data?.filter((model) => !!model.based_on_upload),
+  const uploadableCards = useMemo(
+    () => data?.data?.filter((card) => !!card.based_on_upload),
     [data],
   );
-  const hasNoUploadableModels = !isLoading && uploadableModels?.length === 0;
+  const hasNoUploadableCards = !isLoading && uploadableCards?.length === 0;
 
   useEffect(
     function setDefaultTableId() {
-      if (!uploadableModels?.length) {
+      if (!uploadableCards?.length) {
         return;
       }
 
-      const latestModel = findLastEditedCollectionItem(uploadableModels);
-      setTableId(Number(latestModel.based_on_upload));
+      const latestCard = findLastEditedCollectionItem(uploadableCards);
+      setTableId(Number(latestCard.based_on_upload));
     },
-    [uploadableModels],
+    [uploadableCards],
   );
 
   const handleUpload = () => {
     if (uploadMode !== UploadMode.create && tableId) {
-      const modelForTableId = uploadableModels?.find(
-        (model) => model.based_on_upload === Number(tableId),
+      const cardForTableId = uploadableCards?.find(
+        (card) => card.based_on_upload === Number(tableId),
       );
 
       return onUpload({
         tableId: Number(tableId),
-        modelId: modelForTableId?.id as number,
+        // Unjustified type cast. FIXME
+        cardId: cardForTableId?.id as number,
         uploadMode: uploadMode,
       });
     }
@@ -73,16 +64,16 @@ export function ModelUploadModal({
   };
 
   useEffect(() => {
-    // if we trigger the modal, and there's no uploadable models, just
+    // if we trigger the modal, and there's no uploadable cards, just
     // automatically upload a new one
 
-    if (opened && hasNoUploadableModels) {
+    if (opened && hasNoUploadableCards) {
       onUpload({ collectionId, uploadMode: UploadMode.create });
       onClose();
     }
-  }, [onUpload, onClose, collectionId, opened, hasNoUploadableModels]);
+  }, [onUpload, onClose, collectionId, opened, hasNoUploadableCards]);
 
-  if (!uploadableModels?.length) {
+  if (!uploadableCards?.length) {
     return null;
   }
 
@@ -91,64 +82,66 @@ export function ModelUploadModal({
   const buttonText = (() => {
     switch (uploadMode) {
       case UploadMode.create:
-        return t`Create model`;
+        return t`Create question`;
       case UploadMode.append:
-        return t`Append to model`;
+        return t`Append data`;
       case UploadMode.replace:
-        return t`Replace model data`;
+        return t`Replace data`;
     }
   })();
 
   return (
     <Modal
+      density="relaxed"
       opened={opened}
       title={t`Select upload destination`}
       onClose={onClose}
     >
-      <Stack mb="lg">
+      <Stack gap="xl">
         <Text>
-          {t`If your CSV has the same columns as a model from a previously uploaded file, you can append data to that model. Otherwise, you can create a new model.`}
+          {t`If your CSV has the same columns as a previously uploaded file, you can append data to it. Otherwise, you can create a new question.`}
         </Text>
         <Radio.Group
           value={uploadMode}
+          // Unjustified type cast. FIXME
           onChange={(val) => setUploadMode(val as UploadMode)}
           pl="1px"
         >
-          <Radio label={t`Create a new model`} value={UploadMode.create} />
+          <Radio label={t`Create a new question`} value={UploadMode.create} />
           <Radio
-            mt="md"
-            label={t`Append to a model`}
+            mt="lg"
+            label={t`Append to a previous upload`}
             value={UploadMode.append}
           />
           <Radio
-            mt="md"
-            label={t`Replace data in a model`}
+            mt="lg"
+            label={t`Replace data in a previous upload`}
             value={UploadMode.replace}
           />
         </Radio.Group>
         {uploadMode !== UploadMode.create && (
           <Select
-            aria-label={t`Select a model`}
-            leftSection={<Icon name="model" />}
-            placeholder={t`Select a model`}
+            aria-label={t`Select a previous upload`}
+            leftSection={<Icon name="upload" />}
+            placeholder={t`Select a previous upload`}
             value={tableId ? String(tableId) : ""}
-            data={
-              uploadableModels.map((model) => ({
-                value: String(model.based_on_upload),
-                label: model.name,
-              })) ?? []
-            }
-            onChange={setTableId}
+            data={_.uniq(uploadableCards, false, (card) =>
+              String(card.based_on_upload),
+            ).map((card) => ({
+              value: String(card.based_on_upload),
+              label: card.name,
+            }))}
+            onChange={(value) => setTableId(value ? Number(value) : null)}
           />
         )}
       </Stack>
 
-      <Flex justify="flex-end" gap="sm">
+      <Modal.Footer>
         <Button onClick={onClose}>{t`Cancel`}</Button>
         <Button onClick={handleUpload} variant="filled" disabled={!isFormValid}>
           {buttonText}
         </Button>
-      </Flex>
+      </Modal.Footer>
     </Modal>
   );
 }

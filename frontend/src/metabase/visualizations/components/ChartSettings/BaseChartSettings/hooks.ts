@@ -1,7 +1,8 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
-import type { Widget } from "metabase/visualizations/types";
+import type { Widget } from "metabase/viz-core";
 
 import type { BaseChartSettingsProps } from "./types";
 
@@ -67,6 +68,16 @@ export const useChartSettingsSections = ({
   const [currentSection, setCurrentSection] = useState<string | null>(
     initial?.section ?? null,
   );
+  const [previousInitial, setPreviousInitial] = useState(initial);
+
+  // every request to open the settings brings a new `initial`, even for the same section
+  if (initial !== previousInitial) {
+    setPreviousInitial(initial);
+
+    if (initial?.section) {
+      setCurrentSection(initial.section);
+    }
+  }
 
   const { orderedSectionNames, chartSettingCurrentSection, visibleWidgets } =
     useMemo(() => {

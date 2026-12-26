@@ -1,0 +1,60 @@
+.nav {
+  border-right: 1px solid var(--mb-color-border-neutral);
+  overflow: auto;
+}
+
+.opened {
+  width: 300px;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2rem;
+  width: 2rem;
+  transition: opacity 400ms ease;
+}
+
+.toggle {
+  color: var(--mb-color-text-primary);
+  position: relative;
+  transition: opacity 400ms ease;
+
+  &:hover {
+    color: var(--mb-color-core-brand);
+  }
+}
+
+.logoWrapper {
+  position: relative;
+
+  .toggle {
+    left: 50%;
+    opacity: 0;
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+  }
+
+  &.navbarClosed {
+    &:hover,
+    &:focus-within {
+      .toggle {
+        opacity: 1;
+      }
+
+      .logo {
+        opacity: 0;
+      }
+    }
+  }
+}
+
+.upperGroup {
+  overflow-y: auto;
+
+  /* keep the 4px focus ring (2px outline + 2px offset) inside the scrollport */
+  padding: 4px;
+  margin: -4px;
+}

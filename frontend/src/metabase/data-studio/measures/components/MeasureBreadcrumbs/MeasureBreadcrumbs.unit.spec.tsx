@@ -1,11 +1,10 @@
-import { Route } from "react-router";
-
 import {
   setupCollectionByIdEndpoint,
   setupSchemaEndpoints,
   setupTablesEndpoints,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
 import type { Collection, Measure, Table } from "metabase-types/api";
 import {
@@ -32,7 +31,7 @@ const TEST_TABLE = createMockTable({
   db: SINGLE_SCHEMA_DB,
   display_name: "Orders",
   schema: "PUBLIC",
-  collection_id: 1,
+  collection: createMockCollection({ id: 1 }),
 });
 
 const TEST_MEASURE = createMockMeasure({
@@ -62,9 +61,9 @@ describe("PublishedTableMeasureBreadcrumbs", () => {
     renderWithProviders(
       <Route
         path="/"
-        component={() => (
+        element={
           <PublishedTableMeasureBreadcrumbs table={table} measure={measure} />
-        )}
+        }
       />,
       { withRouter: true },
     );
@@ -141,12 +140,12 @@ describe("PublishedTableMeasureBreadcrumbs", () => {
     expect(newMeasureText.closest("a")).toBeNull();
   });
 
-  it("renders without collection when collection_id is null", async () => {
+  it("renders without collection when table has no collection", async () => {
     const tableNoCollection = createMockTable({
       ...TEST_TABLE,
       id: 44,
       display_name: "Unpublished Table",
-      collection_id: null,
+      collection: null,
     });
 
     setupCollectionByIdEndpoint({
@@ -175,9 +174,9 @@ describe("DataModelMeasureBreadcrumbs", () => {
     renderWithProviders(
       <Route
         path="/"
-        component={() => (
+        element={
           <DataModelMeasureBreadcrumbs table={table} measure={measure} />
-        )}
+        }
       />,
       { withRouter: true },
     );

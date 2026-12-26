@@ -1,0 +1,47 @@
+name: Card metric
+entity_id: malformed_00000000017
+creator_id: user@example.com
+dataset_query:
+  stages:
+  - collection: text
+    native: []
+    params: []
+    projections:
+    - field
+    - date
+    template-tags:
+    - alias: text
+      default:
+      - field
+      - date
+      display-name: text
+      field-id:
+      - Fixture Database
+      - null
+      - EVENTS
+      - PAYLOAD
+      - KIND
+      id: 00000000-0000-4000-8000-000000000001
+      name:
+        unexpected: true
+      required: false
+      sectionid: text
+      type: temporal-unit
+    - alias: text
+      default:
+      - field
+      - date
+      display-name: text
+      field-id:
+      - Fixture Database
+      - null
+      - EVENTS
+      - PAYLOAD
+      - KIND
+      id: 00000000-0000-4000-8000-000000000001
+      required: false
+      sectionid: text
+      type: temporal-unit
+    lib/type: mbql.stage/native
+serdes/meta:
+- model: Card

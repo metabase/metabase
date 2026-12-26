@@ -9,6 +9,7 @@ import type {
 } from "./collection";
 import type { Dashboard, DashboardId } from "./dashboard";
 import type { DatabaseId, InitialSyncStatus } from "./database";
+import type { ExplorationId } from "./exploration";
 import type { Field } from "./field";
 import type { MeasureId } from "./measure";
 import type { ModerationReviewStatus } from "./moderation";
@@ -29,7 +30,9 @@ const ENABLED_SEARCH_MODELS = [
   "action",
   "indexed-entity",
   "document",
+  "exploration",
   "transform",
+  "data-app",
 ] as const;
 
 export const SEARCH_MODELS = [...ENABLED_SEARCH_MODELS, "segment"] as const;
@@ -54,7 +57,12 @@ export type SearchResponse<
 > = {
   data: Result[];
   models: Model[] | null;
-  available_models: SearchModel[];
+  available_models?: SearchModel[];
+  total_capped?: boolean;
+  /** The number of results of each model, on request or for the `type-filter` context. */
+  model_counts?: Partial<Record<SearchModel, number>>;
+  /** The search stopped at the result cap, so `model_counts` are lower bounds and some types have no count. */
+  model_counts_capped?: boolean;
   table_db_id: DatabaseId | null;
   engine: string;
 } & PaginationResponse;
@@ -63,7 +71,15 @@ export type CollectionEssentials = Pick<
   Collection,
   "id" | "name" | "authority_level" | "type" | "archived"
 > &
-  Partial<Pick<Collection, "effective_ancestors">>;
+  Partial<
+    Pick<
+      Collection,
+      | "personal_owner_id"
+      | "is_personal"
+      | "is_remote_synced"
+      | "is_library_root"
+    >
+  >;
 
 export type SearchResultId =
   | CollectionId
@@ -71,7 +87,8 @@ export type SearchResultId =
   | DatabaseId
   | TableId
   | DashboardId
-  | MeasureId;
+  | MeasureId
+  | ExplorationId;
 
 export interface SearchResult<
   Id extends SearchResultId = SearchResultId,
@@ -120,6 +137,7 @@ export interface SearchResult<
   "last-edit-info"?: LastEditInfo;
   result_metadata?: Field[];
   collection_id?: CollectionId;
+  data_app_slug?: string | null;
 }
 
 /**
@@ -130,27 +148,30 @@ export type ModelResult = SearchResult<number, "dataset">;
 // The frontend surface that issued a search request; the backend uses it to pick ranking weights and
 // filter defaults. Keep in sync with `metabase.search.config/ui-contexts`.
 export type SearchContext =
-  | "search-bar"
-  | "search-app"
-  | "command-palette"
-  | "entity-picker"
-  | "data-picker"
-  | "type-filter"
   | "basic-actions"
   | "browse"
-  | "embedding-setup"
-  | "document"
-  | "library"
+  | "command-palette"
+  | "data-picker"
   | "dependencies"
-  | "model-migration";
+  | "document"
+  | "embedding-setup"
+  | "entity-picker"
+  | "library"
+  | "search-app"
+  | "search-bar"
+  | "type-filter";
 
 export type SearchRequest = {
   q?: string;
   archived?: boolean;
   table_db_id?: DatabaseId;
   models?: SearchModel[];
-  ids?: SearchResultId[];
-  filter_items_in_personal_collection?: "only" | "exclude";
+  filter_items_in_personal_collection?:
+    | "all"
+    | "only"
+    | "only-mine"
+    | "exclude"
+    | "exclude-others";
   context: SearchContext;
   created_at?: string | null;
   created_by?: UserId[] | null;
@@ -158,16 +179,14 @@ export type SearchRequest = {
   last_edited_by?: UserId[];
   search_native_query?: boolean | null;
   verified?: boolean | null;
-  model_ancestors?: boolean | null;
+  curated?: boolean | null;
   include_dashboard_questions?: boolean | null;
   include_metadata?: boolean | null;
-  non_temporal_dim_ids?: string | null;
-  has_temporal_dim?: boolean | null;
   search_engine?: "appdb" | "in-place" | "semantic" | null;
-  display_type?: string[] | null;
 
   // this should be in ListCollectionItemsRequest but legacy code expects them here
   collection?: CollectionId;
   namespace?: CollectionNamespace;
   calculate_available_models?: true;
+  include_model_counts?: true;
 } & PaginationRequest;

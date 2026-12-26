@@ -13,8 +13,24 @@ import {
   hasPackageJson,
 } from "../utils/get-package-version";
 
-const isReactVersionSupported = (version: string) =>
-  semver.satisfies(semver.coerce(version)!, "18.x || 19.x");
+// Matches the SDK's React peer range in package.template.json.
+const SUPPORTED_REACT_RANGE = "^19.2.0";
+
+// `version` is the installed version, or the package.json range when React
+// isn't installed yet. Prerelease tags are kept, so an installed 19.2.0 canary
+// fails while a later one, like a 19.3 canary, passes, as at runtime. This
+// doesn't catch an older Next.js App Router, which runs its own vendored React
+// rather than the installed one: the SDK's runtime check covers that.
+export const isReactVersionSupported = (version: string) => {
+  const coercedVersion = semver.coerce(version, { includePrerelease: true });
+
+  return (
+    coercedVersion !== null &&
+    semver.satisfies(coercedVersion, SUPPORTED_REACT_RANGE, {
+      includePrerelease: true,
+    })
+  );
+};
 
 export const checkIfReactProject: CliStepMethod = async (state) => {
   const spinner = ora("Checking if this is a React project…").start();

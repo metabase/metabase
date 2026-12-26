@@ -1,5 +1,6 @@
 ---
 title: Sync Google Sheets with Metabase
+summary: Sync Google Sheets from a Google Drive folder into Metabase Cloud Storage, where Metabase creates tables from the synced sheets.
 version: latest
 has_magic_breadcrumbs: true
 show_category_breadcrumb: true
@@ -10,11 +11,9 @@ layout: new-docs
 
 # Sync Google Sheets with Metabase
 
-> Syncing Google Sheets is only available for Metabase Cloud instances with the [Metabase Cloud Storage](./storage.md) add-on.
+> Syncing Google Sheets is only available for Metabase Cloud instances with the [Metabase Cloud Storage](https://www.metabase.com/docs/latest/cloud/storage) add-on.
 
-![Sync Google Sheets](./images/connect-google-sheets.png)
-
-If you've set up [Metabase Cloud Storage](./storage.md), an admin can set up Metabase to sync with Google Sheets in a Google Drive folder. Metabase will create tables in your Metabase Cloud Storage for the synced Google Sheets.
+![Sync Google Sheets](https://cdn.metabase.com/docs/16d0a206b294be81dddd6cabeb94975d7032932aef95f723e9d8b52cab2f54f4/connect-google-sheets.png)
 
 Currently, you can't sync Google Sheets to your own database.
 
@@ -31,7 +30,7 @@ Here's how to set it up:
 2. Select **Entire Folder** or **Single sheet**.
 3. Metabase will ask you to share the Google Drive folder or sheet. You can only share a single folder or sheet with Metabase at a time.
 4. In Google Drive, share the folder or sheet with the service account that Metabase provides.
-5. Give the service account **Viewer** permissions. Metabase will only have access to this folder or sheet; it won't have access to any other files in your Google Drive. If you select folder, Metabase will also sync any sheets it finds in any subfolders.
+5. Give the service account **Viewer** permissions. Metabase will only have access to this folder or sheet; it won't have access to any other files in your Google Drive. If you select a folder, Metabase will also sync any sheets it finds in any subfolders.
 6. Click **Send** to share the folder with the Metabase service account.
 7. Copy the sharing link for the folder or sheet.
 8. Return to Metabase and paste the sharing link into "the sharing link for this folder/file" field.
@@ -44,7 +43,7 @@ You can find your synced Google Sheets in Metabase by clicking on **Databases** 
 
 ## Disconnecting from a Google Drive folder or sheet
 
-![Disconnecting Google Sheets](./images/disconnect-from-google-sheets.png)
+![Disconnecting Google Sheets](https://cdn.metabase.com/docs/faf1304f3bf72c0cb40d39a59c122c5107da05081094ae59bf2fd4b1fdba1549/disconnect-from-google-sheets.png)
 
 To disconnect your Google Drive connection to a folder or sheet:
 
@@ -83,6 +82,7 @@ Here's what you need to know when syncing Google Sheets:
 - **Renaming sheet columns will create new table columns**. If you rename a column in a spreadsheet, Metabase will create a new column with the new name in the synced table. The original column will remain in the table but it'll become empty. You'll be able to hide the old column in Table Metadata settings.
 - **Empty sheets won't import**. We won't import completely empty sheets or sheets that only have column headers. There needs to be some actual data in there.
 - **Google Sheets must have unique names**. If files in the synced Google Drive folder (and its subfolders) have the same name (e.g., one sheet is in the root folder, another sheet in a subfolder), the sheets might not sync properly.
+- **File names can't contain slashes**. If a file in the synced Google Drive folder (or its subfolders) has a slash (`/`) in its name, the sync can fail. Rename the file to remove the slash.
 
 ## Metabase Cloud Storage quota management
 
@@ -100,4 +100,4 @@ To check how much storage you're using:
 
 The quota numbers update every 6 hours, so there might be a slight delay. Once you hit your quota limit, you won't be able to upload/sync more data until you either free up some space or increase your storage.
 
-To store more rows, see [increase Metabase Cloud storage](./storage.md#increase-metabase-cloud-storage).
+To store more rows, see [increase Metabase Cloud storage](https://www.metabase.com/docs/latest/cloud/storage#increase-metabase-cloud-storage).

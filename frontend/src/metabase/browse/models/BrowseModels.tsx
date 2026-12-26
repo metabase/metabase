@@ -1,23 +1,20 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
 import { skipToken, useListRecentsQuery } from "metabase/api";
+import { filterOutItemsFromInstanceAnalytics } from "metabase/common/collections/utils";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useDocsUrl } from "metabase/common/hooks";
-import { useFetchModels } from "metabase/common/hooks/use-fetch-models";
-import {
-  PLUGIN_COLLECTIONS,
-  PLUGIN_CONTENT_VERIFICATION,
-} from "metabase/plugins";
-import { useSelector } from "metabase/redux";
-import { getIsEmbeddingIframe } from "metabase/selectors/embed";
+import { isCuratedFilterEnabled } from "metabase/common/moderation/utils";
 import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
-} from "metabase/selectors/user";
+} from "metabase/current-user";
+import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
   Box,
@@ -30,36 +27,34 @@ import {
   Title,
   Tooltip,
 } from "metabase/ui";
+import { isWithinIframe } from "metabase/utils/iframe";
 
 import S from "../components/BrowseContainer.module.css";
 
 import { ModelsVideo } from "./EmptyStates";
 import { ModelExplanationBanner } from "./ModelExplanationBanner";
+import { ModelFilterControls } from "./ModelFilterControls";
 import { ModelsTable } from "./ModelsTable";
 import { RecentModels } from "./RecentModels";
 import { trackNewModelInitiated } from "./analytics";
+import { getDefaultModelFilters } from "./selectors";
 import type { ModelFilterSettings, ModelResult } from "./types";
+import { useFetchModels } from "./use-fetch-models";
 import { getMaxRecentModelCount, isRecentModel } from "./utils";
-
-const {
-  contentVerificationEnabled,
-  ModelFilterControls,
-  getDefaultModelFilters,
-} = PLUGIN_CONTENT_VERIFICATION;
 
 export const BrowseModels = () => {
   const [modelFilters, setModelFilters] = useModelFilterSettings();
-  const { isLoading, error, models, recentModels, hasVerifiedModels } =
+  const { isLoading, error, models, recentModels, hasCuratedModels } =
     useFilteredModels(modelFilters);
 
-  const { showMetabaseLinks, url } = useDocsUrl("data-modeling/models");
+  const { showMetabaseLinks, url } = useDocsUrl("data-modeling/models/models");
 
   const isEmpty = !isLoading && !error && models.length === 0;
   const titleId = useMemo(() => _.uniqueId("browse-models"), []);
 
   const hasDataAccess = useSelector(canUserCreateQueries);
   const hasNativeWrite = useSelector(canUserCreateNativeQueries);
-  const isEmbeddingIframe = useSelector(getIsEmbeddingIframe);
+  const isEmbeddingIframe = isWithinIframe();
 
   const canCreateNewModel =
     !isEmbeddingIframe && hasDataAccess && hasNativeWrite;
@@ -70,7 +65,7 @@ export const BrowseModels = () => {
       flex={1}
       direction="column"
       wrap="nowrap"
-      pt="md"
+      pt="lg"
       aria-labelledby={titleId}
     >
       <Flex
@@ -87,19 +82,18 @@ export const BrowseModels = () => {
             justify="space-between"
             align="center"
           >
-            <Title order={2} c="text-primary" id={titleId}>
+            <Title order={1} c="text-primary" id={titleId}>
               <Group gap="sm">
                 <Icon size={24} c="icon-brand" name="model" />
                 {t`Models`}
               </Group>
             </Title>
-            <Group gap="xs">
+            <Group gap="xxs">
               {canCreateNewModel && (
                 <Tooltip label={t`Create a new model`} position="bottom">
                   <ActionIcon
+                    variant="subtle"
                     aria-label={t`Create a new model`}
-                    size={32}
-                    variant="viewHeader"
                     component={ForwardRefLink}
                     to="/model/new"
                     onClick={() => trackNewModelInitiated()}
@@ -108,7 +102,7 @@ export const BrowseModels = () => {
                   </ActionIcon>
                 </Tooltip>
               )}
-              {hasVerifiedModels && (
+              {hasCuratedModels && (
                 <ModelFilterControls
                   modelFilters={modelFilters}
                   setModelFilters={setModelFilters}
@@ -120,25 +114,30 @@ export const BrowseModels = () => {
       </Flex>
       <Flex className={S.browseMain} direction="column" wrap="nowrap" flex={1}>
         <Flex maw="64rem" mx="auto" w="100%">
-          <Stack mb="lg" gap="md" w="100%">
+          <Stack mb="xl" gap="lg" w="100%">
             {isEmpty ? (
-              <Stack gap="lg" align="center" data-testid="empty-state">
+              <Stack gap="xl" align="center" data-testid="empty-state">
                 {showMetabaseLinks && (
                   <Box maw="45rem" w="100%">
                     <ModelsVideo autoplay={0} />
                   </Box>
                 )}
-                <Stack gap="xs" maw="28rem">
+                <Stack gap="xxs" maw="28rem">
                   <Title
-                    order={3}
+                    order={2}
                     ta="center"
                   >{t`Create models to clean up and combine tables to make your data easier to explore`}</Title>
-                  <Text ta="center">{t`Models are somewhat like virtual tables: do all your joins and custom columns once, save it as a model, then query it like a table.`}</Text>
+                  <Text
+                    ta="center"
+                    lh="1.25rem"
+                  >{t`Models are somewhat like virtual tables: do all your joins and custom columns once, save it as a model, then query it like a table.`}</Text>
                 </Stack>
                 {showMetabaseLinks && (
-                  <Button variant="subtle" p={0}>
-                    <ExternalLink href={url}>{t`Read the docs`}</ExternalLink>
-                  </Button>
+                  <Button
+                    component={ExternalLink}
+                    href={url}
+                    variant="subtle"
+                  >{t`Read the docs`}</Button>
                 )}
               </Stack>
             ) : (
@@ -174,19 +173,19 @@ function useModelFilterSettings() {
   return useState(defaultModelFilters);
 }
 
-function useHasVerifiedModels() {
+function useHasCuratedModels() {
+  const curatedFilterEnabled = isCuratedFilterEnabled();
   const result = useFetchModels(
-    contentVerificationEnabled
+    curatedFilterEnabled
       ? {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           limit: 0,
-          verified: true,
+          curated: true,
         }
       : skipToken,
   );
 
-  if (!contentVerificationEnabled) {
+  if (!curatedFilterEnabled) {
     return {
       isLoading: false,
       error: null,
@@ -204,20 +203,20 @@ function useHasVerifiedModels() {
 }
 
 function useFilteredModels(modelFilters: ModelFilterSettings) {
-  const hasVerifiedModels = useHasVerifiedModels();
+  const hasCuratedModels = useHasCuratedModels();
 
-  const filters = cleanModelFilters(modelFilters, hasVerifiedModels.result);
+  const filters = cleanModelFilters(modelFilters, hasCuratedModels.result);
 
   const modelsResult = useFetchModels(
-    hasVerifiedModels.isLoading || hasVerifiedModels.error
+    hasCuratedModels.isLoading || hasCuratedModels.error
       ? skipToken
       : {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           ...filters,
         },
   );
 
+  // Unjustified type cast. FIXME
   const models = modelsResult.data?.data as ModelResult[] | undefined;
 
   const recentsCap = getMaxRecentModelCount(models?.length ?? 0);
@@ -228,25 +227,24 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
   });
 
   const isLoading =
-    hasVerifiedModels.isLoading ||
+    hasCuratedModels.isLoading ||
     modelsResult.isLoading ||
     recentModelsResult.isLoading;
 
   const error =
-    hasVerifiedModels.error || modelsResult.error || recentModelsResult.error;
+    hasCuratedModels.error || modelsResult.error || recentModelsResult.error;
 
   return {
     isLoading,
     error,
-    hasVerifiedModels: hasVerifiedModels.result,
-    models: PLUGIN_COLLECTIONS.filterOutItemsFromInstanceAnalytics(
-      models ?? [],
-    ),
+    hasCuratedModels: hasCuratedModels.result,
+    models: filterOutItemsFromInstanceAnalytics(models ?? []),
 
     recentModels: (recentModelsResult.data ?? [])
       .filter(isRecentModel)
       .filter(
-        (model) => !filters.verified || model.moderated_status === "verified",
+        (model) =>
+          !filters.curated || (model.curated && !model.collection_is_personal),
       )
       .slice(0, recentsCap),
   };
@@ -254,13 +252,13 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
 
 function cleanModelFilters(
   modelFilters: ModelFilterSettings,
-  hasVerifiedModels: boolean,
+  hasCuratedModels: boolean,
 ) {
   const filters = { ...modelFilters };
-  if (!hasVerifiedModels || !filters.verified) {
+  if (!hasCuratedModels || !filters.curated) {
     // we cannot pass false or undefined to the backend
     // delete the key instead
-    delete filters.verified;
+    delete filters.curated;
   }
   return filters;
 }

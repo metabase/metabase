@@ -62,6 +62,7 @@
      - Phase 2: ~150ms per query when remappings exist (SQLGlot via GraalPy roundtrip).
        Amortized against query execution time, which is usually >150ms anyway."
   (:require
+   [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.api.common :as api]
@@ -71,6 +72,7 @@
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.middleware.enterprise :as qp.middleware.enterprise]
+   ;; the remapping middleware swaps a remapping metadata provider into the QP store mid-preprocess
    ^{:clj-kondo/ignore [:discouraged-namespace :deprecated-namespace]}
    [metabase.query-processor.store :as qp.store]))
 
@@ -163,7 +165,7 @@
    (see `metabase-enterprise.advanced-config.file/initialize!`). A child whose remap rows
    exist but whose `:workspaces` token isn't yet active must still rewrite reads — otherwise
    the child silently leaks production data. The same rationale documented on
-   [[metabase-enterprise.workspaces.transform-hooks/resolve-transform-target]] applies here:
+   [[metabase-enterprise.workspaces.transform-hooks/workspace-transform-target]] applies here:
    if remap rows exist, isolation must engage regardless of token state. The internal
    `(ws.remapping/enabled-for-db? db-id)` check is the actual gate."
   :feature :none
@@ -182,9 +184,9 @@
 (defn- rewrite-compiled-map
   "Rewrite table references in a compiled query map ({:query sql, :params [...]}). Parses the
    complete SQL, replaces production schema/table refs with workspace equivalents, re-emits."
-  [driver compiled-map remappings]
+  [driver compiled-map replacements]
   (let [sql       (:query compiled-map)
-        rewritten (ws.table-remapping/rewrite-sql driver sql remappings)]
+        rewritten (ws.table-remapping/rewrite-sql driver sql replacements)]
     (assoc compiled-map :query rewritten)))
 
 (defn- rewrite-stages
@@ -192,17 +194,17 @@
    stage, descending into each join's own `:stages` as well.
 
    The stage's `:native` is the **source of truth** for native-origin SQL.
-   `[[metabase.query-processor.execute/run]]` calls `[[lib/->legacy-MBQL]]` immediately
-   before driver dispatch; that conversion rebuilds the legacy top-level `:native` from
-   `(get-in query [:stages -1 :native])`. So patching legacy `:native` directly is futile
-   -- it gets overwritten. Patch the stage and `lib/->legacy-MBQL` propagates the rewrite
-   to the legacy form naturally."
-  [driver stages remappings]
+   `[[metabase.query-processor.execute/run]]` hands a native-only query to the driver
+   immediately before driver dispatch: as it is for drivers that support
+   `:mbql-5-native-query-execution`, or converted with `[[lib/->legacy-native-query]]` otherwise,
+   which rebuilds the legacy top-level `:native` from `(get-in query [:stages -1 :native])`.
+   Either way, patching the stage is what reaches the driver."
+  [driver stages replacements]
   (mapv (fn [stage]
           (cond-> stage
             (and (= :mbql.stage/native (:lib/type stage))
                  (string? (:native stage)))
-            (update :native #(ws.table-remapping/rewrite-sql driver % remappings))
+            (update :native #(ws.table-remapping/rewrite-sql driver % replacements))
 
             (seq (:joins stage))
             (update :joins
@@ -210,7 +212,7 @@
                       (mapv (fn [join]
                               (cond-> join
                                 (seq (:stages join))
-                                (update :stages #(rewrite-stages driver % remappings))))
+                                (update :stages #(rewrite-stages driver % replacements))))
                             joins)))))
         stages))
 
@@ -227,31 +229,42 @@
 
    ## SQL carrier hierarchy (read this before changing what gets patched)
 
-   Native SQL has three carriers in the query map and only one is the source of truth:
+   Native SQL has two carriers in the query map at this point. `qp.execute/run` builds
+   the query the driver executes from them, so both have to be patched:
 
-     - `(get-in query [:stages -1 :native])` — **source of truth**. Set by preprocess
-       (`substitute-native-parameters*`); read by `compile*` and by `lib/->legacy-MBQL`.
+     - `(get-in query [:stages -1 :native])` — **source of truth for native-origin
+       queries**. Set by preprocess (`substitute-native-parameters*`); read by `compile*`.
+       `qp.execute/run` hands a native-only query to the driver as it is.
      - `(:qp/compiled query :query)` — compile-time snapshot taken from the stage by
        `compile*`. Not re-derived at execute time. Read by
-       `add-native-form-to-result-metadata` to produce the user-facing `:native_form`,
-       and by the `(not (:native query)) (assoc :native (:qp/compiled query))` branch
-       in `qp.execute/run` for MBQL-origin queries (where the stage isn't native).
-     - `(:native query :query)` — legacy top-level. **Always re-derived** by
-       `lib/->legacy-MBQL` in `qp.execute/run` from `(get-in query [:stages -1 :native])`.
-       JDBC reads from this carrier. Patching it directly is futile: the rebuild from
-       the stage clobbers any patch.
+       `add-native-form-to-result-metadata` to produce the user-facing `:native_form`.
+       **Source of truth for MBQL-origin queries** (where the stage isn't native):
+       `qp.execute/run` replaces `:stages` with a single native stage built from it and
+       keeps the MBQL stages in `:qp/original-stages`.
 
-   Phase 2 patches **stage `:native` and `:qp/compiled`**, in that order. The stage patch
-   is the security boundary (flows through `lib/->legacy-MBQL` to legacy `:native` to
-   JDBC). The `:qp/compiled` patch keeps the user-visible `:native_form` consistent with
-   what hits the warehouse and covers the MBQL-origin path through `qp.execute/run`'s
-   rename branch.
+   Which shape the driver then receives depends on the `:mbql-5-native-query-execution`
+   driver feature, which every JDBC driver supports:
+
+     - supported: the MBQL 5 query, with the SQL in `[:stages 0 :native]`.
+     - not supported: `qp.execute/run` converts that same native-only query with
+       `lib/->legacy-native-query`, which re-derives the legacy top-level
+       `(:native query :query)` from `[:stages 0 :native]`.
+
+   Either way the SQL that reaches the warehouse comes from one of the two carriers
+   above. Anything `qp.execute/run` derives from them is rebuilt after this middleware
+   runs, so there is nothing else to patch here.
+
+   Phase 2 patches **stage `:native` and `:qp/compiled`**, in that order. Together they
+   are the security boundary: the stage patch covers native-origin queries, and the
+   `:qp/compiled` patch covers MBQL-origin queries and keeps the user-visible
+   `:native_form` consistent with what hits the warehouse.
 
    Runs unconditionally for queries against remapped databases — MBQL-origin and native-origin
    alike. This is the only place native SQL is rewritten.
 
    **Failure contract: fail closed.** On parse failure (via `rewrite-sql`) throws `ex-info`
-   with `:type qp.error-type/qp`. The query does not execute. There is deliberately no
+   with `:type qp.error-type/qp`. The query does not execute. Nor does one that names a table
+   without its schema when that may be a table with a workspace copy. There is deliberately no
    fallback to the original SQL — a silent pass-through would breach workspace isolation.
 
    Short-circuits when `enabled-for-db?` is false (no remappings) or
@@ -290,19 +303,21 @@
         (if (empty? remappings)
           (qp query rff)
           (let [driver  driver/*driver*
-                rewrite #(rewrite-compiled-map driver % remappings)
+                tables  (ws.table-remapping/table-replacements driver (ws.db/database database) remappings)
+                rewrite #(rewrite-compiled-map driver % tables)
                 query   (cond-> query
                           ;; Stage `:native` is the source of truth for native-origin
-                          ;; SQL. `lib/->legacy-MBQL` (in `qp.execute/run`) rebuilds the
-                          ;; legacy top-level `:native` from `[:stages -1 :native]`, so
-                          ;; this is the patch that actually reaches the warehouse.
+                          ;; SQL. `qp.execute/run` hands the native stage to the driver
+                          ;; (as is, or converted to legacy `:native`), so this is the
+                          ;; patch that actually reaches the warehouse.
                           (:lib/type query)
-                          (update :stages #(rewrite-stages driver % remappings))
+                          (update :stages #(rewrite-stages driver % tables))
 
                           ;; `:qp/compiled` is a compile-time snapshot, not re-derived
                           ;; at execute time. Read by `add-native-form-to-result-metadata`
-                          ;; for the user-facing `:native_form`, and by the rename branch
-                          ;; in `qp.execute/run` when the stage isn't native (MBQL-origin).
+                          ;; for the user-facing `:native_form`, and by `qp.execute/run`
+                          ;; to build what the driver executes when the stage isn't
+                          ;; native (MBQL-origin).
                           (:qp/compiled query)
                           (update :qp/compiled rewrite)
 

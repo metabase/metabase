@@ -3,5 +3,8 @@
   "icon": "icon.svg",
   "metabase": {
     "version": ">=0.57.0"
+  },
+  "sdk": {
+    "version": "3.0.0"
   }
 }

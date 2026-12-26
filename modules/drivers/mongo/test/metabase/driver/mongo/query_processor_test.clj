@@ -10,35 +10,46 @@
    [metabase.driver.mongo.query-processor :as mongo.qp]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema.mbql-clause :as lib.schema.mbql-clause]
+   [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
    [metabase.query-processor.alternative-date-test :as qp.alternative-date-test]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.date-time-zone-functions-test :as qp.datetime-test]
    [metabase.query-processor.pivot :as qp.pivot]
+   [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.test :as mt]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json]
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
+(defn- query->collection-name
+  [query]
+  (#'mongo.qp/query->collection-name
+   (lib/query meta/metadata-provider (merge {:database (meta/id), :type :query} query))))
+
 (deftest ^:parallel query->collection-name-test
   (testing "query->collection-name"
-    (testing "should be able to extract :collection from :source-query")
-    (is (= "checkins"
-           (#'mongo.qp/query->collection-name {:query {:source-query
-                                                       {:collection "checkins"
-                                                        :native     []}}})))
+    (testing "should be able to extract :collection from :source-query"
+      (is (= "checkins"
+             (query->collection-name {:query {:source-query
+                                              {:collection "checkins"
+                                               :native     []}}}))))
     (testing "should work for nested-nested queries"
       (is (= "checkins"
-             (#'mongo.qp/query->collection-name {:query {:source-query {:source-query
-                                                                        {:collection "checkins"
-                                                                         :native     []}}}}))))
+             (query->collection-name {:query {:source-query {:source-query
+                                                             {:collection "checkins"
+                                                              :native     []}}}}))))
     (testing "should ignore :joins"
       (is (= nil
-             (#'mongo.qp/query->collection-name {:query {:source-query
-                                                         {:native []}
-                                                         :joins [{:source-query "wow"}]}}))))))
+             (query->collection-name {:query {:source-query
+                                              {:native []}
+                                              :joins [{:source-query {:native [], :collection "wow"}
+                                                       :condition    [:= 1 2]}]}}))))))
 
 (deftest ^:parallel order-postprocessing-test
   (is (= [{"expression_2~share" {"$divide" ["$count-where-141638" "$count-141639"]}}
@@ -51,42 +62,65 @@
            [{"expression_2~share" {"$divide" ["$count-where-141638" "$count-141639"]}}
             {"expression_2" {"$multiply" [2 "$expression_2~share"]}}]]))))
 
-(deftest ^:parallel relative-datetime-test
+(deftest ^:parallel zero-limit-compilation-test
+  (qp.store/with-metadata-provider meta/metadata-provider
+    (binding [driver/*driver* :mongo]
+      (let [query              (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                   (lib/aggregate (lib/count)))
+            zero-limit-query   (mongo.qp/mbql->native (assoc-in query [:stages 0 :limit] 0))
+            positive-limit-query (mongo.qp/mbql->native (lib/limit query 1))]
+        (is (= ["count"] (:projections zero-limit-query) (:projections positive-limit-query)))
+        (is (= {"$match" {"$expr" {"$eq" [1 0]}}} (last (:query zero-limit-query))))
+        (is (= {"$limit" 1} (last (:query positive-limit-query))))))))
+
+(deftest relative-datetime-test
   (mt/test-driver :mongo
     (testing "Make sure relative datetimes are compiled sensibly"
       (mt/with-clock #t "2021-02-17T10:36:00-08:00[US/Pacific]"
-        (mt/dataset attempted-murders
-          (is (= {:projections ["count"]
-                  :query       [{"$match"
-                                 {"$and"
-                                  [{"$expr" {"$gte" ["$datetime" {:$dateFromString {:dateString "2021-01-01T00:00Z"}}]}}
-                                   {"$expr" {"$lt" ["$datetime" {:$dateFromString {:dateString "2021-02-01T00:00Z"}}]}}]}}
-                                {"$group" {"_id" nil, "count" {"$sum" 1}}}
-                                {"$sort" {"_id" 1}}
-                                {"$project" {"_id" false, "count" true}}]
-                  :collection  "attempts"
-                  :mbql?       true}
-                 (qp.compile/compile
-                  (mt/mbql-query attempts
-                    {:aggregation [[:count]]
-                     :filter      [:time-interval $datetime :last :month]})))))))))
+        (mt/with-temporary-setting-values [report-timezone "UTC"]
+          (mt/dataset attempted-murders
+            (is (= {:projections ["count"]
+                    :query       [{"$match"
+                                   {"$and"
+                                    [{"$expr" {"$gte" ["$datetime" {:$dateFromString {:dateString "2021-01-01T00:00Z"}}]}}
+                                     {"$expr" {"$lt" ["$datetime" {:$dateFromString {:dateString "2021-02-01T00:00Z"}}]}}]}}
+                                  {"$group" {"_id" nil, "count" {"$sum" 1}}}
+                                  {"$sort" {"_id" 1}}
+                                  {"$project" {"_id" false, "count" true}}]
+                    :collection  "attempts"
+                    :mbql?       true}
+                   (qp.compile/compile
+                    (mt/mbql-query attempts
+                      {:aggregation [[:count]]
+                       :filter      [:time-interval $datetime :last :month]}))))))))))
+
+(mu/defn- compile-filter [filter-clause :- ::lib.schema.mbql-clause/clause]
+  (mongo.qp/compile-filter
+   (lib/native-query meta/metadata-provider "[]")
+   -1
+   filter-clause))
 
 (deftest ^:parallel absolute-datetime-test
   (mt/test-driver :mongo
     (mt/with-metadata-provider (mt/id)
-      (testing "Make sure absolute-datetime are compiled correctly"
-        (doseq [[expected date]
+      (testing "Make sure :absolute-datetime and :time clauses are compiled correctly"
+        (doseq [[expected t]
                 [["2014-01-01"        (t/local-date "2014-01-01")]
                  ["10:00"             (t/local-time "10:00:00")]
                  ["2014-01-01T10:00"  (t/local-date-time "2014-01-01T10:00")]
                  ["03:00Z"            (t/offset-time "10:00:00+07:00")]
                  ["2014-01-01T03:00Z" (t/offset-date-time "2014-01-01T10:00+07:00")]
                  ["2014-01-01T00:00Z" (t/zoned-date-time "2014-01-01T07:00:00+07:00[Asia/Ho_Chi_Minh]")]]]
-          (testing (format "with %s" (type date))
+          (testing (format "with %s" (type t))
             (is (= {"$expr" {"$lt" ["$date-field" {:$dateFromString {:dateString expected}}]}}
-                   (mongo.qp/compile-filter [:<
-                                             [:field "date-field"]
-                                             [:absolute-datetime date]])))))))))
+                   (compile-filter (lib/<
+                                    (lib/ref {:lib/type  :metadata/column
+                                              :base-type :type/Date
+                                              :name      "date-field"})
+                                    (let [f (if ((some-fn t/local-time? t/offset-time?) t)
+                                              lib/time
+                                              lib/absolute-datetime)]
+                                      (f t :default))))))))))))
 
 (defn- date-arithmetic-supported? []
   (driver/database-supports? :mongo :date-arithmetics (mt/db)))
@@ -197,27 +231,27 @@
     (testing "Result timezone is respected when grouping by hour (#11149)"
       (mt/dataset attempted-murders
         (testing "Querying in UTC works"
-          (mt/with-system-timezone-id! "UTC"
+          (mt/with-temporary-setting-values [report-timezone "UTC"]
             (is (= [["2019-11-20T20:00:00Z" 1]
                     ["2019-11-19T00:00:00Z" 1]
                     ["2019-11-18T20:00:00Z" 1]
                     ["2019-11-17T14:00:00Z" 1]]
                    (mt/rows (mt/run-mbql-query attempts
                               {:aggregation [[:count]]
-                               :breakout [[:field %datetime {:temporal-unit :hour}]]
-                               :order-by [[:desc [:field %datetime {:temporal-unit :hour}]]]
-                               :limit 4}))))))
+                               :breakout    [[:field %datetime {:temporal-unit :hour}]]
+                               :order-by    [[:desc [:field %datetime {:temporal-unit :hour}]]]
+                               :limit       4}))))))
         (testing "Querying in Kathmandu works"
-          (mt/with-system-timezone-id! "Asia/Kathmandu"
+          (mt/with-temporary-setting-values [report-timezone "Asia/Kathmandu"]
             (is (= [["2019-11-21T01:00:00+05:45" 1]
                     ["2019-11-19T06:00:00+05:45" 1]
                     ["2019-11-19T02:00:00+05:45" 1]
                     ["2019-11-17T19:00:00+05:45" 1]]
                    (mt/rows (mt/run-mbql-query attempts
                               {:aggregation [[:count]]
-                               :breakout [[:field %datetime {:temporal-unit :hour}]]
-                               :order-by [[:desc [:field %datetime {:temporal-unit :hour}]]]
-                               :limit 4}))))))))))
+                               :breakout    [[:field %datetime {:temporal-unit :hour}]]
+                               :order-by    [[:desc [:field %datetime {:temporal-unit :hour}]]]
+                               :limit       4}))))))))))
 
 (deftest ^:parallel nested-columns-test
   (mt/test-driver :mongo
@@ -248,14 +282,34 @@
                     {:aggregation [[:count]]
                      :breakout    [$tips.source.username]}))))
           (testing "Nested fields in join condition aliases are transformed to use `_` instead of a `.` (#32182)"
-            (let [query (mt/mbql-query tips
-                          {:joins [{:alias "Tips"
-                                    :source-table $$tips
-                                    :condition [:= $tips.source.categories &Tips.$tips.source.categories]}]})
+            (let [query (lib/query
+                         (mt/metadata-provider)
+                         (mt/mbql-query tips
+                           {:joins [{:alias        "Tips"
+                                     :source-table $$tips
+                                     :condition    [:= $tips.source.categories &Tips.$tips.source.categories]}]}))
                   compiled (mongo.qp/mbql->native query)
                   let-lhs (-> compiled (get-in [:query 0 "$lookup" :let]) keys first)]
               (is (and (not (str/includes? let-lhs "."))
-                       (str/includes? let-lhs "source_categories"))))))))))
+                       (str/includes? let-lhs "source_categories")))))
+          (testing "Nested fields projected from a joined collection return their real values (#81546)"
+            (let [query (lib/query
+                         (mt/metadata-provider)
+                         (mt/mbql-query tips
+                           {:fields   [$_id
+                                       $tips.venue.categories
+                                       &Tips.$tips.venue.categories]
+                            :joins    [{:alias        "Tips"
+                                        :source-table $$tips
+                                        :condition    [:= $_id &Tips.$_id]
+                                        :fields       :none}]
+                            :order-by [[:asc $_id]]
+                            :limit    3}))
+                  rows  (mt/rows (qp/process-query query))]
+              (is (= [[1 ["Gluten-Free" "Café"]       ["Gluten-Free" "Café"]]
+                      [2 ["Homestyle" "Eatery"]       ["Homestyle" "Eatery"]]
+                      [3 ["Cage-Free" "Coffee House"] ["Cage-Free" "Coffee House"]]]
+                     rows)))))))))
 
 (deftest ^:parallel multiple-distinct-count-test
   (mt/test-driver :mongo
@@ -451,16 +505,19 @@
                                           :unit :week
                                           :amount -1}}
                         86400000]}]}}
-                   (mongo.qp/compile-filter [:<
-                                             [:+
-                                              [:interval 1 :year]
-                                              [:field "date-field"]
-                                              3600000
-                                              [:interval -1 :month]]
-                                             [:-
-                                              [:absolute-datetime (t/local-date "2008-05-31")]
-                                              [:interval -1 :week]
-                                              86400000]])))))))))
+                   (mu/disable-enforcement
+                     (compile-filter (lib/<
+                                      (lib/+
+                                       (lib/interval 1 :year)
+                                       (lib/ref {:lib/type  :metadata/column
+                                                 :base-type :type/Date
+                                                 :name      "date-field"})
+                                       3600000 ; technically this is not valid MBQL
+                                       (lib/interval -1 :month))
+                                      (lib/-
+                                       (lib/absolute-datetime (t/local-date "2008-05-31") :default)
+                                       (lib/interval -1 :week)
+                                       86400000))))))))))))
 
 (deftest ^:synchronized temporal-arithmetic-mongo-4-test
   (mt/test-driver :mongo
@@ -470,39 +527,20 @@
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
                #"Date arithmetic not supported in versions before 5"
-               (mongo.qp/compile-filter [:<
-                                         [:+
-                                          [:interval 1 :year]
-                                          [:field "date-field"]]
-                                         [:absolute-datetime (t/local-date "2008-05-31")]]))))))))
+               (compile-filter (lib/<
+                                (lib/+
+                                 (lib/interval 1 :year)
+                                 (lib/ref {:lib/type  :metadata/column
+                                           :base-type :type/Date
+                                           :name      "date-field"}))
+                                (lib/absolute-datetime (t/local-date "2008-05-31") :default))))))))))
 
 (deftest ^:parallel datetime-math-tests
   (mt/test-driver :mongo
     (mt/dataset qp.datetime-test/times-mixed
       (mt/with-metadata-provider (mt/id)
-        ;; date arithmetic doesn't supports until mongo 5+
         (when (driver/database-supports? :mongo :date-arithmetics (mt/db))
-          (testing "date arithmetic with date columns"
-            (let [[col-type field-id] [:date (mt/id :times :d)]]
-              (doseq [op               [:datetime-add :datetime-subtract]
-                      unit             [:year :quarter :month :day]
-                      {:keys [expected query]}
-                      [{:expected [(qp.datetime-test/datetime-math op #t "2004-03-19 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2008-06-20 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)]
-                        :query   {:expressions {"expr" [op [:field field-id nil] 2 unit]}
-                                  :fields      [[:expression "expr"]]}}
-                       {:expected (into [] (frequencies
-                                            [(qp.datetime-test/datetime-math op #t "2004-03-19 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2008-06-20 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)]))
-                        :query    {:expressions {"expr" [op [:field field-id nil] 2 unit]}
-                                   :aggregation [[:count]]
-                                   :breakout    [[:expression "expr"]]}}]]
-                (testing (format "%s %s function works as expected on %s column for driver %s" op unit col-type driver/*driver*)
-                  (is (= (set expected) (set (qp.datetime-test/test-datetime-math query)))))))))))))
+          (qp.datetime-test/check-date-arithmetic [:d]))))))
 
 (deftest ^:parallel expr-test
   (mt/test-driver
@@ -564,6 +602,30 @@
         {"$expr" {"$eq" ["$price" {"$add" [{"$subtract" ["$price" 5]} 100]}]}}
         [:= $price [:+ [:- $price 5] 100]]))))
 
+(deftest ^:parallel filter-value-compilation-test
+  (testing "literal filter values compile as plain values"
+    (let [mp    meta/metadata-provider
+          email (lib/ref (lib.metadata/field mp (meta/id :people :email)))]
+      (testing "simple comparisons use the direct match form"
+        (is (= {"EMAIL" "$abc"}
+               (compile-filter (lib/= email (lib/value "$abc")))))
+        (is (= {"EMAIL" {"$ne" "$abc"}}
+               (compile-filter (lib/!= email (lib/value "$abc")))))
+        (is (= {"EMAIL" {"$gte" "$$abc"}}
+               (compile-filter (lib/>= email (lib/value "$$abc")))))
+        (is (= {"EMAIL" "$$abc"}
+               (compile-filter (lib/= email (lib/value "$$abc"))))))
+      (testing "literals not wrapped in a :value clause are treated the same way"
+        (is (= {"EMAIL" "$abc"}
+               (compile-filter (lib/= email "$abc")))))
+      (testing "when the comparison needs `$expr`, the value is wrapped with `$literal`"
+        (is (= {"$expr" {"$eq" [{"$concat" ["$EMAIL" "!"]}
+                                {"$literal" "$abc"}]}}
+               (compile-filter (lib/= (lib/concat email "!") (lib/value "$abc"))))))
+      (testing "comparisons against fields compile to field paths"
+        (is (= {"$expr" {"$eq" ["$EMAIL" "$EMAIL"]}}
+               (compile-filter (lib/= email email))))))))
+
 (deftest ^:parallel unique-alias-index-test
   (mt/test-driver
     :mongo
@@ -588,13 +650,18 @@
                                              :condition [:= &People.people.id $orders.user_id]
                                              :fields :all}]}})
             compiled (qp.compile/compile query)
-            indices (reduce (fn [acc lookup-stage]
+            indices (reduce (fn [seen lookup-stage]
                               (let [let-var-name (-> (get-in lookup-stage ["$lookup" :let]) keys first)
                                     ;; Following expression ensures index is an integer.
-                                    index (parse-long (re-find #"\d+$" let-var-name))]
+                                    index (some->> let-var-name (re-find #"\d+$") parse-long)]
+                                (testing (format "lookup stage =\n%s\n" (pr-str lookup-stage))
+                                  (is (some? index)
+                                      "Should have an index in the :let expression in $lookup stage"))
                                 ;; Following expression tests that index is unique.
-                                (is (not (contains? acc index)))
-                                (conj acc index)))
+                                (is (not (contains? seen index))
+                                    "Index number should not have been seen yet")
+                                (cond-> seen
+                                  (some? index) (conj index))))
                             #{}
                             (filter #(contains? % "$lookup") (:query compiled)))]
         (is (= #{1 2 3 4} indices))))))
@@ -659,6 +726,31 @@
                   [2 "Felipinho Asklepios" "2015-03-06T00:00:00Z"]]
                  (mt/rows (qp/process-query query)))))))))
 
+(deftest ^:parallel join-alias-sanitized-in-let-variable-name-test
+  (mt/test-driver :mongo
+    (mt/dataset geographical-tips
+      (mt/with-metadata-provider (mt/id)
+        (testing (str "A join alias used in another join's condition is sanitized in the "
+                      "Mongo `$lookup` let variable name (#76722)")
+          (let [mp          (mt/metadata-provider)
+                tips        (lib.metadata/table mp (mt/id :tips))
+                tips-id     (lib.metadata/field mp (mt/id :tips :id))
+                first-alias "Has: Colon"
+                query       (-> (lib/query mp tips)
+                                (lib/join (-> (lib/join-clause
+                                               tips
+                                               [(lib/= tips-id (lib/with-join-alias tips-id first-alias))])
+                                              (lib/with-join-alias first-alias)))
+                                (lib/join (lib/join-clause
+                                           tips
+                                           [(lib/= (lib/with-join-alias tips-id first-alias)
+                                                   (lib/with-join-alias tips-id "Second"))])))
+                compiled    (mongo.qp/mbql->native query)
+                let-vars    (mapcat #(-> % (get "$lookup") :let keys)
+                                    (filter #(contains? % "$lookup") (:query compiled)))]
+            (is (seq let-vars))
+            (is (every? #(re-matches #"[A-Za-z0-9_]+" %) let-vars))))))))
+
 (deftest ^:parallel mongo-multiple-joins-test
   (testing "should be able to join multiple mongo collections"
     (mt/test-driver :mongo
@@ -695,7 +787,7 @@
         (let [mp (mt/metadata-provider)
               dogs (lib.metadata/table mp (mt/id :dogs))
               person-id (lib.metadata/field mp (mt/id :dogs :person_id))]
-          (if (-> (driver/dbms-version :mongo (mt/db)) :semantic-version (driver.u/semantic-version-gte [8]))
+          (if (-> (driver/dbms-version :mongo (lib.metadata/database (mt/metadata-provider))) :semantic-version (driver.u/semantic-version-gte [8]))
             (do
               (is (= [[1 #uuid "27e164bc-54f8-47a0-a85a-9f0e90dd7667" "Ivan" #uuid "d6b02fa2-bf7b-4b32-80d5-060b649c9859"]
                       [2 #uuid "3a0c0508-6b00-40ff-97f6-549666b2d16b" "Zach" #uuid "d6b02fa2-bf7b-4b32-80d5-060b649c9859"]]
@@ -771,3 +863,110 @@
                     :effective_type           :type/Integer}]
                   :rows [[14 37.65 0 1] [nil 37.65 1 1] [14 nil 2 1] [nil nil 3 1]]}}
                 (qp.pivot/run-pivot-query pivot-query)))))))
+
+(deftest ^:parallel nested-native-card-recompile-no-bson-wrappers-test
+  (mt/test-driver :mongo
+    (testing "a nested query over a converted-to-native Mongo card compiles to a Bson-wrapper-free pipeline (#38181, #40557)"
+      (let [mp     (mt/metadata-provider)
+            ;; compiled mongo pipelines are vectors; a real saved native mongo query stores the JSON text
+            native (json/encode
+                    (:query (qp.compile/compile
+                             (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                 (lib/with-fields [(lib.metadata/field mp (mt/id :venues :price))])))))]
+        (mt/with-temp [:model/Card {card-id :id}
+                       {:dataset_query (-> (lib/native-query mp native)
+                                           (lib/with-native-extras {:collection "venues"}))}]
+          (let [compiled (qp.compile/compile (lib/query (mt/metadata-provider)
+                                                        (lib.metadata/card (mt/metadata-provider) card-id)))]
+            ;; match the entire `BsonXxx` wrapper-class family, not just a hand-picked subset.
+            (is (not (re-find #"Bson[A-Z]\w*"
+                              (pr-str (:query compiled)))))))))))
+
+(deftest ^:parallel multi-column-aggregation-on-join-models-test
+  (mt/test-driver :mongo
+    (testing "Aggregating with multiple columns after joining two models works correctly (#70459)"
+      (let [mp (mt/metadata-provider)
+            venues-query (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+            categories-query (lib/query mp (lib.metadata/table mp (mt/id :categories)))]
+        (mt/with-temp [:model/Card venues-model {:name          "Venues Model"
+                                                 :type          :model
+                                                 :dataset_query venues-query}
+                       :model/Card categories-model {:name          "Categories Model"
+                                                     :type          :model
+                                                     :dataset_query categories-query}]
+          (let [venues-card (lib.metadata/card mp (:id venues-model))
+                categories-card (lib.metadata/card mp (:id categories-model))
+                query (as-> (lib/query mp venues-card) q
+                        (lib/join q (lib/join-clause
+                                     categories-card
+                                     [(lib/= (lib.tu.notebook/find-col-with-spec
+                                              q (lib/join-condition-lhs-columns q categories-card nil nil)
+                                              {:is-main-group true} "Category ID")
+                                             (lib.tu.notebook/find-col-with-spec
+                                              q (lib/join-condition-rhs-columns q categories-card nil nil)
+                                              "Categories Model" "ID"))]))
+                        (lib.tu.notebook/add-breakout q "Categories Model" "Categories Model - Category → Name")
+                        (lib.tu.notebook/add-breakout q "Venues Model" "Price")
+                        (lib/aggregate q (lib/count))
+                        (lib.tu.notebook/add-order-by q "Categories Model" "Categories Model - Category → Name")
+                        (lib/limit q 3))]
+            (is (= [["American" 2 4]
+                    ["American" 3 4]
+                    ["Artisan" 2 2]]
+                   (mt/rows (qp/process-query query))))))))))
+
+(deftest ^:parallel breakout-by-name-on-joined-column-of-card-test
+  (mt/test-driver :mongo
+    (testing (str "A breakout on a joined column of a saved question, referenced by the column's own name as questions "
+                  "saved before v56 do, returns the column's values (#60404)")
+      (mt/dataset (mt/dataset-definition "card-joined-column-breakout"
+                                         [["sales_units"
+                                           [{:field-name "name" :base-type :type/Text}]
+                                           [["Unit A"] ["Unit B"] ["Unit C"]]]
+                                          ["sales_volumes_monthly"
+                                           [{:field-name "sales_unit_id" :base-type :type/Integer}
+                                            {:field-name "country" :base-type :type/Text}
+                                            {:field-name "quantity" :base-type :type/Integer}]
+                                           [[1 "UK" 10] [2 "UK" 20] [3 "DE" 30]]]
+                                          ["sales_unit_cost_contribution_group_assignments"
+                                           [{:field-name "sales_unit_id" :base-type :type/Integer}
+                                            {:field-name "country" :base-type :type/Text}
+                                            {:field-name "contribution_group_title" :base-type :type/Text}
+                                            {:field-name "weight" :base-type :type/Integer}]
+                                           [[1 "UK" "Paper" 2] [2 "UK" "Paper" 3] [3 "DE" "Glass" 5]]]])
+        (let [mp           (mt/metadata-provider)
+              table        #(lib.metadata/table mp (mt/id %))
+              field        #(lib.metadata/field mp (mt/id %1 %2))
+              joined       (fn [query join-name column-name]
+                             (lib.tu.notebook/find-col-with-spec
+                              query (lib/visible-columns query) join-name column-name))
+              unit-id      (field :sales_units :_id)
+              volumes      :sales_volumes_monthly
+              assignments  :sales_unit_cost_contribution_group_assignments
+              with-volumes (lib/join (lib/query mp (table :sales_units))
+                                     (lib/join-clause (table volumes)
+                                                      [(lib/= unit-id (field volumes :sales_unit_id))]))
+              with-both    (lib/join with-volumes
+                                     (lib/join-clause (table assignments)
+                                                      [(lib/= unit-id (field assignments :sales_unit_id))
+                                                       (lib/= (joined with-volumes "Sales Volumes Monthly" "Country")
+                                                              (field assignments :country))]))
+              source       (lib/expression with-both "Assigned Tonnage"
+                                           (lib/* (joined with-both "Sales Volumes Monthly" "Quantity")
+                                                  (joined with-both
+                                                          "Sales Unit Cost Contribution Group Assignments"
+                                                          "Weight")))]
+          (mt/with-temp [:model/Card card {:dataset_query source}]
+            (let [query   (lib/query mp (lib.metadata/card mp (:id card)))
+                  column  (fn [column-name]
+                            (m/find-first #(= column-name (:name %)) (lib/breakoutable-columns query)))
+                  title   (column "contribution_group_title")
+                  tonnage (column "Assigned Tonnage")]
+              (is (= [["Glass" 150 150000]
+                      ["Paper" 80 80000]]
+                     (-> query
+                         (lib/breakout (assoc (lib/ref title) 2 (:name title)))
+                         (lib/aggregate (lib/sum tonnage))
+                         (lib/aggregate (lib/sum (lib/* tonnage 1000)))
+                         qp/process-query
+                         mt/rows))))))))))

@@ -1,25 +1,14 @@
-import { Route } from "react-router";
-
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import type { ENTERPRISE_PLUGIN_NAME } from "__support__/enterprise-typed";
 import {
   setupDatabaseEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
 import { renderWithProviders, screen } from "__support__/ui";
-import type { State } from "metabase/redux/store";
-import { createMockState } from "metabase/redux/store/mocks";
+import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type {
-  EnterpriseSettings,
-  TokenFeatures,
-  Transform,
-} from "metabase-types/api";
+import type { Transform } from "metabase-types/api";
 import {
   createMockDatabase,
   createMockTable,
-  createMockTokenFeatures,
   createMockTransform,
   createMockTransformOwner,
   createMockTransformRun,
@@ -40,13 +29,13 @@ jest.mock(
 );
 
 type SetupOpts = {
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncReadOnly?: boolean;
   transform?: Transform;
 };
 
 function setup({
   transform = createMockTransform(),
-  remoteSyncType,
+  remoteSyncReadOnly = false,
 }: SetupOpts) {
   setupDatabaseEndpoints(createMockDatabase({ id: 1 }));
   setupUsersEndpoints([
@@ -62,40 +51,21 @@ function setup({
     }),
   ]);
 
-  let state: State;
-  if (remoteSyncType) {
-    const tokenFeatures: Partial<TokenFeatures> = {
-      remote_sync: !!remoteSyncType,
-    };
-    const settings = mockSettings({
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
-      "token-features": createMockTokenFeatures(tokenFeatures),
-    });
-    state = createMockState({
-      settings,
-    });
-
-    const enterprisePlugins: ENTERPRISE_PLUGIN_NAME[] = ["remote_sync"];
-    enterprisePlugins.forEach(setupEnterpriseOnlyPlugin);
-  } else {
-    state = createMockState({
-      settings: mockSettings({
-        "remote-sync-type": remoteSyncType,
-        "remote-sync-enabled": !!remoteSyncType,
-      }),
-    });
-  }
-
   renderWithProviders(
     <Route
-      path={Urls.transform(transform.id)}
-      component={() => <TransformSettingsSection transform={transform} />}
+      path={Urls.transform({ id: transform.id })}
+      element={
+        <TransformSettingsSection
+          transform={
+            remoteSyncReadOnly ? { ...transform, can_write: false } : transform
+          }
+          remoteSyncReadOnly={remoteSyncReadOnly}
+        />
+      }
     />,
     {
       withRouter: true,
-      initialRoute: Urls.transform(transform.id),
-      storeInitialState: state,
+      initialRoute: Urls.transform({ id: transform.id }),
     },
   );
 }
@@ -123,7 +93,7 @@ describe("TransformSettingsSection", () => {
 
   describe("when remote sync is read-only", () => {
     beforeEach(() => {
-      setup({ remoteSyncType: "read-only" });
+      setup({ remoteSyncReadOnly: true });
     });
 
     it("does not show the change target button", async () => {
@@ -196,7 +166,7 @@ describe("TargetSection", () => {
   it("should link you to a page where you can edit the target tables metadata", async () => {
     setup({
       transform: createMockTransform({
-        table: createMockTable(),
+        table: createMockTable({ can_write: true }),
       }),
     });
 
@@ -209,5 +179,36 @@ describe("TargetSection", () => {
       "href",
       expect.stringContaining("/data-studio/data/database"),
     );
+  });
+
+  it("hides Edit this table link when user cannot change target table metadata", async () => {
+    setup({
+      transform: createMockTransform({
+        table: createMockTable({ can_write: false }),
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Change target/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Edit this table/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("links to target table metadata when user can change it but not transform", async () => {
+    setup({
+      transform: createMockTransform({
+        can_write: false,
+        table: createMockTable({ can_write: true }),
+      }),
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /Edit this table/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Change target/ }),
+    ).not.toBeInTheDocument();
   });
 });

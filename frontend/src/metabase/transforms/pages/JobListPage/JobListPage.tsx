@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useState } from "react";
-import { push } from "react-router-redux";
 import { t } from "ttag";
 
 import { useListTransformJobsQuery } from "metabase/api";
@@ -7,14 +6,18 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { useSetting } from "metabase/common/hooks";
-import { DataStudioBreadcrumbs } from "metabase/data-studio/common/components/DataStudioBreadcrumbs";
-import { PageContainer } from "metabase/data-studio/common/components/PageContainer";
-import { PaneHeader } from "metabase/data-studio/common/components/PaneHeader";
-import { useDispatch, useSelector } from "metabase/redux";
-import { getUserIsAdmin } from "metabase/selectors/user";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
+import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import { useSelector } from "metabase/redux";
+import { useNavigate } from "metabase/router";
+import { useSetting } from "metabase/settings";
 import { LockedTransformsBanner } from "metabase/transforms/components/LockedTransformsBanner/LockedTransformsBanner";
 import { TransformBadge } from "metabase/transforms/components/TransformBadge/TransformBadge";
+import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
+import {
+  canCreateTransformJobs,
+  canUpdateAllTransformJobs,
+} from "metabase/transforms/selectors";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
   Button,
@@ -24,6 +27,7 @@ import {
   Icon,
   Stack,
   TextInput,
+  Tooltip,
   TreeTable,
   TreeTableSkeleton,
   useTreeTableInstance,
@@ -32,21 +36,27 @@ import * as Urls from "metabase/urls";
 import type { TransformJob } from "metabase-types/api";
 
 import { JobListMoreMenu } from "../../components/JobListMoreMenu";
-import { JobMoreMenu } from "../../components/JobMoreMenu";
+import {
+  JobModal,
+  type JobModalState,
+  JobMoreMenu,
+} from "../../components/JobMoreMenu";
 
 export const JobListPage = () => {
-  const dispatch = useDispatch();
+  const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState("");
+  const [jobModal, setJobModal] = useState<JobModalState>();
 
-  const isAdmin = useSelector(getUserIsAdmin);
+  const canUpdateAll = useSelector(canUpdateAllTransformJobs);
+  const canCreateJobs = useSelector(canCreateTransformJobs);
 
   const { data: jobs = [], error, isLoading } = useListTransformJobsQuery({});
 
   const handleRowActivate = useCallback(
     (row: { original: TransformJob }) => {
-      dispatch(push(Urls.transformJob(row.original.id)));
+      navigate(Urls.transformJob(row.original.id));
     },
-    [dispatch],
+    [navigate],
   );
 
   const isMeterLocked = useSetting("transforms-meter-locked");
@@ -72,30 +82,31 @@ export const JobListPage = () => {
                 : t`Last run`}{" "}
               <DateTime value={row.original.last_run.start_time} />
             </Ellipsified>
-          ) : null,
+          ) : (
+            <EmptyCell>{t`Never run`}</EmptyCell>
+          ),
       },
       {
         id: "status",
         maxWidth: 200,
         cell: ({ row }) =>
           isMeterLocked || !row.original.active ? (
-            <TransformBadge bg="background-secondary">
+            <TransformBadge bg="background_page-secondary">
               {t`Disabled`}
             </TransformBadge>
           ) : null,
       },
-      ...(isAdmin
-        ? ([
-            {
-              id: "actions",
-              header: "",
-              width: 48,
-              cell: ({ row }) => <JobMoreMenu job={row.original} />,
-            },
-          ] satisfies TreeTableColumnDef<TransformJob>[])
-        : []),
+      {
+        id: "actions",
+        header: "",
+        width: 48,
+        cell: ({ row }) =>
+          row.original.can_write ? (
+            <JobMoreMenu job={row.original} onOpenModal={setJobModal} />
+          ) : null,
+      },
     ],
-    [isMeterLocked, isAdmin],
+    [isMeterLocked],
   );
 
   const treeTableInstance = useTreeTableInstance({
@@ -120,28 +131,32 @@ export const JobListPage = () => {
 
   return (
     <PageContainer data-testid="transforms-job-list" gap={0}>
-      <PaneHeader
-        breadcrumbs={<DataStudioBreadcrumbs>{t`Jobs`}</DataStudioBreadcrumbs>}
-        py={0}
-        showMetabotButton
-      />
+      <TransformsHeader />
       <Stack style={{ overflow: "hidden" }}>
         {isMeterLocked && <LockedTransformsBanner />}
         <Flex gap="0.5rem">
           <TextInput
             placeholder={t`Search...`}
             leftSection={<Icon name="search" />}
-            bdrs="md"
+            bdrs="sm"
             flex="1"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
-          <Button
-            leftSection={<Icon name="add" />}
-            component={ForwardRefLink}
-            to={Urls.newTransformJob()}
-          >{t`New`}</Button>
-          {isAdmin && jobs.length > 0 && <JobListMoreMenu jobs={jobs} />}
+          {canCreateJobs ? (
+            <Button
+              leftSection={<Icon name="add" />}
+              component={ForwardRefLink}
+              to={Urls.newTransformJob()}
+            >{t`New`}</Button>
+          ) : (
+            <Tooltip label={t`You don't have permission to create jobs`}>
+              <Button leftSection={<Icon name="add" />} disabled>
+                {t`New`}
+              </Button>
+            </Tooltip>
+          )}
+          {canUpdateAll && jobs.length > 0 && <JobListMoreMenu jobs={jobs} />}
         </Flex>
 
         <Flex direction="column" flex={1} mih={0}>
@@ -160,6 +175,7 @@ export const JobListPage = () => {
           </Card>
         </Flex>
       </Stack>
+      <JobModal modal={jobModal} onClose={() => setJobModal(undefined)} />
     </PageContainer>
   );
 };

@@ -5,6 +5,7 @@ import { renderWithProviders, screen } from "__support__/ui";
 import { waitForFloatingPosition } from "__support__/utils";
 import { DATE_PICKER_UNITS } from "metabase/querying/common/constants";
 import type {
+  DatePickerTruncationUnit,
   DatePickerUnit,
   RelativeDatePickerValue,
   RelativeIntervalDirection,
@@ -162,7 +163,7 @@ describe("DateOffsetIntervalPicker", () => {
           value: defaultValue,
         });
 
-        await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+        await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
         await userEvent.click(screen.getByText("years"));
 
         expect(onChange).toHaveBeenCalledWith({
@@ -179,14 +180,14 @@ describe("DateOffsetIntervalPicker", () => {
           availableUnits: ["day", "year"],
         });
 
-        await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+        await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
         expect(screen.getByText("days")).toBeInTheDocument();
         expect(screen.getByText("years")).toBeInTheDocument();
         expect(screen.queryByText("months")).not.toBeInTheDocument();
 
         const suffix = direction === "past" ? "ago" : "from now";
         await userEvent.click(
-          screen.getByRole("textbox", { name: "Starting from unit" }),
+          screen.getByRole("combobox", { name: "Starting from unit" }),
         );
         expect(screen.getByText(`days ${suffix}`)).toBeInTheDocument();
         expect(screen.getByText(`years ${suffix}`)).toBeInTheDocument();
@@ -278,7 +279,7 @@ describe("DateOffsetIntervalPicker", () => {
 
         const unitText = direction === "past" ? "years ago" : "years from now";
         await userEvent.click(
-          screen.getByRole("textbox", { name: "Starting from unit" }),
+          screen.getByRole("combobox", { name: "Starting from unit" }),
         );
 
         await userEvent.click(screen.getByText(unitText));
@@ -299,7 +300,7 @@ describe("DateOffsetIntervalPicker", () => {
         });
 
         await userEvent.click(
-          screen.getByRole("textbox", { name: "Starting from unit" }),
+          screen.getByRole("combobox", { name: "Starting from unit" }),
         );
 
         expect(screen.getByText(/months (ago|from now)/)).toBeInTheDocument();
@@ -312,6 +313,26 @@ describe("DateOffsetIntervalPicker", () => {
           screen.queryByText(/days (ago|from now)/),
         ).not.toBeInTheDocument();
       });
+
+      it.each<[DatePickerTruncationUnit, string[]]>([
+        ["day", ["days", "weeks", "months", "quarters", "years"]],
+        ["quarter", ["quarters", "years"]],
+      ])(
+        "should list offset units in order for a %s unit",
+        async (unit, offsetUnits) => {
+          await setup({ value: { ...defaultValue, unit } });
+
+          await userEvent.click(
+            screen.getByRole("combobox", { name: "Starting from unit" }),
+          );
+          await waitForFloatingPosition();
+
+          const suffix = direction === "past" ? "ago" : "from now";
+          expect(
+            screen.getAllByRole("option").map((option) => option.textContent),
+          ).toEqual(offsetUnits.map((offsetUnit) => `${offsetUnit} ${suffix}`));
+        },
+      );
 
       it("should display the actual date range", async () => {
         await setup({

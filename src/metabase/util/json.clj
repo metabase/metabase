@@ -1,6 +1,7 @@
 (ns metabase.util.json
   "Functions for encoding and decoding JSON that abstract away the underlying implementation."
   (:require
+   ;; this ns is the JSON facade; it wraps cheshire directly
    #_{:clj-kondo/ignore [:discouraged-namespace]}
    [cheshire.core :as cheshire]
    [cheshire.factory]
@@ -9,7 +10,7 @@
    [clojure.string :as str])
   (:import
    (com.fasterxml.jackson.core JsonGenerator)
-   (java.io InputStream Reader)))
+   (java.io InputStream Reader StringReader Writer)))
 
 (set! *warn-on-reflection* true)
 
@@ -73,11 +74,52 @@
   [obj writer opt-map]
   (cheshire/generate-stream obj writer opt-map))
 
+(defn- bounded-writer
+  ^Writer [^StringBuilder sb ^long limit]
+  (letfn [(write-slice [x off len]
+            (let [n (int (min len (- limit (.length sb))))]
+              (if (string? x)
+                (.append sb ^String x (int off) (int (+ off n)))
+                (.append sb ^chars x (int off) n))
+              (when (< n len)
+                (throw (ex-info "JSON limit reached" {::limit true})))))]
+    (proxy [Writer] []
+      (write
+        ([x]
+         (if (integer? x)
+           (write-slice (str (char x)) 0 1)
+           (write-slice x 0 (count x))))
+        ([x off len]
+         (write-slice x off len)))
+      (flush [])
+      (close []))))
+
+(defn encode-bounded
+  "Encode `obj` as JSON. If the output exceeds `limit` characters, stop and return nil, or call `on-limit` with
+  the first `limit` characters and return its result."
+  ([obj limit] (encode-bounded obj limit nil))
+  ([obj limit on-limit]
+   {:pre [(not (neg? limit))]}
+   (let [sb (StringBuilder.)]
+     (try
+       (encode-to obj (bounded-writer sb limit) {})
+       (str sb)
+       (catch Exception e
+         (if (some #(::limit (ex-data %)) (take-while some? (iterate ex-cause e)))
+           (when on-limit (on-limit (str sb)))
+           (throw e)))))))
+
 (defn decode
-  "Decode a value from a JSON from a string, InputStream, or Reader."
+  "Decode a value from a JSON from a string, InputStream, or Reader.
+
+  For strings this uses `cheshire/parse-string-strict`, NOT `parse-string`: for a top-level JSON array `parse-string`
+  returns a *lazy* seq that retains the Jackson parser (and its ~8KB read buffers) until fully realized -- so e.g.
+  every Field's `nfc_path` (a JSON array) would pin a parser, and a wide table's worth of them costs >1GB. The strict
+  variant realizes the value and releases the parser; laziness buys nothing here anyway since the source string is
+  already fully in memory."
   ([source] (decode source nil))
   ([source key-fn]
-   (cond (string? source) (cheshire/parse-string source key-fn)
+   (cond (string? source) (cheshire/parse-string-strict source key-fn)
          (instance? Reader source) (cheshire/parse-stream source key-fn)
          (instance? InputStream source) (with-open [r (io/reader source)]
                                           (cheshire/parse-stream r key-fn))
@@ -90,6 +132,15 @@
   "Decode a value from a JSON from a string, InputStream, or Reader, keywordizing map keys."
   [source]
   (decode source true))
+
+(defn decode-document+kw
+  "Decode the single JSON value that makes up string `s`, keywordizing map keys.
+  Throws if anything other than whitespace follows that value."
+  [^String s]
+  (let [[value & more] (cheshire/parsed-seq (io/reader (StringReader. s)) true)]
+    (when more
+      (throw (ex-info "Expected one JSON value, found more" {})))
+    value))
 
 (defn- parse-charset
   "Parse charset from content-type header, e.g. 'application/json; charset=utf-8' -> 'utf-8'.

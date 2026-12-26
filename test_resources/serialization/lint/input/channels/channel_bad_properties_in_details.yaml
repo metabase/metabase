@@ -1,0 +1,16 @@
+details:
+  auth-info:
+    unexpected: true
+  auth-method:
+    unexpected: true
+  fe-form-type:
+    unexpected: true
+  method:
+    unexpected: true
+  unexpected: true
+  url:
+    unexpected: true
+name: Malformed 90
+type: channel/http
+serdes/meta:
+- model: Channel

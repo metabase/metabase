@@ -2,7 +2,7 @@ import cx from "classnames";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { isInstanceAnalyticsCollection } from "metabase/collections/utils";
+import { isInstanceAnalyticsCollection } from "metabase/common/collections/utils";
 import { EditBar } from "metabase/common/components/EditBar";
 import { LastEditInfoLabel } from "metabase/common/components/LastEditInfoLabel";
 import { SIDEBAR_WIDTH } from "metabase/common/components/Sidebar";
@@ -21,10 +21,7 @@ import {
   getIsShowDashboardSettingsSidebar,
   getIsSidebarOpen,
 } from "metabase/dashboard/selectors";
-import {
-  PLUGIN_COLLECTION_COMPONENTS,
-  PLUGIN_MODERATION,
-} from "metabase/plugins";
+import { PLUGIN_AUDIT, PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthContainer";
 import { Box, Flex } from "metabase/ui";
@@ -115,6 +112,7 @@ export function DashboardHeaderView({
             isSidebarOpen && !isInfoSidebarOpen && !isSettingsSidebarOpen,
         })}
         style={
+          // Unjustified type cast. FIXME
           {
             "--sidebar-width": `${SIDEBAR_WIDTH}px`,
           } as React.CSSProperties
@@ -150,12 +148,12 @@ export function DashboardHeaderView({
                       // intentionally misaligned: https://github.com/metabase/metabase/pull/63871#pullrequestreview-3259596723
                       top={2}
                     >
-                      <PLUGIN_MODERATION.EntityModerationIcon
+                      <PLUGIN_CONTENT_VERIFICATION.EntityModerationIcon
                         moderationReviews={dashboard.moderation_reviews}
                       />
                       {!!collection && (
-                        <PLUGIN_COLLECTION_COMPONENTS.CollectionInstanceAnalyticsIcon
-                          c="brand"
+                        <PLUGIN_AUDIT.CollectionInstanceAnalyticsIcon
+                          c="core-brand"
                           collection={collection}
                           entity="dashboard"
                         />
@@ -184,7 +182,7 @@ export function DashboardHeaderView({
             data-testid="fixed-width-dashboard-tabs"
             isFixedWidth={dashboard?.width === "fixed"}
           >
-            <DashboardTabs />
+            <DashboardTabs hasFullBleedBorder />
           </FixedWidthContainer>
         </FullWidthContainer>
       </div>

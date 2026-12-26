@@ -1,30 +1,40 @@
 (ns metabase.notification.payload.impl.card
   (:require
+   [medley.core :as m]
+   [metabase.channel.email.result-attachment :as email.result-attachment]
    [metabase.channel.render.core :as channel.render]
    [metabase.events.core :as events]
+   [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.notification.payload.impl.dashboard :as notification.dashboard]
    [metabase.notification.send :as notification.send]
+   [metabase.task-history.core :as task-history]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.ui-logic :as ui-logic]
-   [toucan2.core :as t2]))
+   [metabase.visualization-settings.ui-logic :as ui-logic]))
+
+(set! *warn-on-reflection* true)
 
 (mu/defmethod notification.payload/payload :notification/card
   [{:keys [creator_id payload subscriptions] :as _notification-info} :- ::notification.payload/Notification]
   (log/with-context {:card_id (:card_id payload)}
     (let [card-id     (:card_id payload)
           part        (notification.execute/execute-card creator_id card-id)
-          card-result (:result part)]
+          card        (notification.db/card card-id)
+          card-result (:result part)
+          result-part (email.result-attachment/card-attachment-part payload part)]
       (when (not= :completed (:status card-result))
         (throw (ex-info (format "Failed to execute card with error: %s" (:error card-result))
                         {:card_id card-id
                          :status (:status card-result)
                          :error  (:error card-result)})))
       {:card_part        part
-       :card             (t2/select-one :model/Card card-id)
+       :card             card
+       :timezone         (channel.render/defaulted-timezone card)
+       :download_levels  (email.result-attachment/download-levels [result-part] creator_id)
+       :metadata_providers (email.result-attachment/metadata-providers [result-part])
        :style            {:color_text_dark   channel.render/color-text-dark
                           :color_text_light  channel.render/color-text-light
                           :color_text_medium channel.render/color-text-medium}
@@ -37,7 +47,7 @@
         comparison-col-rowfn (ui-logic/make-goal-comparison-rowfn (:card card_part)
                                                                   (get-in card_part [:result :data]))]
     (when-not (and goal-val comparison-col-rowfn)
-      (throw (ex-info "Unable to compare results to goal for notificationt_card"
+      (throw (ex-info "Unable to compare results to goal"
                       {:notification_card  notification_card
                        :result card_part})))
     (boolean
@@ -68,19 +78,23 @@
 (mu/defmethod notification.send/do-after-notification-sent :notification/card
   [{:keys [id creator_id handlers] :as notification-info} :- ::models.notification/FullyHydratedNotification
    notification-payload
-   skipped?]
+   skipped?
+   delivery-status]
   (when (and (-> notification-info :payload :send_once)
              (not skipped?))
     (log/info "Archiving due to send_once")
-    (t2/update! :model/Notification (:id notification-info) {:active false}))
+    (models.notification/update-notifications! [{:id (:id notification-info) :active false}]))
   (try
     (when-let [rows (-> notification-payload :payload :card_part :result :data :rows)]
       (notification.payload/cleanup! rows))
     (catch Exception e
-      (log/warn e "Error cleaning up temp files for notification" id)))
+      (log/warn "Error cleaning up temp files for notification" id ":" (ex-message e))))
   (when-not skipped?
     (events/publish-event! :event/alert-send
                            {:id      id
                             :user-id creator_id
-                            :object  {:recipients (notification.dashboard/handlers->audit-recipients handlers)
-                                      :filters    (-> notification-info :alert :parameters)}})))
+                            :object  (m/assoc-some
+                                      {:recipients (notification.dashboard/handlers->audit-recipients handlers)
+                                       :filters    (-> notification-info :alert :parameters)
+                                       :status     delivery-status}
+                                      :run_id (task-history/current-run-id))})))

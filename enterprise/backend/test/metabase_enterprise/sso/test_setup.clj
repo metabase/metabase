@@ -47,6 +47,7 @@
                                          saml-keystore-path                 nil
                                          saml-keystore-password             nil
                                          saml-keystore-alias                nil
+                                         embedding-app-origins-sdk          "https://app.example.com"
                                          site-url                           "http://localhost:3000"]
         (mt/with-premium-features current-features
           (f))))))
@@ -91,7 +92,7 @@
    Includes premium features, model cleanup, other SSO types disabled, login attributes cleanup, and default JWT config."
   [& body]
   `(mt/test-helpers-set-global-values!
-     (mt/with-model-cleanup [:model/User :model/Collection :model/Tenant]
+     (mt/with-model-cleanup [:model/User :model/Tenant :model/Collection]
        (mt/with-premium-features #{:audit-app}
          (do-with-other-sso-types-disabled!
           (fn []
@@ -101,39 +102,3 @@
                  (call-with-default-jwt-config!
                   (fn []
                     ~@body)))))))))))
-
-;;; -------------------------------------------------- OIDC (Generic) Setup --------------------------------------------------
-
-(def ^:private default-oidc-provider
-  {:key            "test-idp"
-   :login-prompt   "Test IdP"
-   :issuer-uri     "https://test.idp.example.com"
-   :client-id      "test-client-id"
-   :client-secret  "test-client-secret"
-   :scopes         ["openid" "email" "profile"]
-   :enabled        true})
-
-(defn call-with-default-oidc-config!
-  "Execute `f` with default OIDC configuration set up."
-  [f]
-  (let [current-features (token-check/*token-features*)]
-    (mt/with-additional-premium-features #{:sso-oidc}
-      (mt/with-temporary-setting-values
-        [oidc-providers [default-oidc-provider]
-         site-url       (sso.test-helpers/localhost-site-url)]
-        (mt/with-premium-features current-features
-          (f))))))
-
-(defmacro with-oidc-default-setup!
-  "Set up default OIDC configuration for tests."
-  [& body]
-  `(mt/test-helpers-set-global-values!
-     (mt/with-premium-features #{:audit-app}
-       (do-with-other-sso-types-disabled!
-        (fn []
-          (mt/with-additional-premium-features #{:sso-oidc}
-            (call-with-login-attributes-cleared!
-             (fn []
-               (call-with-default-oidc-config!
-                (fn []
-                  ~@body))))))))))

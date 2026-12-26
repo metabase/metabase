@@ -11,11 +11,11 @@ const setupEnterprise = async (opts?: SearchSidebarSetupOptions) => {
 };
 
 describe("SearchFilterSidebar", () => {
-  it("should not render `Verified` filter when content_verification plugin is not enabled", async () => {
+  it("should not render `Curated` filter when neither content_verification nor remote_sync plugin is enabled", async () => {
     await setupEnterprise();
 
     expect(
-      screen.queryByTestId("verified-search-filter"),
+      screen.queryByTestId("curated-search-filter"),
     ).not.toBeInTheDocument();
   });
 });

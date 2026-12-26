@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router";
 import { jt, t } from "ttag";
 
+import { Link } from "metabase/common/components/Link";
+import { getUser } from "metabase/current-user";
 import type { AdminPathKey, State } from "metabase/redux/store";
-import { getUser } from "metabase/selectors/user";
 import type {
   PermissionSubject,
   SpecialGroupType,
@@ -38,13 +38,11 @@ export const getDataColumns = ({
   groupType,
   isExternal,
   showTransformPermissions = false,
-  showWorkspacesPermissions = false,
 }: {
   subject: PermissionSubject;
   groupType?: SpecialGroupType;
   isExternal?: boolean;
   showTransformPermissions?: boolean;
-  showWorkspacesPermissions?: boolean;
 }) => {
   const allSubjectsColumns: { name: string; hint?: ReactNode }[] = [
     {
@@ -65,34 +63,19 @@ export const getDataColumns = ({
     });
 
     if (showTransformPermissions) {
+      const transformsDescription = t`This lets users see, edit, and run transforms based on this database.`;
       allSubjectsColumns.push({
         name: t`Transforms`,
         hint:
           groupType === "analyst" || groupType === "admin"
-            ? null
-            : jt`Users must also be a member of the ${(
+            ? transformsDescription
+            : jt`${transformsDescription} Users must also be a member of the ${(
                 <Link
                   key="link"
                   to="/admin/people"
                   style={{ textDecoration: "underline" }}
                 >{t`Data Analysts group`}</Link>
               )} to use transforms.`,
-      });
-    }
-
-    if (showWorkspacesPermissions) {
-      allSubjectsColumns.push({
-        name: t`Workspaces`,
-        hint:
-          groupType === "analyst" || groupType === "admin"
-            ? null
-            : jt`Users must also be a member of the ${(
-                <Link
-                  key="link"
-                  to="/admin/people"
-                  style={{ textDecoration: "underline" }}
-                >{t`Data Analysts group`}</Link>
-              )} to use workspaces.`,
       });
     }
   }

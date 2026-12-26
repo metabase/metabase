@@ -1,6 +1,4 @@
 import { useMemo, useState } from "react";
-import type { Route } from "react-router";
-import { push } from "react-router-redux";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -8,21 +6,25 @@ import {
   useCreateTransformJobMutation,
   useLazyGetTransformJobQuery,
 } from "metabase/api";
+import { NotFound } from "metabase/common/components/ErrorPages";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
-import { PaneHeaderActions } from "metabase/data-studio/common/components/PaneHeader";
-import { useMetadataToasts } from "metabase/metadata/hooks";
-import { useDispatch } from "metabase/redux";
+import { PaneHeaderActions } from "metabase/common/data-studio/components/PaneHeader";
+import { useMetadataToasts } from "metabase/common/hooks";
+import { useSelector } from "metabase/redux";
+import { useNavigate } from "metabase/router";
+import { canCreateTransformJobs } from "metabase/transforms/selectors";
 import * as Urls from "metabase/urls";
 import type { ScheduleDisplayType, TransformTagId } from "metabase-types/api";
 
 import { trackTransformJobCreated } from "../../analytics";
 import { JobEditor, type TransformJobInfo } from "../../components/JobEditor";
 
-type NewJobPageProps = {
-  route: Route;
-};
+export function NewJobPage() {
+  const canCreate = useSelector(canCreateTransformJobs);
+  return canCreate ? <NewJobPageBody /> : <NotFound />;
+}
 
-export function NewJobPage({ route }: NewJobPageProps) {
+function NewJobPageBody() {
   const initialJob = useMemo(() => getNewJobInfo(), []);
   const [job, setJob] = useState(initialJob);
   const isDirty = useMemo(() => !_.isEqual(job, initialJob), [job, initialJob]);
@@ -30,7 +32,7 @@ export function NewJobPage({ route }: NewJobPageProps) {
     useCreateTransformJobMutation();
   const [fetchJob, { isFetching }] = useLazyGetTransformJobQuery();
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
-  const dispatch = useDispatch();
+  const navigate = useNavigate();
   const isSaving = isCreating || isFetching;
 
   const handleNameChange = (name: string) => {
@@ -59,12 +61,12 @@ export function NewJobPage({ route }: NewJobPageProps) {
       // prefetch the job to avoid the loader on the job details page
       await fetchJob(newJob.id);
       sendSuccessToast(t`New job created`);
-      dispatch(push(Urls.transformJob(newJob.id)));
+      navigate(Urls.transformJob(newJob.id));
     }
   };
 
   const handleCancel = () => {
-    dispatch(push(Urls.transformJobList()));
+    navigate(Urls.transformJobList());
   };
 
   return (
@@ -83,7 +85,7 @@ export function NewJobPage({ route }: NewJobPageProps) {
         onScheduleChange={handleScheduleChange}
         onTagListChange={handleTagListChange}
       />
-      <LeaveRouteConfirmModal route={route} isEnabled={isDirty && !isSaving} />
+      <LeaveRouteConfirmModal isEnabled={isDirty && !isSaving} />
     </>
   );
 }

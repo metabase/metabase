@@ -39,6 +39,7 @@
  [metabase.analytics.quartz
   add-listeners-to-scheduler!]
  [metabase.analytics.sdk
+  data-app-client?
   embedding-context?
   embedding-mw
   extract-hostname
@@ -46,14 +47,15 @@
   include-sdk-info
   pii-fields-from
   pii-request-info
-  with-auth-method! get-auth-method
+  with-auth-method!
   with-client! get-client
-  get-route
-  with-version! get-version]
+  with-version! get-version
+  without-embedding-client]
  [metabase.analytics.settings
   anon-tracking-enabled
   anon-tracking-enabled!
-  instance-creation]
+  instance-creation
+  metaplow-url]
  [metabase.analytics.event
   track-event!]
  [metabase.analytics.stats

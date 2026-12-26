@@ -1,175 +1,170 @@
 (ns metabase-enterprise.dependencies.findings
+  "Every entity whose analysis failed, with its errors and their causes, and the drain that makes the findings current."
   (:require
-   [metabase-enterprise.dependencies.analysis :as deps.analysis]
+   [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
+   [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
-   [metabase-enterprise.dependencies.models.analysis-finding :as deps.analysis-finding]
-   [metabase-enterprise.dependencies.models.dependency :as models.dependency]
-   [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
-   [metabase.util.log :as log]
+   [metabase-enterprise.dependencies.schema :as dependencies.schema]
+   [metabase-enterprise.dependencies.task.analysis-finding :as task.analysis-finding]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
+   [metabase-enterprise.dependencies.task.util :as task.util]
+   [metabase.cloud-migration.core :as cloud-migration]
+   [metabase.lib.schema.validate :as lib.schema.validate]
+   [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
-(defmulti ^:private instance-db-id
-  "Gets the database id for a toucan instance"
-  {:arglists '([toucan-instance])}
-  t2/model)
+;;; ------------------------------------------- Draining the jobs -------------------------------------------
 
-(defmethod instance-db-id :default
-  [toucan-instance]
-  (:database_id toucan-instance))
+(mu/defn- job-batches :- [:sequential [:fn ifn?]]
+  "The jobs' batches, in the order work flows between them. The last two take only what [[failed-entities]] can depend
+  on, leaving the rest to their scheduled runs."
+  [{:keys [synced-only?] :or {synced-only? false}} :- ::dependencies.schema/findings-opts]
+  [;; of every entity, since dependencies say which cards something depends on. With `synced-only?` every batch takes
+   ;; the synced ones only: remote sync refuses to push synced content that depends on content it doesn't sync
+   #(task.dependency/run-batch-in-place! {:synced-only? synced-only?})
+   ;; an entity's analysis reads its upstreams' result metadata, never its own
+   #(task.result-metadata/run-batch-in-place! {:depended-on-only? true :synced-only? synced-only?})
+   #(task.analysis-finding/run-batch-in-place! {:reported-only? true :synced-only? synced-only?})])
 
-(defmethod instance-db-id :model/Transform
-  [toucan-instance]
-  (some-> toucan-instance :source :query lib/database-id))
+(def ^:private jobs-enabled?
+  [task.dependency/enabled?
+   task.result-metadata/enabled?
+   task.analysis-finding/enabled?])
 
-(defmethod instance-db-id :model/Segment
-  [toucan-instance]
-  (some-> toucan-instance :definition lib/database-id))
+(defn- job-disabled-error []
+  (ex-info (tru "The analysis cannot run while one of its jobs is disabled by its batch size.")
+           {:status-code 503}))
 
-(defn upsert-analysis!
-  "Given a Toucan entity, run its analysis and write the results into `:model/AnalysisFinding`.
+(mu/defn drain-pending! :- :nil
+  "Run the jobs until none has work left for [[failed-entities]] of the same `opts` or the drain's time limit passed.
+  Throws a 503 when Metabase is in read-only mode or a job is disabled."
+  [opts :- ::dependencies.schema/findings-opts]
+  (when (cloud-migration/read-only-mode)
+    (throw (ex-info (tru "The analysis cannot run while Metabase is in read-only mode.")
+                    {:status-code 503})))
+  (when (or (not (every? #(%) jobs-enabled?))
+            (= :disabled (task.util/drain! (job-batches opts))))
+    (throw (job-disabled-error))))
 
-  If any row exists already, it is replaced. If it does not exist, it is created."
-  [toucan-instance]
-  (when-not (lib-be/metadata-provider-cache)
-    (throw (ex-info "FIXME: deps.findings/upsert-analysis! ran without reusing `MetadataProvider`s"
-                    {:instance toucan-instance})))
-  (when-let [db-id (instance-db-id toucan-instance)]
-    (let [mp (lib-be/application-database-metadata-provider db-id)
-          model (t2/model toucan-instance)
-          results (try (deps.analysis/check-entity mp (deps.dependency-types/model->dependency-type model) (:id toucan-instance))
-                       (catch Exception e
-                         (log/error e "Error analyzing entity")
-                         [(lib/validation-exception-error (.getMessage e))]))
-          success (empty? results)]
-      (deps.analysis-finding/upsert-analysis! (deps.dependency-types/model->dependency-type model) (:id toucan-instance) success results))))
+;;; ------------------------------------------- Reading the findings -------------------------------------------
 
-(defn analyze-instances!
-  "Given a series of toucan entities, upsert analyses for all of them and catch errors."
-  [instances]
-  (doseq [instance instances]
-    (try (upsert-analysis! instance)
-         (catch Exception e
-           (log/errorf e "Analyzing entity %s %s failed"
-                       (t2/model instance) (:id instance))))))
+(mr/def ::analyzed-type
+  "A type of entity the analysis checks."
+  [:and
+   ::deps.dependency-types/dependency-types
+   [:fn {:error/message "a type the analysis checks"} #(some #{%} (deps.analysis-finding/analyzed-types))]])
 
-(def analyzable-entities
-  "Entities for which we can compute analysis findings."
-  #{:card :transform :segment})
+(mr/def ::cause
+  "The entity an error is traced to. `entity_id` and `name` are nil once the entity is deleted; `entity_id` is always
+  nil for a table."
+  [:map {:closed true}
+   [:type      ::lib.schema.validate/source-entity-type]
+   [:id        ms/PositiveInt]
+   [:entity_id [:maybe ms/NanoIdString]]
+   [:name      [:maybe :string]]])
 
-(def ^:private AnalyzableEntityType
-  "Schema for entity types supported by analysis findings."
-  (into [:enum] analyzable-entities))
+(mr/def ::error
+  [:map {:closed true}
+   [:type   ::lib.schema.validate/validate-error-type]
+   [:detail [:maybe :string]]
+   [:cause  [:maybe ::cause]]])
 
-(def dependable-entities
-  "Entities which can be depended on by other entities, even if they cannot themselves be analyzed.
+(mr/def ::failed-entity
+  [:map {:closed true}
+   [:type          ::analyzed-type]
+   [:id            ms/PositiveInt]
+   [:entity_id     ms/NanoIdString]
+   [:name          :string]
+   [:collection_id [:maybe ms/PositiveInt]]
+   [:errors        [:sequential ::error]]])
 
-  For example, `:table`s can be passed to [[mark-dependents-stale!]] as the upstream entity whose dependents are now
-  stale, but we cannot analyze tables themselves."
-  (conj analyzable-entities :table))
+(def ^:private cause-columns
+  {:table     [:id :name]
+   :card      [:id :name :entity_id]
+   :transform [:id :name :entity_id]
+   :segment   [:id :name :entity_id]
+   :measure   [:id :name :entity_id]
+   :action    [:id :name :entity_id]})
 
-(def ^:private DependableEntityType
-  "Schema for entity types supported by analysis findings."
-  (into [:enum] dependable-entities))
+(mu/defn- cause-rows :- [:map-of [:tuple ::lib.schema.validate/source-entity-type ms/PositiveInt] :map]
+  "The source entities the `rows` name, keyed by `[type id]`; deleted ones are absent."
+  [rows :- [:sequential ::dependencies.schema/analysis-finding-error]]
+  (let [refs (into #{}
+                   (keep (fn [{:keys [source_entity_type source_entity_id]}]
+                           (when (and source_entity_type source_entity_id)
+                             [source_entity_type source_entity_id])))
+                   rows)]
+    (into {}
+          (mapcat (fn [[source-type ids]]
+                    (for [row (dependencies.db/entities-with-columns source-type (cause-columns source-type) ids)]
+                      [[source-type (:id row)] row])))
+          (u/group-by first second refs))))
 
-(defn- mark-supported-dependents-stale!
-  "Given a map of {entity-type [entity-ids]}, mark all supported (analyzable) types as stale.
-  For non-analyzable entities (e.g., tables), looks through to their dependents so the wave
-  can reach analyzable entities beyond them.
-  Returns true if any supported dependents were found."
-  [dependents]
-  (let [{analyzable true non-analyzable false}
-        (group-by (fn [[dep-type _]] (boolean (analyzable-entities dep-type)))
-                  (filter (fn [[_ dep-ids]] (seq dep-ids)) dependents))
-        ;; For non-analyzable entities, find their direct dependents
-        pass-through-dependents
-        (when (seq non-analyzable)
-          (let [key-seq (for [[dep-type dep-ids] non-analyzable
-                              id dep-ids]
-                          [dep-type id])
-                deps-map (models.dependency/direct-dependents key-seq)]
-            (models.dependency/group-nodes (into #{} cat (vals deps-map)))))
-        ;; Merge the analyzable dependents with the pass-through dependents
-        all-supported (merge-with into
-                                  (into {} analyzable)
-                                  (into {}
-                                        (filter (fn [[dep-type _]] (analyzable-entities dep-type)))
-                                        pass-through-dependents))]
-    (doseq [[dep-type dep-ids] all-supported]
-      (deps.analysis-finding/mark-stale! dep-type dep-ids))
-    (boolean (seq all-supported))))
+(def ^:private known-error-type?
+  (mr/validator ::lib.schema.validate/validate-error-type))
 
-(mu/defn mark-dependents-stale! :- :boolean
-  "Mark all transitive dependents of an entity as stale for re-analysis.
-  Returns true if any supported dependents were found, false otherwise.
+(defn- with-known-error-type
+  "`row` with an error type the analysis no longer emits, which a version bump leaves stored until the entity is
+  analyzed again, read as an analysis failure that names the stored type."
+  [{:keys [error_type error_detail] :as row}]
+  (if (known-error-type? error_type)
+    row
+    (assoc row
+           :error_type   :validation-exception-error
+           :error_detail (str "Unknown error type " (name error_type) (if error_detail (str ": " error_detail) ".")))))
 
-  Uses `transitive-dependents` (not `transitive-mbql-dependents`) because:
-  1. It's faster - doesn't need to fetch entities to check for native-ness
-  2. Native dependents marked stale will just be quickly re-validated as valid"
-  [entity-type :- DependableEntityType
-   entity-id   :- pos-int?]
-  (let [dependents (models.dependency/transitive-dependents {entity-type [{:id entity-id}]})]
-    (mark-supported-dependents-stale! dependents)))
+(mu/defn- errors-by-id :- [:map-of ms/PositiveInt [:sequential ::error]]
+  [entity-type :- ::analyzed-type
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (let [rows   (mapv with-known-error-type (dependencies.db/finding-errors-for-entities entity-type entity-ids))
+        causes (cause-rows rows)]
+    (u/group-by :analyzed_entity_id
+                (fn [{:keys [error_type error_detail source_entity_type source_entity_id]}]
+                  {:type   error_type
+                   :detail error_detail
+                   :cause  (when (and source_entity_type source_entity_id)
+                             (let [row (causes [source_entity_type source_entity_id])]
+                               {:type      source_entity_type
+                                :id        source_entity_id
+                                :entity_id (:entity_id row)
+                                :name      (:name row)}))})
+                rows)))
 
-(defn mark-all-immediate-dependents-stale!
-  "Mark the immediate dependents of multiple entities as stale.
-  Takes a map of {entity-type entity-ids} where entity-ids is a set of IDs.
-  Does NOT traverse transitively — the entity-check job loop propagates in waves.
-  Returns true if any supported dependents were found."
-  [type->entity-ids]
-  (let [key-seq (for [[entity-type ids] type->entity-ids
-                      id ids]
-                  [entity-type id])
-        deps-map (models.dependency/direct-dependents key-seq)
-        dependents (models.dependency/group-nodes
-                    (into #{} cat (vals deps-map)))]
-    (mark-supported-dependents-stale! dependents)))
+(def ^:private given-up-error
+  {:type   :validation-exception-error
+   :detail "Could not compute the dependencies of this entity."
+   :cause  nil})
 
-(mu/defn mark-entity-stale!
-  "Mark a single entity as stale for re-analysis by the background job."
-  [entity-type :- AnalyzableEntityType
-   entity-id   :- pos-int?]
-  (deps.analysis-finding/mark-stale! entity-type [entity-id]))
+(def ^:private unrecorded-error
+  {:type   :validation-exception-error
+   :detail "No error was recorded for this entity."
+   :cause  nil})
 
-(mu/defn mark-immediate-dependents-stale! :- :boolean
-  "Mark the immediate dependents of an entity as stale.
-  Unlike [[mark-dependents-stale!]], this does NOT traverse transitively."
-  [entity-type :- DependableEntityType
-   entity-id   :- pos-int?]
-  (let [key-seq [[entity-type entity-id]]
-        deps-map (models.dependency/direct-dependents key-seq)
-        dependents (models.dependency/group-nodes
-                    (into #{} cat (vals deps-map)))]
-    (mark-supported-dependents-stale! dependents)))
+(mu/defn- failed-entities-of-type :- [:sequential ::failed-entity]
+  [entity-type :- ::analyzed-type
+   opts        :- ::dependencies.schema/findings-opts]
+  (let [rows   (dependencies.db/failed-analysis-entities entity-type opts)
+        errors (errors-by-id entity-type (mapv :id rows))]
+    (mapv (fn [{:keys [id given_up] :as row}]
+            {:type          entity-type
+             :id            id
+             :entity_id     (:entity_id row)
+             :name          (:name row)
+             :collection_id (:collection_id row)
+             ;; a given-up entity may have no failed finding, since the analysis skips an entity without current
+             ;; dependencies, and a failed finding may have no error rows; every row returned has failed
+             :errors        (vec (or (errors id) [(if given_up given-up-error unrecorded-error)]))})
+          rows)))
 
-(defn- analyze-and-propagate!
-  "Analyze an entity and mark its immediate dependents as stale.
-  Wrapped in a transaction so that if marking dependents fails, the analysis
-  is rolled back and the entity stays stale for retry on the next pass.
-  The newly-stale dependents are picked up by the job's loop in
-  `task.entity-check/check-entities!`, which drains all stale entities
-  before returning — no need to re-trigger the job."
-  [instance]
-  (let [entity-type (deps.dependency-types/model->dependency-type (t2/model instance))]
-    (t2/with-transaction [_conn]
-      (upsert-analysis! instance)
-      (mark-immediate-dependents-stale! entity-type (:id instance)))))
-
-(mu/defn analyze-batch! :- nat-int?
-  "Add or update analyses for a batch of entities.
-
-  Takes in an entity type and batch size, and looks for a batch of entities with missing or out of date
-  AnalysisFindings and then upsert new analyses for them."
-  [type :- AnalyzableEntityType
-   batch-size :- pos-int?]
-  (let [instances (deps.analysis-finding/instances-for-analysis type batch-size)]
-    (lib-be/with-metadata-provider-cache
-      (doseq [instance instances]
-        (try (analyze-and-propagate! instance)
-             (catch Exception e
-               (log/errorf e "Analyzing entity %s %s failed"
-                           (t2/model instance) (:id instance))))))
-    (count instances)))
+(mu/defn failed-entities :- [:sequential ::failed-entity]
+  "Every entity whose stored analysis failed or whose dependencies could not be computed, with its errors, excluding
+  archived and internal content, and with `synced-only?` the entities remote sync doesn't sync. Call [[drain-pending!]]
+  with the same `opts` first for current results."
+  [opts :- ::dependencies.schema/findings-opts]
+  (into [] (mapcat #(failed-entities-of-type % opts)) (deps.analysis-finding/analyzed-types)))

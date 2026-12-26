@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 
+import { dayjs } from "metabase/dayjs";
 import {
   DimensionPillBar,
   type DimensionPillBarItem,
@@ -16,23 +17,22 @@ import {
 import type { MetricSlot } from "metabase/metrics-viewer/utils/metric-slots";
 import { Box, Flex, Stack } from "metabase/ui";
 import { getObjectKeys } from "metabase/utils/objects";
+import type { OnBrush } from "metabase/visualizations/types";
 import type { DimensionMetadata, MetricDefinition } from "metabase-lib/metric";
 import * as LibMetric from "metabase-lib/metric";
+import { isDateWithoutTime } from "metabase-lib/v1/types/utils/isa";
 
 export function MetricsViewerDimensionBreakoutContent() {
   const {
     definitions,
     formulaEntities,
     activeDimensionBreakout: dimensionBreakout,
-    queriesAreLoading,
-    queriesError,
     modifiedDefinitionsBySlotIndex,
     metricSlots,
     series: rawSeries,
-    cardIdToEntityIndex,
     sourceColors,
     showColumnLabels,
-    updateActiveDimensionBreakout: onDimensionBreakoutUpdate,
+    updateActiveDimensionBreakout,
   } = useMetricsViewerContext();
 
   const dimensionItems = useMemo(
@@ -106,21 +106,30 @@ export function MetricsViewerDimensionBreakoutContent() {
     [dimensionItems, metricSlots],
   );
 
-  const handleBrush = useCallback(
-    ({ start, end }: { start: number; end: number }) => {
-      onDimensionBreakoutUpdate({
+  const handleBrush = useCallback<OnBrush>(
+    ({ clickObject }) => {
+      const { brushRange, column } = clickObject;
+      if (brushRange.type !== "temporal") {
+        return;
+      }
+
+      updateActiveDimensionBreakout((prev) => ({
+        ...prev,
         projectionConfig: {
-          ...dimensionBreakout?.projectionConfig,
+          ...prev.projectionConfig,
           dimensionFilter: {
             type: "specific-date",
             operator: "between",
-            values: [new Date(start), new Date(end)],
-            hasTime: true,
+            values: [
+              dayjs(brushRange.start).toDate(),
+              dayjs(brushRange.end).toDate(),
+            ],
+            hasTime: !isDateWithoutTime(column),
           },
         },
-      });
+      }));
     },
-    [onDimensionBreakoutUpdate, dimensionBreakout?.projectionConfig],
+    [updateActiveDimensionBreakout],
   );
 
   if (!dimensionBreakout) {
@@ -155,16 +164,7 @@ export function MetricsViewerDimensionBreakoutContent() {
   return (
     <Stack flex="1 0 auto" gap={0}>
       <MetricsViewerVisualization
-        rawSeries={rawSeries}
         onBrush={isTimeDimensionBreakout ? handleBrush : undefined}
-        definitions={definitions}
-        formulaEntities={formulaEntities}
-        metricSlots={metricSlots}
-        dimensionBreakout={dimensionBreakout}
-        onDimensionBreakoutUpdate={onDimensionBreakoutUpdate}
-        cardIdToEntityIndex={cardIdToEntityIndex}
-        queriesAreLoading={queriesAreLoading}
-        queriesError={queriesError}
         chartColumnLabelsByEntityIndex={
           showPerMapColumnLabels ? dimensionItemsByEntityIndex : undefined
         }
@@ -175,7 +175,7 @@ export function MetricsViewerDimensionBreakoutContent() {
         </Box>
       )}
       {definitionForControls && (
-        <Flex mt="md" justify="center" align="center">
+        <Flex mt="lg" justify="center" align="center">
           <MetricControls
             definition={definitionForControls}
             allFilterDimensions={allFilterDimensions}

@@ -1,8 +1,8 @@
-import dayjs from "dayjs";
 import type React from "react";
 import {
   type RefObject,
   createContext,
+  createRef,
   useCallback,
   useContext,
   useEffect,
@@ -12,41 +12,22 @@ import {
 } from "react";
 import _ from "underscore";
 
-import { useStore } from "metabase/redux";
-import type { State } from "metabase/redux/store";
 import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
-  getUserIsAdmin,
-} from "metabase/selectors/user";
-import type {
-  MetabotChatContext,
-  MetabotSuggestedTransform,
-  MetabotTransformInfo,
-  TaggedTransform,
-} from "metabase-types/api";
+} from "metabase/current-user";
+import { dayjs } from "metabase/dayjs";
+import { useStore } from "metabase/redux";
+import type { State } from "metabase/redux/store";
+import type { MetabotChatContext } from "metabase-types/api";
+
+import type { MetabotAgentId } from "./state";
 
 export type ChatContextProviderFn = (
   state: State,
 ) => Promise<Partial<MetabotChatContext> | void>;
 
 export type DeregisterChatContextProviderFn = () => void;
-
-export type ApplySuggestionPayload = {
-  editorTransform: MetabotTransformInfo | undefined;
-  suggestedTransform: MetabotSuggestedTransform;
-};
-
-export type ApplySuggestionResult =
-  | { status: "applied" }
-  | { status: "error"; message: string };
-
-export type MetabotSuggestionActions = {
-  openTransform: (transform: TaggedTransform) => void;
-  applySuggestion: (
-    payload: ApplySuggestionPayload,
-  ) => Promise<ApplySuggestionResult>;
-};
 
 // internal type so we can support tiptap editor and textarea as inputs
 export type MetabotPromptInputRef = {
@@ -57,26 +38,24 @@ export type MetabotPromptInputRef = {
 };
 
 export type MetabotCtx = {
-  prompt: string;
-  setPrompt: (prompt: string) => void;
-  promptInputRef: RefObject<MetabotPromptInputRef> | undefined;
+  /** The unsent draft of each agent. An agent with no entry has an empty draft. */
+  prompts: Partial<Record<MetabotAgentId, string>>;
+  setPrompt: (agentId: MetabotAgentId, prompt: string) => void;
+  /** The same ref for each call with the same agent. */
+  getPromptInputRef: (
+    agentId: MetabotAgentId,
+  ) => RefObject<MetabotPromptInputRef | null> | undefined;
 
   getChatContext: () => Promise<MetabotChatContext>;
   registerChatContextProvider: (
     fn: ChatContextProviderFn,
   ) => DeregisterChatContextProviderFn;
-
-  // TODO: figure out how to make the enabled types EE only (probably should live in redux imo)
-  // suggestionActions: unknown;
-  // setSuggestionActions: (actions: unknown) => void;
-  suggestionActions: MetabotSuggestionActions | null;
-  setSuggestionActions: (actions: MetabotSuggestionActions | null) => void;
 };
 
 export const defaultContext: MetabotCtx = {
-  prompt: "",
+  prompts: {},
   setPrompt: () => {},
-  promptInputRef: undefined,
+  getPromptInputRef: () => undefined,
 
   getChatContext: () =>
     Promise.resolve({
@@ -85,14 +64,9 @@ export const defaultContext: MetabotCtx = {
       capabilities: [],
     }),
   registerChatContextProvider: () => () => {},
-
-  suggestionActions: null,
-  setSuggestionActions: () => {},
 };
 
-export const MetabotContext = createContext<MetabotCtx>(
-  defaultContext as MetabotCtx,
-);
+export const MetabotContext = createContext<MetabotCtx>(defaultContext);
 
 export const useMetabotContext = () => {
   const context = useContext(MetabotContext);
@@ -101,6 +75,23 @@ export const useMetabotContext = () => {
   }
 
   return context;
+};
+
+/**
+ * The unsent draft and the input ref of one agent. Each agent has its own
+ * draft, so a draft typed for one agent never goes to another agent.
+ */
+export const useMetabotPrompt = (agentId: MetabotAgentId) => {
+  const { prompts, setPrompt, getPromptInputRef } = useMetabotContext();
+  const setAgentPrompt = useCallback(
+    (prompt: string) => setPrompt(agentId, prompt),
+    [setPrompt, agentId],
+  );
+  return {
+    prompt: prompts[agentId] ?? "",
+    setPrompt: setAgentPrompt,
+    promptInputRef: getPromptInputRef(agentId),
+  };
 };
 
 export const useRegisterMetabotContextProvider = (
@@ -131,27 +122,33 @@ const mergeCtx = (
   };
 };
 
-export const useRegisterMetabotSuggestionActions = (
-  actions: MetabotSuggestionActions | null | undefined,
-) => {
-  const { setSuggestionActions } = useContext(MetabotContext);
-
-  useEffect(() => {
-    setSuggestionActions(actions ?? null);
-    return () => setSuggestionActions(null);
-  }, [actions, setSuggestionActions]);
-};
-
 export const MetabotProvider = ({
   children,
 }: {
   children: React.ReactNode;
 }) => {
   /* Metabot input */
-  const [prompt, setPrompt] = useState("");
-  const promptInputRef = useRef<MetabotPromptInputRef>(null);
-  const [suggestionActions, setSuggestionActions] =
-    useState<MetabotSuggestionActions | null>(null);
+  const [prompts, setPrompts] = useState<MetabotCtx["prompts"]>({});
+  const setPrompt = useCallback((agentId: MetabotAgentId, prompt: string) => {
+    setPrompts((prompts) =>
+      (prompts[agentId] ?? "") === prompt
+        ? prompts
+        : { ...prompts, [agentId]: prompt },
+    );
+  }, []);
+  const promptInputRefsRef = useRef(
+    new Map<MetabotAgentId, RefObject<MetabotPromptInputRef | null>>(),
+  );
+  const getPromptInputRef = useCallback((agentId: MetabotAgentId) => {
+    const refs = promptInputRefsRef.current;
+    const existingRef = refs.get(agentId);
+    if (existingRef) {
+      return existingRef;
+    }
+    const ref = createRef<MetabotPromptInputRef>();
+    refs.set(agentId, ref);
+    return ref;
+  }, []);
 
   /* Metabot context */
   const providerFnsRef = useRef<Set<ChatContextProviderFn>>(new Set());
@@ -161,18 +158,16 @@ export const MetabotProvider = ({
     const state = store.getState();
     const providerFns = [...providerFnsRef.current];
 
-    const isAdmin = getUserIsAdmin(state);
     const hasDataAccess = canUserCreateQueries(state);
     const hasNativeWrite = canUserCreateNativeQueries(state);
 
     let ctx: MetabotChatContext = {
       user_is_viewing: [],
       current_time_with_timezone: dayjs.tz(dayjs()).format(),
+      // Unjustified type cast. FIXME
       capabilities: _.compact([
-        "frontend:navigate_user_v1",
         hasDataAccess && "permission:save_questions",
         hasNativeWrite && "permission:write_sql_queries",
-        isAdmin && "permission:write_transforms",
       ]) as string[],
     };
 
@@ -201,13 +196,11 @@ export const MetabotProvider = ({
   return (
     <MetabotContext.Provider
       value={{
-        prompt,
+        prompts,
         setPrompt,
-        promptInputRef,
+        getPromptInputRef,
         getChatContext,
         registerChatContextProvider,
-        suggestionActions,
-        setSuggestionActions,
       }}
     >
       {children}

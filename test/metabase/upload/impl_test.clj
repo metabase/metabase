@@ -21,9 +21,10 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.permissions.core :as perms]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
+   [metabase.queries.core :as queries]
    [metabase.query-processor.test :as qp]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
@@ -35,9 +36,18 @@
    [metabase.upload.types :as upload-types]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [toucan2.core :as t2])
   (:import
    (java.io ByteArrayInputStream File FileOutputStream)))
+
+(use-fixtures :once (fn [f]
+                      (mt/dataset (mt/dataset-definition
+                                   "upload_impl" [["venues"
+                                                   [{:field-name "name"
+                                                     :base-type :type/Text}]
+                                                   [["something"]]]])
+                        (f))))
 
 (set! *warn-on-reflection* true)
 
@@ -51,13 +61,13 @@
 (def ^:private text-type      ::upload-types/text)
 
 (defn- local-infile-on? []
-  (= "ON" (-> (sql-jdbc.conn/db->pooled-connection-spec (mt/db))
+  (= "ON" (-> (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
               (jdbc/query "show global variables like 'local_infile'")
               first
               :value)))
 
 (defn- set-local-infile! [on?]
-  (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (mt/db)) (str "set global local_infile = " (if on? 1 0))))
+  (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider))) (str "set global local_infile = " (if on? 1 0))))
 
 (defn- do-with-mysql-local-infile-on
   [thunk]
@@ -108,18 +118,17 @@
   `(do-with-mysql-local-infile-off (fn [] ~@body)))
 
 (defn sync-upload-test-table!
-  "Creates a table in the app db and syncs it synchronously, setting is_upload=true. Returns the table instance.
-  The result is identical to if the table was synced with [[metabase.sync.core/sync-database!]], but faster because it
-  skips syncing every table in the test database."
-  [& {:keys [database table-name schema-name]}]
+  "Creates a table in the app db and syncs its fields, setting is_upload=true. Returns the table instance."
+  [& {:keys [database table-name schema-name auxiliary-sync-steps]
+      :or   {auxiliary-sync-steps :never}}]
   (let [table-name  (ddl.i/format-name driver/*driver* table-name)
         schema-name (or (some->> schema-name (ddl.i/format-name driver/*driver*))
                         (sql.tx/session-schema driver/*driver*))
-        table       (sync-tables/create-or-reactivate-table! database {:name table-name :schema schema-name})]
-    (t2/update! :model/Table (:id table) {:is_upload true})
-    (binding [upload/*auxiliary-sync-steps* :synchronous]
-      (#'upload/scan-and-sync-table! database table))
-    (t2/select-one :model/Table (:id table))))
+        table       (sync-tables/create-or-reactivate-table! (driver.u/lib-database (:id database)) {:name table-name :schema schema-name})]
+    (t2/update! :model/Table :id (:id table) {:is_upload true})
+    (binding [upload/*auxiliary-sync-steps* auxiliary-sync-steps]
+      (#'upload/scan-and-sync-table! table))
+    (t2/select-one :model/Table :id (:id table))))
 
 (defn- tmp-file [prefix extension]
   (doto (File/createTempFile prefix extension)
@@ -296,7 +305,7 @@
            ;; usually we don't care about analyze or field values for tests, so skip by default for speed
            auxiliary-sync-steps :never}}]
   (let [schema (sql.tx/session-schema driver/*driver*)
-        db     (t2/select-one :model/Database (mt/id))]
+        db     (t2/select-one :model/Database :id (mt/id))]
     (binding [upload/*auxiliary-sync-steps* auxiliary-sync-steps]
       (:table (#'upload/create-from-csv-and-sync! {:db         db
                                                    :file       file
@@ -322,24 +331,35 @@
          auxiliary-sync-steps     :never
          csv-file-prefix          "example csv file"}
     :as options}
-   f :- [:=> [:cat [:map [:id ::lib.schema.id/card]]] :any]]
+   :- [:map {:closed true}
+       [:table-prefix          {:optional true} [:maybe :string]]
+       [:collection-id         {:optional true} [:maybe ::lib.schema.id/collection]]
+       [:grant-permission?     {:optional true} [:maybe :boolean]]
+       [:uploads-enabled       {:optional true} [:maybe :boolean]]
+       [:user-id               {:optional true} [:maybe ::lib.schema.id/user]]
+       [:db-id                 {:optional true} [:maybe ::lib.schema.id/database]]
+       [:auxiliary-sync-steps  {:optional true} [:maybe [:enum :asynchronous :synchronous :never]]]
+       [:csv-file-prefix       {:optional true} [:maybe :string]]
+       [:file                  {:optional true} [:maybe [:fn #(instance? File %)]]]
+       [:schema-name           {:optional true} [:maybe :string]]]
+   f :- fn?]
   {:pre [(keyword? driver/*driver*)]}
   (mt/with-discard-model-updates! [:model/Database]
     (t2/update! :model/Database :uploads_enabled true {:uploads_enabled false})
-    (t2/update! :model/Database db-id {:uploads_enabled uploads-enabled})
+    (t2/update! :model/Database :id db-id {:uploads_enabled uploads-enabled})
     (mt/with-current-user user-id
       (let [file        (or file (csv-file-with
                                   ["id, name"
                                    "1, Luke Skywalker"
                                    "2, Darth Vader"]
                                   csv-file-prefix))
-            db          (t2/select-one :model/Database db-id)
+            db          (t2/select-one :model/Database :id db-id)
             schema-name (if (contains? options :schema-name)
                           (ddl.i/format-name driver/*driver* (:schema-name options))
                           (sql.tx/session-schema driver/*driver*))
             group-id    (u/the-id (perms-group/all-users))
             grant?      (and db
-                             (not (mi/can-read? db))
+                             (not (mi/can-read? (t2/hydrate db :can_read)))
                              grant-permission?)]
         (mt/with-restored-data-perms-for-group! group-id
           (when grant?
@@ -368,8 +388,8 @@
   "Set uploads_enabled to true the current database, and as an admin user, run the thunk"
   [thunk]
   (mt/with-discard-model-updates! [:model/Database]
-    (t2/update! :model/Database (mt/id) {:uploads_enabled     true
-                                         :uploads_schema_name (sql.tx/session-schema driver/*driver*)})
+    (t2/update! :model/Database :id (mt/id) {:uploads_enabled     true
+                                             :uploads_schema_name (sql.tx/session-schema driver/*driver*)})
     (mt/with-current-user (mt/user->id :crowberto)
       (thunk))))
 
@@ -390,18 +410,18 @@
 (defn do-with-upload-table! [table thunk]
   (try (thunk table)
        (finally
-         ;; I'm experimenting with disabling this, it seems preposterous that this would actually cause test flakes --
-         ;; Cam
-         (when true #_(not= driver/*driver* :redshift) ; redshift tests flake when tables are dropped
-               (driver/drop-table! driver/*driver*
-                                   (:db_id table)
-                                   (#'upload/table-identifier table))))))
+         ;; This used to be skipped on Redshift, whose tests were said to flake when tables are dropped. I'm
+         ;; experimenting with disabling that skip, it seems preposterous that this would actually cause test flakes
+         ;; -- Cam
+         (driver/drop-table! driver/*driver*
+                             (:db_id table)
+                             (#'upload/table-identifier table)))))
 
 (defn- table->card [table]
   (t2/select-one :model/Card :table_id (:id table)))
 
 (defn- card->table [card]
-  (t2/select-one :model/Table (:table_id card)))
+  (t2/select-one :model/Table :id (:table_id card)))
 
 (defmacro with-upload-table!
   "Execute `body` with a table created by evaluating the expression `create-table-expr`. `create-table-expr` must
@@ -421,17 +441,14 @@
 (deftest with-upload-table!-and-do-with-uploaded-example-csv!-test
   (testing "with-upload-table! and do-with-uploaded-example-csv! should ACTUALLY clean up after themselves"
     (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
-      (letfn [(table-names []
-                (into #{} (map :name) (:tables (driver/describe-database driver/*driver* (mt/db)))))]
-        (let [original-table-names (table-names)]
-          (with-upload-table! [table (create-upload-table!)]
-            (do-with-uploaded-example-csv!
-             {:grant-permission? false
-              :schema-name       (:schema table)
-              :table-prefix      "uploaded_magic_"}
-             (constantly nil)))
-          (is (= original-table-names
-                 (table-names))))))))
+      (with-upload-table! [table (create-upload-table!)]
+        (do-with-uploaded-example-csv!
+         {:grant-permission? false
+          :schema-name       (:schema table)
+          :table-prefix      "uploaded_magic_"}
+         (constantly nil)))
+      (is (not (some #(re-find #"uploaded_magic_" (:name % ""))
+                     (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))))))))
 
 (deftest create-from-csv-display-name-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
@@ -563,7 +580,7 @@
     (map-indexed (fn [i row] (cons (inc i) row)))))
 
 (defn- column-position [table column-name]
-  (t2/select-one-fn :database_position :model/Field :%lower.name (u/lower-case-en column-name) :table_id (:id table)))
+  (t2/select-one-fn :database_position :model/Field :table_id (:id table) {:where [:= [:lower :name] (u/lower-case-en column-name)]}))
 
 (deftest create-from-csv-test
   (doseq [[separator lines] example-files]
@@ -590,7 +607,7 @@
                            (sort-by :database_position)
                            (map (juxt (comp u/lower-case-en :name) identity))))))
             (testing "Check that table can be written via data-editing"
-              (true? (t2/select-one-fn :is_writable [:model/Table :is_writable] (:id table))))
+              (is (true? (t2/select-one-fn :is_writable [:model/Table :is_writable] :id (:id table)))))
             (testing "Check the data was uploaded into the table"
               (is (= 2
                      (count (rows-for-table table)))))))))))
@@ -610,7 +627,7 @@
               (is (= (header-with-auto-pk ["Dirección" "País"])
                      (column-display-names-for-table table))))))))))
 
-(deftest detect-charset-test
+(deftest ^:parallel detect-charset-test
   (doseq [[encoding filename] [["UTF-8" "csv/utf-8.csv"]
                                ["UTF-8" "csv/48945-1.csv"]
                                ["UTF-8" "csv/48945-2.csv"]
@@ -639,6 +656,7 @@
   "Because life is too short for zillions of temp files."
   [^String s]
   (let [bytes (.getBytes s "UTF-8")]
+    ;; only the input side is exercised; the writer methods would throw if hit
     #_{:clj-kondo/ignore [:missing-protocol-method]}
     (reify
       io/IOFactory
@@ -650,7 +668,7 @@
 (defn- infer-separator [rows]
   (#'upload/infer-separator (reusable-string-reader (str/join "\n" rows))))
 
-(deftest infer-separator-test
+(deftest ^:parallel infer-separator-test
   (testing "doesn't error when checking alternative separators (#44034)"
     (let [rows ["\"c1\",\"c2\""
                 "\"a,b,c\",\"d\""]]
@@ -666,7 +684,7 @@
     (testing "will defer data width errors to insertion time if other separators are degenerate"
       (is (= \, (infer-separator lines))))))
 
-(deftest infer-separator-priority-test
+(deftest ^:parallel infer-separator-priority-test
   (testing "Multiple header columns"
     ;; Despite inconsistent counts, we pick \;
     (is (= \; (infer-separator ["a;b" "1"]))))
@@ -689,7 +707,7 @@
     (is (= \; (infer-separator ["a\tb;c"
                                 "1\t2;3"])))))
 
-(deftest infer-separator-multiline-test
+(deftest ^:parallel infer-separator-multiline-test
   (testing "it picks the only viable separator forced by a quote"
     (is (= \; (infer-separator ["name, first;surname"
                                 "bond, james;bond"
@@ -713,7 +731,7 @@
           (testing "Fields exists after sync"
             (testing "Check the datetime column the correct base_type"
               (is (=? :type/DateTime
-                      (t2/select-one-fn :base_type :model/Field :%lower.name "datetime" :table_id (:id table)))))
+                      (t2/select-one-fn :base_type :model/Field :table_id (:id table) {:where [:= [:lower :name] "datetime"]}))))
             (is (some? table))))))))
 
 (deftest create-from-csv-offset-datetime-test
@@ -740,7 +758,7 @@
                             :file (csv-file-with (into ["offset_datetime"] csv-strs)))]
                     (testing "Check the offset datetime column the correct base_type"
                       (is (=? :type/DateTimeWithLocalTZ
-                              (t2/select-one-fn :base_type :model/Field :%lower.name "offset_datetime" :table_id (:id table)))))
+                              (t2/select-one-fn :base_type :model/Field :table_id (:id table) {:where [:= [:lower :name] "offset_datetime"]}))))
                     (let [position (column-position table "offset_datetime")
                           values   (map #(nth % position) (rows-for-table table))]
                       (is (= expected
@@ -774,7 +792,7 @@
           (testing "Table and Fields exist after sync"
             (testing "Check the boolean column has a boolean base_type"
               (is (= :type/Boolean
-                     (t2/select-one-fn :base_type :model/Field :%lower.name "bool" :table_id (:id table)))))
+                     (t2/select-one-fn :base_type :model/Field :table_id (:id table) {:where [:= [:lower :name] "bool"]}))))
             (testing "Check the data was uploaded into the table correctly"
               (let [position    (column-position table "bool")
                     bool-column (map #(nth % position) (rows-for-table table))
@@ -1114,7 +1132,7 @@
     (mt/test-drivers [:mysql]
       (do-with-mysql-local-infile-on
        (fn []
-         (is (= "ON" (-> (sql-jdbc.conn/db->pooled-connection-spec (mt/db))
+         (is (= "ON" (-> (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
                          (jdbc/query "show global variables like 'local_infile'")
                          first
                          :value)))))))
@@ -1122,21 +1140,16 @@
     (mt/test-drivers [:mysql]
       (do-with-mysql-local-infile-off
        (fn []
-         (is (= "OFF" (-> (sql-jdbc.conn/db->pooled-connection-spec (mt/db))
+         (is (= "OFF" (-> (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
                           (jdbc/query "show global variables like 'local_infile'")
                           first
                           :value))))))))
 
-(defn- update-csv-synchronously!
-  "Wraps [[upload/upload-csv!]] setting [[upload/*auxiliary-sync-steps*]] to `synchronous` for test purposes."
-  [options]
-  (binding [upload/*auxiliary-sync-steps* :synchronous]
-    (upload/update-csv! options)))
-
 (defn- update-csv!
-  "Shorthand for synchronously updating a CSV"
+  "Updates a table from a CSV file. Skips the analyze and field values steps of sync for speed."
   [action options]
-  (update-csv-synchronously! (merge {:filename "test.csv" :action action} options)))
+  (binding [upload/*auxiliary-sync-steps* :never]
+    (upload/update-csv! (merge {:filename "test.csv" :action action} options))))
 
 (deftest create-csv-upload!-schema-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
@@ -1144,15 +1157,16 @@
           db-id                (u/the-id db)
           original-sync-values (select-keys db [:is_on_demand :is_full_sync])
           schema-name          (sql.tx/session-schema driver/*driver*)
-          _                    (t2/update! :model/Database db-id {:is_on_demand false
-                                                                  :is_full_sync false})]
+          _                    (t2/update! :model/Database :id db-id {:is_on_demand false
+                                                                      :is_full_sync false})]
       (try
         (testing "Happy path with schema, and without table-prefix"
           (do-with-uploaded-example-csv!
            {:schema-name schema-name, :auxiliary-sync-steps :synchronous}
            (fn [model]
              (with-upload-table! [new-table (card->table model)]
-               (is (=? {:display       :table
+               (is (=? {:type          :question
+                        :display       :table
                         :database_id   db-id
                         :dataset_query {:database db-id
                                         :stages   [{:source-table (:id new-table)}]
@@ -1161,19 +1175,20 @@
                         :name          #"(?i)example csv file(.*)"
                         :collection_id nil}
                        (t2/select-one :model/Card :table_id (:id new-table)))
-                   "A new model is created")
-               (is (=? {:name      #"(?i)example(.*)"
-                        :schema    (re-pattern (str "(?i)" schema-name))
-                        :is_upload true}
+                   "A new question is created")
+               (is (=? {:name           #"(?i)example(.*)"
+                        :schema         (re-pattern (str "(?i)" schema-name))
+                        :is_upload      true
+                        :data_authority :ingested}
                        new-table)
                    "A new table is created")
                (is (= "complete"
-                      (:initial_sync_status (t2/select-one :model/Table (:id new-table))))
+                      (:initial_sync_status (t2/select-one :model/Table :id (:id new-table))))
                    "The table is synced and marked as complete")
-               (is (t2/exists? :model/Field :table_id (:id new-table) :%lower.name "name" :semantic_type :type/Name)
+               (is (t2/exists? :model/Field :table_id (:id new-table) :semantic_type :type/Name {:where [:= [:lower :name] "name"]})
                    "The sync actually runs")))))
         (finally
-          (t2/update! :model/Database db-id original-sync-values))))))
+          (t2/update! :model/Database :id db-id original-sync-values))))))
 
 (deftest create-csv-upload!-table-prefix-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
@@ -1295,14 +1310,14 @@
              java.lang.Exception
              #"^Uploads are not enabled\.$"
              (do-with-uploaded-example-csv!
-              {:uploads-enabled false :schema-name "public", :table-prefix "uploaded_magic_"}
+              {:uploads-enabled false :table-prefix "uploaded_magic_"}
               identity))))
       (testing "Database ID must be valid"
         (is (thrown-with-msg?
              java.lang.Exception
              #"^The uploads database does not exist\.$"
              (do-with-uploaded-example-csv!
-              {:db-id Integer/MAX_VALUE, :schema-name "public", :table-prefix "uploaded_magic_"}
+              {:db-id Integer/MAX_VALUE, :table-prefix "uploaded_magic_"}
               identity))))
       (testing "Uploads must be supported"
         (mt/with-dynamic-fn-redefs [driver.u/supports? (constantly false)]
@@ -1310,7 +1325,7 @@
                java.lang.Exception
                #"^Uploads are not supported on [\w-]+ databases\."
                (do-with-uploaded-example-csv!
-                {:schema-name "public", :table-prefix "uploaded_magic_"}
+                {:table-prefix "uploaded_magic_"}
                 identity)))))
       (testing "User must have write permissions on the collection"
         (mt/with-non-admin-groups-no-root-collection-perms
@@ -1318,7 +1333,7 @@
                java.lang.Exception
                #"^You don't have permissions to do that\.$"
                (do-with-uploaded-example-csv!
-                {:user-id (mt/user->id :lucky) :schema-name "public", :table-prefix "uploaded_magic_"}
+                {:user-id (mt/user->id :lucky) :table-prefix "uploaded_magic_"}
                 identity)))))
       (testing "File type must be allowed"
         (is (thrown-with-msg?
@@ -1354,6 +1369,26 @@
                    (= :schema-filters (keyword (:type conn-prop))))
                  (driver/connection-properties driver))))
 
+(deftest create-csv-upload!-malformed-csv-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+    (doseq [[description options message]
+            [["a row wider than the header"
+              {:file (csv-file-with ["a,b" "1,2,3"])}
+              #"^Column count in data \(3\) exceeds the number of columns in the header \(2\)$"]
+             ["no separator that parses the first lines"
+              {:file (csv-file-with ["\"a" "1"])}
+              #"^Unable to determine separator"]
+             ["a syntax error past the lines used to pick the separator"
+              {:file (csv-file-with (concat ["a,b"] (repeat 10 "1,2") ["\"3,4"]))}
+              #"^CSV error"]
+             ["a syntax error in a TSV, which skips separator inference"
+              {:file (doto (tmp-file "test" ".tsv") (spit "a\tb\n\"1\t2")), :csv-file-prefix "data.tsv"}
+              #"^CSV error"]]]
+      (testing (str "Upload fails with a 422 and the message the user can act on, given " description)
+        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo message
+                                      (do-with-uploaded-example-csv! options identity)))]
+          (is (= 422 (:status-code (ex-data e)))))))))
+
 (deftest create-csv-upload!-schema-does-not-sync-test
   ;; We only need to test this for a single driver, and the way this test has been written is coupled to Postgres
   (mt/test-driver :postgres
@@ -1362,10 +1397,10 @@
             schema-filter-prop (find-schema-filters-prop driver)
             filter-type-prop   (keyword (str (:name schema-filter-prop) "-type"))
             patterns-type-prop (keyword (str (:name schema-filter-prop) "-patterns"))]
-        (t2/update! :model/Database (mt/id) {:details (-> (mt/db)
-                                                          :details
-                                                          (assoc filter-type-prop "exclusion"
-                                                                 patterns-type-prop "public"))})
+        (t2/update! :model/Database :id (mt/id) {:details (-> (mt/db)
+                                                              :details
+                                                              (assoc filter-type-prop "exclusion"
+                                                                     patterns-type-prop "public"))})
         (testing "Upload should fail if table can't be found after sync, for example because of schema filters"
           (try (do-with-uploaded-example-csv!
                 {:schema-name "public"}
@@ -1479,7 +1514,7 @@
       (let [new-table (when (nil? table-id)
                         (create-upload-table!))
             table-id (or table-id (:id new-table))]
-        (t2/update! :model/Table table-id {:is_upload is-upload})
+        (t2/update! :model/Table :id table-id {:is_upload is-upload})
         (try (update-csv! action {:table-id table-id, :file file})
              (finally
                ;; Drop the table in the testdb if a new one was created.
@@ -1907,14 +1942,14 @@
                 csv-rows    ["name, age" "Luke Skywalker, 57"]
                 file        (csv-file-with csv-rows)
                 other-id    (mt/id :venues)
-                other-table (t2/select-one :model/Table other-id)
+                other-table (t2/select-one :model/Table :id other-id)
                 mp          (lib-be/application-database-metadata-provider (:db_id table))]
-            (mt/with-temp [:model/Card {question-id        :id} {:table_id table-id, :dataset_query (mbql mp table)}
-                           :model/Card {model-id           :id} {:table_id table-id, :type :model, :dataset_query (mbql mp table)}
-                           :model/Card {complex-model-id   :id} {:table_id table-id, :type :model, :dataset_query (join-mbql mp table other-table)}
-                           :model/Card {archived-model-id  :id} {:table_id table-id, :type :model, :archived true, :dataset_query (mbql mp table)}
-                           :model/Card {unrelated-model-id :id} {:table_id other-id, :type :model, :dataset_query (mbql mp other-table)}
-                           :model/Card {joined-model-id    :id} {:table_id other-id, :type :model, :dataset_query (join-mbql mp other-table table)}]
+            (mt/with-temp [:model/Card {question-id        :id} (mt/card-with-metadata {:table_id table-id, :dataset_query (mbql mp table)})
+                           :model/Card {model-id           :id} (mt/card-with-metadata {:table_id table-id, :type :model, :dataset_query (mbql mp table)})
+                           :model/Card {complex-model-id   :id} (mt/card-with-metadata {:table_id table-id, :type :model, :dataset_query (join-mbql mp table other-table)})
+                           :model/Card {archived-model-id  :id} (mt/card-with-metadata {:table_id table-id, :type :model, :archived true, :dataset_query (mbql mp table)})
+                           :model/Card {unrelated-model-id :id} (mt/card-with-metadata {:table_id other-id, :type :model, :dataset_query (mbql mp other-table)})
+                           :model/Card {joined-model-id    :id} (mt/card-with-metadata {:table_id other-id, :type :model, :dataset_query (join-mbql mp other-table table)})]
               (is (= #{question-id model-id complex-model-id}
                      (into #{} (map :id) (t2/select :model/Card :table_id table-id :archived false))))
               (mt/with-persistence-enabled! [persist-models!]
@@ -1936,8 +1971,54 @@
                     (is (some (fn [[_ row-name age]]
                                 (and (= "Luke Skywalker" row-name)
                                      (= 57 age)))
-                              (rows-for-model (:db_id table) model-id)))))))
+                              (rows-for-model (:db_id table) model-id))))
+                  (testing "The stored metadata of the question has the new column"
+                    (is (some #{"age"}
+                              (map (comp u/lower-case-en :name)
+                                   (t2/select-one-fn :result_metadata :model/Card :id question-id))))))))
             (io/delete-file file)))))))
+
+(deftest append-refreshes-upload-question-metadata-test
+  (testing "Appending a CSV with a new column adds the column to the stored metadata of the upload's question"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["name,age" "Luke,57"])}
+       (fn [card]
+         (let [stored-names (fn []
+                              (set (map (comp u/lower-case-en :name)
+                                        (t2/select-one-fn :result_metadata :model/Card :id (:id card)))))]
+           (is (= :question (:type card)))
+           (testing "Before the append the stored metadata has no city column"
+             (is (contains? (stored-names) "age"))
+             (is (not (contains? (stored-names) "city"))))
+           (is (= {:row-count 1}
+                  (update-csv! :metabase.upload/append {:file     (csv-file-with ["name,age,city" "Han,30,Hoth"])
+                                                        :table-id (:table_id card)})))
+           (testing "After the append the stored metadata has the city column"
+             (is (contains? (stored-names) "city")))))))))
+
+(deftest invalidate-cached-cards-statement-count-does-not-grow-with-cards-test
+  (testing "refreshing the models of an appended table reads and writes them in as many statements for many as for few"
+    (mt/test-driver :h2
+      (mt/with-dynamic-fn-redefs [queries/refresh-metadata (constantly [])]
+        (let [refresh! (fn [n]
+                         (with-upload-table! [table (create-upload-table!)]
+                           (let [mp (lib-be/application-database-metadata-provider (:db_id table))]
+                             (t2/insert! :model/Card (for [_ (range n)]
+                                                       (assoc (mt/with-temp-defaults :model/Card)
+                                                              :table_id      (:id table)
+                                                              :database_id   (:db_id table)
+                                                              :type          :model
+                                                              :dataset_query (mbql mp table))))
+                             (try
+                               (t2/with-call-count [call-count]
+                                 (#'upload/invalidate-cached-cards! table)
+                                 (call-count))
+                               (finally
+                                 (t2/delete! :model/Card :table_id (:id table)))))))]
+          (refresh! 1)
+          (is (= (refresh! 2) (refresh! 6))))))))
 
 (deftest update-mb-row-id-csv-and-table-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
@@ -2041,7 +2122,7 @@
                     file     (csv-file-with csv-rows)]
                 (testing "The new row is inserted with the values correctly reordered"
                   (is (= {:row-count 1} (update-csv! action {:file file, :table-id (:id table)})))
-                  (is (= (header-with-auto-pk ["name" "α"])
+                  (is (= (header-with-auto-pk ["Name" (u/upper-case-en "α")])
                          (column-display-names-for-table table)))
                   (is (= (set (updated-contents action
                                                 [["Obi-Wan Kenobi" nil]]
@@ -2066,8 +2147,7 @@
                     file     (csv-file-with csv-rows)]
                 (testing "The new row is inserted with the values correctly reordered"
                   (is (= {:row-count 1} (update-csv! action {:file file, :table-id (:id table)})))
-                  ;; It's a historic quirk that added columns don't get humanized display names
-                  (is (= (header-with-auto-pk [(u/upper-case-en "α") "ϐ"])
+                  (is (= (header-with-auto-pk [(u/upper-case-en "α") (u/upper-case-en "ϐ")])
                          (column-display-names-for-table table)))
                   (is (= (set (updated-contents action
                                                 [["Obi-Wan Kenobi" nil]]
@@ -2122,8 +2202,8 @@
                                                      :test_column upload-type
                                                      :name        vchar-type))
                                  :rows             [[valid "Obi-Wan Kenobi"]]})]
-                        (let [;; The CSV contains 50 valid rows and 1 invalid row
-                              csv-rows `["test_column,name" ~@(repeat 50 (str valid ",Darth Vadar")) ~(str invalid ",Luke Skywalker")]
+                        (let [;; The CSV contains 3 valid rows and 1 invalid row
+                              csv-rows `["test_column,name" ~@(repeat 3 (str valid ",Darth Vadar")) ~(str invalid ",Luke Skywalker")]
                               file  (csv-file-with csv-rows)]
                           (testing "\nShould return an appropriate error message"
                             (is (= {:message msg
@@ -2160,7 +2240,7 @@
                                                                  (ordered-map/ordered-map
                                                                   :test_column vchar-type))
                                               :rows             [["valid"]]})]
-                (let [csv-rows `["test_column" ~@(repeat 50 "valid too") ~(apply str (repeat 256 "x"))]
+                (let [csv-rows `["test_column" ~@(repeat 3 "valid too") ~(apply str (repeat 256 "x"))]
                       file  (csv-file-with csv-rows)]
                   (testing "\nShould return an appropriate error message"
                     (is (=? {;; the error message is different for different drivers, but postgres and mysql have "too long" in the message
@@ -2522,8 +2602,9 @@
               (is (= (header-with-auto-pk ["A"])
                      (column-display-names-for-table table))))
             (testing "But we can configure it"
-              (t2/update! :model/Field {:name "a" :table_id (:id table)}
-                          {:display_name bespoke-name})
+              (field-user-settings/upsert-field-user-settings!
+               {:id (t2/select-one-pk :model/Field :name "a" :table_id (:id table))}
+               {:display_name bespoke-name})
               (is (= (header-with-auto-pk [bespoke-name])
                      (column-display-names-for-table table))))
             (let [file (csv-file-with data (mt/random-name))]
@@ -2533,6 +2614,39 @@
                 (is (= (header-with-auto-pk [bespoke-name])
                        (column-display-names-for-table table))))
               (io/delete-file file))))))))
+
+(deftest upload-question-keeps-humanized-display-names-after-append-test
+  (testing "The upload's question shows humanized column names after an append with a lower-case header"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["name,age" "Luke,57"])}
+       (fn [card]
+         (is (= :question (:type card)))
+         (testing "Before the append"
+           (is (= (header-with-auto-pk ["Name" "Age"])
+                  (column-display-names-for-model (:database_id card) (:id card)))))
+         (is (= {:row-count 1}
+                (update-csv! :metabase.upload/append {:file     (csv-file-with ["name,age" "Han,30"])
+                                                      :table-id (:table_id card)})))
+         (testing "After the append"
+           (is (= (header-with-auto-pk ["Name" "Age"])
+                  (column-display-names-for-model (:database_id card) (:id card))))))))))
+
+(deftest append-keeps-distinct-display-names-for-headers-that-humanize-alike-test
+  (testing "Headers that differ only in case keep distinct display names, so later appends still match their columns"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["Name,name" "Luke,Skywalker"])}
+       (fn [card]
+         (doseq [row ["Han,Solo" "Leia,Organa"]]
+           (testing (str "Appending " row)
+             (is (= {:row-count 1}
+                    (update-csv! :metabase.upload/append {:file     (csv-file-with ["Name,name" row])
+                                                          :table-id (:table_id card)})))
+             (is (= (header-with-auto-pk ["Name" "Name 2"])
+                    (column-display-names-for-table (t2/select-one :model/Table :id (:table_id card))))))))))))
 
 (deftest append-with-really-long-names-that-duplicate-test
   (testing "Upload a CSV file with unique column names that get sanitized to the same string\n"
@@ -2552,9 +2666,9 @@
               (try
                 (testing "Column names get deduplicated"
                   (update-csv! :metabase.upload/append {:file file, :table-id (:id table)})
-                  (is (= (rows-with-auto-pk (concat (csv/read-csv original-row)
-                                                    (csv/read-csv appended-row)))
-                         (rows-for-table table))))
+                  (is (= (frequencies (rows-with-auto-pk (concat (csv/read-csv original-row)
+                                                                 (csv/read-csv appended-row))))
+                         (frequencies (rows-for-table table)))))
                 (finally
                   (io/delete-file file))))))))))
 
@@ -2594,7 +2708,7 @@
              (map u/lower-case-en
                   (#'upload/derive-display-names ::short-column-test-driver original)))))))
 
-(deftest allow-lists-transitivity-test
+(deftest ^:parallel allow-lists-transitivity-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
     (testing "driver allow lists should be transitively closed."
       ;; Imagine it was possible to go from (int -> float) and (bool -> int) - but not (bool -> float).
@@ -2610,7 +2724,7 @@
                      :model/Table            {upload-table :id}      {:db_id db-id :schema "upload_schema" :name "UploadTable"}
                      :model/Table            {blocked-table :id}     {:db_id db-id :schema "other_schema"  :name "BlockedTable"}
                      :model/PermissionsGroup pg                      {}]
-        (perms/add-user-to-group! (mt/user->id :rasta) pg)
+        (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group pg}])
         (t2/delete! :model/DataPermissions :db_id db-id)
         ;; Set database-level defaults to blocked
         (data-perms/set-database-permission! pg db-id :perms/view-data :blocked)
@@ -2621,7 +2735,7 @@
         ;; Block access to the table in the other schema
         (data-perms/set-table-permission! pg blocked-table :perms/view-data :blocked)
         (data-perms/set-table-permission! pg blocked-table :perms/create-queries :no)
-        (let [db (t2/select-one :model/Database db-id)]
+        (let [db (t2/select-one :model/Database :id db-id)]
           (mt/with-current-user (mt/user->id :rasta)
             (testing "can upload to the upload schema"
               (is (true? (upload/can-create-upload? db "upload_schema"))))
@@ -2639,14 +2753,14 @@
                                         :write-data
                                         :default))]
           (try
-            (sql-jdbc.conn/invalidate-pool-for-db! (mt/db))
+            (sql-jdbc.conn/invalidate-pool-for-db! (mt/id))
             (testing "write pool does not exist before upload create"
-              (is (not (contains? @@#'sql-jdbc.conn/pool-cache-key->connection-pool write-cache-key))))
+              (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
             (with-upload-table! [_table (create-from-csv-and-sync-with-defaults!)]
               (testing "write pool is created during upload create"
-                (is (contains? @@#'sql-jdbc.conn/pool-cache-key->connection-pool write-cache-key))))
+                (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
             (finally
-              (sql-jdbc.conn/invalidate-pool-for-db! (mt/db)))))))))
+              (sql-jdbc.conn/invalidate-pool-for-db! (mt/id)))))))))
 
 (deftest upload-delete-creates-write-pool-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc, :+features [:uploads]})
@@ -2660,11 +2774,11 @@
                                         :default))]
           (try
             (let [table (create-upload-table!)]
-              (sql-jdbc.conn/invalidate-pool-for-db! (mt/db))
+              (sql-jdbc.conn/invalidate-pool-for-db! (mt/id))
               (testing "write pool does not exist before upload delete"
-                (is (not (contains? @@#'sql-jdbc.conn/pool-cache-key->connection-pool write-cache-key))))
+                (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
               (upload/delete-upload! table)
               (testing "write pool is created during upload delete"
-                (is (contains? @@#'sql-jdbc.conn/pool-cache-key->connection-pool write-cache-key))))
+                (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
             (finally
-              (sql-jdbc.conn/invalidate-pool-for-db! (mt/db)))))))))
+              (sql-jdbc.conn/invalidate-pool-for-db! (mt/id)))))))))

@@ -1,5 +1,6 @@
 import type {
   CollectionId,
+  Database,
   DatabaseId,
   SchemaName,
   TableId,
@@ -16,7 +17,16 @@ export enum DataPermission {
   DATA_MODEL = "data-model",
   DETAILS = "details",
   TRANSFORMS = "transforms",
-  WORKSPACES = "workspaces",
+  COLLECTIONS = "collections",
+}
+
+export enum DataPermissionType {
+  ACCESS = "access",
+  NATIVE = "native",
+  DETAILS = "details",
+  DOWNLOAD = "download",
+  DATA_MODEL = "data-model",
+  TRANSFORMS = "transforms",
   COLLECTIONS = "collections",
 }
 
@@ -49,6 +59,15 @@ export type PermissionsGraph = {
   revision: number;
 };
 
+// The `groups`/`revision` pair is always present; advanced-permissions plugins
+// (sandboxing, impersonation, …) append their own top-level keys, hence the
+// open index signature.
+export type UpdatePermissionsGraphRequest = {
+  groups: GroupsPermissions;
+  revision: number;
+  [key: string]: unknown;
+};
+
 export type GroupsPermissions = {
   [key: GroupId | string]: GroupPermissions;
 };
@@ -71,10 +90,6 @@ export type DetailsPermission =
   | DataPermissionValue.NO
   | DataPermissionValue.YES;
 
-export type DetailsPermissions = {
-  [key: DatabaseId]: DetailsPermission;
-};
-
 export type DownloadSchemasPermission =
   | DownloadPermission
   | { [key: SchemaName]: DownloadTablePermission };
@@ -87,18 +102,13 @@ export type TransformsPermission =
   | DataPermissionValue.NO
   | DataPermissionValue.YES;
 
-export type WorkspacesPermission =
-  | DataPermissionValue.NO
-  | DataPermissionValue.YES;
-
 export type DatabasePermissions = {
   [DataPermission.VIEW_DATA]: SchemasPermissions;
   [DataPermission.CREATE_QUERIES]?: NativePermissions;
   [DataPermission.DATA_MODEL]?: DataModelPermissions;
   [DataPermission.DOWNLOAD]?: DownloadAccessPermission;
-  [DataPermission.DETAILS]?: DetailsPermissions;
+  [DataPermission.DETAILS]?: DetailsPermission;
   [DataPermission.TRANSFORMS]?: TransformsPermission;
-  [DataPermission.WORKSPACES]?: WorkspacesPermission;
 };
 
 export type DataModelPermissions = {
@@ -143,6 +153,12 @@ export type FieldsPermissions =
   | DataPermissionValue.LEGACY_NO_SELF_SERVICE
   | DataPermissionValue.SANDBOXED
   | DataPermissionValue.BLOCKED;
+
+export type UpdateCollectionPermissionsGraphRequest = {
+  namespace?: string | null;
+  revision: number;
+  groups: CollectionPermissions;
+};
 
 export type CollectionPermissionsGraph = {
   groups: CollectionPermissions;
@@ -193,6 +209,13 @@ export type PermissionEntityId = DatabaseEntityId &
   Partial<Omit<TableEntityId, "databaseId">>;
 
 export type EntityWithGroupId = PermissionEntityId & { groupId: number };
+
+/**
+ * A database as the permissions tree sees it: the API database, with `tables`
+ * from `GET /api/database/:id/metadata` and `router_user_attribute` from
+ * `GET /api/database`. Neither endpoint returns both.
+ */
+export type PermissionsDatabase = Database;
 
 export type PermissionSubject = "schemas" | "tables" | "fields";
 

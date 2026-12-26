@@ -7,7 +7,6 @@ import {
 import {
   createMockCard,
   createMockField,
-  createMockStructuredDatasetQuery,
   createMockTable,
 } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
@@ -16,58 +15,89 @@ import { complete } from "./__support__";
 import { type Options, suggestMetrics } from "./metrics";
 
 describe("suggestMetrics", () => {
-  function setup({ expressionMode = "expression" }: Partial<Options>) {
+  function setup(
+    { expressionMode = "expression" }: Partial<Options>,
+    name = "FOO",
+  ) {
     const DATABASE_ID = SAMPLE_DATABASE.id;
     const TABLE_ID = 1;
 
+    const fields = [
+      createMockField({
+        id: 10,
+        table_id: TABLE_ID,
+        display_name: "Toucan Sam",
+        base_type: "type/Float",
+      }),
+      createMockField({
+        id: 11,
+        table_id: TABLE_ID,
+        display_name: "Sum",
+        base_type: "type/Float",
+      }),
+      createMockField({
+        id: 12,
+        table_id: TABLE_ID,
+        display_name: "count",
+        base_type: "type/Float",
+      }),
+      createMockField({
+        id: 13,
+        table_id: TABLE_ID,
+        display_name: "text",
+        base_type: "type/Text",
+      }),
+      createMockField({
+        id: 14,
+        table_id: TABLE_ID,
+        display_name: "date",
+        base_type: "type/DateTime",
+      }),
+    ];
+
+    const tableWithoutMetrics = createMockTable({
+      db_id: DATABASE_ID,
+      id: TABLE_ID,
+      fields,
+    });
+
+    const baseProvider = createMetadataProvider({
+      databaseId: DATABASE_ID,
+      metadata: createMockMetadata({
+        databases: [
+          createSampleDatabase({
+            id: DATABASE_ID,
+            name: "Database",
+            tables: [tableWithoutMetrics],
+          }),
+        ],
+      }),
+    });
+
     const METRIC_FOO = createMockCard({
-      name: "FOO",
+      name,
       type: "metric",
       table_id: TABLE_ID,
-      dataset_query: createMockStructuredDatasetQuery({
-        database: DATABASE_ID,
-        query: {
-          "source-table": TABLE_ID,
-          aggregation: [["sum", ["field", 11, {}]]],
-        },
+      dataset_query: Lib.createTestJsQuery(baseProvider, {
+        stages: [
+          {
+            source: { type: "table", id: TABLE_ID },
+            aggregations: [
+              {
+                type: "operator",
+                operator: "sum",
+                args: [{ type: "column", fieldId: 11 }],
+              },
+            ],
+          },
+        ],
       }),
     });
 
     const TABLE = createMockTable({
       db_id: DATABASE_ID,
       id: TABLE_ID,
-      fields: [
-        createMockField({
-          id: 10,
-          table_id: TABLE_ID,
-          display_name: "Toucan Sam",
-          base_type: "type/Float",
-        }),
-        createMockField({
-          id: 11,
-          table_id: TABLE_ID,
-          display_name: "Sum",
-          base_type: "type/Float",
-        }),
-        createMockField({
-          id: 12,
-          table_id: TABLE_ID,
-          display_name: "count",
-          base_type: "type/Float",
-        }),
-        createMockField({
-          id: 13,
-          table_id: TABLE_ID,
-          display_name: "text",
-          base_type: "type/Text",
-        }),
-        createMockField({
-          id: 14,
-          table_id: TABLE_ID,
-          display_name: "date",
-          base_type: "type/DateTime",
-        }),
-      ],
+      fields,
       metrics: [METRIC_FOO],
     });
 
@@ -129,6 +159,16 @@ describe("suggestMetrics", () => {
 
   describe("expressionMode = aggregations", () => {
     const expressionMode = "aggregation";
+
+    it("should replace the complete metric name inside Sum", async () => {
+      const complete = setup({ expressionMode }, "Number of Orders");
+      const result = await complete("sum( Number of or|)");
+      expect(result).toMatchObject({
+        from: 5,
+        to: 17,
+        options: [expect.objectContaining({ label: "[Number of Orders]" })],
+      });
+    });
 
     it("should suggest metrics", () => {
       const complete = setup({ expressionMode });

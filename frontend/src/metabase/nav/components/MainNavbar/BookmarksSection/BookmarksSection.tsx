@@ -1,0 +1,272 @@
+import type { DragEndEvent } from "@dnd-kit/core";
+import { DndContext, PointerSensor, useSensor } from "@dnd-kit/core";
+import {
+  restrictToParentElement,
+  restrictToVerticalAxis,
+} from "@dnd-kit/modifiers";
+import {
+  SortableContext,
+  arrayMove,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import cx from "classnames";
+import {
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { t } from "ttag";
+
+import {
+  useDeleteBookmarkMutation,
+  useReorderBookmarksMutation,
+} from "metabase/api";
+import { CollapseSection } from "metabase/common/components/CollapseSection";
+import ErrorBoundary from "metabase/common/components/ErrorBoundary";
+import { Sortable } from "metabase/common/components/Sortable";
+import GrabberS from "metabase/css/components/grabber.module.css";
+import CS from "metabase/css/core/index.css";
+import { getIsTenantUser } from "metabase/current-user";
+import { useGetIcon } from "metabase/hooks/use-icon";
+import { useDispatch, useSelector } from "metabase/redux";
+import { addUndo } from "metabase/redux/undo";
+import { useUserSetting } from "metabase/settings";
+import { Icon, Tooltip } from "metabase/ui";
+import * as Urls from "metabase/urls";
+import { isFocusVisible } from "metabase/utils/dom";
+import type { Bookmark } from "metabase-types/api";
+
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarSection } from "../../SidebarSection";
+import { useCloseNavbarOnSmallScreen } from "../hooks";
+import type { NavbarSelection, SelectedItem } from "../types";
+
+import S from "./BookmarksSection.module.css";
+import { SidebarDraggableLink } from "./SidebarDraggableLink";
+
+type BookmarksSectionProps = {
+  bookmarks: Bookmark[];
+  navbarSelection: NavbarSelection;
+};
+
+export function BookmarksSection({
+  bookmarks,
+  navbarSelection,
+}: BookmarksSectionProps) {
+  if (bookmarks.length === 0) {
+    return null;
+  }
+
+  return (
+    <SidebarSection>
+      <ErrorBoundary>
+        <BookmarkList bookmarks={bookmarks} navbarSelection={navbarSelection} />
+      </ErrorBoundary>
+    </SidebarSection>
+  );
+}
+
+type BookmarkListProps = {
+  bookmarks: Bookmark[];
+  navbarSelection: NavbarSelection;
+};
+
+function BookmarkList({ bookmarks, navbarSelection }: BookmarkListProps) {
+  const [isExpanded = true, setIsExpanded] = useUserSetting(
+    "expand-bookmarks-in-nav",
+  );
+  const handleItemSelect = useCloseNavbarOnSmallScreen();
+  const selectedItem =
+    navbarSelection.card ??
+    navbarSelection.dashboard ??
+    navbarSelection.collection;
+  const dispatch = useDispatch();
+  const [deleteBookmark] = useDeleteBookmarkMutation();
+  const [reorderBookmarks] = useReorderBookmarksMutation();
+  const listRef = useRef<HTMLUListElement>(null);
+  const handleBookmarkDelete = (
+    { item_id, type }: Bookmark,
+    index: number,
+    button: HTMLButtonElement,
+  ) => {
+    // Removing the row takes the focused button with it, which drops focus to the page
+    if (isFocusVisible(button)) {
+      const links = listRef.current?.querySelectorAll("a");
+      (links?.[index + 1] ?? links?.[index - 1])?.focus();
+    }
+    deleteBookmark({ id: item_id, type });
+  };
+  const [orderedBookmarks, setOrderedBookmarks] = useState(bookmarks);
+  const [isSorting, setIsSorting] = useState(false);
+
+  useEffect(() => {
+    setOrderedBookmarks(bookmarks);
+  }, [bookmarks]);
+
+  const pointerSensor = useSensor(PointerSensor, {
+    activationConstraint: { distance: 15 },
+  });
+
+  const handleSortStart = useCallback(() => {
+    document.body.classList.add(GrabberS.grabbing);
+    setIsSorting(true);
+  }, []);
+
+  const handleSortEnd = useCallback(
+    async (input: DragEndEvent) => {
+      document.body.classList.remove(GrabberS.grabbing);
+      setIsSorting(false);
+      const newIndex = bookmarks.findIndex((b) => b.id === input.over?.id);
+      const oldIndex = bookmarks.findIndex((b) => b.id === input.active.id);
+      const orderings = arrayMove(bookmarks, oldIndex, newIndex).map(
+        ({ type, item_id }) => ({ type, item_id }),
+      );
+
+      try {
+        await reorderBookmarks({ orderings }).unwrap();
+      } catch {
+        dispatch(
+          addUndo({ variant: "negative", message: t`Something went wrong` }),
+        );
+      }
+    },
+    [reorderBookmarks, bookmarks, dispatch],
+  );
+
+  const bookmarkIds = bookmarks.map((b) => b.id);
+
+  return (
+    <CollapseSection
+      header={<SidebarHeading>{t`Bookmarks`}</SidebarHeading>}
+      initialState={isExpanded ? "expanded" : "collapsed"}
+      iconPosition="right"
+      iconSize={8}
+      role="section"
+      aria-label={t`Bookmarks`}
+      onToggle={setIsExpanded}
+    >
+      <DndContext
+        onDragEnd={handleSortEnd}
+        onDragStart={handleSortStart}
+        modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+        sensors={[pointerSensor]}
+      >
+        <SortableContext
+          items={bookmarkIds ?? []}
+          strategy={verticalListSortingStrategy}
+        >
+          <ul ref={listRef}>
+            {orderedBookmarks.map((bookmark, index) => (
+              <BookmarkItem
+                key={bookmark.id}
+                bookmark={bookmark}
+                index={index}
+                selectedItem={selectedItem}
+                isDraggable={orderedBookmarks.length > 1}
+                isSorting={isSorting}
+                onSelect={handleItemSelect}
+                onDeleteBookmark={handleBookmarkDelete}
+              />
+            ))}
+          </ul>
+        </SortableContext>
+      </DndContext>
+    </CollapseSection>
+  );
+}
+
+type BookmarkItemProps = {
+  bookmark: Bookmark;
+  index: number;
+  selectedItem?: SelectedItem;
+  isDraggable?: boolean;
+  isSorting: boolean;
+  onSelect: () => void;
+  onDeleteBookmark: (
+    bookmark: Bookmark,
+    index: number,
+    button: HTMLButtonElement,
+  ) => void;
+};
+
+function BookmarkItem({
+  bookmark,
+  index,
+  selectedItem,
+  isDraggable,
+  isSorting,
+  onSelect,
+  onDeleteBookmark,
+}: BookmarkItemProps) {
+  const getIcon = useGetIcon();
+  const isSelected = isBookmarkSelected(bookmark, selectedItem);
+  const url = Urls.bookmark(bookmark);
+  const isTenantUser = useSelector(getIsTenantUser);
+
+  const icon = getIcon(
+    {
+      model: getBookmarkModel(bookmark),
+      display: bookmark.display,
+      authority_level: bookmark.authority_level,
+      is_remote_synced: bookmark.is_remote_synced,
+      collection_type: bookmark.collection_type,
+    },
+    { isTenantUser },
+  );
+  const handleRemove = (event: MouseEvent<HTMLButtonElement>) =>
+    onDeleteBookmark(bookmark, index, event.currentTarget);
+
+  const iconName = isSelected ? "bookmark_filled" : "bookmark";
+
+  return (
+    <Sortable id={bookmark.id}>
+      <SidebarDraggableLink
+        className={S.bookmark}
+        url={url}
+        icon={icon}
+        isSelected={isSelected}
+        isDragging={isSorting}
+        isDraggable={isDraggable}
+        onClick={onSelect}
+        right={
+          <Tooltip label={t`Remove bookmark`} position="right">
+            <button
+              className={cx(S.removeButton, CS.cursorPointer)}
+              aria-label={t`Remove bookmark`}
+              // The tooltip repeats the accessible name, so it mustn't also describe it.
+              aria-describedby={undefined}
+              onClick={handleRemove}
+            >
+              <Icon name={iconName} />
+            </button>
+          </Tooltip>
+        }
+      >
+        {bookmark.name}
+      </SidebarDraggableLink>
+    </Sortable>
+  );
+}
+
+function isBookmarkSelected(bookmark: Bookmark, selectedItem?: SelectedItem) {
+  if (!selectedItem) {
+    return false;
+  }
+  return (
+    bookmark.type === selectedItem.type && bookmark.item_id === selectedItem.id
+  );
+}
+
+function getBookmarkModel(bookmark: Bookmark) {
+  // we should really fix this on the backend
+  switch (bookmark.card_type) {
+    case "model":
+      return "dataset";
+    case "metric":
+      return "metric";
+    default:
+      return bookmark.type;
+  }
+}

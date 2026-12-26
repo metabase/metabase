@@ -1,3 +1,4 @@
+;; grandfathered two-segment ns; third-party drivers depend on this exact name
 #_{:clj-kondo/ignore [:metabase/namespace-name]}
 (ns metabase.driver
   "Metabase Drivers handle various things we need to do with connected data warehouse databases, including things like
@@ -9,6 +10,8 @@
    [[metabase.driver.sql-jdbc]] for more details."
   (:refer-clojure :exclude [mapv empty?])
   (:require
+   ;; loaded for the `ManyToManyChannel` class used in `::execute-reducible-query.context`
+   [clojure.core.async.impl.channels]
    [clojure.java.io :as io]
    [clojure.set :as set]
    [clojure.string :as str]
@@ -21,13 +24,17 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.util :as u]
+   [metabase.util.http :as u.http]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [empty? mapv]]
-   [potemkin :as p]))
+   [metabase.util.malli.schema :as ms]
+   [metabase.util.performance :as perf :refer [empty? mapv]]
+   [potemkin :as p])
+  (:import
+   (clojure.core.async.impl.channels ManyToManyChannel)))
 
 (set! *warn-on-reflection* true)
 
@@ -42,6 +49,7 @@
 ;;; |                                                 Current Driver                                                 |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *driver*
   "Current driver (a keyword such as `:postgres`) in use by the Query Processor/tests/etc. Bind this with `with-driver`
   below. The QP binds the driver this way in the `bind-driver` middleware."
@@ -277,6 +285,154 @@
 
 (defmethod validate-db-details! :default [_driver _details] nil)
 
+(defmulti disallowed-connection-parameters
+  "The names of client connection parameters a user may never set for this driver, whether written into
+  `:additional-options` or sent as a detail key -- several drivers hand detail keys they do not recognize to the client
+  as connection properties. Typically parameters whose value the client loads and instantiates as a Java class. Defaults
+  to none.
+
+  Matched as substrings of `:additional-options` and of each detail key, after normalization: case folded, percent
+  escapes decoded once, and `_ . - +` and whitespace ignored. So a name here also catches its longer and disguised
+  spellings (`socketFactory` covers `socketFactoryClass` and `SOCKET_FACTORY`). Enforced by
+  [[metabase.driver.util/validate-connection-parameters!]], which runs when a connection is tested, a connection pool
+  is created, and a Database is saved. Extend a parent's list rather than replacing it:
+
+    (defmethod driver/disallowed-connection-parameters :mysql
+      [driver]
+      (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver) [\"autoDeserialize\"]))"
+  {:added "0.65.0" :arglists '([driver])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod disallowed-connection-parameters :default
+  [_driver]
+  [])
+
+(defmulti url-building-detail-keys
+  "The connection-detail keys whose values this driver splices into its connection URL.
+  [[metabase.driver.util/validate-connection-parameters!]] refuses a value of one of these that contains a URL
+  separator, even percent-encoded, so it cannot start a client parameter of its own.
+
+  Defaults to `[:host :port :db :dbname :catalog :account]`. Override it when one of those keys is not spliced into a
+  URL, such as one holding a whole connection string or a file path."
+  {:added "0.66.0" :arglists '([driver])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod url-building-detail-keys :default
+  [_driver]
+  [:host :port :db :dbname :catalog :account])
+
+(def default-host-detail-keys
+  "Detail keys that hold a warehouse host across the drivers we ship. `:host` is the near-universal one;
+  `:hostname` is Athena's."
+  [:host :hostname])
+
+(defmulti connection-hosts
+  "Return a collection of the hosts (hostnames or IP literals) that Metabase will open a network connection to
+  when connecting to a database with `details`.
+
+  The default implementation reads the usual `:host`/`:hostname` detail keys, tolerating values written as a URL, a
+  `host:port` pair, a bracketed IPv6 literal, or a comma-separated list. Concrete drivers should implement this
+  explicitly so their complete connection behavior remains auditable, including hosts from connection URIs and fixed
+  or derived vendor endpoints.
+
+  Returning an empty collection says these details name nowhere at all. Under a network policy other than `allow-all`
+  that is a refusal, unless the driver is `:h2` or `:sqlite` or derives from one of them. Details that merely leave
+  the host out still name somewhere: a client substitutes a default of its own, which is why the `:sql-jdbc`
+  implementation reads the connection string it builds rather than the details alone. When the hosts cannot be worked
+  out, throw; Metabase turns that into a refusal."
+  {:added "0.58.23" :arglists '([driver details])}
+  dispatch-on-initialized-driver-safe-keys
+  :hierarchy #'hierarchy)
+
+(defn hosts-from-details
+  "Extract and normalize hostnames from the values of `detail-keys` in `details`. Helper for
+  [[connection-hosts]] implementations."
+  [details detail-keys]
+  (into []
+        (comp (map details)
+              (filter string?)
+              (mapcat #(str/split % #","))
+              (keep u.http/->hostname))
+        detail-keys))
+
+(defmethod connection-hosts :default
+  [_driver details]
+  (hosts-from-details details default-host-detail-keys))
+
+(defmulti host-carrying-parameters
+  "The names of connection parameters that can name a host this driver's client will connect to -- a proxy, a failover
+  partner, a token or attestation endpoint, an alternate API endpoint. Defaults to none.
+
+  These are the parameters of the *client*, not Metabase's connection-property names: whatever ends up in the
+  connection string or property map, including anything a user writes into `:additional-options`. A client honors a
+  host named here in preference to the one it was handed, so what this returns decides which values
+  [[connection-parameter-hosts]] resolves.
+
+  To find them, ask the driver: `java.sql.Driver/getPropertyInfo` enumerates every parameter a JDBC client accepts, and
+  `metabase.driver.sql-jdbc.connection-parameter-hosts-test` fails on one whose name looks host-ish and appears
+  neither here nor in [[non-host-parameters]]. Prefer declaring a parameter you are unsure about."
+  {:added "0.58.23" :arglists '([driver])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod host-carrying-parameters :default
+  [_driver]
+  [])
+
+(defmulti non-host-parameters
+  "The names of connection parameters that read as though they might carry a host -- they mention a host, a server, an
+  address, an endpoint -- but have been checked and do not name anywhere the client connects: a certificate's expected
+  hostname, a Kerberos principal, a local bind address, a proxy's port, a boolean.
+
+  Declaring one is a record that somebody looked, so the next reader does not have to look again, and so a parameter
+  that shows up later is not mistaken for one already accounted for. Nothing reads this at connection time; it exists
+  so [[host-carrying-parameters]] can be checked for completeness against what the client says it accepts."
+  {:added "0.58.23" :arglists '([driver])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod non-host-parameters :default
+  [_driver]
+  [])
+
+(defmulti connection-parameter-hosts
+  "Hosts named by parameters of the connection string or property map the driver hands to its client, once `details`,
+  `:additional-options`, and any driver-specific rewriting have been folded in. Defaults to none.
+
+  Separate from [[connection-hosts]] because a client typically honors a host named in its parameters *over* the one
+  in the connection string it was given, so these are hosts a connection may open no matter what the details say. An
+  SSH tunnel rewrites the host detail but not these, so they are checked even when a tunnel is in use.
+
+  Drivers rarely implement this: the `:sql-jdbc` method builds the connection spec and reads the parameters a driver
+  names in [[host-carrying-parameters]] out of it, which is the declaration a driver author writes instead. Implement
+  it only when the connection string is somewhere that method cannot see."
+  {:added "0.58.23" :arglists '([driver details])}
+  dispatch-on-initialized-driver-safe-keys
+  :hierarchy #'hierarchy)
+
+(defmethod connection-parameter-hosts :default
+  [_driver _details]
+  [])
+
+(defmulti routes-connection-through-ssh-tunnel?
+  "Whether `driver` opens its warehouse connection through the SSH tunnel described by the `:tunnel-*` details, so that
+  Metabase connects to `:tunnel-host` and the tunnel server resolves the warehouse host on the far side.
+
+  Connection details are an open map, so any driver's details can carry `:tunnel-enabled` whether or not the driver
+  does anything with it. This says whether it does: for a driver that does not, the `:tunnel-*` details are inert and
+  it is [[connection-hosts]] that describes where the connection really goes.
+
+  Defaults to false, and to true for `:sql-jdbc` (whose connection pool opens the tunnel for every driver beneath it).
+  A non-`:sql-jdbc` driver that opens a tunnel itself must say so."
+  {:added "0.58.23" :arglists '([driver])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod routes-connection-through-ssh-tunnel? :default  [_driver] false)
+(defmethod routes-connection-through-ssh-tunnel? :sql-jdbc [_driver] true)
+
 (defmulti dbms-version
   "Return a map containing information that describes the version of the DBMS. This typically includes a
   `:version` containing the (semantic) version of the DBMS as a string and potentially a `:flavor`
@@ -310,7 +466,7 @@
 (defmulti describe-database
   "Return a map containing information that describes all of the tables in a `database`, an instance of the `Database`
   model. It is expected that this function will be performant and avoid draining meaningful resources of the database.
-  Results should match the [[metabase.sync.interface/DatabaseMetadata]] schema.
+  Results should match the `:metabase.sync.schema/database-metadata` schema.
   Multimethod for backwards compatibility, but should not be extended directly, should instead implement [[describe-database*]].
   Default impl invokes [[describe-database*]] wrapped in [[do-with-resilient-connection]]"
   {:added "0.32.0" :arglists '([driver database])}
@@ -326,7 +482,7 @@
   "Return a map containing a single field `:fields` that describes the fields in a `table`. `database` will be an
   instance of the `Database` model; and `table`, an instance of the `Table` model. It is expected that this function
   will be performant and avoid draining meaningful resources of the database. The value of `:fields` should be a set of
-  values matching the [[metabase.sync.interface/TableMetadataField]] schema."
+  values matching the `:metabase.sync.schema/table-metadata-field` schema."
   {:added "0.32.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -338,7 +494,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldMetadataEntry]].
+  Results match `:metabase.sync.schema/field-metadata-entry`.
   Results are optionally filtered by `schema-names` and `table-names` provided.
   Results are ordered by `table-schema`, `table-name`, and `database-position` in ascending order."
   {:added    "0.49.1"
@@ -349,7 +505,7 @@
 (defmulti describe-table-indexes
   "Returns a set of map containing information about the indexes of a table.
   Currently we only sync single column indexes or the first column of a composite index.
-  Results should match the [[metabase.sync.interface/TableIndexMetadata]] schema."
+  Results should match the `:metabase.sync.schema/table-index-metadata` schema."
   {:added "0.49.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -362,7 +518,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldIndexMetadata]].
+  Results match `:metabase.sync.schema/field-index-metadata`.
   Results are optionally filtered by `schema-names` and `table-names` provided."
   {:added "0.51.4" :arglists '([driver database & {:keys [schema-names table-names]}])}
   dispatch-on-initialized-driver
@@ -417,8 +573,8 @@
     {:closed true}
     [:schema-names {:optional true} [:maybe
                                      [:or
-                                      [:sequential :string]
-                                      [:set :string]]]]
+                                      [:sequential [:maybe :string]]
+                                      [:set [:maybe :string]]]]]
     [:table-names  {:optional true} [:maybe
                                      [:or
                                       [:sequential :string]
@@ -429,7 +585,7 @@
   ascending order."
   [:maybe
    [:or
-    [:sequential [:ref :metabase.sync.interface/FKMetadataEntry]]
+    [:sequential [:ref :metabase.sync.schema/fk-metadata-entry]]
     ;; reducible sequence of FK metadata entries
     (lib.schema.common/instance-of-class clojure.lang.IReduceInit)]])
 
@@ -526,8 +682,59 @@
 
 (defmethod extra-info ::driver [_] nil)
 
+(mr/def ::execute-reducible-query.context
+  [:map
+   {:closed true}
+   [:canceled-chan (lib.schema.common/instance-of-class ManyToManyChannel)]])
+
+(mr/def ::execute-reducible-query.respond-fn.results-metadata.cols
+  [:sequential
+   [:map
+    [:name          string?] ; allowed to be a blank string :(
+    ;; can be `nil` when the driver has no base type for the database type, e.g. H2's `NULL`
+    [:base_type     [:maybe ::lib.schema.common/base-type]]
+    [:database_type ::lib.schema.common/non-blank-string]]])
+
+(mr/def ::execute-reducible-query.respond-fn.results-metadata
+  [:map
+   [:cols ::execute-reducible-query.respond-fn.results-metadata.cols]])
+
+(mr/def ::execute-reducible-query.respond-fn.rows
+  [:or
+   (lib.schema.common/instance-of-class clojure.lang.IReduceInit)
+   [:fn {:error/message "sequential?"} sequential?]])
+
+(mr/def ::execute-reducible-query.respond-fn
+  [:=>
+   [:cat ::execute-reducible-query.respond-fn.results-metadata ::execute-reducible-query.respond-fn.rows]
+   ;; return value is ignored
+   :any])
+
 (defmulti execute-reducible-query
   "Execute a native query against that database and return rows that can be reduced using `transduce`/`reduce`.
+
+  `query` is in MBQL 5 shape (`:metabase.lib.schema/native-only-query`) if the driver supports
+  `:mbql-5-native-query-execution` (added in 66):
+
+    {:stages             [{:lib/type :mbql.stage/native
+                           :native   \"SELECT * FROM table WHERE id = ?\"
+                           :params   [1]}]
+     :qp/original-stages <original MBQL stages if this was compiled from MBQL>
+     :info               ...}
+
+  Otherwise `query` is the same native query in the Legacy MBQL shape:
+
+    {:type               :native
+     :native             {:query  \"SELECT * FROM table WHERE id = ?\"
+                          :params [1]}
+     :qp/original-stages <original MBQL stages if this was compiled from MBQL>
+     :info               ...}
+
+  In both shapes `:qp/original-stages` are MBQL 5 stages; the original MBQL is not converted to Legacy MBQL.
+
+  Note that in 69 or later `query` will always be in an MBQL 5 shape as legacy shapes will be unsupported.
+
+  `context` is a map that matches the shape of `::execute-reducible-query.context`.
 
   Pass metadata about the columns and the reducible object to `respond`, which has the signature
 
@@ -692,6 +899,11 @@
     ;; Does the driver support percentile calculations (including median)
     :percentile-aggregations
     ;;
+    ;; Does the driver support discrete percentiles, i.e. `:percentile` and `:median` clauses with the option
+    ;; `:percentile-type :discrete`, which return an actual value from the column instead of interpolating?
+    ;; Requires `:percentile-aggregations`.
+    :percentile-aggregations/discrete
+    ;;
     ;; Does the driver support date extraction functions? (i.e get year component of a datetime column)
     ;; DEFAULTS TO TRUE
     :temporal-extract
@@ -732,6 +944,18 @@
     ;; Does the driver support atomic multi-table renaming
     :atomic-renames
     ;;
+    ;; Test-only acknowledgements of how a Python transform replaces an existing target on this driver. Without
+    ;; `:atomic-renames`, the replacement isn't atomic, and a test fails unless the driver's test extensions support
+    ;; exactly the one of these that matches.
+    ;;
+    ;; With `:rename` but not `:atomic-renames`: the transform loads a new table, drops the target, then renames the
+    ;; new table into place. Between the drop and the rename, readers find no table.
+    :test/python-transforms-without-atomic-renames
+    ;;
+    ;; With neither: the transform drops the target, then creates and fills it again. Readers find the table missing,
+    ;; then partly filled, and a failed run loses the old data.
+    :test/python-transforms-without-renames
+    ;;
     ;; Does the driver support CREATE OR REPLACE TABLE syntax
     :create-or-replace-table
     ;;
@@ -741,6 +965,10 @@
     ;;
     ;; Does the driver support editing data within database tables.
     :actions/data-editing
+    ;;
+    ;; Can a single row action (`:model.row/*`, `:table.row/*`) act on several rows at once? Drivers that support this
+    ;; should make the whole batch atomic.
+    :actions/bulk
     ;;
     ;; Does changing the JVM timezone allow producing correct results? (See #27876 for details.)
     :test/jvm-timezone-setting
@@ -844,6 +1072,27 @@
     ;; Does this driver support executing python transforms?
     :transforms/python
     ;;
+    ;; Does this driver support running transform test suites against temp tables? Drivers with this feature
+    ;; implement [[temp-table-name]], [[compile-create-temp-table]], [[compile-drop-temp-table]],
+    ;; [[do-with-test-connection]], [[execute-on-connection!]] and [[query-on-connection]].
+    :transforms/testing
+    ;;
+    ;; Does this driver support creating an index (in the broad sense -- see the comment above
+    ;; [[supported-index-methods]]) as a standalone statement after the transform target table already exists?
+    ;; Drivers with this feature implement [[supported-index-methods]] and [[compile-create-index]]. Contrast with
+    ;; drivers that inline indexes into the table-creation statement itself (e.g. Redshift sortkeys).
+    :index/standalone-create
+    ;;
+    ;; Does this driver inline an index into the table-creation statement itself (e.g. Redshift SORTKEY, BigQuery
+    ;; CLUSTER BY) rather than creating it afterwards? Drivers with this feature implement [[supported-index-methods]]
+    ;; and render the index in [[compile-transform]] (the CTAS for a SQL transform) and/or [[create-table!]] (the
+    ;; CREATE TABLE for a Python transform).
+    :index/inline-create
+    ;;
+    ;; Does this driver support reading the indexes that physically exist on a table? Drivers with this feature
+    ;; implement [[fetch-table-indexes]].
+    :index/fetch
+    ;;
     ;; Does this driver support calculating dependencies of native queries?
     :dependencies/native
     ;;
@@ -880,6 +1129,11 @@
     ;; whether this driver supports checking table writeable permissions
     :metadata/table-writable-check
     ;;
+    ;; Does `describe-database` give each table an `:estimated_row_count` from the database's catalog? Sync keeps a
+    ;; stored estimate when a table comes without the key only for a driver that declares this; for any other driver,
+    ;; a table without the key clears it. Sync may ask without a database, so the answer must not depend on one.
+    :metadata/table-row-count-estimates
+    ;;
     ;; Does this driver support creating a java.sql.Statement via a Connection?
     :jdbc/statements
     ;;
@@ -887,6 +1141,12 @@
     ;; false for drivers where calling it poisons the underlying session (e.g. SparkSQL, where the call closes the
     ;; Thrift transport on the server side, causing subsequent statement close() to throw).
     :jdbc/set-query-timeout
+    ;;
+    ;; May [[query-on-connection]] cap a query's rows with `Statement.setMaxRows`? Defaults to true. False for Redshift:
+    ;; in a data-test run there, a capped query left the transaction aborted, and the next statement failed with "current
+    ;; transaction is aborted". What triggers it is unknown; the same sequence passes in other tests. Without the flag,
+    ;; [[query-on-connection]] streams the result and stops reading at the cap. Only [[query-on-connection]] consults it.
+    :jdbc/set-max-rows
     ;;
     ;; Does this driver provide :database-default on (describe-fields) or (describe-table)
     :describe-default-expr
@@ -902,7 +1162,51 @@
     ;;
     ;; Does this driver support table references in native queries -- for example, "select * from {{table}}" where
     ;; `{{table}}` gets replaced by a reference to a table.
-    :parameters/table-reference})
+    :parameters/table-reference
+    ;;
+    ;; Does this driver have a native single-scan pivot compiler — one that runs the shared upstream
+    ;; (filters/joins/expressions) once and emits every breakout combination in a single query, rather
+    ;; than a query per combination? Drivers that opt in must supply a `:pivot` clause compiler that
+    ;; emits the `pivot-grouping` column alongside the breakouts and aggregations.
+    :native-pivot-tables
+    ;;
+    ;; Does this driver support compiling multi-stage queries to CTEs instead of nested subselects?
+    ;; The driver should support putting a CTE at the start of a statement, or after `CREATE TABLE`
+    ;; or `INSERT INTO`, or the driver should change these statements so they are valid
+    ;; (e.g. `driver/compile-insert :sqlserver`). Queries with a native stage that has its own CTE, and cards that a
+    ;; native query references with `{{#123}}`, always compile with nested subselects.
+    :stage-ctes
+    ;;
+    ;; Should an aggregation with no breakouts over a previous stage go in its own stage CTE? This is for databases
+    ;; like Postgres that do not use an index for MIN/MAX when the aggregation is in a SELECT that has a WITH clause.
+    ;; Only applies to queries compiled with `:stage-ctes`.
+    :stage-ctes/nest-single-row-aggregation
+    ;;
+    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? The sample uses the
+    ;; engine's own sampling syntax, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child
+    ;; driver keeps its own [[table-rows-sample]] unless it declares the feature too.
+    :table-random-sample
+    ;;
+    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]: its row
+    ;; count, the values of its fields, and their distinct count and nil fraction? The statistics depend on the
+    ;; engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child driver does
+    ;; not inherit it.
+    :table-statistics
+    ;;
+    ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
+    ;;
+    ;; Does this driver supporting executing native queries in the MBQL 5 shape directly, as opposed to the legacy
+    ;; MBQL shape? Default `false` This only affects the shape of arguments passed to
+    ;; [[execute-reducible-query]]. See driver changelog for more notes on the differences between the shapes.
+    ;;
+    :mbql-5-native-query-execution})
+
+(mr/def ::feature
+  "Valid driver feature keyword: one of [[features]], or a namespace-qualified keyword, which [[database-supports?]]
+  accepts without it being listed there (allowed since tests define them for various purposes)."
+  [:or
+   (into [:enum {:error/message "valid driver feature"}] (sort features))
+   qualified-keyword?])
 
 (defmulti database-supports?
   "Does this driver and specific instance of a database support a certain `feature`?
@@ -930,8 +1234,11 @@
     [(dispatch-on-initialized-driver driver) feature])
   :hierarchy #'hierarchy)
 
-(defmethod database-supports?
-  :default [_driver _feature _] false)
+(mu/defmethod database-supports? :default
+  [_driver   :- :keyword
+   _feature  :- ::feature
+   _database :- [:maybe :map]]
+  false)
 
 (doseq [[feature supported?] {:convert-timezone                       false
                               :basic-aggregations                     true
@@ -1004,8 +1311,9 @@
   (first messages))
 
 (defmulti mbql->native
-  "Transpile an MBQL query into the appropriate native query form. `query` will match the schema for an MBQL query in
-  [[metabase.legacy-mbql.schema/Query]]; this function should return a native query that conforms to that schema.
+  "Transpile an MBQL query into the appropriate native query form. `query` will match the schema for an MBQL 5 query in
+  `:metabase.lib.schema/query`; this function should return a compiled query that matches the
+  `:metabase.query-processor.compile/compiled` schema.
 
   If the underlying query language supports remarks or comments, the driver should
   use [[metabase.query-processor.util/query->remark]] to generate an appropriate message and include that in an
@@ -1049,6 +1357,7 @@
   [_ native-form]
   native-form)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic ^{:added "0.51.0"} *compile-with-inline-parameters*
   "Whether to compile an MBQL query to native with parameters spliced inline (as opposed to using placeholders like `?`
   and passing the parameters separately.) Normally we want to pass parameters separately to protect against SQL
@@ -1067,30 +1376,12 @@
   behavior accordingly."
   false)
 
-(defmulti splice-parameters-into-native-query
-  "Deprecated and unused in 0.51.0+; multimethod declaration left here so drivers implementing it can still compile
-  until we remove this method completely in 0.54.0 or later.
-
-  Instead of implementing this method, you should instead look at the value
-  of [[metabase.driver/*compile-with-inline-parameters*]] in your implementation of [[metabase.driver/mbql->native]]
-  and adjust behavior accordingly."
-  {:added "0.32.0", :arglists '([driver inner-query]), :deprecated "0.51.0"}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
-
-#_{:clj-kondo/ignore [:deprecated-var]}
-(defmethod splice-parameters-into-native-query ::driver
-  [_driver _query]
-  (throw (ex-info (str "metabase.driver/splice-parameters-into-native-query is deprecated, bind"
-                       " metabase.driver/*compile-with-inline-parameters* during query compilation instead.")
-                  {:type ::qp.error-type/driver})))
-
 ;; TODO -- shouldn't this be called `notify-database-updated!`, since the expectation is that it is done for side
 ;; effects? issue: https://github.com/metabase/metabase/issues/39367
 (defmulti notify-database-updated
-  "Notify the driver that the attributes of a `database` have changed, or that `database was deleted. This is
-  specifically relevant in the event that the driver was doing some caching or connection pooling; the driver should
-  release ALL related resources when this is called."
+  "Notify the driver that the attributes of `database`, the Lib metadata of a Database, have changed, or that it was
+  deleted. This is specifically relevant in the event that the driver was doing some caching or connection pooling;
+  the driver should release ALL related resources when this is called."
   {:added "0.32.0" :arglists '([driver database])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -1113,7 +1404,7 @@
 
 (defmulti table-rows-seq
   "Return a sequence of *all* the rows in a given `table`, which is guaranteed to have at least `:name` and `:schema`
-  keys. (It is guaranteed to satisfy the `DatabaseMetadataTable` schema in `metabase.sync.interface`.) Currently, this
+  keys. (It is guaranteed to satisfy the `:metabase.sync.schema/database-metadata-table` schema.) Currently, this
   is only used for iterating over the values in a `_metabase_metadata` table. As such, the results are not expected to
   be returned lazily. There is no expectation that the results be returned in any given order.
 
@@ -1147,40 +1438,39 @@
   [_driver _database]
   nil)
 
-(defmulti substitute-native-parameters
-  "DEPRECATED: Implement [[substitute-native-parameters-method]] going forward."
-  {:added "0.34.0" :arglists '([driver legacy-mbql-native-inner-query]), :deprecated "0.62.0"}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
-
 (defmulti substitute-native-parameters-in-stage-method
   "Implementation for [[substitute-native-parameters-in-stage]]; avoid calling this directly and
   call [[substitute-native-parameters-in-stage]] instead. Only use this for `defmethod` method implementations."
-  {:added "0.62.0" :arglists '([driver metadata-providerable native-query-stage])}
+  {:added "0.62.0" :arglists '([driver query stage-number])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
-(mu/defn substitute-native-parameters-in-stage  :- ::lib.schema/stage.native
-  "For drivers that support `:native-parameters`. Substitute parameters in a normalized 'inner' native query.
+(mu/defn substitute-native-parameters-in-stage  :- ::lib.schema/query
+  "For drivers that support `:native-parameters`. Substitute parameters in a normalized native query stage, and return
+  the updated query.
 
-    {:lib/type      :mbql.stage/native
-     :native         \"SELECT count(*) FROM table WHERE id = {{param}}\"
-     :template-tags {:param {:name \"param\", :display-name \"Param\", :type :number}}
-     :parameters    [{:type   :number
-                      :target [:variable [:template-tag \"param\"]]
-                      :value  2}]}
+    {:lib/type :mbql.query/mbql
+     :stages   [{:lib/type      :mbql.stage/native
+                :native         \"SELECT count(*) FROM table WHERE id = {{param}}\"
+                :template-tags {:param {:name \"param\", :display-name \"Param\", :type :number}}
+                :parameters    [{:type   :number
+                                 :target [:variable [:template-tag \"param\"]]
+                                 :value  2}]}]}
     ->
-    {:native \"SELECT count(*) FROM table WHERE id = 2\", ...}
+    {:lib/type :mbql.query/mbql
+     :stages   [{:lib/type :mbql.stage/native
+                 :native   \"SELECT count(*) FROM table WHERE id = 2\"
+                 ...}]}
 
   Much of the implementation for this method is shared across drivers and lives in the
   `metabase.query-processor.parameters.*` namespaces. See the `:sql` and `:mongo` drivers for sample implementations
   of this method. Driver-agnostic end-to-end native parameter tests live in
   [[metabase.query-processor.parameters-test]] and other namespaces."
   {:added "0.62.0"}
-  [driver                :- :keyword
-   metadata-providerable :- ::lib.schema.metadata/metadata-providerable
-   native-stage          :- ::lib.schema/stage.native]
-  (substitute-native-parameters-in-stage-method driver metadata-providerable native-stage))
+  [driver       :- :keyword
+   query        :- ::lib.schema/query
+   stage-number :- :int]
+  (substitute-native-parameters-in-stage-method driver query stage-number))
 
 (defmulti default-field-order
   "Return how fields should be sorted by default for this database."
@@ -1227,10 +1517,10 @@
     (:oauth :azure-managed-identity)
     (let [{:keys [access_token expires_in]} auth-provider-response]
       (cond-> (assoc details :password access_token)
-        expires_in (assoc :password-expiry-timestamp (+ (System/currentTimeMillis)
-                                                        (* (- (parse-long expires_in)
-                                                              auth-provider/azure-auth-token-renew-slack-seconds)
-                                                           1000)))))
+        expires_in (assoc :password-expiry-timestamp (u/wallclock-ms-in
+                                                      (* (- (parse-long expires_in)
+                                                            auth-provider/azure-auth-token-renew-slack-seconds)
+                                                         1000)))))
 
     (merge details auth-provider-response)))
 
@@ -1297,9 +1587,51 @@
   [_]
   nil)
 
+;;; The row actions -- the implicit actions of models and Data Apps, and table editing -- act on one row at a time
+;;; through these three methods. Drivers that support `:actions` implement all three.
+;;;
+;;; Rows and primary keys are maps of column name to value, using the names of the Table's Fields. `pk` holds a value
+;;; for every primary key column of the Table, which Metabase knows from the Fields with `:semantic-type :type/PK`.
+;;; Values come as the user entered them: the driver converts them to the column's type. The rows a method returns
+;;; also use the Field names.
+;;;
+;;; Each call changes at most one row, or nothing. A driver whose database has transactions makes each call atomic; a
+;;; driver whose database lacks them must check before it writes, and should document that the check can race with
+;;; other writers. Errors are `ex-info`s with `:status-code 400`, and the error types in `metabase.actions.error` where
+;;; they apply.
+
+(defmulti action-create-row!
+  "Insert `row` into the Table with `table-id` of `database`, and return the row as the database stored it.
+
+  `pk-columns` are the names of the Table's primary key columns."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk-columns row]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti action-update-row!
+  "Set the columns in `row` on the one row of the Table with `table-id` of `database` whose primary key is `pk`, and
+  return `{:before row, :after row}`.
+
+  Throw a 400 if no row has that primary key, or if more than one does; in that case nothing may have changed."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk row]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti action-delete-row!
+  "Delete the one row of the Table with `table-id` of `database` whose primary key is `pk`, and return `{:before row}`.
+
+  Throw a 400 if no row has that primary key, or if more than one does; in that case nothing may have changed."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
 (defmulti execute-write-query!
   "Execute a writeback query e.g. one powering a custom `QueryAction` (see [[metabase.actions.models]]).
-  Drivers that support `:actions/custom` must implement this method."
+  Drivers that support `:actions/custom` must implement this method.
+
+  `query` is in MBQL 5 shape (`:metabase.lib.schema/native-only-query`) if the driver supports
+  `:mbql-5-native-query-execution` (added in 66), otherwise the query is in Legacy MBQL shape. See docstring
+  for [[execute-reducible-query]] for more information."
   {:changelog-test/ignore true, :added "0.44.0", :arglists '([driver query])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -1313,6 +1645,47 @@
 (defmulti compile-insert
   "Compiles the sql for an insert statement (INSERT INTO ... SELECT), given a compiled inner sql query and a destination."
   {:added "0.58.0", :arglists '([driver {:keys [query output-table]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti temp-table-name
+  "Returns a new unique name for a temp table created while running a transform test suite."
+  {:added "0.64.0", :arglists '([driver])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti compile-create-temp-table
+  "Compiles the `[sql params]` statement creating the temp table `table` from the compiled `query`."
+  {:added "0.64.0", :arglists '([driver {:keys [table query]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti compile-drop-temp-table
+  "Compiles the `[sql params]` statement dropping the temp table `table` if it exists."
+  {:added "0.64.0", :arglists '([driver table])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti do-with-test-connection
+  "Calls `f` with a single connection to `database` that keeps its temp tables between statements and rolls back
+  everything it did afterwards."
+  {:added "0.64.0", :arglists '([driver database f])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti execute-on-connection!
+  "Executes the `[sql params]` statement on a connection from [[do-with-test-connection]]."
+  {:added "0.64.0", :arglists '([driver conn query])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti query-on-connection
+  "`{:rows :columns}` for the `[sql params]` `query` on a connection from [[do-with-test-connection]]:
+  at most `max-rows` rows as vectors, and one `{:name :database_type}` per column, in order.
+
+  Names and types are the engine's own, after whatever folding it applies to unquoted identifiers,
+  and are reported whether or not any row comes back."
+  {:added "0.64.0", :arglists '([driver conn query {:keys [max-rows]}])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
@@ -1383,10 +1756,19 @@
    {:closed true}
    [:transform :metabase.lib.schema.id/transform]])
 
+(mr/def ::native-query-deps.unresolved-table-dep
+  [:map
+   {:closed true}
+   [:unresolved-table [:map
+                       {:closed true}
+                       [:schema {:optional true} :string]
+                       [:table :string]]]])
+
 (mr/def ::native-query-deps
   [:set [:or
          ::native-query-deps.table-dep
-         ::native-query-deps.transform-dep]])
+         ::native-query-deps.transform-dep
+         ::native-query-deps.unresolved-table-dep]])
 
 (defmulti native-query-deps
   "Gets the table dependencies of a given sql string (or equivalent).
@@ -1395,6 +1777,9 @@
 
   `query` is a Lib `:metabase.lib.schema/native-only-query`; you can use [[metabase.driver-api.core/raw-native-query]]
   to get the raw native query as needed.
+
+  A table the query names that matches no synced table or transform target can be returned as
+  `{:unresolved-table {:schema ... :table ...}}`, which dependency tracking does not record as an upstream.
 
   The return value should match the `:metabase.driver/native-query-deps` schema."
   {:added "0.57.0" :arglists '([driver query])}
@@ -1408,31 +1793,6 @@
                     {:driver driver
                      :args args}))
     #{}))
-
-(mr/def ::native-query-table-refs.table-ref
-  [:map
-   {:closed true}
-   [:schema {:optional true} [:maybe :string]]
-   [:table :string]])
-
-(mr/def ::native-query-table-refs
-  [:set ::native-query-table-refs.table-ref])
-
-(defmulti native-query-table-refs
-  "Gets the raw table references from a native query without resolving them to IDs.
-
-  Unlike [[native-query-deps]] which looks up tables in the database to return IDs,
-  this method returns just the schema and table names as they appear in the query.
-  This is useful for workspace dependency tracking where referenced tables may not
-  exist yet.
-
-  `query` is a Lib `:metabase.lib.schema/native-only-query`; you can use
-  [[metabase.driver-api.core/raw-native-query]] to get the raw native query as needed.
-
-  The return value should match the `:metabase.driver/native-query-table-refs` schema."
-  {:changelog-test/ignore true :added "0.58.0" :arglists '([driver query])}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
 
 (defmulti native-result-metadata
   "Gets the result-metadata for a native query using static analysis (i.e., without actually
@@ -1488,6 +1848,158 @@
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
+(mr/def ::table-random-sample.options
+  "The options of [[table-random-sample]]:
+  - `:rows`: about how many rows to read.
+  - `:row-count`: the row count estimate of the table, or nil.
+  - `:truncation-size`: as for [[table-rows-sample]]."
+  [:map
+   {:closed true}
+   [:rows            {:optional true} pos-int?]
+   [:row-count       {:optional true} [:maybe :int]]
+   [:truncation-size {:optional true} [:maybe pos-int?]]])
+
+(mr/def ::table-random-sample.result
+  "A sample, as [[table-random-sample]] returns it."
+  [:map
+   {:closed true}
+   [:method   :keyword]
+   [:result   :any]
+   [:fraction {:optional true} [:maybe number?]]
+   [:runs     {:optional true} [:maybe :int]]])
+
+(defmulti table-random-sample
+  "Reduce, with `rff`, a sample of the rows of `fields` of `table` that is better than its first rows, and return a map
+  of how the sample was read and what the reduction returned:
+
+    {:method :block | :row | :first-rows | :unspecified, :fraction 0.004, :runs 200, :result <what rff returned>}
+
+  `:method` is an open set: `:block` and `:row` are better samples, `:first-rows` is what a driver reports when it
+  falls back for a table, and `:unspecified` is what [[table-rows-sample]] gives. `:fraction` and `:runs` are optional.
+
+  To decline for a table, for example a view, return `{:method :first-rows}` with no `:result`: sync then reads the
+  first rows with [[table-rows-sample]], outside the time limit of the better sample.
+
+  `opts` is `::table-random-sample.options`: `:rows`, about how many rows to read; `:row-count`, the row count
+  estimate of the table, or nil; and `:truncation-size`, as for [[table-rows-sample]].
+
+  Sync calls this only for a driver that supports `:table-random-sample`. [[table-rows-sample]] stays the fallback: sync uses it for a driver without the feature, and when
+  this method throws an Exception that is not a connection failure, returns a value that is not
+  `::table-random-sample.result`, or takes too long. An Error, an interrupt and a connection failure are rethrown."
+  {:arglists '([driver table fields rff opts]), :added "0.66.0"}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod table-random-sample ::driver
+  [driver table fields rff opts]
+  {:method :unspecified
+   :result (table-rows-sample driver table fields rff (perf/select-keys opts [:truncation-size]))})
+
+(mr/def ::table-statistics.options
+  "The options of [[table-statistics]].
+  - `:max-cost` is the cost the caller accepts: `:metadata`, catalog reads only, with no read of the table's data; or
+    `:scan`, which also allows reads of the table's data. A driver treats a cost it does not know as `:metadata`.
+  - `:want` names the parts the caller wants; with none named, it wants all. A driver spends no cost on a part not
+    wanted, and may still return it; it ignores a part it does not know.
+  - `:values-limit` is the most values a field's `:values` may have; without it, the driver uses 1,000, the most a
+    stored value list keeps. A driver gives no `:values` for a field with more."
+  [:map
+   {:closed true}
+   [:max-cost [:enum :metadata :scan]]
+   [:want {:optional true} [:set :keyword]]
+   [:values-limit {:optional true} ms/PositiveInt]])
+
+(mr/def ::table-statistics.kind
+  "How exact a part of an answer of [[table-statistics]] is: `:exact`; `:sampled`, which the database computed from a
+  sample of the rows, as Postgres `ANALYZE` does (not a sample that sync read); or `:estimate`."
+  [:enum :exact :sampled :estimate])
+
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (java.time.Instant/parse s)
+    true
+    (catch java.time.format.DateTimeParseException _
+      false)))
+
+(mr/def ::table-statistics.collected-at
+  "An ISO-8601 instant in UTC, with seconds, such as `2026-11-23T02:10:00Z`."
+  [:and
+   [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+   [:fn instant-string?]])
+
+(mr/def ::table-statistics.origin
+  "Where a part of an answer of [[table-statistics]] came from: `:source` `:catalog` or `:query`, its `:kind`, and,
+  if the database records it, `:collected-at`, the time the database collected the part."
+  [:map
+   {:closed true}
+   [:source [:enum :catalog :query]]
+   [:kind [:ref ::table-statistics.kind]]
+   [:collected-at {:optional true} [:maybe [:ref ::table-statistics.collected-at]]]])
+
+(mr/def ::table-statistics.fingerprint
+  "The part of a fingerprint that [[table-statistics]] gives: the global distinct count and nil fraction, and nothing
+  else."
+  [:map
+   {:closed true}
+   [:global {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint.global]]])
+
+(mr/def ::table-statistics.field
+  "The answer of [[table-statistics]] for one field; see `::table-statistics.result`."
+  [:map
+   {:closed true}
+   [:fingerprint {:optional true} [:ref ::table-statistics.fingerprint]]
+   [:values {:optional true} [:map
+                              {:closed true}
+                              [:complete? :boolean]
+                              [:declared? {:optional true} :boolean]
+                              [:values [:sequential [:ref ::mu/value]]]]]
+   [:origin [:ref ::table-statistics.origin]]
+   [:parts {:optional true} [:map-of :keyword [:ref ::table-statistics.origin]]]])
+
+(mr/def ::table-statistics.result
+  "An answer of [[table-statistics]], with only what the driver knows, so `{}` when it knows nothing.
+  `:row-count` is the table's estimated row count and its origin, like the `:estimated_row_count` of the tables of
+  [[describe-database]]. `:fields` is by Field id:
+  - `:fingerprint`, `{:global {:distinct-count n :nil% f}}` with the keys the database has; no other part of a
+    fingerprint is taken. `:distinct-count` counts NULL as a value, as a sample does; a driver whose catalog does not
+    count NULL (such as `pg_stats.n_distinct`) adds 1 when the field has NULLs.
+  - `:values`, the field's values in the form that a query of the column gives (an integer for an integer column, not
+    a string), at most `:values-limit`. `:complete? true` only when no value of the column is missing; a value can
+    have no rows, as a label of an enum type. `:declared? true` when they are the values the column can have, from its
+    type, not the values the database saw.
+  - `:origin`, where the field's parts came from, and `:parts`, by part, for a part with another origin."
+  [:map
+   {:closed true}
+   [:row-count {:optional true} [:map
+                                 {:closed true}
+                                 [:value [:int {:min 0}]]
+                                 [:origin [:ref ::table-statistics.origin]]]]
+   [:fields {:optional true}
+    [:map-of :metabase.lib.schema.id/field [:ref ::table-statistics.field]]]])
+
+(defmulti table-statistics
+  "What the database of `driver` knows about `table` and its `fields`, at a cost no higher than `(:max-cost opts)`; see
+  `::table-statistics.options` and `::table-statistics.result`. `database` is Lib metadata; `table` and `fields` are
+  Toucan instances, as for [[table-rows-sample]].
+
+  The driver returns the parts it has and omits the rest, and sync fills the gaps from a sample. Of a fingerprint, only
+  the global distinct count and nil fraction are taken. Each part states its origin. A driver fills each part from the
+  source that is cheapest for its engine, for example `pg_stats` on Postgres. Declared value lists, such as the labels
+  of an enum type, come as `:values` with `:complete? true`, which must be the truth, and `:declared? true`. When the
+  driver cannot answer, it returns `{}`. When it throws, sync goes on without the answer, unless the throw is an Error
+  or an interrupt.
+
+  The default knows nothing and returns `{}`. Sync calls this only for a driver that supports `:table-statistics`."
+  {:arglists '([driver database table fields opts]), :added "0.66.0"}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod table-statistics ::driver
+  [_driver _database _table _fields _opts]
+  {})
+
 ;;; TODO (Cam 2026-05-04) -- this is JDBC-specific, should be moved to [[metabase.driver.sql-jdbc]] or one of its
 ;;; sub-namespaces
 (defmulti set-role!
@@ -1501,6 +2013,7 @@
 ;;; |                                                    Upload                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *insert-chunk-rows*
   "The number of rows to insert at a time when uploading data to a database. This can be bound for testing purposes."
   nil)
@@ -1542,6 +2055,133 @@
   {:added "0.58.0", :arglists '([driver database-id schema table-name index-name column-names & args])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                          Indexes (Index Manager)                                               |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+;; "Index" is used in the broad sense here: anything that shapes the physical layout of a transform's target table.
+;; Postgres/MySQL use real indexes, Snowflake/BigQuery clustering keys, Redshift sort/dist keys.
+
+(mr/def ::index-field
+  "One form field describing how to request an index: the same shape as a [[connection-properties]] descriptor, plus a
+  `:columns` type for the indexed columns."
+  [:map
+   ;; key written into the structured request body, e.g. "unique"
+   [:name :string]
+   ;; deferred-i18n label (or string)
+   [:display-name :any]
+   ;; deferred-i18n user facing description
+   [:description {:optional true} :any]
+   [:type [:enum :string :boolean :select :integer :columns]]
+   [:required {:optional true} :boolean]
+   ;; `:columns` only: whether per-column asc/desc is offered
+   [:directions {:optional true} :boolean]
+   ;; `:select` only: choices, each `:value` an enum value of the kind's `::index-structured` branch
+   [:options {:optional true} [:sequential [:map
+                                            [:name :any]
+                                            [:value :string]]]]])
+
+(mr/def ::index-method
+  "Metadata for one index kind a driver supports."
+  [:map
+   ;; deferred-i18n label for the index kind, e.g. "B-Tree" (localizable, so drivers own it rather than the FE)
+   [:display-name :any]
+   ;; deferred-i18n description of when to use this kind
+   [:description {:optional true} :any]
+   ;; :standalone = created by a separate statement after the table; :inline = part of the CREATE TABLE
+   [:lifecycle [:enum :standalone :inline]]
+   [:fields [:sequential [:ref ::index-field]]]])
+
+(mr/def ::supported-index-methods
+  "Return shape of [[supported-index-methods]]: index-kind -> metadata."
+  [:map-of :keyword [:ref ::index-method]])
+
+(defmulti supported-index-methods
+  "Return the index methods this driver supports for transform target tables, as a map of `index-kind` -> metadata
+  matching `::supported-index-methods`. Defaults to `{}` for drivers with no index support."
+  {:added "0.64.0", :arglists '([driver database])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod supported-index-methods :default
+  [_driver _database]
+  {})
+
+(defmulti compile-create-index
+  "Render a `:standalone` index into the DDL statement(s) that create it on the existing `table` in `schema`.
+  `structured` is the index description, e.g. `{:kind :btree, :name \"foo_bar\", :columns [{:name \"bar\"}]}`; it may
+  also carry `:unique` and `:if-not-exists` booleans. The index's `:name` is rendered verbatim as the physical name.
+
+  Returns a vector of `[sql-string & params]` queries suitable for [[execute-raw-queries!]]."
+  {:added "0.64.0", :arglists '([driver schema table structured])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti refresh-table-stats!
+  "Refresh the database's table statistics (e.g. `ANALYZE`) for `table` after a transform run materializes it, so
+  query planners see fresh stats. Defaults to a no-op."
+  {:added "0.63.0", :arglists '([driver database schema table transform-type])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod refresh-table-stats! :default
+  [_driver _database _schema _table _transform-type]
+  nil)
+
+(mr/def ::table-index
+  "One physical index from [[fetch-table-indexes]], normalized into a cross-driver shape."
+  [:map
+   {:closed true}
+   ;; the physical index name, or nil for an unnamed inline key
+   [:name              [:maybe :string]]
+   ;; cross-driver category: :btree / :skip-index / :order-by / :sortkey
+   [:kind              :keyword]
+   ;; warehouse-native type/method: btree/gin/... (PG), minmax/set/... (CH skip-index), compound/interleaved
+   ;; (Redshift sortkey); nil for a ClickHouse ORDER BY
+   [:access-method     [:maybe :string]]
+   [:is-unique         :boolean]
+   [:is-primary        :boolean]
+   [:is-valid          :boolean]
+   ;; key columns in index order; an expression column carries its expression text (e.g. "lower(email)"). never nil:
+   ;; drivers fall back to the catalog's expression text rather than emit a missing name.
+   [:key-columns       [:sequential :string]]
+   ;; non-key INCLUDE / covering columns. nil-tolerant unlike :key-columns, since these aren't backfilled.
+   [:include-columns   [:sequential [:maybe :string]]]
+   ;; the WHERE clause of a partial index, else nil
+   [:partial-predicate [:maybe :string]]
+   ;; the catalog's own DDL/clause, the most faithful representation
+   [:definition        [:maybe :string]]])
+
+(mr/def ::fetch-table-indexes.result
+  [:sequential [:ref ::table-index]])
+
+(defmulti fetch-table-indexes
+  "Fetch the physical indexes on `table` in `schema` of `database`, one normalized map per catalog index, matching
+  `::fetch-table-indexes.result`. Inline sort keys (ClickHouse `ORDER BY`, Redshift `SORTKEY`) have `:name nil`.
+
+  Distinct from the sync-side [[describe-table-indexes]]/[[describe-indexes]], which capture only single-column indexes
+  to flag fields as indexed; this returns full physical detail (uniqueness, partial predicate, INCLUDE columns, key
+  order, raw DDL)."
+  {:added "0.64.0", :arglists '([driver database schema table])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod fetch-table-indexes :default
+  [driver _database _schema _table]
+  (throw (ex-info (format "fetch-table-indexes is not implemented for driver %s" driver)
+                  {:driver driver})))
+
+(defmulti humanize-index-error-message
+  "Trim `message`, from an exception an index operation raised ([[fetch-table-indexes]] or the DDL from
+  [[compile-create-index]]), for display to the user. The default returns it unchanged."
+  {:added "0.64.0", :arglists '([driver message])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod humanize-index-error-message :default
+  [_driver message]
+  message)
 
 (defmulti drop-table!
   "Drop a table named `table-name`. If the table doesn't exist it will not be dropped. `table-name` may be qualified
@@ -1793,7 +2433,10 @@
 
    Either:
    (1) role is null, corresponding to the privileges of the DB connection's current user
-   (2) role is not null, corresponding to the privileges of the role"
+   (2) role is not null, corresponding to the privileges of the role
+
+   An implementation may honor the option `:timeout-seconds`, the longest that each statement it sends may run; the
+   Postgres, SQL Server and Oracle implementations do."
   {:added "0.48.0", :arglists '([driver database & args])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -1866,19 +2509,51 @@
 ;;; |                                           Workspace Isolation                                                  |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defmulti workspace-isolation-details
+  "Compute the isolation resource descriptors for `workspace` without touching the
+   warehouse. Returns a map with:
+
+   - :schema           - The name of the isolated schema/database to create
+   - :database_details - Connection details (user, password, etc.) for the isolated user
+
+   Names are deterministic (workspace id + instance slug), but generated credentials
+   are random per call — callers must compute this once, merge it into the workspace
+   map they pass to [[init-workspace-isolation!]]/[[grant-workspace-read-access!]]/
+   [[destroy-workspace-isolation!]], and persist `:database_details` themselves.
+   Computing details before init is what makes cleanup of a partially-failed init
+   possible: destroy can run with the same map even when init never returned.
+
+   Implementations must be pure computation — no warehouse connections or mutations.
+   Reading the database's connection details (e.g. for a bound catalog) is fine;
+   callers bind [[metabase.driver.connection/with-admin-connection]] so those resolve
+   against the `:admin-details` overlay when configured."
+  {:added "0.64.0" :arglists '([driver database workspace])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
 (defmulti init-workspace-isolation!
   "Initialize database isolation for a workspace. Creates an isolated schema/database,
    user credentials, and grants appropriate permissions for the workspace to operate
    within its own namespace.
 
-   Returns a map with:
-   - :schema           - The name of the isolated schema/database created
-   - :database_details - Connection details (user, password, etc.) for the isolated user
+   `workspace` must already carry `:schema` and `:database_details` — the output of
+   [[workspace-isolation-details]] merged over the workspace map. Implementations
+   create resources with exactly those identifiers/credentials and must not generate
+   names or passwords themselves.
 
    Implementations should:
-   - Create an isolated schema or database for the workspace
-   - Create a user with credentials that can only access that schema
+   - Create the `:schema` isolated schema or database for the workspace
+   - Create the `:database_details` user, with credentials that can only access that schema
    - Grant appropriate permissions (CREATE, INSERT, SELECT, etc.) on the isolated schema
+
+   The return value is unspecified; callers should persist the precomputed details,
+   not anything returned from here.
+
+   An implementation may throw `ex-info` with `:workspace/cleanup? false` in its data
+   when the failed init left nothing behind, or when it refused a user that was
+   already there, which may belong to another parent. The caller must not run
+   [[destroy-workspace-isolation!]] for this workspace after that error. The
+   `:status-code` in the error is the driver's.
 
    This is an enterprise feature. Drivers must also return true for
    (database-supports? driver :workspace database) to indicate support.
@@ -1897,6 +2572,12 @@
    This includes dropping schemas/databases, users, roles, and any other
    resources created by init-workspace-isolation!.
 
+   `workspace` carries `:schema` and `:database_details` — either the persisted
+   values from provisioning, or freshly computed via [[workspace-isolation-details]]
+   when nothing was persisted (crashed init). Implementations read identifiers from
+   the map rather than recomputing them, and must not rely on `:password` matching
+   what's on the warehouse (a recomputed password never does).
+
    Should be called when deleting a workspace. Implementations should be
    idempotent - calling on an already-destroyed workspace should not error.
 
@@ -1908,7 +2589,7 @@
 
 (defmulti grant-workspace-read-access!
   "Grant read access on the workspace's input namespaces to the workspace's isolated
-   user/role. `input` is a sequence of `::table-namespace` maps `[{:db ?, :schema ?}]`
+   user/role. `input` is a sequence of `{:db ?, :schema ?}` maps
    identifying the namespaces to grant access to. Granularity is per-namespace
    (schema-wide / database-wide); per-table grants are not supported.
 
@@ -1927,32 +2608,39 @@
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
-(defmulti check-isolation-permissions
-  "Check if database connection has sufficient permissions for workspace isolation.
+(defmulti revoke-workspace-read-access!
+  "Revoke the read access that [[grant-workspace-read-access!]] gave the workspace's isolated user/role on each
+   schema in `schemas`, a sequence of schema-name strings (database names on ClickHouse), each as the warehouse resolves
+   it. The workspace's output schema is never among them, and its privileges there stay.
 
-   Rather than directly checking permissions, this method performs the actual isolation
-   operations (init workspace, grant access, destroy resources) in a test workspace
-   because:
+   Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error.
 
-   1. Some databases don't provide reliable APIs to check permissions a priori.
-   2. Keeping static permission checks in sync with the actual operations is error-prone.
-   3. A database user might have the necessary workspace permissions even if they
-      lack the introspection permissions to query permission tables.
+   On return, no permission granted to the user itself reads `schemas`, whoever granted it: none on the schemas, on
+   their objects or columns, or on the whole database. Revoke each such permission, or report it: when one survives
+   its REVOKE, for example one another role made, or is one the implementation does not revoke, such as CONTROL on the
+   whole database, throw an `ex-info` with `:status-code 412` that names it, rather than return. Out of scope, as for
+   [[grant-workspace-read-access!]]: what the user reads through a role it is a member of, through PUBLIC, through a
+   server-level permission of its login, through an object it owns, or through a view or routine in a schema it keeps,
+   and a permission that lets the user give itself access, such as ALTER on a role.
 
-   Isolation operations run in a transaction that is always rolled back (for databases
-   that support transactional DDL), or are manually cleaned up immediately after testing
-   (for databases where transactions don't work, like BigQuery).
+   Refuse with an `ex-info` carrying a `:status-code`, and an `:error-code` when the caller should tell the refusal
+   apart, when revoking would break something outside the workspace, or when it cannot revoke every grant on the
+   schemas. The refusal's message says whether the revokes that ran before it stay. Postgres rolls them back; Redshift
+   and SQL Server keep them; ClickHouse keeps them unless its message says that it granted them back.
 
-   `test-table` is an optional {:schema ... :name ...} map used to test GRANT SELECT.
-   If nil, the grant test is skipped.
+   The `:default` method refuses with 400 and changes nothing.
 
-   Returns nil on success, or an error message string on failure.
-
-   Default :sql-jdbc implementation tests CREATE SCHEMA, CREATE USER, GRANT, and DROP.
-   Drivers can override for database-specific syntax."
-  {:added "0.59.0" :arglists '([driver database test-table])}
+   Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
+   bind [[metabase.driver.connection/with-admin-connection]] before invoking."
+  {:added "0.66.0" :arglists '([driver database workspace schemas])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(defmethod revoke-workspace-read-access! :default
+  [driver _database _workspace _schemas]
+  (throw (ex-info (format "The %s driver cannot remove input schemas from a workspace. Nothing was changed."
+                          (name driver))
+                  {:status-code 400})))
 
 (defmulti validate-impersonated-query
   "Validates a query for impersonation. Returns the query if it is valid and throws otherwise."

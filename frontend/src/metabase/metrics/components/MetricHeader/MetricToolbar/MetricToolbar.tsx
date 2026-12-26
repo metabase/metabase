@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { push } from "react-router-redux";
 import { c, t } from "ttag";
 
 import {
@@ -8,31 +7,32 @@ import {
   useListBookmarksQuery,
   useListNotificationsQuery,
 } from "metabase/api";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
-import { canAccessDataStudio as canAccessDataStudioSelector } from "metabase/data-studio/selectors";
+import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
+import { canAccessDataStudio as canAccessDataStudioSelector } from "metabase/common/data-studio/selectors";
+import type { MetricUrls } from "metabase/common/metrics/types";
+import { canManageSubscriptions as canManageSubscriptionsSelector } from "metabase/current-user";
+import {
+  useMetadataProvider,
+  useQuestionFromCard,
+} from "metabase/metadata-store";
 import { QuestionAlertListModal } from "metabase/notifications/modals/QuestionAlertListModal";
 import {
   PLUGIN_AUDIT,
   PLUGIN_CACHING,
-  PLUGIN_LIBRARY,
-  PLUGIN_MODERATION,
+  PLUGIN_CONTENT_VERIFICATION,
 } from "metabase/plugins";
 import { ArchiveCardModal } from "metabase/questions/components/ArchiveCardModal";
 import { CardCopyModal } from "metabase/questions/components/CardCopyModal";
 import { MoveCardModal } from "metabase/questions/components/MoveCardModal";
 import { useDispatch, useSelector } from "metabase/redux";
 import { openUrl } from "metabase/redux/app";
-import { getMetadata } from "metabase/selectors/metadata";
-import { canManageSubscriptions as canManageSubscriptionsSelector } from "metabase/selectors/user";
-import { ActionIcon, Icon, Menu } from "metabase/ui";
+import { useNavigate } from "metabase/router";
+import { Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
-import Question from "metabase-lib/v1/Question";
 import type { Card } from "metabase-types/api";
-
-import type { MetricUrls } from "../../../types";
-
-import S from "./MetricToolbar.module.css";
 
 type MetricModalType =
   | "move"
@@ -85,7 +85,8 @@ function MetricToolbarButtons({
   showDataStudioLink: showDataStudioLinkProp,
   onOpenModal,
 }: MetricToolbarButtonsProps) {
-  const metadata = useSelector(getMetadata);
+  const metadataProvider = useMetadataProvider(card.dataset_query.database);
+  const question = useQuestionFromCard(card);
   const canManageSubscriptions = useSelector(canManageSubscriptionsSelector);
   const { data: bookmarks = [] } = useListBookmarksQuery();
   const { data: questionNotifications, isLoading: isNotificationsLoading } =
@@ -95,8 +96,9 @@ function MetricToolbarButtons({
     });
   const [createBookmark] = useCreateBookmarkMutation();
   const [deleteBookmark] = useDeleteBookmarkMutation();
-  const moderationMenuItems = PLUGIN_MODERATION.useCardMenuItems(card);
-  const query = Lib.fromJsQueryAndMetadata(metadata, card.dataset_query);
+  const moderationMenuItems =
+    PLUGIN_CONTENT_VERIFICATION.useCardMenuItems(card);
+  const query = Lib.fromJsQuery(metadataProvider, card.dataset_query);
   const queryInfo = Lib.queryDisplayInfo(query);
 
   const isBookmarked = bookmarks.some(
@@ -109,25 +111,18 @@ function MetricToolbarButtons({
 
   const showDataStudioLink =
     showDataStudioLinkProp &&
-    PLUGIN_LIBRARY.isLibraryCollectionType(card.collection?.type) &&
+    isLibraryRootOrSubCollection({ type: card.collection?.type }) &&
     canAccessDataStudio;
 
   const isCacheableQuestion =
     card.can_write &&
     PLUGIN_CACHING.isGranularCachingEnabled() &&
-    PLUGIN_CACHING.hasQuestionCacheSection(new Question(card));
+    PLUGIN_CACHING.hasQuestionCacheSection(question);
 
   return (
-    <Menu position="bottom-end">
+    <Menu>
       <Menu.Target>
-        <ActionIcon
-          variant="default"
-          size="lg"
-          className={S.moreOptionsButton}
-          aria-label={t`More options`}
-        >
-          <Icon name="ellipsis" />
-        </ActionIcon>
+        <MoreMenuButton aria-label={t`More options`} />
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Item
@@ -197,7 +192,7 @@ function MetricToolbarButtons({
             <Menu.Divider role="separator" />
             <Menu.Item
               leftSection={<Icon name="grid_bordered" />}
-              onClick={() => dispatch(openUrl(Urls.dataStudioMetric(card.id)))}
+              onClick={() => dispatch(openUrl(Urls.dataStudioMetric(card)))}
             >
               {t`Open in Data Studio`}
             </Menu.Item>
@@ -234,10 +229,11 @@ interface MetricModalProps {
 }
 
 function MetricModal({ card, urls, modalType, onClose }: MetricModalProps) {
-  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const question = useQuestionFromCard(card);
 
   const handleCopy = (newCard: Card) => {
-    dispatch(push(urls.about(newCard.id)));
+    navigate(urls.about(newCard));
   };
 
   switch (modalType) {
@@ -254,16 +250,11 @@ function MetricModal({ card, urls, modalType, onClose }: MetricModalProps) {
         <AddToDashSelectDashModal
           card={card}
           onClose={onClose}
-          onChangeLocation={(location) => dispatch(push(location))}
+          onChangeLocation={(location) => navigate(location)}
         />
       );
     case "alert":
-      return (
-        <QuestionAlertListModal
-          question={new Question(card)}
-          onClose={onClose}
-        />
-      );
+      return <QuestionAlertListModal question={question} onClose={onClose} />;
     case "caching":
       return (
         <PLUGIN_CACHING.MetricCachingModal

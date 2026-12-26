@@ -33,6 +33,12 @@
   [^Integer id]
   (format "/question/%d" id))
 
+(defn metric-path
+  "Relative frontend path for a metric `Card` with ID, e.g. \"/metric/10\" — metrics have their own
+   page, not the question query builder."
+  [^Integer id]
+  (format "/metric/%d" id))
+
 (defn dashboard-url
   "Return an appropriate URL for a `Dashboard` with ID.
 
@@ -61,6 +67,7 @@
   [^Integer id]
   (str (site-url) (card-path id)))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *dashcard-parameters*
   "Bind dashboard parameters for dashcard deeplinked urls"
   {})
@@ -92,16 +99,6 @@
   [^Integer db-id ^Integer table-id]
   (format "%s/question?db=%d&table=%d" (site-url) db-id table-id))
 
-(defn public-card-prefix
-  "URL prefix for a public Cards. Get the complete URL by adding the UUID to the end."
-  []
-  (str (site-url) "/public/question/"))
-
-(defn public-dashboard-prefix
-  "URL prefix for a public Dashboards. Get the complete URL by adding the UUID to the end."
-  []
-  (str (site-url) "/public/dashboard/"))
-
 (defn notification-management-url
   "URL for the notification management page in account settings."
   []
@@ -112,17 +109,22 @@
   []
   (str (site-url) "/unsubscribe"))
 
+(defn collection-path
+  "Relative frontend path for a `Collection` with ID, or nil for root, e.g. \"/collection/10\"."
+  [collection-id-or-nil]
+  (format "/collection/%s" (or collection-id-or-nil "root")))
+
 (defn collection-url
   "Return an appropriate URL for a `Collection` with ID or nil for root.
      (collection-url 10) -> \"http://localhost:3000/collection/10\"
      (collection-url nil) -> \"http://localhost:3000/collection/root\""
   [collection-id-or-nil]
-  (format "%s/collection/%s" (site-url) (or collection-id-or-nil "root")))
+  (str (site-url) (collection-path collection-id-or-nil)))
 
 (defn tools-caching-details-url
   "Return an appropriate URL for linking to caching log details."
   [^Integer persisted-info-id]
-  (format "%s/admin/tools/model-caching/%d" (site-url) persisted-info-id))
+  (format "%s/monitor/model-persistence-log/%d" (site-url) persisted-info-id))
 
 (defn transform-job-url
   "URL for a transform job."
@@ -133,6 +135,26 @@
   "URL for a transform's run tab."
   [transform-id]
   (format "%s/data-studio/transforms/%s/run" (site-url) transform-id))
+
+(defn document-path
+  "Relative path for a document"
+  [^Integer id]
+  (format "/document/%d" id))
+
+(defn document-url
+  "URL for a document"
+  [^Integer id]
+  (str (site-url) (document-path id)))
+
+(defn exploration-path
+  "Relative path for an exploration"
+  [^Integer id]
+  (format "/question/research/%d" id))
+
+(defn exploration-url
+  "URL for an exploration"
+  [^Integer id]
+  (str (site-url) (exploration-path id)))
 
 (defn security-center-url
   "Url for the Security Center"

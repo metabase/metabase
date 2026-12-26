@@ -8,7 +8,6 @@
                                   :display
                                   :archived
                                   :collection_id
-                                  :collection_preview
                                   :collection_position
                                   :query_type
                                   :dataset
@@ -24,7 +23,6 @@
                                   :dataset_query
                                   :result_metadata
                                   :visualization_settings
-                                  :card_schema
                                   :serdes/meta]
  [:Card :dataset_query]          []
  [:Card :visualization_settings] []

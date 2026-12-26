@@ -1,50 +1,108 @@
 ---
-title: Line charts, bar charts, and area charts
+title: Line, bar, area, and row charts
+summary: Pick between line, bar, area, row, and combo charts to show change over time or compare values across categories, and learn the settings for each.
 redirect_from:
   - /docs/latest/questions/visualizations/line-bar-and-area-charts
+  - /docs/latest/questions/sharing/visualizations/combo-chart
+  - /docs/latest/questions/visualizations/combo-chart
 ---
 
-# Line charts, bar charts, and area charts
+# Line, bar, area, and row charts
 
-They're pretty useful.
+Line, bar, and area charts plot values across an x-axis. Row charts are bar charts turned on their side. Pick the type that matches what you want to show:
+
+- **Line chart**: Show how a number changes over time. Use a line chart when you have many x-axis values, since lines stay readable where bars become crowded.
+- **Bar chart**: Compare values across categories, or a smaller number of values over time. Bar charts make individual values easier to read and compare than line charts.
+- **Area chart**: Show how much each series contributes to a total over time. Stack the areas to see the total across series as well as the individual series.
+- **Row chart**: Compare values across categories with long names or many possible values, like vendors or product titles. Horizontal bars leave room for labels that would get cut off or crowded on a bar chart's x-axis.
+
+You can set the display type separately for each series on a chart. A single chart that mixes types is a [combo chart](#combo-charts).
 
 ## Line charts
 
-**Line charts** are best for displaying the trend of a number over time, especially when you have lots of x-axis values. For more, check out our [Guide to line charts](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/visualization/line-charts) and [Time series analysis](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/time-series) tutorials.
+**Line charts** are best for displaying the trend of a number over time, especially when you have lots of x-axis values.
 
-![Trend lines](../images/goal-line.png)
+Line charts also work for non-time sequences, like steps in a workflow. Set the [x-axis scale](./visualization-settings/axes.md#scale-x-axis) to **Ordinal**.
+
+On a dashboard, pair a line chart with a [trend chart](./trend.md) to make the latest value easy to read.
+
+### Filter out incomplete time periods
+
+If your data includes the current period, a time series can end in a misleading drop, because the most recent day, week, or month only has partial data. To avoid this, add a filter on your date column and turn off the option to include the current period.
 
 ## Bar charts
 
-![Bar chart](../images/bar.png)
+![Bar chart](https://cdn.metabase.com/docs/77d69ed763b97a37d4c9cee6c8795a7919167746ffacde962a976a988e60139a/bar.png)
 
-If you're trying to group a number by a column that has a lot of possible values, like a Vendor or Product Title field, try visualizing it as a **row chart**. Metabase will show you the bars in descending order of size, with a final bar at the bottom for items that didn't fit.
+{% include youtube.html id='dp2oeGbBRuA' %}
 
-![Row chart](../images/row.png)
+If you're grouping by a column with a lot of possible values, or values with long names, try a [row chart](#row-charts).
 
-If you have a bar chart like Count of Users by Age, where the x-axis is a number, you'll get a special kind of chart called a **[histogram](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/visualization/histograms)**, where each bar represents a range of values (called a "bin"). Note that Metabase will automatically bin your results any time you use a number as a grouping, even if you aren't viewing a bar chart. Questions that use latitude and longitude will also get binned automatically.
+### Histograms
 
-## Combo line and bar charts
+A bar chart grouped by a number is a histogram. Where a regular bar chart compares categories, a histogram shows the distribution of values across a continuous range. Each bar covers a range of values, called a bin, and its height represents the count of records in that bin.
 
-See [Combo charts](./combo-chart.md).
+To change the number of bins, see [summarizing and grouping](../query-builder/summarizing-and-grouping.md).
 
-## Histograms
+Metabase sets the x-axis scale to **Histogram** automatically, so the bars sit flush against each other to show a continuous range.
 
-![Histogram](../images/histogram.png)
-
-By default, Metabase will automatically choose a good way to bin your results. But you can change how many bins your result has, or turn the binning off entirely, by clicking on the area to the right of the column you're grouping by:
-
-![Binning options](../images/histogram-bins.png)
+![Histogram](https://cdn.metabase.com/docs/47263a46303685db6b76e6d4ab01ce87629a60819d3c815fd9b2839328bbba24/histogram.png)
 
 ## Area charts
 
-**Area charts** are useful when comparing the proportions of two metrics over time. Both bar and area charts can be stacked.
+**Area charts** are line charts with the area under each line filled in. [Stack them](./visualization-settings/series.md#stack-rows-bars-or-areas) to compare how much each series contributes to a total.
 
-![Stacked area chart](../images/area.png)
+![Four series stacked in an area chart](https://cdn.metabase.com/docs/68285fc86a09537a72d8c24bb5edfc16ca49639a99c2f4651be66ebcd374e031/area.png)
 
-## Settings for line, bar, and area charts
+## Row charts
 
-These three charting types have similar options, which are broken up into the following tabs. You can access these chart settings by clicking the **gear** icon in the lower left of the chart.
+**Row charts** display bars horizontally, with one row for each value of the column you group by. Use a row chart when you're grouping by a column with a lot of possible values, like a Vendor or Product Title field, or with long values that would get crowded or cut off under a vertical bar chart.
+
+![Row chart](https://cdn.metabase.com/docs/6abe810b3520c0e95f2bebfa1f4dd71de4d0c85b27a73236c61fd07b72626d1a/row.png)
+
+Rows appear in the same order as your query results, with the first result at the top. To put the largest values at the top, edit your query to sort the result by the metric (e.g. by Count) in descending order.
+
+If Metabase can't fit all the rows on the screen or on the dashboard card, it will combine the remaining rows into a final **Other** row at the bottom. You can hover over the **Other** row to see the data that goes into it.
+
+Metabase always adds up the values in the Other row, even when your metric is an average, minimum, maximum, or another calculation that doesn't make sense to add. If you use one of those, make the card tall enough to show every row, or filter your question to fewer categories. You can also limit the number of rows by adding a [row limit](../query-builder/editor.md#setting-a-row-limit) to your query.
+
+### Row chart limitations
+
+Some chart settings aren't available on row charts:
+
+- **Mixing lines or areas with bars.** Every series on a row chart displays as bars, so you can't turn a row chart into a [combo chart](#combo-charts).
+- **Putting each series in its own panel.** The [Stack series](./visualization-settings/series.md#put-each-series-in-its-own-panel) setting isn't available.
+- **Trend lines.** You can't add a [trend line](./visualization-settings/trend-lines.md) to show the general direction of your data.
+- **A second value axis.** All series share one value axis. You can't move a series to its own axis, or have Metabase add an axis when series have very different ranges. See [Use dual y-axes](./visualization-settings/axes.md#use-dual-y-axes).
+- **Showing only some value labels.** When you turn on [values on data points](./visualization-settings/series.md#show-values-on-data-points), Metabase labels every bar. It can't pick a subset of labels to keep the chart legible.
+- **Value labels on charts stacked to 100%.** When **Stacking** is set to **Stack - 100%**, the option to show values is hidden.
+- **Labels for each segment of a stacked bar.** On a stacked row chart, Metabase labels only the total for each row, not the segment for each series.
+- **Time-based or numeric category axes.** Each value of the column you group by gets its own row, in the order of your results, even when you group by a date or a number.
+- **Compacting or rotating category labels.** You can only show or hide the labels on the y-axis.
+- **Setting the number of tick marks** on the value axis is not supported.
+- **Selecting a range to filter.** On line, bar, and area charts, you can drag across the chart to filter the results to that range. Row charts don't support this.
+
+## Combo charts
+
+Combo charts let you combine bars and lines (or areas) on the same chart. Use a combo chart to plot two metrics with very different ranges, like order count against total revenue.
+
+By default, Metabase displays one series as a line and another as a bar. To set the display type or color for each series, see [series settings](./visualization-settings/series.md#change-the-display-type-for-a-series).
+
+![A combo chart with a bar series and a line series](https://cdn.metabase.com/docs/2961f1c52bc3f1f3ffe6f5940f6b90251767e3b88d8eebc65565fb30bc579853/combo-chart.png)
+
+To use a combo chart, your question must have either:
+
+- Two or more metrics in the **Summarize** section, with one or two groupings.
+
+  ![Two metrics with one grouping](https://cdn.metabase.com/docs/d9e27d9c12fbe26d7313a7c126908742b99c743cbf7bbbc4e0d41e9f07556e9e/combo-chart-data-1.png)
+
+- One metric with two groupings.
+
+  ![One metric with two groupings](https://cdn.metabase.com/docs/33feba1078619bced7ec49aabf82435c5169f978165f4420fa4b2d74b1e65f51/combo-chart-data-2.png)
+
+## Settings for line, bar, area, and row charts
+
+To open the chart settings, click the **gear** icon in the lower left of the chart. Settings are split across three tabs:
 
 - [Data settings](#data-settings)
 - [Display settings](#display-settings)
@@ -52,135 +110,29 @@ These three charting types have similar options, which are broken up into the fo
 
 ## Data settings
 
-Here you can configure settings for how the data is displayed.
-
-For each series on the chart, you can:
-
-- Whether to show or hide the series.
-- Determine how to display the series: as a line, bar, or area chart.
-- Determine the order Metabase displays the series in the chart's legend.
-
-### Line chart and Area chart options
-
-![Line chart options](../images/line-options.png)
-
-- Line color
-- Line shape
-- Line style
-- Line size: Small, Medium, or Large
-- Whether to show dots on the lines (the dots represent the actual data points plotted on the chart)
-- Whether to show values for the series. This option is only available if you've toggled on [Show value on data points](#values-on-data-points).
-- How to replace missing values: Zero, Nothing (just a break in the line), or Linear interpolated
-
-You can also rearrange series (which determines their order in the chart's legend).
-
-### Bar chart options
-
-For bar charts, you can configure:
-
-- Bar color
-- Y-axis position (which side of the chart to display the y-axis labels)
+In the **Data** tab, you can show, hide, and reorder the chart's series, and set options for each series, like its color, display type, line style, and y-axis position. See [Series and display settings](./visualization-settings/series.md).
 
 ## Display settings
 
-Here you set things like:
+Use the **Display** tab to set:
 
-- [Goal line](#goal-lines)
-- [Stack a bar chart](#stacked-bar-chart)
-- [Stack series](#stack-series)
-- [Whether to show values on data points](#values-on-data-points)
-
-### Goal lines
-
-![Goal line on chart](../images/goal-line.png)
-
-Goal lines can be used in conjunction with [alerts](../alerts.md) to send an email or a Slack message when your metric crosses this line.
-
-### Trend lines
-
-**Trend lines** are another useful option for line, area, bar, and scatter charts. If you have a question where you're grouping by a time field, open up the visualization settings and turn the **Show trend line** toggle on to display a trend line. Metabase will choose the best type of line to fit to the trend of your series. Trend lines will even work if you have multiple metrics selected in your summary. But trend lines won't work if you have any groupings beyond the one time field.
-
-![Trend lines](../images/trend-lines.png)
-
-### Stacked bar chart
-
-If you have multiple series, you can stack them on a bar chart.
-
-![Stacked bar chart](../images/stacked-bar-chart.png)
-
-As well as stack them as a percentage:
-
-![Stacked bar chart 100%](../images/stacked-100.png)
-
-### Stack series
-
-To stack series, one chart on top of the other, your query must include **either**:
-
-**Multiple breakouts**: at least two entries in the grouping block in the query builder or `GROUP BY` clause in SQL.
-
-OR
-
-**Multiple metrics**: at least two entries in the summarize block, or two aggregation functions in the `SELECT` statement.
-
-![Stacked series](../images/stacked-series.png)
-
-You can mix and match bar, line, and areas in stacked series - select the right visualization type for each series in the **Data** tab:
-
-![Stacked series mixed types](../images/stacked-series-mix.png)
-
-### Values on data points
-
-You can show some values (Metabase will pick some values to make the chart more legible), all values, or no values.
-
-If you toggle on values on data points, you can toggle values for individual series on the [Data](#data-settings) tab of the chart's settings. For example, if you have four series, and only want to display values for one of the series.
-
-### Autoformatting
-
-For displaying numbers on the chart, Metabase can truncate the numbers to make the chart more legible. For example, Metabase will truncate 42,000 to 42K.
+- **Stacking**: Stack bars, areas, or rows on top of each other. See [Stack rows, bars or areas](./visualization-settings/series.md#stack-rows-bars-or-areas).
+- **Stack series**: Plot each series in its own panel. See [Put each series in its own panel](./visualization-settings/series.md#put-each-series-in-its-own-panel).
+- **Goal line**: Compare your data to a target. On line, bar, and area charts with a single metric, you can also get an alert when the data crosses the goal line. See [Goal lines](./visualization-settings/goal-lines.md).
+- **Trend line**: Show the general direction of a time series. See [Trend lines](./visualization-settings/trend-lines.md).
+- **Show values on data points**: Label the data points with their values, and choose how the labels are formatted. See [Show values on data points](./visualization-settings/series.md#show-values-on-data-points).
+- **Legend position**: Move or hide the legend. See [Chart legends](./visualization-settings/legend.md#move-or-hide-the-legend).
 
 ## Axes settings
 
-Here you'll find additional settings for configuring your x and y axes (as in axis, not battle axe).
-
-### X-axis
-
-- Show label (the label for the axis).
-- Rename the axis
-- Show line and marks
-- Scale: Timeseries or Ordinal.
-
-### Y-axis
-
-- Show label (the label for the axis).
-- Rename the axis
-- Split y-axis when necessary
-- Auto y-axis range. When not toggled on, you can set the y-axis range (its min and max values).
-- Scale: Linear, power, or log.
-- Show lines and marks
-- Unpin from zero. Allows you to "Zoom in" on charts with values well above zero. Here's an example (note the y-axis starts at 20,000):
-  ![y-axis unpinned from zero](../images/unpinned-from-zero-y-axis.png)
+In the **Axes** tab, you can label the axes, set the y-axis range, and pick a scale for each axis, like a log scale. Row charts have their axes swapped, with the categories on the y-axis. See [Chart axes](./visualization-settings/axes.md).
 
 ## Chart legend
 
-For charts with multiple series or breakouts, the chart legend displays the label and color of each series.
-
-![Legend](../images/legend.png)
-
-You can change the color and label for each series and reorder them in [data settings](#data-settings).
-
-You can use the legend to:
-
-- Highlight a series, by hovering over the name of the series in the legend.
-- Hide the series, by clicking on the color circle for the series.
-
-To permanently hide the series from the chart, use the [data settings](#data-settings).
-
-- Drill down to individual records for aggregated series, by clicking on the series name.
-
-Currently, you can't hide the legend or change its position on the chart.
+For charts with multiple series or breakouts, the legend displays the name and color of each series. You can use the legend to highlight, hide, or drill into a series. To move or hide the legend, set **Legend position** in the **Display** tab. See [Chart legends](./visualization-settings/legend.md).
 
 ## Further reading
 
-- [Guide to line charts](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/visualization/line-charts)
-- [Master the bar chart](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/visualization/bar-charts)
-- [Visualize your data as a histogram](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/visualization/histograms)
+- [Summarizing and grouping](../query-builder/summarizing-and-grouping.md)
+- [Formatting values on a chart](./visualization-settings/formatting.md)
+- [Trend charts](./trend.md)

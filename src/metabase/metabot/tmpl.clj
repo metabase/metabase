@@ -12,11 +12,17 @@
        (str/join "\n")))
 
 (defn code
-  "```{lang}\n{content}\n```"
+  "Render XML-escaped source code in a block with a fresh delimiter, or return nil for nil content."
   ([content] (code content nil))
   ([content lang]
    (when content
-     (str "```" (or lang "") "\n" content "\n```\n"))))
+     (let [tag     (str "code-" (random-uuid))
+           content (-> (str content)
+                       (str/replace "&" "&amp;")
+                       (str/replace "<" "&lt;")
+                       (str/replace ">" "&gt;"))]
+       (str "<" tag (when lang (str " language=\"" lang "\"")) ">\n"
+            content "\n</" tag ">\n")))))
 
 (defn field
   "`{label}: {value}` or `{label}:\n{value}` if multiline value or skip if no value"
@@ -27,9 +33,10 @@
     :else                      (str label ": " value "\n")))
 
 (defn link
-  "[{label}]({(join link)})"
+  "[{label}]({(join link)}); square brackets are stripped from the label — they
+  break markdown link parsing (the label can't contain `]`)"
   [label & bits]
-  (format "[%s](%s)" label (apply str bits)))
+  (format "[%s](%s)" (str/replace (str label) #"[\[\]]" "") (apply str bits)))
 
 (defn markdown-table
   "Render a sequence of maps as a markdown table.

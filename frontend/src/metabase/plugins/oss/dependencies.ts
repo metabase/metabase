@@ -2,7 +2,12 @@ import type { ComponentType, Context, ReactNode } from "react";
 import { createContext } from "react";
 
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
-import type { GetDependencyGraphRequest } from "metabase-types/api";
+import type {
+  DependencyGroupType,
+  GetDependencyGraphRequest,
+} from "metabase-types/api";
+
+import { definePluginSlot } from "../slot";
 
 // Types
 export type DependencyGraphPageContextType = {
@@ -10,13 +15,19 @@ export type DependencyGraphPageContextType = {
   defaultEntry?: any;
 };
 
+export type UseGetDependenciesCountOptions = {
+  excludedGroupTypes?: readonly DependencyGroupType[];
+};
+
 type DependenciesPlugin = {
   isEnabled: boolean;
   getDataStudioDependencyRoutes: () => ReactNode;
-  getDataStudioDependencyDiagnosticsRoutes: () => ReactNode;
   DependencyGraphPage: ComponentType;
   DependencyGraphPageContext: Context<DependencyGraphPageContextType>;
-  useGetDependenciesCount: (args: GetDependencyGraphRequest) => {
+  useGetDependenciesCount: (
+    args: GetDependencyGraphRequest,
+    options?: UseGetDependenciesCountOptions,
+  ) => {
     dependenciesCount: number;
     dependentsCount: number;
   };
@@ -25,7 +36,6 @@ type DependenciesPlugin = {
 const getDefaultPluginDependencies = (): DependenciesPlugin => ({
   isEnabled: false,
   getDataStudioDependencyRoutes: () => null,
-  getDataStudioDependencyDiagnosticsRoutes: () => null,
   DependencyGraphPage: PluginPlaceholder,
   DependencyGraphPageContext: createContext({}),
   useGetDependenciesCount: () => ({
@@ -34,11 +44,6 @@ const getDefaultPluginDependencies = (): DependenciesPlugin => ({
   }),
 });
 
-export const PLUGIN_DEPENDENCIES = getDefaultPluginDependencies();
-
-/**
- * @internal Do not call directly. Use the main reinitialize function from metabase/plugins instead.
- */
-export function reinitialize() {
-  Object.assign(PLUGIN_DEPENDENCIES, getDefaultPluginDependencies());
-}
+export const PLUGIN_DEPENDENCIES = definePluginSlot(
+  getDefaultPluginDependencies,
+);

@@ -1,8 +1,10 @@
 import { t } from "ttag";
 
-import { Box, Button, Ellipsified, Icon, Tooltip } from "metabase/ui";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
+import { Box, Button, Ellipsified, Flex, Icon, Tooltip } from "metabase/ui";
 import type {
   Field,
+  ModerationReviewStatus,
   VisualizationDisplay,
   VisualizerDataSource,
 } from "metabase-types/api";
@@ -13,6 +15,7 @@ export type Item = VisualizerDataSource & {
   notRecommended?: boolean;
   display: VisualizationDisplay | null;
   result_metadata?: Field[];
+  moderated_status?: ModerationReviewStatus;
 };
 
 interface DatasetsListItemProps {
@@ -28,11 +31,13 @@ export const DatasetsListItem = (props: DatasetsListItemProps) => {
 
   return (
     <Button
-      fullWidth
+      justify="start"
+      flex="0 0 auto"
+      pl={0}
+      variant={selected ? "filled" : "subtle"}
+      color={selected ? "brand" : "neutral"}
       data-testid="swap-dataset-button"
-      variant="visualizer"
       aria-pressed={selected}
-      size="xs"
       onClick={() => {
         if (selected) {
           onRemove?.(item);
@@ -42,14 +47,14 @@ export const DatasetsListItem = (props: DatasetsListItemProps) => {
       }}
       leftSection={
         <Box>
-          <Icon c="inherit" className={S.TableIcon} name="table2" mr="xs" />
+          <Icon c="inherit" name="table2" mr="xxs" />
           {item.notRecommended && (
             <Tooltip
               label={t`This dataset might not be fully compatible with your current selection.`}
             >
               <Icon
                 className={S.WarningIcon}
-                c="danger"
+                c="feedback-negative"
                 name="warning_round_filled"
                 size={10}
               />
@@ -57,9 +62,17 @@ export const DatasetsListItem = (props: DatasetsListItemProps) => {
           )}
         </Box>
       }
-      style={{ flex: 0, minHeight: 30, paddingLeft: 8, paddingRight: 8 }}
     >
-      <Ellipsified style={{ height: 17 }}>{item.name}</Ellipsified>
+      <Flex align="center" miw={0}>
+        <Ellipsified>{item.name}</Ellipsified>
+        <PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon
+          status={item.moderated_status}
+          filled
+          size={14}
+          ml="xs"
+          {...(selected && { c: "inherit" })}
+        />
+      </Flex>
     </Button>
   );
 };

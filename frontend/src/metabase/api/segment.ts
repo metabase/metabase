@@ -1,5 +1,5 @@
-import { SegmentSchema } from "metabase/schema";
 import type {
+  BaseEntityId,
   CreateSegmentRequest,
   Segment,
   SegmentId,
@@ -15,7 +15,7 @@ import {
   provideSegmentTags,
   tag,
 } from "./tags";
-import { hydrateMetadataStore } from "./utils/hydrate-metadata-store";
+import { handleLoadedByEntityId } from "./utils/lifecycle";
 
 export const segmentApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -25,15 +25,21 @@ export const segmentApi = Api.injectEndpoints({
         url: "/api/segment",
       }),
       providesTags: (segments = []) => provideSegmentListTags(segments),
-      onQueryStarted: hydrateMetadataStore([SegmentSchema]),
     }),
-    getSegment: builder.query<Segment, SegmentId>({
+    getSegment: builder.query<Segment, SegmentId | BaseEntityId>({
       query: (id) => ({
         method: "GET",
         url: `/api/segment/${id}`,
       }),
       providesTags: (segment) => (segment ? provideSegmentTags(segment) : []),
-      onQueryStarted: hydrateMetadataStore(SegmentSchema),
+      onQueryStarted: (id, { dispatch, queryFulfilled }) =>
+        handleLoadedByEntityId(id, queryFulfilled, (segment) =>
+          dispatch(
+            segmentApi.util.upsertQueryEntries([
+              { endpointName: "getSegment", arg: segment.id, value: segment },
+            ]),
+          ),
+        ),
     }),
     createSegment: builder.mutation<Segment, CreateSegmentRequest>({
       query: (body) => ({
@@ -63,6 +69,7 @@ export const segmentApi = Api.injectEndpoints({
 export const {
   useListSegmentsQuery,
   useGetSegmentQuery,
+  useLazyGetSegmentQuery,
   useCreateSegmentMutation,
   useUpdateSegmentMutation,
 } = segmentApi;

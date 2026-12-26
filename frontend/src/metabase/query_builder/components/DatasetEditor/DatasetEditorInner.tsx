@@ -1,6 +1,6 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import { useDisclosure } from "@mantine/hooks";
 import cx from "classnames";
-import { merge } from "icepick";
 import {
   type ReactNode,
   useCallback,
@@ -12,24 +12,58 @@ import {
 import { useMount, usePrevious } from "react-use";
 import { t } from "ttag";
 
-import { useListModelIndexesQuery } from "metabase/api";
 import {
   ActionButton,
   type ActionButtonHandle,
 } from "metabase/common/components/ActionButton";
-import { Button } from "metabase/common/components/Button";
 import { DebouncedFrame } from "metabase/common/components/DebouncedFrame";
 import { EditBar } from "metabase/common/components/EditBar";
 import { LeaveConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { getSemanticTypeIcon } from "metabase/common/utils/fields";
-import ButtonsS from "metabase/css/components/buttons.module.css";
 import CS from "metabase/css/core/index.css";
+import { FixSqlQueryButton } from "metabase/metabot/components/FixSqlQueryButton";
+import { getShallowFields } from "metabase/metadata-store";
+import { HasResultsAlertPrompt } from "metabase/notifications/HasResultsAlertPrompt";
+import { TagEditorSidebar } from "metabase/parameters/components/TagEditor/TagEditorSidebar";
+import { DataReference } from "metabase/querying/components/DataReference/DataReference";
+import type { DataReferenceItem } from "metabase/querying/components/DataReference/types";
+import { getInitialEditorHeight } from "metabase/querying/components/NativeQueryEditor/utils";
+import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
+import { SnippetSidebar } from "metabase/querying/components/SnippetSidebar";
+import { MODAL_TYPES } from "metabase/querying/constants";
+import { connect, useDispatch } from "metabase/redux";
+import { setUIControls } from "metabase/redux/query-builder";
+import type { DatasetEditorTab, QueryBuilderMode } from "metabase/redux/store";
+import { Box, Button, Flex, Icon, Tooltip } from "metabase/ui";
+import * as Lib from "metabase-lib";
+import type Question from "metabase-lib/v1/Question";
+import {
+  checkCanBeModel,
+  getSortedModelFields,
+} from "metabase-lib/v1/metadata/utils/models";
+import type {
+  CollectionId,
+  Dataset,
+  DatasetColumn,
+  Field,
+  FieldId,
+  NativeQuerySnippet,
+  NormalizedField,
+  RawSeries,
+  ResultsMetadata,
+  VisualizationDisplay,
+  VisualizationSettings,
+} from "metabase-types/api";
+import type { ModelIndex } from "metabase-types/api/modelIndexes";
+
 import {
   setDatasetEditorTab,
   setTemplateTagConfig,
   updateQuestion as updateQuestionAction,
-} from "metabase/query_builder/actions";
-import { ViewSidebar } from "metabase/query_builder/components/view/ViewSidebar";
+} from "../../actions";
+import { useListModelIndexesQuery } from "../../api/model-index";
+import { useVisualizationResultQBProps } from "../../hooks";
+import type { FieldWithMaybeIndex } from "../../model-indexes/actions";
 import {
   getDatasetEditorTab,
   getIsListViewConfigurationShown,
@@ -39,36 +73,9 @@ import {
   getResultsMetadata,
   getVisualizationSettings,
   isResultsMetadataDirty,
-} from "metabase/query_builder/selectors";
-import { getWritableColumnProperties } from "metabase/query_builder/utils";
-import { DataReference } from "metabase/querying/components/DataReference/DataReference";
-import type { DataReferenceItem } from "metabase/querying/components/DataReference/types";
-import { getInitialEditorHeight } from "metabase/querying/components/NativeQueryEditor/utils";
-import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
-import { SnippetSidebar } from "metabase/querying/components/SnippetSidebar";
-import { TagEditorSidebar } from "metabase/querying/components/template_tags/TagEditorSidebar";
-import { MODAL_TYPES } from "metabase/querying/constants";
-import { connect, useDispatch } from "metabase/redux";
-import { setUIControls } from "metabase/redux/query-builder";
-import type { DatasetEditorTab, QueryBuilderMode } from "metabase/redux/store";
-import { getMetadata } from "metabase/selectors/metadata";
-import { Box, Flex, Icon, Tooltip } from "metabase/ui";
-import * as Lib from "metabase-lib";
-import type Question from "metabase-lib/v1/Question";
-import type Metadata from "metabase-lib/v1/metadata/Metadata";
-import {
-  checkCanBeModel,
-  getSortedModelFields,
-} from "metabase-lib/v1/metadata/utils/models";
-import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
-import type {
-  DatasetColumn,
-  Field,
-  RawSeries,
-  ResultsMetadata,
-  VisualizationDisplay,
-  VisualizationSettings,
-} from "metabase-types/api";
+} from "../../store/selectors";
+import { getWritableColumnProperties } from "../../utils";
+import { ViewSidebar } from "../view/ViewSidebar";
 
 import DatasetEditorS from "./DatasetEditor.module.css";
 import {
@@ -90,11 +97,11 @@ export type DatasetEditorInnerProps = {
   rawSeries: RawSeries | null;
   visualizationSettings?: VisualizationSettings | null;
   datasetEditorTab: DatasetEditorTab;
-  metadata?: Metadata;
+  storeFields: Record<string, NormalizedField>;
   metadataDiff: MetadataDiff;
   resultsMetadata?: ResultsMetadata | null;
   isMetadataDirty: boolean;
-  result?: { error?: unknown } | null;
+  result?: Dataset | null;
   height?: number;
   isDirty: boolean;
   isResultDirty: boolean;
@@ -107,7 +114,8 @@ export type DatasetEditorInnerProps = {
   setDatasetEditorTab: (tab: DatasetEditorTab) => void;
   setMetadataDiff: (diff: {
     name: string;
-    changes: Partial<DatasetColumn>;
+    // id can be null when a native model column is unmapped from its database column
+    changes: Partial<Omit<DatasetColumn, "id">> & { id?: FieldId | null };
   }) => void;
   onSave: (
     q: Question,
@@ -126,6 +134,11 @@ export type DatasetEditorInnerProps = {
   toggleTemplateTagsEditor: () => void;
   toggleDataReference: () => void;
   toggleSnippetSidebar: () => void;
+  setModalSnippet: (snippet: NativeQuerySnippet) => void;
+  openSnippetModalWithSelectedText: () => void;
+  insertSnippet: (snippet: NativeQuerySnippet) => void;
+  snippetCollectionId: CollectionId | null;
+  setSnippetCollectionId?: (id: CollectionId | null) => void;
   forwardedRef?: React.Ref<HTMLDivElement>;
 
   dataReferenceStack: DataReferenceItem[];
@@ -138,7 +151,7 @@ const TABLE_HEADER_HEIGHT = 45;
 
 function mapStateToProps(state: any) {
   return {
-    metadata: getMetadata(state),
+    storeFields: getShallowFields(state),
     metadataDiff: getMetadataDiff(state),
     visualizationSettings: getVisualizationSettings(state),
     datasetEditorTab: getDatasetEditorTab(state),
@@ -153,7 +166,7 @@ function mapStateToProps(state: any) {
 const mapDispatchToProps = { setDatasetEditorTab, setTemplateTagConfig };
 
 function getSidebar(
-  props: DatasetEditorInnerProps & { modelIndexes?: unknown },
+  props: DatasetEditorInnerProps & { modelIndexes?: ModelIndex[] },
   {
     datasetEditorTab,
     isQueryError,
@@ -166,11 +179,11 @@ function getSidebar(
   }: {
     datasetEditorTab: DatasetEditorTab;
     isQueryError?: unknown;
-    focusedField?: DatasetColumn;
+    focusedField?: FieldWithMaybeIndex;
     focusedFieldIndex: number;
     focusFirstField: () => void;
     onFieldMetadataChange: (values: Partial<DatasetColumn>) => void;
-    onMappedDatabaseColumnChange: (value: number) => void;
+    onMappedDatabaseColumnChange: (value: FieldId | null) => void;
     onUpdateModelSettings: (settings: {
       display: ModelSettings["display"];
     }) => void;
@@ -212,13 +225,8 @@ function getSidebar(
   }
 
   if (datasetEditorTab === "metadata") {
-    if (isQueryError || !props.rawSeries) {
+    if (!props.rawSeries) {
       return null;
-    }
-
-    if (!focusedField) {
-      // Returning a div, so the sidebar is visible while the data is loading.
-      return <div />;
     }
 
     return (
@@ -239,15 +247,17 @@ function getSidebar(
   if (isShowingTemplateTagsEditor) {
     return (
       // @ts-expect-error Multiple types missing, but handled inside TagEditorSidebar
-      <TagEditorSidebar
-        {...props}
-        query={question.legacyNativeQuery() as NativeQuery}
-        onClose={toggleTemplateTagsEditor}
-      />
+      <TagEditorSidebar {...props} onClose={toggleTemplateTagsEditor} />
     );
   }
   if (isShowingDataReference) {
-    return <DataReference {...props} onClose={toggleDataReference} />;
+    return (
+      <DataReference
+        {...props}
+        databaseId={question.databaseId() ?? undefined}
+        onClose={toggleDataReference}
+      />
+    );
   }
   if (isShowingSnippetSidebar) {
     return <SnippetSidebar {...props} onClose={toggleSnippetSidebar} />;
@@ -257,13 +267,11 @@ function getSidebar(
 }
 
 function getColumnTabIndex(columnIndex: number, focusedFieldIndex: number) {
-  return Number(
-    columnIndex === focusedFieldIndex
-      ? EDITOR_TAB_INDEXES.FOCUSED_FIELD
-      : columnIndex > focusedFieldIndex
-        ? EDITOR_TAB_INDEXES.NEXT_FIELDS
-        : EDITOR_TAB_INDEXES.PREVIOUS_FIELDS,
-  );
+  return columnIndex === focusedFieldIndex
+    ? EDITOR_TAB_INDEXES.FOCUSED_FIELD
+    : columnIndex > focusedFieldIndex
+      ? EDITOR_TAB_INDEXES.NEXT_FIELDS
+      : EDITOR_TAB_INDEXES.PREVIOUS_FIELDS;
 }
 
 function getTempRawSeries(
@@ -274,6 +282,7 @@ function getTempRawSeries(
     return rawSeries;
   }
 
+  // Unjustified type cast. FIXME
   return [
     {
       ...rawSeries[0],
@@ -289,7 +298,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     datasetEditorTab,
     result,
     resultsMetadata,
-    metadata,
+    storeFields,
     metadataDiff,
     isMetadataDirty,
     height,
@@ -311,13 +320,14 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
   } = props;
 
   const dispatch = useDispatch();
+  const visualizationResultProps = useVisualizationResultQBProps();
   const { isNative, isEditable } = Lib.queryDisplayInfo(question.query());
   const [modalOpened, { open: openModal, close: closeModal }] = useDisclosure();
 
   const fields = useMemo(
     () =>
       getSortedModelFields(
-        (resultsMetadata?.columns as unknown as Field[]) ?? [],
+        resultsMetadata?.columns ?? [],
         visualizationSettings ?? {},
       ),
     [resultsMetadata, visualizationSettings],
@@ -343,10 +353,13 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     );
   }, [rawSeries, datasetEditorTab, question]);
 
+  const isQueryFailed = Boolean(result?.error) || result?.status === "failed";
+
   const isShowingListViewConfig =
     isShowingListViewConfiguration &&
     question.display() === "list" &&
-    rawSeries?.[0]?.data != null;
+    rawSeries?.[0]?.data != null &&
+    !isQueryFailed;
 
   const isDirty = isModelQueryDirty || isMetadataDirty;
 
@@ -369,7 +382,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
       return INITIAL_NOTEBOOK_EDITOR_HEIGHT;
     }
     return getInitialEditorHeight({
-      query: question.legacyNativeQuery(),
+      query: question.query(),
       availableHeight: height ?? "full",
     });
   }, [question, height]);
@@ -390,12 +403,12 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     if (!focusedFieldName) {
       return -1;
     }
-    return fields.findIndex((field: Field) => field.name === focusedFieldName);
+    return fields.findIndex((field) => field.name === focusedFieldName);
   }, [focusedFieldName, fields]);
 
   const previousFocusedFieldIndex = usePrevious(focusedFieldIndex);
 
-  const focusedField = fields[focusedFieldIndex] as unknown as DatasetColumn;
+  const focusedField = fields[focusedFieldIndex];
 
   const focusFirstField = useCallback(() => {
     const [firstField] = fields;
@@ -412,13 +425,18 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
   }, [result, focusedFieldName, fields, focusFirstField, focusedField]);
 
   const inheritMappedFieldProperties = useCallback(
-    (changes: { id: number } & Partial<DatasetColumn>) => {
-      const mappedField = metadata?.field?.(changes.id)?.getPlainObject();
-      const inheritedProperties =
-        mappedField && getWritableColumnProperties(mappedField, isNative);
-      return mappedField ? merge(inheritedProperties, changes) : changes;
+    (changes: { id: FieldId | null }) => {
+      const mappedField =
+        changes.id != null ? storeFields[changes.id] : undefined;
+      if (!mappedField) {
+        return changes;
+      }
+      return {
+        ...getWritableColumnProperties(mappedField, isNative),
+        ...changes,
+      };
     },
-    [metadata, isNative],
+    [storeFields, isNative],
   );
 
   const onFieldMetadataChange = useCallback(
@@ -426,18 +444,18 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
       if (!focusedFieldName) {
         return;
       }
-      setMetadataDiff({ name: focusedFieldName!, changes: values });
+      setMetadataDiff({ name: focusedFieldName, changes: values });
     },
     [focusedFieldName, setMetadataDiff],
   );
 
   const onMappedDatabaseColumnChange = useCallback(
-    (value: number) => {
+    (value: FieldId | null) => {
       if (!focusedFieldName) {
         return;
       }
       const changes = inheritMappedFieldProperties({ id: value });
-      setMetadataDiff({ name: focusedFieldName!, changes });
+      setMetadataDiff({ name: focusedFieldName, changes });
     },
     [focusedFieldName, setMetadataDiff, inheritMappedFieldProperties],
   );
@@ -531,18 +549,18 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
   );
 
   const handleTableElementClick = useCallback(
-    ({
-      element,
-      ...clickedObject
-    }: {
-      element?: unknown;
-      column?: DatasetColumn;
-    }) => {
-      const isColumnClick =
-        clickedObject?.column && Object.keys(clickedObject)?.length === 1;
+    (clicked: Lib.ClickObject | null) => {
+      if (!clicked) {
+        return;
+      }
+      const { element, ...clickedObject } = clicked;
+      if (!clickedObject.column) {
+        return;
+      }
 
+      const isColumnClick = Object.keys(clickedObject).length === 1;
       if (isColumnClick) {
-        setFocusedFieldName((clickedObject.column as DatasetColumn).name);
+        setFocusedFieldName(clickedObject.column.name);
       }
     },
     [setFocusedFieldName],
@@ -644,7 +662,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
       onUpdateModelSettings: (settings) => {
         const nextQuestion = question.setDisplay(settings.display);
         const nextSettings =
-          settings.display === "list" && rawSeries != null
+          settings.display === "list" && rawSeries != null && !isQueryFailed
             ? getComputedVisualizationSettings(
                 getTempRawSeries(rawSeries, settings.display),
               ) || question.settings()
@@ -661,6 +679,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
       <EditBar
         className={DatasetEditorS.DatasetEditBar}
         data-testid="dataset-edit-bar"
+        // Unjustified type cast. FIXME
         title={question.displayName() as string}
         center={
           <EditorTabs
@@ -673,7 +692,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
         buttons={[
           <Button
             key="cancel"
-            small
+            variant="on-dark-secondary"
             onClick={handleCancelClick}
           >{t`Cancel`}</Button>,
           <Tooltip
@@ -691,11 +710,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
               activeText={t`Saving…`}
               failedText={t`Save failed`}
               successText={t`Saved`}
-              className={cx(
-                ButtonsS.Button,
-                ButtonsS.ButtonPrimary,
-                ButtonsS.ButtonSmall,
-              )}
+              variant="on-dark-primary"
             />
           </Tooltip>,
         ]}
@@ -744,18 +759,28 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
               ) : (
                 <QueryVisualization
                   {...props}
+                  {...visualizationResultProps}
                   rawSeries={tempRawSeries}
                   className={CS.spread}
                   noHeader
                   queryBuilderMode="dataset"
+                  hasColumnReordering
                   onHeaderColumnReorder={handleHeaderColumnReorder}
                   isShowingDetailsOnlyColumns={datasetEditorTab !== "metadata"}
                   hasMetadataPopovers={false}
                   handleVisualizationClick={handleTableElementClick}
-                  tableHeaderHeight={isEditingColumns && TABLE_HEADER_HEIGHT}
+                  tableHeaderHeight={
+                    isEditingColumns ? TABLE_HEADER_HEIGHT : undefined
+                  }
                   renderTableHeader={renderTableHeader}
                   scrollToColumn={focusedFieldIndex + scrollToColumnModifier}
                   renderEmptyMessage={isEditingColumns}
+                  noResultsAction={
+                    !isModelQueryDirty && (
+                      <HasResultsAlertPrompt question={question} />
+                    )
+                  }
+                  errorAction={<FixSqlQueryButton />}
                 />
               )}
             </DebouncedFrame>

@@ -2,16 +2,19 @@ import { useEffect } from "react";
 import { t } from "ttag";
 
 import { useCheckTrialAvailableQuery } from "metabase/api/cloud-proxy";
-import { UpsellCta } from "metabase/common/components/upsells/components/UpsellCta";
+import {
+  type UpsellAction,
+  UpsellCta,
+} from "metabase/common/components/upsells/components/UpsellCta";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import {
   trackUpsellClicked,
   trackUpsellViewed,
 } from "metabase/common/components/upsells/components/analytics";
+import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { getIsHosted } from "metabase/selectors/settings";
 import { getStoreUsers } from "metabase/selectors/store-users";
-import { getUserIsAdmin } from "metabase/selectors/user";
+import { useSetting } from "metabase/settings";
 import {
   Box,
   Card,
@@ -40,11 +43,10 @@ export const UpsellCardContent = ({
   description,
   bulletPoints,
   image,
-  upgradeOnClick,
-  upgradeUrl,
+  upsellAction,
   variant = "image-card",
 }: UpsellCardContentProps) => {
-  const isHosted = useSelector(getIsHosted);
+  const isHosted = useSetting("is-hosted?");
   const { data: trialData } = useCheckTrialAvailableQuery(undefined, {
     skip: !isHosted,
   });
@@ -63,21 +65,20 @@ export const UpsellCardContent = ({
       <Card p={0} w={maxWidth} withBorder>
         <Flex direction="row" gap={0}>
           <Box w="100%" p={contentPadding}>
-            <Flex w={leftSideSize} direction="row" gap="lg">
+            <Flex w={leftSideSize} direction="row" gap="xl">
               <UpsellCardLeftColumnContent
                 campaign={campaign}
                 location={location}
                 title={title}
                 description={description}
                 bulletPoints={bulletPoints}
-                upgradeOnClick={upgradeOnClick}
-                upgradeUrl={upgradeUrl}
+                upsellAction={upsellAction}
                 isTrialAvailable={isTrialAvailable}
               />
             </Flex>
           </Box>
           <Divider orientation="vertical" />
-          <Center w="100%" bg="background-secondary" p={33}>
+          <Center w="100%" bg="background_page-secondary" p={33}>
             <Image src={image} w="100%" h="auto" />
           </Center>
         </Flex>
@@ -86,8 +87,8 @@ export const UpsellCardContent = ({
   }
 
   return (
-    <Card shadow="md" p={contentPadding} w={maxWidth} withBorder>
-      <Flex direction="row" gap="lg">
+    <Card shadow="sm" p={contentPadding} w={maxWidth} withBorder>
+      <Flex direction="row" gap="xl">
         <Box w={leftSideSize} flex="0 0 auto">
           <UpsellCardLeftColumnContent
             campaign={campaign}
@@ -95,8 +96,7 @@ export const UpsellCardContent = ({
             title={title}
             description={description}
             bulletPoints={bulletPoints}
-            upgradeOnClick={upgradeOnClick}
-            upgradeUrl={upgradeUrl}
+            upsellAction={upsellAction}
             isTrialAvailable={isTrialAvailable}
           />
         </Box>
@@ -105,7 +105,7 @@ export const UpsellCardContent = ({
             className={S.ImageCard}
             p={6}
             radius={12}
-            shadow="md"
+            shadow="sm"
             withBorder
             maw="50%"
           >
@@ -125,8 +125,7 @@ type UpsellCardLeftColumnContentProps = {
   title: string;
   description: string;
   bulletPoints?: string[];
-  upgradeOnClick?: () => void;
-  upgradeUrl?: string;
+  upsellAction: UpsellAction;
 };
 
 const UpsellCardLeftColumnContent = ({
@@ -135,13 +134,12 @@ const UpsellCardLeftColumnContent = ({
   title,
   description,
   bulletPoints,
-  upgradeOnClick,
-  upgradeUrl,
+  upsellAction,
   isTrialAvailable,
 }: UpsellCardLeftColumnContentProps & {
   isTrialAvailable: boolean;
 }) => {
-  const isHosted = useSelector(getIsHosted);
+  const isHosted = useSetting("is-hosted?");
   const isAdmin = useSelector(getUserIsAdmin);
   const { isStoreUser, anyStoreUserEmailAddress } = useSelector(getStoreUsers);
 
@@ -149,18 +147,18 @@ const UpsellCardLeftColumnContent = ({
 
   return (
     <Stack gap="sm" w="100%">
-      <Flex align="center" gap="xs">
+      <Flex align="center" gap="xxs">
         <UpsellGem.New size={16} />
         {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- This string only shows for admins. */}
         <Text c="text-brand">{t`Metabase Pro`}</Text>
       </Flex>
-      <Stack gap="md" py="sm" mb="sm">
+      <Stack gap="lg" py="sm" mb="sm">
         <Title order={3}>{title}</Title>
         <Text c="text-secondary" lh={1.4} p={0}>
           {description}
         </Text>
         {bulletPoints && (
-          <Stack gap="lg" py="sm">
+          <Stack gap="xl" py="sm">
             {bulletPoints?.map((point) => (
               <Flex direction="row" gap="sm" key={point}>
                 <Center w={24} h={24}>
@@ -181,15 +179,13 @@ const UpsellCardLeftColumnContent = ({
           </Text>
         )}
         {isTrialAvailable && (
-          <Text>{t`Get a 14-day free trial of this and other pro features`}</Text>
+          <Text>{t`Get a 14 day trial of this and other Pro features.`}</Text>
         )}
       </Stack>
       {!shouldShowContactAdmin && (
         <Stack align="flex-start">
           <UpsellCta
-            onClick={upgradeOnClick}
-            url={upgradeUrl}
-            internalLink={undefined}
+            upsellAction={upsellAction}
             buttonText={isTrialAvailable ? t`Try for free` : t`Upgrade to Pro`}
             onClickCapture={() => trackUpsellClicked({ location, campaign })}
             className={S.UpsellCta}

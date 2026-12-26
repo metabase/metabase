@@ -1,7 +1,5 @@
 import { render as testingLibraryRender } from "@testing-library/react";
 import fetchMock from "fetch-mock";
-import type { ReactNode } from "react";
-import { Route } from "react-router";
 
 import {
   setupEnterpriseOnlyPlugin,
@@ -9,24 +7,42 @@ import {
 } from "__support__/enterprise";
 import {
   setupApiKeyEndpoints,
+  setupCollectionItemsEndpoint,
+  setupCollectionsEndpoints,
   setupDatabasesEndpoints,
   setupEmailEndpoints,
+  setupEnginesEndpoint,
   setupGroupsEndpoint,
+  setupLibraryEndpoints,
   setupNotificationChannelsEndpoints,
   setupPropertiesEndpoints,
+  setupRemoteSyncDirtyEndpoint,
+  setupRemoteSyncHasSyncedContentEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncWorktreesEndpoint,
   setupSettingEndpoint,
   setupSettingsEndpoints,
   setupSlackAppInfoEndpoint,
   setupSlackManifestEndpoint,
+  setupTimezonesEndpoint,
   setupTokenStatusEndpoint,
   setupUploadManagementEndpoint,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
 import { setupWebhookChannelsEndpoint } from "__support__/server-mocks/channel";
 import { mockSettings } from "__support__/settings";
+import {
+  createMockAdminAppState,
+  createMockAdminState,
+  createMockState,
+} from "__support__/state";
 import { getTestStoreAndWrapper, screen } from "__support__/ui";
+import { getAdminPaths } from "metabase/admin/app/reducers";
+import { getRoutes as getAdminRoutes } from "metabase/admin/routes";
 import { getSettingsRoutes } from "metabase/admin/settingsRoutes";
-import { createMockState } from "metabase/redux/store/mocks";
+import { AppSwitcher } from "metabase/nav/components/AppSwitcher";
+import { CanAccessSettings, IsAdmin } from "metabase/route-guards";
+import { Route } from "metabase/router";
 import type { TokenFeature, TokenFeatures } from "metabase-types/api";
 import {
   createMockSettings,
@@ -61,7 +77,7 @@ export const ossRoutes: RouteMap = {
     path: "/authentication/api-keys",
     testPattern: /Create API keys to let users authenticate/i,
   },
-  maps: { path: "/maps", testPattern: /Map tile server URL/i },
+  maps: { path: "/maps", testPattern: /Map tile server public URL/i },
   localization: { path: "/localization", testPattern: /Instance language/i },
   uploads: {
     path: "/uploads",
@@ -78,7 +94,7 @@ export const ossRoutes: RouteMap = {
   },
   cloud: { path: "/cloud", testPattern: /Migrate to Metabase Cloud/i },
   remoteSync: {
-    path: "/remote-sync",
+    path: "/git-sync",
     testPattern: /Manage your Metabase content in Git/i,
   },
 };
@@ -88,7 +104,10 @@ export const enterpriseRoutes: RouteMap = {
 };
 
 export const premiumRoutes: RouteMap = {
-  saml: { path: "/authentication/saml", testPattern: /Set up SAML-based SSO/i },
+  saml: {
+    path: "/authentication/saml",
+    testPattern: /Identity provider \(IdP\) configuration/i,
+  },
   jwt: { path: "/authentication/jwt", testPattern: /Server Settings/i },
 };
 
@@ -116,17 +135,26 @@ export const setup = async ({
   isAdmin = true,
   features = {},
   initialRoute = "",
+  waitForLayout = true,
+  withAdminApp = false,
 }: {
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][] | "*";
   hasTokenFeatures?: boolean;
   isAdmin?: boolean;
   features?: Partial<TokenFeatures>;
   initialRoute?: string;
+  waitForLayout?: boolean;
+  /**
+   * Mount the whole admin route tree, guards included, next to a home page
+   * that has the app switcher, and start on that home page.
+   */
+  withAdminApp?: boolean;
 }) => {
   const tokenFeatures = createMockTokenFeatures({});
   if (hasTokenFeatures) {
     // all or nothing token features
     Object.keys(tokenFeatures).forEach((feature) => {
+      // Unjustified type cast. FIXME
       tokenFeatures[feature as TokenFeature] = true;
     });
   }
@@ -148,9 +176,18 @@ export const setup = async ({
   setupApiKeyEndpoints([]);
   setupGroupsEndpoint([]);
   setupDatabasesEndpoints([]);
+  if (withAdminApp) {
+    // The admin shell checks for deprecated database engines.
+    setupEnginesEndpoint({});
+  }
+  setupTimezonesEndpoint(["Europe/Paris", "US/Mountain", "UTC"]);
   setupSlackManifestEndpoint();
   setupSlackAppInfoEndpoint();
   setupUploadManagementEndpoint([]);
+  setupRemoteSyncDirtyEndpoint();
+  setupRemoteSyncHasSyncedContentEndpoint();
+  setupRemoteSyncIsDirtyEndpoint();
+  setupRemoteSyncWorktreesEndpoint();
   setupUserKeyValueEndpoints({
     namespace: "user_acknowledgement",
     key: "upsell-dev_instances",
@@ -163,22 +200,22 @@ export const setup = async ({
   });
 
   setupNotificationChannelsEndpoints({
-    email: { configured: false } as any,
-    slack: { configured: false } as any,
+    email: { configured: false },
+    slack: { configured: false },
   });
-  fetchMock.get("path:/api/ee/security-center", {
+  fetchMock.get("path:/api/ee/security-center/advisories", {
     last_checked_at: null,
+    last_sync_attempted_at: null,
+    last_sync_error: null,
     advisories: [],
   });
   fetchMock.get("path:/api/cloud-migration", { status: 204 });
   fetchMock.get("path:/api/ee/sso/oidc", []);
-  fetchMock.get("path:/api/ee/remote-sync/dirty", {
-    data: [],
-    metadata: {
-      changed_collections: {},
-      is_dirty: false,
-      has_removed_items: false,
-    },
+  setupLibraryEndpoints();
+  setupCollectionsEndpoints({ collections: [] });
+  setupCollectionItemsEndpoint({
+    collection: { id: "root" },
+    collectionItems: [],
   });
 
   const user = createMockUser({
@@ -188,6 +225,11 @@ export const setup = async ({
   const initialState = createMockState({
     currentUser: user,
     settings: mockSettings(settings),
+    ...(withAdminApp && {
+      admin: createMockAdminState({
+        app: createMockAdminAppState({ paths: getAdminPaths() }),
+      }),
+    }),
   });
 
   if (enterprisePlugins) {
@@ -199,22 +241,33 @@ export const setup = async ({
     setupTokenStatusEndpoint({ valid: hasTokenFeatures });
   }
 
-  const { wrapper, store } = getTestStoreAndWrapper({
+  const { wrapper, store, router } = getTestStoreAndWrapper({
     storeInitialState: initialState,
     withRouter: true,
-    initialRoute: `/admin/settings${initialRoute}`,
+    initialRoute: withAdminApp ? "/" : `/admin/settings${initialRoute}`,
   });
 
-  const PassThroughGuard = ({ children }: { children: ReactNode }) => (
-    <>{children}</>
-  );
-
   testingLibraryRender(
-    <Route path="admin/settings">
-      {getSettingsRoutes(store, PassThroughGuard)}
-    </Route>,
+    <>
+      {withAdminApp ? (
+        <>
+          <Route path="/" element={<AppSwitcher />} />
+          {getAdminRoutes(store, CanAccessSettings, IsAdmin)}
+        </>
+      ) : (
+        <Route path="admin/settings">{getSettingsRoutes(store)}</Route>
+      )}
+      <Route
+        path="unauthorized"
+        element={<div data-testid="unauthorized-page">Unauthorized</div>}
+      />
+    </>,
     { wrapper },
   );
 
-  await screen.findByTestId("admin-layout-content");
+  if (waitForLayout && !withAdminApp) {
+    await screen.findByTestId("admin-layout-content");
+  }
+
+  return { router };
 };

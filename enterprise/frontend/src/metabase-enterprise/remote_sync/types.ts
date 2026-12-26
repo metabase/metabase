@@ -1,9 +1,13 @@
-import type { State } from "metabase/redux/store";
+import type { RegularCollectionId, RemoteSyncType } from "metabase-types/api";
 
-import type { SyncTaskState } from "./sync-task-slice";
-
-export interface RemoteSyncStoreState extends State {
-  plugins?: {
-    remoteSyncPlugin?: SyncTaskState;
-  };
-}
+export type SettingsFormValues = {
+  url: string;
+  token: string;
+  type: RemoteSyncType;
+  branch: string;
+  autoImport: boolean;
+  protectMainBranch: boolean;
+  markOfficial: boolean;
+  syncTransforms: boolean;
+  collectionIds: Record<RegularCollectionId, boolean>;
+};

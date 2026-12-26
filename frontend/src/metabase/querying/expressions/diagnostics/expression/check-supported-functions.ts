@@ -1,27 +1,21 @@
 import { t } from "ttag";
 
+import { hasRequiredFeature } from "metabase/databases";
 import * as Lib from "metabase-lib";
-import type Metadata from "metabase-lib/v1/metadata/Metadata";
+import type { Database } from "metabase-types/api";
 
 import { getClauseDefinition } from "../../clause";
-import { getDatabase } from "../../utils";
+import { UnsupportedFunctionError } from "../../errors";
 import { visit } from "../../visitor";
-import { error } from "../utils";
+import { position } from "../utils";
 
 export function checkSupportedFunctions({
   expressionParts,
-  query,
-  metadata,
+  database,
 }: {
   expressionParts: Lib.ExpressionParts | Lib.ExpressionArg;
-  query: Lib.Query;
-  metadata?: Metadata;
+  database?: Pick<Database, "features">;
 }) {
-  if (!metadata) {
-    return;
-  }
-
-  const database = getDatabase(query, metadata);
   if (!database) {
     return;
   }
@@ -35,8 +29,14 @@ export function checkSupportedFunctions({
     if (!clause) {
       return;
     }
-    if (!database?.hasFeature(clause.requiresFeature)) {
-      error(node, t`Unsupported function ${clause.displayName}`);
+    if (
+      database == null ||
+      !hasRequiredFeature(database, clause.requiresFeature)
+    ) {
+      throw new UnsupportedFunctionError(
+        t`Unsupported function ${clause.displayName}`,
+        position(node),
+      );
     }
   });
 }

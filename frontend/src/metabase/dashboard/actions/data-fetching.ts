@@ -1,5 +1,5 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { createAction } from "@reduxjs/toolkit";
-import { getIn } from "icepick";
 import { denormalize, normalize, schema } from "normalizr";
 import { t } from "ttag";
 import _ from "underscore";
@@ -9,7 +9,6 @@ import {
   cardApi,
   dashboardApi,
   embedApi,
-  makePivotAwareQueryRunner,
   publicApi,
 } from "metabase/api";
 import { isAbortError } from "metabase/api/client";
@@ -23,6 +22,8 @@ import {
   getDashCardById,
   getDashboardById,
   getDashboardComplete,
+  getDashboardId,
+  getLinkTargetEntities,
   getLoadingDashCards,
   getParameterValues,
   getSelectedTabId,
@@ -32,36 +33,51 @@ import {
   fetchDataOrError,
   getAllDashboardCards,
   getCurrentTabDashboardCards,
+  getDashcardGoalSourcesScope,
 } from "metabase/dashboard/utils";
+import {
+  paramFieldsFetched,
+  selectQuestionFromCardBuilder,
+} from "metabase/metadata-store";
 import { getSavedDashboardUiParameters } from "metabase/parameters/utils/dashboards";
 import { getParameterValuesByIdFromQueryParams } from "metabase/parameters/utils/parameter-parsing";
+import { makePivotAwareQueryRunner } from "metabase/querying/api/query-endpoints";
+import { fetchGoalSourceResults } from "metabase/querying/goal-source-results";
 import { runAdhocDatasetQuery } from "metabase/querying/run-query";
-import { updateMetadata } from "metabase/redux/metadata";
-import type { Dispatch, GetState } from "metabase/redux/store";
+import type {
+  DashboardLinkTargets,
+  Dispatch,
+  GetState,
+} from "metabase/redux/store";
 import { createAsyncThunk, createThunkAction } from "metabase/redux/utils";
-import { FieldSchema } from "metabase/schema";
-import { getMetadata } from "metabase/selectors/metadata";
-import { AutoApi, DashboardApi, EmbedApi, PublicApi } from "metabase/services";
 import {
   getDashboardType,
   isQuestionDashCard,
   isVirtualDashCard,
 } from "metabase/utils/dashboard";
+import { PERFORMANCE_MARKS, markOnce } from "metabase/utils/performance-marks";
+import { throwIfSignalAborted } from "metabase/utils/retry";
 import { uuid } from "metabase/utils/uuid";
-import { isVisualizerDashboardCard } from "metabase/visualizer/utils";
-import type { UiParameter } from "metabase-lib/v1/parameters/types";
+import { DEFAULT_VISUALIZER_DISPLAY } from "metabase/visualizer/constants";
+import type { GoalCard } from "metabase/viz-core";
 import { getParameterValuesBySlug } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
   Card,
   CardId,
   DashCardId,
+  Dashboard,
   DashboardCard,
   DashboardId,
+  DashboardQueryMetadata,
   Dataset,
   JsonQuery,
+  ParameterId,
   ParameterValuesMap,
   QuestionDashboardCard,
 } from "metabase-types/api";
+import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
+
+import { dashboardLayoutFetched } from "./core";
 
 export const FETCH_DASHBOARD_CARD_DATA =
   "metabase/dashboard/FETCH_DASHBOARD_CARD_DATA";
@@ -146,6 +162,8 @@ export const setShowLoadingCompleteFavicon = createAction<boolean>(
 const loadingComplete = createThunkAction(
   SET_LOADING_DASHCARDS_COMPLETE,
   () => (dispatch, getState) => {
+    // Every card has its data, so the dashboard is as rendered as it gets.
+    markOnce(PERFORMANCE_MARKS.pageReady);
     dispatch(setShowLoadingCompleteFavicon(true));
 
     if (!document.hidden) {
@@ -264,7 +282,7 @@ export const fetchCardDataAction = createAsyncThunk<
       dashcard?.parameter_mappings ?? undefined,
     );
 
-    const lastResult = getIn(dashcardData, [dashcard.id, card.id]);
+    const lastResult = dashcardData?.[dashcard.id]?.[card.id];
     if (!reload) {
       // if reload not set, check to see if the last result has the same query dict and return that
       if (
@@ -298,6 +316,16 @@ export const fetchCardDataAction = createAsyncThunk<
 
     cancelFetchCardData(card.id, dashcard.id);
 
+    const goalCard = getDashcardGoalCard(card, dashcard);
+    if (goalCard != null) {
+      fetchGoalSourceResults(
+        dispatch,
+        getDashcardGoalSourcesScope(dashcard),
+        goalCard,
+        { ignoreCache },
+      );
+    }
+
     // When dashcard parameters change, we need to clean previous (stale)
     // state so that the loader spinner shows as expected (#33767)
     const hasParametersChanged =
@@ -329,12 +357,14 @@ export const fetchCardDataAction = createAsyncThunk<
       getDatasetQueryParams(datasetQuery),
     );
 
-    const metadata = getMetadata(getState());
+    const buildQuestion = selectQuestionFromCardBuilder(getState());
+    const question = buildQuestion(card);
     const runQuery = makePivotAwareQueryRunner(dispatch, controller.signal);
 
     if (dashboardType === "public") {
+      // Unjustified type cast. FIXME
       result = (await fetchDataOrError(
-        runQuery(publicApi.endpoints.getPublicDashcardQuery, card, metadata, {
+        runQuery(publicApi.endpoints.getPublicDashcardQuery, question, {
           // In public dashboards `dashboard_id` holds the public UUID string.
           uuid: dashcard.dashboard_id as string,
           dashcardId: dashcard.id,
@@ -346,8 +376,9 @@ export const fetchCardDataAction = createAsyncThunk<
         }),
       )) as Dataset | { error: unknown };
     } else if (dashboardType === "embed") {
+      // Unjustified type cast. FIXME
       result = (await fetchDataOrError(
-        runQuery(embedApi.endpoints.getEmbedDashcardQuery, card, metadata, {
+        runQuery(embedApi.endpoints.getEmbedDashcardQuery, question, {
           // In embedded dashboards `dashboard_id` holds the embed token string.
           token: dashcard.dashboard_id as string,
           dashcardId: dashcard.id,
@@ -359,11 +390,11 @@ export const fetchCardDataAction = createAsyncThunk<
         }),
       )) as Dataset | { error: unknown };
     } else if (dashboardType === "transient" || dashboardType === "inline") {
+      // Unjustified type cast. FIXME
       result = (await fetchDataOrError(
         runAdhocDatasetQuery(
           dispatch,
-          card,
-          metadata,
+          question,
           { ...datasetQuery, ignore_cache: ignoreCache },
           controller.signal,
         ),
@@ -386,28 +417,26 @@ export const fetchCardDataAction = createAsyncThunk<
 
       // new dashcards and new additional series cards aren't yet saved to the dashboard, so they need to be run using the card query endpoint
       if (shouldUseCardQueryEndpoint) {
+        // Unjustified type cast. FIXME
         result = (await fetchDataOrError(
-          runQuery(cardApi.endpoints.getCardQuery, card, metadata, {
+          runQuery(cardApi.endpoints.getCardQuery, question, {
             cardId: card.id,
+            dashboardId: dashcard.dashboard_id,
             ignore_cache: ignoreCache,
           }),
         )) as Dataset | { error: unknown };
       } else {
+        // Unjustified type cast. FIXME
         result = (await fetchDataOrError(
-          runQuery(
-            dashboardApi.endpoints.getDashboardCardQuery,
-            card,
-            metadata,
-            {
-              dashboardId: dashcard.dashboard_id,
-              dashcardId: dashcard.id,
-              cardId: card.id,
-              parameters: datasetQuery.parameters,
-              ignore_cache: ignoreCache,
-              dashboard_id: dashcard.dashboard_id,
-              dashboard_load_id: dashboardLoadId,
-            },
-          ),
+          runQuery(dashboardApi.endpoints.getDashboardCardQuery, question, {
+            dashboardId: dashcard.dashboard_id,
+            dashcardId: dashcard.id,
+            cardId: card.id,
+            parameters: datasetQuery.parameters,
+            ignore_cache: ignoreCache,
+            dashboard_id: dashcard.dashboard_id,
+            dashboard_load_id: dashboardLoadId,
+          }),
         )) as Dataset | { error: unknown };
       }
     }
@@ -448,6 +477,7 @@ const HTTP1_CONCURRENT_CARD_FETCH_LIMIT = 5;
 
 function getCardsFetchingConcurrencyLimit(): number {
   try {
+    // Unjustified type cast. FIXME
     const [navigationEntry] = performance.getEntriesByType(
       "navigation",
     ) as PerformanceNavigationTiming[];
@@ -646,6 +676,45 @@ export const clearCardData = createAction(
   (cardId, dashcardId) => ({ payload: { cardId, dashcardId } }),
 );
 
+// keep in sync with `goal-scope` in dynamic_goals.clj, which picks the goals anonymous goal routes run
+function getDashcardGoalCard(
+  card: Card,
+  dashcard: DashboardCard,
+): GoalCard | null {
+  if (dashcard.card_id != null && card.id !== dashcard.card_id) {
+    return null;
+  }
+
+  if (!isVisualizerDashboardCard(dashcard)) {
+    // adding multiple series to a scalar makes it not a scalar anymore, so resolving a goal does not make sense
+    const isMultiSeriesScalar =
+      card.display === "scalar" &&
+      "series" in dashcard &&
+      (dashcard.series?.length ?? 0) > 0;
+
+    if (isMultiSeriesScalar) {
+      return null;
+    }
+
+    return {
+      display: card.display,
+      visualization_settings: {
+        ...card.visualization_settings,
+        ...dashcard.visualization_settings,
+      },
+    };
+  }
+
+  const { display, settings } = dashcard.visualization_settings.visualization;
+  return {
+    display: display ?? DEFAULT_VISUALIZER_DISPLAY,
+    visualization_settings: {
+      ...settings,
+      ..._.omit(dashcard.visualization_settings, "visualization"),
+    },
+  };
+}
+
 function getDatasetQueryParams(datasetQuery?: JsonQuery) {
   const parameters = datasetQuery?.parameters ?? [];
   return parameters
@@ -656,7 +725,7 @@ function getDatasetQueryParams(datasetQuery?: JsonQuery) {
     .sort(sortById);
 }
 
-function sortById(a: UiParameter, b: UiParameter) {
+function sortById(a: { id: ParameterId }, b: { id: ParameterId }) {
   return a.id.localeCompare(b.id);
 }
 
@@ -666,7 +735,69 @@ const dashboardSchema = new schema.Entity("dashboard", {
   dashcards: [dashcardSchema],
 });
 
+/**
+ * Copies each virtual card's definition (headings, text, links, ...) from the
+ * dashcard's visualization settings onto its `card`, which the backend leaves
+ * empty for virtual cards. The dashboard can come straight from RTK Query,
+ * whose responses are deeply frozen, so this builds new objects rather than
+ * mutating in place.
+ */
+function copyVirtualCardsToCards(dashboard: Dashboard): Dashboard {
+  return {
+    ...dashboard,
+    dashcards: dashboard.dashcards.map((dashcard) =>
+      isVirtualDashCard(dashcard)
+        ? {
+            ...dashcard,
+            card: {
+              ...dashcard.card,
+              ...dashcard.visualization_settings.virtual_card,
+            },
+          }
+        : dashcard,
+    ),
+  };
+}
+
 let fetchDashboardCancellation: AbortController | null;
+
+export function cancelFetchDashboard() {
+  fetchDashboardCancellation?.abort();
+  fetchDashboardCancellation = null;
+}
+
+const EMPTY_LINK_TARGETS: DashboardLinkTargets = {
+  questions: {},
+  dashboards: {},
+};
+
+/**
+ * `cards` and `dashboards` on a query-metadata response are not the dashboard's
+ * own cards. They are the questions and dashboards its dashcards' click
+ * behaviors link to, which the backend collects by walking every dashcard's
+ * `click_behavior` (`batch-fetch-dashboard-links` in queries/metadata.clj).
+ *
+ * Rendering such a link needs its target: a dashboard's `parameters` to build
+ * the URL, a question's `Card` to build the query.
+ */
+function toLinkTargets(
+  queryMetadata: DashboardQueryMetadata | undefined,
+): DashboardLinkTargets {
+  if (queryMetadata == null) {
+    return EMPTY_LINK_TARGETS;
+  }
+  return {
+    questions: Object.fromEntries(
+      (queryMetadata.cards ?? []).map((card) => [card.id, card]),
+    ),
+    dashboards: Object.fromEntries(
+      (queryMetadata.dashboards ?? []).map((dashboard) => [
+        dashboard.id,
+        dashboard,
+      ]),
+    ),
+  };
+}
 
 export const fetchDashboard = createAsyncThunk(
   "metabase/dashboard/FETCH_DASHBOARD",
@@ -674,26 +805,47 @@ export const fetchDashboard = createAsyncThunk(
     {
       dashId,
       queryParams,
-      options: { preserveParameters = false, clearCache = true } = {},
+      options: {
+        preserveParameters = false,
+        clearCache = true,
+        prefetchedDashboard,
+      } = {},
     }: {
       dashId: DashboardId;
       queryParams: ParameterValuesMap;
-      options?: { preserveParameters?: boolean; clearCache?: boolean };
+      options?: {
+        preserveParameters?: boolean;
+        clearCache?: boolean;
+        // A fully-hydrated dashboard already in hand (e.g. the response from
+        // saving). When provided, skip the GET and use it directly so we don't
+        // re-fetch what the server just returned.
+        prefetchedDashboard?: Dashboard;
+      };
     },
     { getState, dispatch, rejectWithValue },
   ) => {
-    if (fetchDashboardCancellation) {
-      fetchDashboardCancellation.abort();
-    }
+    cancelFetchDashboard();
     fetchDashboardCancellation = new AbortController();
+    const { signal } = fetchDashboardCancellation;
 
     try {
       let entities;
-      let result;
+      let linkTargets: DashboardLinkTargets = EMPTY_LINK_TARGETS;
+      let result: Dashboard;
       const dashboardLoadId = uuid();
 
       const dashboardType = getDashboardType(dashId);
       const loadedDashboard = getDashboardById(getState(), dashId);
+      // A dashboard definition already holds the card layout, so it is published for the loading skeleton before the query metadata arrives.
+      // Only on a fresh open: a dashboard that is already on screen never shows the skeleton.
+      const isOpeningDashboard = getDashboardId(getState()) === null;
+      const publishLayout = (dashboard: Dashboard) =>
+        dispatch(
+          dashboardLayoutFetched(
+            normalize(copyVirtualCardsToCards(dashboard), dashboardSchema)
+              .entities,
+          ),
+        );
 
       if (!clearCache && loadedDashboard) {
         entities = {
@@ -706,10 +858,15 @@ export const fetchDashboard = createAsyncThunk(
           ),
         };
         result = denormalize(dashId, dashboardSchema, entities);
+        // Reusing the loaded dashboard skips the metadata fetch, and its link
+        // targets have not changed, so carry them rather than clearing them.
+        linkTargets = getLinkTargetEntities(getState());
       } else if (dashboardType === "public") {
-        result = await PublicApi.dashboard(
+        result = await runRtkEndpoint(
           { uuid: dashId, dashboard_load_id: dashboardLoadId },
-          { signal: fetchDashboardCancellation.signal },
+          dispatch,
+          publicApi.endpoints.getPublicDashboard,
+          { signal },
         );
         result = {
           ...result,
@@ -720,9 +877,11 @@ export const fetchDashboard = createAsyncThunk(
           })),
         };
       } else if (dashboardType === "embed") {
-        result = await EmbedApi.dashboard(
+        result = await runRtkEndpoint(
           { token: dashId, dashboard_load_id: dashboardLoadId },
-          { signal: fetchDashboardCancellation.signal },
+          dispatch,
+          embedApi.endpoints.getEmbedDashboard,
+          { signal },
         );
         result = {
           ...result,
@@ -735,10 +894,12 @@ export const fetchDashboard = createAsyncThunk(
       } else if (dashboardType === "transient") {
         const subPath = String(dashId).split("/").slice(3).join("/");
         const [entity, entityId] = subPath.split(/[/?]/);
-        const [response] = await Promise.all([
-          AutoApi.dashboard(
+        const [response, queryMetadata] = await Promise.all([
+          runRtkEndpoint(
             { subPath, dashboard_load_id: dashboardLoadId },
-            { signal: fetchDashboardCancellation.signal },
+            dispatch,
+            automagicDashboardsApi.endpoints.getXrayDashboard,
+            { signal },
           ),
           runRtkEndpoint(
             {
@@ -748,8 +909,10 @@ export const fetchDashboard = createAsyncThunk(
             },
             dispatch,
             automagicDashboardsApi.endpoints.getXrayDashboardQueryMetadata,
+            { signal },
           ),
         ]);
+        linkTargets = toLinkTargets(queryMetadata);
         result = {
           ...response,
           id: dashId,
@@ -767,53 +930,73 @@ export const fetchDashboard = createAsyncThunk(
         // @ts-expect-error
         result = expandInlineDashboard(dashId);
         dashId = result.id = String(dashId);
-      } else {
-        const [response] = await Promise.all([
-          DashboardApi.get(
-            { dashId: dashId, dashboard_load_id: dashboardLoadId },
-            { signal: fetchDashboardCancellation.signal },
-          ),
-          runRtkEndpoint(
+      } else if (prefetchedDashboard) {
+        // The dashboard was just handed to us (e.g. a save response), so skip
+        // the GET. We still warm the query metadata cache exactly as the normal
+        // path does (served from cache via forceRefetch: false).
+        if (isOpeningDashboard) {
+          publishLayout(prefetchedDashboard);
+        }
+        linkTargets = toLinkTargets(
+          await runRtkEndpoint(
             { id: dashId, dashboard_load_id: dashboardLoadId },
             dispatch,
             dashboardApi.endpoints.getDashboardQueryMetadata,
             { forceRefetch: false },
           ),
+        );
+        result = prefetchedDashboard;
+      } else {
+        const dashboardRequest = runRtkEndpoint(
+          { id: dashId, dashboard_load_id: dashboardLoadId },
+          dispatch,
+          dashboardApi.endpoints.getDashboard,
+          { signal },
+        );
+        const queryMetadataRequest = runRtkEndpoint(
+          { id: dashId, dashboard_load_id: dashboardLoadId },
+          dispatch,
+          dashboardApi.endpoints.getDashboardQueryMetadata,
+          { forceRefetch: false },
+        );
+
+        // The dashboard definition usually arrives well before the query metadata.
+        if (isOpeningDashboard) {
+          dashboardRequest.then(
+            publishLayout,
+            // A failed request is surfaced by the `Promise.all` below.
+            () => {},
+          );
+        }
+
+        const [response, queryMetadata] = await Promise.all([
+          dashboardRequest,
+          queryMetadataRequest,
         ]);
+        linkTargets = toLinkTargets(queryMetadata);
         result = response;
       }
 
+      // A request without the signal, such as the prefetched path's metadata,
+      // can outlive a newer fetch or an unmount, so its result is dropped here
+      throwIfSignalAborted(signal);
       fetchDashboardCancellation = null;
 
       const isUsingCachedResults = entities != null;
       if (!isUsingCachedResults) {
-        // copy over any virtual cards from the dashcard to the underlying card/question
-        result.dashcards.forEach((card: DashboardCard) => {
-          if (card.visualization_settings?.virtual_card) {
-            card.card = Object.assign(
-              card.card || {},
-              card.visualization_settings.virtual_card,
-            );
-          }
-        });
+        result = copyVirtualCardsToCards(result);
       }
 
       if (result.param_fields) {
-        await dispatch(
-          updateMetadata(Object.values(result.param_fields).flat(), [
-            FieldSchema,
-          ]),
-        );
+        await dispatch(paramFieldsFetched(result.param_fields));
       }
 
       const lastUsedParametersValues = result["last_used_param_values"] ?? {};
 
-      const metadata = getMetadata(getState());
       const parameters = getSavedDashboardUiParameters(
         result.dashcards,
         result.parameters,
         result.param_fields,
-        metadata,
       );
 
       const parameterValuesById = preserveParameters
@@ -828,6 +1011,7 @@ export const fetchDashboard = createAsyncThunk(
 
       return {
         entities,
+        linkTargets,
         dashboard: result,
         dashboardId: result.id,
         parameterValues: parameterValuesById,

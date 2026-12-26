@@ -4,7 +4,7 @@
   --header-height: 48px;
   --main-width: 688px;
   --main-height: 280px;
-  --footer-height: 46px;
+  --footer-height: min-content;
   --sidebar-width: 424px;
 
   grid-template-rows: min-content min-content min-content;
@@ -21,7 +21,7 @@
     --main-width: 460px;
     --sidebar-width: 180px;
 
-    background: var(--mb-color-background-primary);
+    background: var(--mb-color-background_page-primary);
     position: fixed;
     top: 0;
     left: 0;

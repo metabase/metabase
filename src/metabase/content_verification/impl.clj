@@ -1,13 +1,15 @@
 (ns metabase.content-verification.impl
   (:require
    [medley.core :as m]
+   [metabase.content-verification.db :as content-verification.db]
+   [metabase.content-verification.schema :as content-verification.schema]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (def moderated-item-types
   "Schema enum of the acceptable values for the `moderated_item_type` column"
-  [:enum "card" :card "dashboard" :dashboard])
+  ::content-verification.schema/moderation-review.item-type)
 
 (def moderated-item-type->model
   "Maps DB name of the moderated item type to the model symbol (used for t2/select and such)"
@@ -31,12 +33,13 @@
   ;; item that comes into this comes out. The nested hydration is positional, not by an id so everything that comes in
   ;; must go out in the same order
   (when (seq items)
-    (let [item-ids    (not-empty (keep :id items))
+    (let [items*      (keep identity items)
+          item-ids    (not-empty (keep :id items*))
+          ;; constrain on `:moderated_item_type` too so the `(moderated_item_type, moderated_item_id)` index is used
+          item-types  (not-empty (into #{} (map (comp keyword object->type)) items*))
           all-reviews (when item-ids
                         (group-by (juxt :moderated_item_type :moderated_item_id)
-                                  (t2/select :model/ModerationReview
-                                             :moderated_item_id [:in item-ids]
-                                             {:order-by [[:id :desc]]})))]
+                                  (content-verification.db/moderation-reviews-for-items item-types item-ids)))]
       (for [item items]
         (if (nil? item)
           nil
@@ -49,7 +52,7 @@
   [moderation-reviews]
   (when (seq moderation-reviews)
     (let [id->user (m/index-by :id
-                               (t2/select 'User :id [:in (map :moderator_id moderation-reviews)]))]
+                               (content-verification.db/users (map :moderator_id moderation-reviews)))]
       (for [mr moderation-reviews]
         (assoc mr :user (get id->user (:moderator_id mr)))))))
 
@@ -58,12 +61,12 @@
   "Hydrate moderation status onto a seq of items"
   [items]
   (when (seq items)
-    (let [item-ids (seq (keep :id items))
+    (let [items*     (keep identity items)
+          item-ids   (seq (keep :id items*))
+          ;; constrain on `:moderated_item_type` too so the `(moderated_item_type, moderated_item_id)` index is used
+          item-types (not-empty (into #{} (map (comp keyword object->type)) items*))
           type+id->status (when item-ids
-                            (->> (t2/select [:model/ModerationReview :moderated_item_id :moderated_item_type :status]
-                                            :moderated_item_id [:in item-ids]
-                                            :most_recent true
-                                            {:order-by [[:id :desc]]})
+                            (->> (content-verification.db/most-recent-moderation-review-statuses item-types item-ids)
                                  (group-by (juxt :moderated_item_type :moderated_item_id))
                                  (m/map-vals #(:status (first %)))))]
       (for [item items]

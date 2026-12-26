@@ -1,34 +1,45 @@
+import type { Action, ThunkDispatch } from "@reduxjs/toolkit";
 import _ from "underscore";
 
+import { cardApi } from "metabase/api";
+import { getVariableTemplateTags } from "metabase/querying/native";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { createThunkAction } from "metabase/redux";
-import {
-  onCloseQuestionInfo,
-  setUIControls,
-} from "metabase/redux/query-builder";
+import { setUIControls } from "metabase/redux/query-builder";
 import type {
   Dispatch,
   GetState,
   QueryBuilderMode,
+  State,
 } from "metabase/redux/store";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
-import type { Series } from "metabase-types/api";
 
+import {
+  UPDATE_QUESTION,
+  onCloseQuestionInfo,
+  resetQuestionHistory,
+} from "../../store/actions";
 import {
   getIsShowingTemplateTagsEditor,
   getQueryBuilderMode,
   getQuestion,
+  getQuestionHistorySnapshot,
   getRawSeries,
-} from "../../selectors";
+  getSummaryGeneratedExpressions,
+} from "../../store/selectors";
+import { reconcileSummaryFormulas } from "../../utils/summary-formulas";
+import { getAdHocQuestionWithVizSettings } from "../../utils/viz-settings";
+import {
+  type QuestionHistoryRecordOptions,
+  recordQuestionChange,
+} from "../history/record";
 import { runQuestionQuery } from "../querying";
 import { setQueryBuilderMode } from "../ui";
 import { updateUrl } from "../url";
 
 import { setIsShowingTemplateTagsEditor } from "./native";
 import { computeQuestionPivotTable } from "./pivot-table";
-import { getAdHocQuestionWithVizSettings } from "./utils";
 
 function shouldTemplateTagEditorBeVisible({
   currentQuestion,
@@ -52,12 +63,10 @@ function shouldTemplateTagEditorBeVisible({
   ).isNative;
 
   const previousTags = isCurrentQuestionNative
-    ? (
-        currentQuestion.legacyNativeQuery() as NativeQuery
-      ).variableTemplateTags()
+    ? getVariableTemplateTags(currentQuestion.query())
     : [];
   const nextTags = isNewQuestionNative
-    ? (newQuestion.legacyNativeQuery() as NativeQuery).variableTemplateTags()
+    ? getVariableTemplateTags(newQuestion.query())
     : [];
   if (nextTags.length > previousTags.length) {
     return true;
@@ -68,30 +77,41 @@ function shouldTemplateTagEditorBeVisible({
 }
 
 export type UpdateQuestionOpts = {
+  isInPlaceColumnChange?: boolean;
   run?: boolean;
   shouldUpdateUrl?: boolean;
+  replaceState?: boolean;
   shouldStartAdHocQuestion?: boolean;
+  history?: "record" | "skip" | QuestionHistoryRecordOptions;
+};
+
+const DEFAULT_HISTORY_RECORD_OPTIONS: QuestionHistoryRecordOptions = {
+  source: "query-builder",
 };
 
 /**
  * Replaces the currently active question with the given Question object.
  */
-export const UPDATE_QUESTION = "metabase/qb/UPDATE_QUESTION";
 export const updateQuestion = (
   newQuestion: Question,
   {
     run = false,
+    isInPlaceColumnChange,
     shouldStartAdHocQuestion = true,
     shouldUpdateUrl = false,
+    replaceState,
+    history = "record",
   }: UpdateQuestionOpts = {},
 ) => {
   return async (dispatch: Dispatch, getState: GetState) => {
+    const snapshotBeforeChange = getQuestionHistorySnapshot(getState());
     const currentQuestion = getQuestion(getState());
     const queryBuilderMode = getQueryBuilderMode(getState());
 
     newQuestion = getAdHocQuestionWithVizSettings({
       question: newQuestion,
       currentQuestion,
+      isInPlaceColumnChange,
       onCloseQuestionInfo: () => dispatch(onCloseQuestionInfo()),
       shouldStartAdHocQuestion:
         shouldStartAdHocQuestion && queryBuilderMode !== "dataset",
@@ -101,18 +121,20 @@ export const updateQuestion = (
       run = false;
     }
 
-    const rawSeries = getRawSeries(getState()) as Series;
+    const rawSeries = getRawSeries(getState());
 
     const computedPivotQuestion = computeQuestionPivotTable({
       question: newQuestion,
       currentQuestion,
-      rawSeries,
+      rawSeries: rawSeries ?? undefined,
     });
 
     newQuestion = computedPivotQuestion.question;
 
     if (computedPivotQuestion.shouldRun !== null) {
-      run = computedPivotQuestion.shouldRun;
+      run =
+        computedPivotQuestion.shouldRun ||
+        (run && computedPivotQuestion.hasStaleResults);
     }
 
     const isNewQuestionNative = Lib.queryDisplayInfo(
@@ -130,13 +152,24 @@ export const updateQuestion = (
 
     newQuestion = newQuestion.applyTemplateTagParameters();
 
+    const generatedExpressions = getSummaryGeneratedExpressions(getState());
+    const reconciledExpressions = reconcileSummaryFormulas(
+      newQuestion.query(),
+      generatedExpressions,
+    );
+    if (reconciledExpressions.length !== generatedExpressions.length) {
+      dispatch(
+        setUIControls({ summaryGeneratedExpressions: reconciledExpressions }),
+      );
+    }
+
     await dispatch({
       type: UPDATE_QUESTION,
       payload: { card: newQuestion.card() },
     });
 
     if (shouldUpdateUrl) {
-      dispatch(updateUrl(null, { dirty: true }));
+      dispatch(updateUrl(null, { dirty: true, replaceState }));
     }
 
     const isCurrentQuestionNative =
@@ -153,6 +186,26 @@ export const updateQuestion = (
       if (isVisible !== shouldBeVisible) {
         dispatch(setIsShowingTemplateTagsEditor(shouldBeVisible));
       }
+    }
+
+    // A change to the query of a native question (SQL, variable settings, database) is not an undo step:
+    // the SQL editor has its own undo. The changes that come from it in this update, such as the switch
+    // to an ad-hoc question and the visualization settings synced to the new query, are also not steps.
+    // When the query stays the same, a change to the display or the visualization settings is a step.
+    const isNativeQueryEdit =
+      isCurrentQuestionNative &&
+      isNewQuestionNative &&
+      !Lib.areQueriesEqual(
+        currentQuestion.datasetQuery(),
+        newQuestion.datasetQuery(),
+      );
+    if (history !== "skip" && !isNativeQueryEdit) {
+      dispatch(
+        recordQuestionChange(
+          snapshotBeforeChange,
+          history === "record" ? DEFAULT_HISTORY_RECORD_OPTIONS : history,
+        ),
+      );
     }
 
     const currentDependencies = currentQuestion
@@ -182,20 +235,42 @@ export const updateQuestion = (
 export const SET_ARCHIVED_QUESTION = "metabase/question/SET_ARCHIVED_QUESTION";
 export const setArchivedQuestion = createThunkAction(
   SET_ARCHIVED_QUESTION,
-  function (question, archived = true) {
-    return async function (dispatch) {
+  function (question: Question, archived: boolean = true) {
+    return async function (dispatch: ThunkDispatch<State, unknown, Action>) {
+      const card = await dispatch(
+        cardApi.endpoints.getCard.initiate(
+          { id: question.id() },
+          { forceRefetch: true, subscribe: false },
+        ),
+      ).unwrap();
       await dispatch(
-        updateQuestion(question.setArchived(archived), {
-          shouldUpdateUrl: false,
-          shouldStartAdHocQuestion: false,
-          // results can change after entering/leaving the trash
-          // due to references to questions in the trash or, so rerun after change
-          run: true,
-        }),
+        updateQuestion(
+          question.setCard({
+            ...question.card(),
+            archived,
+            can_write: card.can_write,
+            can_restore: card.can_restore,
+            can_delete: card.can_delete,
+          }),
+          {
+            shouldUpdateUrl: false,
+            shouldStartAdHocQuestion: false,
+            history: "skip",
+            // results can change after entering/leaving the trash
+            // due to references to questions in the trash or, so rerun after change
+            run: true,
+          },
+        ),
       );
+      dispatch(resetQuestionHistory());
 
       if (archived) {
-        dispatch(setUIControls({ isNativeEditorOpen: false }));
+        dispatch(
+          setUIControls({
+            isNativeEditorOpen: false,
+            isShowingSummarySidebar: false,
+          }),
+        );
       }
     };
   },

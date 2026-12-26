@@ -7,11 +7,11 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { useModalOpen } from "metabase/common/hooks/use-modal-open";
-import { useUniqueId } from "metabase/common/hooks/use-unique-id";
 import { ActionIcon, Box, Icon, Modal, TextInput } from "metabase/ui";
 import resizeObserver from "metabase/utils/resize-observer";
 import type { RecentContexts } from "metabase-types/api";
 
+import { SEARCH_DEBOUNCE_MS } from "../constants";
 import { useLogRecentItem } from "../hooks";
 import type {
   EntityPickerOptions,
@@ -120,8 +120,6 @@ export function EntityPickerModal({
     { capture: true },
   );
 
-  const titleId = useUniqueId("entity-picker-modal-title-");
-
   const modalContentResizeHandler = useCallback(
     (entry: ResizeObserverEntry) => {
       const width = entry.contentRect.width;
@@ -164,20 +162,29 @@ export function EntityPickerModal({
       w="100vw"
       closeOnEscape={false} // we're doing this manually in useWindowEvent
       yOffset="10dvh"
+      /**
+       * react-remove-scroll (used by Mantine's scroll lock) treats Shift+wheel as a
+       * vertical gesture and preventDefault()s it once the hovered column can't scroll
+       * vertically, which blocks the picker's native horizontal Shift+scroll. This modal
+       * fills the viewport and never scrolls the page, so the lock is unnecessary here. (#66456)
+       */
+      lockScroll={false}
     >
       <Modal.Overlay />
       <Modal.Content
         className={S.modalContent}
-        aria-labelledby={titleId}
         miw={`min(${modalContentMinWidth}px, 80vw)`}
         w="fit-content"
         maw="80vw"
         ref={modalContentCallbackRef}
       >
-        <Modal.Header px="1.5rem" pt="1rem" pb="1rem" bg="background-primary">
-          <Modal.Title id={titleId} fz="lg">
-            {title}
-          </Modal.Title>
+        <Modal.Header
+          px="1.5rem"
+          pt="1rem"
+          pb="1rem"
+          bg="background_page-primary"
+        >
+          <Modal.Title fz="lg">{title}</Modal.Title>
           <Modal.CloseButton size={21} pos="relative" top="1px" />
         </Modal.Header>
         <Modal.Body className={S.modalBody} p="0">
@@ -215,13 +222,13 @@ const SearchInput = ({
   const [localValue, setLocalValue] = useState(value);
   const debouncedOnChange = useDebouncedCallback((newValue: string) => {
     onChange(newValue);
-  }, 300);
+  }, SEARCH_DEBOUNCE_MS);
   return (
     <TextInput
       classNames={{ input: S.textInput }}
       data-autofocus
       type="search"
-      leftSection={<Icon name="search" size={16} />}
+      leftSection={<Icon name="search" />}
       miw="min(400px, 100%)"
       placeholder={t`Search…`}
       value={localValue}
@@ -233,13 +240,15 @@ const SearchInput = ({
       rightSection={
         value.length ? (
           <ActionIcon
+            variant="subtle"
+            size="sm"
             onClick={() => {
               setLocalValue("");
               onChange("");
             }}
             data-testid="clear-search"
           >
-            <Icon name="close" size={16} />
+            <Icon name="close" />
           </ActionIcon>
         ) : null
       }

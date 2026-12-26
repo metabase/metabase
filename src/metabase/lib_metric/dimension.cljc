@@ -1,7 +1,6 @@
 (ns metabase.lib-metric.dimension
-  "Core logic for computing and reconciling dimensions from dimensionable entities
-   (Measures, Metrics v2, future v3). Dimensions are computed from visible columns
-   and reconciled with persisted dimensions on each read."
+  "Core logic for the dimensions of dimensionable entities (Measures, Metrics v2, future v3), which are computed from
+   the visible columns of the entity's query on each read."
   (:require
    [medley.core :as m]
    [metabase.lib-metric.schema :as lib-metric.schema]
@@ -14,20 +13,21 @@
 
 ;;; ------------------------------------------------- Target Comparison -------------------------------------------------
 
-(defn- normalize-target
-  "Normalize a target ref for comparison by removing transient options."
+(defn field-ref->key
+  "Canonical, collision-safe map key for an MBQL field (or expression) ref.
+
+   A column's Field ID is **not** unique within a query: a table can have multiple FKs to the same
+   foreign table, so the same field id is reachable via different `:source-field` paths. Keying maps
+   by field id alone therefore collides — always key by this instead.
+
+   It drops only per-instance/derived opts (`:lib/uuid`, `:effective-type`, `:base-type`, and the
+   `:lib/transformation-added-base-type` bookkeeping flag that legacy-MBQL conversion stamps on a ref) and KEEPS
+   everything identity-relevant: the id, the `:source-field`/`:join-alias` that identifies the FK or
+   join, and any `:binning`/`:temporal-unit`."
   [[clause-type opts id-or-name]]
   [clause-type
-   (dissoc opts :lib/uuid :effective-type :base-type)
+   (dissoc opts :lib/uuid :effective-type :base-type :lib/transformation-added-base-type)
    id-or-name])
-
-(defn targets-equal?
-  "Compare two target refs for equality, ignoring transient options like :lib/uuid."
-  [target-a target-b]
-  (= (normalize-target target-a) (normalize-target target-b)))
-
-(defn- random-uuid-str []
-  (str (random-uuid)))
 
 ;;; ------------------------------------------------- Dimension Normalization -------------------------------------------------
 
@@ -45,104 +45,81 @@
   (cond-> dim
     (seq (:sources dim)) (update :sources #(perf/mapv normalize-dimension-source %))
     (string? (:status dim)) (update :status keyword)
-    (string? (:has-field-values dim)) (update :has-field-values keyword)))
+    (string? (:has-field-values dim)) (update :has-field-values keyword)
+    (string? (:default-temporal-unit dim)) (update :default-temporal-unit keyword)))
 
-;;; ------------------------------------------------- Dimension Reconciliation -------------------------------------------------
+(defn same-source?
+  "True when two dimensions share at least one common source. Returns false if either dimension has
+   no sources."
+  [dim-a dim-b]
+  (let [sources-a (:sources dim-a)
+        sources-b (:sources dim-b)]
+    (boolean
+     (when (and (seq sources-a) (seq sources-b))
+       (perf/some (set sources-a) sources-b)))))
 
-(defn- orphaned-status-message
-  "Generate a human-readable status message for an orphaned dimension."
-  [dimension]
-  (i18n/tru "Column ''{0}'' no longer exists in the data source" (:name dimension)))
+;;; ------------------------------------------------- Source-Based Grouping -------------------------------------------------
 
-(defn- find-persisted-by-target
-  "Find a persisted dimension by matching its mapping's target to the given target."
-  [target persisted-mappings persisted-dims-by-id]
-  (when-let [mapping (m/find-first #(targets-equal? target (:target %)) persisted-mappings)]
-    (get persisted-dims-by-id (:dimension-id mapping))))
+(defn- uf-find [parent i]
+  (loop [i i]
+    (let [p (get parent i)]
+      (if (= p i) i (recur p)))))
 
-(defn- merge-persisted-modifications
-  "Merge user modifications from a persisted dimension into a computed dimension.
-   Status is already assigned by assign-ids-and-reconcile, so we only merge
-   user customizations and clear any stale status-message."
-  [computed-dim persisted-dim]
-  (if persisted-dim
-    (-> computed-dim
-        (merge (into {} (remove (comp nil? val)) (perf/select-keys persisted-dim [:display-name :semantic-type :effective-type])))
-        (dissoc :status-message))
-    computed-dim))
+(defn- uf-union [parent a b]
+  (let [ra (uf-find parent a)
+        rb (uf-find parent b)]
+    (if (= ra rb) parent (assoc parent ra rb))))
 
-(defn- assign-ids-and-reconcile
-  "Assign IDs to computed dimensions by matching targets to persisted mappings.
-   Returns vector of {:dimension ... :mapping ...} with IDs assigned.
-   All active dimensions are assigned :status/active so they will be persisted."
-  [computed-pairs persisted-dims persisted-mappings]
-  (let [persisted-dims-by-id (m/index-by :id persisted-dims)]
-    (perf/mapv (fn [{:keys [dimension mapping]}]
-                 (let [persisted-dim (find-persisted-by-target (:target mapping)
-                                                               persisted-mappings
-                                                               persisted-dims-by-id)
-                       dim-id        (or (:id persisted-dim) (random-uuid-str))
-                       merged-dim    (-> dimension
-                                         (assoc :id dim-id)
-                                         (assoc :status :status/active)
-                                         (merge-persisted-modifications persisted-dim))]
-                   {:dimension merged-dim
-                    :mapping   (assoc mapping :dimension-id dim-id)}))
-               computed-pairs)))
+(defn group-by-source
+  "Groups dimensions that transitively share sources into equivalence classes via union-find.
+   Returns a vector of vectors, where each inner vector contains dimensions that share at least
+   one source (matching the semantics of [[same-source?]]). Dimensions with no sources are each
+   placed in their own singleton group. Within a group, dimensions with duplicate `:id` values are
+   deduplicated by dropping all but the first — no reconciliation of the dropped copies is
+   attempted, so callers that care about the difference must dedupe before calling."
+  [dimensions]
+  (let [dims (vec dimensions)
+        n    (count dims)]
+    (if (< n 2)
+      (if (= n 1) [dims] [])
+      (let [init         (vec (range n))
+            ;; For every distinct source entry, collect which dim indices mention it.
+            source->idxs (reduce (fn [acc i]
+                                   (reduce (fn [acc src]
+                                             (update acc src (fnil conj []) i))
+                                           acc
+                                           (:sources (dims i))))
+                                 {}
+                                 (range n))
+            ;; Union all indices that share any source entry.
+            parent       (reduce (fn [parent idxs]
+                                   (if (< (count idxs) 2)
+                                     parent
+                                     (let [a (first idxs)]
+                                       (reduce (fn [p b] (uf-union p a b))
+                                               parent (rest idxs)))))
+                                 init
+                                 (vals source->idxs))
+            ;; Bucket dimensions by resolved root, deduplicating by :id.
+            buckets      (reduce (fn [acc i]
+                                   (let [r    (uf-find parent i)
+                                         d    (dims i)
+                                         seen (perf/get-in acc [r :seen] #{})]
+                                     (if (contains? seen (:id d))
+                                       acc
+                                       (-> acc
+                                           (update-in [r :seen] (fnil conj #{}) (:id d))
+                                           (update-in [r :dims] (fnil conj []) d)))))
+                                 {}
+                                 (range n))]
+        (perf/mapv :dims (vals buckets))))))
 
-(defn- find-orphaned-dimensions
-  "Find persisted dimensions whose targets no longer exist in computed pairs."
-  [computed-pairs persisted-dims persisted-mappings]
-  (let [computed-targets    (set (map (comp normalize-target :target :mapping) computed-pairs))
-        persisted-dims-by-id (m/index-by :id persisted-dims)]
-    (->> persisted-mappings
-         (remove #(contains? computed-targets (normalize-target (:target %))))
-         (keep (fn [orphan-mapping]
-                 (when-let [dim (get persisted-dims-by-id (:dimension-id orphan-mapping))]
-                   (-> dim
-                       (assoc :status :status/orphaned)
-                       (assoc :status-message (orphaned-status-message dim)))))))))
+;;; ------------------------------------------------- Orphaned Dimensions -------------------------------------------------
 
-(mu/defn reconcile-dimensions-and-mappings :- [:map
-                                               [:dimensions [:sequential ::lib-metric.schema/persisted-dimension]]
-                                               [:dimension-mappings [:sequential ::lib-metric.schema/dimension-mapping]]]
-  "Reconcile computed dimension pairs with persisted data by matching on target.
-   Returns {:dimensions [...] :dimension-mappings [...]}."
-  [computed-pairs    :- [:sequential ::lib-metric.schema/computed-pair]
-   persisted-dims    :- [:maybe [:sequential ::lib-metric.schema/persisted-dimension]]
-   persisted-mappings :- [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]]
-  (let [reconciled-pairs (assign-ids-and-reconcile computed-pairs
-                                                   (or persisted-dims [])
-                                                   (or persisted-mappings []))
-        active-dims      (perf/mapv :dimension reconciled-pairs)
-        active-mappings  (perf/mapv :mapping reconciled-pairs)
-        orphaned-dims    (find-orphaned-dimensions computed-pairs
-                                                   (or persisted-dims [])
-                                                   (or persisted-mappings []))]
-    {:dimensions         (into active-dims orphaned-dims)
-     :dimension-mappings active-mappings}))
-
-(mu/defn extract-persisted-dimensions :- [:sequential ::lib-metric.schema/persisted-dimension]
-  "Extract dimensions that should be persisted to the database.
-   A dimension should be persisted if it has a status (either active or orphaned)."
-  [dimensions :- [:sequential ::lib-metric.schema/persisted-dimension]]
-  (filterv :status dimensions))
-
-(mu/defn dimensions-changed? :- :boolean
-  "Check if the persisted dimensions have changed between old and new sets."
-  [old-persisted :- [:maybe [:sequential ::lib-metric.schema/persisted-dimension]]
-   new-persisted :- [:sequential ::lib-metric.schema/persisted-dimension]]
-  (let [persist-keys [:id :name :display-name :semantic-type :effective-type :has-field-values :status :status-message :sources :group]
-        normalize    (fn [dims] (set (map #(perf/select-keys % persist-keys) dims)))]
-    (not= (normalize old-persisted) (normalize new-persisted))))
-
-(mu/defn mappings-changed? :- :boolean
-  "Check if the dimension mappings have changed between old and new sets."
-  [old-mappings :- [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]
-   new-mappings :- [:sequential ::lib-metric.schema/dimension-mapping]]
-  (let [normalize (fn [mappings]
-                    (set (map #(update % :target normalize-target) mappings)))]
-    (not= (normalize old-mappings) (normalize new-mappings))))
+(mu/defn orphaned-status-message :- :string
+  "The status message of `dimension` when it is orphaned: its column cannot be found, because it is gone or hidden."
+  [dimension :- [:map [:name :string]]]
+  (i18n/tru "Column ''{0}'' cannot be found in the data source" (:name dimension)))
 
 ;;; ------------------------------------------------- Entity Accessors -------------------------------------------------
 ;;; These multimethods provide pure read access to dimensionable entities.
@@ -213,7 +190,7 @@
    table-id          :- pos-int?]
   (lib.metadata.protocols/metadatas
    metadata-provider
-   {:lib/type :metadata/dimension :table-id table-id}))
+   {:lib/type :metadata/dimension :table-ids #{table-id}}))
 
 ;;; ------------------------------------------------- Dimension Resolution -------------------------------------------------
 ;;; Functions for resolving dimension UUIDs to field IDs through dimension mappings.
@@ -221,7 +198,7 @@
 (mu/defn get-dimension-or-throw :- :map
   "Find a dimension by its UUID from a list of dimensions.
    Throws 400 if not found."
-  [dimensions   :- [:maybe [:sequential :map]]
+  [dimensions   :- [:maybe [:sequential ::lib-metric.schema/dimension]]
    dimension-id :- :string]
   (or (m/find-first #(= (:id %) dimension-id) dimensions)
       (throw (ex-info (i18n/tru "Dimension not found: {0}" dimension-id)
@@ -231,7 +208,7 @@
 (mu/defn get-dimension-mapping-or-throw :- :map
   "Find a dimension mapping by dimension UUID from a list of mappings.
    Throws 400 if not found."
-  [dimension-mappings :- [:maybe [:sequential :map]]
+  [dimension-mappings :- [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]
    dimension-id       :- :string]
   (or (m/find-first #(= (:dimension-id %) dimension-id) dimension-mappings)
       (throw (ex-info (i18n/tru "Dimension mapping not found for dimension: {0}" dimension-id)
@@ -255,8 +232,8 @@
    Validates that the dimension is active (not orphaned) and has a valid mapping.
 
    Returns the field ID or throws an exception with appropriate error message."
-  [dimensions         :- [:maybe [:sequential :map]]
-   dimension-mappings :- [:maybe [:sequential :map]]
+  [dimensions         :- [:maybe [:sequential ::lib-metric.schema/dimension]]
+   dimension-mappings :- [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]
    dimension-id       :- :string]
   (let [dimension (get-dimension-or-throw dimensions dimension-id)]
     ;; Check for orphaned dimensions

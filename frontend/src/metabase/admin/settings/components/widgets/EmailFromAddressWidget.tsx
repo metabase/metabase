@@ -1,13 +1,10 @@
 import { t } from "ttag";
 
 import { UpsellEmailWhitelabelPill } from "metabase/admin/upsells";
-import { useAdminSetting } from "metabase/api/utils";
-import { useHasTokenFeature, useSetting } from "metabase/common/hooks";
+import { useHasTokenFeature } from "metabase/common/hooks";
+import { useAdminSetting, useSetting } from "metabase/settings";
+import { AdminSettingInput, SettingHeader } from "metabase/settings-components";
 import { Box, Icon, TextInput } from "metabase/ui";
-
-import { SettingHeader } from "../SettingHeader";
-
-import { AdminSettingInput } from "./AdminSettingInput";
 
 export function EmailFromAddressWidget() {
   const { value: fromAddressValue } = useAdminSetting("email-from-address");
@@ -43,7 +40,7 @@ export function EmailFromAddressWidget() {
         description={t`Please set up a custom SMTP server to change this${hasCloudCustomSMTPFeature ? "" : t` (Pro only)`}`}
       />
       <Box pos="absolute" top={0} right={0}>
-        <UpsellEmailWhitelabelPill source="settings-email" />
+        <UpsellEmailWhitelabelPill location="settings-email" />
       </Box>
 
       <TextInput

@@ -5,7 +5,8 @@ import { Group, Icon, Paper, Stack, Title } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type Question from "metabase-lib/v1/Question";
 
-import ModelActionDetails from "./ModelActionDetails";
+import { ModelActionDetails } from "./ModelActionDetails";
+import { ModelActionsAlert } from "./ModelActionsAlert";
 
 interface Props {
   model: Question;
@@ -14,20 +15,27 @@ interface Props {
 
 function ModelActions({ model, shouldShowActionsUI }: Props) {
   return (
-    <Stack p="3rem 4rem" mih="90dvh" gap="lg">
+    <Stack p="3rem 4rem" mih="90dvh" gap="xl">
       <Title order={2}>
         <Group gap="sm">
           {jt`Actions for ${(
-            <Group key="group" gap="xs">
+            <Group key="group" gap="xxs">
               <Icon name="model" size={24} />
-              <Link variant="brand" to={Urls.model({ id: model.id() })}>
+              <Link
+                variant="brand"
+                to={Urls.model({
+                  id: model.id(),
+                  name: model.displayName() ?? undefined,
+                })}
+              >
                 {model.displayName()}
               </Link>
             </Group>
           )}`}
         </Group>
       </Title>
-      <Paper p="lg">
+      <ModelActionsAlert />
+      <Paper p="xl">
         {shouldShowActionsUI ? (
           <ModelActionDetails model={model} />
         ) : (

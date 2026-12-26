@@ -1,12 +1,12 @@
 (ns metabase-enterprise.sandbox.api.metric
   "Enterprise sandbox filtering for metric dimensions.
-   Overrides `metabase.metrics.permissions/sandbox-restricted-fields` to restrict
+   Overrides `metabase.permissions.metric/sandbox-restricted-fields` to restrict
    dimensions from sandboxed tables to only fields in the sandbox source card."
   (:require
+   [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
-   [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.util :as u]))
 
 (defn- source-card-allowed-field-ids
   "Extract the set of allowed field IDs from a sandbox source card's result_metadata.
@@ -23,9 +23,7 @@
               name->fid    (when (seq col-names)
                              (into {}
                                    (map (juxt :name :id))
-                                   (t2/select [:model/Field :id :name]
-                                              :table_id table-id
-                                              :name [:in col-names])))]
+                                   (sandbox.db/fields-of-table-named table-id col-names)))]
           (not-empty (set (vals name->fid))))))))
 
 (defenterprise sandbox-restricted-fields
@@ -47,10 +45,8 @@
       ;; Feature available — resolve allowed fields from source cards
       (let [card-ids    (into #{} (keep :card_id) sandboxes)
             cards-by-id (when (seq card-ids)
-                          (into {}
-                                (map (juxt :id identity))
-                                (t2/select [:model/Card :id :result_metadata :card_schema]
-                                           :id [:in card-ids])))]
+                          (update-vals (sandbox.db/cards-result-metadata (vec card-ids))
+                                       (fn [result-metadata] {:result_metadata result-metadata})))]
         (not-empty
          (into {}
                (keep (fn [{:keys [table_id card_id]}]

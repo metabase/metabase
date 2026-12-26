@@ -1,17 +1,28 @@
-import { type ReactNode, useState } from "react";
+import { type JSX, type ReactNode, useState } from "react";
 import { t } from "ttag";
 
 import {
+  OFFICIAL_COLLECTION,
+  REGULAR_COLLECTION,
+} from "metabase/common/collections/constants";
+import {
+  canMoveCollection,
+  isDataAppCollection,
   isDedicatedTenantCollectionRoot,
-  isInstanceAnalyticsCustomCollection,
+  isOfficialCollection,
   isPersonalCollection,
   isRootCollection,
-  isRootPersonalCollection,
-} from "metabase/collections/utils";
+} from "metabase/common/collections/utils";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { useHasDashboardQuestionCandidates } from "metabase/common/components/MoveQuestionsIntoDashboardsModal/hooks";
 import { UserHasSeenAll } from "metabase/common/components/UserHasSeen/UserHasSeenAll";
-import { PLUGIN_COLLECTIONS, PLUGIN_TENANTS } from "metabase/plugins";
+import {
+  PLUGIN_COLLECTION_CLEANUP,
+  PLUGIN_OFFICIAL_COLLECTIONS,
+  PLUGIN_TENANTS,
+} from "metabase/plugins";
+import { useSelector } from "metabase/redux";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { ActionIcon, Icon, Indicator, Menu, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection } from "metabase-types/api";
@@ -39,22 +50,23 @@ export const CollectionMenu = ({
   const [menuOpen, setMenuOpen] = useState(false);
 
   const hasDqCandidates = useHasDashboardQuestionCandidates(collection.id);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
   const url = Urls.collection(collection);
   const isRoot = isRootCollection(collection);
   const isPersonal = isPersonalCollection(collection);
-  const isInstanceAnalyticsCustom =
-    isInstanceAnalyticsCustomCollection(collection);
   const isSharedTenantCollection =
     PLUGIN_TENANTS.isTenantCollection(collection);
 
   const canWrite = collection.can_write;
-  const canMove =
+  const canMove = canMoveCollection(collection);
+  const canToggleOfficial =
+    isAdmin &&
     !isRoot &&
-    !isRootPersonalCollection(collection) &&
-    !isDedicatedTenantCollectionRoot(collection) &&
     canWrite &&
-    !isInstanceAnalyticsCustom;
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
+    !isSyncedContentOfficial &&
+    !isSharedTenantCollection;
 
   const moveItems = [];
   const cleanupItems = [];
@@ -72,20 +84,41 @@ export const CollectionMenu = ({
     );
   }
 
-  if (isAdmin && !isRoot && canWrite) {
-    editItems.push(
-      ...PLUGIN_COLLECTIONS.getAuthorityLevelMenuItems(
-        collection,
-        onUpdateCollection,
-      ),
-    );
+  if (canToggleOfficial) {
+    if (isOfficialCollection(collection, { isSyncedContentOfficial })) {
+      editItems.push(
+        <Menu.Item
+          key="collection-remove-official"
+          leftSection={<Icon name="close" />}
+          onClick={() =>
+            onUpdateCollection(collection, {
+              authority_level: REGULAR_COLLECTION.type,
+            })
+          }
+        >{t`Remove Official badge`}</Menu.Item>,
+      );
+    } else {
+      editItems.push(
+        <Menu.Item
+          key="collection-make-official"
+          leftSection={<Icon name={OFFICIAL_COLLECTION.icon} />}
+          onClick={() =>
+            onUpdateCollection(collection, {
+              authority_level: OFFICIAL_COLLECTION.type,
+            })
+          }
+        >{t`Make collection official`}</Menu.Item>,
+      );
+    }
   }
 
   if (
     isAdmin &&
     !isPersonal &&
     !isDedicatedTenantCollectionRoot(collection) &&
-    !isSharedTenantCollection
+    !isSharedTenantCollection &&
+    // a data app's collection takes its permissions from the groups assigned to the app
+    !isDataAppCollection(collection)
   ) {
     editItems.push(
       <Menu.Item
@@ -98,13 +131,14 @@ export const CollectionMenu = ({
   }
 
   const { menuItems: cleanupMenuItems } =
-    PLUGIN_COLLECTIONS.useGetCleanUpMenuItems(collection);
+    PLUGIN_COLLECTION_CLEANUP.useGetCleanUpMenuItems(collection);
 
   cleanupItems.push(...cleanupMenuItems);
 
   if (hasDqCandidates) {
     cleanupItems.push(
       <Menu.Item
+        key="collection-move-questions"
         leftSection={<Icon name="add_to_dash" />}
         component={ForwardRefLink}
         to={`${url}/move-questions-dashboard`}
@@ -151,7 +185,7 @@ export const CollectionMenu = ({
                 offset={6}
                 data-testid="menu-indicator-root"
               >
-                <ActionIcon size={32} variant="viewHeader">
+                <ActionIcon variant="subtle">
                   <Icon name="ellipsis" c="text-primary" />
                 </ActionIcon>
               </Indicator>

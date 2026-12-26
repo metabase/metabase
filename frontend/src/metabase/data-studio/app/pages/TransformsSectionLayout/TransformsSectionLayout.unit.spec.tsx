@@ -1,17 +1,26 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import { Route } from "react-router";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupDatabaseListEndpoint,
+  setupEnableTransformsEndpoint,
   setupPropertiesEndpoints,
   setupStoreEEBillingEndpoint,
   setupStoreEECloudAddOnsEndpoint,
-  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
-import { renderWithProviders, screen } from "__support__/ui";
-import { createMockState } from "metabase/redux/store/mocks";
+import { createMockState } from "__support__/state";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import type { DispatchFn } from "metabase/redux/hooks";
+import { Route } from "metabase/router";
+import { refetchSiteSettings } from "metabase/settings";
 import type { Database } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
@@ -37,6 +46,7 @@ const setup = ({
   isHosted = false,
   hasTransformFeature = false,
   transformsEnabled = false,
+  transformsSetupComplete = false,
   isAdmin = false,
   isStoreUser = false,
   canAccessDbDetails = false,
@@ -46,13 +56,13 @@ const setup = ({
   isHosted?: boolean;
   hasTransformFeature?: boolean;
   transformsEnabled?: boolean;
+  transformsSetupComplete?: boolean;
   isAdmin?: boolean;
   isStoreUser?: boolean;
   canAccessDbDetails?: boolean;
   databases?: Database[];
   databasesError?: boolean;
 } = {}) => {
-  setupUserMetabotPermissionsEndpoint();
   if (databasesError) {
     fetchMock.get("path:/api/database", 500);
   } else {
@@ -71,6 +81,7 @@ const setup = ({
       hosting: isHosted,
     }),
     "transforms-enabled": transformsEnabled,
+    "transforms-setup-complete": transformsSetupComplete,
     "is-hosted?": isHosted,
     "token-status": {
       status: "valid",
@@ -82,6 +93,7 @@ const setup = ({
   const settings = mockSettings(settingsValues);
 
   setupPropertiesEndpoints(settingsValues);
+  setupEnableTransformsEndpoint(settingsValues);
 
   if (isHosted || hasTransformFeature) {
     setupEnterpriseOnlyPlugin("transforms");
@@ -89,15 +101,10 @@ const setup = ({
 
   const path = "/transforms";
 
-  renderWithProviders(
-    <Route
-      path={path}
-      component={() => (
-        <TransformsSectionLayout>
-          <div>List of transforms</div>
-        </TransformsSectionLayout>
-      )}
-    />,
+  return renderWithProviders(
+    <Route path={path} element={<TransformsSectionLayout />}>
+      <Route index element={<div>List of transforms</div>} />
+    </Route>,
     {
       storeInitialState: createMockState({
         settings,
@@ -129,6 +136,7 @@ describe("TransformSectionLayout", () => {
     it("should show allow you into transforms if transforms are enabled and writable databases exist", async () => {
       setup({
         transformsEnabled: true,
+        transformsSetupComplete: true,
         databases: [
           createTransformSupportedDatabase({ transforms_permissions: "write" }),
         ],
@@ -148,12 +156,68 @@ describe("TransformSectionLayout", () => {
       setup({
         hasTransformFeature: true,
         transformsEnabled: true,
+        transformsSetupComplete: true,
         databases: [
           createTransformSupportedDatabase({ transforms_permissions: "write" }),
         ],
       });
       await assertInApp();
     });
+  });
+
+  describe("enabling transforms", () => {
+    it.each([
+      { edition: "OSS", hasTransformFeature: false },
+      { edition: "Pro self-hosted", hasTransformFeature: true },
+    ])(
+      "enables transforms and opens the transform list in $edition",
+      async ({ hasTransformFeature }) => {
+        const { store } = setup({
+          isAdmin: true,
+          hasTransformFeature,
+          databases: [
+            createTransformSupportedDatabase({
+              transforms_permissions: "write",
+            }),
+          ],
+        });
+
+        // The app keeps a session properties subscription from startup
+        // (app.tsx), so the settings refresh after the setting is saved.
+        await act(async () => {
+          // The store's test-harness dispatch type isn't thunk-aware,
+          // the app DispatchFn is.
+          await (store.dispatch as DispatchFn)(refetchSiteSettings());
+        });
+
+        const enablePage = await screen.findByTestId("enable-transform-page");
+        await userEvent.click(
+          within(enablePage).getByRole("button", { name: "Enable transforms" }),
+        );
+
+        await waitFor(() => {
+          expect(
+            fetchMock.callHistory.called(
+              "path:/api/setting/transforms-enabled",
+              { method: "PUT" },
+            ),
+          ).toBe(true);
+        });
+        const call = fetchMock.callHistory.lastCall(
+          "path:/api/setting/transforms-enabled",
+          { method: "PUT" },
+        );
+        const body: unknown = JSON.parse(String(call?.options.body));
+        expect(body).toEqual({ value: true });
+
+        expect(
+          await screen.findByText("List of transforms"),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByTestId("enable-transform-page"),
+        ).not.toBeInTheDocument();
+      },
+    );
   });
 
   describe("Pro Hosted", () => {
@@ -188,6 +252,7 @@ describe("TransformSectionLayout", () => {
     it("should show empty state when no databases are writable or supported", async () => {
       setup({
         transformsEnabled: true,
+        transformsSetupComplete: true,
         databases: [
           createMockDatabase({ id: 1, transforms_permissions: "none" }),
           createMockDatabase({
@@ -214,6 +279,7 @@ describe("TransformSectionLayout", () => {
     it("should show empty state when transforms are enabled and the database list is empty", async () => {
       setup({
         transformsEnabled: true,
+        transformsSetupComplete: true,
         databases: [],
       });
 
@@ -223,6 +289,7 @@ describe("TransformSectionLayout", () => {
     it("should show the 'View your database connections' button linking to admin databases for admin users", async () => {
       setup({
         transformsEnabled: true,
+        transformsSetupComplete: true,
         isAdmin: true,
         databases: [],
       });
@@ -237,6 +304,7 @@ describe("TransformSectionLayout", () => {
     it("should show the 'View your database connections' button for users with manage database permission", async () => {
       setup({
         transformsEnabled: true,
+        transformsSetupComplete: true,
         isAdmin: false,
         canAccessDbDetails: true,
         databases: [],
@@ -253,6 +321,7 @@ describe("TransformSectionLayout", () => {
     it("should not show the 'View your database connections' button for non-admin users without manage database permission", async () => {
       setup({
         transformsEnabled: true,
+        transformsSetupComplete: true,
         isAdmin: false,
         databases: [],
       });
@@ -265,9 +334,48 @@ describe("TransformSectionLayout", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("should show the empty state with a header but no tabs in pro self-hosted when only the sample database exists", async () => {
+      setup({
+        hasTransformFeature: true,
+        transformsEnabled: true,
+        transformsSetupComplete: true,
+        isAdmin: true,
+        databases: [
+          createTransformSupportedDatabase({
+            id: 1,
+            name: "Sample Database",
+            is_sample: true,
+            transforms_permissions: "write",
+          }),
+        ],
+      });
+
+      expect(
+        await screen.findByRole("heading", {
+          name: "No compatible database connection",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "View your database connections" }),
+      ).toHaveAttribute("href", "/admin/databases");
+      const sectionHeader = screen.getByTestId("transforms-section-header");
+      expect(sectionHeader).toBeInTheDocument();
+      expect(
+        within(sectionHeader).queryByRole("tab", { name: "Transforms" }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(sectionHeader).queryByRole("tab", { name: "Jobs" }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(sectionHeader).queryByRole("tab", { name: "Runs" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("List of transforms")).not.toBeInTheDocument();
+    });
+
     it("should show an error UI (not the empty state) when the databases request fails", async () => {
       setup({
         transformsEnabled: true,
+        transformsSetupComplete: true,
         databasesError: true,
       });
 
@@ -286,7 +394,13 @@ const assertEnableScreen = async () =>
     await screen.findByText("Customize and clean up your data"),
   ).toBeInTheDocument();
 
-const assertNoWritableDatabasesEmptyState = async () =>
+const assertNoWritableDatabasesEmptyState = async () => {
   expect(
     await screen.findByText("No compatible database connection"),
   ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("tab", { name: "Transforms" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Jobs" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Runs" })).not.toBeInTheDocument();
+};

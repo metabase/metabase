@@ -15,11 +15,11 @@ We've developed some [agent skills](https://github.com/metabase/agent-skills) to
 
 | Skill                           | Description                                                                                  |
 | ------------------------------- | -------------------------------------------------------------------------------------------- |
-| [SDK version upgrade](https://skillsmp.com/skills/metabase-agent-skills-skills-metabase-modular-embedding-version-upgrade-skill-md) | Upgrade your modular embedding SDK, including changelog checks and breaking change handling. |
-| [Full app → modular embedding](https://skillsmp.com/skills/metabase-agent-skills-skills-metabase-full-app-to-modular-embedding-upgrade-skill-md) | Migrate from full app embedding to modular embedding. |
-| [Modular embedding → SDK (React)](https://skillsmp.com/skills/metabase-agent-skills-skills-metabase-modular-embedding-to-modular-embedding-sdk-upgrade-skill-md) | Migrate from script-based modular embedding to the React SDK. |
-| [Static → guest embeds](https://skillsmp.com/skills/metabase-agent-skills-skills-metabase-static-embedding-to-guest-embedding-upgrade-skill-md) | Migrate from static (signed) embeds to guest embeds. |
-| [SSO for embeds](https://skillsmp.com/skills/metabase-agent-skills-skills-metabase-embedding-sso-implementation-skill-md) | Set up SSO authentication for embedded Metabase.|
+| [SDK version upgrade](https://skillsmp.com/creators/metabase/agent-skills/skills-metabase-modular-embedding-version-upgrade) | Upgrade your modular embedding SDK, including changelog checks and breaking change handling. |
+| [Full app → modular embedding](https://skillsmp.com/creators/metabase/agent-skills/skills-metabase-full-app-to-modular-embedding-upgrade) | Migrate from full app embedding to modular embedding. |
+| [Modular embedding → SDK (React)](https://skillsmp.com/creators/metabase/agent-skills/skills-metabase-modular-embedding-to-modular-embedding-sdk-upgrade) | Migrate from script-based modular embedding to the React SDK. |
+| [Static → guest embeds](https://skillsmp.com/creators/metabase/agent-skills/skills-metabase-static-embedding-to-guest-embedding-upgrade) | Migrate from static (signed) embeds to guest embeds. |
+| [SSO for embeds](https://skillsmp.com/creators/metabase/agent-skills/skills-metabase-embedding-sso-implementation) | Set up SSO authentication for embedded Metabase.|
 
 Browse all skills on the [agent skills repo](https://github.com/metabase/agent-skills).
 
@@ -27,7 +27,7 @@ Browse all skills on the [agent skills repo](https://github.com/metabase/agent-s
 
 Agents can read the docs you're reading now (and many agents have already read our docs), but we also publish llms.txts so that you can give your AI agent:
 
-- [Summary of embedding docs, with links](https://www.metabase.com/docs/llms.txt).
+- [Index of all Metabase docs, with links and page summaries](https://www.metabase.com/docs/llms.txt). For embedding, see its Embedding section.
 - [The full embedding docs](https://www.metabase.com/docs/llms-embedding-full.txt).
 
 If you're on a specific version (e.g., v0.58), you can use versioned llms.txt files scoped to that version's docs:

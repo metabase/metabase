@@ -1,0 +1,14 @@
+allowed_actions:
+- action_id: action_00000000000010
+- action_id: action_00000000000011
+allowed_hosts:
+- https://example.com
+collection: dataapps_000000000000
+description: text
+entity_id: dataapp_0000000000001
+name: Data app every key
+path: dist/index.js
+slug: data-app-every-key
+version: 1
+serdes/meta:
+- model: DataApp

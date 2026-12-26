@@ -3,13 +3,13 @@
    [metabase.analytics.core :as analytics]
    [metabase.api.macros :as api.macros]
    [metabase.app-db.core :as mdb]
+   [metabase.bug-reporting.db :as bug-reporting.db]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.util.system-info :as u.system-info]
-   [ring.util.response :as response]
-   [toucan2.core :as t2]))
+   [ring.util.response :as response]))
 
 (set! *warn-on-reflection* true)
 
@@ -17,7 +17,7 @@
   "Make it easy for the user to tell us what they're using"
   []
   (merge
-   {:databases            (t2/select-fn-set :engine :model/Database)
+   {:databases            (bug-reporting.db/database-engines)
     :run-mode             (config/config-kw :mb-run-mode)
     :plan-alias           (or (premium-features/plan-alias) "")
     :version              config/mb-version-info
@@ -25,12 +25,7 @@
     :hosting-env          (analytics/environment-type)
     :application-database (mdb/db-type)}
    (when-not (premium-features/is-hosted?)
-     {:application-database-details (t2/with-connection [^java.sql.Connection conn]
-                                      (let [metadata (.getMetaData conn)]
-                                        {:database    {:name    (.getDatabaseProductName metadata)
-                                                       :version (.getDatabaseProductVersion metadata)}
-                                         :jdbc-driver {:name    (.getDriverName metadata)
-                                                       :version (.getDriverVersion metadata)}}))})
+     {:application-database-details (mdb/application-database-details)})
    (when (premium-features/airgap-enabled)
      {:airgap-token       :enabled
       :max-users          (premium-features/max-users-allowed)

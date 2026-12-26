@@ -1,0 +1,15 @@
+# A definition in MBQL 4.
+name: Legacy measure
+entity_id: older_measure_definit
+creator_id: user@example.com
+table_id: [Fixture Database, PUBLIC, ORDERS]
+definition:
+  database: Fixture Database
+  type: query
+  query:
+    source-table: [Fixture Database, PUBLIC, ORDERS]
+    aggregation: [[sum, [field, [Fixture Database, PUBLIC, ORDERS, ID], null]]]
+serdes/meta:
+- id: older_measure_definit
+  label: legacy_measure
+  model: Measure

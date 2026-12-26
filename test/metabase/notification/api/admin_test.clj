@@ -2,9 +2,68 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.events.test-util :as events.tu]
+   [metabase.notification.api :as notification.api]
+   [metabase.notification.db :as notification.db]
+   [metabase.notification.models :as models.notification]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
+
+(deftest counts-requires-superuser-test
+  (testing "Alert counters are not visible to non-superusers"
+    (mt/user-http-request :rasta :get 403 "notification/admin/counts")))
+
+(deftest counts-test
+  (testing "Counters include active alert rows, latest failed checks, and both kinds of ownerless alerts"
+    (let [all-total       (:total (mt/user-http-request :crowberto :get 200 "notification/admin" :active true))
+          failing-total   (:total (mt/user-http-request :crowberto :get 200 "notification/admin"
+                                                        :active true :last_check_status "failing"))
+          ownerless-total (:total (mt/user-http-request :crowberto :get 200 "notification/admin"
+                                                        :active true :creatorless true))]
+      (mt/with-temp [:model/User {deactivated-id :id} {:is_active false}
+                     :model/Card {card-id :id} {}
+                     :model/NotificationCard {payload-id :id} {:card_id card-id}
+                     :model/Notification {healthy-id :id} {:payload_type :notification/card
+                                                           :payload_id payload-id
+                                                           :active true
+                                                           :creator_id (mt/user->id :crowberto)}
+                     :model/Notification {failing-id :id} {:payload_type :notification/card
+                                                           :payload_id payload-id
+                                                           :active true
+                                                           :creator_id (mt/user->id :crowberto)}
+                     :model/Notification _ {:payload_type :notification/card
+                                            :payload_id payload-id
+                                            :active true
+                                            :creator_id deactivated-id}
+                     :model/Notification {creatorless-id :id} {:payload_type :notification/card
+                                                               :payload_id payload-id
+                                                               :active true
+                                                               :creator_id (mt/user->id :crowberto)}
+                     :model/Notification {inactive-id :id} {:payload_type :notification/card
+                                                            :payload_id payload-id
+                                                            :active false
+                                                            :creator_id deactivated-id}
+                     :model/Notification _ {:payload_type :notification/system-event :active true}
+                     :model/TaskRun _ {:run_type :alert :entity_type :card :entity_id card-id
+                                       :notification_id healthy-id :status :failed
+                                       :started_at (t/minus (t/instant) (t/hours 1))
+                                       :ended_at (t/minus (t/instant) (t/hours 1))}
+                     :model/TaskRun _ {:run_type :alert :entity_type :card :entity_id card-id
+                                       :notification_id healthy-id :status :success
+                                       :started_at (t/instant) :ended_at (t/instant)}
+                     :model/TaskRun _ {:run_type :alert :entity_type :card :entity_id card-id
+                                       :notification_id failing-id :status :failed
+                                       :started_at (t/instant) :ended_at (t/instant)}
+                     :model/TaskRun _ {:run_type :alert :entity_type :card :entity_id card-id
+                                       :notification_id inactive-id :status :failed
+                                       :started_at (t/instant) :ended_at (t/instant)}]
+        ;; Legacy alerts can lack creators, but new alert validation requires a creator ID.
+        (t2/query {:update (t2/table-name :model/Notification) :set {:creator_id nil} :where [:= :id creatorless-id]})
+        (is (= {:all (+ all-total 4), :failing (inc failing-total), :ownerless (+ ownerless-total 2)}
+               (mt/user-http-request :crowberto :get 200 "notification/admin/counts")))
+        (is (= {:all (+ all-total 4), :failing (inc failing-total), :ownerless (+ ownerless-total 2)}
+               (mt/user-http-request :crowberto :get 200 "notification/admin/counts" :limit 1 :offset 100)))))))
 
 (deftest list-stub-returns-shape-test
   (testing "GET /api/notification/admin returns :data + :total shape for superuser"
@@ -390,12 +449,13 @@
                    :model/Notification     {n-unsent :id}  {:payload_type :notification/card
                                                             :payload_id   nc-b
                                                             :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}    {:run_type    :alert
-                                                            :entity_type :card
-                                                            :entity_id   card-a
-                                                            :status      :success
-                                                            :started_at  (t/instant)
-                                                            :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}    {:run_type        :alert
+                                                            :entity_type     :card
+                                                            :entity_id       card-a
+                                                            :notification_id n-sent
+                                                            :status          :success
+                                                            :started_at      (t/instant)
+                                                            :ended_at        (t/instant)}
                    :model/TaskHistory      _th             {:task         "channel-send"
                                                             :run_id       run-id
                                                             :status       :success
@@ -420,12 +480,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :failed
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :failed
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    :model/TaskHistory      _th           {:task         "channel-send"
                                                           :run_id       run-id
                                                           :status       :failed
@@ -447,12 +508,13 @@
                    :model/Notification     {nid :id}        {:payload_type :notification/card
                                                              :payload_id   nc
                                                              :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          _run             {:run_type    :alert
-                                                             :entity_type :card
-                                                             :entity_id   card-id
-                                                             :status      :success
-                                                             :started_at  (t/instant)
-                                                             :ended_at    (t/instant)}]
+                   :model/TaskRun          _run             {:run_type        :alert
+                                                             :entity_type     :card
+                                                             :entity_id       card-id
+                                                             :notification_id nid
+                                                             :status          :success
+                                                             :started_at      (t/instant)
+                                                             :ended_at        (t/instant)}]
       (let [{:keys [data]} (mt/user-http-request :crowberto :get 200 "notification/admin")]
         (is (=? {:last_check {:at     some?
                               :status "successful"
@@ -466,12 +528,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :failed
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :failed
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    :model/TaskHistory      _th           {:task         "notification-send"
                                                           :run_id       run-id
                                                           :status       :failed
@@ -491,12 +554,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :failed
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :failed
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    ;; Outer notification-send succeeded; only the channel-send failed.
                    :model/TaskHistory      _ns-th        {:task         "notification-send"
                                                           :run_id       run-id
@@ -526,12 +590,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          _run          {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :abandoned
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}]
+                   :model/TaskRun          _run          {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :abandoned
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}]
       (let [{:keys [data]} (mt/user-http-request :crowberto :get 200 "notification/admin")]
         (is (=? {:last_check {:status "failing"}}
                 (find-row-by-id data nid)))
@@ -546,15 +611,65 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          _run          {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :started
-                                                          :started_at  (t/instant)}]
+                   :model/TaskRun          _run          {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :started
+                                                          :started_at      (t/instant)}]
       (let [{:keys [data]} (mt/user-http-request :crowberto :get 200 "notification/admin")]
         (is (=? {:last_check nil
                  :last_send  nil}
                 (find-row-by-id data nid)))))))
+
+(deftest list-attributes-run-per-notification-no-bleed-test
+  (testing "a run is shown only on the notification it was stamped for, never bled onto a sibling
+   notification that shares the same card (the original bug)"
+    (mt/with-temp [:model/Card             {card-id :id} {:archived false}
+                   :model/NotificationCard {nc-ran :id}  {:card_id card-id}
+                   :model/NotificationCard {nc-idle :id} {:card_id card-id}
+                   :model/Notification     {ran :id}     {:payload_type :notification/card
+                                                          :payload_id   nc-ran
+                                                          :creator_id   (mt/user->id :crowberto)}
+                   :model/Notification     {idle :id}    {:payload_type :notification/card
+                                                          :payload_id   nc-idle
+                                                          :creator_id   (mt/user->id :crowberto)}
+                   :model/TaskRun          _run          {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id ran
+                                                          :status          :success
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}]
+      (let [{:keys [data]} (mt/user-http-request :crowberto :get 200 "notification/admin")
+            by-id          (into {} (map (juxt :id identity) data))]
+        (is (=? {:last_check {:status "successful"}} (by-id ran))
+            "the run shows on the notification it was stamped for")
+        (is (=? {:last_check nil} (by-id idle))
+            "the sibling notification on the same card, with no run of its own, shows no last_check")))))
+
+(deftest list-and-detail-agree-on-last-check-test
+  (testing "the list and the detail endpoint report the SAME last_check for a notification, including
+   an abandoned run — which is attributed via task_run.notification_id and has no task_history
+   (this is the list-vs-detail mismatch from the bug report)"
+    (mt/with-temp [:model/Card             {card-id :id} {:archived false}
+                   :model/NotificationCard {nc :id}      {:card_id card-id}
+                   :model/Notification     {nid :id}     {:payload_type :notification/card
+                                                          :payload_id   nc
+                                                          :creator_id   (mt/user->id :crowberto)}
+                   :model/TaskRun          _run          {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :abandoned
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}]
+      (let [list-row (-> (mt/user-http-request :crowberto :get 200 "notification/admin")
+                         :data (find-row-by-id nid))
+            detail   (mt/user-http-request :crowberto :get 200 (str "notification/admin/" nid))]
+        (is (=? {:last_check {:status "failing"}} list-row))
+        (is (= (:last_check list-row) (:last_check detail))
+            "list and detail must agree on last_check, abandoned run included")))))
 
 (deftest response-shape-includes-pagination-metadata-test
   (testing "GET / response shape echoes the {:data :total :limit :offset} pagination convention"
@@ -586,18 +701,20 @@
                    :model/Notification     no-send-n          {:payload_type :notification/card
                                                                :payload_id   nc-no-send
                                                                :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {ok-run :id}       {:run_type    :alert
-                                                               :entity_type :card
-                                                               :entity_id   success-card
-                                                               :status      :success
-                                                               :started_at  (t/instant)
-                                                               :ended_at    (t/instant)}
-                   :model/TaskRun          {fail-run :id}     {:run_type    :alert
-                                                               :entity_type :card
-                                                               :entity_id   fail-card
-                                                               :status      :failed
-                                                               :started_at  (t/instant)
-                                                               :ended_at    (t/instant)}
+                   :model/TaskRun          {ok-run :id}       {:run_type        :alert
+                                                               :entity_type     :card
+                                                               :entity_id       success-card
+                                                               :notification_id (:id success-n)
+                                                               :status          :success
+                                                               :started_at      (t/instant)
+                                                               :ended_at        (t/instant)}
+                   :model/TaskRun          {fail-run :id}     {:run_type        :alert
+                                                               :entity_type     :card
+                                                               :entity_id       fail-card
+                                                               :notification_id (:id fail-n)
+                                                               :status          :failed
+                                                               :started_at      (t/instant)
+                                                               :ended_at        (t/instant)}
                    ;; channel-send rows drive the filter
                    :model/TaskHistory      _ok-th             {:task         "channel-send"
                                                                :run_id       ok-run
@@ -643,26 +760,29 @@
                    :model/Notification     query-fail-n          {:payload_type :notification/card
                                                                   :payload_id   nc-query-fail
                                                                   :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {ok-run :id}          {:run_type    :alert
-                                                                  :entity_type :card
-                                                                  :entity_id   ok-card
-                                                                  :status      :success
-                                                                  :started_at  (t/instant)
-                                                                  :ended_at    (t/instant)}
+                   :model/TaskRun          {ok-run :id}          {:run_type        :alert
+                                                                  :entity_type     :card
+                                                                  :entity_id       ok-card
+                                                                  :notification_id (:id ok-n)
+                                                                  :status          :success
+                                                                  :started_at      (t/instant)
+                                                                  :ended_at        (t/instant)}
                    ;; heartbeat-killed run that never reached the channel-send step
-                   :model/TaskRun          _abandoned-run        {:run_type    :alert
-                                                                  :entity_type :card
-                                                                  :entity_id   abandoned-card
-                                                                  :status      :abandoned
-                                                                  :started_at  (t/instant)
-                                                                  :ended_at    (t/instant)}
+                   :model/TaskRun          _abandoned-run        {:run_type        :alert
+                                                                  :entity_type     :card
+                                                                  :entity_id       abandoned-card
+                                                                  :notification_id (:id abandoned-n)
+                                                                  :status          :abandoned
+                                                                  :started_at      (t/instant)
+                                                                  :ended_at        (t/instant)}
                    ;; query failure: notification-send failed, never produced a channel-send row
-                   :model/TaskRun          {qf-run :id}          {:run_type    :alert
-                                                                  :entity_type :card
-                                                                  :entity_id   query-fail-card
-                                                                  :status      :failed
-                                                                  :started_at  (t/instant)
-                                                                  :ended_at    (t/instant)}
+                   :model/TaskRun          {qf-run :id}          {:run_type        :alert
+                                                                  :entity_type     :card
+                                                                  :entity_id       query-fail-card
+                                                                  :notification_id (:id query-fail-n)
+                                                                  :status          :failed
+                                                                  :started_at      (t/instant)
+                                                                  :ended_at        (t/instant)}
                    :model/TaskHistory      _ok-th                {:task         "channel-send"
                                                                   :run_id       ok-run
                                                                   :status       :success
@@ -745,18 +865,20 @@
                    :model/Notification     {never-id :id}   {:payload_type :notification/card
                                                              :payload_id   nc-never
                                                              :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {old-run :id}    {:run_type    :alert
-                                                             :entity_type :card
-                                                             :entity_id   card-old
-                                                             :status      :success
-                                                             :started_at  (t/minus (t/instant) (t/days 5))
-                                                             :ended_at    (t/minus (t/instant) (t/days 5))}
-                   :model/TaskRun          {new-run :id}    {:run_type    :alert
-                                                             :entity_type :card
-                                                             :entity_id   card-new
-                                                             :status      :success
-                                                             :started_at  (t/instant)
-                                                             :ended_at    (t/instant)}
+                   :model/TaskRun          {old-run :id}    {:run_type        :alert
+                                                             :entity_type     :card
+                                                             :entity_id       card-old
+                                                             :notification_id old-id
+                                                             :status          :success
+                                                             :started_at      (t/minus (t/instant) (t/days 5))
+                                                             :ended_at        (t/minus (t/instant) (t/days 5))}
+                   :model/TaskRun          {new-run :id}    {:run_type        :alert
+                                                             :entity_type     :card
+                                                             :entity_id       card-new
+                                                             :notification_id new-id
+                                                             :status          :success
+                                                             :started_at      (t/instant)
+                                                             :ended_at        (t/instant)}
                    :model/TaskHistory      _old-th          {:task         "channel-send"
                                                              :run_id       old-run
                                                              :status       :success
@@ -819,12 +941,13 @@
                    :model/Notification     {unsent-id :id}   {:payload_type :notification/card
                                                               :payload_id   nc-unsent
                                                               :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}      {:run_type    :alert
-                                                              :entity_type :card
-                                                              :entity_id   card-sent
-                                                              :status      :success
-                                                              :started_at  (t/instant)
-                                                              :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}      {:run_type        :alert
+                                                              :entity_type     :card
+                                                              :entity_id       card-sent
+                                                              :notification_id sent-id
+                                                              :status          :success
+                                                              :started_at      (t/instant)
+                                                              :ended_at        (t/instant)}
                    :model/TaskHistory      _th               {:task         "channel-send"
                                                               :run_id       run-id
                                                               :status       :success
@@ -858,8 +981,8 @@
                                          {:notification_ids [(:id n1) (:id n2)]
                                           :action           "archive"})]
           (is (= 2 (:updated resp)))
-          (is (false? (t2/select-one-fn :active :model/Notification (:id n1))))
-          (is (false? (t2/select-one-fn :active :model/Notification (:id n2))))
+          (is (false? (t2/select-one-fn :active :model/Notification :id (:id n1))))
+          (is (false? (t2/select-one-fn :active :model/Notification :id (:id n2))))
           (testing "publishes :event/notification-update per notification so the admin action is audited"
             (doseq [n [n1 n2]]
               (is (= {:topic    :notification-update
@@ -882,7 +1005,7 @@
                             {:notification_ids [(:id n1)]
                              :action           "change-creator"
                              :creator_id       new-owner})
-      (is (= new-owner (t2/select-one-fn :creator_id :model/Notification (:id n1)))))))
+      (is (= new-owner (t2/select-one-fn :creator_id :model/Notification :id (:id n1)))))))
 
 (deftest bulk-change-owner-requires-owner-id-test
   (testing "POST /bulk with action=change-creator and no creator_id returns 400"
@@ -1060,18 +1183,20 @@
                    :model/Notification     {never-id :id}   {:payload_type :notification/card
                                                              :payload_id   nc-never
                                                              :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          _old-run         {:run_type    :alert
-                                                             :entity_type :card
-                                                             :entity_id   card-old
-                                                             :status      :failed
-                                                             :started_at  (t/minus (t/instant) (t/days 5))
-                                                             :ended_at    (t/minus (t/instant) (t/days 5))}
-                   :model/TaskRun          _new-run         {:run_type    :alert
-                                                             :entity_type :card
-                                                             :entity_id   card-new
-                                                             :status      :failed
-                                                             :started_at  (t/instant)
-                                                             :ended_at    (t/instant)}]
+                   :model/TaskRun          _old-run         {:run_type        :alert
+                                                             :entity_type     :card
+                                                             :entity_id       card-old
+                                                             :notification_id old-id
+                                                             :status          :failed
+                                                             :started_at      (t/minus (t/instant) (t/days 5))
+                                                             :ended_at        (t/minus (t/instant) (t/days 5))}
+                   :model/TaskRun          _new-run         {:run_type        :alert
+                                                             :entity_type     :card
+                                                             :entity_id       card-new
+                                                             :notification_id new-id
+                                                             :status          :failed
+                                                             :started_at      (t/instant)
+                                                             :ended_at        (t/instant)}]
       (let [{:keys [data]} (mt/user-http-request :crowberto :get 200 "notification/admin"
                                                  :sort_column "last_check"
                                                  :sort_direction "desc")
@@ -1114,18 +1239,20 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {r1 :id}      {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :success
-                                                          :started_at  (t/minus (t/instant) (t/hours 2))
-                                                          :ended_at    (t/minus (t/instant) (t/hours 2))}
-                   :model/TaskRun          {r2 :id}      {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :failed
-                                                          :started_at  (t/minus (t/instant) (t/hours 1))
-                                                          :ended_at    (t/minus (t/instant) (t/hours 1))}
+                   :model/TaskRun          {r1 :id}      {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :success
+                                                          :started_at      (t/minus (t/instant) (t/hours 2))
+                                                          :ended_at        (t/minus (t/instant) (t/hours 2))}
+                   :model/TaskRun          {r2 :id}      {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :failed
+                                                          :started_at      (t/minus (t/instant) (t/hours 1))
+                                                          :ended_at        (t/minus (t/instant) (t/hours 1))}
                    ;; notification-send rows with notification_id — required for per-notification filter
                    :model/TaskHistory      _th1          {:task         "notification-send"
                                                           :run_id       r1
@@ -1157,18 +1284,20 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-ok :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :success
-                                                          :started_at  (t/minus (t/instant) (t/hours 2))
-                                                          :ended_at    (t/minus (t/instant) (t/hours 2))}
-                   :model/TaskRun          {run-fail :id} {:run_type    :alert
-                                                           :entity_type :card
-                                                           :entity_id   card-id
-                                                           :status      :failed
-                                                           :started_at  (t/minus (t/instant) (t/hours 1))
-                                                           :ended_at    (t/minus (t/instant) (t/hours 1))}
+                   :model/TaskRun          {run-ok :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :success
+                                                          :started_at      (t/minus (t/instant) (t/hours 2))
+                                                          :ended_at        (t/minus (t/instant) (t/hours 2))}
+                   :model/TaskRun          {run-fail :id} {:run_type        :alert
+                                                           :entity_type     :card
+                                                           :entity_id       card-id
+                                                           :notification_id nid
+                                                           :status          :failed
+                                                           :started_at      (t/minus (t/instant) (t/hours 1))
+                                                           :ended_at        (t/minus (t/instant) (t/hours 1))}
                    :model/TaskHistory      _ok-th        {:task         "channel-send"
                                                           :run_id       run-ok
                                                           :status       :success
@@ -1216,12 +1345,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :failed
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :failed
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    ;; notification-send: failure-wrapped (notification_id only under :original-info)
                    :model/TaskHistory      _ns-th        {:task         "notification-send"
                                                           :run_id       run-id
@@ -1270,12 +1400,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :failed
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :failed
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    ;; Outer notification-send: succeeded
                    :model/TaskHistory      _ns-th        {:task         "notification-send"
                                                           :run_id       run-id
@@ -1304,12 +1435,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :failed
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :failed
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    :model/TaskHistory      _ns-th        {:task         "notification-send"
                                                           :run_id       run-id
                                                           :status       :failed
@@ -1334,12 +1466,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :success
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :success
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    :model/TaskHistory      _email-th     {:task         "channel-send"
                                                           :run_id       run-id
                                                           :status       :success
@@ -1371,12 +1504,13 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
-                   :model/TaskRun          {run-id :id}  {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :success
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :success
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    :model/TaskHistory      _email-th     {:task         "channel-send"
                                                           :run_id       run-id
                                                           :status       :success
@@ -1424,10 +1558,11 @@
       ;; create 12 runs, each with a matching notification-send row so the per-notification filter passes
       (doseq [i (range 12)]
         (let [run-id (t2/insert-returning-pk! :model/TaskRun
-                                              {:run_type     "alert"
-                                               :entity_type  "card"
-                                               :entity_id    card-id
-                                               :status       "success"
+                                              {:run_type        "alert"
+                                               :entity_type     "card"
+                                               :entity_id       card-id
+                                               :notification_id nid
+                                               :status          "success"
                                                :started_at   (t/minus (t/instant) (t/hours (inc i)))
                                                :ended_at     (t/minus (t/instant) (t/hours (inc i)))
                                                :process_uuid "test"})]
@@ -1457,14 +1592,14 @@
           (mt/user-http-request :rasta :put 403 (format "notification/%d" nid)
                                 (assoc notification :creator_id (mt/user->id :lucky)))
           (is (= (mt/user->id :rasta)
-                 (t2/select-one-fn :creator_id :model/Notification nid))
+                 (t2/select-one-fn :creator_id :model/Notification :id nid))
               "owner unchanged after non-superuser attempt")))
       (testing "superuser can reassign owner"
         (let [notification (mt/user-http-request :crowberto :get 200 (format "notification/%d" nid))]
           (mt/user-http-request :crowberto :put 200 (format "notification/%d" nid)
                                 (assoc notification :creator_id (mt/user->id :lucky)))
           (is (= (mt/user->id :lucky)
-                 (t2/select-one-fn :creator_id :model/Notification nid))
+                 (t2/select-one-fn :creator_id :model/Notification :id nid))
               "owner reassigned after superuser PUT"))))))
 
 ;; ---------------------------------------------------------------------------------------------
@@ -1483,12 +1618,13 @@
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
                    ;; tick-A: fires for n1 only
-                   :model/TaskRun          {run-a :id}   {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :success
-                                                          :started_at  (t/minus (t/instant) (t/hours 2))
-                                                          :ended_at    (t/minus (t/instant) (t/hours 2))}
+                   :model/TaskRun          {run-a :id}   {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id n1
+                                                          :status          :success
+                                                          :started_at      (t/minus (t/instant) (t/hours 2))
+                                                          :ended_at        (t/minus (t/instant) (t/hours 2))}
                    :model/TaskHistory      _ns-a         {:task         "notification-send"
                                                           :run_id       run-a
                                                           :status       :success
@@ -1503,12 +1639,13 @@
                                                           :task_details {:channel_type    "channel/email"
                                                                          :notification_id n1}}
                    ;; tick-B: fires for n2 only
-                   :model/TaskRun          {run-b :id}   {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :success
-                                                          :started_at  (t/minus (t/instant) (t/hours 1))
-                                                          :ended_at    (t/minus (t/instant) (t/hours 1))}
+                   :model/TaskRun          {run-b :id}   {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id n2
+                                                          :status          :success
+                                                          :started_at      (t/minus (t/instant) (t/hours 1))
+                                                          :ended_at        (t/minus (t/instant) (t/hours 1))}
                    :model/TaskHistory      _ns-b         {:task         "notification-send"
                                                           :run_id       run-b
                                                           :status       :success
@@ -1549,12 +1686,13 @@
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
                    ;; tick-1: goal not met — notification-send row exists but no channel-send
-                   :model/TaskRun          {run-skip :id} {:run_type    :alert
-                                                           :entity_type :card
-                                                           :entity_id   card-id
-                                                           :status      :success
-                                                           :started_at  (t/minus (t/instant) (t/hours 2))
-                                                           :ended_at    (t/minus (t/instant) (t/hours 2))}
+                   :model/TaskRun          {run-skip :id} {:run_type        :alert
+                                                           :entity_type     :card
+                                                           :entity_id       card-id
+                                                           :notification_id nid
+                                                           :status          :success
+                                                           :started_at      (t/minus (t/instant) (t/hours 2))
+                                                           :ended_at        (t/minus (t/instant) (t/hours 2))}
                    :model/TaskHistory      _ns-skip      {:task         "notification-send"
                                                           :run_id       run-skip
                                                           :status       :success
@@ -1563,12 +1701,13 @@
                                                           :task_details {:notification_id nid
                                                                          :skip_reason     "goal-not-met"}}
                    ;; tick-2: goal met — has channel-send
-                   :model/TaskRun          {run-sent :id} {:run_type    :alert
-                                                           :entity_type :card
-                                                           :entity_id   card-id
-                                                           :status      :success
-                                                           :started_at  (t/minus (t/instant) (t/hours 1))
-                                                           :ended_at    (t/minus (t/instant) (t/hours 1))}
+                   :model/TaskRun          {run-sent :id} {:run_type        :alert
+                                                           :entity_type     :card
+                                                           :entity_id       card-id
+                                                           :notification_id nid
+                                                           :status          :success
+                                                           :started_at      (t/minus (t/instant) (t/hours 1))
+                                                           :ended_at        (t/minus (t/instant) (t/hours 1))}
                    :model/TaskHistory      _ns-sent      {:task         "notification-send"
                                                           :run_id       run-sent
                                                           :status       :success
@@ -1603,12 +1742,13 @@
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :crowberto)}
                    ;; Only n2 has ever fired
-                   :model/TaskRun          {run2 :id}    {:run_type    :alert
-                                                          :entity_type :card
-                                                          :entity_id   card-id
-                                                          :status      :success
-                                                          :started_at  (t/instant)
-                                                          :ended_at    (t/instant)}
+                   :model/TaskRun          {run2 :id}    {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id n2
+                                                          :status          :success
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
                    :model/TaskHistory      _ns2          {:task         "notification-send"
                                                           :run_id       run2
                                                           :status       :success
@@ -1629,3 +1769,34 @@
               "n1 last_check is nil — the card-level task_run is for n2 only")
           (is (nil? (:last_send resp-n1))
               "n1 last_send is nil — the channel-send belongs to n2"))))))
+
+(deftest publish-notification-updates-statement-count-test
+  (testing "recording the update of 10 notifications runs as many statements as 40, with one audit row for each"
+    (mt/with-model-cleanup [:model/Notification :model/NotificationCard :model/AuditLog]
+      (mt/with-premium-features #{:audit-app}
+        (mt/with-temp [:model/Card {card-id :id} {}]
+          (mt/with-test-user :crowberto
+            (let [publish! (fn [n]
+                             (let [created (models.notification/create-notifications!
+                                            (vec (for [_ (range n)]
+                                                   {:payload_type  :notification/card
+                                                    :active        true
+                                                    :payload       {:card_id card-id}
+                                                    :subscriptions [{:type          :notification-subscription/cron
+                                                                     :cron_schedule "0 0 0 * * ?"}]
+                                                    :handlers      [{:channel_type :channel/email
+                                                                     :recipients   [{:type    :notification-recipient/user
+                                                                                     :user_id (mt/user->id :rasta)}]}]})))
+                                   ids     (mapv :id created)
+                                   before  (vec (models.notification/hydrate-notification (notification.db/card-notifications ids)))
+                                   pairs   (mapv (fn [b] [(assoc b :active false) b]) before)
+                                   stmts   (events.tu/real-statement-count!
+                                            #(notification.api/publish-notification-updates! pairs))]
+                               {:count  stmts
+                                :audits (t2/count :model/AuditLog :topic "notification-update" :model "Notification"
+                                                  :model_id [:in ids])}))]
+              (publish! 2)
+              (let [small (publish! 10)
+                    large (publish! 40)]
+                (is (= (:count small) (:count large)))
+                (is (= [10 40] [(:audits small) (:audits large)]))))))))))

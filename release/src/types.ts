@@ -11,7 +11,6 @@ export interface CacheType {
   completedSteps?: string[];
   slackMessageId?: string;
   slackBlocks?: Record<string, any>[];
-  milestoneId?: number;
   slackChannelId?: string;
   preReleaseActionId?: number;
 }
@@ -40,12 +39,20 @@ export interface MajorVersionSupport {
   eol: string;
 }
 
+export interface AlertUpgradeVersion {
+  min: string;
+  fixed: string;
+  message: string;
+  id?: string;
+}
+
 export interface VersionInfoFile {
   latest: VersionInfo;
   beta?: VersionInfo;
   nightly?: VersionInfo;
   older: VersionInfo[];
   major_version_support?: MajorVersionSupport[];
+  alert_upgrade_versions?: AlertUpgradeVersion[];
 }
 
 export type Issue = {
@@ -55,29 +62,9 @@ export type Issue = {
   html_url: string;
   body: string;
   pull_request?: { html_url: string }; // only present on PRs
-  milestone?: Milestone;
   labels: string | { name?: string }[];
   assignee: null | { login: string };
   created_at: string;
-};
-
-export type Milestone = {
-  url: string;
-  html_url: string;
-  labels_url: string;
-  id: number;
-  node_id: string;
-  number: number;
-  state: "open" | "closed";
-  title: string;
-  description: string | null;
-};
-
-export type Commit = {
-  sha: string;
-  commit: {
-    message: string;
-  };
 };
 
 export type Tag = {

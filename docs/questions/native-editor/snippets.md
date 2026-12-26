@@ -1,5 +1,6 @@
 ---
 title: Snippets
+summary: Save reusable bits of SQL that you and your team can drop into any native query.
 redirect_from:
   - /docs/latest/users-guide/sql-snippets
   - /docs/latest/questions/native-editor/sql-snippets
@@ -7,13 +8,13 @@ redirect_from:
 
 # Snippets
 
-![SQL snippet](../images/sql-snippets.png)
+![SQL snippet](https://cdn.metabase.com/docs/619e3faa9b1fff8f38664fde240d414a237856175108ff7585034422500510ff/sql-snippets.png)
 
 **Snippets** are reusable bits of SQL or native queries. Anyone with permissions to the [native editor](./writing-sql.md) can create and edit snippets, which are then available for all native query authors.
 
 For example, if you frequently write queries that involve multiple tables, you can save the SQL code that joins those tables as a snippet so that you (and others in your organization) can reuse that code in multiple questions.
 
-You can use snippets to define standardized KPIs and filters using SQL, just like you do with [metrics](../../data-modeling/metrics.md) and [segments](../../data-modeling/segments.md) in the query builder. For example, you may want to store exactly how you calculate revenue, or what constitutes an active user.
+You can use snippets to define standardized KPIs and filters using SQL, just like you do with [metrics](../../data-modeling/semantic-layer/metrics.md) and [segments](../../data-modeling/semantic-layer/segments.md) in the query builder. For example, you may want to store exactly how you calculate revenue, or what constitutes an active user.
 
 You can also use snippets to define a set of reusable filters for SQL questions.
 
@@ -38,7 +39,7 @@ In the [**native editor**](./writing-sql.md):
 
 3. Right-click on the highlighted section and select **Save as snippet** to create a snippet.
 
-   ![Save a snippet](../images/save-snippet.png)
+   ![Save a snippet](https://cdn.metabase.com/docs/6fe5351935bc217e379e350c12ebbc6da32e1696a949b07c754492af8691dc7d/save-snippet.png)
 
 4. Name and describe your snippet. Snippet names must be unique (even names of archived snippets).
 5. Save.
@@ -70,7 +71,7 @@ When you execute the query, behind the scenes Metabase replaces the snippet refe
 You can also just pick a snippet to insert from the snippet sidebar:
 
 1. Open the snippet sidebar by clicking on the **Snippets** button above the editor window.
-   ![Open snippet sidebar](../images/snippet-button.png)
+   ![Open snippet sidebar](https://cdn.metabase.com/docs/d2fdca5c1f83fff9a880a32c7798b21755bced570b22f06277bc1524f0d907e2/snippet-button.png)
 2. Search for the snippet. Note that search results only include snippets that you have permissions to see.
 3. Hover over a snippet and click on the arrow to the left of snippet's name to insert it into your query.
 
@@ -80,13 +81,13 @@ If you use aliases in a snippet, you'll need to refer to those aliases in the la
 
 Metabase will keep the snippet as a reference and will not show you the full query - with snippet's code substituted - in the SQL editor itself. You can see the full query that Metabase will send to the database by clicking on the **Eye** icon above the editor.
 
-![Query preview](../images/query-preview.png)
+![Query preview](https://cdn.metabase.com/docs/db1e3a39614a7266b44830667fc617acf28db6c672674f73ca4e26475e37a13a/query-preview.png)
 
 ## Edit snippets
 
 Editing snippets is a great way to make changes to many questions at once. If, for example, you've saved the SQL code to pull user data from tables X, Y, and Z as the snippet `User Data`, but you need to change how that data is pulled (such as by adding data from another column or table), you can update the SQL code in the snippet, and all questions that use the snippet `User Data` will have the updated code.
 
-![Edit a snippet](../images/edit-snippet.png)
+![Edit a snippet](https://cdn.metabase.com/docs/cc46eed40eabd5c15afc3aec474b5d56131761f4947560d3ae1ff3a99328d7b3/edit-snippet.png)
 
 To edit a snippet:
 
@@ -136,7 +137,7 @@ GROUP BY {{time_grouping}}
 
 When a snippet with parameters is added to a SQL query, Metabase will show a widget for the snippet's parameter.
 
-![Snippet with a parameter](../images/snippet-with-param.png)
+![Snippet with a parameter](https://cdn.metabase.com/docs/7e2b98b524c9174db5469aba70a804737015531d076873cb6810ceb494b76558/snippet-with-param.png)
 
 You'll be able to specify the type, connected columns, and default values for the parameters coming from snippets in the query's Variables sidebar.
 
@@ -185,7 +186,7 @@ Snippets are good for:
 
   How does your organization define a popular product? Is it by number of units sold? Or by reviews with an average rating greater than 4? You can define those qualifications for a popular product and codify them in a Snippet, `{% raw %}{{snippet: popular products}}{% endraw %}`, and have that code populate in every question that uses that snippet. If down the line this definition needs to change, simply update the snippet’s SQL, and the change will propagate to all questions that use that snippet.
 
-  Similar to how [segments](../../data-modeling/segments.md) (a named filter or set of filters) and [metrics](../../data-modeling/models.md) (a named computation) can standardize analytics in your organization, snippets offer a way to ensure correctness and consistency of SQL across teams.
+  Similar to how [segments](../../data-modeling/semantic-layer/segments.md) (a named filter or set of filters) and [metrics](../../data-modeling/models/models.md) (a named computation) can standardize analytics in your organization, snippets offer a way to ensure correctness and consistency of SQL across teams.
 
 - **Efficiency**
 
@@ -195,7 +196,9 @@ Snippets are good for:
 
   Snippets can level up folks who are new to SQL (or even experienced analysts) by exposing them to your organization’s “canonical SQL,” or to more efficient or more complex queries. Reading, copying, and building upon quality code is one of the best ways to develop skills. It can also save your organization time: people can copy a snippet’s code, modify it to obtain different results, and save that code as a new snippet for others to use.
 
-## Learn more
+## Further reading
 
+- [SQL parameters](./sql-parameters.md)
+- [Snippet folder permissions](../../permissions/snippets.md)
 - [Snippets vs Saved Questions vs Views](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/organizing-sql).
 - If you're having trouble with your SQL query, go to the [SQL troubleshooting guide](../../troubleshooting-guide/sql.md).

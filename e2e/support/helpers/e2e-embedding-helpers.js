@@ -6,7 +6,10 @@ import {
   embedModalEnableEmbedding,
   legacyStaticEmbeddingButton,
 } from "e2e/support/helpers/e2e-embedding-iframe-sdk-setup-helpers";
-import { modal, popover } from "e2e/support/helpers/e2e-ui-elements-helpers";
+import {
+  modal,
+  selectDropdown,
+} from "e2e/support/helpers/e2e-ui-elements-helpers";
 import { JWT_SHARED_SECRET } from "e2e/support/helpers/embedding-sdk-helpers/constants";
 
 import { openSharingMenu } from "./e2e-sharing-helpers";
@@ -85,7 +88,13 @@ export function getEmbeddedPageUrl(
   payload,
   {
     setFilters = {},
-    additionalHashOptions: { hideFilters = [], locale, font, theme } = {},
+    additionalHashOptions: {
+      hideFilters = [],
+      locale,
+      font,
+      theme,
+      background,
+    } = {},
     pageStyle = {},
     onBeforeLoad,
     qs,
@@ -111,6 +120,7 @@ export function getEmbeddedPageUrl(
         ...(locale && { locale }),
         ...(font && { font }),
         ...(theme && { theme }),
+        ...(background !== undefined && { background }),
       },
       hiddenFilters,
     );
@@ -178,8 +188,22 @@ function getIframeUrl() {
   return cy.document().then((doc) => {
     const iframe = doc.querySelector("iframe");
 
-    return iframe.src;
+    return convertPreviewUrlToSignedEmbedUrl(iframe.src);
   });
+}
+
+// The wizard preview URL has an unsigned token. We sign it with the test secret,
+// so the test can open it as a public embed.
+async function convertPreviewUrlToSignedEmbedUrl(previewUrl) {
+  const url = new URL(previewUrl);
+  const token = url.pathname.split("/").pop();
+  const signedToken = await new jose.SignJWT(jose.decodeJwt(token))
+    .setProtectedHeader({ alg: "HS256" })
+    .setExpirationTime("10m")
+    .sign(new TextEncoder().encode(METABASE_SECRET_KEY));
+
+  url.pathname = url.pathname.replace(token, signedToken);
+  return url.toString();
 }
 
 /**
@@ -267,7 +291,7 @@ export function openLegacyStaticEmbeddingModal({
 }
 
 export function closeStaticEmbeddingModal() {
-  modal().icon("close").click();
+  modal().findByLabelText("Close").click();
 }
 
 /**
@@ -318,11 +342,11 @@ export function getParametersContainer() {
 
 export function setEmbeddingParameter(name, value) {
   getParametersContainer().findByLabelText(name).click();
-  popover().contains(value).click();
+  selectDropdown().contains(value).click();
 }
 
 export function assertEmbeddingParameter(name, value) {
-  getParametersContainer().findByLabelText(name).should("have.text", value);
+  getParametersContainer().findByLabelText(name).should("have.value", value);
 }
 
 // @param {("card"|"dashboard")} resourceType - The type of resource we are sharing
@@ -382,6 +406,7 @@ function visitPublicDocumentById(documentId) {
  * @param {Function} [options.onBeforeLoad]
  */
 export const visitFullAppEmbeddingUrl = ({ url, qs, onBeforeLoad }) => {
+  mockFullAppEmbedding();
   cy.visit({
     url,
     qs,
@@ -391,6 +416,16 @@ export const visitFullAppEmbeddingUrl = ({ url, qs, onBeforeLoad }) => {
       window.Cypress = undefined;
       onBeforeLoad?.(window);
     },
+  });
+};
+
+/**
+ * Makes every page loaded later in the test run as full-app embedding.
+ * Unlike `visitFullAppEmbeddingUrl`, it works with the helpers that visit a page on their own.
+ */
+export const mockFullAppEmbedding = () => {
+  cy.on("window:before:load", (window) => {
+    window.overrideIsWithinIframe = true;
   });
 };
 

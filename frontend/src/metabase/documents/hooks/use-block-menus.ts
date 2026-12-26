@@ -1,17 +1,11 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { autoUpdate, useFloating } from "@floating-ui/react";
 import { useMergedRef } from "@mantine/hooks";
 import type { Editor, NodeViewProps } from "@tiptap/core";
 import { useEffect, useState } from "react";
 
-import { useNodeInViewport } from "metabase/documents/hooks/use-node-in-viewport";
-import { useUnresolvedCommentsCount } from "metabase/documents/hooks/use-unresolved-comments-count";
-import {
-  getChildTargetId,
-  getCurrentDocument,
-  getHoveredChildTargetId,
-} from "metabase/documents/selectors";
-import { isTopLevel } from "metabase/documents/utils/editorNodeUtils";
 import { useSelector } from "metabase/redux";
+import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
 import { documentWithAnchor } from "metabase/urls";
 import { isWithinIframe } from "metabase/utils/iframe";
 
@@ -35,14 +29,17 @@ export function useBlockMenus({
   getPos,
   shouldHideMenus = false,
 }: UseBlockMenusOptions) {
-  const childTargetId = useSelector(getChildTargetId);
-  const hoveredChildTargetId = useSelector(getHoveredChildTargetId);
-  const document = useSelector(getCurrentDocument);
+  const host = useEditorHost();
+  const childTargetId = useSelector(host.selectors.getChildTargetId);
+  const hoveredChildTargetId = useSelector(
+    host.selectors.getHoveredChildTargetId,
+  );
+  const document = useSelector(host.selectors.getCurrentDocument);
   const { _id } = node.attrs;
 
-  const { ref: viewportRef, isInViewport } = useNodeInViewport();
+  const { ref: viewportRef, isInViewport } = host.useNodeInViewport();
 
-  const unresolvedCommentsCount = useUnresolvedCommentsCount(_id, {
+  const unresolvedCommentsCount = host.useUnresolvedCommentsCount(_id, {
     skip: !isInViewport,
   });
 
@@ -112,4 +109,23 @@ export function useBlockMenus({
     anchorRefs,
     anchorFloatingStyles,
   };
+}
+
+export function isTopLevel({
+  editor,
+  getPos,
+}: Pick<NodeViewProps, "editor" | "getPos">) {
+  if (!editor || !getPos) {
+    return false;
+  }
+
+  const { doc } = editor.state;
+  const pos = getPos();
+
+  if (pos === null || pos === undefined || pos < 0 || pos > doc.content?.size) {
+    return false;
+  }
+
+  const resolvedPos = doc.resolve(pos);
+  return resolvedPos.depth === 0;
 }

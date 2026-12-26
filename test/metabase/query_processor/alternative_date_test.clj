@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.alternative-date-test
+(ns metabase.query-processor.alternative-date-test
   "Tests for columns that mimic dates: integral types as UNIX timestamps and string columns as ISO8601DateTimeString and
   related types."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.alternative-date-test]}
@@ -13,8 +13,7 @@
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.test-util :as qp.test-util]
    [metabase.test :as mt]
-   [metabase.test.data.interface :as tx]
-   [metabase.util :as u])
+   [metabase.test.data.interface :as tx])
   (:import
    (java.time OffsetDateTime ZonedDateTime)))
 
@@ -74,29 +73,6 @@
   [[1 4 "2015-06-06 10:40:00.000000"]
    [2 0 "2015-06-10 19:51:00.000000"]])
 
-(deftest ^:parallel microseconds-test
-  (mt/test-drivers (mt/normal-drivers)
-    (mt/dataset toucan-ms-incidents
-      (is (= (microseconds-test-expected-rows driver/*driver*)
-             (sort-by first (mt/formatted-rows
-                             [int int str]
-                             (mt/run-mbql-query incidents))))))))
-
-(deftest filter-test
-  (mt/test-drivers (mt/normal-drivers)
-    (mt/dataset sad-toucan-incidents
-      (let [query (mt/mbql-query incidents
-                    {:filter   [:= !day.timestamp "2015-06-02"]
-                     :order-by [[:asc $timestamp]]})]
-        ;; There's a race condition with this test. If we happen to grab a connection that is in a session with the
-        ;; timezone set to pacific, we'll get 9 results even when the above if statement is true. It seems to be pretty
-        ;; rare, but explicitly specifying UTC will make the issue go away
-        (mt/with-temporary-setting-values [report-timezone "UTC"]
-          (testing "There were 10 'sad toucan incidents' on 2015-06-02 in UTC"
-            (mt/with-native-query-testing-context query
-              (is (= 10
-                     (count (mt/rows (qp/process-query query))))))))))))
-
 (defmulti results-test-expected-rows
   {:arglists '([driver])}
   tx/dispatch-on-driver-with-test-extensions
@@ -153,39 +129,6 @@
    ["2015-06-08"  9]
    ["2015-06-09"  7]
    ["2015-06-10"  9]])
-
-(deftest results-test
-  (mt/test-drivers (mt/normal-drivers)
-    (mt/with-temporary-setting-values [report-timezone "America/Los_Angeles"]
-      (mt/dataset sad-toucan-incidents
-        (is (= (results-test-expected-rows driver/*driver*)
-               (mt/formatted-rows
-                [identity int]
-                (mt/run-mbql-query incidents
-                  {:aggregation [[:count]]
-                   :breakout    [$timestamp]
-                   :limit       10}))))))))
-
-(deftest ^:parallel substitute-native-parameters-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :native-parameters)
-    (testing "Make sure `:date/range` SQL field filters work correctly with UNIX timestamps (#11934)"
-      (mt/dataset tupac-sightings
-        (let [query (mt/native-query
-                     (merge (mt/count-with-field-filter-query driver/*driver* :sightings :timestamp)
-                            (mt/$ids sightings
-                              {:template-tags {"timestamp" {:name         "timestamp"
-                                                            :display-name "Sighting Timestamp"
-                                                            :type         :dimension
-                                                            :dimension    $timestamp
-                                                            :widget-type  :date/range}}
-                               :parameters    [{:type   :date/range
-                                                :target [:dimension [:template-tag "timestamp"]]
-                                                :value  "2014-02-01~2015-02-29"}]})))]
-          (testing (format "\nquery = %s" (u/pprint-to-str query))
-            (is (= [[41]]
-                   (mt/formatted-rows
-                    [int]
-                    (qp/process-query query))))))))))
 
 ;;; :type/ISO8601DateTimeString tests
 
@@ -303,30 +246,6 @@
    [(t/instant "2008-10-19T10:23:54Z")]
    [(t/instant "2012-10-19T10:23:54Z")]])
 
-;;; TODO -- instead of having 5 different hardcoded versions of the test, maybe we should make a `iso-8601-text-fields`
-;;; multimethod with a `:default` implementation and different driver implementations as needed so third-party driver
-;;; authors can pass this test too.
-(deftest ^:parallel iso-8601-text-fields
-  (testing "text fields with semantic_type :type/ISO8601DateTimeString"
-    (testing "return as dates"
-      (mt/test-drivers (mt/normal-drivers)
-        (mt/dataset string-times
-          (let [query (iso-8601-text-fields-query driver/*driver*)]
-            (mt/with-native-query-testing-context query
-              (is (= (iso-8601-text-fields-expected-rows driver/*driver*)
-                     ;; string-times dataset has three text fields, ts, d, t for timestamp, date, and time
-                     (mt/rows (qp/process-query query)))))))))))
-
-(defmethod driver/database-supports? [::driver/driver ::iso-8601-test-fields-are-queryable]
-  [_driver _feature _database]
-  true)
-
-;;; TODO: why does this fail on oracle? gives a NPE
-(doseq [driver [:oracle :sparksql]]
-  (defmethod driver/database-supports? [driver ::iso-8601-test-fields-are-queryable]
-    [_driver _feature _database]
-    false))
-
 (defmulti iso-8601-text-fields-should-be-queryable-datetime-test-query
   "Query to run for [[iso-8601-text-fields-should-be-queryable-datetime-test]]."
   {:arglists '([driver])}
@@ -351,41 +270,6 @@
     {:filter [:= !day.ts "2008-10-19"]
      :fields [$d $ts]}))
 
-(deftest ^:parallel iso-8601-text-fields-should-be-queryable-datetime-test
-  (testing "text fields with semantic_type :type/ISO8601DateTimeString"
-    (testing "are queryable as dates"
-      (mt/dataset string-times
-        (testing "a datetime field"
-          (mt/test-drivers (mt/normal-drivers-with-feature ::iso-8601-test-fields-are-queryable)
-            (let [query (iso-8601-text-fields-should-be-queryable-datetime-test-query driver/*driver*)]
-              (mt/with-native-query-testing-context query
-                (is (= 1
-                       (->> (qp/process-query query)
-                            mt/rows
-                            count)))))))))))
-
-(defmethod driver/database-supports? [::driver/driver ::parse-string-to-date]
-  [_driver _feature _database]
-  true)
-
-;;; MongoDB does not support parsing strings as dates
-(defmethod driver/database-supports? [:mongo ::parse-string-to-date]
-  [_driver _feature _database]
-  false)
-
-(deftest ^:parallel iso-8601-text-fields-should-be-queryable-date-test
-  (testing "text fields with semantic_type :type/ISO8601DateTimeString"
-    (testing "are queryable as dates"
-      (mt/dataset string-times
-        (testing "a date field"
-          (mt/test-drivers (mt/normal-drivers-with-feature ::iso-8601-test-fields-are-queryable ::parse-string-to-date)
-            (is (= 1
-                   (->> (mt/run-mbql-query times
-                          {:fields [$d]
-                           :filter [:= !day.d "2008-10-19"]})
-                        mt/rows
-                        count)))))))))
-
 (mt/defdataset yyyymmddhhss-times
   [["times" [{:field-name "name"
               :effective-type :type/Text
@@ -403,13 +287,14 @@
               :effective-type :type/Text
               :base-type :type/Text}
              {:field-name "as_bytes"
-              :base-type {:natives {:postgres "BYTEA"
-                                    :h2       "BYTEA"
-                                    :mysql    "VARBINARY(100)"
-                                    :redshift "VARBYTE"
-                                    :presto-jdbc "VARBINARY"
-                                    :oracle "BLOB"
-                                    :sqlite "BLOB"}}
+              :base-type {:natives {"postgres" "BYTEA"
+                                    "h2"       "BYTEA"
+                                    "motherduck" "BLOB"
+                                    "mysql"    "VARBINARY(100)"
+                                    "redshift" "VARBYTE"
+                                    "presto-jdbc" "VARBINARY"
+                                    "oracle" "BLOB"
+                                    "sqlite" "BLOB"}}
               :effective-type :type/DateTime
               :coercion-strategy :Coercion/YYYYMMDDHHMMSSBytes->Temporal}]
     [["foo" (.getBytes "20190421164300")]
@@ -443,7 +328,7 @@
   [_driver]
   :not-implemented)
 
-(doseq [driver [:h2 :postgres :databricks]]
+(doseq [driver [:h2 :postgres :databricks :motherduck]]
   (defmethod yyyymmddhhmmss-binary-dates-expected-rows driver
     [_driver]
     [[1 "foo" (OffsetDateTime/from #t "2019-04-21T16:43Z")]
@@ -474,22 +359,6 @@
   [[1M "foo" #t "2019-04-21T16:43"]
    [2M "bar" #t "2020-04-21T16:43"]
    [3M "baz" #t "2021-04-21T16:43"]])
-
-(deftest ^:parallel yyyymmddhhmmss-binary-dates
-  (mt/test-drivers (mt/normal-drivers-with-feature ::yyyymmddhhss-binary-timestamps)
-    (mt/dataset yyyymmddhhss-binary-times
-      (is (= (yyyymmddhhmmss-binary-dates-expected-rows driver/*driver*)
-             (sort-by
-              first
-              (mt/rows
-               (qp/process-query
-                (assoc (mt/mbql-query times)
-                       :middleware {:format-rows? false})))))))))
-
-;; Make a fake feature just for tests
-(defmethod driver/database-supports? [::driver/driver ::yyyymmddhhss-string-timestamps]
-  [_driver _feature _database]
-  true)
 
 (defmulti yyyymmddhhmmss-dates-expected-rows
   "Expected rows for the [[yyyymmddhhmmss-dates]] test below."
@@ -523,7 +392,7 @@
      [2 "bar" (OffsetDateTime/from #t "2020-04-21T16:43Z[UTC]")]
      [3 "baz" (OffsetDateTime/from #t "2021-04-21T16:43Z[UTC]")]]))
 
-(doseq [driver [:h2 :postgres :clickhouse :databricks]]
+(doseq [driver [:h2 :postgres :clickhouse :databricks :motherduck]]
   (defmethod yyyymmddhhmmss-dates-expected-rows driver
     [_driver]
     [[1 "foo" (OffsetDateTime/from #t "2019-04-21T16:43Z")]
@@ -547,29 +416,19 @@
   [_driver]
   :not-implemented)
 
-(deftest ^:parallel yyyymmddhhmmss-dates
-  (mt/test-drivers (mt/normal-drivers-with-feature ::yyyymmddhhss-string-timestamps)
-    (mt/dataset yyyymmddhhss-times
-      (is (= (yyyymmddhhmmss-dates-expected-rows driver/*driver*)
-             ;; string-times dataset has three text fields, ts, d, t for timestamp, date, and time
-             (sort-by
-              first
-              (mt/rows (qp/process-query
-                        (assoc (mt/mbql-query times)
-                               :middleware {:format-rows? false})))))))))
-
 (mt/defdataset iso-binary-coercion
   [["times" [{:field-name "name"
               :effective-type :type/Text
               :base-type :type/Text}
              {:field-name "as_bytes"
-              :base-type {:natives {:postgres "BYTEA"
-                                    :h2       "BYTEA"
-                                    :mysql    "VARBINARY(100)"
-                                    :redshift "VARBYTE"
-                                    :presto-jdbc "VARBINARY"
-                                    :oracle "BLOB"
-                                    :sqlite "BLOB"}}
+              :base-type {:natives {"postgres" "BYTEA"
+                                    "h2"       "BYTEA"
+                                    "motherduck" "BLOB"
+                                    "mysql"    "VARBINARY(100)"
+                                    "redshift" "VARBYTE"
+                                    "presto-jdbc" "VARBINARY"
+                                    "oracle" "BLOB"
+                                    "sqlite" "BLOB"}}
               :effective-type :type/DateTime
               :coercion-strategy :Coercion/ISO8601Bytes->Temporal}]
     [["foo" (.getBytes "2019-04-21 16:43:00")]
@@ -593,7 +452,7 @@
      [2 "bar" (OffsetDateTime/from #t "2020-04-21T16:43Z")]
      [3 "baz" (OffsetDateTime/from #t "2021-04-21T16:43Z")]]))
 
-(doseq [driver [:mysql :sqlserver :presto-jdbc :postgres :h2]]
+(doseq [driver [:mysql :sqlserver :presto-jdbc :postgres :h2 :motherduck]]
   (defmethod binary-dates-expected-rows-iso driver
     [_driver]
     [[1 "foo" #t "2019-04-21T16:43"]
@@ -618,24 +477,6 @@
    [2M "bar" #t "2020-04-21T16:43"]
    [3M "baz" #t "2021-04-21T16:43"]])
 
-(deftest ^:parallel yyyymmddhhmmss-binary-dates-iso
-  (mt/test-drivers (mt/normal-drivers-with-feature ::yyyymmddhhss-binary-timestamps)
-    (mt/dataset iso-binary-coercion
-      (is (= (binary-dates-expected-rows-iso driver/*driver*)
-             (sort-by
-              first
-              (mt/rows
-               (qp/process-query
-                (assoc (mt/mbql-query times)
-                       :middleware {:format-rows? false})))))))))
-
 (defmethod driver/database-supports? [::driver/driver ::no-binary-coercion]
   [driver _feature _database]
   (not (driver/database-supports? driver ::yyyymmddhhss-binary-timestamps)))
-
-(deftest ^:parallel no-binary-drivers-throws-exception
-  (mt/test-drivers (mt/normal-drivers-with-feature ::no-binary-coercion)
-    (doseq [coercion-strategy [:Coercion/YYYYMMDDHHMMSSBytes->Temporal
-                               :Coercion/ISO8601Bytes->Temporal]]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"does not support"
-                            (sql.qp/cast-temporal-byte driver/*driver* coercion-strategy nil))))))

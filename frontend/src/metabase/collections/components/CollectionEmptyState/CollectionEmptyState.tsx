@@ -1,16 +1,19 @@
-import type { PropsWithChildren } from "react";
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
+import type { JSX, PropsWithChildren } from "react";
 import { t } from "ttag";
 
 import EmptyStateIcon from "assets/img/empty-states/collection.svg";
 import {
-  isLibraryCollection,
+  isLibraryDataCollection,
+  isLibraryRootOrSubCollection,
+  isLibrarySubCollection,
   isRootTrashCollection,
-} from "metabase/collections/utils";
-import { NewItemMenu } from "metabase/common/components/NewItemMenu";
-import { canAccessDataStudio } from "metabase/data-studio/selectors";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+} from "metabase/common/collections/utils";
+import { canAccessDataStudio } from "metabase/common/data-studio/selectors";
+import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
+import type { LibrarySubCollectionType } from "metabase/plugins/oss/library";
 import { useSelector } from "metabase/redux";
-import { Box, Button, Icon, Stack, Text, useMantineTheme } from "metabase/ui";
+import { Box, Button, Icon, Stack, Text, Title } from "metabase/ui";
 import type { Collection } from "metabase-types/api";
 
 import { trackCollectionNewButtonClicked } from "./analytics";
@@ -27,10 +30,8 @@ const CollectionEmptyState = ({
 
   // The library-data description is a "publish tables" CTA; hide it from users who can't publish.
   const canPublish = useSelector(canAccessDataStudio);
-  const isLibraryDataCollection = PLUGIN_LIBRARY.isLibraryDataCollectionType(
-    collection?.type,
-  );
-  const showDescription = !isLibraryDataCollection || canPublish;
+  const showDescription =
+    !isLibraryDataCollection({ type: collection?.type }) || canPublish;
 
   if (isTrashCollection) {
     return <TrashEmptyState />;
@@ -49,7 +50,7 @@ const CollectionEmptyState = ({
 const TrashEmptyState = () => {
   return (
     <EmptyStateWrapper>
-      <Icon name="trash" size={80} c="background-brand" />
+      <Icon name="trash" size={80} c="background_surface-brand-subtle" />
       <EmptyStateTitle>{t`Nothing here`}</EmptyStateTitle>
       <EmptyStateSubtitle>
         {t`Deleted items will appear here.`}
@@ -73,7 +74,8 @@ const DefaultCollectionEmptyState = ({
 }: CollectionEmptyStateProps & { showDescription: boolean }) => {
   const { title, description } = getDefaultEmptyStateMessages(collection);
   const canWrite = !!collection?.can_write;
-  const isSemanticLayer = collection != null && isLibraryCollection(collection);
+  const isSemanticLayer =
+    collection != null && isLibraryRootOrSubCollection(collection);
   const showAddButton = canWrite && !isSemanticLayer;
 
   return (
@@ -87,7 +89,8 @@ const DefaultCollectionEmptyState = ({
         <NewItemMenu
           trigger={
             <Button
-              variant="outline"
+              variant="filled"
+              size="lg"
               leftSection={<Icon name="add" />}
               w="12.5rem"
               onClick={() => trackCollectionNewButtonClicked()}
@@ -101,15 +104,36 @@ const DefaultCollectionEmptyState = ({
 };
 
 function getDefaultEmptyStateMessages(collection: Collection | undefined) {
-  if (PLUGIN_LIBRARY.isLibrarySubCollectionType(collection?.type)) {
-    return PLUGIN_LIBRARY.getLibraryCollectionEmptyStateMessages(
-      collection.type,
-    );
+  if (collection != null && isLibrarySubCollection(collection)) {
+    return getLibraryCollectionEmptyStateMessages(collection.type);
   }
 
   return {
     title: t`This collection is empty`,
     description: t`Use collections to organize questions, dashboards, models, and other collections.`,
+  };
+}
+
+function getLibraryCollectionEmptyStateMessages(
+  type: LibrarySubCollectionType,
+) {
+  if (type === "library-data") {
+    return {
+      title: t`No published tables yet`,
+      description: t`Publish tables in the semantic layer to see them here.`,
+    };
+  }
+
+  if (type === "library-dashboards") {
+    return {
+      title: t`No dashboards yet`,
+      description: t`Put dashboards in the semantic layer to see them here.`,
+    };
+  }
+
+  return {
+    title: t`No metrics yet`,
+    description: t`Put metrics in the semantic layer to see them here.`,
   };
 }
 
@@ -121,36 +145,17 @@ export const CollectionEmptyIcon = (): JSX.Element => {
   );
 };
 
-export const EmptyStateTitle = ({ children }: PropsWithChildren) => {
-  const theme = useMantineTheme();
-  return (
-    <Box
-      c="text-primary"
-      fz={theme.other.collectionBrowser.emptyContent.title.fontSize}
-      fw="bold"
-      lh="2rem"
-      mt="2.5rem"
-      mb="0.75rem"
-    >
-      {children}
-    </Box>
-  );
-};
+export const EmptyStateTitle = ({ children }: PropsWithChildren) => (
+  <Title order={2} c="text-primary" mt="2.5rem" mb="0.75rem">
+    {children}
+  </Title>
+);
 
-export const EmptyStateSubtitle = ({ children }: PropsWithChildren) => {
-  const theme = useMantineTheme();
-  return (
-    <Text
-      fz={theme.other.collectionBrowser.emptyContent.subtitle.fontSize}
-      c="text-secondary"
-      ta="center"
-      mb="1.5rem"
-      maw="25rem"
-    >
-      {children}
-    </Text>
-  );
-};
+export const EmptyStateSubtitle = ({ children }: PropsWithChildren) => (
+  <Text c="text-secondary" ta="center" lh="1.25rem" mb="1.5rem" maw="25rem">
+    {children}
+  </Text>
+);
 
 export const EmptyStateWrapper = ({
   children,

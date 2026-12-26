@@ -12,6 +12,7 @@
    the time-based throttle allows it."
   (:require
    [metabase.util.log :as log]
+   [metabase.util.log.throttle :as log.throttle]
    [net.cgrand.macrovich :as macros])
   #?(:cljs (:require-macros [metabase.util.experiment])))
 
@@ -25,7 +26,7 @@
   (atom (constantly false)))
 
 (defn experiments-enabled?
-  "Returns true if experiments are globally enabled. Checks the setting on every call."
+  "Returns true if experiments are enabled, according to the global [[experiments-enabled-fn]]."
   []
   (@experiments-enabled-fn))
 
@@ -44,26 +45,10 @@
   [f]
   (reset! default-report-fn f))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *sync?*
   "When true, forces synchronous candidate execution on JVM. For testing only."
   false)
-
-;;; -------------------------------------------------- Throttling -------------------------------------------------
-
-(defonce ^:private last-run-times (atom {}))
-
-(defn- current-time-ms []
-  #?(:clj  (System/currentTimeMillis)
-     :cljs (js/Date.now)))
-
-(defn- throttle-allows?
-  "Returns true if enough time has elapsed since the last run of this experiment."
-  [experiment-name min-interval-ms]
-  (let [now      (current-time-ms)
-        last-run (get @last-run-times experiment-name 0)]
-    (when (>= (- now last-run) min-interval-ms)
-      (swap! last-run-times assoc experiment-name now)
-      true)))
 
 ;;; --------------------------------------------- Outcome comparison ----------------------------------------------
 
@@ -101,7 +86,11 @@
    Checks the global kill switch and throttle, and if both allow, runs the candidate."
   [{:keys [name min-interval-ms comparator-fn report-fn]} control-outcome control-duration-ns candidate-thunk]
   (when (and (experiments-enabled?)
-             (throttle-allows? name (or min-interval-ms 1000)))
+             ;; on the JVM `allow?` takes a `long`, so an interval past its range is clamped, rather than
+             ;; throwing in place of the control
+             (log.throttle/allow? [::throttle name]
+                                  #?(:clj  (long (min (or min-interval-ms 1000) Long/MAX_VALUE))
+                                     :cljs (or min-interval-ms 1000))))
     (let [comparator-fn (or comparator-fn =)
           report-fn (or report-fn @default-report-fn)
           run-fn
@@ -116,7 +105,7 @@
                   match?            (outcomes-match? comparator-fn control-outcome candidate-outcome)]
               (when-not match?
                 (if (contains? candidate-outcome :error)
-                  (log/warnf "Experiment %s: candidate threw %s" name (str (:error candidate-outcome)))
+                  (log/warnf "Experiment %s: candidate threw %s" name (ex-message (:error candidate-outcome)))
                   (log/warnf "Experiment %s: result MISMATCH" name)))
               (when report-fn
                 (report-fn {:name                  name

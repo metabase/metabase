@@ -1,18 +1,15 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { t } from "ttag";
 
 import {
   skipToken,
   useGetTransformJobQuery,
-  useListTransformJobTransformsQuery,
   useUpdateTransformJobMutation,
 } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { useMetadataToasts } from "metabase/metadata/hooks";
-import {
-  canEditTransform,
-  useTransformPermissions,
-} from "metabase/transforms/hooks/use-transform-permissions";
+import { useMetadataToasts } from "metabase/common/hooks";
+import { useParams } from "metabase/router";
+import { useUpdateJobName } from "metabase/transforms/hooks/use-update-job-name";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type {
@@ -23,7 +20,12 @@ import type {
 } from "metabase-types/api";
 
 import { JobEditor } from "../../components/JobEditor";
-import { JobMoreMenu } from "../../components/JobMoreMenu";
+import {
+  JobModal,
+  type JobModalState,
+  JobMoreMenu,
+} from "../../components/JobMoreMenu";
+import { JobTabs } from "../../components/JobTabs";
 import { POLLING_INTERVAL } from "../../constants";
 
 type JobPageParams = {
@@ -34,38 +36,24 @@ type JobPageParsedParams = {
   jobId?: TransformJobId;
 };
 
-type JobPageProps = {
-  params: JobPageParams;
-};
-
-export function JobPage({ params }: JobPageProps) {
+export function JobPage() {
+  const params = useParams<JobPageParams>();
   const { jobId } = getParsedParams(params);
   const [isPolling, setIsPolling] = useState(false);
   const {
     data: job,
-    isLoading: isLoadingJob,
-    error: jobError,
+    isLoading,
+    error,
   } = useGetTransformJobQuery(jobId ?? skipToken, {
     pollingInterval: isPolling ? POLLING_INTERVAL : undefined,
   });
 
-  const { transformsDatabases, isLoadingDatabases, databasesError } =
-    useTransformPermissions();
-  const { data: transforms, isLoading: isLoadingTransforms } =
-    useListTransformJobTransformsQuery(jobId || skipToken);
-  const readOnly = useMemo(() => {
-    if (!transformsDatabases || !transforms) {
-      return true;
-    }
-    return !transforms.every((t) => canEditTransform(t, transformsDatabases));
-  }, [transforms, transformsDatabases]);
+  const updateJobName = useUpdateJobName(jobId);
 
   if (isPolling !== isPollingNeeded(job)) {
     setIsPolling(isPollingNeeded(job));
   }
 
-  const isLoading = isLoadingJob || isLoadingDatabases;
-  const error = jobError || databasesError;
   if (isLoading || error != null || job == null) {
     return (
       <Center h="100%">
@@ -74,42 +62,20 @@ export function JobPage({ params }: JobPageProps) {
     );
   }
 
-  return (
-    <JobPageBody
-      job={job}
-      readOnly={readOnly}
-      isCheckingPermissions={isLoadingTransforms}
-    />
-  );
+  return <JobPageBody job={job} onNameChange={updateJobName} />;
 }
 
 type JobPageBodyProps = {
   job: TransformJob;
-  readOnly?: boolean;
-  isCheckingPermissions?: boolean;
+  onNameChange: (name: string) => void;
 };
 
-function JobPageBody({
-  job,
-  readOnly,
-  isCheckingPermissions,
-}: JobPageBodyProps) {
+function JobPageBody({ job, onNameChange }: JobPageBodyProps) {
+  const readOnly = !job.can_write;
   const [updateJob] = useUpdateTransformJobMutation();
+  const [jobModal, setJobModal] = useState<JobModalState>();
   const { sendErrorToast, sendSuccessToast, sendUndoToast } =
     useMetadataToasts();
-
-  const handleNameChange = async (name: string) => {
-    const { error } = await updateJob({
-      id: job.id,
-      name,
-    });
-
-    if (error) {
-      sendErrorToast(t`Failed to update job name`);
-    } else {
-      sendSuccessToast(t`Job name updated`);
-    }
-  };
 
   const handleScheduleChange = async (
     schedule: string,
@@ -154,19 +120,24 @@ function JobPageBody({
   };
 
   return (
-    <JobEditor
-      job={job}
-      menu={!readOnly && <JobMoreMenu job={job} />}
-      readOnly={readOnly}
-      isCheckingPermissions={isCheckingPermissions}
-      onNameChange={handleNameChange}
-      onScheduleChange={handleScheduleChange}
-      onTagListChange={handleTagListChange}
-    />
+    <>
+      <JobEditor
+        job={job}
+        menu={!readOnly && <JobMoreMenu job={job} onOpenModal={setJobModal} />}
+        tabs={<JobTabs jobId={job.id} />}
+        readOnly={readOnly}
+        onNameChange={onNameChange}
+        onScheduleChange={handleScheduleChange}
+        onTagListChange={handleTagListChange}
+      />
+      <JobModal modal={jobModal} onClose={() => setJobModal(undefined)} />
+    </>
   );
 }
 
-function getParsedParams({ jobId }: JobPageParams): JobPageParsedParams {
+function getParsedParams({
+  jobId,
+}: Partial<JobPageParams>): JobPageParsedParams {
   return {
     jobId: Urls.extractEntityId(jobId),
   };

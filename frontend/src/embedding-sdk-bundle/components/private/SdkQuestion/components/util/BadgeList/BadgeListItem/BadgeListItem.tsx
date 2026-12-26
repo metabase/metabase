@@ -27,8 +27,10 @@ const _BadgeListItem = (
     }}
     pr={0}
     pl="sm"
+    color="brand"
     rightSection={
       <ActionIcon
+        variant="subtle"
         radius="xl"
         size="sm"
         ml={0}

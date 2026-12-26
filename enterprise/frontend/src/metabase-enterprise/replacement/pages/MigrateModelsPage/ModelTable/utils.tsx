@@ -1,11 +1,11 @@
 import { t } from "ttag";
 
-import { ROOT_COLLECTION } from "metabase/collections/constants";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import type { TreeTableColumnDef } from "metabase/ui";
 import { Ellipsified, EntityNameCell } from "metabase/ui";
-import type { SearchResult } from "metabase-types/api";
+import type { Card } from "metabase-types/api";
 
-export function getColumns(): TreeTableColumnDef<SearchResult>[] {
+export function getColumns(): TreeTableColumnDef<Card>[] {
   return [
     {
       id: "name",
@@ -14,7 +14,7 @@ export function getColumns(): TreeTableColumnDef<SearchResult>[] {
       minWidth: 120,
       maxAutoWidth: 520,
       enableSorting: true,
-      accessorFn: (result) => result.name,
+      accessorFn: (model) => model.name,
       cell: ({ getValue }) => (
         <EntityNameCell icon="model" name={String(getValue())} />
       ),
@@ -26,7 +26,7 @@ export function getColumns(): TreeTableColumnDef<SearchResult>[] {
       minWidth: 100,
       maxAutoWidth: 520,
       enableSorting: true,
-      accessorFn: (result) => result.collection.name ?? ROOT_COLLECTION.name,
+      accessorFn: (model) => model.collection?.name ?? ROOT_COLLECTION.name,
       cell: ({ getValue }) => (
         <Ellipsified tooltipProps={{ openDelay: 300 }}>
           {String(getValue())}
@@ -40,7 +40,7 @@ export function getColumns(): TreeTableColumnDef<SearchResult>[] {
       minWidth: 100,
       maxAutoWidth: 520,
       enableSorting: true,
-      accessorFn: (result) => result.description ?? "",
+      accessorFn: (model) => model.description ?? "",
       cell: ({ getValue }) => (
         <Ellipsified tooltipProps={{ openDelay: 300 }}>
           {String(getValue())}

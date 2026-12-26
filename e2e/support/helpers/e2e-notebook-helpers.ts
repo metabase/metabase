@@ -1,13 +1,13 @@
 import type { CyHttpMessages } from "cypress/types/net-stubbing";
 
 import {
-  entityPickerModal,
   miniPicker,
-  miniPickerBrowseAll,
   popover,
 } from "e2e/support/helpers/e2e-ui-elements-helpers";
 import type { NotebookStepType } from "metabase/querying/notebook/types";
 import type { IconName } from "metabase-types/api";
+
+import { getFilterPillText } from "./e2e-filter-bar-helpers";
 export function notebookButton() {
   return cy
     .findByTestId("qb-header-action-panel")
@@ -187,40 +187,6 @@ export function joinTable(
   }
 }
 
-/**
- * Open a saved question and join it with another saved question.
- *
- * Depends on a `startNewQuestion()` helper to work properly!
- *
- * @todo Either decouple this dependency or use `startNewQuestion()` directly here.
- *
- * @example
- * startNewQuestion();
- * selectSavedQuestionsToJoin("Q1", "Q2");
- */
-export function selectSavedQuestionsToJoin(
-  firstQuestionName: string,
-  secondQuestionName: string,
-) {
-  cy.intercept("GET", "/api/table/*/query_metadata").as("joinedTableMetadata");
-  miniPickerBrowseAll().click();
-  entityPickerModal().within(() => {
-    cy.findByText("Our analytics").click();
-    cy.findByText(firstQuestionName).click();
-  });
-
-  cy.wait("@joinedTableMetadata");
-
-  // join to question b
-  cy.icon("join_left_outer").click();
-
-  miniPickerBrowseAll().click();
-  entityPickerModal().within(() => {
-    cy.findByText("Our analytics").click();
-    cy.findByText(secondQuestionName).click();
-  });
-}
-
 export function selectFilterOperator(operatorName: string) {
   cy.findByLabelText("Filter operator").click();
   cy.findByRole("menu").findByText(operatorName).click();
@@ -241,6 +207,7 @@ export type Stage = {
   }[];
   expressions?: string[];
   filters?: string[];
+  filtersInAnyOrder?: boolean;
   aggregations?: string[];
   breakouts?: string[];
   sort?: {
@@ -258,6 +225,7 @@ export function verifyNotebookQuery(dataSource: string, stages: Stage[] = []) {
       joins,
       expressions,
       filters,
+      filtersInAnyOrder,
       aggregations,
       breakouts,
       sort,
@@ -266,7 +234,7 @@ export function verifyNotebookQuery(dataSource: string, stages: Stage[] = []) {
 
     verifyNotebookJoins(stageIndex, joins);
     verifyNotebookExpressions(stageIndex, expressions);
-    verifyNotebookFilters(stageIndex, filters);
+    verifyNotebookFilters(stageIndex, filters, filtersInAnyOrder);
     verifyNotebookAggregations(stageIndex, aggregations, breakouts);
     verifyNotebookBreakouts(stageIndex, aggregations, breakouts);
     verifyNotebookSort(stageIndex, sort);
@@ -352,20 +320,35 @@ function verifyNotebookExpressions(
   }
 }
 
+const getFilterTexts = ($step: JQuery<HTMLElement>) => {
+  const $filterBar = $step.find("[data-testid=notebook-filter-bar]");
+  if ($filterBar.length > 0) {
+    return $filterBar
+      .find("[data-testid=filter-pill]")
+      .toArray()
+      .map(getFilterPillText);
+  }
+  return $step
+    .find("[data-testid=notebook-cell-item]")
+    .toArray()
+    .slice(0, -1) // the last one is the add button
+    .map((item) => item.textContent ?? "");
+};
+
 function verifyNotebookFilters(
   stageIndex: number,
   filters: string[] | undefined,
+  inAnyOrder = false,
 ) {
   if (Array.isArray(filters)) {
-    getFilterItems(stageIndex).should(
-      "have.length",
-      filters.length + 1, // +1 because of add button
-    );
-
-    for (let index = 0; index < filters.length; ++index) {
-      // eslint-disable-next-line metabase/no-unsafe-element-filtering
-      getFilterItems(stageIndex).eq(index).should("have.text", filters[index]);
-    }
+    getNotebookStep("filter", { stage: stageIndex }).should(($step) => {
+      const filterTexts = getFilterTexts($step);
+      if (inAnyOrder) {
+        expect(filterTexts.sort()).to.deep.equal([...filters].sort());
+      } else {
+        expect(filterTexts).to.deep.equal(filters);
+      }
+    });
   } else {
     getNotebookStep("filter", { stage: stageIndex }).should("not.exist");
   }
@@ -478,12 +461,6 @@ function getJoinItems(stageIndex: number, index: number) {
 
 function getExpressionItems(stageIndex: number) {
   return getNotebookStep("expression", { stage: stageIndex }).findAllByTestId(
-    "notebook-cell-item",
-  );
-}
-
-function getFilterItems(stageIndex: number) {
-  return getNotebookStep("filter", { stage: stageIndex }).findAllByTestId(
     "notebook-cell-item",
   );
 }

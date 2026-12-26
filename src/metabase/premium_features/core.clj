@@ -24,7 +24,6 @@
   assert-has-any-features
   canonically-has-feature?
   ee-feature-error
-  is-trial?
   has-any-features?
   has-feature?
   log-enabled?
@@ -37,6 +36,10 @@
   quotas
   TokenStatus
   clear-cache!
+  clear-local-cache!
+  refresh-at-startup!
+  start-refresher!
+  stop-refresher!
   token-check-url
   transform-metered-as
   transform-stats]
@@ -52,6 +55,7 @@
   enable-any-sso?
   enable-audit-app?
   enable-cache-granular-controls?
+  enable-change-log?
   enable-collection-cleanup?
   enable-config-text-file?
   enable-content-translation?
@@ -59,17 +63,21 @@
   enable-custom-viz?
   enable-data-complexity-score?
   enable-dashboard-subscription-filters?
+  enable-data-apps?
   enable-database-auth-providers?
   enable-database-routing?
   enable-library?
+  enable-library-retrieval?
   enable-metabase-ai-managed?
   enable-metabot-v3?
+  enable-metabot-doctor?
   enable-dependencies?
   enable-schema-viewer?
   enable-email-allow-list?
   enable-email-restrict-recipients?
   enable-embedding-sdk-origins?
   enable-embedding-simple-feature?
+  enable-multi-factor-auth?
   enable-official-collections?
   enable-preemptive-caching?
   enable-query-reference-validation?
@@ -78,6 +86,7 @@
   enable-scim?
   enable-semantic-search?
   enable-serialization?
+  enable-session-management?
   enable-session-timeout-config?
   enable-snippet-collections?
   enable-sso-google?
@@ -88,6 +97,7 @@
   enable-support-users?
   enable-basic-transforms?
   enable-python-transforms?
+  enable-transform-testing?
   enable-upload-management?
   enable-workspaces?
   enable-whitelabeling?

@@ -1,0 +1,16 @@
+.messagesContainer {
+  /* `MetabotMessagesPane` needs a height that does not depend on its content. */
+  height: 32rem;
+  overflow-y: auto;
+}
+
+.inputContainer {
+  min-height: 6rem;
+  /*
+  keep the container and ProseMirror min-heights in sync
+  otherwise there's a huge area that looks like the ProseMirror editor, but clicking on it doesn't focus the editor
+  */
+  &.inputContainer :global(.ProseMirror) {
+    min-height: 6rem;
+  }
+}

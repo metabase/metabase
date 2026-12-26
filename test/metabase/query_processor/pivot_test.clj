@@ -1,43 +1,53 @@
-(ns ^:mb/driver-tests metabase.query-processor.pivot-test
+(ns metabase.query-processor.pivot-test
   "Tests for pivot table actions for the query processor"
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.pivot-test]}}}}}}
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
-   [clojure.walk :as walk]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.options :as lib.options]
+   [metabase.lib.order-by :as lib.order-by]
+   [metabase.lib.pivot :as lib.pivot]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.lib.util :as lib.util]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
-   [metabase.query-processor.middleware.constraints :as qp.constraints]
+   [metabase.query-processor :as qp.core]
+   [metabase.query-processor.middleware.add-remaps :as qp.add-remaps]
+   [metabase.query-processor.middleware.nest-for-pivot :as nest-for-pivot]
+   [metabase.query-processor.middleware.normalize-query :as qp.middleware.normalize]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.pivot.common :as pivot.common]
    [metabase.query-processor.pivot.test-util :as qp.pivot.test-util]
-   [metabase.query-processor.settings :as qp.settings]
+   ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
 (deftest ^:parallel powerset-test
   (is (= [[]]
-         (#'qp.pivot/powerset [])))
+         (#'pivot.common/powerset [])))
   (is (= [[0] []]
-         (#'qp.pivot/powerset [0])))
+         (#'pivot.common/powerset [0])))
   (is (= [[0 1] [1] [0] []]
-         (#'qp.pivot/powerset [0 1])))
+         (#'pivot.common/powerset [0 1])))
   (is (= [[0 1 2] [1 2] [0 2] [2] [0 1] [1] [0] []]
-         (#'qp.pivot/powerset [0 1 2]))))
+         (#'pivot.common/powerset [0 1 2]))))
 
 (deftest ^:parallel breakout-combinations-test
   (testing "Should return the combos that Paul specified in (#14329)"
@@ -45,7 +55,7 @@
             [0 1]
             [0]
             []]
-           (#'qp.pivot/breakout-combinations 3 [0 1 2] [] true true)))))
+           (#'pivot.common/breakout-combinations 3 [0 1 2] [] true true)))))
 
 (deftest ^:parallel breakout-combinations-test-2
   (testing "Should return the combos that Paul specified in (#14329)"
@@ -65,7 +75,7 @@
              [3]
              ;; bottom right corner
              []])
-           (#'qp.pivot/breakout-combinations 4 [0 1 2] [3] true true)))))
+           (#'pivot.common/breakout-combinations 4 [0 1 2] [3] true true)))))
 
 (deftest ^:parallel breakout-combinations-test-3
   (testing "Should return the combos that Paul specified in (#14329)"
@@ -78,39 +88,99 @@
               [1]
               [0]
               []]
-             (#'qp.pivot/breakout-combinations 3 [] [] true true))))))
+             (#'pivot.common/breakout-combinations 3 [] [] true true))))))
 
 (deftest ^:parallel breakout-combinations-test-row-totals-disabled
   (testing "Should return the correct combos when row totals are disabled but column totals are enabled"
     (is (= [[0 1] [0]]
-           (#'qp.pivot/breakout-combinations 2 [1] [0] false true)))))
+           (#'pivot.common/breakout-combinations 2 [1] [0] false true)))))
 
 (deftest ^:parallel breakout-combinations-test-col-totals-disabled
   (testing "Should return the correct combos when column totals are disabled but row totals are enabled"
     (is (= [[0 1] [1]]
-           (#'qp.pivot/breakout-combinations 2 [1] [0] true false)))))
+           (#'pivot.common/breakout-combinations 2 [1] [0] true false)))))
 
 (deftest ^:parallel breakout-combinations-test-row-col-totals-disabled
   (testing "Should return only the main query when both row and column totals are disabled"
     (is (= [[0 1]]
-           (#'qp.pivot/breakout-combinations 2 [1] [0] false false)))))
+           (#'pivot.common/breakout-combinations 2 [1] [0] false false)))))
 
 (deftest ^:parallel breakout-combinations-test-4
   (testing "The breakouts are sorted ascending."
     (is (= [[0 1 2] [1 2] [2] [0 1] [1] []]
-           (#'qp.pivot/breakout-combinations 3 [1 0] [2] true true)))))
+           (#'pivot.common/breakout-combinations 3 [1 0] [2] true true)))))
 
 (deftest ^:parallel validate-pivot-rows-cols-test
   (testing "Should throw an Exception if you pass in invalid pivot-rows"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
          #"Invalid pivot-rows: specified breakout at index 3, but we only have 3 breakouts"
-         (#'qp.pivot/breakout-combinations 3 [0 1 2 3] [] true true))))
+         (#'pivot.common/breakout-combinations 3 [0 1 2 3] [] true true))))
   (testing "Should throw an Exception if you pass in invalid pivot-cols"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
          #"Invalid pivot-cols: specified breakout at index 3, but we only have 3 breakouts"
-         (#'qp.pivot/breakout-combinations 3 [] [0 1 2 3] true true)))))
+         (#'pivot.common/breakout-combinations 3 [] [0 1 2 3] true true))))
+  (testing "Should throw an Exception if pivot-rows or pivot-cols contain duplicates"
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo
+         #"Invalid pivot-rows: duplicate breakout indices"
+         (#'pivot.common/breakout-combinations 3 [0 0 1] [] true true)))
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo
+         #"Invalid pivot-cols: duplicate breakout indices"
+         (#'pivot.common/breakout-combinations 3 [] [1 1] true true))))
+  (testing "Should throw an Exception if pivot-rows and pivot-cols overlap"
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo
+         #"pivot-rows and pivot-cols must not overlap"
+         (#'pivot.common/breakout-combinations 3 [0 1] [1 2] true true)))))
+
+(deftest ^:parallel breakout-combinations-powerset-cap-test
+  (let [max-breakouts @#'pivot.common/max-powerset-breakouts]
+    (testing "the powerset fallback is allowed up to the cap"
+      (is (= (long (Math/pow 2 max-breakouts))
+             (count (#'pivot.common/breakout-combinations max-breakouts [] [] true true)))))
+    (testing "the powerset fallback is rejected past the cap, before any combinations are enumerated"
+      (doseq [num-breakouts [(inc max-breakouts) 30 62]]
+        (is (=? {:type          :invalid-query
+                 :num-breakouts num-breakouts}
+                (try
+                  (#'pivot.common/breakout-combinations num-breakouts [] [] true true)
+                  nil
+                  (catch ExceptionInfo e
+                    (ex-data e)))))))
+    (testing "explicit pivot-rows/pivot-cols only produce a linear number of combinations, so they are not capped"
+      (is (= 60
+             (count (#'pivot.common/breakout-combinations 30 (range 29) [29] true true)))))))
+
+(defn- many-breakouts-query
+  "A query against `checkins` with `n` distinct breakouts (the date bucketed by different temporal units)."
+  [n]
+  (let [mp    (mt/metadata-provider)
+        units [:day :week :month :quarter :year :day-of-week :day-of-month :day-of-year
+               :week-of-year :month-of-year :quarter-of-year]
+        date  (lib.metadata/field mp (mt/id :checkins :date))
+        query (-> (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+                  (lib/aggregate (lib/count)))
+        cols  (concat (map #(lib/with-temporal-bucket date %) units)
+                      (map #(lib.metadata/field mp (mt/id :checkins %)) [:id :user_id :venue_id]))]
+    (assert (<= n (count cols)))
+    (reduce lib/breakout query (take n cols))))
+
+(deftest powerset-breakout-cap-run-pivot-query-test
+  (testing "a pivot query with no pivot rows/cols and too many breakouts fails as an invalid query instead of
+           enumerating every breakout combination"
+    (let [query (qp.core/userland-query (many-breakouts-query (inc @#'pivot.common/max-powerset-breakouts)))]
+      (doseq [native? [false true]]
+        (testing (str "use-native-pivot-tables = " native?)
+          (mt/with-temporary-setting-values [use-native-pivot-tables native?]
+            (qp.pivot.test-util/without-pivot-parity-check
+             (is (=? {:status     :failed
+                      :error      #"Too many breakouts.*"
+                      :error_type :invalid-query}
+                     (qp.pivot/run-pivot-query query))))))))))
+
 ;; TODO -- we should require these columns to be distinct as well (I think?)
 ;; TODO -- require all numbers to be positive
 ;; TODO -- can you specify something in both pivot-rows and pivot-cols?
@@ -129,61 +199,40 @@
            {:pivot-rows [0 1 2]
             :pivot-cols []})))
 
+(deftest pivot-subqueries-are-not-counted-test
+  (testing "the subqueries of a pivot query do not add to the query counter"
+    (mt/with-temporary-setting-values [use-native-pivot-tables false]
+      (qp.pivot.test-util/without-pivot-parity-check
+       (mt/with-prometheus-system! [_ system]
+         (is (=? {:status :completed}
+                 (qp.pivot/run-pivot-query (test-query))))
+         (is (= 0.0 (mt/metric-value system :metabase-query-processor/query
+                                     {:driver :h2, :status "success", :is-stats false}))))))))
+
 (deftest ^:parallel allow-snake-case-test
   (testing "make sure the stuff works with either normal lisp-case keys or snake_case"
     (is (= (mt/rows (qp.pivot/run-pivot-query (test-query)))
            (mt/rows (qp.pivot/run-pivot-query (set/rename-keys (test-query)
                                                                {:pivot-rows :pivot_rows, :pivot-cols :pivot_cols})))))))
 
-(deftest ^:parallel generate-queries-test
-  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-    (let [metadata-provider (mt/metadata-provider)
-          query             (lib/query
-                             metadata-provider
-                             {:database   (mt/id)
-                              :query      {:source-table (mt/$ids $$orders)
-                                           :aggregation  [[:count] [:sum (mt/$ids $orders.quantity)]]
-                                           :breakout     [(mt/$ids $orders.user_id->people.state)
-                                                          (mt/$ids $orders.user_id->people.source)
-                                                          (mt/$ids $orders.product_id->products.category)]}
-                              :type       :query
-                              :parameters []
-                              :pivot-rows [1 0]
-                              :pivot-cols [2]})]
-      (testing "can generate queries for each new breakout"
-        (let [expected (mt/$ids
-                         [{:query {:breakout    [$orders.user_id->people.state
-                                                 $orders.user_id->people.source
-                                                 $orders.product_id->products.category]}}
-                          {:query {:breakout    [$orders.user_id->people.source
-                                                 $orders.product_id->products.category]}}
-                          {:query {:breakout    [$orders.product_id->products.category]}}
-                          {:query {:breakout    [$orders.user_id->people.state
-                                                 $orders.user_id->people.source]}}
-                          {:query {:breakout    [$orders.user_id->people.source]}}
-                          {:query {}}])
-              expected (for [query expected]
-                         (-> query
-                             (assoc :database (mt/id)
-                                    :type       :query
-                                    :parameters []
-                                    :pivot-rows [1 0]
-                                    :pivot-cols [2])
-                             (assoc-in [:query :aggregation] [[:count] [:sum (mt/$ids $orders.quantity)]])
-                             (assoc-in [:query :source-table] (mt/$ids $$orders))))
-              expected (for [query expected]
-                         (lib/query metadata-provider query))
-              expected (walk/postwalk
-                        (fn [x]
-                          (cond-> x
-                            (and (map? x) (:lib/uuid x)) (assoc :lib/uuid string?)))
-                        expected)
-              actual   (#'qp.pivot/generate-queries query {:pivot-rows [1 0] :pivot-cols [2]})]
-          (is (= 6 (count actual)))
-          (doseq [i (range 6)]
-            (testing (format "Query #%d" i)
-              (is (=? (nth expected i)
-                      (nth actual i))))))))))
+(deftest ^:parallel error-generating-pivot-queries-test
+  (testing "An error thrown while generating the pivot sub-queries, i.e. before the QP proper (and its error-handling middleware) runs"
+    ;; the native path silently drops out-of-range pivot indexes rather than throwing, so parity would disagree here
+    (qp.pivot.test-util/without-pivot-parity-check
+     (let [query (assoc (test-query) :pivot-rows [0 1 2 3])]
+       (testing "is thrown as-is for a non-userland query"
+         (is (thrown-with-msg?
+              clojure.lang.ExceptionInfo
+              #"Error generating pivot queries"
+              (qp.pivot/run-pivot-query query))))
+       (testing "is returned in the usual formatted error shape for a userland query, like any other QP error"
+         (doseq [userland-query [(qp.core/userland-query query)
+                                 (assoc query :info {:context :ad-hoc})]]
+           (is (=? {:status     :failed
+                    :error      #"Invalid pivot-rows: specified breakout at index 3, but we only have 3 breakouts"
+                    :error_type :invalid-query
+                    :json_query map?}
+                   (qp.pivot/run-pivot-query userland-query)))))))))
 
 (deftest ^:parallel pivot-options-test
   (testing "`pivot-options` correctly generates pivot-rows and pivot-cols from a card's viz settings"
@@ -194,7 +243,7 @@
         (is (= (assoc pivot-options :show-row-totals true :show-column-totals true)
                actual-pivot-options)))
       (are [num-breakouts expected] (= expected
-                                       (#'qp.pivot/breakout-combinations
+                                       (#'pivot.common/breakout-combinations
                                         num-breakouts
                                         (:pivot-rows pivot-options)
                                         (:pivot-cols pivot-options)
@@ -219,11 +268,489 @@
               :show-row-totals true, :show-column-totals true}
              pivot-options))
       (is (= [[0 1] [1] [0] []]
-             (#'qp.pivot/breakout-combinations 2
-                                               (:pivot-rows pivot-options)
-                                               (:pivot-cols pivot-options)
-                                               (:show-row-totals pivot-options)
-                                               (:show-column-totals pivot-options)))))))
+             (#'pivot.common/breakout-combinations 2
+                                                   (:pivot-rows pivot-options)
+                                                   (:pivot-cols pivot-options)
+                                                   (:show-row-totals pivot-options)
+                                                   (:show-column-totals pivot-options)))))))
+
+;;; ---- apply-pivot-viz-settings ----
+
+(defn- two-breakout-query []
+  (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+      (lib/aggregate (lib/count))
+      (lib/breakout (meta/field-metadata :orders :created-at))
+      (lib/breakout (meta/field-metadata :orders :user-id))))
+
+(defn- breakout-uuid [query i]
+  (-> query lib/breakouts (nth i) lib.options/uuid))
+
+(defn- pivot-of
+  "Read the `:pivot` clause from the last stage of `query`."
+  [query]
+  (:pivot (lib.util/query-stage query -1)))
+
+(deftest ^:parallel apply-pivot-viz-settings-column-name-test
+  (testing "column-name viz-settings resolve to breakout :lib/uuid values"
+    (let [q     (two-breakout-query)
+          cols  (filter :lib/breakout? (lib/returned-columns q))
+          viz   {:pivot_table.column_split {:rows    [(:name (first cols))]
+                                            :columns [(:name (second cols))]}}]
+      (is (= {:rows               [(breakout-uuid q 0)]
+              :columns            [(breakout-uuid q 1)]
+              :show-row-totals    true
+              :show-column-totals true}
+             (pivot-of (qp.pivot/apply-pivot-viz-settings q viz)))))))
+
+(deftest ^:parallel apply-pivot-viz-settings-field-ref-test
+  (testing "legacy field-ref viz-settings resolve to breakout :lib/uuid values"
+    (let [q   (two-breakout-query)
+          viz {:pivot_table.column_split {:rows    [[:field (meta/id :orders :created-at) nil]]
+                                          :columns [[:field (meta/id :orders :user-id) nil]]}}]
+      (is (= {:rows               [(breakout-uuid q 0)]
+              :columns            [(breakout-uuid q 1)]
+              :show-row-totals    true
+              :show-column-totals true}
+             (pivot-of (qp.pivot/apply-pivot-viz-settings q viz)))))))
+
+(deftest ^:parallel apply-pivot-viz-settings-idempotent-test
+  (testing "second invocation on the result yields the same query"
+    (let [q     (two-breakout-query)
+          cols  (filter :lib/breakout? (lib/returned-columns q))
+          viz   {:pivot_table.column_split {:rows [(:name (first cols))] :columns []}}
+          once  (qp.pivot/apply-pivot-viz-settings q viz)
+          twice (qp.pivot/apply-pivot-viz-settings once viz)]
+      (is (= once twice)))))
+
+(deftest ^:parallel apply-pivot-viz-settings-noop-when-pivot-already-present-test
+  (testing "if :pivot is already attached to the last stage, viz-settings are ignored"
+    (let [q          (two-breakout-query)
+          cols       (filter :lib/breakout? (lib/returned-columns q))
+          existing   {:rows [(breakout-uuid q 0)] :columns [] :show-row-totals false :show-column-totals false}
+          with-pivot (lib.util/update-query-stage q -1 assoc :pivot existing)
+          viz        {:pivot_table.column_split {:rows    []
+                                                 :columns [(:name (second cols))]}}
+          out        (qp.pivot/apply-pivot-viz-settings with-pivot viz)]
+      (is (= existing (:pivot (lib.util/query-stage out -1)))))))
+
+(deftest ^:parallel apply-pivot-viz-settings-noop-when-viz-settings-missing-test
+  (testing "no-op when viz-settings is nil or empty"
+    (let [q (two-breakout-query)]
+      (is (= q (qp.pivot/apply-pivot-viz-settings q nil)))
+      (is (= q (qp.pivot/apply-pivot-viz-settings q {}))))))
+
+(deftest ^:parallel apply-pivot-viz-settings-noop-when-no-refs-resolve-test
+  (testing "if every ref fails to resolve, no :pivot is attached"
+    (let [q   (two-breakout-query)
+          viz {:pivot_table.column_split {:rows ["NOT_A_COLUMN"] :columns ["ALSO_NOT"]}}]
+      (is (nil? (pivot-of (qp.pivot/apply-pivot-viz-settings q viz)))))))
+
+(deftest ^:parallel apply-pivot-viz-settings-drops-unresolvable-refs-test
+  (testing "unresolvable refs are silently dropped; resolvable ones survive"
+    (let [q    (two-breakout-query)
+          cols (filter :lib/breakout? (lib/returned-columns q))
+          viz  {:pivot_table.column_split {:rows    [(:name (first cols)) "NOT_A_COLUMN"]
+                                           :columns []}}]
+      (is (= [(breakout-uuid q 0)]
+             (-> q (qp.pivot/apply-pivot-viz-settings viz) pivot-of :rows))))))
+
+(deftest ^:parallel apply-pivot-viz-settings-respects-totals-flags-test
+  (testing "totals flags default to true when absent and preserve explicit false"
+    (let [q       (two-breakout-query)
+          name0   (:name (first (filter :lib/breakout? (lib/returned-columns q))))
+          base-vs {:pivot_table.column_split {:rows [name0] :columns []}}]
+      (testing "defaults"
+        (is (=? {:show-row-totals true :show-column-totals true}
+                (pivot-of (qp.pivot/apply-pivot-viz-settings q base-vs)))))
+      (testing "explicit false (keyword keys)"
+        (is (=? {:show-row-totals false :show-column-totals false}
+                (pivot-of (qp.pivot/apply-pivot-viz-settings q
+                                                             (assoc base-vs
+                                                                    :pivot.show_row_totals    false
+                                                                    :pivot.show_column_totals false))))))
+      (testing "explicit false (string keys)"
+        (is (=? {:show-row-totals false :show-column-totals false}
+                (pivot-of (qp.pivot/apply-pivot-viz-settings q
+                                                             (assoc base-vs
+                                                                    "pivot.show_row_totals"    false
+                                                                    "pivot.show_column_totals" false)))))))))
+
+;;; ---- apply-legacy-pivot-keys ----
+
+(defn- two-breakout-query-with-legacy-pivot-keys
+  "Build the same two-breakout MBQL5 query as [[two-breakout-query]], then assoc legacy top-level pivot keys."
+  [extra]
+  (merge (two-breakout-query) extra))
+
+(deftest ^:parallel apply-legacy-pivot-keys-kebab-case-test
+  (testing "kebab-case legacy indices resolve to breakout :lib/uuid values"
+    (let [q (two-breakout-query-with-legacy-pivot-keys {:pivot-rows [1] :pivot-cols [0]})]
+      (is (=? {:rows               [(breakout-uuid q 1)]
+               :columns            [(breakout-uuid q 0)]
+               :show-row-totals    true
+               :show-column-totals true}
+              (pivot-of (qp.pivot/apply-legacy-pivot-keys q)))))))
+
+(deftest ^:parallel apply-legacy-pivot-keys-snake-case-test
+  (testing "snake_case legacy indices resolve to the same UUIDs"
+    (let [q (two-breakout-query-with-legacy-pivot-keys {:pivot_rows [1] :pivot_cols [0]})]
+      (is (=? {:rows    [(breakout-uuid q 1)]
+               :columns [(breakout-uuid q 0)]}
+              (pivot-of (qp.pivot/apply-legacy-pivot-keys q)))))))
+
+(deftest ^:parallel apply-legacy-pivot-keys-totals-flags-test
+  (testing "totals flags default to true and preserve explicit false (both shapes)"
+    (let [q-defaults (two-breakout-query-with-legacy-pivot-keys {:pivot-rows [0]})
+          q-kebab    (two-breakout-query-with-legacy-pivot-keys {:pivot-rows [0]
+                                                                 :show-row-totals false :show-column-totals false})
+          q-snake    (two-breakout-query-with-legacy-pivot-keys {:pivot-rows [0]
+                                                                 :show_row_totals false :show_column_totals false})]
+      (is (=? {:show-row-totals true  :show-column-totals true}  (pivot-of (qp.pivot/apply-legacy-pivot-keys q-defaults))))
+      (is (=? {:show-row-totals false :show-column-totals false} (pivot-of (qp.pivot/apply-legacy-pivot-keys q-kebab))))
+      (is (=? {:show-row-totals false :show-column-totals false} (pivot-of (qp.pivot/apply-legacy-pivot-keys q-snake)))))))
+
+(deftest ^:parallel apply-legacy-pivot-keys-throws-on-out-of-range-indices-test
+  (testing "an out-of-range :pivot-rows index throws :invalid-query"
+    (let [q (two-breakout-query-with-legacy-pivot-keys {:pivot-rows [0 5] :pivot-cols [99]})]
+      (is (thrown-with-msg? ExceptionInfo #"Invalid pivot-rows"
+                            (qp.pivot/apply-legacy-pivot-keys q)))))
+  (testing "an out-of-range :pivot-cols index throws :invalid-query"
+    (let [q (two-breakout-query-with-legacy-pivot-keys {:pivot-cols [99]})]
+      (is (thrown-with-msg? ExceptionInfo #"Invalid pivot-cols"
+                            (qp.pivot/apply-legacy-pivot-keys q))))))
+
+(deftest ^:parallel apply-legacy-pivot-keys-strips-all-legacy-keys-test
+  (testing "all 10 legacy key variants are stripped, including :pivot-measures"
+    (let [q   (two-breakout-query-with-legacy-pivot-keys {:pivot-rows [0] :pivot_rows [0]
+                                                          :pivot-cols [1] :pivot_cols [1]
+                                                          :pivot-measures [0] :pivot_measures [0]
+                                                          :show-row-totals true :show_row_totals true
+                                                          :show-column-totals true :show_column_totals true})
+          out (qp.pivot/apply-legacy-pivot-keys q)]
+      (doseq [k [:pivot-rows :pivot_rows :pivot-cols :pivot_cols
+                 :pivot-measures :pivot_measures
+                 :show-row-totals :show_row_totals
+                 :show-column-totals :show_column_totals]]
+        (testing (str "stripped: " k)
+          (is (not (contains? out k))))))))
+
+(deftest ^:parallel apply-legacy-pivot-keys-noop-when-pivot-already-present-test
+  (testing "existing :pivot on the last stage is preserved; legacy keys still get stripped"
+    (let [q        (two-breakout-query)
+          existing {:rows [(breakout-uuid q 0)] :columns [] :show-row-totals false :show-column-totals false}
+          input    (-> q
+                       (lib.util/update-query-stage -1 assoc :pivot existing)
+                       (assoc :pivot-rows [1] :pivot-cols [0]))
+          output   (qp.pivot/apply-legacy-pivot-keys input)]
+      (is (= existing (pivot-of output)))
+      (is (not (contains? output :pivot-rows)))
+      (is (not (contains? output :pivot-cols))))))
+
+(deftest ^:parallel apply-legacy-pivot-keys-noop-when-no-legacy-keys-test
+  (testing "no legacy keys → query passes through unchanged"
+    (let [q (two-breakout-query)]
+      (is (= q (qp.pivot/apply-legacy-pivot-keys q))))))
+
+(defn- capture-first-query
+  "Return `[p stub]` where `stub` is a `qp/process-query` replacement that delivers its first-received query to
+  the promise `p` and returns a benign completed result."
+  []
+  (let [p    (promise)
+        stub (fn [query _rff]
+               (deliver p query)
+               {:status :completed})]
+    [p stub]))
+
+(deftest ^:parallel candidate-must-not-invoke-callers-result-fn-test
+  (testing (str "The experiment candidate must not invoke qp.pipeline/*result*. In production the caller binds "
+                "*result* to a fn that finalizes and closes the streaming response; a second invocation from the "
+                "candidate would try to close an already-closed Jackson generator.")
+    (mt/dataset test-data
+      (qp.store/with-metadata-provider (mt/id)
+        (let [invocations (atom 0)
+              counting-result-fn (fn [result]
+                                   (swap! invocations inc)
+                                   (qp.pipeline/default-result-handler result))]
+          (binding [qp.pipeline/*result* counting-result-fn]
+            (qp.pivot/run-pivot-query (qp.pivot.test-util/pivot-query)))
+          (is (= 1 @invocations)))))))
+
+(deftest ^:parallel sql-and-multi-pivot-paths-stash-same-pivot-options-test
+  (testing "the two pivot paths stash the same [:middleware :pivot-options] on the query given to qp/process-query"
+    (mt/dataset test-data
+      (qp.store/with-metadata-provider (mt/id)
+        (let [query                    (-> (qp.pivot.test-util/pivot-query)
+                                           qp.middleware.normalize/normalize-preprocessing-middleware)
+              [multi-p multi-stub]     (capture-first-query)
+              [single-p single-stub]   (capture-first-query)]
+          (mt/with-dynamic-fn-redefs [qp.core/process-query multi-stub]
+            (#'qp.pivot/run-multi-query-pivot query nil))
+          (mt/with-dynamic-fn-redefs [qp.core/process-query single-stub]
+            (#'qp.pivot/run-single-query-pivot query nil))
+          (is (some? (get-in @multi-p [:middleware :pivot-options])))
+          (is (= (get-in @multi-p  [:middleware :pivot-options])
+                 (get-in @single-p [:middleware :pivot-options]))))))))
+
+(deftest ^:parallel pivot-with-fields-and-summary-in-same-stage-test
+  (testing "Pivot completes when the summary stage also carries an explicit :fields clause (#81203)"
+    (let [mp        (mt/metadata-provider)
+          orders    (lib.metadata/table mp (mt/id :orders))
+          created   (lib.metadata/field mp (mt/id :orders :created_at))
+          product   (lib.metadata/field mp (mt/id :orders :product_id))
+          total     (lib.metadata/field mp (mt/id :orders :total))
+          ;; :fields carries a subset of stage-0 columns (what the notebook column picker leaves behind
+          ;; when some columns are unselected); :aggregation + :breakout are added on the same stage.
+          query     (-> (lib/query mp orders)
+                        (lib/with-fields [created product total])
+                        (lib/aggregate (lib/count))
+                        (lib/breakout (lib/with-temporal-bucket created :month))
+                        (lib/breakout product))
+          bo-names  (mapv :name (filter :lib/breakout? (lib/returned-columns query)))
+          count-nm  (:name (first (filter #(= (:lib/source %) :source/aggregations)
+                                          (lib/returned-columns query))))
+          viz       {:pivot_table.column_split {:rows    [(first bo-names)]
+                                                :columns [(second bo-names)]
+                                                :values  [count-nm]}}]
+      (testing "sanity: the QP drops :fields on summary stages, so regular execution returns breakouts + agg"
+        (is (=? {:status :completed
+                 :data   {:cols [{:name (first bo-names)}
+                                 {:name (second bo-names)}
+                                 {:name count-nm}]}}
+                (qp.core/process-query query))))
+      (testing "pivot returns breakouts + pivot-grouping + aggregation"
+        (is (=? {:status :completed
+                 :data   {:cols [{:name (first bo-names)}
+                                 {:name (second bo-names)}
+                                 {:name "pivot-grouping"}
+                                 {:name count-nm}]}}
+                (qp.pivot/run-pivot-query (assoc query :info {:visualization-settings viz}))))))))
+
+;;; ---- wrap-nested-field-breakouts ----
+
+(def ^:private json-mock-metadata-provider
+  "Mock metadata provider with a table whose first field is JSON-unfolded (i.e. has `:nfc-path`)."
+  (lib.tu/mock-metadata-provider
+   {:database (assoc meta/database :id 1)
+    :tables   [(merge (meta/table-metadata :venues)
+                      {:id 1 :db-id 1 :name "json_table" :schema nil})]
+    :fields   [(merge (meta/field-metadata :venues :id)
+                      {:id            1
+                       :table-id      1
+                       :name          "category"
+                       :nfc-path      ["payload" "category"]
+                       :base-type     :type/Text
+                       :effective-type :type/Text
+                       :database-type "text"})
+               (merge (meta/field-metadata :venues :name)
+                      {:id 2 :table-id 1 :name "region"})]}))
+
+(def ^:private json-pivot-query
+  "Single-stage MBQL5 pivot query against [[json-mock-metadata-provider]] with breakouts on the JSON field
+  and the regular field and a `count` aggregation. Pivot rows := first breakout, columns := second."
+  (let [json-col (lib.metadata/field json-mock-metadata-provider 1)
+        reg-col  (lib.metadata/field json-mock-metadata-provider 2)
+        base     (-> (lib/query json-mock-metadata-provider
+                                (lib.metadata/table json-mock-metadata-provider 1))
+                     (lib/breakout json-col)
+                     (lib/breakout reg-col)
+                     (lib/aggregate (lib/count)))
+        bks      (lib/breakouts base)]
+    (lib.util/update-query-stage base -1 assoc :pivot
+                                 {:rows               [(lib.options/uuid (first bks))]
+                                  :columns            [(lib.options/uuid (second bks))]
+                                  :show-row-totals    true
+                                  :show-column-totals true})))
+
+(deftest ^:parallel wrap-nested-field-breakouts-noop-test
+  (testing "queries with no nested-field breakouts are returned unchanged"
+    (let [q (two-breakout-query)]
+      (is (= q (nest-for-pivot/wrap-nested-field-breakouts q))))))
+
+(deftest ^:parallel wrap-nested-field-breakouts-shape-test
+  (let [wrapped (nest-for-pivot/wrap-nested-field-breakouts json-pivot-query)
+        [og-json-bo og-region-bo] (lib/breakouts json-pivot-query)]
+    (testing "the result has exactly two stages"
+      (is (= 2 (lib/stage-count wrapped))))
+    (testing "inner stage has the nested-field breakout moved to :expressions and is otherwise empty"
+      (is (= [(-> og-json-bo
+                  (lib.options/update-options assoc
+                                              :lib/uuid (-> (lib/expressions wrapped 0) first lib.options/uuid)
+                                              :lib/expression-name "__mb_pivot_nfc"))]
+             (lib/expressions wrapped 0)))
+      (is (empty? (lib/breakouts wrapped 0)))
+      (is (empty? (lib/aggregations wrapped 0)))
+      (is (empty? (lib/order-bys wrapped 0)))
+      (is (nil? (:pivot (lib.util/query-stage wrapped 0)))))
+    (testing "outer stage has the rewritten breakouts, original aggregations, and original :pivot"
+      (is (= [[:field {:lib/uuid       (lib.options/uuid og-json-bo)
+                       :base-type      :type/Text
+                       :effective-type :type/Text}
+               "__mb_pivot_nfc"]
+              [:field {:lib/uuid       (lib.options/uuid og-region-bo)
+                       :base-type      :type/Text
+                       :effective-type :type/Text}
+               "region"]]
+             (lib/breakouts wrapped)))
+      (is (= (lib/aggregations json-pivot-query)
+             (lib/aggregations wrapped)))
+      (is (= (:pivot (lib.util/query-stage json-pivot-query -1))
+             (:pivot (lib.util/query-stage wrapped -1)))))))
+
+(deftest ^:parallel wrap-nested-field-breakouts-zero-limit-test
+  (let [query   (lib.util/update-query-stage json-pivot-query -1 assoc :limit 0)
+        wrapped (nest-for-pivot/nest-for-pivot query)]
+    (is (= 2 (lib/stage-count wrapped)))
+    (is (nil? (lib/current-limit wrapped 0)))
+    (is (= 0 (lib/current-limit wrapped -1)))
+    (is (= (lib.pivot/pivot query) (lib.pivot/pivot wrapped)))))
+
+(deftest ^:parallel wrap-nested-field-breakouts-with-expression-test
+  (testing "wrap correctly handles a query that has a user-defined :expression referenced by an aggregation"
+    (let [mp        lib.tu/metadata-provider-with-nfc-path
+          pid-col   (lib.metadata/field mp (meta/id :orders :product-id))
+          total-col (lib.metadata/field mp (meta/id :orders :total))
+          q (as-> (lib/query mp (lib.metadata/table mp (meta/id :orders))) q
+              (lib/expression q "doubled" (lib/* total-col 2))
+              (lib/breakout q pid-col)
+              (lib/aggregate q (lib/sum (lib/expression-ref q "doubled"))))
+          bks (lib/breakouts q)
+          pivot-q (lib.pivot/with-pivot q
+                    {:rows               [(lib.options/uuid (first bks))]
+                     :columns            []
+                     :show-row-totals    true
+                     :show-column-totals true})
+          wrapped (nest-for-pivot/wrap-nested-field-breakouts pivot-q)
+          agg (first (lib/aggregations wrapped))
+          inner-arg (last agg)]
+      (testing "the aggregation's argument should be a name-based :field ref to the inner stage's expression"
+        (is (lib.util/field-clause? inner-arg))
+        (is (= "doubled" (last inner-arg)))))))
+
+(deftest ^:parallel nest-for-pivot-handles-remap-to-nested-field-test
+  (testing "wrapping a pivot query where the remap *target* is itself a nested-field column preserves the
+  remap pair on the outer stage. The query has no explicit nested-field breakout — the nested-field column
+  only appears via add-remaps."
+    (let [;; Override people.name to be a nested-field column AND remap orders.user-id to it.
+          mp        (-> lib.tu/metadata-provider-with-nfc-path
+                        (lib.tu/mock-metadata-provider
+                         {:fields [(merge (meta/field-metadata :people :name)
+                                          {:nfc-path       ["payload" "name"]
+                                           :base-type      :type/Text
+                                           :effective-type :type/Text
+                                           :database-type  "text"})]})
+                        (lib.tu/remap-metadata-provider (meta/id :orders :user-id)
+                                                        (meta/id :people :name)))
+          uid-col   (lib.metadata/field mp (meta/id :orders :user-id))
+          q (-> (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+                (lib/breakout uid-col)
+                (lib/aggregate (lib/count)))
+          bks (lib/breakouts q)
+          pivot-q (lib.pivot/with-pivot q
+                    {:rows               [(lib.options/uuid (first bks))]
+                     :columns            []
+                     :show-row-totals    true
+                     :show-column-totals true})
+          with-remaps (qp.add-remaps/add-remapped-columns pivot-q)
+          wrapped (nest-for-pivot/nest-for-pivot with-remaps)
+          outer-breakouts (lib/breakouts wrapped)]
+      (testing "two-stage shape with :pivot preserved"
+        (is (= 2 (lib/stage-count wrapped)))
+        (is (lib.pivot/has-pivot? wrapped)))
+      (testing "the remap pair survives the wrap (the SQL compiler's remap-aware GROUPING-SETS logic still applies)"
+        (is (some #(get (lib.options/options %)
+                        :metabase.query-processor.middleware.add-remaps/new-field-dimension-id)
+                  outer-breakouts))
+        (is (some #(get (lib.options/options %)
+                        :metabase.query-processor.middleware.add-remaps/original-field-dimension-id)
+                  outer-breakouts))))))
+
+(deftest ^:parallel nest-for-pivot-handles-remap-with-nested-field-breakout-test
+  (testing "wrapping a pivot query that has both a nested-field breakout and a FK-remap-paired breakout
+  preserves the remap pair on the outer stage (so the SQL compiler's remap-aware GROUPING-SETS logic still applies)"
+    (let [mp        (-> lib.tu/metadata-provider-with-nfc-path
+                        (lib.tu/remap-metadata-provider (meta/id :orders :user-id)
+                                                        (meta/id :people :name)))
+          pid-col   (lib.metadata/field mp (meta/id :orders :product-id)) ; JSON-unfolded
+          uid-col   (lib.metadata/field mp (meta/id :orders :user-id))     ; remap-paired
+          q (-> (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+                (lib/breakout pid-col)
+                (lib/breakout uid-col)
+                (lib/aggregate (lib/count)))
+          bks (lib/breakouts q)
+          pivot-q (lib.pivot/with-pivot q
+                    {:rows               [(lib.options/uuid (first bks))]
+                     :columns            [(lib.options/uuid (second bks))]
+                     :show-row-totals    true
+                     :show-column-totals true})
+          with-remaps (qp.add-remaps/add-remapped-columns pivot-q)
+          wrapped (nest-for-pivot/nest-for-pivot with-remaps)
+          outer-breakouts (lib/breakouts wrapped)]
+      (testing "two-stage shape with :pivot preserved on the outer stage"
+        (is (= 2 (lib/stage-count wrapped)))
+        (is (lib.pivot/has-pivot? wrapped)))
+      (testing "the outer stage has a remap-paired breakout (one with the new-field-dimension-id key)"
+        (is (some #(get (lib.options/options %)
+                        :metabase.query-processor.middleware.add-remaps/new-field-dimension-id)
+                  outer-breakouts))))))
+
+(deftest ^:parallel wrap-nested-field-breakouts-aggregation-order-by-test
+  (testing "an :aggregation order-by survives the wrap, since aggregation UUIDs are preserved on the outer stage"
+    (let [mp        lib.tu/metadata-provider-with-nfc-path
+          pid-col   (lib.metadata/field mp (meta/id :orders :product-id))
+          q (as-> (lib/query mp (lib.metadata/table mp (meta/id :orders))) q
+              (lib/breakout q pid-col)
+              (lib/aggregate q (lib/count))
+              (lib/order-by q (lib/aggregation-ref q 0) :desc))
+          bks (lib/breakouts q)
+          og-agg-uuid (lib.options/uuid (first (lib/aggregations q)))
+          og-order-by (first (lib.order-by/order-bys q))
+          pivot-q (lib.pivot/with-pivot q
+                    {:rows               [(lib.options/uuid (first bks))]
+                     :columns            []
+                     :show-row-totals    true
+                     :show-column-totals true})
+          wrapped (nest-for-pivot/wrap-nested-field-breakouts pivot-q)
+          [new-direction _new-opts new-agg-ref] (first (lib.order-by/order-bys wrapped))
+          new-agg-uuid (lib.options/uuid (first (lib/aggregations wrapped)))
+          [og-direction _og-opts og-agg-ref]    og-order-by]
+      (testing "outer aggregation preserves the original aggregation's :lib/uuid"
+        (is (= og-agg-uuid new-agg-uuid)))
+      (testing "outer order-by has the original direction and points at the original aggregation"
+        (is (= og-direction new-direction))
+        (is (= og-agg-ref new-agg-ref))))))
+
+(deftest ^:parallel wrap-nested-field-breakouts-with-join-test
+  (testing "wrap correctly handles a query that joins another table and aggregates over a joined column"
+    (let [mp        lib.tu/metadata-provider-with-nfc-path
+          pid-col   (lib.metadata/field mp (meta/id :orders :product-id))
+          state-col (lib.metadata/field mp (meta/id :people :state))
+          total-col (lib.metadata/field mp (meta/id :orders :total))
+          q (-> (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+                (lib/join (lib/join-clause
+                           (lib.metadata/table mp (meta/id :people))
+                           [(lib/= (lib.metadata/field mp (meta/id :orders :user-id))
+                                   (lib.metadata/field mp (meta/id :people :id)))]))
+                (lib/breakout pid-col)
+                (lib/breakout state-col)
+                (lib/aggregate (lib/sum total-col)))
+          bks (lib/breakouts q)
+          pivot-q (lib.pivot/with-pivot q
+                    {:rows               [(lib.options/uuid (first bks))]
+                     :columns            [(lib.options/uuid (second bks))]
+                     :show-row-totals    true
+                     :show-column-totals true})
+          wrapped (nest-for-pivot/wrap-nested-field-breakouts pivot-q)]
+      (testing "outer breakouts are name-based refs with no :join-alias"
+        (doseq [bo (lib/breakouts wrapped)]
+          (is (lib.util/field-clause? bo))
+          (is (string? (last bo)))
+          (is (not (contains? (lib.options/options bo) :join-alias)))))
+      (testing "the aggregation's inner field ref is a name-based ref with no :join-alias"
+        (let [agg (first (lib/aggregations wrapped))
+              field-ref (last agg)]
+          (is (lib.util/field-clause? field-ref))
+          (is (string? (last field-ref)))
+          (is (not (contains? (lib.options/options field-ref) :join-alias))))))))
 
 (deftest ^:parallel nested-question-pivot-options-test
   (testing "#35025"
@@ -251,11 +778,11 @@
                     :show-row-totals true, :show-column-totals true}
                    pivot-options))
             (is (= [[0 1] [1] [0] []]
-                   (#'qp.pivot/breakout-combinations 2
-                                                     (:pivot-rows pivot-options)
-                                                     (:pivot-cols pivot-options)
-                                                     (:show-row-totals pivot-options)
-                                                     (:show-column-totals pivot-options))))
+                   (#'pivot.common/breakout-combinations 2
+                                                         (:pivot-rows pivot-options)
+                                                         (:pivot-cols pivot-options)
+                                                         (:show-row-totals pivot-options)
+                                                         (:show-column-totals pivot-options))))
             (is (=? {:status    :completed
                      :row_count 156
                      :data {:cols [{:lib/desired-column-alias "CATEGORY"}
@@ -512,6 +1039,21 @@
                   :aggregation [[:count]]
                   :breakout    [$user_id->people.source [:expression "Product Rating + 1"]]})))))))
 
+(deftest ^:parallel pivot-with-case-with-literal-else-in-aggregation-test
+  (testing "pivot runs when an aggregation wraps a :case with a literal else value (#84452)"
+    (mt/dataset test-data
+      (let [mp       (mt/metadata-provider)
+            orders   (lib.metadata/table mp (mt/id :orders))
+            total    (lib.metadata/field mp (mt/id :orders :total))
+            quantity (lib.metadata/field mp (mt/id :orders :quantity))
+            created  (lib.metadata/field mp (mt/id :orders :created_at))
+            query    (-> (lib/query mp orders)
+                         (lib/aggregate (lib/sum (lib/case [[(lib/> quantity 3) total]] 0)))
+                         (lib/breakout (lib/with-temporal-bucket created :year))
+                         (lib/breakout quantity))]
+        (is (=? {:status :completed}
+                (qp.pivot/run-pivot-query query)))))))
+
 (deftest pivot-query-should-work-without-data-permissions-test
   (testing "Pivot queries should work if the current user only has permissions to view the Card -- no data perms (#14989)"
     (mt/dataset test-data
@@ -533,47 +1075,48 @@
               ;; Collection inherits Root Collection perms when created
               ;;
               ;; allowing `with-temp` here since we need it to make a Collection
-              #_{:clj-kondo/ignore [:discouraged-var]}
-              (mt/with-temp [:model/Collection collection {}
-                             :model/Card       card {:collection_id (u/the-id collection), :dataset_query query}]
-                (is (=? {:status "completed"}
-                        (mt/user-http-request :rasta :post 202 (format "card/%d/query" (u/the-id card)))))
-                (testing "... with the pivot-table endpoints"
-                  (let [result (mt/user-http-request :rasta :post 202 (format "card/pivot/%d/query" (u/the-id card)))]
+              (mt/with-model-cleanup [:model/Collection]
+                (let [[collection] (collection/create-collections! [{:name "Test Collection"}])]
+                  #_{:clj-kondo/ignore [:discouraged-var]}
+                  (mt/with-temp [:model/Card       card {:collection_id (u/the-id collection), :dataset_query query}]
                     (is (=? {:status "completed"}
-                            result))
-                    (is (= [["Doohickey" "Affiliate" 0 783]
-                            ["Doohickey" "Facebook" 0 816]
-                            ["Doohickey" "Google" 0 844]
-                            ["Doohickey" "Organic" 0 738]
-                            ["Doohickey" "Twitter" 0 795]
-                            ["Gadget" "Affiliate" 0 899]
-                            ["Gadget" "Facebook" 0 1041]
-                            ["Gadget" "Google" 0 971]
-                            ["Gadget" "Organic" 0 1038]
-                            ["Gadget" "Twitter" 0 990]
-                            ["Gizmo" "Affiliate" 0 876]
-                            ["Gizmo" "Facebook" 0 994]
-                            ["Gizmo" "Google" 0 956]
-                            ["Gizmo" "Organic" 0 972]
-                            ["Gizmo" "Twitter" 0 986]
-                            ["Widget" "Affiliate" 0 962]
-                            ["Widget" "Facebook" 0 1055]
-                            ["Widget" "Google" 0 1027]
-                            ["Widget" "Organic" 0 1016]
-                            ["Widget" "Twitter" 0 1001]
-                            [nil "Affiliate" 1 3520]
-                            [nil "Facebook" 1 3906]
-                            [nil "Google" 1 3798]
-                            [nil "Organic" 1 3764]
-                            [nil "Twitter" 1 3772]
-                            ["Doohickey" nil 2 3976]
-                            ["Gadget" nil 2 4939]
-                            ["Gizmo" nil 2 4784]
-                            ["Widget" nil 2 5061]
-                            [nil nil 3 18760]]
-                           (mt/rows (qp.pivot/run-pivot-query query))
-                           (mt/rows result)))))))))))))
+                            (mt/user-http-request :rasta :post 202 (format "card/%d/query" (u/the-id card)))))
+                    (testing "... with the pivot-table endpoints"
+                      (let [result (mt/user-http-request :rasta :post 202 (format "card/pivot/%d/query" (u/the-id card)))]
+                        (is (=? {:status "completed"}
+                                result))
+                        (is (= [["Doohickey" "Affiliate" 0 783]
+                                ["Doohickey" "Facebook" 0 816]
+                                ["Doohickey" "Google" 0 844]
+                                ["Doohickey" "Organic" 0 738]
+                                ["Doohickey" "Twitter" 0 795]
+                                ["Gadget" "Affiliate" 0 899]
+                                ["Gadget" "Facebook" 0 1041]
+                                ["Gadget" "Google" 0 971]
+                                ["Gadget" "Organic" 0 1038]
+                                ["Gadget" "Twitter" 0 990]
+                                ["Gizmo" "Affiliate" 0 876]
+                                ["Gizmo" "Facebook" 0 994]
+                                ["Gizmo" "Google" 0 956]
+                                ["Gizmo" "Organic" 0 972]
+                                ["Gizmo" "Twitter" 0 986]
+                                ["Widget" "Affiliate" 0 962]
+                                ["Widget" "Facebook" 0 1055]
+                                ["Widget" "Google" 0 1027]
+                                ["Widget" "Organic" 0 1016]
+                                ["Widget" "Twitter" 0 1001]
+                                [nil "Affiliate" 1 3520]
+                                [nil "Facebook" 1 3906]
+                                [nil "Google" 1 3798]
+                                [nil "Organic" 1 3764]
+                                [nil "Twitter" 1 3772]
+                                ["Doohickey" nil 2 3976]
+                                ["Gadget" nil 2 4939]
+                                ["Gizmo" nil 2 4784]
+                                ["Widget" nil 2 5061]
+                                [nil nil 3 18760]]
+                               (mt/rows (qp.pivot/run-pivot-query query))
+                               (mt/rows result)))))))))))))))
 
 (deftest ^:parallel pivot-with-order-by-test
   (testing "Pivot queries should work if there is an `:order-by` clause (#17198)"
@@ -656,28 +1199,33 @@
   (testing "field_refs in the result metadata should match the 'traditional' legacy shape the FE expects, or it will break"
     ;; (This is calculated by [[metabase.lib.metadata.result-metadata/super-broken-legacy-field-ref]])
     ;;
-    ;; `e2e/test/scenarios/visualizations-tabular/pivot_tables.cy.spec.js` will break if the `field_ref`s don't come
+    ;; `e2e/test/scenarios/visualizations/tabular/pivot_tables.cy.spec.ts` will break if the `field_ref`s don't come
     ;; back in this EXACT shape =(, see [[metabase.query-processor.middleware.annotate/fe-friendly-legacy-ref]]
-    (let [query (merge
-                 (mt/mbql-query orders
-                   {:aggregation  [[:count]]
-                    :breakout     [!year.created_at
-                                   $product_id->products.category
-                                   $user_id->people.source]
-                    :limit        1})
-                 {:pivot_rows [0 1 2]
-                  :pivot_cols []})]
-      (is (= (mt/$ids orders
-               [[:field %created_at {:temporal-unit :year}]
-                [:field %products.category {:source-field %product_id}]
-                [:field %people.source {:source-field %user_id}]
-                nil ; pivot-grouping does not have a field ref
-                [:aggregation 0]])
-             (mapv :field_ref (mt/cols (qp.pivot/run-pivot-query query))))))))
+    ;;
+    ;; `:limit 1` applies per subquery under multi-query but only once under the single-query paths, so row
+    ;; counts legitimately diverge. This assertion only cares about column metadata, so restrict the parity
+    ;; check accordingly.
+    (qp.pivot.test-util/with-metadata-only-parity
+      (let [query (merge
+                   (mt/mbql-query orders
+                     {:aggregation  [[:count]]
+                      :breakout     [!year.created_at
+                                     $product_id->products.category
+                                     $user_id->people.source]
+                      :limit        1})
+                   {:pivot_rows [0 1 2]
+                    :pivot_cols []})]
+        (is (= (mt/$ids orders
+                 [[:field %created_at {:temporal-unit :year}]
+                  [:field %products.category {:source-field %product_id}]
+                  [:field %people.source {:source-field %user_id}]
+                  nil ; pivot-grouping does not have a field ref
+                  [:aggregation 0]])
+               (mapv :field_ref (mt/cols (qp.pivot/run-pivot-query query)))))))))
 
 (deftest ^:parallel fe-friendly-legacy-field-refs-test-2
   (testing "field_refs in the result metadata should preserve :base-type if it was specified for some reason, otherwise FE will break"
-    ;; `e2e/test/scenarios/visualizations-tabular/pivot_tables.cy.spec.js` will break if the `field_ref`s don't come
+    ;; `e2e/test/scenarios/visualizations/tabular/pivot_tables.cy.spec.ts` will break if the `field_ref`s don't come
     ;; back in this EXACT shape =(, see [[metabase.query-processor.middleware.annotate/fe-friendly-legacy-ref]]
     (let [query (merge (mt/mbql-query orders
                          {:aggregation  [[:count]]
@@ -758,136 +1306,3 @@
                 [nil 1 3]]
                (mt/rows
                 (qp.pivot/run-pivot-query query))))))))
-
-(deftest ^:parallel offset-pivot-test
-  (testing "Window functions like OFFSET (... OVER ...) should work correctly with the pivot QP (#70088)"
-    (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/cumulative :window-functions/offset)
-      (let [mp    (mt/metadata-provider)
-            query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                      (lib/aggregate (lib/count))
-                      (lib/aggregate (-> (lib/offset (lib/count) -1)
-                                         (lib/update-options assoc :display-name "Previous Count")))
-                      (lib/breakout (-> (lib.metadata/field mp (mt/id :orders :created_at))
-                                        (lib/with-temporal-bucket :year))))]
-        ;;       Created At                  | Pivot Group | Count | Previous Count
-        (is (=? [[#"2016-01-01(?:T00:00:00Z)?" 0               744    nil]
-                 [#"2017-01-01(?:T00:00:00Z)?" 0              3610    744]
-                 [#"2018-01-01(?:T00:00:00Z)?" 0              5834   3610]
-                 [#"2019-01-01(?:T00:00:00Z)?" 0              6578   5834]
-                 [#"2020-01-01(?:T00:00:00Z)?" 0              1994   6578]
-                 [nil                          1             18760    nil]]
-                (mt/formatted-rows
-                 [str int int int]
-                 (qp.pivot/run-pivot-query query))))))))
-
-(deftest ^:parallel offset-pivot-test-2
-  (testing "Window functions like OFFSET (... OVER ...) should work correctly with the pivot QP ... with two breakouts (#70888)"
-    (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/cumulative :window-functions/offset)
-      (let [mp    (mt/metadata-provider)
-            query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                      (lib/join (lib.metadata/table mp (mt/id :products)))
-                      (lib/aggregate (lib/count))
-                      (lib/aggregate (-> (lib/offset (lib/count) -1)
-                                         (lib/update-options assoc :display-name "Previous Count")))
-                      (lib/breakout (-> (lib.metadata/field mp (mt/id :orders :created_at))
-                                        (lib/with-temporal-bucket :year)))
-                      (as-> $query (lib/breakout $query (lib.tu.notebook/find-col-with-spec
-                                                         $query
-                                                         (lib/breakoutable-columns $query)
-                                                         {:display-name #".*Products$"}
-                                                         {:display-name "Category"}))))]
-        ;;       Created At                  | Category  | Pivot Group | Count | Previous Count
-        (is (=? [[#"2016-01-01(?:T00:00:00Z)?" "Doohickey" 0             177     nil]
-                 [#"2017-01-01(?:T00:00:00Z)?" "Doohickey" 0             805     177]
-                 [#"2018-01-01(?:T00:00:00Z)?" "Doohickey" 0             1206    805]
-                 [#"2019-01-01(?:T00:00:00Z)?" "Doohickey" 0             1352    1206]
-                 [#"2020-01-01(?:T00:00:00Z)?" "Doohickey" 0             436     1352]
-                 [#"2016-01-01(?:T00:00:00Z)?" "Gadget"    0             199     nil]
-                 [#"2017-01-01(?:T00:00:00Z)?" "Gadget"    0             938     199]
-                 [#"2018-01-01(?:T00:00:00Z)?" "Gadget"    0             1505    938]
-                 [#"2019-01-01(?:T00:00:00Z)?" "Gadget"    0             1783    1505]
-                 [#"2020-01-01(?:T00:00:00Z)?" "Gadget"    0             514     1783]
-                 [#"2016-01-01(?:T00:00:00Z)?" "Gizmo"     0             158     nil]
-                 [#"2017-01-01(?:T00:00:00Z)?" "Gizmo"     0             864     158]
-                 [#"2018-01-01(?:T00:00:00Z)?" "Gizmo"     0             1592    864]
-                 [#"2019-01-01(?:T00:00:00Z)?" "Gizmo"     0             1664    1592]
-                 [#"2020-01-01(?:T00:00:00Z)?" "Gizmo"     0             506     1664]
-                 [#"2016-01-01(?:T00:00:00Z)?" "Widget"    0             210     nil]
-                 [#"2017-01-01(?:T00:00:00Z)?" "Widget"    0             1003    210]
-                 [#"2018-01-01(?:T00:00:00Z)?" "Widget"    0             1531    1003]
-                 [#"2019-01-01(?:T00:00:00Z)?" "Widget"    0             1779    1531]
-                 [#"2020-01-01(?:T00:00:00Z)?" "Widget"    0             538     1779]
-                 [nil                          "Doohickey" 1             3976    nil]
-                 [nil                          "Gadget"    1             4939    3976]
-                 [nil                          "Gizmo"     1             4784    4939]
-                 [nil                          "Widget"    1             5061    4784]
-                 [#"2016-01-01(?:T00:00:00Z)?" nil         2             744     nil]
-                 [#"2017-01-01(?:T00:00:00Z)?" nil         2             3610    744]
-                 [#"2018-01-01(?:T00:00:00Z)?" nil         2             5834    3610]
-                 [#"2019-01-01(?:T00:00:00Z)?" nil         2             6578    5834]
-                 [#"2020-01-01(?:T00:00:00Z)?" nil         2             1994    6578]
-                 [nil                          nil         3             18760   nil]]
-                (mt/formatted-rows
-                 [str str int int int]
-                 (qp.pivot/run-pivot-query query))))))))
-
-(deftest ^:parallel pivot-query-uses-custom-limit-test
-  (testing "Pivot queries use a custom higher limit instead of the caller's constraints, so data stays consistent"
-    (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-      ;; The pivot-query has 2 aggregations (count, sum-of-quantity), so the pivot limit is 200k/2 = 100k.
-      ;; Even though we pass max-results=50, the pivot limit overrides it, so all rows come through.
-      (let [query   (qp.pivot.test-util/pivot-query)
-            query   (assoc query :constraints {:max-results 50})
-            results (qp.pivot/run-pivot-query query)
-            rows    (mt/formatted-rows [str str str int int int] results)
-            ;; pivot-grouping is column index 3 (state, source, category, pivot-grouping, count, sum)
-            ;; Group 0 = all breakouts (detail rows)
-            ;; Group 7 = grand total (no breakouts)
-            detail-rows       (filter #(zero? (nth % 3)) rows)
-            grand-total-row   (first (filter #(= 7 (nth % 3)) rows))
-            detail-count-sum  (reduce + (map #(nth % 4) detail-rows))
-            grand-total-count (nth grand-total-row 4)]
-        (testing "All detail rows are returned (not truncated to caller's max-results)"
-          (is (> (count detail-rows) 50)
-              "Detail rows should exceed the caller's max-results=50 because the pivot limit overrides it"))
-        (testing "The grand total row exists"
-          (is (some? grand-total-row)))
-        (testing "Detail rows sum to the grand total — data is consistent"
-          (is (= detail-count-sum grand-total-count)
-              (str "Detail count sum (" detail-count-sum ") should equal grand total ("
-                   grand-total-count ") because pivot uses its own higher limit")))))))
-
-(deftest ^:parallel pivot-query-short-circuits-when-master-hits-limit-test
-  (testing "When the master pivot query hits the row limit, remaining sub-queries are skipped and truncation is signaled"
-    (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-      ;; Use the standard pivot-query but override the pivot limit to be very small.
-      ;; The master query (state × source × category) produces ~200+ rows.
-      ;; With *pivot-max-result-rows* 20, the limit is 20/2=10 per sub-query.
-      (binding [qp.pivot/*pivot-max-result-rows* 20]
-        (let [query   (qp.pivot.test-util/pivot-query)
-              results (qp.pivot/run-pivot-query query)
-              rows    (mt/rows results)]
-          (testing "Only master query rows are returned (no subtotals/totals since sub-queries were skipped)"
-            ;; All rows should be pivot-grouping=0 (the master query's group)
-            (is (every? #(zero? (nth % 3)) rows)
-                "All rows should be from the master query (pivot-grouping=0)"))
-          (testing "The result includes pivot_rows_truncated flag"
-            (is (= 10 (get-in results [:data :pivot_rows_truncated]))
-                "Should signal truncation with the row count")))))))
-
-(deftest pivot-query-with-high-unaggregated-row-limit-test
-  (testing "Pivot queries don't fail when MB_UNAGGREGATED_QUERY_ROW_LIMIT exceeds the pivot row limit (#72157)"
-    (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
-      ;; pivot-query has 2 aggregations, so pivot-limit = 20/2 = 10.
-      ;; Setting unaggregated-query-row-limit to 15 means max-results-bare-rows (15) > max-results (10),
-      ;; which violates the constraint schema without the fix.
-      ;; Pre-set :constraints like the API layer does (see qp.api/run-query-async+pivot).
-      (binding [qp.pivot/*pivot-max-result-rows* 20]
-        (mt/with-temporary-setting-values [qp.settings/unaggregated-query-row-limit 15]
-          (let [query   (-> (qp.pivot.test-util/pivot-query)
-                            (assoc :constraints (qp.constraints/default-query-constraints)))
-                results (qp.pivot/run-pivot-query query)]
-            (is (<= 2 (count (get-in query [:query :aggregation])))
-                "Sanity check: pivot-query should have at least 2 aggregations")
-            (is (not= :failed (:status results))
-                "Pivot query should not fail with a constraint violation")))))))

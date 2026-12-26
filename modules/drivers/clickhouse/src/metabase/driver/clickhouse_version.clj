@@ -8,7 +8,10 @@
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
-   [metabase.driver.util :as driver.u]))
+   [metabase.driver.util :as driver.u]
+   [metabase.util.log :as log])
+  (:import
+   (java.sql Connection SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -19,6 +22,35 @@
 (def ^:private clickhouse-version-query
   (str "WITH s AS (SELECT version() AS ver, splitByChar('.', ver) AS verSplit) "
        "SELECT s.ver, toInt32(verSplit[1]), toInt32(verSplit[2]) FROM s"))
+
+(defn- single-node?
+  "Return true if system.clusters has no entries marked as non-local.
+  This check uses configuration data and does not verify the number of active nodes."
+  [^Connection conn]
+  (try
+    (with-open [stmt (.createStatement conn)
+                rset (.executeQuery stmt "SELECT count() = 0 FROM system.clusters WHERE is_local = 0")]
+      (and (.next rset) (.getBoolean rset 1)))
+    (catch SQLException e
+      (log/warn e "Could not determine whether ClickHouse is a single-node deployment.")
+      false)))
+
+(def ^:private chained-ctes-probe
+  "SQL with a CTE that reads an earlier CTE, as in stage CTE queries."
+  "WITH __mb_cte_probe_0 AS (SELECT 1 AS __mb_cte_probe_value),
+        __mb_cte_probe_1 AS (SELECT __mb_cte_probe_value FROM __mb_cte_probe_0)
+   SELECT __mb_cte_probe_value FROM __mb_cte_probe_1")
+
+(defn- chained-ctes?
+  "Whether `conn` runs a CTE that reads an earlier CTE. False with `enable_global_with_statement = 0` and the analyzer."
+  [^Connection conn]
+  (try
+    (with-open [stmt (.createStatement conn)
+                rset (.executeQuery stmt chained-ctes-probe)]
+      (.next rset))
+    (catch SQLException e
+      (log/info "ClickHouse can't run chained CTEs, so stage CTEs are off:" (ex-message e))
+      false)))
 
 (def ^:private ^{:arglists '([database])} get-clickhouse-version
   (memoize/ttl
@@ -33,14 +65,16 @@
                     ver-rset   (.executeQuery ver-stmt clickhouse-version-query)
                     cloud-stmt (.createStatement conn)
                     cloud-rset (.executeQuery cloud-stmt "SELECT value='1' FROM system.settings WHERE name='cloud_mode'")]
-          (cond-> nil
-            (.next ver-rset)
-            (assoc :version          (.getString ver-rset 1)
-                   :semantic-version {:major (.getInt ver-rset 2)
-                                      :minor (.getInt ver-rset 3)})
+          (let [cloud? (and (.next cloud-rset) (.getBoolean cloud-rset 1))]
+            (cond-> {:cloud        cloud?
+                     :chained-ctes (chained-ctes? conn)}
+              (.next ver-rset)
+              (assoc :version          (.getString ver-rset 1)
+                     :semantic-version {:major (.getInt ver-rset 2)
+                                        :minor (.getInt ver-rset 3)})
 
-            (.next cloud-rset)
-            (assoc :cloud (.getBoolean cloud-rset 1)))))))
+              (not cloud?)
+              (assoc :single-node (single-node? conn))))))))
    :ttl/threshold default-cache-ttl))
 
 (defmethod driver/dbms-version :clickhouse

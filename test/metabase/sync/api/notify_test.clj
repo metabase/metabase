@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.sync.api.notify-test
+(ns metabase.sync.api.notify-test
   (:require
    [clj-http.client :as http]
    [clojure.java.jdbc :as jdbc]
@@ -63,7 +63,7 @@
                     (catch clojure.lang.ExceptionInfo e
                       (select-keys (ex-data e) [:status :body])))))))))
 
-(deftest post-db-id-test
+(deftest ^:mb/driver-tests post-db-id-test
   (mt/test-drivers (mt/normal-drivers)
     (let [table-name (->> (mt/db) database/tables first :name)
           post       (fn post-api
@@ -105,7 +105,31 @@
         (is (= {:scan "nullable enum of full, schema"}
                (:errors (post {:scan :unrecognized} 400))))))))
 
-(deftest add-new-table-sync-test
+(deftest synchronous-flag-test
+  (testing "POST /api/notify/db/:id withholds the response until the sync finishes when :synchronous? is true"
+    (let [sync-started (promise)
+          release-sync (promise)
+          ;; realize the test database before the redef is installed — creating it runs a sync of its
+          ;; own, which would otherwise block on `release-sync`
+          db-id        (mt/id)]
+      (mt/with-dynamic-fn-redefs [sync/sync-database! (fn [_db]
+                                                        (deliver sync-started true)
+                                                        (deref release-sync 10000 :timed-out))]
+        (mt/with-temporary-setting-values [api-key "test-api-key"]
+          (let [response (future (mt/client :post 200 (format "notify/db/%d" db-id)
+                                            {:request-options api-headers}
+                                            {:synchronous? true}))]
+            (is (true? (deref sync-started 10000 nil))
+                "the sync should have been triggered")
+            ;; The whole effect of `:synchronous?` is `(cond-> (future ...) synchronous? deref)`, so a
+            ;; synchronous request cannot answer while the sync is still running. Were the flag dropped
+            ;; from the request body, the response would arrive well inside this window. Waiting on a
+            ;; timeout rather than `realized?` keeps this from racing the HTTP round-trip.
+            (is (= :still-syncing (deref response 1000 :still-syncing)))
+            (deliver release-sync true)
+            (is (= {:success true} (deref response 10000 nil)))))))))
+
+(deftest ^:mb/driver-tests add-new-table-sync-test
   (mt/test-driver :postgres
     (testing "Ensure we have the ability to add a single new table"
       (let [db-name "add_new_table_sync_test_table"
@@ -124,7 +148,7 @@
                                {:request-options api-headers}
                                (merge {:synchronous? true}
                                       payload)))))
-                sync!    #(sync/sync-database! database)]
+                sync!    #(sync/sync-database! (:id database))]
             ;; Create the initial table and sync it.
             (exec! spec ["CREATE TABLE public.FOO (val bigint NOT NULL);"])
             (sync!)
@@ -159,7 +183,7 @@
   [& body]
   `(do-with-no-attached-data-warehouses (fn [] ~@body)))
 
-(deftest sync-data-warehouse-test
+(deftest ^:mb/driver-tests sync-data-warehouse-test
   (mt/test-driver :postgres
     (testing "Ensure we can interact with the attached datawarehouse db"
       (with-no-attached-data-warehouses
@@ -184,7 +208,7 @@
                                             payload)))))]
                   ;; Create the initial table and sync it.
                   (exec! spec ["CREATE TABLE public.FOO (val bigint NOT NULL);"])
-                  (sync/sync-database! database)
+                  (sync/sync-database! (:id database))
                   (let [tables (tableset database)]
                     (is (= #{"public.foo"} tables)))
                   (testing "We can sync an existing database"

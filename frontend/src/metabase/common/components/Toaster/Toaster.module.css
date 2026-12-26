@@ -1,0 +1,21 @@
+.toaster {
+  position: relative;
+  bottom: -0.625rem;
+  opacity: 0;
+  transition: all 200ms ease-out;
+}
+
+.toaster[data-show] {
+  bottom: 0;
+  opacity: 1;
+}
+
+.toaster[data-fixed] {
+  position: fixed;
+  bottom: 0.625rem;
+  left: 1.25rem;
+}
+
+.toaster[data-fixed][data-show] {
+  bottom: 1.25rem;
+}

@@ -70,7 +70,38 @@ describe("urls > modelToUrl", () => {
         name: "My Cool Document",
         id: 123,
       }),
-    ).toBe("/document/123");
+    ).toBe("/document/123-my-cool-document");
+  });
+
+  it("should return a transform URL for a transform", () => {
+    expect(
+      modelToUrl({
+        model: "transform",
+        name: "My Cool Transform",
+        id: 123,
+      }),
+    ).toBe("/data-studio/transforms/123-my-cool-transform");
+  });
+
+  it("should return a metric URL for a metric", () => {
+    expect(
+      modelToUrl({
+        model: "metric",
+        name: "My Cool Metric",
+        id: 123,
+      }),
+    ).toBe("/metric/123-my-cool-metric");
+  });
+
+  it("should return a timeline URL for a timeline", () => {
+    expect(
+      modelToUrl({
+        model: "timeline",
+        name: "My Cool Timeline",
+        id: 123,
+        collection_id: 4,
+      }),
+    ).toBe("/collection/4/timelines/123-my-cool-timeline");
   });
 
   it("should return an action URL for an action", () => {
@@ -81,7 +112,7 @@ describe("urls > modelToUrl", () => {
         id: 123,
         model_id: 456,
       }),
-    ).toBe("/model/456/detail/actions/123");
+    ).toBe("/model/456/detail/actions/123-my-cool-action");
   });
 
   it("should return a segment URL for a segment", () => {
@@ -104,7 +135,7 @@ describe("urls > modelToUrl", () => {
         id: 123,
         table_id: 456,
       }),
-    ).toBe("/data-studio/library/tables/456/measures/123");
+    ).toBe("/data-studio/library/tables/456/measures/123-my-cool-measure");
   });
 
   it("should return 404 for a measure without table_id", () => {
@@ -113,6 +144,27 @@ describe("urls > modelToUrl", () => {
         model: "measure",
         name: "My Cool Measure",
         id: 123,
+      }),
+    ).toBe("/404");
+  });
+
+  it("should return a data app URL for a data app search result, from its slug", () => {
+    expect(
+      modelToUrl({
+        model: "data-app",
+        name: "Bird Sightings",
+        id: 7,
+        data_app_slug: "bird-sightings",
+      }),
+    ).toBe("/apps/bird-sightings");
+  });
+
+  it("should return 404 for a data app without a slug", () => {
+    expect(
+      modelToUrl({
+        model: "data-app",
+        name: "Bird Sightings",
+        id: 7,
       }),
     ).toBe("/404");
   });

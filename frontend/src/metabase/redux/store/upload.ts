@@ -10,8 +10,9 @@ export type FileUpload = {
   status: "complete" | "in-progress" | "error";
   name: string;
   collectionId?: CollectionId;
-  modelId?: string;
+  cardId?: string;
   tableId?: TableId;
+  tableName?: string;
   message?: string;
   error?: string;
   uploadMode?: UploadMode;

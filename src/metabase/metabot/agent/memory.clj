@@ -1,23 +1,34 @@
 (ns metabase.metabot.agent.memory
   "Memory and state management for the agent loop.
-  Tracks conversation history, tool execution steps, and conversation state."
+  Tracks conversation history, tool execution steps, and conversation state.
+
+  `:state` is the live working state readers see — the incoming baseline (prior
+  turns merged, plus seeded viewing context) with this turn's writes applied.
+  `:turn-state` accumulates *only* what this turn wrote, and is what gets
+  persisted to `metabot_message.state`; readers never touch it. Writers record
+  into both."
   (:require
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [metabase.metabot.schema :as metabot.schema]))
+
+(defn merge-states
+  "Merge two partial states. Map entries (e.g. :queries) merge entry-wise;
+  other entries (e.g. :client-ids) take the later value."
+  [a b]
+  (merge-with (fn [x y] (if (every? map? [x y]) (merge x y) y)) a b))
 
 (defn initialize
-  "Initialize memory from input messages and initial state.
-  State structure:
-  {:queries {query-id query-map}
-   :charts {chart-id chart-map}
-   :todos [...]
-   :transforms {...}}"
+  "Initialize memory from input messages and the incoming baseline `state` (prior
+  turns merged, plus seeded viewing context)."
   ([messages state]
    (initialize messages state nil))
   ([messages state context]
    {:input-messages messages
-    :steps-taken []
-    :context context
-    :state (or state {:queries {} :charts {} :todos [] :transforms {} :link-registry {}})}))
+    :steps-taken    []
+    :context        context
+    :state          (metabot.schema/normalize-state
+                     (or state {:queries {} :charts {} :link-registry {}}))
+    :turn-state     {}}))
 
 (defn add-step
   "Add a completed agent step to memory.
@@ -25,16 +36,34 @@
   [memory parts]
   (update memory :steps-taken conj {:parts parts}))
 
+(defn- record
+  "Write `v` at `path` into both the live working `:state` and this turn's
+  `:turn-state` delta. Readers see it via `:state`; persistence keeps `:turn-state`."
+  [memory path v]
+  (-> memory
+      (assoc-in (into [:state] path) v)
+      (assoc-in (into [:turn-state] path) v)))
+
+(defn- record-client-id
+  "Persist `id` as client-supplied when [[add-client-ids]] marked it and it isn't recorded yet."
+  [memory id]
+  (let [recorded (set (get-in memory [:state :client-ids]))]
+    (if (and (contains? (:client-ids memory) id)
+             (not (contains? recorded id)))
+      (record memory [:client-ids] (conj recorded id))
+      memory)))
+
 (defn get-state
-  "Extract conversation state from memory.
-  State includes queries, charts, todos, transforms, etc."
+  "The agent's current full working state."
   [memory]
   (:state memory))
 
-(defn update-state
-  "Update conversation state with new entities."
-  [memory state-updates]
-  (update memory :state merge state-updates))
+(defn turn-state
+  "Only this turn's state writes, or nil if the turn produced none. Persisted to
+  `metabot_message.state`; [[metabase.metabot.persistence/conversation-state]]
+  merges these across a conversation's rows to reconstruct the baseline."
+  [memory]
+  (not-empty (:turn-state memory)))
 
 (defn get-steps
   "Get all steps taken by the agent so far."
@@ -53,15 +82,22 @@
 
 ;;; Query Management
 
-(defn remember-query
-  "Store a query in memory state by its query-id.
+(defn set-query
+  "Store a query in state by its query-id, and redraw every chart that holds a copy of the query under that id.
+  The SQL edit tools store an edited query under its old id, and a chart saved later must show the edited query.
   Query should be an MBQL 4 (legacy) or MBQL 5 query map."
   [memory query-id query]
-  (update-in memory [:state :queries] assoc query-id query))
+  (reduce (fn [memory [chart-id chart]]
+            (cond-> memory
+              (and (= query-id (:query_id chart)) (seq (:queries chart)))
+              (record [:charts chart-id] (assoc chart :queries [query]))))
+          (-> memory
+              (record [:queries query-id] query)
+              (record-client-id query-id))
+          (get-in memory [:state :charts])))
 
 (defn find-query
-  "Retrieve a query from memory state by its query-id.
-  Throws if query not found."
+  "Retrieve a query by its query-id. Throws if not found."
   [memory query-id]
   (let [queries (get-in memory [:state :queries] {})]
     (if-let [query (get queries query-id)]
@@ -73,21 +109,17 @@
                        :query-id query-id
                        :available-queries (keys queries)})))))
 
-(defn get-queries
-  "Get all stored queries from memory state."
-  [memory]
-  (get-in memory [:state :queries] {}))
-
 ;;; Chart Management
 
-(defn store-chart
-  "Store a chart configuration in memory state by its chart-id."
+(defn set-chart
+  "Store a chart configuration in state by its chart-id."
   [memory chart-id chart]
-  (update-in memory [:state :charts] assoc chart-id chart))
+  (-> memory
+      (record [:charts chart-id] chart)
+      (record-client-id chart-id)))
 
 (defn find-chart
-  "Retrieve a chart from memory state by its chart-id.
-  Throws if chart not found."
+  "Retrieve a chart by its chart-id. Throws if not found."
   [memory chart-id]
   (let [charts (get-in memory [:state :charts] {})]
     (if-let [chart (get charts chart-id)]
@@ -98,87 +130,79 @@
                        :chart-id chart-id
                        :available-charts (keys charts)})))))
 
-(defn get-charts
-  "Get all stored charts from memory state."
+(defn add-client-ids
+  "Mark `ids` as the queries and charts the client supplied this turn.
+  Each is persisted, with the ids earlier turns recorded, once a query or chart is stored under it."
+  [memory ids]
+  (update memory :client-ids (fnil into #{}) ids))
+
+(defn set-link-registry
+  "Set the link registry (url → stable id mappings)."
+  [memory link-registry]
+  (if (= (get-in memory [:state :link-registry] {}) link-registry)
+    memory
+    (record memory [:link-registry] link-registry)))
+
+(defn set-context-block
+  "Keep `block`, the `<context>` block rendered for this turn's user message, or nil when the message gets none.
+  The turn sends it with the message. The web chat also stores it, so that later turns send the same bytes. `full?`
+  tells whether the block holds all of the context, so that later web chat turns can send less. Slack Metabot
+  stores the block as a record of what the model read, and does not replay it."
+  [memory {:keys [block full?]}]
+  (assoc memory
+         :context-block       block
+         :context-block-full? (boolean full?)))
+
+(defn context-block
+  "The `<context>` block kept with [[set-context-block]], or nil."
   [memory]
-  (get-in memory [:state :charts] {}))
+  (:context-block memory))
 
-;;; Transform Management
-
-(defn remember-transform
-  "Store a transform in memory state by its ID."
-  [memory transform-id transform]
-  (update-in memory [:state :transforms] assoc (str transform-id) transform))
-
-(defn find-transform
-  "Retrieve a transform from memory by its ID.
-  Throws if transform not found."
-  [memory transform-id]
-  (let [transforms (get-in memory [:state :transforms] {})]
-    (if-let [transform (get transforms (str transform-id))]
-      transform
-      (throw (ex-info (str "Transform with ID " transform-id " not found in memory. "
-                           "Available transforms: [" (str/join ", " (keys transforms)) "]")
-                      {:agent-error? true
-                       :transform-id transform-id
-                       :available-transforms (keys transforms)})))))
-
-(defn get-transforms
-  "Get all stored transforms from memory state."
+(defn context-block-full?
+  "Whether the `<context>` block kept with [[set-context-block]] holds all of the context."
   [memory]
-  (get-in memory [:state :transforms] {}))
+  (boolean (:context-block-full? memory)))
 
-;;; Todo Management
-
-(defn set-todos
-  "Set the todo list in memory state.
-  Todos should be a vector of todo item maps."
-  [memory todos]
-  (assoc-in memory [:state :todos] (vec todos)))
-
-(defn get-todos
-  "Get the current todo list from memory state."
+(defn context-block-rendered?
+  "Whether [[set-context-block]] has kept this turn's block, even a nil one."
   [memory]
-  (get-in memory [:state :todos] []))
+  (contains? memory :context-block))
 
-;;; State Loading
+(defn set-dialect-preload
+  "Keep `parts`, the SQL dialect preload this turn sends after its user message, or [] when it sends none.
+  The web chat stores them with the turn, so that later turns replay the same bytes."
+  [memory parts]
+  (assoc memory :dialect-preload (vec parts)))
 
-(defn load-queries-from-state
-  "Load queries from incoming state into memory."
-  [memory state]
-  (if-let [queries (:queries state)]
-    (reduce-kv remember-query memory queries)
-    memory))
+(defn dialect-preload
+  "The parts kept with [[set-dialect-preload]], or nil."
+  [memory]
+  (:dialect-preload memory))
 
-(defn load-charts-from-state
-  "Load charts from incoming state into memory."
-  [memory state]
-  (if-let [charts (:charts state)]
-    (reduce-kv store-chart memory charts)
-    memory))
+(defn dialect-preload-rendered?
+  "Whether [[set-dialect-preload]] has kept this turn's preload, even an empty one."
+  [memory]
+  (contains? memory :dialect-preload))
 
-(defn load-transforms-from-state
-  "Load transforms from incoming state into memory."
-  [memory state]
-  (if-let [transforms (:transforms state)]
-    (reduce-kv remember-transform memory transforms)
-    memory))
+(defn set-prompt-fingerprint
+  "Keep `fingerprint`, the prompt fingerprint of this turn (see [[metabase.metabot.agent.prompt-fingerprint]]), or nil
+  when the turn has none. The caller that stores the turn reads it back."
+  [memory fingerprint]
+  (assoc memory :prompt-fingerprint fingerprint))
 
-(defn load-todos-from-state
-  "Load todos from incoming state into memory."
-  [memory state]
-  (if-let [todos (:todos state)]
-    (set-todos memory todos)
-    memory))
+(defn prompt-fingerprint
+  "The fingerprint kept with [[set-prompt-fingerprint]], or nil."
+  [memory]
+  (:prompt-fingerprint memory))
 
-(defn load-link-registry-from-state
-  "Load link registry from incoming state into memory.
-  Ensures keys are strings since JSON round-tripping may keywordize them."
-  [memory state]
-  (if-let [link-registry (not-empty (:link-registry state))]
-    (assoc-in memory [:state :link-registry]
-              ;; We don't use `name` in case the key is a relative url fragment like `:question/123`.
-              (update-keys link-registry #(if (keyword? %)
-                                            (subs (str %) 1)
-                                            %)))
-    memory))
+(defn set-prompt-snapshots
+  "Keep `snapshots`, the texts behind this turn's prompt fingerprint (see
+  [[metabase.metabot.agent.prompt-fingerprint/fingerprint]]). One of them can be the admin's custom instructions,
+  an encrypted setting, so they are kept apart from the fingerprint and must not be logged."
+  [memory snapshots]
+  (assoc memory :prompt-snapshots snapshots))
+
+(defn prompt-snapshots
+  "The snapshots kept with [[set-prompt-snapshots]], or nil."
+  [memory]
+  (:prompt-snapshots memory))

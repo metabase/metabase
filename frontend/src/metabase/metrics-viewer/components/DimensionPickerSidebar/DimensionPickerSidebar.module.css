@@ -4,18 +4,13 @@
   flex-direction: column;
   width: 20.5rem;
   min-height: 0;
-  background-color: var(--mb-color-background-primary);
-}
-
-.searchInput {
-  border-radius: var(--mantine-radius-md);
-  font-size: var(--mantine-font-size-md);
+  background-color: var(--mb-color-background_page-primary);
 }
 
 .noBreakoutSection {
   margin-top: 0.5rem;
   padding-top: 1rem;
-  border-top: 1px solid var(--mb-color-border);
+  border-top: 1px solid var(--mb-color-border-neutral);
 }
 
 .noBreakoutButton {
@@ -32,13 +27,13 @@
   line-height: 1rem;
 
   &.selected {
-    background-color: var(--mb-color-background-selected);
+    background-color: var(--mb-color-background_surface-selected);
     color: var(--mb-color-text-brand);
   }
 
   &:hover,
   &.selected:hover {
-    background-color: var(--mb-color-background-hover);
+    background-color: var(--mb-color-background_surface-hover);
   }
 }
 

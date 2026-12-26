@@ -1,11 +1,12 @@
-import { useCallback } from "react";
+import { type JSX, useCallback } from "react";
 import { t } from "ttag";
 
 import { skipToken, useGetCollectionQuery } from "metabase/api";
 import type {
   MoveDestination,
   OnMoveWithSourceAndDestination,
-} from "metabase/collections/types";
+} from "metabase/common/collections/types";
+import { canMoveCollection } from "metabase/common/collections/utils";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { MoveModal } from "metabase/common/components/Pickers/MoveModal/MoveModal";
 import { useSetCollection } from "metabase/common/hooks";
@@ -49,7 +50,7 @@ const MoveCollectionModalView = ({
   );
 };
 
-// used with ModalRoute router
+// used with modalRoute
 export const MoveCollectionModal = ({
   collectionId,
   params,
@@ -73,6 +74,10 @@ export const MoveCollectionModal = ({
 
   if (!collection || error) {
     return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
+  }
+
+  if (!canMoveCollection(collection)) {
+    return null;
   }
 
   return (

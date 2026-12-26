@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import { EntityCreationInfo } from "metabase/common/components/EntityCreationInfo";
+import { Markdown } from "metabase/common/components/Markdown";
 import { getColumnIcon } from "metabase/common/utils/columns";
 import CS from "metabase/css/core/index.css";
 import { Box, FixedSizeIcon, Group, Stack, Text, Title } from "metabase/ui";
@@ -18,6 +19,8 @@ import {
   getNodeLastEditedAt,
   getNodeLastEditedBy,
   getNodeOwner,
+  getNodeParameters,
+  getParameterIcon,
 } from "../../../../utils";
 import { GraphBreadcrumbs } from "../../GraphBreadcrumbs";
 import { GraphExternalLink } from "../../GraphExternalLink";
@@ -33,10 +36,11 @@ type PanelBodyProps = {
 
 export function PanelBody({ node, getGraphUrl }: PanelBodyProps) {
   return (
-    <Stack className={S.body} p="lg" gap="lg">
+    <Stack className={S.body} p="xl" gap="xl">
       <DescriptionSection node={node} />
       <OwnerSection node={node} />
       <CreatorAndLastEditorSection node={node} />
+      <ParametersSection node={node} />
       <TableSection node={node} getGraphUrl={getGraphUrl} />
       <FieldsSection node={node} />
     </Stack>
@@ -59,7 +63,11 @@ function DescriptionSection({ node }: SectionProps) {
       c={description ? "text-primary" : "text-secondary"}
       lh="h4"
     >
-      {description.length > 0 ? description : t`No description`}
+      {description.length > 0 ? (
+        <Markdown disallowHeading>{description}</Markdown>
+      ) : (
+        t`No description`
+      )}
     </Box>
   );
 }
@@ -72,7 +80,7 @@ function OwnerSection({ node }: SectionProps) {
 
   const owner = getNodeOwner(node);
   return (
-    <Stack gap="xs" lh="1rem">
+    <Stack gap="xxs" lh="1rem">
       <Title order={6}>{t`Owner`}</Title>
       {owner != null ? (
         <Text lh="h4">{getUserName(owner)}</Text>
@@ -102,6 +110,37 @@ function CreatorAndLastEditorSection({ node }: SectionProps) {
       lastEditedAt={editedAt}
       lastEditor={editedBy}
     />
+  );
+}
+
+function ParametersSection({ node }: SectionProps) {
+  const parameters = getNodeParameters(node);
+  if (parameters == null) {
+    return null;
+  }
+
+  return (
+    <Stack gap="lg" lh="1rem">
+      <Title order={6}>{t`Parameters`}</Title>
+      {parameters.length > 0 ? (
+        parameters.map((parameter) => (
+          <Group
+            className={CS.textWrap}
+            key={parameter.id}
+            gap="sm"
+            wrap="nowrap"
+          >
+            <FixedSizeIcon
+              name={getParameterIcon(parameter)}
+              c="text-secondary"
+            />
+            {parameter.name}
+          </Group>
+        ))
+      ) : (
+        <Text lh="h4" c="text-secondary">{t`No parameters`}</Text>
+      )}
+    </Stack>
   );
 }
 
@@ -141,7 +180,7 @@ function FieldsSection({ node }: SectionProps) {
   }
 
   return (
-    <Stack gap="md" lh="1rem">
+    <Stack gap="lg" lh="1rem">
       <Title className={CS.textWrap} order={6}>
         {getNodeFieldsLabelWithCount(fields.length)}
       </Title>

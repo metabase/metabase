@@ -1,13 +1,5 @@
-.pill {
-  padding: 0.25rem 1rem;
-}
-
 .input:focus-within {
-  border-color: var(--mb-color-brand);
-}
-
-.option {
-  padding: 0.4rem 0.5rem;
+  border-color: var(--mb-color-core-brand);
 }
 
 .pillContent {
@@ -19,12 +11,6 @@
 }
 
 .optionIcon {
-  color: var(--mb-color-text-primary);
-  flex-shrink: 0;
-}
-
-.optionIconDisabled {
-  color: var(--mb-color-text-tertiary);
   flex-shrink: 0;
 }
 

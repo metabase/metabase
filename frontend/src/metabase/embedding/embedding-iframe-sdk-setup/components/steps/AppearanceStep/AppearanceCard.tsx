@@ -96,7 +96,7 @@ export const AppearanceCard = () => {
     .otherwise(() => null);
 
   return (
-    <Card p="md">
+    <Card p="lg">
       <BaseAppearanceSection
         icons={
           showHeaderReset ? (
@@ -104,7 +104,7 @@ export const AppearanceCard = () => {
               <Icon
                 name="revert"
                 size={16}
-                c="brand"
+                c="core-brand"
                 onClick={resetTheme}
                 aria-label={t`Reset colors`}
                 style={{ cursor: "pointer" }}
@@ -129,7 +129,7 @@ export const AppearanceCard = () => {
           />
         )}
       </BaseAppearanceSection>
-      {appearanceSection && <Divider mt="lg" mb="md" />}
+      {appearanceSection && <Divider mt="xl" mb="lg" />}
       {appearanceSection}
     </Card>
   );

@@ -3,8 +3,12 @@
   (:require
    [clojure.core.async :as a]
    [clojure.string :as str]
+   [java-time.api :as t]
+   [metabase.api-keys.usage :as api-keys.usage]
    [metabase.api.common :as api]
+   [metabase.api.macros :as api.macros]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver.sql-jdbc.execute.diagnostic :as sql-jdbc.execute.diagnostic]
    [metabase.request.core :as request]
    [metabase.server.instance :as server]
@@ -14,7 +18,8 @@
    [metabase.util :as u]
    [metabase.util.async :as async.u]
    [metabase.util.log :as log]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline])
   (:import
    (clojure.core.async.impl.channels ManyToManyChannel)
    (com.mchange.v2.c3p0 PoolBackedDataSource)
@@ -24,12 +29,13 @@
 
 (set! *warn-on-reflection* true)
 
-;; To simplify passing large amounts of arguments around most functions in this namespace take an "info" map that
+;; To simplify passing large amounts of arguments around, the logging functions below take an "info" map that
 ;; looks like
 ;;
-;;     {:request ..., :response ..., :start-time ..., :call-count-fn ...}
+;;     {:request ..., :response ..., :start-time ..., :call-count-fn ..., :diag-info-fn ..., :log-context ...}
 ;;
-;; This map is created in `log-api-call` at the bottom of this namespace.
+;; This map is built in `log-api-call` at the bottom of this namespace, once a response exists. API-key usage
+;; recording is a separate concern with its own inputs — see [[record-api-key-usage!]] — and never touches it.
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                   Getting & Formatting Request/Response Info                                   |
@@ -88,11 +94,6 @@
   (when include-stats?
     (stats diag-info-fn)))
 
-(defn- format-error-info [{{:keys [body]} :response} {:keys [error?]}]
-  (when (and error?
-             (or (string? body) (coll? body)))
-    (str "\n" (u/pprint-to-str body))))
-
 (defn- format-log-context [{:keys [log-context]} _]
   (pr-str log-context))
 
@@ -100,8 +101,7 @@
   (str/join " " (filter some? [(format-status-info info)
                                (format-performance-info info)
                                (format-threads-info info opts)
-                               (format-log-context info opts)
-                               (format-error-info info opts)])))
+                               (format-log-context info opts)])))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                Logging the Info                                                |
@@ -138,8 +138,80 @@
     :log-fn         #(log/debug %)
     :include-stats? true}])
 
+(defn- parse-call-site-threshold
+  "The call-site threshold from the value of `MB_APP_DB_CALL_SITE_THRESHOLD`, or `default` when it is unset or not a
+  whole number."
+  [s default]
+  (if (str/blank? s)
+    default
+    (or (parse-long (str/trim s))
+        (do (log/warnf "Ignoring MB_APP_DB_CALL_SITE_THRESHOLD %s: not a whole number. Using %d." (pr-str s) default)
+            default))))
+
+(def ^:private call-site-threshold
+  "Past this many app DB statements, a request records where each further statement comes from, and the top call
+  sites are logged just before its log line. A request that makes this many statements is almost always repeating one
+  lookup. `MB_APP_DB_CALL_SITE_THRESHOLD` lowers it to investigate a smaller repeat on one instance."
+  (parse-call-site-threshold (config/config-str :mb-app-db-call-site-threshold) 200))
+
+(def ^:private skipped-frame-prefixes
+  "Frames that are the machinery of running a statement rather than the code asking for it."
+  ["metabase.app_db." "metabase.util." "metabase.util$" "metabase.models.interface$" "metabase.server.middleware.log$"
+   "metabase.premium_features.defenterprise$" "metabase.driver.sql_jdbc.execute.diagnostic$"])
+
+(defn- frame-fn-name
+  "`metabase.foo.bar$baz` for a stack frame: its class without the compiler's suffixes, such as `fn__123`, and the
+  wrapper that `mu/defn` adds."
+  [^StackTraceElement frame]
+  (-> (.getClassName frame)
+      (str/replace #"\$(fn|eval|mufn)__\d+|\$mufn|_AMPERSAND_|__\d+" "")))
+
+(defn- app-db-call-site
+  "The first two Metabase functions on the current stack outside the statement machinery: the lookup and its caller,
+  as `metabase.foo.db$lookup:12 <- metabase.foo.core$caller:34`."
+  []
+  (->> (.getStackTrace (Thread/currentThread))
+       (filter (fn [^StackTraceElement frame]
+                 (let [cls (.getClassName frame)]
+                   (and (or (str/starts-with? cls "metabase.") (str/starts-with? cls "metabase_enterprise."))
+                        (not-any? #(str/starts-with? cls %) skipped-frame-prefixes)))))
+       ;; a class without `$fn` is a namespace-level wrapper, such as the outer function `mu/defn` generates
+       (filter #(str/includes? (frame-fn-name %) "$"))
+       (partition-by frame-fn-name)
+       (take 2)
+       (map (fn [[^StackTraceElement frame]] (str (frame-fn-name frame) ":" (.getLineNumber frame))))
+       (str/join " <- ")))
+
+(defn- do-with-call-site-sampling
+  "Calls `f` with a function returning the call sites, with counts, of the app DB statements made past the first
+  [[call-site-threshold]] of them. Must run inside [[t2/with-call-count]], whose counter this chains to."
+  [f]
+  (let [statements (atom 0)
+        call-sites (atom {})
+        outer      t2.pipeline/*call-count-thunk*]
+    (binding [t2.pipeline/*call-count-thunk* (fn []
+                                               (when outer
+                                                 (outer))
+                                               (when (> (swap! statements inc) call-site-threshold)
+                                                 (swap! call-sites update (app-db-call-site) (fnil inc 0))))]
+      (f (fn [] @call-sites)))))
+
+(defn- log-call-sites!
+  "When the request made more than [[call-site-threshold]] app DB statements, log where the ones past it came from.
+  The request is named by the route template routing matched, such as `/api/embed/card/:token/query`, never by its
+  path, which can hold an embedding or public sharing token."
+  [{:keys [request call-count-fn call-sites-fn]}]
+  (when-let [call-sites (some-> call-sites-fn (#(%)) not-empty)]
+    (log/infof "%s %s made %d app DB statements; top call sites past the first %d: %s"
+               (u/upper-case-en (name (:request-method request)))
+               (or (some-> (get request api.macros/route-template-carrier-key) deref) "<no route template>")
+               (call-count-fn) call-site-threshold
+               (str/join ", " (for [[site n] (take 5 (sort-by val > call-sites))]
+                                (str n " x " site))))))
+
 (defn- log-info
   [{{:keys [status] :or {status -1}} :response, :as info}]
+  (log-call-sites! info)
   (try
     (let [{:keys [color log-fn]
            :or {color  :default-color
@@ -149,7 +221,7 @@
                 log-options)]
       (log-fn (u/format-color color (format-info info opts))))
     (catch Throwable e
-      (log/error e "Error logging API request"))))
+      (log/errorf "Error logging API request: %s" (ex-message e)))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                 Async Logging                                                  |
@@ -199,6 +271,44 @@
   response)
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                             API Key Usage Analytics                                            |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- api-key-request?
+  "Whether `request` authenticated with an API key — the only kind of request that gets recorded. Resolved well
+  outside this middleware by `metabase.server.middleware.session/wrap-current-user-info`, so it is already on the
+  request we closed over. Everything else pays this one keyword lookup and nothing more."
+  [request]
+  ;; `:api-key-id` is always and only set by API-key auth
+  (some? (:api-key-id request)))
+
+(defn- record-api-key-usage!
+  "Record API-key usage analytics for a completed request.
+
+  Hands the recorder the raw `request`/`response` plus the handful of values only this middleware can supply:
+  `route-template` (read off the carrier `metabase.server.middleware.route-template-carrier/wrap-route-template-carrier`
+  installed on every request — nil for a request that matched no endpoint and for raw-Compojure handlers that bypass
+  `defendpoint`, since neither ever fills it in; a dynamic binding wouldn't survive an async `respond` on another
+  thread, which is why this is a carrier and not `api/*current-route*` or similar), `duration-ms` (time to `respond`,
+  not to the last byte written — for streaming and core.async responses `respond` is called when the response object
+  is created, so this is time-to-response, as it is for the CLI usage log), and `occurred-at` (captured here on the
+  request thread rather than left for the DB to fill in at INSERT time — the row lands via a scheduled flush, up to
+  the flush interval later, so a DB-computed default would record when the flush ran, not when the request happened).
+
+  Best-effort throughout: the recorders swallow their own failures, and this catches anything else, so usage
+  analytics can never fail a request or alter its response."
+  [request response start-time]
+  (when (api-key-request? request)
+    (try
+      (api-keys.usage/record-api-key-usage!
+       request response
+       {:route-template (some-> (get request api.macros/route-template-carrier-key) deref)
+        :duration-ms    (long (u/since-ms start-time))
+        :occurred-at    (t/offset-date-time)})
+      (catch Throwable e
+        (log/warn e "Error recording API key usage")))))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                   Middleware                                                   |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
@@ -221,23 +331,36 @@
        (not ((logging-disabled-uris) uri))))
 
 (defn log-api-call
-  "Logs info about request such as status code, number of DB calls, and time taken to complete."
+  "Logs info about request such as status code, number of DB calls, and time taken to complete. Also the write point
+  for API-key usage analytics — see [[record-api-key-usage!]]; requests that didn't authenticate with an API key are
+  unaffected.
+
+  Console logging and API-key usage recording are independent concerns with independent eligibility: a request
+  suppressed from the console log (health checks, `/api/logger/logs`) still has its usage recorded if it
+  authenticated with an API key, and vice versa. Neither gates the other."
   [handler]
   (fn [request respond raise]
-    (if-not (should-log-request? request)
-      ;; non-API call or health or logs call, don't log it
-      (handler request respond raise)
-      ;; API call, log info about it
-      (t2/with-call-count [call-count-fn]
-        (sql-jdbc.execute.diagnostic/capturing-diagnostic-info [diag-info-fn]
-          (let [info           {:request       request
-                                :start-time    (u/start-timer)
-                                :call-count-fn call-count-fn
-                                :diag-info-fn  diag-info-fn}
-                response->info (fn [response]
-                                 (assoc info
-                                        :response response
-                                        :log-context {:metabase-user-id (or (:metabase-user-id (meta response))
-                                                                            api/*current-user-id*)}))
-                respond        (comp respond logged-response response->info)]
-            (handler request respond raise)))))))
+    (let [should-log? (should-log-request? request)
+          api-key?    (api-key-request? request)]
+      (if-not (or should-log? api-key?)
+        ;; neither concern applies — skip the wrapping entirely
+        (handler request respond raise)
+        (t2/with-call-count [call-count-fn]
+          (do-with-call-site-sampling
+           (fn [call-sites-fn]
+             (sql-jdbc.execute.diagnostic/capturing-diagnostic-info [diag-info-fn]
+               (let [start-time (u/start-timer)
+                     respond*   (fn [response]
+                                  (when api-key?
+                                    (record-api-key-usage! request response start-time))
+                                  (when should-log?
+                                    (logged-response {:request       request
+                                                      :response      response
+                                                      :start-time    start-time
+                                                      :call-count-fn call-count-fn
+                                                      :call-sites-fn call-sites-fn
+                                                      :diag-info-fn  diag-info-fn
+                                                      :log-context   {:metabase-user-id (or (:metabase-user-id (meta response))
+                                                                                            api/*current-user-id*)}}))
+                                  (respond response))]
+                 (handler request respond* raise))))))))))

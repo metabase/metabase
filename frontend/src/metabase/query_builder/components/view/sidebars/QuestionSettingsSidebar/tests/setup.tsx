@@ -1,5 +1,3 @@
-import { Route } from "react-router";
-
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCardEndpoints,
@@ -8,10 +6,15 @@ import {
 import { setupPerformanceEndpoints } from "__support__/server-mocks/performance";
 import { setupModelPersistenceEndpoints } from "__support__/server-mocks/persist";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { renderWithProviders, waitForLoaderToBeRemoved } from "__support__/ui";
-import { createMockState } from "metabase/redux/store/mocks";
-import { getMetadata } from "metabase/selectors/metadata";
+import {
+  renderWithProviders,
+  waitForLoaderToBeRemoved,
+  waitForSidesheetToOpen,
+} from "__support__/ui";
+import { selectQuestionFromCard } from "metabase/metadata-store";
+import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
 import type { Card, Settings } from "metabase-types/api";
 import {
@@ -46,7 +49,7 @@ export const setup = async ({
   setupPerformanceEndpoints([]);
   setupModelPersistenceEndpoints([
     getMockModelCacheInfo({
-      card_id: card.id as number,
+      card_id: card.id,
       state: "persisted",
     }),
   ]);
@@ -75,8 +78,7 @@ export const setup = async ({
       questions: [card],
     }),
   });
-  const metadata = getMetadata(state);
-  const question = checkNotNull(metadata.question(card.id));
+  const question = selectQuestionFromCard(state, card);
 
   if (enterprisePlugins) {
     enterprisePlugins.forEach(setupEnterpriseOnlyPlugin);
@@ -86,13 +88,16 @@ export const setup = async ({
     <QuestionSettingsSidebar question={question} />
   );
 
-  renderWithProviders(
-    <Route path="*" component={TestQuestionSettingsSidebar} />,
+  const { router } = renderWithProviders(
+    <Route path="*" element={<TestQuestionSettingsSidebar />} />,
     {
       withRouter: true,
       storeInitialState: state,
     },
   );
 
+  await waitForSidesheetToOpen();
   await waitForLoaderToBeRemoved();
+
+  return { router: checkNotNull(router) };
 };

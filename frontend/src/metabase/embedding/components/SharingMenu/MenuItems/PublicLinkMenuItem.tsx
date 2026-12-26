@@ -1,73 +1,60 @@
 import { t } from "ttag";
 
+import { skipToken, useGetPublicLinkRefusalQuery } from "metabase/api";
 import { Link } from "metabase/common/components/Link";
-import { useSetting } from "metabase/common/hooks";
-import CS from "metabase/css/core/index.css";
-import { useSelector } from "metabase/redux";
-import { getUserIsAdmin } from "metabase/selectors/user";
-import { Button, Icon, Menu } from "metabase/ui";
+import { Box, Icon, Menu, Text } from "metabase/ui";
+import * as Urls from "metabase/urls";
+import type { PublicLinkEntity } from "metabase-types/api";
 
 export function PublicLinkMenuItem({
   hasPublicLink,
+  entity,
   onClick,
 }: {
   hasPublicLink: boolean;
+  entity: PublicLinkEntity;
   onClick: () => void;
 }) {
-  const isPublicSharingEnabled = useSetting("enable-public-sharing");
-  const isAdmin = useSelector(getUserIsAdmin);
+  // an existing link must stay reachable so it can be copied or removed
+  const { data } = useGetPublicLinkRefusalQuery(
+    hasPublicLink ? skipToken : entity,
+    { refetchOnMountOrArgChange: true },
+  );
+  const refusal = data?.refusal;
 
-  if (isAdmin) {
+  if (refusal && !hasPublicLink) {
     return (
       <Menu.Item
-        data-testid="embed-menu-public-link-item"
-        leftSection={<Icon name="link" aria-hidden />}
-        onClick={onClick}
-        {...(!isPublicSharingEnabled && {
-          onClick: undefined,
-          component: "div",
-          disabled: true,
-        })}
+        leftSection={<Icon name="globe" aria-hidden />}
+        component="div"
+        disabled
       >
-        {isPublicSharingEnabled ? (
-          hasPublicLink ? (
-            t`Public link`
-          ) : (
-            t`Create a public link`
-          )
-        ) : (
-          <>
-            {t`Public link`}
-            <Button
-              component={Link}
-              to="/admin/settings/public-sharing"
-              target="_blank"
-              variant="subtle"
-              h="auto"
-              lh="inherit"
-              ml="sm"
-              p={0}
-              bd={0}
-              className={CS.floatRight}
-            >
-              {t`Enable`}
-            </Button>
-          </>
-        )}
+        <Box maw="20rem">
+          {t`Create a public link`}
+          <Text size="sm" c="text-secondary" style={{ textWrap: "pretty" }}>
+            {refusal.message}
+          </Text>
+          <Text
+            component={Link}
+            to={Urls.viewDatabase(refusal.database.id)}
+            target="_blank"
+            size="sm"
+            c="core-brand"
+            fw="bold"
+          >
+            {t`Allow anonymous access`}
+          </Text>
+        </Box>
       </Menu.Item>
     );
   }
 
   return (
     <Menu.Item
-      data-testid="embed-menu-public-link-item"
-      leftSection={<Icon name="link" aria-hidden />}
+      leftSection={<Icon name="globe" aria-hidden />}
       onClick={onClick}
-      disabled={!hasPublicLink}
     >
-      {hasPublicLink
-        ? t`Public link`
-        : t`Ask your admin to create a public link`}
+      {hasPublicLink ? t`Public link` : t`Create a public link`}
     </Menu.Item>
   );
 }

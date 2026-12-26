@@ -26,7 +26,7 @@
    | Driver                              | db          | schema       | table_name |
    |-------------------------------------|-------------|--------------|------------|
    | Postgres / Redshift / H2            | \"\"        | schema       | table      |
-   | MySQL                               | \"\"        | \"\"         | table      |
+   | MySQL                               | database    | \"\"         | table      |
    | ClickHouse                          | \"\"        | db-name      | table      |
    | SQL Server                          | database    | schema       | table      |
    | BigQuery                            | project     | dataset      | table      |
@@ -46,18 +46,23 @@
    right slots from a `:model/Database` and `:model/Table` row."
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
    [metabase-enterprise.workspaces.core :as ws]
+   [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.sql :as driver.sql]
+   [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -77,7 +82,7 @@
   "A driver-resolved table identifier. `:table` is required; `:schema` and `:db` default
    to the empty-string sentinel when absent. Produced by [[spec-for-table]] and consumed
    by [[add-mapping!]]."
-  [:map
+  [:map {:closed true}
    [:table  :string]
    [:schema {:optional true} [:maybe :string]]
    [:db     {:optional true} [:maybe :string]]])
@@ -108,8 +113,8 @@
      (spec-for-table {:engine :bigquery-cloud-sdk, :details {:project-id \"p\"}}
                      {:name \"orders\", :schema \"ds\"})
      ;; => {:db \"p\", :schema \"ds\", :table \"orders\"}"
-  [database :- [:map [:engine :keyword]]
-   table    :- [:map [:name :string]]]
+  [database :- [:map {:description "a Database row"} [:engine :keyword]]
+   table    :- [:map {:description "a Table row"} [:name :string]]]
   (let [components (set (driver/qualified-name-components (:engine database)))
         positions  (ws/engine-namespace-positions database table)]
     {:db     (normalize-level (when (:db components)     (:db positions)))
@@ -237,19 +242,13 @@
 (defn table-spec->sqlglot-key
   "Translate our `::table-spec` (`{:db :schema :table}` with our AST-position vocab,
    where `:db` ↔ `Table.catalog` and `:schema` ↔ `Table.db`) into the slot vocabulary
-   `metabase.sql-parsing/replace-names` (SQLGlot) expects.
-
-   SQLGlot's `replace-names` matcher uses `:schema` for the db-position qualifier
-   (the leftmost in `db.tbl`) and `:catalog` for the catalog-position (the leftmost
-   in `catalog.db.tbl`). Empirically:
-
-     {:db \"x\"         :table \"t\"} -> doesn't match `x.t` on MySQL
-     {:schema \"x\"     :table \"t\"} -> matches `x.t` (and `db.x.t`)
-     {:catalog \"x\" :db \"y\" :table \"t\"} -> matches `x.y.t`
+   [[metabase.sql-tools.core/replace-names]] (SQLGlot) expects: `:schema` for SQLGlot's `db`
+   position (the leftmost in `db.tbl`). The catalog position is left out of the key, so a
+   key matches a reference in any catalog and the replacement leaves the catalog as written.
 
    The translation:
      - Our `:schema` -> SQLGlot's `:schema` (same name, same slot — unchanged).
-     - Our `:db`     -> SQLGlot's `:catalog` *if* `:schema` is also populated
+     - Our `:db`     -> dropped *if* `:schema` is also populated
                         (i.e. 3-part SQL Server/BigQuery shape),
                         otherwise SQLGlot's `:schema` (the 2-part MySQL case
                         where our `:db` IS the leftmost qualifier in the SQL).
@@ -261,13 +260,13 @@
         db?    (contains? pruned :db)
         sch?   (contains? pruned :schema)]
     (cond-> {:table table}
-      (and db? sch?) (assoc :catalog db :schema schema)
+      (and db? sch?) (assoc :schema schema)
       (and db? (not sch?)) (assoc :schema db)
       (and (not db?) sch?) (assoc :schema schema))))
 
 (defn build-table-replacements
   "Convert a `{from-spec to-spec}` remappings map into the format expected by
-   `sql-tools/replace-names`. SQLGlot handles quoting internally based on the
+   [[sql-tools/replace-names]]. SQLGlot handles quoting internally based on the
    dialect, so we pass raw identifiers."
   [remappings]
   (into {}
@@ -276,25 +275,131 @@
                 (table-spec->sqlglot-key to-spec)]))
         remappings))
 
-(defn rewrite-sql
-  "Parse `sql` and rewrite every table reference whose `(catalog, schema, table)` matches a
-   `from-spec` key in `remappings` to its `to-spec` counterpart. Returns the rewritten SQL.
+(defn- only-in-default-schema?
+  "Whether a table name without a schema, in SQL that runs on `database` in the current connection scope, can name only a
+  table of its default schema. See [[driver.sql/unqualified-names-only-in-default-schema?]]."
+  [driver {:keys [default_schema] :as database}]
+  (and (some? default_schema)
+       (driver.sql/unqualified-names-only-in-default-schema?
+        driver
+        (driver.conn/without-resolution-telemetry
+         (driver.conn/effective-details (driver.u/ensure-lib-database database)))
+        default_schema)))
 
-   `remappings` is a `{from-spec to-spec}` map of `::table-spec`s. Caller is responsible for
-   fetching it (typically `ws.remapping/remappings-for-db`).
+(defn- unqualified-from-specs
+  "The from-specs of `remappings` that a table name without a namespace in front can name in `database`, as
+  `{:named [...] :unresolved [...]}`: such a name is certainly a table of `:named`, and may be one of `:unresolved`.
 
-   Fail-closed: throws `ex-info` with `:type qp.error-type/qp` on parse failure. A workspace
-   child must not silently pass canonical refs through to the warehouse."
-  [driver sql remappings]
-  (try
-    (let [replacements {:tables (build-table-replacements remappings)}]
-      (sql-tools/replace-names driver sql replacements {:allow-unused? true}))
-    (catch Exception e
-      (throw (ex-info "Workspace table remapping failed: cannot parse SQL"
-                      {:type   qp.error-type/qp
-                       :sql    sql
-                       :driver driver}
-                      e)))))
+  A name without a namespace is in the database that the connection opens for a driver without schemas, such as MySQL.
+  For any other driver it is in the default schema, but a warehouse can look in other schemas too (the `search_path` of
+  Postgres) when the default one has no table of that name. So a copied table of another schema is `:unresolved`,
+  unless Metabase knows an active Table of its name in the default schema, or the warehouse looks only in the default
+  schema, as ClickHouse does. Every copied table is, when the default schema is not known.
+
+  Case decides which table an unquoted name is, and how differs by warehouse: `orders` is never `Orders` on Postgres,
+  and always is on SQL Server. So when a copied table of the default schema and another copied table have names that
+  differ only in case, both are `:unresolved`. So is one of a schema that is the default one in another case."
+  [driver database remappings]
+  (if (= :table-qualification-style/db-table (driver.sql/table-qualification-style driver))
+    {:named (filter #(= (:db %) (driver.sql/db-slot-value driver database)) (keys remappings))}
+    (let [default-schema (:default_schema database)
+          default?       #(= default-schema (:schema %))
+          same-name      (->> (keys remappings)
+                              (remove #(= no-level (:schema %)))
+                              (group-by (comp u/lower-case-en :table))
+                              vals)
+          {defaults true others false} (group-by #(boolean (some default? %)) same-name)
+          {named true ambiguous false} (group-by #(apply = (map :table %)) defaults)
+          others         (when-not (only-in-default-schema? driver database)
+                           (apply concat others))
+          known          (if (and default-schema (seq others))
+                           (ws.db/active-table-names-in-schema (:id database) default-schema
+                                                               (into [] (comp (map :table) (distinct)) others))
+                           #{})
+          known-other?   (fn [{:keys [schema table]}]
+                           (and (contains? known table)
+                                (not= (u/lower-case-en schema) (u/lower-case-en default-schema))))]
+      {:named      (filter default? (apply concat named))
+       :unresolved (concat (apply concat ambiguous) (remove known-other? others))})))
+
+(mr/def ::replacements
+  "What [[rewrite-sql]] replaces in the SQL of one Database: see [[table-replacements]]."
+  [:map {:closed true}
+   [:tables     [:map-of :map :map]]
+   [:unresolved [:map-of :string [:sequential ::ws.db/table-spec]]]])
+
+(mu/defn table-replacements :- ::replacements
+  "What [[rewrite-sql]] needs to point the SQL that runs on `database` at the copies in `remappings`, a
+  `{from-spec to-spec}` map of `::table-spec`s (typically of [[ws.remapping/remappings-for-db]]):
+
+    - `:tables`, the replacement of each table reference, as [[sql-tools/replace-names]] takes it.
+    - `:unresolved`, a map of placeholder to from-specs. SQL that holds the placeholder after the replacement names a
+      table without its schema, and it is not known whether that is one of the from-specs.
+
+  Reads the app DB, so call it once for all the SQL of a query."
+  [driver     :- :keyword
+   database   :- [:maybe :map]
+   remappings :- [:map-of ::ws.db/table-spec ::ws.db/table-spec]]
+  (let [{:keys [named unresolved]} (unqualified-from-specs driver database remappings)
+        ;; an empty schema matches only a reference without one
+        unqualified-key            (fn [from-spec] {:schema "" :table (:table from-spec)})
+        ;; A stored name is as the warehouse has it, so quote it: unquoted, some warehouses change its case.
+        quoted                     (fn [table-key] (update-vals table-key #(sql.u/quote-name driver :table %)))
+        placeholder->from-specs    (into {}
+                                         (map-indexed (fn [i [_ from-specs]]
+                                                        [(format "__mb_unresolved_%d__" i) from-specs]))
+                                         (group-by (comp u/lower-case-en :table) unresolved))]
+    {:tables     (into (update-vals (build-table-replacements remappings) quoted)
+                       (concat
+                        (for [from-spec named]
+                          [(unqualified-key from-spec) (quoted (table-spec->sqlglot-key (get remappings from-spec)))])
+                        (for [[placeholder from-specs] placeholder->from-specs
+                              from-spec                from-specs]
+                          [(unqualified-key from-spec) {:table placeholder}])))
+     :unresolved placeholder->from-specs}))
+
+(defn- check-resolved
+  "Throw when `rewritten` SQL holds a placeholder of `unresolved`, see [[table-replacements]]."
+  [rewritten unresolved]
+  (doseq [[placeholder from-specs] unresolved
+          :when                    (str/includes? rewritten placeholder)]
+    (throw (ex-info (tru (str "This query names the table {0} without its schema, so Metabase can''t tell whether it "
+                              "means a table that has a copy in this workspace. Add the schema to the name: {1}.")
+                         (:table (first from-specs))
+                         (str/join ", " (sort (map #(str (:schema %) "." (:table %)) from-specs))))
+                    {:type qp.error-type/invalid-query}))))
+
+(def ^:private driver->unquoted-case
+  "How the warehouse of a driver reads an unquoted table name, as the `:unquoted-case` of [[sql-tools/replace-names]],
+  for the drivers where this is certain: Postgres folds the name to lower case, and ClickHouse takes it as written. For
+  the others it depends on a setting or on the collation of the server, so a name matches a copied table in any case."
+  {:postgres   :lower
+   :clickhouse :exact})
+
+(mu/defn rewrite-sql :- :string
+  "Parse `sql` and replace every reference to a table that has a copy with the copy, as `replacements` of
+  [[table-replacements]] say: a reference whose `(schema, table)`, in any catalog, is that of the table, and one without
+  a schema that resolves to the table. An unquoted name is compared as the warehouse reads it, see
+  [[driver->unquoted-case]]. Returns the rewritten SQL.
+
+  Fail-closed, since a workspace child must not silently pass canonical refs through to the warehouse: throws `ex-info`
+  with `:type qp.error-type/qp` on parse failure, and with `:type qp.error-type/invalid-query` when a reference without
+  a schema may name a table that has a copy."
+  [driver                      :- :keyword
+   sql                         :- :string
+   {:keys [tables unresolved]} :- ::replacements]
+  (let [rewritten (try
+                    (sql-tools/replace-names driver sql {:tables tables}
+                                             {:allow-unused? true
+                                              :unquoted-case (driver->unquoted-case driver)})
+                    (catch Exception e
+                      (throw (ex-info "Workspace table remapping failed: cannot parse SQL"
+                                      {:type   qp.error-type/qp
+                                       :sql    sql
+                                       :driver driver}
+                                      e))))]
+    (check-resolved rewritten unresolved)
+    rewritten))
 
 ; TODO Is this the same as prune-no-level?
 (defn- spec->consumer-shape
@@ -331,24 +436,25 @@
       (nil? (:db from-spec))     (assoc :db     (:db positions))
       (nil? (:schema from-spec)) (assoc :schema (:schema positions)))))
 
+(defn table-remapper
+  "A function of a canonical `from-spec` to the `{:db :schema :name}` of its workspace destination, or nil, built from
+  the remappings of `database-id` and, when there are any, its Database, each read once."
+  [database-id]
+  (let [remappings (ws.remapping/remappings-for-db database-id)
+        database   (when (seq remappings)
+                     (ws.db/database database-id))]
+    (if database
+      (let [driver (keyword (:engine database))]
+        (fn [from-spec]
+          (some-> (canonical->isolated driver remappings (consumer-shape->spec (enrich-from-spec database from-spec)))
+                  spec->consumer-shape)))
+      (constantly nil))))
+
 (defn remap-table
-  "Returns `{:db :schema :name}` for the workspace destination of canonical
-   `from-spec`, or nil if no remapping exists.
-
-   Called per-table during sync via the `workspace-remap-schema+name` defenterprise hook.
-   Uses driver-aware key projection so engines like MySQL (whose canonical/isolated
-   tables differ at the `:db` AST position rather than `:schema`) match correctly.
-
-   `from-spec` is `{:db :schema :name}`. Output uses nil-instead-of-empty-string for
-   slots the driver doesn't emit."
+  "Returns `{:db :schema :name}` for the workspace destination of canonical `from-spec` on the Database with
+  `database-id`, or nil if no remapping exists, as [[table-remapper]] does for one Table."
   [database-id from-spec]
-  (when-let [database (t2/select-one :model/Database :id database-id)]
-    (let [driver   (keyword (:engine database))
-          enriched (enrich-from-spec database from-spec)]
-      (some-> (canonical->isolated driver
-                                   (ws.remapping/remappings-for-db database-id)
-                                   (consumer-shape->spec enriched))
-              spec->consumer-shape))))
+  ((table-remapper database-id) from-spec))
 
 (defenterprise workspace-remap-schema+name
   "Enterprise impl of the sync hook. Returns `{:db :schema :name}` for the
@@ -360,6 +466,13 @@
   [db-id from-spec]
   (remap-table db-id from-spec))
 
+(defenterprise workspace-table-remapper
+  "The [[table-remapper]] of the Database with `db-id`, ungated on premium features like
+  [[workspace-remap-schema+name]]."
+  :feature :none
+  [db-id]
+  (table-remapper db-id))
+
 (defn all-mappings-for-db
   "Return all remappings for a given database as a map of `from-spec` to `to-spec`,
    each a `::table-spec` (`{:db :schema :table}`).
@@ -369,6 +482,14 @@
    [[metabase-enterprise.workspaces.query-processor.middleware]]."
   [database-id]
   (ws.remapping/remappings-for-db database-id))
+
+(defenterprise table-remappings-exist?
+  "Enterprise impl of the sync predicate. Like the other sync hooks, deliberately ungated on premium features:
+   if rows exist they must be respected, regardless of current token state."
+  :feature :none
+  [db-id]
+  ;; The store's `exists?` check, not [[ws.remapping/enabled-for-db?]]: sync must not honour `*skip-remapping?*`.
+  (boolean (ws.remapping/enabled-for-db?* ws.remapping/*remapping-store* db-id)))
 
 (defenterprise filter-workspace-side-tables
   "Enterprise impl of the table-list filter. Drops tuples whose `(schema, name)`
@@ -423,13 +544,14 @@
    connection, so the iso `:db` matches canonical and this collapses to the
    single-canonical-run path."
   [db-id]
-  (let [database     (t2/select-one :model/Database :id db-id)
-        canonical-db (-> database :details :db)
-        iso-dbs      (into #{}
+  (let [mappings (all-mappings-for-db db-id)
+        iso-dbs  (when (seq mappings)
+                   (let [canonical-db (-> (ws.db/database db-id) :details :db)]
+                     (into #{}
                            (comp (map (comp denormalize-level :db second))
                                  (remove nil?)
                                  (remove #(= % canonical-db)))
-                           (all-mappings-for-db db-id))]
+                           mappings)))]
     (if (seq iso-dbs)
       (map (fn [iso-db] {:db iso-db}) iso-dbs)
       [nil])))
@@ -527,11 +649,11 @@
    leaks above this boundary."
   :feature :none
   [db-id to-spec]
-  (when-let [driver (some-> (t2/select-one [:model/Database :engine] :id db-id) :engine keyword)]
-    (some-> (isolated->canonical driver
-                                 (all-mappings-for-db db-id)
-                                 (consumer-shape->spec to-spec))
-            spec->consumer-shape)))
+  (let [mappings (all-mappings-for-db db-id)]
+    (when (seq mappings)
+      (when-let [driver (some-> (ws.db/database-engine db-id) keyword)]
+        (some-> (isolated->canonical driver mappings (consumer-shape->spec to-spec))
+                spec->consumer-shape)))))
 
 (defenterprise call-with-display-context
   "Enterprise impl: bind `ws.remapping/*skip-remapping?*` true around `thunk` so Phase 1
@@ -565,7 +687,8 @@
   "Idempotently ensure a remapping row exists, via the active store.
 
    Idempotent on the unique key `(database_id, from_db, from_schema, from_table_name)`:
-   a duplicate is a no-op (the existing row is left untouched). Concurrent-insert races
+   a duplicate is a no-op, and a row from `from-spec` that points elsewhere is updated to
+   `to-spec`, so a run repairs a row a schema change left behind. Concurrent-insert races
    are handled portably by [[metabase.app-db.core/update-or-insert!]]. Returns truthy when
    the remapping is in place after the call.
 
@@ -596,41 +719,16 @@
   [database-id]
   (ws.remapping/clear-for-db! database-id))
 
-(defn add-transform-target-mapping!
-  "Register a remapping for a transform target on a workspaced database. The from-side spec
-   is normalized via [[spec-for-table]] so it carries the right slots for the driver
-   (e.g., 3-slot for SQL Server/BigQuery, 2-slot for Postgres/ClickHouse,
-   1-slot for MySQL). Delegates to [[add-mapping!]] (idempotent on the unique constraint).
-
-   Inputs:
-   - `db-id` -- the canonical `:model/Database` id.
-   - `target` -- the transform's target map, with `:schema` and `:name` for the canonical
-     identifier the transform was configured to write to. Same shape `resolve-transform-target`
-     already passes around.
-
-   Resolution:
-   - From-side: a synthetic `:model/Database` + `:model/Table` shape is fed through
-     `spec-for-table` so `:db` and `:schema` slots are filled per the driver's
-     `qualified-name-components`.
-   - To-side: workspace output namespace comes from `ws/db-workspace-namespace`,
-     a `{:db ?, :schema ?}` map sourced from `config.yml`. The `:db` and
-     `:schema` slots both flow into the `TableRemapping` row's `to_db` /
-     `to_schema` columns - so cross-DB SQL Server / BigQuery workspaces are
-     now expressible end-to-end.
-
-   Returns the to-side as a denormalized `{:db :schema :name}` map (consumer
-   shape: `nil` for slots the driver doesn't fill, string otherwise). The
-   storage layer's `\"\"` sentinel never leaks above this boundary, so the value
-   can be `assoc`ed onto a transform target without a per-call denormalization shim.
-
-   Throws when the database is not workspaced -- reaching this with a non-workspaced
-   db is a programming error; gate on [[ws/db-workspace-namespace]] first."
+(defn- transform-target-specs
+  "The `{:from-spec :to-spec}` storage specs for remapping transform `target` on workspaced
+   database `db-id`. Reads the workspace config and the database row; records nothing.
+   Throws when the database is not workspaced."
   [db-id target]
   (let [workspace-ns (ws/db-workspace-namespace db-id)]
     (when-not workspace-ns
-      (throw (ex-info "Cannot record transform-target remapping: database is not workspaced"
+      (throw (ex-info "Cannot remap transform target: database is not workspaced"
                       {:db-id db-id :target target})))
-    (let [database     (or (t2/select-one :model/Database :id db-id)
+    (let [database     (or (ws.db/database db-id)
                            (throw (ex-info "Database not found"
                                            {:db-id db-id :target target})))
           {table-name :name from-schema :schema} target
@@ -648,8 +746,71 @@
           to-spec      (-> (remapped-table-name (:engine database) from-spec)
                            (assoc :db     (normalize-level (:db workspace-ns))
                                   :schema (normalize-level (:schema workspace-ns))))]
-      (add-mapping! db-id from-spec to-spec)
-      ;; Hand callers the denormalized shape so storage's `""` sentinel stays
-      ;; below the line. Symmetric with the read hooks (`workspace-remap-schema+name`,
-      ;; `canonical-schema+name`) which also denormalize at the boundary.
-      (spec->consumer-shape to-spec))))
+      {:from-spec from-spec :to-spec to-spec})))
+
+(defn- check-copy-not-taken!
+  "Throw a 409 when a remapping from a different source already points at `to-spec`.
+
+   The copy's name is `schema__table` with no escaping, so two sources can share it: `a__b.c` and
+   `a.b__c` both become `a__b__c`. This guards the sequential case only. Two colliding transforms
+   whose first runs overlap both pass, because neither has a row yet; the unique constraint then
+   fails the second run's record, after its write."
+  [db-id from-spec to-spec]
+  (let [table-key #(select-keys (normalize-spec %) [:db :schema :table])
+        from      (table-key from-spec)
+        to        (table-key to-spec)
+        other     (some (fn [[other-from other-to]]
+                          (when (and (= (table-key other-to) to)
+                                     (not= (table-key other-from) from))
+                            (table-key other-from)))
+                        (ws.remapping/remappings-for-db db-id))]
+    (when other
+      (throw (ex-info (tru "Another table''s workspace copy already uses the name {0}." (:table to))
+                      {:status-code 409
+                       :db-id       db-id
+                       :from        from
+                       :to          to
+                       :taken-by    other})))))
+
+(defn transform-target-remapping
+  "The to-side [[add-transform-target-mapping!]] would record for `target` on workspaced
+   database `db-id`, as a denormalized `{:db :schema :name}` map, without recording it.
+   Throws when the database is not workspaced, and a 409 when another source table's copy already
+   has that name (see [[check-copy-not-taken!]])."
+  [db-id target]
+  (let [{:keys [from-spec to-spec]} (transform-target-specs db-id target)]
+    (check-copy-not-taken! db-id from-spec to-spec)
+    (spec->consumer-shape to-spec)))
+
+(defn add-transform-target-mapping!
+  "Register a remapping for a transform target on a workspaced database. The from-side spec
+   is normalized via [[spec-for-table]] so it carries the right slots for the driver
+   (e.g., 3-slot for SQL Server/BigQuery, 2-slot for Postgres/ClickHouse,
+   1-slot for MySQL). Delegates to [[add-mapping!]] (idempotent on the unique constraint).
+
+   Inputs:
+   - `db-id` -- the canonical `:model/Database` id.
+   - `target` -- the transform's target map, with `:schema` and `:name` for the canonical
+     identifier the transform was configured to write to. Same shape `workspace-transform-target`
+     already passes around.
+
+   Resolution:
+   - From-side: a synthetic `:model/Database` + `:model/Table` shape is fed through
+     `spec-for-table` so `:db` and `:schema` slots are filled per the driver's
+     `qualified-name-components`.
+   - To-side: workspace output namespace comes from `ws/db-workspace-namespace`,
+     a `{:db ?, :schema ?}` map sourced from `config.yml`. The `:db` and
+     `:schema` slots both flow into the `TableRemapping` row's `to_db` /
+     `to_schema` columns - so cross-DB SQL Server / BigQuery workspaces are
+     now expressible end-to-end.
+
+   Returns the to-side as a denormalized `{:db :schema :name}` map (consumer
+   shape: `nil` for slots the driver doesn't fill, string otherwise). The
+   storage layer's `\"\"` sentinel never leaks above this boundary.
+
+   Throws when the database is not workspaced -- reaching this with a non-workspaced
+   db is a programming error; gate on [[ws/db-workspace-namespace]] first."
+  [db-id target]
+  (let [{:keys [from-spec to-spec]} (transform-target-specs db-id target)]
+    (add-mapping! db-id from-spec to-spec)
+    (spec->consumer-shape to-spec)))

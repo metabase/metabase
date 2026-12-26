@@ -1,7 +1,8 @@
-(ns ^:mb/driver-tests metabase-enterprise.transforms-inspector.lens-output-test
+(ns metabase-enterprise.transforms-inspector.lens-output-test
   "Tests for lens card output validation and trigger flow."
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.transforms-inspector.core]
    [metabase-enterprise.transforms-inspector.lens.core :as lens.core]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -12,6 +13,8 @@
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(comment metabase-enterprise.transforms-inspector.core/keep-me)
 
 ;;; -------------------------------------------------- Test context helpers --------------------------------------------------
 
@@ -31,7 +34,7 @@
 (defn- build-table-info
   "Build a table info map with fields from a real table."
   [table-id]
-  (let [table  (t2/select-one :model/Table table-id)
+  (let [table  (t2/select-one :model/Table :id table-id)
         fields (collect-field-metadata table-id)]
     {:table_id     table-id
      :table_name   (:name table)
@@ -85,12 +88,12 @@
                            :join-structure     join-structure}
      :visited-fields      {:all #{(mt/id :orders :product_id) (mt/id :products :id)}}
      :has-column-matches? true
-     :column-matches      [{:output-column  (:name (t2/select-one :model/Field (mt/id :products :price)))
-                            :output-field   {:name (:name (t2/select-one :model/Field (mt/id :products :price)))
+     :column-matches      [{:output-column  (:name (t2/select-one :model/Field :id (mt/id :products :price)))
+                            :output-field   {:name (:name (t2/select-one :model/Field :id (mt/id :products :price)))
                                              :id   (mt/id :products :price)
                                              :base_type :type/Float}
                             :input-columns  [{:source-table-id   (mt/id :orders)
-                                              :source-table-name (:name (t2/select-one :model/Table (mt/id :orders)))
+                                              :source-table-name (:name (t2/select-one :model/Table :id (mt/id :orders)))
                                               :name              "TOTAL"
                                               :id                (mt/id :orders :total)}]}]}))
 
@@ -117,7 +120,7 @@
 
 ;;; -------------------------------------------------- Generic Summary --------------------------------------------------
 
-(deftest generic-summary-cards-test
+(deftest ^:parallel ^:mb/driver-tests generic-summary-cards-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "generic-summary lens with simple query"
       (let [ctx  (build-simple-context)
@@ -146,7 +149,7 @@
 
 ;;; -------------------------------------------------- Join Analysis --------------------------------------------------
 
-(deftest join-analysis-cards-test
+(deftest ^:parallel ^:mb/driver-tests join-analysis-cards-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (let [ctx  (build-joined-context)
           lens (lens.core/make-lens :join-analysis ctx nil)]
@@ -180,7 +183,7 @@
       (testing "summary includes join count"
         (is (some #(= "Joins" (:label %)) (get-in lens [:summary :highlights])))))))
 
-(deftest join-analysis-triggers-test
+(deftest ^:parallel ^:mb/driver-tests join-analysis-triggers-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (let [ctx  (build-joined-context)
           lens (lens.core/make-lens :join-analysis ctx nil)]
@@ -205,7 +208,7 @@
 
 ;;; -------------------------------------------------- Column Comparison --------------------------------------------------
 
-(deftest column-comparison-cards-test
+(deftest ^:parallel ^:mb/driver-tests column-comparison-cards-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (let [ctx  (build-joined-context)
           lens (lens.core/make-lens :column-comparison ctx nil)]
@@ -228,7 +231,7 @@
 
 ;;; -------------------------------------------------- Unmatched Rows --------------------------------------------------
 
-(deftest unmatched-rows-cards-test
+(deftest ^:parallel ^:mb/driver-tests unmatched-rows-cards-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (let [ctx  (build-joined-context)
           lens (lens.core/make-lens :unmatched-rows ctx nil)]
@@ -267,7 +270,7 @@
         (doseq [card (:cards lens)]
           (is (seq (get-in card [:dataset_query :stages 0 :filters]))))))))
 
-(deftest unmatched-rows-with-params-test
+(deftest ^:parallel ^:mb/driver-tests unmatched-rows-with-params-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "params filter to specific join step"
       (let [ctx  (build-joined-context)
@@ -279,7 +282,7 @@
 
 ;;; -------------------------------------------------- Trigger Evaluation Flow --------------------------------------------------
 
-(deftest trigger-evaluation-flow-test
+(deftest ^:parallel ^:mb/driver-tests trigger-evaluation-flow-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "full flow: join-analysis triggers → evaluate → drill to unmatched-rows"
       (let [ctx  (build-joined-context)

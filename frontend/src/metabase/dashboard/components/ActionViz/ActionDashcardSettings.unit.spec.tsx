@@ -1,10 +1,18 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   setupActionsEndpoints,
   setupCardsEndpoints,
+  setupCollectionsEndpoints,
+  setupDatabasesEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
+import {
+  createMockDashboardState,
+  createMockState,
+  createMockStoreDashboard,
+} from "__support__/state";
 import {
   renderWithProviders,
   screen,
@@ -12,18 +20,28 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
-import type { WritebackParameter } from "metabase-types/api";
+import { useSelector } from "metabase/redux";
+import * as Urls from "metabase/urls";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type {
+  ActionDashboardCard,
+  WritebackParameter,
+} from "metabase-types/api";
 import {
   createMockActionDashboardCard,
   createMockActionParameter,
   createMockCard,
+  createMockCollection,
   createMockCollectionItem,
   createMockDashboard,
   createMockDashboardCard,
+  createMockDatabase,
   createMockFieldSettings,
   createMockImplicitCUDActions,
   createMockParameter,
   createMockQueryAction,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { ActionDashcardSettings } from "./ActionDashcardSettings";
@@ -66,6 +84,33 @@ const actions2 = [
 
 const implicitActions = createMockImplicitCUDActions(models[1].id, 123);
 
+const dataActionCollection = createMockCollection({
+  id: 50,
+  name: "Data Action Folder",
+  namespace: "data-actions",
+});
+
+const dataActions = [
+  createMockQueryAction({
+    id: 21,
+    name: "Data Action Root",
+    model_id: null,
+    parameters: [createActionParameter(4)],
+  }),
+  createMockQueryAction({
+    id: 22,
+    name: "Data Action In Folder",
+    model_id: null,
+    collection_id: dataActionCollection.id,
+  }),
+  createMockQueryAction({
+    id: 23,
+    name: "Data App Action",
+    model_id: null,
+    collection_id: 60,
+  }),
+];
+
 const dashcard = createMockDashboardCard();
 const actionDashcard = createMockActionDashboardCard({ id: 2 });
 const actionDashcardWithAction = createMockActionDashboardCard({
@@ -80,17 +125,36 @@ const dashboard = createMockDashboard({
 
 const DEFAULT_VALUE = "default value";
 
-const setup = (
-  options?: Partial<React.ComponentProps<typeof ActionDashcardSettings>>,
-) => {
-  const searchItems = models.map((model) =>
-    createMockCollectionItem({ ...model, model: "dataset" }),
-  );
+type SetupOpts = Partial<
+  React.ComponentProps<typeof ActionDashcardSettings>
+> & {
+  isAdmin?: boolean;
+  canWriteActions?: boolean;
+  hasActions?: boolean;
+};
+
+const setup = ({
+  isAdmin = true,
+  canWriteActions = true,
+  hasActions = true,
+  ...options
+}: SetupOpts = {}) => {
+  const searchItems = hasActions
+    ? models.map((model) =>
+        createMockCollectionItem({ ...model, model: "dataset" }),
+      )
+    : [];
+  const actions = hasActions
+    ? [...actions1, ...actions2, ...implicitActions, ...dataActions]
+    : [];
   const closeSpy = jest.fn();
 
   setupSearchEndpoints(searchItems);
   setupCardsEndpoints(models);
-  setupActionsEndpoints([...actions1, ...actions2, ...implicitActions]);
+  setupCollectionsEndpoints({ collections: [dataActionCollection] });
+  setupActionsEndpoints(
+    actions.map((action) => ({ ...action, can_write: canWriteActions })),
+  );
 
   renderWithProviders(
     <ActionDashcardSettings
@@ -99,12 +163,33 @@ const setup = (
       dashcard={actionDashcard}
       {...options}
     />,
+    {
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+      }),
+    },
   );
 
   return { closeSpy };
 };
 
 describe("ActionViz > ActionDashcardSettings", () => {
+  it("links admins to the data actions page when there are no actions", async () => {
+    setup({ hasActions: false });
+
+    expect(await screen.findByText("No actions found")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Create new action" }),
+    ).toHaveAttribute("href", Urls.dataStudioActions());
+  });
+
+  it("offers non-admins no link when there are no actions", async () => {
+    setup({ hasActions: false, isAdmin: false });
+
+    expect(await screen.findByText("No actions found")).toBeInTheDocument();
+    expect(screen.queryByText("Create new action")).not.toBeInTheDocument();
+  });
+
   describe.each([
     { required: true, mapped: true, hasDefaultValue: true },
     { required: true, mapped: true, hasDefaultValue: false },
@@ -159,9 +244,11 @@ describe("ActionViz > ActionDashcardSettings", () => {
           `parameter-form-section-${actionParameter1.id}`,
         );
 
-        await userEvent.click(within(formSection).getByTestId("select-button"));
+        await userEvent.click(
+          within(formSection).getByTestId("parameter-mapping-select"),
+        );
 
-        const popover = await screen.findByRole("tree");
+        const popover = await screen.findByRole("listbox");
 
         expect(
           within(popover).getByText(dashboardParameter.name),
@@ -209,9 +296,11 @@ describe("ActionViz > ActionDashcardSettings", () => {
           `parameter-form-section-${actionParameter1.id}`,
         );
 
-        await userEvent.click(within(formSection).getByTestId("select-button"));
+        await userEvent.click(
+          within(formSection).getByTestId("parameter-mapping-select"),
+        );
 
-        const popover = await screen.findByRole("tree");
+        const popover = await screen.findByRole("listbox");
 
         expect(
           within(popover).queryByText("Ask the user"),
@@ -268,9 +357,11 @@ describe("ActionViz > ActionDashcardSettings", () => {
         `parameter-form-section-${actionParameter1.id}`,
       );
 
-      await userEvent.click(within(formSection).getByTestId("select-button"));
+      await userEvent.click(
+        within(formSection).getByTestId("parameter-mapping-select"),
+      );
 
-      const popover = await screen.findByRole("tree");
+      const popover = await screen.findByRole("listbox");
 
       expect(within(popover).getByText("Select a value")).toBeInTheDocument();
       expect(within(popover).getByText(DEFAULT_VALUE)).toBeInTheDocument();
@@ -309,9 +400,11 @@ describe("ActionViz > ActionDashcardSettings", () => {
           `parameter-form-section-${actionParameter1.id}`,
         );
 
-        await userEvent.click(within(formSection).getByTestId("select-button"));
+        await userEvent.click(
+          within(formSection).getByTestId("parameter-mapping-select"),
+        );
 
-        const popover = await screen.findByRole("tree");
+        const popover = await screen.findByRole("listbox");
 
         expect(
           within(popover).queryByText("Ask the user"),
@@ -345,9 +438,11 @@ describe("ActionViz > ActionDashcardSettings", () => {
           `parameter-form-section-${actionParameter1.id}`,
         );
 
-        await userEvent.click(within(formSection).getByTestId("select-button"));
+        await userEvent.click(
+          within(formSection).getByTestId("parameter-mapping-select"),
+        );
 
-        const popover = await screen.findByRole("tree");
+        const popover = await screen.findByRole("listbox");
 
         expect(within(popover).getByText("Select a value")).toBeInTheDocument();
         expect(
@@ -407,9 +502,9 @@ describe("ActionViz > ActionDashcardSettings", () => {
         `parameter-form-section-${actionParameterRequired.id}`,
       );
 
-      expect(within(formSection).getByRole("button")).toHaveTextContent(
-        "Select a value",
-      );
+      expect(
+        within(formSection).getByTestId("parameter-mapping-select"),
+      ).toHaveValue("Select a value");
     });
   });
 
@@ -440,6 +535,31 @@ describe("ActionViz > ActionDashcardSettings", () => {
     await screen.findByText("Action Uno");
     expect(screen.getByText("Action Uno")).toBeInTheDocument();
     expect(screen.getByText("Action Dos")).toBeInTheDocument();
+  });
+
+  it("lists the data actions in their own section", async () => {
+    setup();
+
+    expect(await screen.findByText("Data actions")).toBeInTheDocument();
+    expect(screen.getByText("Data Action Root")).toBeInTheDocument();
+    expect(screen.getByText("Data Action In Folder")).toBeInTheDocument();
+    expect(screen.queryByText("Data App Action")).not.toBeInTheDocument();
+  });
+
+  it("shows the data action assigned to a dashcard as selected", async () => {
+    setup({
+      dashcard: createMockActionDashboardCard({
+        id: 4,
+        action: dataActions[0],
+      }),
+    });
+
+    expect(
+      await screen.findByTestId("action-item-Data Action Root"),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByText(/the values for 'Data Action Root'/i),
+    ).toBeInTheDocument();
   });
 
   it("shows the action assigned to a dashcard", async () => {
@@ -498,6 +618,24 @@ describe("ActionViz > ActionDashcardSettings", () => {
     expect(
       within(implicitAction).getByRole("button", { name: "pencil icon" }),
     ).toBeInTheDocument();
+  });
+
+  it("doesn't offer creating or editing actions to non-admins", async () => {
+    setup({
+      dashcard: actionDashcardWithAction,
+      isAdmin: false,
+      canWriteActions: false,
+    });
+
+    await waitForLoaderToBeRemoved();
+    const queryAction = await screen.findByTestId(
+      `action-item-${actions2[0].name}`,
+    );
+
+    expect(
+      within(queryAction).queryByRole("button", { name: "pencil icon" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Create new action")).not.toBeInTheDocument();
   });
 
   it("can close the modal with the done button", async () => {
@@ -560,3 +698,122 @@ function dashcardFactory({
 
   return () => dashcard;
 }
+
+describe("ActionViz > ActionDashcardSettings > inline action edit", () => {
+  const newScoreParameter = createMockActionParameter({
+    id: "new-score",
+    name: "New Score",
+    slug: "new_score",
+    type: "number/=",
+    target: ["variable", ["template-tag", "new_score"]],
+  });
+  const updateScoreAction = createMockQueryAction({
+    id: 21,
+    name: "Update Score",
+    model_id: models[1].id,
+    database_id: 1,
+    can_write: true,
+    dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+      query: "UPDATE scores SET score = {{new_score}}",
+    }),
+    parameters: [newScoreParameter],
+    visualization_settings: {
+      fields: {
+        [newScoreParameter.id]: createMockFieldSettings({
+          id: newScoreParameter.id,
+          fieldType: "number",
+          inputType: "number",
+          required: true,
+          hidden: false,
+        }),
+      },
+    },
+  });
+  const dashcardWithUpdateScore = createMockActionDashboardCard({
+    id: 5,
+    action: updateScoreAction,
+    parameter_mappings: [],
+  });
+
+  function StoreActionDashcardSettings() {
+    // The store only holds the action dashcard this test put there
+    const storeDashcard = useSelector(
+      (state) => state.dashboard.dashcards[dashcardWithUpdateScore.id],
+    ) as ActionDashboardCard;
+    return (
+      <ActionDashcardSettings
+        dashboard={dashboard}
+        dashcard={storeDashcard}
+        onClose={jest.fn()}
+      />
+    );
+  }
+
+  function setupInlineEdit() {
+    setupSearchEndpoints(
+      models.map((model) =>
+        createMockCollectionItem({ ...model, model: "dataset" }),
+      ),
+    );
+    setupCardsEndpoints(models);
+    setupCollectionsEndpoints({ collections: [] });
+    setupDatabasesEndpoints([
+      createMockDatabase({ settings: { "database-enable-actions": true } }),
+    ]);
+    setupActionsEndpoints([updateScoreAction]);
+    // Echo the edited action back, like the API does
+    fetchMock.modifyRoute(`action-${updateScoreAction.id}-put`, {
+      response: (call: { options: RequestInit }) => {
+        const edits: unknown = JSON.parse(String(call.options.body));
+        return typeof edits === "object"
+          ? { ...updateScoreAction, ...edits }
+          : updateScoreAction;
+      },
+    });
+
+    renderWithProviders(<StoreActionDashcardSettings />, {
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: true }),
+        dashboard: createMockDashboardState({
+          dashboardId: dashboard.id,
+          dashboards: {
+            [dashboard.id]: createMockStoreDashboard({
+              id: dashboard.id,
+              dashcards: [dashcardWithUpdateScore.id],
+            }),
+          },
+          dashcards: { [dashcardWithUpdateScore.id]: dashcardWithUpdateScore },
+        }),
+      }),
+    });
+  }
+
+  it("shows the updated action on the mapping form after hiding a required field", async () => {
+    setupInlineEdit();
+
+    const actionItem = await screen.findByTestId(
+      `action-item-${updateScoreAction.name}`,
+    );
+    expect(screen.queryByText("New Score: required")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+
+    await userEvent.click(
+      within(actionItem).getByRole("button", { name: "pencil icon" }),
+    );
+    const actionCreator = await screen.findByTestId("action-creator");
+    await userEvent.click(
+      await within(actionCreator).findByRole("checkbox", {
+        name: "Show field",
+      }),
+    );
+    await userEvent.click(
+      within(actionCreator).getByRole("button", { name: "Update" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("action-creator")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("New Score: required")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+  });
+});

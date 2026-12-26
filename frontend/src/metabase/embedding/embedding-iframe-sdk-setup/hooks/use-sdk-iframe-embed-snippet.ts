@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { useListEmbeddingThemesQuery } from "metabase/api/embedding-theme";
-import { useSetting } from "metabase/common/hooks";
+import { useSetting } from "metabase/settings";
 
 import { useSdkIframeEmbedSetupContext } from "../context";
 import { getDerivedDefaultColorsForEmbedFlow } from "../utils/derived-colors-for-embed-flow";
@@ -11,12 +11,8 @@ import { resolveSavedTheme } from "../utils/resolve-saved-theme";
 export function useSdkIframeEmbedSnippet() {
   const instanceUrl = useSetting("site-url");
   const applicationColors = useSetting("application-colors");
-  const {
-    isSimpleEmbedFeatureAvailable,
-    settings,
-    experience,
-    guestEmbedSignedTokenForSnippet,
-  } = useSdkIframeEmbedSetupContext();
+  const { isSimpleEmbedFeatureAvailable, settings, experience } =
+    useSdkIframeEmbedSetupContext();
   const { data: savedThemes } = useListEmbeddingThemesQuery();
 
   return useMemo(() => {
@@ -40,7 +36,6 @@ export function useSdkIframeEmbedSnippet() {
       settings: { ...settings, theme: derivedTheme },
       instanceUrl,
       experience,
-      guestEmbedSignedTokenForSnippet,
     });
   }, [
     settings,
@@ -49,6 +44,5 @@ export function useSdkIframeEmbedSnippet() {
     instanceUrl,
     experience,
     isSimpleEmbedFeatureAvailable,
-    guestEmbedSignedTokenForSnippet,
   ]);
 }

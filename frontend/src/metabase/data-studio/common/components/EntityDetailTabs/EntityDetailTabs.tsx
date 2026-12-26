@@ -1,17 +1,18 @@
 import { t } from "ttag";
 
 import {
-  type PaneHeaderTab,
-  PaneHeaderTabs,
-} from "metabase/data-studio/common/components/PaneHeader";
-import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
-import { useSelector } from "metabase/redux";
-import { getLocation } from "metabase/selectors/routing";
+  type PillTab,
+  PillTabNavigation,
+} from "metabase/common/components/PillTabNavigation";
+import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import { useLocation } from "metabase/router";
+import * as Urls from "metabase/urls";
 
 export type EntityDetailTabUrls = {
   definition: string;
   revisions: string;
   dependencies: string;
+  tests?: string;
 };
 
 type EntityDetailTabsProps = {
@@ -19,9 +20,9 @@ type EntityDetailTabsProps = {
 };
 
 export function EntityDetailTabs({ urls }: EntityDetailTabsProps) {
-  const location = useSelector(getLocation);
+  const location = useLocation();
 
-  const tabs: PaneHeaderTab[] = [
+  const tabs: PillTab[] = [
     {
       label: t`Definition`,
       to: urls.definition,
@@ -29,17 +30,31 @@ export function EntityDetailTabs({ urls }: EntityDetailTabsProps) {
     {
       label: t`Revision history`,
       to: urls.revisions,
-      isSelected: location.pathname.startsWith(urls.revisions),
+      isSelected: Urls.stripSlugs(location.pathname).startsWith(
+        Urls.stripSlugs(urls.revisions),
+      ),
     },
   ];
+
+  if (PLUGIN_DATA_TESTING.isEnabled && urls.tests) {
+    tabs.push({
+      label: t`Tests`,
+      to: urls.tests,
+      isSelected: Urls.stripSlugs(location.pathname).startsWith(
+        Urls.stripSlugs(urls.tests),
+      ),
+    });
+  }
 
   if (PLUGIN_DEPENDENCIES.isEnabled) {
     tabs.push({
       label: t`Dependencies`,
       to: urls.dependencies,
-      isSelected: location.pathname.startsWith(urls.dependencies),
+      isSelected: Urls.stripSlugs(location.pathname).startsWith(
+        Urls.stripSlugs(urls.dependencies),
+      ),
     });
   }
 
-  return <PaneHeaderTabs tabs={tabs} />;
+  return <PillTabNavigation tabs={tabs} />;
 }

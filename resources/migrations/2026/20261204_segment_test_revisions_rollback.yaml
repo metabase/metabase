@@ -1,0 +1,16 @@
+## A downgrade that drops segment_test also deletes the revisions of segment tests. The segment_test changeset has
+## shipped, so its own rollback cannot change; this changeset does nothing on upgrade, and its rollback runs just before
+## that of segment_test on a downgrade past both. Without it, a test created after a later upgrade, whose id matches a
+## dropped one, would list the dropped test's revisions.
+
+databaseChangeLog:
+  - changeSet:
+      id: udzfnb
+      author: galdre
+      comment: Delete the revisions of segment tests when a downgrade drops segment_test
+      changes:
+        - empty: {}
+      rollback:
+        - delete:
+            tableName: revision
+            where: model = 'SegmentTest'

@@ -2,15 +2,16 @@ import { useCallback, useEffect, useState } from "react";
 import { usePrevious, useUnmount } from "react-use";
 
 import { useSdkDispatch, useSdkStore } from "embedding-sdk-bundle/store";
+import { cancelFetchDashboardCardData } from "metabase/dashboard/actions/data-fetching";
 import { getNewCardUrl } from "metabase/dashboard/actions/getNewCardUrl";
 import type { NavigateToNewCardFromDashboardOpts } from "metabase/dashboard/components/DashCard/types";
+import { selectQuestionFromCardBuilder } from "metabase/metadata-store";
+import { navigateBackToDashboard } from "metabase/query_builder";
 import {
   NAVIGATE_TO_NEW_CARD,
   reset as dashboardReset,
 } from "metabase/redux/dashboard";
-import { navigateBackToDashboard } from "metabase/redux/query-builder";
 import type { StoreDashboard } from "metabase/redux/store";
-import { getMetadata } from "metabase/selectors/metadata";
 import * as Urls from "metabase/urls";
 import { isJWT } from "metabase/utils/jwt";
 import { parseNumber } from "metabase/utils/number";
@@ -34,6 +35,7 @@ export const useCommonDashboardParams = ({
   const previousDashboardId = usePrevious(dashboardId);
 
   useUnmount(() => {
+    dispatch(cancelFetchDashboardCardData());
     dispatch(dashboardReset()); // reset "isNavigatingBackToDashboard" state
   });
 
@@ -52,7 +54,7 @@ export const useCommonDashboardParams = ({
       objectId,
     }: NavigateToNewCardFromDashboardOpts) => {
       const state = store.getState();
-      const metadata = getMetadata(state);
+      const buildQuestion = selectQuestionFromCardBuilder(state);
       const { dashboards, parameterValues } = state.dashboard;
 
       if (dashboardId === null) {
@@ -63,11 +65,12 @@ export const useCommonDashboardParams = ({
 
       if (dashboard) {
         const url = getNewCardUrl({
-          metadata,
+          buildQuestion,
           dashboard,
           parameterValues,
           nextCard,
           previousCard,
+          // Unjustified type cast. FIXME
           dashcard: dashcard as QuestionDashboardCard,
           objectId,
         });

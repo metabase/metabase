@@ -207,8 +207,9 @@
                    :dimension (dimension-ref-or-expression dimension-ref)
                    :value     value
                    :unit      (keyword unit)}
-            offset-value (assoc :offset-value offset-value
-                                :offset-unit (keyword offset-unit))))
+            offset-value            (assoc :offset-value offset-value
+                                           :offset-unit (keyword offset-unit))
+            (:include-current opts) (assoc :include-current true)))
 
         :else
         (throw (ex-info "Unsupported filter operator" {:operator operator :clause mbql-clause}))))))
@@ -248,6 +249,13 @@
   (fn [agg-type _mbql-clause] agg-type)
   :hierarchy #'mbql-agg-hierarchy)
 
+(defn- field-ref->column-node
+  "Build an AST column node from a simple [:field opts id] ref, preserving
+  `:source-field` so implicit-join metrics compile to queries the QP can resolve."
+  [[_field opts field-id]]
+  (cond-> (column-node field-id)
+    (:source-field opts) (assoc :source-field (:source-field opts))))
+
 (defmethod mbql-aggregation->node* :count
   [_ mbql-clause]
   (let [[_agg-type _opts & args] mbql-clause
@@ -256,8 +264,7 @@
       {:node/type :aggregation/count}
       (if (simple-field-ref? first-arg)
         {:node/type :aggregation/count
-         :column    (let [[_field _opts field-id] first-arg]
-                      (column-node field-id))}
+         :column    (field-ref->column-node first-arg)}
         {:node/type :aggregation/mbql
          :clause    mbql-clause}))))
 
@@ -267,8 +274,7 @@
         first-arg (first args)]
     (if (simple-field-ref? first-arg)
       {:node/type (keyword "aggregation" (name agg-type))
-       :column    (let [[_field _opts field-id] first-arg]
-                    (column-node field-id))}
+       :column    (field-ref->column-node first-arg)}
       {:node/type :aggregation/mbql
        :clause    mbql-clause})))
 
@@ -431,7 +437,7 @@
 
     :else
     (let [op       (arithmetic-operator expression)
-          children (drop 2 expression)]
+          children (perf/dropv 2 expression)]
       {:node/type :expression/arithmetic
        :operator  op
        :children  (perf/mapv #(build-expression-ast % metadata-provider filters projections) children)})))

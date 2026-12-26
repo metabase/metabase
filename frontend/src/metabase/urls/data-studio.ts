@@ -1,5 +1,7 @@
 import type {
+  ActionTestId,
   CardId,
+  CardTestId,
   CollectionId,
   DatabaseId,
   ErdParams,
@@ -9,7 +11,18 @@ import type {
   SchemaName,
   SegmentId,
   TableId,
+  TestFixtureId,
+  TestSuiteId,
+  TestSuiteRunId,
+  WritebackActionId,
 } from "metabase-types/api";
+
+import {
+  type DataTestRunListParams,
+  dataTestRun,
+  dataTestRuns,
+} from "./data-testing";
+import { appendNameSlug } from "./utils";
 
 const ROOT_URL = "/data-studio";
 
@@ -39,6 +52,7 @@ export function isDataStudioTableMetadataTab(
   tab: unknown,
 ): tab is DataStudioTableMetadataTab {
   return DATA_STUDIO_TABLE_METADATA_TABS.includes(
+    // Unjustified type cast. FIXME
     tab as DataStudioTableMetadataTab,
   );
 }
@@ -53,6 +67,10 @@ type DataStudioDataParams = {
 
 export function dataStudio() {
   return ROOT_URL;
+}
+
+export function dataStudioGuide() {
+  return `${ROOT_URL}/guide`;
 }
 
 export function dataStudioData({
@@ -88,16 +106,31 @@ export function dataStudioData({
   return parts.join("/");
 }
 
-export function dataStudioLibrary({
-  expandedIds,
-}: { expandedIds?: CollectionId[] } = {}) {
-  let query = "";
-  if (expandedIds?.length) {
-    const params = new URLSearchParams();
-    expandedIds.forEach((id) => params.append("expandedId", String(id)));
-    query = `?${params.toString()}`;
+type ExpandedIdsParams = { expandedIds?: CollectionId[] };
+
+function getExpandedIdsQueryString({ expandedIds }: ExpandedIdsParams) {
+  if (!expandedIds?.length) {
+    return "";
   }
-  return `${ROOT_URL}/library${query}`;
+  const params = new URLSearchParams();
+  expandedIds.forEach((id) => params.append("expandedId", String(id)));
+  return `?${params.toString()}`;
+}
+
+export function dataStudioLibrary(params: ExpandedIdsParams = {}) {
+  return `${ROOT_URL}/library${getExpandedIdsQueryString(params)}`;
+}
+
+export function dataStudioSnippets(params: ExpandedIdsParams = {}) {
+  return `${ROOT_URL}/snippets${getExpandedIdsQueryString(params)}`;
+}
+
+export function dataStudioActions(params: ExpandedIdsParams = {}) {
+  return `${ROOT_URL}/actions${getExpandedIdsQueryString(params)}`;
+}
+
+export function dataStudioWorktrees() {
+  return `${ROOT_URL}/worktrees`;
 }
 
 export function dataStudioTable(tableId: TableId) {
@@ -121,25 +154,52 @@ export function dataStudioPublishedTableSegmentNew(tableId: TableId) {
   return `${dataStudioTableSegments(tableId)}/new`;
 }
 
+export type DataStudioPublishedTableSegmentUrlOpts = {
+  id: SegmentId;
+  name?: string;
+};
+
 export function dataStudioPublishedTableSegment(
   tableId: TableId,
-  segmentId: SegmentId,
+  { id, name }: DataStudioPublishedTableSegmentUrlOpts,
 ) {
-  return `${dataStudioTableSegments(tableId)}/${segmentId}`;
+  return `${dataStudioTableSegments(tableId)}/${appendNameSlug(id, name)}`;
 }
+
+export type DataStudioPublishedTableSegmentRevisionsUrlOpts = {
+  id: SegmentId;
+  name?: string;
+};
 
 export function dataStudioPublishedTableSegmentRevisions(
   tableId: TableId,
-  segmentId: SegmentId,
+  { id, name }: DataStudioPublishedTableSegmentRevisionsUrlOpts,
 ) {
-  return `${dataStudioPublishedTableSegment(tableId, segmentId)}/revisions`;
+  return `${dataStudioPublishedTableSegment(tableId, { id, name })}/revisions`;
 }
+
+export type DataStudioPublishedTableSegmentDependenciesUrlOpts = {
+  id: SegmentId;
+  name?: string;
+};
 
 export function dataStudioPublishedTableSegmentDependencies(
   tableId: TableId,
-  segmentId: SegmentId,
+  { id, name }: DataStudioPublishedTableSegmentDependenciesUrlOpts,
 ) {
-  return `${dataStudioPublishedTableSegment(tableId, segmentId)}/dependencies`;
+  return `${dataStudioPublishedTableSegment(tableId, { id, name })}/dependencies`;
+}
+
+export type DataStudioPublishedTableSegmentTestListUrlOpts = {
+  id: SegmentId;
+  name?: string;
+};
+
+export function dataStudioPublishedTableSegmentTestList(
+  tableId: TableId,
+  { id, name }: DataStudioPublishedTableSegmentTestListUrlOpts,
+) {
+  return `${dataStudioPublishedTableSegment(tableId, { id, name })}/tests`;
 }
 
 type DataModelSegmentParams = {
@@ -147,6 +207,7 @@ type DataModelSegmentParams = {
   schemaName: SchemaName;
   tableId: TableId;
   segmentId: SegmentId;
+  segmentName?: string;
 };
 
 export function dataStudioDataModelSegment({
@@ -154,8 +215,9 @@ export function dataStudioDataModelSegment({
   schemaName,
   tableId,
   segmentId,
+  segmentName,
 }: DataModelSegmentParams) {
-  return `${dataStudioData({ databaseId, schemaName, tableId, tab: "segments" })}/${segmentId}`;
+  return `${dataStudioData({ databaseId, schemaName, tableId, tab: "segments" })}/${appendNameSlug(segmentId, segmentName)}`;
 }
 
 export function dataStudioDataModelSegmentRevisions(
@@ -170,11 +232,17 @@ export function dataStudioDataModelSegmentDependencies(
   return `${dataStudioDataModelSegment(params)}/dependencies`;
 }
 
+export function dataStudioDataModelSegmentTestList(
+  params: DataModelSegmentParams,
+) {
+  return `${dataStudioDataModelSegment(params)}/tests`;
+}
+
 export function newDataStudioDataModelSegment({
   databaseId,
   schemaName,
   tableId,
-}: Omit<DataModelSegmentParams, "segmentId">) {
+}: Omit<DataModelSegmentParams, "segmentId" | "segmentName">) {
   return `${dataStudioData({ databaseId, schemaName, tableId, tab: "segments" })}/new`;
 }
 
@@ -186,18 +254,28 @@ export function dataStudioPublishedTableMeasureNew(tableId: TableId) {
   return `${dataStudioTableMeasures(tableId)}/new`;
 }
 
+export type DataStudioPublishedTableMeasureUrlOpts = {
+  id: MeasureId;
+  name?: string;
+};
+
 export function dataStudioPublishedTableMeasure(
   tableId: TableId,
-  measureId: MeasureId,
+  { id, name }: DataStudioPublishedTableMeasureUrlOpts,
 ) {
-  return `${dataStudioTableMeasures(tableId)}/${measureId}`;
+  return `${dataStudioTableMeasures(tableId)}/${appendNameSlug(id, name)}`;
 }
+
+export type DataStudioPublishedTableMeasureDependenciesUrlOpts = {
+  id: MeasureId;
+  name?: string;
+};
 
 export function dataStudioPublishedTableMeasureDependencies(
   tableId: TableId,
-  measureId: MeasureId,
+  { id, name }: DataStudioPublishedTableMeasureDependenciesUrlOpts,
 ) {
-  return `${dataStudioPublishedTableMeasure(tableId, measureId)}/dependencies`;
+  return `${dataStudioPublishedTableMeasure(tableId, { id, name })}/dependencies`;
 }
 
 type DataModelMeasureParams = {
@@ -205,6 +283,7 @@ type DataModelMeasureParams = {
   schemaName: SchemaName;
   tableId: TableId;
   measureId: MeasureId;
+  measureName?: string;
 };
 
 export function dataStudioDataModelMeasure({
@@ -212,8 +291,9 @@ export function dataStudioDataModelMeasure({
   schemaName,
   tableId,
   measureId,
+  measureName,
 }: DataModelMeasureParams) {
-  return `${dataStudioData({ databaseId, schemaName, tableId, tab: "measures" })}/${measureId}`;
+  return `${dataStudioData({ databaseId, schemaName, tableId, tab: "measures" })}/${appendNameSlug(measureId, measureName)}`;
 }
 
 export function dataStudioDataModelMeasureDependencies(
@@ -228,18 +308,23 @@ export function dataStudioDataModelMeasureRevisions(
   return `${dataStudioDataModelMeasure(params)}/revisions`;
 }
 
+export type DataStudioPublishedTableMeasureRevisionsUrlOpts = {
+  id: MeasureId;
+  name?: string;
+};
+
 export function dataStudioPublishedTableMeasureRevisions(
   tableId: TableId,
-  measureId: MeasureId,
+  { id, name }: DataStudioPublishedTableMeasureRevisionsUrlOpts,
 ) {
-  return `${dataStudioPublishedTableMeasure(tableId, measureId)}/revisions`;
+  return `${dataStudioPublishedTableMeasure(tableId, { id, name })}/revisions`;
 }
 
 export function newDataStudioDataModelMeasure({
   databaseId,
   schemaName,
   tableId,
-}: Omit<DataModelMeasureParams, "measureId">) {
+}: Omit<DataModelMeasureParams, "measureId" | "measureName">) {
   return `${dataStudioData({ databaseId, schemaName, tableId, tab: "measures" })}/new`;
 }
 
@@ -251,24 +336,110 @@ export function newDataStudioMetric(params: NewDataStudioMetricProps = {}) {
   return `${dataStudioLibrary()}/metrics/new${getQueryString(params)}`;
 }
 
-export function dataStudioMetric(cardId: CardId) {
-  return `${dataStudioLibrary()}/metrics/${cardId}`;
+export type DataStudioMetricUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetric({ id, name }: DataStudioMetricUrlOpts) {
+  return `${dataStudioLibrary()}/metrics/${appendNameSlug(id, name)}`;
 }
 
-export function dataStudioMetricOverview(cardId: CardId) {
-  return `${dataStudioMetric(cardId)}/overview`;
+export type DataStudioMetricOverviewUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetricOverview({
+  id,
+  name,
+}: DataStudioMetricOverviewUrlOpts) {
+  return `${dataStudioMetric({ id, name })}/overview`;
 }
 
-export function dataStudioMetricQuery(cardId: CardId) {
-  return `${dataStudioMetric(cardId)}/query`;
+export type DataStudioMetricQueryUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetricQuery({
+  id,
+  name,
+}: DataStudioMetricQueryUrlOpts) {
+  return `${dataStudioMetric({ id, name })}/query`;
 }
 
-export function dataStudioMetricDependencies(cardId: CardId) {
-  return `${dataStudioMetric(cardId)}/dependencies`;
+export type DataStudioMetricDimensionsUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetricDimensions({
+  id,
+  name,
+}: DataStudioMetricDimensionsUrlOpts) {
+  return `${dataStudioMetric({ id, name })}/dimensions`;
 }
 
-export function dataStudioMetricHistory(cardId: CardId) {
-  return `${dataStudioMetric(cardId)}/history`;
+export type DataStudioMetricDependenciesUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetricDependencies({
+  id,
+  name,
+}: DataStudioMetricDependenciesUrlOpts) {
+  return `${dataStudioMetric({ id, name })}/dependencies`;
+}
+
+export type DataStudioMetricHistoryUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetricHistory({
+  id,
+  name,
+}: DataStudioMetricHistoryUrlOpts) {
+  return `${dataStudioMetric({ id, name })}/history`;
+}
+
+export type DataStudioMetricTestListUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetricTestList({
+  id,
+  name,
+}: DataStudioMetricTestListUrlOpts) {
+  return `${dataStudioMetric({ id, name })}/tests`;
+}
+
+export type DataStudioMetricTestUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetricTest(
+  { id, name }: DataStudioMetricTestUrlOpts,
+  testId: CardTestId,
+) {
+  return `${dataStudioMetricTestList({ id, name })}/${testId}`;
+}
+
+export type DataStudioMetricTestRunsUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioMetricTestRuns(
+  { id, name }: DataStudioMetricTestRunsUrlOpts,
+  testId: CardTestId,
+  params?: DataTestRunListParams,
+) {
+  return dataTestRuns(dataStudioMetricTest({ id, name }, testId), params);
 }
 
 type DataStudioSchemaViewerParams = {
@@ -316,26 +487,223 @@ export function dataStudioGlossary() {
   return `${dataStudio()}/glossary`;
 }
 
+export function dataStudioTestFixtures() {
+  return `${dataStudio()}/test-fixtures`;
+}
+
+export type DataStudioTestFixtureUrlOpts = {
+  id: TestFixtureId;
+  name?: string;
+};
+
+export function dataStudioTestFixture({
+  id,
+  name,
+}: DataStudioTestFixtureUrlOpts) {
+  return `${dataStudioTestFixtures()}/${appendNameSlug(id, name)}`;
+}
+
+export type DataStudioTestFixtureTestsUrlOpts = {
+  id: TestFixtureId;
+  name?: string;
+};
+
+export function dataStudioTestFixtureTests({
+  id,
+  name,
+}: DataStudioTestFixtureTestsUrlOpts) {
+  return `${dataStudioTestFixture({ id, name })}/tests`;
+}
+
 export function dataStudioGitSync() {
   return `${dataStudio()}/git-sync`;
 }
 
-export function dataStudioSnippet(snippetId: NativeQuerySnippetId) {
-  return `${dataStudioLibrary()}/snippets/${snippetId}`;
+export type DataStudioSnippetUrlOpts = {
+  id: NativeQuerySnippetId;
+  name?: string;
+};
+
+export function dataStudioSnippet({ id, name }: DataStudioSnippetUrlOpts) {
+  return `${dataStudioSnippets()}/${appendNameSlug(id, name)}`;
 }
 
-export function dataStudioSnippetDependencies(snippetId: NativeQuerySnippetId) {
-  return `${dataStudioSnippet(snippetId)}/dependencies`;
+export type DataStudioSnippetDependenciesUrlOpts = {
+  id: NativeQuerySnippetId;
+  name?: string;
+};
+
+export function dataStudioSnippetDependencies({
+  id,
+  name,
+}: DataStudioSnippetDependenciesUrlOpts) {
+  return `${dataStudioSnippet({ id, name })}/dependencies`;
 }
 
 export function newDataStudioSnippet() {
-  return `${dataStudioLibrary()}/snippets/new`;
+  return `${dataStudioSnippets()}/new`;
 }
 
 export function dataStudioArchivedSnippets() {
-  return `${dataStudioLibrary()}/snippets/archived`;
+  return `${dataStudioSnippets()}/archived`;
 }
 
-export function dataStudioSegment(segmentId: SegmentId) {
-  return `${dataStudioLibrary()}/segments/${segmentId}`;
+export type DataStudioActionUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioAction({ id, name }: DataStudioActionUrlOpts) {
+  return `${dataStudioActions()}/${appendNameSlug(id, name)}`;
+}
+
+export type DataStudioActionEditUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioActionEdit({
+  id,
+  name,
+}: DataStudioActionEditUrlOpts) {
+  return `${dataStudioAction({ id, name })}/edit`;
+}
+
+export type DataStudioActionFieldsUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioActionFields(
+  { id, name }: DataStudioActionFieldsUrlOpts,
+  fieldId?: string,
+) {
+  const fieldsUrl = `${dataStudioAction({ id, name })}/fields`;
+  return fieldId != null
+    ? `${fieldsUrl}/${encodeURIComponent(fieldId)}`
+    : fieldsUrl;
+}
+
+export type DataStudioActionDependenciesUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioActionDependencies({
+  id,
+  name,
+}: DataStudioActionDependenciesUrlOpts) {
+  return `${dataStudioAction({ id, name })}/dependencies`;
+}
+
+export type DataStudioActionRunUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioActionRun({ id, name }: DataStudioActionRunUrlOpts) {
+  return `${dataStudioAction({ id, name })}/run`;
+}
+
+export type DataStudioActionSettingsUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioActionSettings({
+  id,
+  name,
+}: DataStudioActionSettingsUrlOpts) {
+  return `${dataStudioAction({ id, name })}/settings`;
+}
+
+export type DataStudioActionTestListUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioActionTestList({
+  id,
+  name,
+}: DataStudioActionTestListUrlOpts) {
+  return `${dataStudioAction({ id, name })}/tests`;
+}
+
+export type DataStudioActionTestUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioActionTest(
+  { id, name }: DataStudioActionTestUrlOpts,
+  testId: ActionTestId,
+) {
+  return `${dataStudioActionTestList({ id, name })}/${testId}`;
+}
+
+export type DataStudioActionTestRunsUrlOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
+export function dataStudioActionTestRuns(
+  { id, name }: DataStudioActionTestRunsUrlOpts,
+  testId: ActionTestId,
+  params?: DataTestRunListParams,
+) {
+  return dataTestRuns(dataStudioActionTest({ id, name }, testId), params);
+}
+
+export function newDataStudioAction() {
+  return `${dataStudioActions()}/new`;
+}
+
+export function newDataStudioImplicitAction(tableId: TableId) {
+  return `${newDataStudioAction()}?table=${tableId}`;
+}
+
+export type DataStudioMigrateModelActionsParams = {
+  actionId?: WritebackActionId;
+};
+
+export function dataStudioMigrateModelActions({
+  actionId,
+}: DataStudioMigrateModelActionsParams = {}) {
+  const searchParams = new URLSearchParams();
+  if (actionId != null) {
+    searchParams.set("action-id", String(actionId));
+  }
+  const queryString = searchParams.toString();
+  const search = queryString.length > 0 ? `?${queryString}` : "";
+  return `${dataStudioActions()}/tools/migrate-model-actions${search}`;
+}
+
+export function dataStudioArchivedActions() {
+  return `${dataStudioActions()}/archived`;
+}
+
+export function dataStudioSettings() {
+  return `${dataStudio()}/settings`;
+}
+
+export function dataStudioTestSuites() {
+  return `${ROOT_URL}/test-suites`;
+}
+
+export function dataStudioTestSuite(suiteId: TestSuiteId) {
+  return `${dataStudioTestSuites()}/${suiteId}`;
+}
+
+export function dataStudioTestSuiteRuns(
+  suiteId: TestSuiteId,
+  params?: Pick<DataTestRunListParams, "page">,
+) {
+  return dataTestRuns(dataStudioTestSuite(suiteId), params);
+}
+
+export function dataStudioTestSuiteRun(
+  suiteId: TestSuiteId,
+  runId: TestSuiteRunId,
+) {
+  return dataTestRun(dataStudioTestSuite(suiteId), runId);
 }

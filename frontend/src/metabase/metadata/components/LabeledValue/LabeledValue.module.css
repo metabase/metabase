@@ -1,0 +1,13 @@
+.badge {
+  height: auto;
+  min-height: var(--badge-height);
+  /* Badge sets line-height to its height, which spaces wrapped lines too far apart */
+  line-height: 1.25;
+}
+
+/* override Badge's single-line ellipsis truncation */
+.badgeLabel {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}

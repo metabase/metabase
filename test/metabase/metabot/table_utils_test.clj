@@ -88,9 +88,9 @@
 (deftest database-tables-test
   (testing "database-tables function"
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table    {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true, :visibility_type nil}
-                   :model/Table    {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true, :visibility_type nil}
-                   :model/Table    {} {:db_id db-id, :name "products", :schema "private", :active true, :visibility_type nil}
+                   :model/Table    {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true}
+                   :model/Table    {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true}
+                   :model/Table    {} {:db_id db-id, :name "products", :schema "private", :active true}
                    :model/Field    {} {:table_id table1-id, :name "id", :database_type "INTEGER"}
                    :model/Field    {} {:table_id table1-id, :name "name", :database_type "VARCHAR"}
                    :model/Field    {} {:table_id table2-id, :name "id", :database_type "INTEGER"}
@@ -124,9 +124,9 @@
 (deftest find-matching-tables-test
   (testing "find-matching-tables function"
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table    {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true, :visibility_type nil}
-                   :model/Table    {} {:db_id db-id, :name "user_profiles", :schema "public", :active true, :visibility_type nil}
-                   :model/Table    {} {:db_id db-id, :name "orders", :schema "public", :active true, :visibility_type nil}]
+                   :model/Table    {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true}
+                   :model/Table    {} {:db_id db-id, :name "user_profiles", :schema "public", :active true}
+                   :model/Table    {} {:db_id db-id, :name "orders", :schema "public", :active true}]
       (testing "finds tables with similar names"
         (mt/with-current-user (mt/user->id :crowberto)
           (let [unrecognized [{:name "user" :schema "public"}]  ; similar to "users"
@@ -151,9 +151,9 @@
 (deftest used-tables-test
   (testing "used-tables function"
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table    {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true, :visibility_type nil}
-                   :model/Table    {} {:db_id db-id, :name "orders", :schema "public", :active true, :visibility_type nil}
-                   :model/Table    {inactive-id :id} {:db_id db-id, :name "inactive_users", :schema "public", :active false, :visibility_type nil}]
+                   :model/Table    {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true}
+                   :model/Table    {} {:db_id db-id, :name "orders", :schema "public", :active true}
+                   :model/Table    {inactive-id :id} {:db_id db-id, :name "inactive_users", :schema "public", :active false}]
       (testing "handles query with recognized tables"
         (mt/with-current-user (mt/user->id :crowberto)
           ;; Mock query analyzer result with recognized table
@@ -207,31 +207,31 @@
   (testing "used-tables-from-ids function"
     (mt/with-temp [:model/Database {db-id :id} {}
                    :model/Database {other-db-id :id} {}
-                   :model/Table {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table3-id :id} {:db_id db-id, :name "products", :schema "inventory", :active true, :visibility_type nil}
-                   :model/Table {inactive-id :id} {:db_id db-id, :name "old_data", :schema "public", :active false, :visibility_type nil}
-                   :model/Table {hidden-id :id} {:db_id db-id, :name "sensitive", :schema "public", :active true, :visibility_type :hidden}
-                   :model/Table {other-db-table-id :id} {:db_id other-db-id, :name "other_table", :schema "public", :active true, :visibility_type nil}]
+                   :model/Table {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true}
+                   :model/Table {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true}
+                   :model/Table {table3-id :id} {:db_id db-id, :name "products", :schema "inventory", :active true}
+                   :model/Table {inactive-id :id} {:db_id db-id, :name "old_data", :schema "public", :active false}
+                   :model/Table {hidden-id :id} {:db_id db-id, :name "sensitive", :schema "public", :active true, :data_layer :hidden}
+                   :model/Table {other-db-table-id :id} {:db_id other-db-id, :name "other_table", :schema "public", :active true}]
       (testing "returns tables with correct structure for valid table-ids"
         (mt/with-current-user (mt/user->id :crowberto)
-          (is (= #{{:id table1-id :name "users" :schema "public"}
-                   {:id table3-id :name "products" :schema "inventory"}}
+          (is (= #{{:id table1-id :name "users" :schema "public" :description nil}
+                   {:id table3-id :name "products" :schema "inventory" :description nil}}
                  (set (table-utils/used-tables-from-ids db-id [table1-id table3-id]))))))
       (testing "handles empty table-ids collection"
         (mt/with-current-user (mt/user->id :crowberto)
           (is (empty? (table-utils/used-tables-from-ids db-id [])))))
       (testing "filters by database-id"
         (mt/with-current-user (mt/user->id :crowberto)
-          (is (= [{:id table1-id :name "users" :schema "public"}]
+          (is (= [{:id table1-id :name "users" :schema "public" :description nil}]
                  (table-utils/used-tables-from-ids db-id [table1-id other-db-table-id])))))
       (testing "filters out inactive tables"
         (mt/with-current-user (mt/user->id :crowberto)
-          (is (= [{:id table1-id :name "users" :schema "public"}]
+          (is (= [{:id table1-id :name "users" :schema "public" :description nil}]
                  (table-utils/used-tables-from-ids db-id [table1-id inactive-id])))))
       (testing "filters out hidden tables"
         (mt/with-current-user (mt/user->id :crowberto)
-          (is (= [{:id table1-id :name "users" :schema "public"}]
+          (is (= [{:id table1-id :name "users" :schema "public" :description nil}]
                  (table-utils/used-tables-from-ids db-id [table1-id hidden-id])))))
       (testing "handles non-existent table-ids"
         (mt/with-current-user (mt/user->id :crowberto)
@@ -240,8 +240,8 @@
       (testing "handles mix of valid and invalid table-ids"
         (mt/with-current-user (mt/user->id :crowberto)
           (let [fake-id 999999]
-            (is (= #{{:id table1-id :name "users" :schema "public"}
-                     {:id table2-id :name "orders" :schema "public"}}
+            (is (= #{{:id table1-id :name "users" :schema "public" :description nil}
+                     {:id table2-id :name "orders" :schema "public" :description nil}}
                    (set (table-utils/used-tables-from-ids db-id [table1-id fake-id table2-id]))))))))))
 
 ;; ======================================
@@ -279,77 +279,20 @@
         (is (thrown? Exception (table-utils/used-tables query))))))
   (testing "database-tables with inactive tables"
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table    {} {:db_id db-id, :name "active_table", :active true, :visibility_type nil}
-                   :model/Table    {} {:db_id db-id, :name "inactive_table", :active false, :visibility_type nil}]
+                   :model/Table    {} {:db_id db-id, :name "active_table", :active true}
+                   :model/Table    {} {:db_id db-id, :name "inactive_table", :active false}]
       (mt/with-current-user (mt/user->id :crowberto)
         (let [tables (table-utils/database-tables db-id)]
           (is (every? #(not= "inactive_table" (:name %)) tables))
           (is (some #(= "active_table" (:name %)) tables))))))
   (testing "database-tables with hidden tables"
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table    {} {:db_id db-id, :name "visible_table", :active true, :visibility_type nil}
-                   :model/Table    {} {:db_id db-id, :name "hidden_table", :active true, :visibility_type "hidden"}]
+                   :model/Table    {} {:db_id db-id, :name "visible_table", :active true}
+                   :model/Table    {} {:db_id db-id, :name "hidden_table", :active true, :data_layer :hidden}]
       (mt/with-current-user (mt/user->id :crowberto)
         (let [tables (table-utils/database-tables db-id)]
           (is (every? #(not= "hidden_table" (:name %)) tables))
           (is (some #(= "visible_table" (:name %)) tables)))))))
-
-(deftest enhanced-database-tables-test
-  (testing "enhanced-database-tables function with new format"
-    (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table    {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true, :visibility_type nil}
-                   :model/Table    {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true, :visibility_type nil}
-                   :model/Field    {user-id-field :id} {:table_id table1-id, :name "id", :database_type "INTEGER", :base_type :type/Integer, :semantic_type :type/PK}
-                   :model/Field    {} {:table_id table1-id, :name "name", :database_type "VARCHAR", :base_type :type/Text}
-                   :model/Field    {} {:table_id table2-id, :name "id", :database_type "INTEGER", :base_type :type/Integer, :semantic_type :type/PK}
-                   :model/Field    {} {:table_id table2-id, :name "user_id", :database_type "INTEGER", :base_type :type/Integer, :semantic_type :type/FK, :fk_target_field_id user-id-field}
-                   :model/Field    {} {:table_id table2-id, :name "total", :database_type "DECIMAL", :base_type :type/Decimal}]
-      (testing "returns tables with new enhanced formatting"
-        (mt/with-current-user (mt/user->id :crowberto)
-          (let [tables (table-utils/enhanced-database-tables db-id)]
-            (is (vector? tables))
-            (is (every? #(contains? % :name) tables))
-            (is (every? #(contains? % :database_schema) tables))
-            (is (every? #(contains? % :fields) tables))
-            (is (every? #(contains? % :type) tables))
-            (is (every? #(contains? % :display_name) tables))
-            (is (every? #(= :table (:type %)) tables))
-            (is (every? #(every? (fn [field] (contains? field :field_id)) (:fields %)) tables))
-            (is (every? #(every? (fn [field] (contains? field :name)) (:fields %)) tables))
-            (is (every? #(every? (fn [field] (contains? field :base_type)) (:fields %)) tables))
-            (is (every? #(every? (fn [field] (contains? field :database_type)) (:fields %)) tables))
-            (is (every? #(contains? % :metrics) tables)))))
-      (testing "includes table_reference for implicitly joined fields"
-        (mt/dataset test-data
-          (mt/with-current-user (mt/user->id :crowberto)
-            (let [test-db-id (mt/id)
-                  tables (table-utils/enhanced-database-tables test-db-id)
-                  orders-table (first (filter #(= "ORDERS" (:name %)) tables))
-                  all-fields (:fields orders-table)
-                  user-fields (filter #(= "User" (:table_reference %)) all-fields)
-                  product-fields (filter #(= "Product" (:table_reference %)) all-fields)]
-              (is (some? orders-table) "Expected to find ORDERS table")
-              (is (seq user-fields) "Expected to find fields with table-reference 'User' from implicit join")
-              (is (some #(= "NAME" (:name %)) user-fields) "Expected to find User NAME field from implicit join")
-              (is (seq product-fields) "Expected to find fields with table-reference 'Product' from implicit join")
-              (is (some #(= "TITLE" (:name %)) product-fields) "Expected to find Product TITLE field from implicit join")))))
-      (testing "enhanced format respects all-tables-limit option"
-        (mt/with-current-user (mt/user->id :crowberto)
-          (let [tables (table-utils/enhanced-database-tables db-id {:all-tables-limit 1})]
-            (is (<= (count tables) 1)))))
-      (testing "enhanced format excludes specified table IDs"
-        (mt/with-current-user (mt/user->id :crowberto)
-          (let [all-tables (table-utils/enhanced-database-tables db-id)
-                filtered-tables (table-utils/enhanced-database-tables db-id {:exclude-table-ids #{table1-id}})]
-            (is (< (count filtered-tables) (count all-tables)))
-            (is (not-any? #(= table1-id (:id %)) filtered-tables)))))
-      (testing "enhanced format prioritizes specified tables"
-        (mt/with-current-user (mt/user->id :crowberto)
-          (let [priority-table {:id table2-id :name "orders" :schema "public"}
-                tables (table-utils/enhanced-database-tables db-id {:priority-tables [priority-table]})]
-            (is (seq tables))
-            ;; Priority table should appear first (if it appears at all)
-            (is (= "orders" (-> tables first :name)))))))))
 
 (deftest ^:parallel format-escaped-test
   (are [in out] (= out
@@ -361,8 +304,8 @@
 (deftest schema-sample-basic-functionality-test
   (testing "schema-sample with fewer tables than limit"
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true, :visibility_type nil}
+                   :model/Table {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true}
+                   :model/Table {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true}
                    :model/Field {} {:table_id table1-id, :name "id", :database_type "INTEGER"}
                    :model/Field {} {:table_id table1-id, :name "name", :database_type "VARCHAR(255)"}
                    :model/Field {} {:table_id table2-id, :name "id", :database_type "INTEGER"}
@@ -387,10 +330,10 @@
 (deftest schema-sample-query-based-selection-test
   (testing "schema-sample with more tables than limit - uses query-based selection"
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table3-id :id} {:db_id db-id, :name "products", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table4-id :id} {:db_id db-id, :name "customers", :schema "public", :active true, :visibility_type nil}
+                   :model/Table {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true}
+                   :model/Table {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true}
+                   :model/Table {table3-id :id} {:db_id db-id, :name "products", :schema "public", :active true}
+                   :model/Table {table4-id :id} {:db_id db-id, :name "customers", :schema "public", :active true}
                    :model/Field {} {:table_id table1-id, :name "id", :database_type "INTEGER"}
                    :model/Field {} {:table_id table2-id, :name "id", :database_type "INTEGER"}
                    :model/Field {} {:table_id table3-id, :name "id", :database_type "INTEGER"}
@@ -414,7 +357,7 @@
 (deftest schema-sample-default-limit-test
   (testing "schema-sample with default all-tables-limit"
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table {table1-id :id} {:db_id db-id, :name "table1", :schema nil, :active true, :visibility_type nil}
+                   :model/Table {table1-id :id} {:db_id db-id, :name "table1", :schema nil, :active true}
                    :model/Field {} {:table_id table1-id, :name "col1", :database_type "TEXT"}]
       (let [query (mt/with-db db
                     (lib/native-query (mt/metadata-provider) "SELECT * FROM table1"))
@@ -429,7 +372,7 @@
 (deftest schema-sample-special-characters-test
   (testing "schema-sample handles tables with special characters in names"
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table {table1-id :id} {:db_id db-id, :name "user-profiles", :schema "my schema", :active true, :visibility_type nil}
+                   :model/Table {table1-id :id} {:db_id db-id, :name "user-profiles", :schema "my schema", :active true}
                    :model/Field {} {:table_id table1-id, :name "user id", :database_type "INTEGER"}]
       (let [query (mt/with-db db
                     (lib/native-query (mt/metadata-provider) "SELECT * FROM \"user-profiles\""))
@@ -452,9 +395,9 @@
 (deftest schema-sample-table-visibility-test
   (testing "schema-sample excludes inactive and hidden tables"
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table {table1-id :id} {:db_id db-id, :name "active_table", :active true, :visibility_type nil}
-                   :model/Table {} {:db_id db-id, :name "inactive_table", :active false, :visibility_type nil}
-                   :model/Table {} {:db_id db-id, :name "hidden_table", :active true, :visibility_type "hidden"}
+                   :model/Table {table1-id :id} {:db_id db-id, :name "active_table", :active true}
+                   :model/Table {} {:db_id db-id, :name "inactive_table", :active false}
+                   :model/Table {} {:db_id db-id, :name "hidden_table", :active true, :data_layer :hidden}
                    :model/Field {} {:table_id table1-id, :name "id", :database_type "INTEGER"}]
       (let [query (mt/with-db db
                     (lib/native-query (mt/metadata-provider) "SELECT * FROM active_table"))
@@ -467,7 +410,7 @@
 (deftest schema-sample-empty-tables-test
   (testing "schema-sample handles tables without fields"
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table {} {:db_id db-id, :name "empty_table", :schema "public", :active true, :visibility_type nil}]
+                   :model/Table {} {:db_id db-id, :name "empty_table", :schema "public", :active true}]
       (let [query (mt/with-db db
                     (lib/native-query (mt/metadata-provider) "SELECT * FROM empty_table"))
             ddl (table-utils/schema-sample query)]
@@ -477,10 +420,10 @@
 (deftest schema-sample-limit-exceeded-fuzzy-matching-test
   (testing "schema-sample when limit exceeded, uses fuzzy matching for query tables"
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table2-id :id} {:db_id db-id, :name "user_profiles", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table3-id :id} {:db_id db-id, :name "products", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table4-id :id} {:db_id db-id, :name "customers", :schema "public", :active true, :visibility_type nil}
+                   :model/Table {table1-id :id} {:db_id db-id, :name "users", :schema "public", :active true}
+                   :model/Table {table2-id :id} {:db_id db-id, :name "user_profiles", :schema "public", :active true}
+                   :model/Table {table3-id :id} {:db_id db-id, :name "products", :schema "public", :active true}
+                   :model/Table {table4-id :id} {:db_id db-id, :name "customers", :schema "public", :active true}
                    :model/Field {} {:table_id table1-id, :name "id", :database_type "INTEGER"}
                    :model/Field {} {:table_id table2-id, :name "id", :database_type "INTEGER"}
                    :model/Field {} {:table_id table3-id, :name "id", :database_type "INTEGER"}
@@ -502,9 +445,9 @@
   (testing "schema-sample fuzzy matching behavior with similar table names"
     ;; This test documents the fuzzy matching behavior when limit is exceeded
     (mt/with-temp [:model/Database {db-id :id :as db} {}
-                   :model/Table {table1-id :id} {:db_id db-id, :name "order", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true, :visibility_type nil}
-                   :model/Table {table3-id :id} {:db_id db-id, :name "order_items", :schema "public", :active true, :visibility_type nil}
+                   :model/Table {table1-id :id} {:db_id db-id, :name "order", :schema "public", :active true}
+                   :model/Table {table2-id :id} {:db_id db-id, :name "orders", :schema "public", :active true}
+                   :model/Table {table3-id :id} {:db_id db-id, :name "order_items", :schema "public", :active true}
                    :model/Field {} {:table_id table1-id, :name "id", :database_type "INTEGER"}
                    :model/Field {} {:table_id table2-id, :name "id", :database_type "INTEGER"}
                    :model/Field {} {:table_id table3-id, :name "id", :database_type "INTEGER"}]

@@ -1,24 +1,45 @@
 import { createSelector } from "@reduxjs/toolkit";
 
-import { getPlan } from "metabase/common/utils/plan";
-import type { State } from "metabase/redux/store";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
-  getIsHosted,
-  getSetting,
-  getTokenFeature,
-} from "metabase/selectors/settings";
-import { getUser, getUserIsAdmin } from "metabase/selectors/user";
+  getUser,
+  getUserIsAdmin,
+  getUserIsEntitledAnalyst,
+} from "metabase/current-user";
+import type { State } from "metabase/redux/store";
+import { getPlan, getSetting, getTokenFeature } from "metabase/settings";
 
-export const canAccessTransforms = (state: State): boolean => {
-  if (getUserIsAdmin(state)) {
-    return true;
-  }
-  const user = getUser(state);
-  return user?.permissions?.can_access_transforms ?? false;
-};
+export const canReadTransforms = (state: State): boolean =>
+  getUserIsAdmin(state) || getUserIsEntitledAnalyst(state);
+
+export const canAccessTransforms = (state: State): boolean =>
+  getSetting(state, "transforms-enabled")
+    ? canReadTransforms(state)
+    : getUserIsAdmin(state) && !getSetting(state, "transforms-setup-complete");
+
+const hasTransformsPermission = (state: State): boolean =>
+  getUser(state)?.permissions?.can_create_transforms ?? false;
+
+export const canCreateTransforms = (state: State): boolean =>
+  hasTransformsPermission(state) && !getIsCurrentWorktreeReadOnly(state);
+
+const canCreateTransformContent = (state: State): boolean =>
+  canReadTransforms(state) && !getIsCurrentWorktreeReadOnly(state);
+
+export const canCreateTransformCollections = canCreateTransformContent;
+
+export const canCreateTransformJobs = canReadTransforms;
+
+export const canUpdateAllTransformJobs = getUserIsAdmin;
+
+export const canCreateTransformTags = canCreateTransformContent;
+
+export const canReadPythonLibraries = hasTransformsPermission;
+
+export const canCreatePythonLibraries = canCreateTransforms;
 
 export const getShouldShowTransformsUpsell = createSelector(
-  getIsHosted,
+  (state: State) => getSetting(state, "is-hosted?"),
   (state: State) => getTokenFeature(state, "transforms-basic"),
   (isHosted, hasTransformsFeature) => isHosted && !hasTransformsFeature,
 );

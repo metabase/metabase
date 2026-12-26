@@ -15,6 +15,11 @@
   [clause-name]
   (keyword "metabase.legacy-mbql.schema" (name clause-name)))
 
+(defn known-clause-tag?
+  "Whether `k` names a registered legacy-MBQL clause."
+  [k]
+  (some? (mr/registered-schema (clause-registry-name k))))
+
 (defn defclause
   "Impl for [[defclause*]]."
   [clause-name schema]
@@ -44,7 +49,8 @@
   legacy MBQL because MBQL 1 used uppercase/snake_case keywords in some cases; Lib does not accept MBQL 1 as an input
   directly (it is normalized to MBQL 4 first)."
   [x]
-  (some-> x lib.schema.common/memoized-kebab-key))
+  (cond-> x
+    (or (string? x) (keyword? x)) lib.schema.common/memoized-kebab-key))
 
 (defn is-clause?
   "If `x` is an MBQL 4 clause, and an instance of clauses defined by keyword(s) `k-or-ks`?
@@ -82,9 +88,11 @@
    [:fn
     {:error/message    (str "must be a `" tag "` clause")
      :decode/normalize (fn [x]
-                         (when (and (sequential? x)
-                                    ((some-fn simple-keyword? string?) (first x)))
-                           (update (vec x) 0 normalize-keyword)))}
+                         (if (and (sequential? x)
+                                  ((some-fn simple-keyword? string?) (first x))
+                                  (known-clause-tag? (normalize-keyword (first x))))
+                           (update (vec x) 0 normalize-keyword)
+                           x))}
     (partial is-clause? tag)]
    (into
     [:catn

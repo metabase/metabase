@@ -1,10 +1,11 @@
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
-import { PageContainer } from "metabase/data-studio/common/components/PageContainer";
+import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux/hooks";
-import { getIsHosted } from "metabase/selectors/settings";
+import { useParams } from "metabase/router";
 import { getStoreUsers } from "metabase/selectors/store-users";
-import { getUserIsAdmin } from "metabase/selectors/user";
+import { useSetting } from "metabase/settings";
 import { TransformHeader } from "metabase/transforms/components/TransformHeader";
 import { useTransformWithPolling } from "metabase/transforms/hooks/use-transform-with-polling";
 import { Card, Center, Stack } from "metabase/ui";
@@ -13,16 +14,11 @@ import { reload } from "metabase/utils/dom";
 
 import { PythonTransformsUpsell } from "./PythonTransformsUpsellModal";
 
-type TransformInspectorUpsellPageProps = {
-  params: { transformId: string };
-};
-
-export function TransformInspectorUpsellPage({
-  params,
-}: TransformInspectorUpsellPageProps) {
-  const transformId = Urls.extractEntityId(params.transformId);
+export function TransformInspectorUpsellPage() {
+  const { transformId: transformIdParam } = useParams();
+  const transformId = Urls.extractEntityId(transformIdParam);
   const { transform, isLoading, error } = useTransformWithPolling(transformId);
-  const isHosted = useSelector(getIsHosted);
+  const isHosted = useSetting("is-hosted?");
   const { isStoreUser } = useSelector(getStoreUsers);
   const isAdmin = useSelector(getUserIsAdmin);
   const shouldShowLeftColumn = (isStoreUser || isAdmin) && isHosted;
@@ -39,7 +35,7 @@ export function TransformInspectorUpsellPage({
     <DottedBackground>
       <PageContainer>
         <TransformHeader transform={transform} />
-        <Stack align="center" py="lg">
+        <Stack align="center" py="xl">
           <Card p={0} withBorder maw="48rem" w="100%">
             <PythonTransformsUpsell
               shouldShowLeftColumn={shouldShowLeftColumn}

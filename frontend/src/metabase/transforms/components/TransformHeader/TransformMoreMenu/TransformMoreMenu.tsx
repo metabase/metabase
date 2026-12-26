@@ -1,10 +1,10 @@
 import { type MouseEvent, useState } from "react";
-import { push } from "react-router-redux";
 import { t } from "ttag";
 
-import { useMetadataToasts } from "metabase/metadata/hooks";
-import { useDispatch } from "metabase/redux";
-import { ActionIcon, Icon, Menu } from "metabase/ui";
+import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
+import { useMetadataToasts } from "metabase/common/hooks";
+import { useNavigate } from "metabase/router";
+import { Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Transform } from "metabase-types/api";
 
@@ -15,14 +15,11 @@ import { MoveTransformModal } from "./MoveTransformModal";
 import type { TransformMoreMenuModalType } from "./types";
 
 type TransformMoreMenuProps = {
-  readOnly?: boolean;
   transform: Transform;
 };
 
-export function TransformMoreMenu({
-  readOnly,
-  transform,
-}: TransformMoreMenuProps) {
+export function TransformMoreMenu({ transform }: TransformMoreMenuProps) {
+  const readOnly = !transform.can_write;
   const [modalType, setModalType] = useState<TransformMoreMenuModalType>();
   const [isHistorySidebarOpen, setIsHistorySidebarOpen] = useState(false);
 
@@ -70,9 +67,10 @@ function TransformMenu({
   return (
     <Menu>
       <Menu.Target>
-        <ActionIcon size="sm" onClick={handleIconClick}>
-          <Icon name="ellipsis" />
-        </ActionIcon>
+        <MoreMenuButton
+          aria-label={t`Transform options`}
+          onClick={handleIconClick}
+        />
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Item
@@ -114,11 +112,11 @@ function TransformModal({
   onClose,
 }: TransformModalProps) {
   const { sendSuccessToast } = useMetadataToasts();
-  const dispatch = useDispatch();
+  const navigate = useNavigate();
 
   const handleDelete = () => {
     sendSuccessToast(t`Transform deleted`);
-    dispatch(push(Urls.transformList()));
+    navigate(Urls.transformList());
     onClose();
   };
 

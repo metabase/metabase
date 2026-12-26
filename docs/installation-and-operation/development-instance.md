@@ -12,7 +12,7 @@ summary: Create development instances of Metabase for testing without paying per
 On Pro and Enterprise plans, you can purchase a development instance or development token as an add-on to your plan.
 
 - **Self-hosted**: you can purchase a dev token so you don't get billed for every test user account. You can use the same dev token for one or more self-hosted development instances (meaning: you can reuse the same token for multiple dev instances at no additional cost). The development token will have access to the same set of paid features as your production token.
-- **Cloud**: you can purchase a development instance hosted on [Metabase Cloud](https://www.metabase.com/cloud/). The development instance will have access to the same set of paid features as your production token.
+- **Cloud**: you can purchase a development instance hosted on [Metabase Cloud](https://www.metabase.com/cloud). The development instance will have access to the same set of paid features as your production token.
 
 Dev instances are only available to Pro and Enterprise plans; they're not included in the base plans. Dev instances must be purchased as an add-on to your plan, after you've completed your trial and made your first payment.
 
@@ -30,7 +30,7 @@ While it's true that you can use your production token to test multiple Metabase
 
 The UI for development instances, including the UI for all its exports and notifications, is watermarked.
 
-![Watermark banner](./images/watermark-banner.png)
+![Watermark banner](https://cdn.metabase.com/docs/21aeeb14869feb3ecadaa99f5e1e631e48dc38b756655d3d45c0c482c8c1b6b2/watermark-banner.png)
 
 ## Creating a development instance
 
@@ -41,7 +41,7 @@ If you're on a Pro or Enterprise plan, you can purchase a development instance o
 3. Click **+ New instance**.
 4. Select **Development instance**.
 
-![Create development instance](./images/create-development-instance.png)
+![Create development instance](https://cdn.metabase.com/docs/7ac53f37f25b06de552252dde555b673d3e3938c8a01510160e3b4c0a12e9086/create-development-instance.png)
 
 You can choose a Cloud instance or get a token for a self-hosted development instance.
 

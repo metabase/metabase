@@ -1,16 +1,19 @@
+import type { JSX } from "react";
 import { t } from "ttag";
 
-import { getCollection } from "metabase/collections/utils";
+import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
 import {
-  PLUGIN_COLLECTIONS,
-  PLUGIN_COLLECTION_COMPONENTS,
-} from "metabase/plugins";
+  getCollection,
+  isOfficialCollection,
+} from "metabase/common/collections/utils";
+import { PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
+import type { OfficialContentOpts } from "metabase/settings";
 import { Box, Icon } from "metabase/ui";
 import {
   collection as collectionUrl,
   dashboard as dashboardUrl,
 } from "metabase/urls";
-import type { Collection, SearchResult } from "metabase-types/api";
+import type { SearchResult } from "metabase-types/api";
 
 export type InfoTextData = {
   link?: string | null;
@@ -18,12 +21,17 @@ export type InfoTextData = {
   label?: string | null;
 };
 
-export const getInfoText = (result: SearchResult): InfoTextData => {
+export const getInfoText = (
+  result: SearchResult,
+  opts: OfficialContentOpts,
+): InfoTextData => {
   switch (result.model) {
     case "collection":
-      return getCollectionInfoText(result);
+      return getCollectionInfoText(result, opts);
     case "database":
       return getDatabaseInfoText();
+    case "data-app":
+      return { label: t`Data app` };
     case "action":
     case "indexed-entity":
       return getActionInfoText(result);
@@ -61,33 +69,34 @@ const getDatabaseInfoText = (): InfoTextData => {
     label: t`Database`,
   };
 };
-const getCollectionInfoText = (result: SearchResult): InfoTextData => {
-  const collection = getCollection(result) ?? {};
+const getCollectionInfoText = (
+  result: SearchResult,
+  opts: OfficialContentOpts,
+): InfoTextData => {
+  const collection = getCollection(result);
+  const authority_level =
+    "authority_level" in collection ? collection.authority_level : null;
 
-  if (
-    PLUGIN_COLLECTIONS.isRegularCollection(collection) ||
-    !("authority_level" in collection && collection.authority_level)
-  ) {
+  if (!isOfficialCollection({ authority_level }, opts)) {
     return {
       label: t`Collection`,
     };
   }
-  const type = PLUGIN_COLLECTIONS.getCollectionType(collection);
   return {
-    label: `${type.name} ${t`Collection`}`,
+    label: `${OFFICIAL_COLLECTION.name} ${t`Collection`}`,
   };
 };
 
 const getCollectionResult = (result: SearchResult): InfoTextData => {
   const collection = getCollection(result);
-  const colUrl = collectionUrl(collection as Collection);
+  const colUrl = collectionUrl(collection);
   const collectionName = collection.name;
   return collectionName
     ? {
         icon:
           "authority_level" in collection && collection.authority_level ? (
             <Box ml="-1.5px" display="inherit" pos="relative" top="-0.5px">
-              <PLUGIN_COLLECTION_COMPONENTS.CollectionAuthorityLevelIcon
+              <PLUGIN_OFFICIAL_COLLECTIONS.CollectionAuthorityLevelIcon
                 size={12}
                 collection={collection}
               />

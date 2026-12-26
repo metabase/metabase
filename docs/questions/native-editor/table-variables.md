@@ -5,7 +5,7 @@ summary: Table variables let you dynamically select which database table to quer
 
 # Table variables
 
-![Table variables](../images/table-variable.png)
+![Table variables](https://cdn.metabase.com/docs/844d2e3d83b3abe245da277196f9537c47edcb7566252ce444f0b7c0e88dbc96/table-variable.png)
 
 Table variables let you write a SQL query with a placeholder for the table name. When you run the query, Metabase substitutes the variable with the schema and table name.
 
@@ -110,7 +110,7 @@ In each question, open the Variables sidebar and map `{% raw %}{{table}}{% endra
 - **Not available as dashboard filter parameters.** You can't connect a table variable to a dashboard filter widget. Table variables must be set directly on each question.
 - **SQL queries only.** Table variables are available in native SQL queries, not in the query builder.
 - **No input widget.** There's no input widget for people to plug in a table. You must select the table to insert into the variable from the variables sidebar.
-- **Not supported in transforms.** Table variables aren't available in [transforms](../../data-studio/transforms/transforms-overview.md) yet.
+- **Not supported in transforms.** Table variables aren't available in [transforms](../../data-modeling/transforms/transforms-overview.md) yet.
 
 ## Further reading
 

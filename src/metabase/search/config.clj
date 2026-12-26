@@ -1,15 +1,16 @@
 (ns metabase.search.config
   (:require
    [metabase.api.common :as api]
+   [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.permissions.core :as perms]
    [metabase.search.settings :as search.settings]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *db-max-results*
   "Number of raw results to fetch from the database. This number is in place to prevent massive application DB load by
   returning tons of results; this number should probably be adjusted downward once we have UI in place to indicate
@@ -17,6 +18,12 @@
 
   Under normal situations it shouldn't be rebound, but it's dynamic to make unit testing easier."
   1000)
+
+(defn db-fetch-limit
+  "The rows a search engine fetches: one more than [[*db-max-results*]], so that search can tell a result that fills
+  the cap from one that the cap cut short."
+  []
+  (inc *db-max-results*))
 
 (def ^:const max-filtered-results
   "Number of results to return in an API response"
@@ -42,7 +49,8 @@
 
 (def model->db-model
   "Mapping of model name to :db_model and :alias"
-  api/model->db-model)
+  (cond-> api/model->db-model
+    config/ee-available? (assoc "data-app" {:db-model :model/DataApp :alias :data-app})))
 
 ;; We won't need this once fully migrated to specs, but kept for now in case legacy cod falls out of sync
 (def excluded-models
@@ -69,10 +77,26 @@
   "Set of all valid models to search for. "
   (set (keys model-to-db-model)))
 
+(def curated-search-models
+  "Search models that can carry a curation signal, so the `:curated` filter restricts to these (and
+  keeps them consistent across the appdb and in-place engines). Includes `table`, which is exactly why
+  curated content stays visible where the older verified-only filter dropped it (BOT-1536).
+  Measures and segments count as curated when their parent table is published into the Library."
+  #{"card"
+    "dashboard"
+    "dataset"
+    "measure"
+    "metric"
+    "segment"
+    "table"})
+
 (def models-search-order
   "The order of this list influences the order of the results: items earlier in the
   list will be ranked higher."
-  ["dashboard" "metric" "segment" "measure" "indexed-entity" "card" "dataset" "collection" "table" "action" "document" "transform" "database"])
+  (cond-> ["dashboard" "metric" "segment" "measure" "indexed-entity" "card" "dataset" "collection" "table" "action"
+           "document" "exploration" "transform"]
+    config/ee-available? (conj "data-app")
+    true                 (conj "database")))
 
 (assert (= all-models (set models-search-order)) "The models search order has to include all models")
 
@@ -89,16 +113,18 @@
    :text                5
    :mine                1
    ;; An exact (case-insensitive) name match is the strongest single intent signal: :exact (100) overpowers
-   ;; any one curation tier (the :data-picker boosts: :library 80, :official-collection / :verified 35 each).
+   ;; any one curation tier (the :data-picker boosts: :official-collection/library 80, :official-collection/official
+   ;; and :verified 35 each).
    ;; Base text/recency scorers (0–5) only break ties within a tier.
    :exact               100
    :prefix              0
    ;; Curation badges act as tie-breakers by default; the :data-picker context boosts them (to 35 each).
-   :official-collection 1
-   :verified            1
-   ;; :library is a data-layer curation signal relevant only when picking a data source, so it is off by
-   ;; default; the :data-picker context opts in, at a curation-tier level that an exact match can overpower.
-   :library             0
+   ;; :official-collection gives an item one tier: :library in the Library, :official (1 when unset) in another
+   ;; official or remote-synced collection. Library membership is a curation signal for choosing data sources, so its
+   ;; tier is off by default; the :data-picker and :metabot contexts turn it on, at a level an exact match can override.
+   :official-collection         1
+   :official-collection/library 0
+   :verified                    1
    ;; RRF is the "Reciprocal Rank Fusion" score used by the semantic search backend to blend semantic and keyword scores
    :rrf                 500
    ;; Maps the backend's cosine distance to a [0, 1] score: 1 = identical vector, 0 = maximally distant or keyword-only hit.
@@ -124,11 +150,10 @@
     :model/question 0}
    :data-picker
    ;; Boost curated items when picking a data source, but keep them curation-tier signals that an exact
-   ;; name match (:exact 100) can overpower. :library outweighs :official-collection and :verified even
-   ;; combined (70), so library membership trumps those badges here.
-   {:library             80
-    :official-collection 35
-    :verified            35}
+   ;; name match (:exact 100) can overpower. Library content gets the library tier instead of the official one.
+   {:official-collection/library  80
+    :official-collection/official 35
+    :verified                     35}
    ;; TODO: lift :data-layer up to :default. It's a structural signal (every visible warehouse
    ;; table gets `data_layer "final"`), so the +33 boost flips orderings across every search
    ;; surface and breaks e2e specs that pin specific top results. To make progress:
@@ -142,15 +167,55 @@
    ;; - `search.cy.spec.js`
    ;; - `models.cy.spec.js`
    ;; - `documents.cy.spec.ts`
-   ;; - `document-links.cy.spec.ts`
+   ;; - `rich-text-input.cy.spec.ts`
    ;; - `custom-viz.cy.spec.ts`
    ;; - `search-snowplow.cy.spec.js`
    :metabot
-   {:data-layer          33
+   ;; Metabot searches for data sources, so it uses the data picker's library boost.
+   ;; General search needs the boost too, because library-only retrieval falls back to it.
+   {:official-collection/library 80
+    ;; An exact name match must win.
+    ;; So :exact is larger than the library boost, the largest type boost and the tie-breakers combined.
+    :exact               150
+    ;; Popularity and recency only break ties within a tier.
+    ;; Recency alone (0.4) stays below the narrowest tier gap (1).
+    ;; All of them together (1.9) stay below the gap that keeps a metric over a final-layer table (2).
+    :view-count          0.5
+    :bookmarked          0.5
+    :mine                0.5
+    :recency             0.2
+    :user-recency        0.2
+    ;; Relevance has to be able to cross that gap, or any metric that matches at all outranks a better-matching table.
+    ;; The scorer maps cosine distance d to 1 - d/2, so at double the default a 0.2 difference in distance (2) does it.
+    :semantic-distance   20
+    :data-layer          33
     :data-layer/final    1     ; ≈ 33
+    ;; New tables use the internal layer by default, so an ordinary table gets this score even if nobody has vetted it.
+    ;; That score ranks it above dashboards, questions, and models.
     :data-layer/internal 0.3   ; ≈ 10
     :data-layer/hidden   0.03  ; ≈ 1
-    }})
+    ;; Semantic-layer content ranks above saved questions, and saved questions above models.
+    ;; Tables are ranked mostly by :data-layer; their small type boost only keeps a table above a model.
+    ;; A metric beats every table on an equal match: the semantic layer leads a final-layer table (33 + 1) by 2.
+    ;; That is more than the tie-breakers add together, but small enough that a clearly better match wins.
+    ;;
+    ;; Every search model is listed, because [[models-search-order]] supplies a fallback boost for any left out.
+    ;; Collections and actions are here because MCP search uses this context and returns them.
+    :model                10
+    :model/metric         3.6   ; = 36
+    :model/measure        3.6   ; = 36
+    :model/segment        3.6   ; = 36
+    :model/dashboard      0.3   ; = 3
+    :model/card           0.3   ; = 3
+    :model/table          0.1   ; = 1
+    :model/collection     0.1   ; = 1
+    :model/dataset        0
+    :model/document       0
+    :model/transform      0
+    :model/database       0
+    :model/action         0
+    :model/exploration    0
+    :model/indexed-entity 0}})
 
 (def known-rankers
   "Scorer keys the weights API accepts as overrides: the union across [[static-default-weights]] and every
@@ -161,61 +226,57 @@
         (concat (keys static-default-weights)
                 (mapcat keys (vals static-context-weights)))))
 
-(def ^:private FilterDef
-  "A relaxed definition, capturing how we can write the filter - with some fields omitted."
-  [:map {:closed true}
-   [:key                               :keyword]
-   [:type                              :keyword]
-   [:field            {:optional true} :string]
-   [:context-key      {:optional true} :keyword]
-   [:supported-value? {:optional true} ifn?]
-   [:required-feature {:optional true} :keyword]
-   [:engine           {:optional true} :keyword]])
+(defn- scorer-key? [k]
+  (and (keyword? k) (contains? known-rankers (if (namespace k) (keyword (namespace k)) k))))
 
-(def ^:private Filter
-  "A normalized representation, for the application to leverage."
-  [:map {:closed true}
-   [:key              :keyword]
-   [:type             :keyword]
-   [:field            :string]
-   [:context-key      :keyword]
-   [:supported-value? ifn?]
-   [:required-feature [:maybe :keyword]]
-   [:engine           [:maybe :keyword]]])
+(mr/def ::scorer-key
+  "A weights map key: a scorer name, optionally namespaced with a scorer-specific parameter (e.g.
+  `:model/dashboard`), that collapses to one of [[known-rankers]]."
+  [:fn scorer-key?])
 
-(mu/defn- build-filter :- Filter
-  [{k :key t :type :keys [context-key field supported-value? required-feature engine]} :- FilterDef]
-  {:key              k
-   :type             (keyword "metabase.search.filter" (name t))
-   :field            (or field (u/->snake_case_en (name k)))
-   :context-key      (or context-key k)
-   :supported-value? (or supported-value? (constantly true))
-   :required-feature required-feature
-   :engine           (or engine :all)})
+(mr/def ::weights
+  [:map-of ::scorer-key number?])
 
-(mu/defn- build-filters :- [:map-of :keyword Filter]
-  [m]
-  (-> (reduce #(assoc-in %1 [%2 :key] %2) m (keys m))
-      (update-vals build-filter)))
+(defn- build-filters [definitions]
+  (u/for-map [[k definition] definitions]
+    [k (merge {:field            (u/->snake_case_en (name k))
+               :supported-value? (constantly true)}
+              definition
+              {:type (keyword "metabase.search.filter" (name (:type definition)))})]))
 
 (def filters
-  "Specifications for the optional search filters."
+  "Search filters, their value schemas, and SQL representations."
   (build-filters
-   {:archived                {:type :single-value, :context-key :archived?}
-    :collection-id           {:type :collection-hierarchy, :context-key :collection}
-    ;; TODO dry this alias up with the index hydration code
-    :created-at              {:type :date-range, :field "model_created_at"}
-    :creator-id              {:type :list, :context-key :created-by}
-    ;; This actually has nothing to do with tables, as we also filter cards, it would be good to rename the context key.
-    :database-id             {:type :single-value, :context-key :table-db-id}
-    :id                      {:type :list, :context-key :ids, :field "model_id"}
-    :last-edited-at          {:type :date-range}
-    :last-editor-id          {:type :list, :context-key :last-edited-by}
-    :native-query            {:type :native-query, :context-key :search-native-query}
-    :verified                {:type :single-value, :supported-value? #{true}, :required-feature :content-verification}
-    :non-temporal-dim-ids    {:type :single-value :engine :appdb}
-    :has-temporal-dim        {:type :single-value :engine :appdb}
-    :display-type            {:type :list, :field "display_type"}}))
+   {:archived       {:type :single-value, :schema :boolean}
+    :collection-id  {:type :collection-hierarchy, :schema ms/PositiveInt}
+    :created-at     {:type :date-range, :field "model_created_at", :schema ms/NonBlankString}
+    :creator-id     {:type :list, :schema [:set ms/PositiveInt]}
+    :database-id    {:type :single-value, :schema ms/PositiveInt}
+    :id             {:type :id-list, :field "model_id", :schema [:set ms/PositiveInt]}
+    :last-edited-at {:type :date-range, :schema ms/NonBlankString}
+    :last-editor-id {:type :list, :schema [:set ms/PositiveInt]}
+    :native-query   {:type :native-query, :schema true?}
+    :verified       {:type :verified, :schema true?, :supported-value? #{true}}
+    :curated        {:type :curated, :schema true?, :supported-value? #{true}}
+    :display-type   {:type :list, :schema [:set ms/NonBlankString]}}))
+
+(defn- filter-values-schema [input?]
+  (into [:map {:closed true}]
+        (for [[k {value-schema :schema}] (dissoc filters :archived :native-query)]
+          [k {:optional true}
+           (if input?
+             [:maybe value-schema]
+             (if (and (vector? value-schema) (= :set (first value-schema)))
+               (into [:set {:min 1}] (rest value-schema))
+               value-schema))])))
+
+(mr/def ::filters
+  "Optional search filters, keyed by their registry names."
+  (filter-values-schema false))
+
+(mr/def ::filters.input
+  "Filter inputs before nil and empty values are removed."
+  (filter-values-schema true))
 
 (def ^:private filter-defaults-by-context
   ;; Keyed by [[normalized-contexts]] plus a `:default` base; the broad-search surfaces share `:global`.
@@ -305,34 +366,49 @@
 (def vector-search-strategies
   "Valid semantic-search vector-search strategies, as keywords. Mastered here (rather than in the EE module)
   so the OSS search API param and the EE semantic-search setting validation share one definition.
-  Note: the per-strategy dispatch in [[metabase-enterprise.semantic-search.index/semantic-search-query]] is a
-  separate `case` (with an `:hnsw` default) and must be updated by hand when adding a strategy."
-  [:hnsw :brute-force])
+  Note: the per-strategy dispatch in [[metabase-enterprise.search.semantic.index/semantic-search-query]] is a
+  separate dispatch (unknown strategies fall back to `:brute-force`) and must be updated by hand when
+  adding a strategy.
+
+   - `:hnsw`                   approximate, index-backed, post-filters the candidate set
+   - `:brute-force`            exact, filter-first full scan (skips the index)
+   - `:hnsw-iterative-relaxed` index-backed iterative scan, filters inline, results in approximate distance
+                               order (pgvector `hnsw.iterative_scan = relaxed_order`)
+   - `:hnsw-iterative-strict`  as above but exact distance order (`hnsw.iterative_scan = strict_order`)
+
+  The iterative scan keeps pulling neighbours until the limit is met or `hnsw.max_scan_tuples` is hit; the
+  `ef-search` and `max-scan-tuples` knobs tune it further."
+  [:hnsw :brute-force :hnsw-iterative-relaxed :hnsw-iterative-strict])
+
+(def hnsw-index-backed-strategies
+  "The subset of [[vector-search-strategies]] that read the HNSW index. Selecting one of these must build the
+  index just-in-time, and a query under one must fail fast when the index is missing. `:brute-force` is the
+  only strategy that needs no index."
+  #{:hnsw :hnsw-iterative-relaxed :hnsw-iterative-strict})
 
 (def ^:private ui-contexts
   "Search `context` values issued by the frontend, one per UI surface.
   Selects ranking weights ([[static-context-weights]]) and filter defaults ([[filter-defaults-by-context]]).
   Keep in sync with the frontend `SearchContext` type (frontend/src/metabase-types/api/search.ts).
   Give every value a comment naming the surface that issues it."
-  [:search-bar          ; the global navbar search typeahead
-   :search-app          ; the full-page search results app
-   :command-palette     ; the ⌘K command palette
-   :entity-picker       ; the entity-picker modal (cards, dashboards, collections, …)
-   :data-picker         ; picking a data source (table/model/metric) while building a query
-   :type-filter         ; the search type-filter dropdown's available-models lookup
-   :basic-actions       ; the command palette's basic-actions "do any models exist?" gate (New action), not a user search
+  [:basic-actions       ; the command palette's basic-actions "do any models exist?" gate (New action), not a user search
    :browse              ; the Browse models / Browse metrics pages
-   :embedding-setup     ; embedding/SDK setup and preview resource selection
-   :document            ; entity references embedded in documents
-   :library             ; the data-studio Library page (EE)
+   :command-palette     ; the ⌘K command palette
+   :data-picker         ; picking a data source (table/model/metric) while building a query
    :dependencies        ; the dependency-graph entry search (EE)
-   :model-migration])   ; the migrate-models admin page (EE)
+   :document            ; entity references embedded in documents
+   :embedding-setup     ; embedding/SDK setup and preview resource selection
+   :entity-picker       ; the entity-picker modal (cards, dashboards, collections, …)
+   :library             ; the data-studio Library page (EE)
+   :search-app          ; the full-page search results app
+   :search-bar          ; the global navbar search typeahead
+   :type-filter])       ; the search type-filter dropdown's available-models lookup
 
 (def ^:private non-ui-contexts
   "Search `context` values for non-frontend callers.
   Excluded from the frontend `SearchContext` type so the frontend cannot use them."
   [:api       ; programmatic / third-party API access
-   :metabot]) ; Metabot / agent API searches; accepted over HTTP too, for debugging and reproduction
+   :metabot]) ; Metabot searches; accepted over HTTP too, for debugging and reproduction
 
 (def ^:private contexts
   "All valid search request `context` values: [[ui-contexts]] plus [[non-ui-contexts]]."
@@ -376,56 +452,69 @@
   [context]
   (get context->normalized-context context context))
 
+(def card-models
+  "The search models stored as cards."
+  ["card" "dataset" "metric"])
+
+(def analytics-card-contexts
+  "Normalized search contexts that return questions, models and metrics from the audit app's `analytics` namespace.
+  Every other context, pickers and the embedding setup among them, leaves them out."
+  #{:global :search-bar})
+
+(defn analytics-cards-allowed?
+  "Whether a search with `context` returns cards from the `analytics` namespace (see [[analytics-card-contexts]])."
+  [context]
+  (contains? analytics-card-contexts (normalized-context context)))
+
 (assert (every? (partial mr/validate NormalizedContext) (keys static-context-weights))
         "static-context-weights must be keyed by normalized contexts")
 
-(def SearchContext
-  "Map with the various allowed search parameters, used to construct the SQL query."
+(mr/def ::vector-search
+  "Semantic-search overrides. Absent keys use the corresponding settings."
   [:map {:closed true}
-   ;; display related
-   [:calculate-available-models? {:optional true} :boolean]
-   ;;
-   ;; required
-   ;;
-   [:archived?          [:maybe :boolean]]
-   [:current-user-id    pos-int?]
-   [:is-superuser?      :boolean]
-   [:is-data-analyst?   :boolean]
-   ;; TODO only optional and maybe for tests, clean that up!
-   [:context               {:optional true} [:maybe :keyword]]
-   [:is-impersonated-user? {:optional true} [:maybe :boolean]]
-   [:is-sandboxed-user?    {:optional true} [:maybe :boolean]]
-   [:current-user-perms [:set perms/PathSchema]]
-   [:model-ancestors?   :boolean]
-   [:models             [:set SearchableModel]]
-   ;; TODO this is optional only for tests, clean those up!
-   [:search-engine      {:optional true} keyword?]
-   ;; Semantic-engine vector-search strategy (:hnsw or :brute-force). When absent, the engine uses its
-   ;; configured default setting.
-   [:vector-search-strategy {:optional true} [:maybe keyword?]]
-   [:search-string      {:optional true} [:maybe ms/NonBlankString]]
-   [:weights            {:optional true} [:maybe [:map-of :keyword number?]]]
-   ;;
-   ;; optional
-   ;;
-   [:collection                          {:optional true} [:maybe ms/PositiveInt]]
-   [:created-at                          {:optional true} ms/NonBlankString]
-   [:created-by                          {:optional true} [:set {:min 1} ms/PositiveInt]]
-   [:display-type                        {:optional true} [:set {:min 1} ms/NonBlankString]]
+   [:strategy             {:optional true} (into [:enum] vector-search-strategies)]
+   [:ef-search            {:optional true} pos-int?]
+   [:max-scan-tuples      {:optional true} pos-int?]
+   [:explain?             {:optional true} :boolean]
+   [:force-index?         {:optional true} :boolean]
+   [:allow-missing-index? {:optional true} :boolean]])
+
+(def SearchContext
+  "Search options after defaults, engine selection, and filter normalization."
+  [:map {:closed true}
+   ;; Called at results dispatch for every engine attempted, including nested fallbacks.
+   [:on-engine                           {:optional true} fn?]
+   [:current-user-id                     pos-int?]
+   [:is-superuser?                       :boolean]
+   [:is-impersonated-user?                :boolean]
+   [:is-sandboxed-user?                   :boolean]
+   [:is-routed-user?                      :boolean]
+   [:archived?                           [:maybe :boolean]]
+   [:models                              [:set SearchableModel]]
+   [:filters                             ::filters]
+   [:context                             {:optional true} [:maybe :keyword]]
+   [:search-engine                       {:optional true} :keyword]
+   ;; Attribution for an internal fallback or a page fused from several successful searches.
+   [:telemetry-engine                   {:optional true} :keyword]
+   [:telemetry-caller                   {:optional true} [:enum :api :metabot :mcp]]
+   ;; Longest input query on a fused page, which has no single search string.
+   [:telemetry-query-length             {:optional true} nat-int?]
+   [:search-string                       {:optional true} [:maybe ms/NonBlankString]]
+   [:weights                             {:optional true} [:maybe ::weights]]
+   [:vector-search                       {:optional true} ::vector-search]
+   [:vector-selection                    {:optional true} [:enum :cutoff :floor]]
+   [:vector-k                            {:optional true} pos-int?]
    [:filter-items-in-personal-collection {:optional true} [:enum "all" "only" "only-mine" "exclude" "exclude-others"]]
-   [:last-edited-at                      {:optional true} ms/NonBlankString]
-   [:last-edited-by                      {:optional true} [:set {:min 1} ms/PositiveInt]]
    [:limit-int                           {:optional true} ms/Int]
    [:offset-int                          {:optional true} ms/Int]
-   [:search-native-query                 {:optional true} :boolean]
-   [:table-db-id                         {:optional true} ms/PositiveInt]
-   ;; true to search for verified items only, nil will return all items
-   [:verified                            {:optional true} true?]
-   [:ids                                 {:optional true} [:set {:min 1} ms/PositiveInt]]
+   [:search-native-query                 {:optional true} true?]
+   [:calculate-available-models?         {:optional true} :boolean]
+   [:model-counts?                       {:optional true} :boolean]
    [:include-dashboard-questions?        {:optional true} :boolean]
    [:include-metadata?                   {:optional true} :boolean]
-   [:non-temporal-dim-ids                {:optional true} ms/NonBlankString]
-   [:has-temporal-dim                    {:optional true} :boolean]
+   ;; The time that recency scores count from, the database's current time unless given. A search that runs more than
+   ;; one query and merges their results by score gives all of them the same one.
+   [:scored-at                           {:optional true} (ms/InstanceOfClass java.time.OffsetDateTime)]
    [:enabled-transform-source-types      [:set ms/NonBlankString]]])
 
 (defmulti column->string

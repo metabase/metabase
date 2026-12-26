@@ -13,6 +13,7 @@ const groupType = null;
 const databaseId = 1;
 
 const getPermissionGraph = (): GroupsPermissions =>
+  // Unjustified type cast. FIXME
   ({
     [defaultGroupId]: {
       [databaseId]: {
@@ -36,6 +37,7 @@ const getPermissionGraph = (): GroupsPermissions =>
     },
   }) as any;
 
+// Unjustified type cast. FIXME
 const defaultGroup: Group = {
   id: defaultGroupId,
   name: "All Users",
@@ -92,6 +94,53 @@ describe("getFeatureLevelDataPermissions", () => {
       expect(permissions[0]).toMatchObject({ permission: "download" });
       expect(permissions[1]).toMatchObject({ permission: "data-model" });
       expect(permissions[2]).toMatchObject({ permission: "details" });
+    });
+  });
+
+  describe("tenant groups", () => {
+    it("drops the table metadata and database permissions in the group view", () => {
+      const permissions = getFeatureLevelDataPermissions({
+        entityId: { databaseId },
+        groupId,
+        groupType: "external",
+        permissions: getPermissionGraph(),
+        dataAccessPermissionValue: DataPermissionValue.UNRESTRICTED,
+        defaultGroup,
+        permissionSubject: "schemas",
+        permissionView: "group",
+      });
+
+      expect(permissions).toHaveLength(1);
+      expect(permissions[0]).toMatchObject({ permission: "download" });
+    });
+
+    it("keeps them in the database view but locks them, since tenant users never manage a database", () => {
+      const permissions = getFeatureLevelDataPermissions({
+        entityId: { databaseId },
+        groupId,
+        groupType: "external",
+        permissions: getPermissionGraph(),
+        dataAccessPermissionValue: DataPermissionValue.UNRESTRICTED,
+        defaultGroup,
+        permissionSubject: "schemas",
+        permissionView: "database",
+      });
+
+      expect(permissions).toHaveLength(3);
+      expect(permissions[0]).toMatchObject({
+        permission: "download",
+        isDisabled: false,
+      });
+      expect(permissions[1]).toMatchObject({
+        permission: "data-model",
+        isDisabled: true,
+        disabledTooltip: "Tenant users cannot manage database permissions",
+      });
+      expect(permissions[2]).toMatchObject({
+        permission: "details",
+        isDisabled: true,
+        disabledTooltip: "Tenant users cannot manage database permissions",
+      });
     });
   });
 

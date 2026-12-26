@@ -1,13 +1,13 @@
-import { Route } from "react-router";
-
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import { setupDatabaseEndpoints } from "__support__/server-mocks/database";
 import { setupDependencyGraphEndpoint } from "__support__/server-mocks/dependencies";
 import { setupTableEndpoints } from "__support__/server-mocks/table";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import { createMockState } from "metabase/redux/store/mocks";
-import type { Card } from "metabase-types/api";
+import type { MetricUrls } from "metabase/common/metrics/types";
+import { Route } from "metabase/router";
+import type { Card, DependentsCount } from "metabase-types/api";
 import {
   createMockCard,
   createMockDatabase,
@@ -21,8 +21,6 @@ import {
   createMockDependencyGraph,
 } from "metabase-types/api/mocks/dependencies";
 
-import type { MetricUrls } from "../../../../types";
-
 import { DescriptionSection } from "./DescriptionSection";
 
 const DATABASE_ID = 42;
@@ -33,6 +31,7 @@ const URLS: MetricUrls = {
   about: (id) => `/metric/${id}/about`,
   overview: (id) => `/metric/${id}/overview`,
   query: (id) => `/metric/${id}/query`,
+  dimensions: (id) => `/metric/${id}/dimensions`,
   dependencies: (id) => `/metric/${id}/dependencies`,
   history: (id) => `/metric/${id}/history`,
   database: (id) => `/browse/databases/${id}`,
@@ -44,6 +43,7 @@ type SetupOpts = {
   role?: "admin" | "analyst" | "consumer";
   dependenciesCount?: number;
   dependentsCount?: number;
+  dependentsCountByType?: DependentsCount;
 };
 
 function setup({
@@ -51,13 +51,14 @@ function setup({
   role = "consumer",
   dependenciesCount = 0,
   dependentsCount = 0,
+  dependentsCountByType = { dashboard: dependentsCount },
 }: SetupOpts = {}) {
   setupDependencyGraphEndpoint(
     createMockDependencyGraph({
       nodes: [
         createMockCardDependencyNode({
           id: CARD_ID,
-          dependents_count: { dashboard: dependentsCount },
+          dependents_count: dependentsCountByType,
         }),
       ],
       edges: Array.from({ length: dependenciesCount }, () =>
@@ -98,17 +99,17 @@ function setup({
       is_data_analyst: role === "analyst",
     }),
     settings: mockSettings({
-      "token-features": createMockTokenFeatures({ dependencies: true }),
+      "token-features": createMockTokenFeatures({
+        advanced_permissions: true,
+        dependencies: true,
+      }),
     }),
   });
   // Enable the dependencies plugin via real EE init (reads the mocked settings).
   setupEnterprisePlugins();
 
   renderWithProviders(
-    <Route
-      path="/"
-      component={() => <DescriptionSection card={card} urls={URLS} />}
-    />,
+    <Route path="/" element={<DescriptionSection card={card} urls={URLS} />} />,
     {
       storeInitialState: state,
       withRouter: true,
@@ -122,7 +123,7 @@ describe("DescriptionSection", () => {
   it("renders the About heading and last-updated subline", async () => {
     setup();
     expect(screen.getByText("About")).toBeInTheDocument();
-    expect(await screen.findByTestId("metric-last-updated")).toHaveTextContent(
+    expect(await screen.findByTestId("about-last-updated")).toHaveTextContent(
       /Last updated/,
     );
   });
@@ -215,6 +216,31 @@ describe("DescriptionSection", () => {
       expect(
         screen.getByTestId("metric-description-sidebar"),
       ).toHaveTextContent("3 charts use this metric");
+    });
+
+    it("counts dependent questions as charts", async () => {
+      setup({
+        role: "admin",
+        dependenciesCount: 1,
+        dependentsCountByType: { question: 2 },
+      });
+      expect(await screen.findByText("1 dependency")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("metric-description-sidebar"),
+      ).toHaveTextContent("2 charts use this metric");
+    });
+
+    it("does not count the metric's own tests as charts", async () => {
+      setup({
+        role: "admin",
+        dependenciesCount: 1,
+        dependentsCountByType: { "metric-test": 2 },
+      });
+      expect(await screen.findByText("1 dependency")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("metric-description-sidebar"),
+      ).toHaveTextContent("No charts use this metric");
+      expect(screen.queryByText("2 charts")).not.toBeInTheDocument();
     });
   });
 });

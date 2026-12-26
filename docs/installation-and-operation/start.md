@@ -1,5 +1,6 @@
 ---
 title: "Installation and operation overview"
+summary: Install, configure, back up, and upgrade your Metabase, and set up serialization, development instances, the Metabase CLI, and Prometheus monitoring.
 ---
 
 # Installation and operation overview
@@ -38,25 +39,13 @@ Export your questions, dashboards, and more as YAML files that you can check int
 
 A command-line client that drives a Metabase instance over its API, on its own or through an AI agent.
 
-## [Monitoring your Metabase](./monitoring-metabase.md)
+## [Profiling your Metabase](../troubleshooting-guide/profiling-metabase.md)
 
 Monitor your Metabase with JMX.
 
-## [Observability with Prometheus](./observability-with-prometheus.md)
+## [Observability with Prometheus](../monitor/observability-with-prometheus.md)
 
 Export Metabase metrics for viewing with Prometheus.
-
-## [Supported browsers](./supported-browsers.md)
-
-Rest in peace, Internet Explorer.
-
-## [About the anonymous usage data we collect](./information-collection.md).
-
-We collect anonymous Metabase usage data to improve the product. We don't collect your data.
-
-## [Accessibility](./accessibility.md)
-
-Notes on Metabase's accessibility.
 
 ## [Metabase JAR commands](./commands.md)
 
@@ -64,4 +53,4 @@ Administrative commands built into the Metabase JAR.
 
 ---
 
-If you’d like more technical resources to set up your data stack with Metabase, connect with a [Metabase Expert](https://www.metabase.com/partners/).
+If you’d like more technical resources to set up your data stack with Metabase, connect with a [Metabase Expert](https://www.metabase.com/partners).

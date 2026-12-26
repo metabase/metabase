@@ -1,44 +1,40 @@
-import { useCallback } from "react";
-import { push } from "react-router-redux";
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
+import { useCallback, useMemo } from "react";
+import { useLatest } from "react-use";
 import { t } from "ttag";
 import _ from "underscore";
 
 import { getDashboard } from "metabase/api";
-import { useGetDefaultCollectionId } from "metabase/collections/hooks";
+import { useGetDefaultCollectionId } from "metabase/common/collections/hooks";
 import { CopyModal } from "metabase/common/components/CopyModal";
-import { Modal } from "metabase/common/components/Modal";
 import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
 import { type ToastArgs, useToast } from "metabase/common/hooks";
 import { QuestionEmbedWidget } from "metabase/embedding/components/QuestionEmbedWidget";
 import { QuestionAlertListModal } from "metabase/notifications/modals";
-import { setArchivedQuestion } from "metabase/query_builder/actions";
-import { updateUrl } from "metabase/query_builder/actions/url";
-import { ImpossibleToCreateModelModal } from "metabase/query_builder/components/ImpossibleToCreateModelModal";
-import { NewDatasetModal } from "metabase/query_builder/components/NewDatasetModal";
-import { PreviewQueryModal } from "metabase/query_builder/components/view/PreviewQueryModal";
-import {
-  getQuestionWithoutComposing,
-  getVisualizationSettings,
-} from "metabase/query_builder/selectors";
-import { MODAL_TYPES, type QueryModalType } from "metabase/querying/constants";
+import { MODAL_TYPES } from "metabase/querying/constants";
 import { ArchiveCardModal } from "metabase/questions/components/ArchiveCardModal";
 import { MoveCardModal } from "metabase/questions/components/MoveCardModal";
 import { useDispatch, useSelector } from "metabase/redux";
-import type { QueryBuilderMode } from "metabase/redux/store";
-import EditEventModal from "metabase/timelines/questions/containers/EditEventModal";
-import MoveEventModal from "metabase/timelines/questions/containers/MoveEventModal";
-import NewEventModal from "metabase/timelines/questions/containers/NewEventModal";
+import type { QueryBuilderMode, QueryModalType } from "metabase/redux/store";
+import { useNavigate } from "metabase/router";
 import { Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import Question from "metabase-lib/v1/Question";
+import type Question from "metabase-lib/v1/Question";
 import type { Card, DashboardTabId } from "metabase-types/api";
 
-type OnCreateOptions = { dashboardTabId?: DashboardTabId | undefined };
+import { type OnCreateOptions, setArchivedQuestion } from "../../actions";
+import { updateUrl } from "../../actions/url";
+import {
+  getQuestionWithoutComposing,
+  getVisualizationSettings,
+} from "../../store/selectors";
+import { ImpossibleToCreateModelModal } from "../ImpossibleToCreateModelModal";
+import { NewDatasetModal } from "../NewDatasetModal";
+import { PreviewQueryModal } from "../view/PreviewQueryModal";
 
 interface QueryModalsProps {
-  modal: QueryModalType;
-  modalContext: number;
+  modal: QueryModalType | null;
   question: Question;
   setQueryBuilderMode: (mode: QueryBuilderMode) => void;
   originalQuestion: Question;
@@ -60,7 +56,6 @@ export function QueryModals({
   onSave,
   onCreate,
   modal,
-  modalContext,
   card,
   question,
   onCloseModal,
@@ -70,11 +65,17 @@ export function QueryModals({
   onChangeLocation,
 }: QueryModalsProps) {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const [sendToast] = useToast();
 
   const initialCollectionId = useGetDefaultCollectionId();
   const underlyingQuestion = useSelector(getQuestionWithoutComposing);
   const visualizationSettings = useSelector(getVisualizationSettings);
+  const questionRef = useLatest(question);
+  const questionToCopy = useMemo(
+    () => (modal === MODAL_TYPES.CLONE ? questionRef.current : undefined),
+    [modal, questionRef],
+  );
 
   const handleAlertCreatedOrUpdated = useCallback(() => {
     dispatch(updateUrl(question, { dirty: false }));
@@ -122,9 +123,9 @@ export function QueryModals({
         { id: dashboardId, name: "", ...question.dashboard(), ...dashboard },
         { editMode: true, scrollToDashcard: dashcard?.id, tabId },
       );
-      dispatch(push(url));
+      navigate(url);
     },
-    [dispatch],
+    [dispatch, navigate],
   );
 
   const handleSaveModalCreate = useCallback(
@@ -167,7 +168,7 @@ export function QueryModals({
         dashboardTabId?: DashboardTabId | undefined;
       },
     ) => {
-      const newQuestion = new Question(newCard, question.metadata());
+      const newQuestion = question.setCard(newCard);
       const isDashboardQuestion = _.isNumber(newQuestion.dashboardId());
       const isModel = newQuestion.type() === "model";
 
@@ -250,13 +251,17 @@ export function QueryModals({
         />
       );
     case MODAL_TYPES.CLONE:
+      if (!questionToCopy) {
+        return null;
+      }
+
       return (
         <CopyModal
           entityType="cards"
           entityObject={{
-            ...question.card(),
-            collection_id: question.canWrite()
-              ? question.collectionId()
+            ...questionToCopy.card(),
+            collection_id: questionToCopy.canWrite()
+              ? questionToCopy.collectionId()
               : initialCollectionId,
           }}
           copy={async (formValues) => {
@@ -272,6 +277,10 @@ export function QueryModals({
 
             const object = await onCreate(question, {
               dashboardTabId: formValues.dashboard_tab_id,
+              sourceCardId: underlyingQuestion.isSaved()
+                ? underlyingQuestion.id()
+                : undefined,
+              sourceQuestion: underlyingQuestion,
             });
 
             return object.card();
@@ -281,43 +290,9 @@ export function QueryModals({
         />
       );
     case MODAL_TYPES.TURN_INTO_DATASET:
-      return (
-        <Modal small onClose={onCloseModal}>
-          <NewDatasetModal onClose={onCloseModal} />
-        </Modal>
-      );
+      return <NewDatasetModal onClose={onCloseModal} />;
     case MODAL_TYPES.CAN_NOT_CREATE_MODEL:
-      return (
-        <Modal onClose={onCloseModal}>
-          <ImpossibleToCreateModelModal onClose={onCloseModal} />
-        </Modal>
-      );
-    case MODAL_TYPES.NEW_EVENT:
-      return (
-        <Modal onClose={onCloseModal}>
-          <NewEventModal
-            cardId={question.id()}
-            collectionId={question.collectionId()}
-            onClose={onCloseModal}
-          />
-        </Modal>
-      );
-    case MODAL_TYPES.EDIT_EVENT:
-      return (
-        <Modal onClose={onCloseModal}>
-          <EditEventModal eventId={modalContext} onClose={onCloseModal} />
-        </Modal>
-      );
-    case MODAL_TYPES.MOVE_EVENT:
-      return (
-        <Modal onClose={onCloseModal}>
-          <MoveEventModal
-            eventId={modalContext}
-            collectionId={question.collectionId()}
-            onClose={onCloseModal}
-          />
-        </Modal>
-      );
+      return <ImpossibleToCreateModelModal onClose={onCloseModal} />;
     case MODAL_TYPES.PREVIEW_QUERY:
       return <PreviewQueryModal onClose={onCloseModal} />;
     case MODAL_TYPES.QUESTION_EMBED:
@@ -331,7 +306,9 @@ function getAddToDashboardToastProps(
   onOpenModal: (modalType: QueryModalType) => void,
 ): ToastArgs {
   return {
-    message: () => <Text c="inherit" fw="bold" mr="2.5rem">{t`Saved`}</Text>,
+    message: () => (
+      <Text c="inherit" fw="bold" lh="inherit" mr="2.5rem">{t`Saved`}</Text>
+    ),
     actionLabel: t`Add this to a dashboard`,
     action: () => onOpenModal(MODAL_TYPES.ADD_TO_DASHBOARD),
   };

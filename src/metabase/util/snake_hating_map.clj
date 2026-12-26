@@ -23,7 +23,7 @@
                            (pr-str (u/->kebab-case-en k)))
                    {:k k})]
     (if config/is-prod?
-      (log/warn e)
+      (log/warn (ex-message e))
       (throw e))))
 
 (defn- normalize-key [k]
@@ -48,6 +48,8 @@
       (if (identical? m m')
         this
         (->SnakeHatingMap m'))))
+  (containsKey [this k]
+    (contains? m (normalize-key k)))
   (keys [_this]
     (keys m))
   (meta [_this]
@@ -84,8 +86,3 @@
        ->SnakeHatingMap))
   ([k v & more]
    (snake-hating-map (into {k v} (partition-all 2) more))))
-
-(defn snake-hating-map?
-  "Return true if `m` is a SnakeHatingMap."
-  [m]
-  (instance? SnakeHatingMap m))

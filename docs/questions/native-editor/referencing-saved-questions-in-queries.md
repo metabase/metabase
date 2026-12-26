@@ -1,5 +1,6 @@
 ---
 title: Referencing models and saved questions
+summary: Reuse a model or saved question inside a new SQL query, including as a common table expression (CTE).
 redirect_from:
   - /docs/latest/users-guide/referencing-saved-questions-in-queries
 ---
@@ -16,13 +17,15 @@ First, create and save a question or model that returns the result set you'd lik
 
 To reference that question or model in a SQL query, use typeahead search in a variable prefixed with `#`.
 
-Type `{% raw %}{{#your search term }} {% endraw %}` and Metabase will display a list of models and questions relevant to your search term.
+Type `{% raw %}{{#{% endraw %}` followed by part of the name or ID of a model or question, like `{% raw %}{{#orders{% endraw %}`, and Metabase will display a list of matching models and questions. Metabase won't display the list until you type at least one character after the `#`. When you select an item from the list, Metabase adds the closing `{% raw %}}}{% endraw %}` if it's missing.
 
-![Typeahead search dropdown for referencing questions and models in SQL queries](../images/search-dropdown.png)
+![Typeahead search dropdown for referencing questions and models in SQL queries](https://cdn.metabase.com/docs/c90afbdf6a92dbb234a7b6912823870cbac3397651fdc4ad21e1eb3771c47181/search-dropdown.png)
+
+If you're not seeing the results you expect, make sure you've selected the correct database. Search will only show items relevant to the selected database.
 
 You can also find the question or model ID by navigating in Metabase to the model or question you'd like to reference in your query. The ID is in the URL in your browser's address bar. The ID will be the number after `/model/` or `/question/`. E.g., for `https://metabase.example.com/model/12345-example-name`, the model's ID would be `12345`.
 
-Only the `#` and `ID` is required. Metabase just displays the model or question name to make the query more readable.
+Only the `#` and `ID` are required. Metabase just displays the model or question name to make the query more readable.
 
 ## Model, table, or saved question as a Common Table Expression (CTE)
 
@@ -56,16 +59,16 @@ FROM
 
 ## Limitations and tradeoffs
 
-- You can only reference a model or saved question in a query when working with a SQL database like PostgreSQL, MySQL, Snowflake or SQL Server.
+- You can only reference a model or question in a query when working with a SQL database like PostgreSQL, MySQL, Snowflake or SQL Server. You can't reference models or questions in native MongoDB queries, but you can [use them as data sources in the query builder](../../databases/connections/mongodb.md#using-questions-and-models-as-data-sources).
 - The model or saved question you select has to be one that's based on the same database as the one you've currently selected in the native query editor.
 - You cannot refer to variables in sub-queries. You only have access to the _results_ of the model or saved question, not the model or saved question's query. For example, if you have a saved question that uses a [field filter](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/field-filters), you won't be able to reference that variable. If you need to change how the saved question has filtered the results, you'll need to update (or duplicate) that question and apply the filter.
 
 ## Further reading
 
-- [Models](../../data-modeling/models.md)
-- [Snippets](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/sql-snippets)
+- [Models](../../data-modeling/models/models.md)
+- [Snippets](./snippets.md)
 - [Snippets vs Saved Questions vs. Views](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/organizing-sql)
 - [SQL troubleshooting guide](../../troubleshooting-guide/sql.md).
 
 [cte]: https://www.metabase.com/learn/sql/working-with-sql/sql-cte
-[model]: ../../data-modeling/models.md
+[model]: ../../data-modeling/models/models.md

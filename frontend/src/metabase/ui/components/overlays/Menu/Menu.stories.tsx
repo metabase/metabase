@@ -79,7 +79,7 @@ const RightSectionTemplate = (args: MenuProps) => (
         <Button variant="filled">Toggle menu</Button>
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Item rightSection={<Text color="inherit">⌘K</Text>}>
+        <Menu.Item rightSection={<Text c="inherit">⌘K</Text>}>
           Question
         </Menu.Item>
         <Menu.Item>SQL query</Menu.Item>
@@ -120,7 +120,7 @@ const LabelsAndDividersTemplate = (args: MenuProps) => (
         <Menu.Label>Data</Menu.Label>
         <Menu.Item
           leftSection={<Icon name="insight" />}
-          rightSection={<Text color="inherit">⌘K</Text>}
+          rightSection={<Text c="inherit">⌘K</Text>}
         >
           Question
         </Menu.Item>
@@ -161,9 +161,9 @@ export const LabelsAndDividers = {
   name: "Labels and dividers",
 };
 
-export const HoverStates = {
+export const HoverState = {
   render: DefaultTemplate,
-  name: "Hover states",
+  name: "Hover state",
   args: {
     opened: true,
   },

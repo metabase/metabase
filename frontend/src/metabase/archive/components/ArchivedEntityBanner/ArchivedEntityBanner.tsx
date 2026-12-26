@@ -40,7 +40,7 @@ export const ArchivedEntityBanner = ({
       <Box
         px="1.5rem"
         py=".75rem"
-        bg="error"
+        bg="feedback-negative"
         w="100%"
         data-testid="archive-banner"
       >
@@ -53,14 +53,14 @@ export const ArchivedEntityBanner = ({
             >
               <Icon className={Styles.iconStyle} name="trash_filled" />
             </Box>
-            <Text color="text-primary-inverse" size="md" lh="1rem">
+            <Text c="text-primary-inverse" size="md" lh="1rem">
               {c(
                 "{0} is the entity in the trash, e.g. collection, dashboard, etc.",
               ).t`This ${entityType} is in the trash.`}
             </Text>
           </Flex>
           {hasAction && (
-            <Flex gap={{ base: "sm", sm: "md" }}>
+            <Flex gap={{ base: "sm", sm: "lg" }}>
               {canRestore && (
                 <BannerButton iconName="revert" onClick={onUnarchive}>
                   {t`Restore`}

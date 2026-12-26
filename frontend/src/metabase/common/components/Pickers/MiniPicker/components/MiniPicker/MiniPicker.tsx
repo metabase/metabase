@@ -65,12 +65,13 @@ export function MiniPicker({
   menuDropdownRef,
   className,
 }: MiniPickerProps) {
-  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryCollection();
+  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryQuery();
 
   const [path, setPath, { isLoadingPath }] = useGetPathFromValue({
     value,
     opened,
     libraryCollection,
+    models,
   });
 
   const { isFolder, isHidden } = useMemo(() => {

@@ -18,7 +18,6 @@
    [metabase.legacy-mbql.schema.helpers :as helpers :refer [is-clause?]]
    [metabase.legacy-mbql.schema.macros :refer [defclause defclause* one-of]]
    [metabase.lib.hierarchy :as lib.hierarchy]
-   [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.schema.actions :as lib.schema.actions]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.binning :as lib.schema.binning]
@@ -38,6 +37,7 @@
    [metabase.lib.schema.settings :as lib.schema.settings]
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -46,22 +46,48 @@
    [metabase.util.time :as u.time]))
 
 (defn infer-mbql-clause-schema
-  "Infer the schema for something that is (probably) an MBQL clause."
+  "Infer the schema for something that is (probably) an MBQL clause, nil for a clause with an unknown tag."
   [x]
   (when (sequential? x)
     (when-let [tag (helpers/effective-clause-tag x)]
-      (keyword "metabase.legacy-mbql.schema" (name tag)))))
+      (let [schema (keyword "metabase.legacy-mbql.schema" (name tag))]
+        (when (mr/registered-schema schema)
+          schema)))))
 
-(defn- normalize-mbql-clause [x]
-  (when-let [schema (infer-mbql-clause-schema x)]
-    (lib.normalize/normalize schema x)))
+(defn- empty-value?
+  "Whether `x` is nil or an empty collection or string, false for any other value."
+  [x]
+  (and (or (nil? x) (coll? x) (string? x))
+       (empty? x)))
 
-(mr/def ::AnyMBQLClause
-  "Schema for ANY valid MBQL clause"
-  [:fn
-   {:error/message "Valid MBQL clause"
-    :decode/normalize normalize-mbql-clause}
-   helpers/normalized-mbql-clause?])
+(defn- normalize-dropping-undeclared-keys
+  "A `:decode/normalize` interceptor for a closed clause options map that applies `normalize-fn` and drops the keys the map does not declare."
+  [normalize-fn]
+  {:compile (fn [schema _options]
+              (let [declared-keys (set (mc/explicit-keys schema))]
+                (fn [m]
+                  (when-let [m (normalize-fn m)]
+                    (reduce-kv (fn [m k _v]
+                                 (cond-> m
+                                   (not (contains? declared-keys k)) (dissoc k)))
+                               m
+                               m)))))})
+
+(def ^:private common-clause-option-entries
+  "The entries of `:metabase.lib.schema.common/options` that converting any MBQL 5 clause to legacy MBQL can leave in its options: the type and name keys and the query processor's internal keys."
+  (into []
+        (filter (fn [[k]]
+                  (or (lib.schema.common/internal-key? k)
+                      (contains? #{:base-type :effective-type :semantic-type :database-type :name :display-name} k))))
+        (-> (mc/schema ::lib.schema.common/options) mc/deref-all mc/children first mc/children)))
+
+(defn- with-common-clause-option-entries
+  "Add the [[common-clause-option-entries]] that closed map schema `map-schema` does not declare itself."
+  [[tag properties & entries :as _map-schema]]
+  (let [own-keys (into #{} (map first) entries)]
+    (-> [tag properties]
+        (into (remove (comp own-keys first)) common-clause-option-entries)
+        (into entries))))
 
 (mr/def ::options-style
   "For convenience of converting back and forth between MBQL 5, from now on we can record info about the options style
@@ -123,23 +149,26 @@
 
 (mr/def ::DateUnit
   "Valid unit for date bucketing."
-  (into [:enum {:error/message "date bucketing unit"}] date-bucketing-units))
+  (into [:enum {:error/message "date bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        date-bucketing-units))
 
 ;; it could make sense to say hour-of-day(field) =  hour-of-day("2018-10-10T12:00")
 ;; but it does not make sense to say month-of-year(field) = month-of-year("08:00:00"),
 ;; does it? So we'll restrict the set of units a TimeValue can have to ones that have no notion of day/date.
 (mr/def ::TimeUnit
   "Valid unit for time bucketing."
-  (into [:enum {:error/message "time bucketing unit"}] time-bucketing-units))
+  (into [:enum {:error/message "time bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        time-bucketing-units))
 
 (mr/def ::DateTimeUnit
   "Valid unit for *datetime* bucketing."
-  (into [:enum {:error/message "datetime bucketing unit"}] datetime-bucketing-units))
+  (into [:enum {:error/message "datetime bucketing unit", :decode/normalize helpers/normalize-keyword}]
+        datetime-bucketing-units))
 
 (mr/def ::TemporalExtractUnit
   "Valid units to extract from a temporal."
   [:enum
-   {:error/message "temporal extract unit"}
+   {:error/message "temporal extract unit", :decode/normalize helpers/normalize-keyword}
    :year-of-era
    :quarter-of-year
    :month-of-year
@@ -254,14 +283,17 @@
 
 (mr/def ::ValueTypeInfo
   [:map
-   {:decode/normalize (fn [m]
-                        (when (map? m)
-                          (update-keys m (comp keyword u/->snake_case_en))))
+   {:closed true, :decode/normalize (normalize-dropping-undeclared-keys
+                                     (fn [m]
+                                       (when (map? m)
+                                         (update-keys m (comp keyword u/->snake_case_en)))))
     :description      (str "Type info about a value in a `:value` clause. Added automatically by `wrap-value-literals`"
                            " middleware to values in filter clauses based on the Field in the clause.")}
    [:database_type {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:base_type     {:optional true} [:maybe ::lib.schema.common/base-type]]
    [:semantic_type {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
+   [:effective_type {:optional true} [:maybe ::lib.schema.common/base-type]]
+   [:coercion_strategy {:optional true} [:maybe ::lib.schema.common/coercion-strategy]]
    [:unit          {:optional true} [:maybe ::DateTimeUnit]]
    [:name          {:optional true} [:maybe ::lib.schema.common/non-blank-string]]])
 
@@ -274,7 +306,7 @@
 ;;
 ;; :value clauses are also used to wrap top-level literal values in expression clauses.
 (defclause value
-  value    :any
+  value    [:ref ::lib.schema.literal/value.value]
   type-info [:maybe ::ValueTypeInfo])
 
 (defmethod options-style-method :value [_tag] ::options-style.last-always.snake_case)
@@ -355,6 +387,19 @@
 
 (defmethod options-style-method :field [_tag] ::options-style.last-always)
 
+(defn- normalize-wrapped-field
+  "The `:field` clause for `x`, a clause of an older MBQL version that wraps `wrapped-ref`, with the options
+  `options-fn` returns for those of the wrapped one. Returns `x` when `wrapped-ref` is no Field reference, for the schema
+  to reject."
+  [normalize-ref x wrapped-ref options-fn]
+  (let [field (normalize-ref wrapped-ref)]
+    (if (helpers/is-clause? :field field)
+      (let [[_tag id-or-name opts] field]
+        (if (or (nil? opts) (map? opts))
+          [:field id-or-name (options-fn opts)]
+          x))
+      x)))
+
 (defn- normalize-field [x]
   (case (cond
           (pos-int? x)                                   ::raw-int
@@ -362,11 +407,16 @@
     ::raw-int         [:field x nil]
     :field-id         (let [[_tag id] x]
                         ;; sometimes the old FE code was dumb and passed in `:field-literal` wrapped inside` `:field-id`
-                        (if (sequential? id)
+                        (if (and (sequential? id)
+                                 (contains? #{"field-literal" "field" "field-id" "datetime-field" "binning-strategy"
+                                              :field-literal :field :field-id :datetime-field :binning-strategy}
+                                            (first id)))
                           (normalize-field id)
                           [:field id nil]))
     :field-literal    (let [[_tag field-name base-type] x]
-                        [:field (u/qualified-name field-name) {:base-type (keyword base-type)}])
+                        [:field
+                         (cond-> field-name (keyword? field-name) u/qualified-name)
+                         {:base-type (lib.schema.common/normalize-keyword base-type)}])
     :datetime-field   (let [[_tag nested-ref temporal-unit] (if (= (count x) 4)
                                                               ;; handle MBQL 2 (?) `:datetime-field` which had the `:as`
                                                               ;; keyword for "readability" e.g.
@@ -374,30 +424,40 @@
                                                               ;;    [:datetime-field 20 :as :day]
                                                               (let [[tag nested-ref _as temporal-unit] x]
                                                                 [tag nested-ref temporal-unit])
-                                                              x)
-                            [_tag id-or-name opts]          (normalize-field nested-ref)]
-                        [:field id-or-name (assoc opts :temporal-unit (helpers/normalize-keyword temporal-unit))])
+                                                              x)]
+                        (normalize-wrapped-field normalize-field x nested-ref
+                                                 #(assoc % :temporal-unit (helpers/normalize-keyword temporal-unit))))
     :binning-strategy (let [[_tag nested-ref binning-strategy arg bin-opts] x
-                            [_tag id-or-name opts]                          (normalize-field nested-ref)
                             strategy                                        (helpers/normalize-keyword binning-strategy)]
-                        [:field id-or-name (assoc opts :binning (cond-> {:strategy strategy}
-                                                                  arg      (assoc strategy arg)
-                                                                  bin-opts (merge bin-opts)))])
-    :joined-field     (let [[_tag join-alias nested-ref] x
-                            [_tag id-or-name opts]       (normalize-field nested-ref)]
-                        [:field id-or-name (assoc opts :join-alias (u/qualified-name join-alias))])
+                        (if (keyword? strategy)
+                          (normalize-wrapped-field normalize-field x nested-ref
+                                                   #(assoc % :binning (cond-> {:strategy strategy}
+                                                                        arg             (assoc strategy arg)
+                                                                        (map? bin-opts) (merge bin-opts))))
+                          x))
+    :joined-field     (let [[_tag join-alias nested-ref] x]
+                        (normalize-wrapped-field normalize-field x nested-ref
+                                                 #(assoc % :join-alias (cond-> join-alias
+                                                                         (keyword? join-alias) u/qualified-name))))
     :fk->             (let [[_tag source-field dest-field] x
-                            [_tag source-field-id _opts]   (normalize-field source-field)
-                            [_tag dest-field-id _opts]     (normalize-field dest-field)]
-                        [:field dest-field-id {:source-field source-field-id}])
+                            source-ref                     (normalize-field source-field)]
+                        (if (helpers/is-clause? :field source-ref)
+                          (normalize-wrapped-field normalize-field x dest-field
+                                                   (constantly {:source-field (second source-ref)}))
+                          x))
     :field            (let [[_tag id-or-name opts] x]
-                        (assert ((some-fn nil? map?) opts) "Attempted to normalize an MBQL 5 :field clause as MBQL 4")
-                        ;; if someone accidentally nests `:field` clauses fix it for them
-                        (if (and (sequential? id-or-name)
-                                 ((some-fn keyword? string?) (first id-or-name))
-                                 (= (keyword (first id-or-name)) :field))
-                          (let [[_tag id-or-name recursive-opts] (normalize-field id-or-name)]
-                            [:field id-or-name (not-empty (merge recursive-opts opts))])
+                        (cond
+                          ;; an MBQL 5 clause, for the schema to reject
+                          (not ((some-fn nil? map?) opts))
+                          x
+
+                          ;; if someone accidentally nests `:field` clauses fix it for them
+                          (and (sequential? id-or-name)
+                               ((some-fn keyword? string?) (first id-or-name))
+                               (= (keyword (first id-or-name)) :field))
+                          (normalize-wrapped-field normalize-field x id-or-name #(not-empty (merge % opts)))
+
+                          :else
                           [:field id-or-name (not-empty opts)]))
     x))
 
@@ -413,7 +473,10 @@
 (defn- normalize-raw-positive-int-to-field-ref
   "Treats raw positive integers as Field IDs for backwards compatibility with MBQL 2, e.g.
 
-    [:= 10 20] => [:= [:field 10 nil] 20]"
+    [:= 10 20] => [:= [:field 10 nil] 20]
+
+  Runs as a `:decode/legacy-int-field-ids` decoder, which [[metabase.lib.normalize/normalize]] applies unless called
+  with `{:legacy-int-field-ids? false}`."
   [x]
   (if (pos-int? x)
     [:field x nil]
@@ -421,7 +484,7 @@
 
 (mr/def ::FieldOrExpressionRef
   [:schema
-   {:decode/normalize #'normalize-raw-positive-int-to-field-ref}
+   {:decode/legacy-int-field-ids #'normalize-raw-positive-int-to-field-ref}
    (one-of expression field)])
 
 ;; aggregate field reference refers to an aggregation, e.g.
@@ -437,14 +500,17 @@
 ;;
 ;; As of 0.42.0 `:aggregation` references can have an optional options map.
 (mr/def ::AggregationRefOptions
-  [:map
-   {:decode/normalize (fn [m]
-                        (when-let [m (lib.schema.ref/normalize-aggregation-ref-options m)]
-                          (not-empty (dissoc m :lib/uuid))))}
-   [:name           {:optional true} ::lib.schema.common/non-blank-string]
-   [:display-name   {:optional true} ::lib.schema.common/non-blank-string]
-   [:base-type      {:optional true} [:maybe ::lib.schema.common/base-type]]
-   [:effective-type {:optional true} [:maybe ::lib.schema.common/base-type]]])
+  "Options for a legacy `:aggregation` ref in MBQL 4 are the same as in MBQL 5, except that `:lib/uuid` is optional and
+  the map cannot be empty."
+  [:and
+   [:merge
+    {:decode/normalize (fn [m]
+                         (when-let [m (lib.schema.ref/normalize-aggregation-ref-options m)]
+                           (not-empty (dissoc m :lib/uuid))))}
+    ::lib.schema.ref/aggregation-options
+    [:map
+     [:lib/uuid {:optional true} ::lib.schema.common/uuid]]]
+   (lib.schema.common/disallowed-keys {:lib/uuid "MBQL 4 refs should not have :lib/uuid"})])
 
 (defclause* aggregation
   [:and
@@ -466,8 +532,12 @@
 
 (defmethod options-style-method :aggregation [_tag] ::options-style.last-unless-empty)
 
+;; TODO (Cam 2026-11-16) give this a name to make it clear that it's not ANY ref (Metrics/Segments/Measures aren't
+;; allowed by this schema) -- just the subset that refers to specific columns. See my note on
+;; `:metabase.lib.schema.ref/ref`.
 (mr/def ::Reference
-  "Schema for any type of valid Field clause, or for an indexed reference to an aggregation clause."
+  "Schema for any type of valid Field clause, expression reference, or for an indexed reference to an aggregation
+  clause."
   (one-of aggregation expression field))
 
 (defclause ^{:added "0.50.0"} offset
@@ -816,8 +886,9 @@
         lib.schema.expression.temporal/datetime-modes))
 
 (mr/def ::DatetimeOptions
-  [:map {:decode/normalize lib.schema.common/normalize-map}
-   [:mode {:optional true} [:ref ::DatetimeOptionsMode]]])
+  (with-common-clause-option-entries
+    [:map {:closed true, :decode/normalize (normalize-dropping-undeclared-keys lib.schema.common/normalize-map)}
+     [:mode {:optional true} [:ref ::DatetimeOptionsMode]]]))
 
 (defclause datetime
   value   [:ref ::ExpressionArg]
@@ -936,7 +1007,7 @@
 (mr/def ::EqualityFilterFieldArg
   "Schema for the first arg to `=`, `!=`, and friends."
   [:schema
-   {:decode/normalize #'normalize-raw-positive-int-to-field-ref}
+   {:decode/legacy-int-field-ids #'normalize-raw-positive-int-to-field-ref}
    [:ref ::EqualityComparable]])
 
 (defclause =
@@ -965,7 +1036,7 @@
                              :quarter-of-year [:get-quarter field])
               extract-unit (if (= unit :day-of-week) :day-of-week-iso unit)]
           (into [:!= extract-expr]
-                (map #(u.time/extract % extract-unit))
+                (map #(u.time/extract {:start-of-week :monday} % extract-unit))
                 args))
         &match))))
 
@@ -993,7 +1064,7 @@
 
 (mr/def ::OrderedFilterFieldArg
   [:schema
-   {:decode/normalize #'normalize-raw-positive-int-to-field-ref}
+   {:decode/legacy-int-field-ids #'normalize-raw-positive-int-to-field-ref}
    [:ref ::OrderComparable]])
 
 (defclause <,  field [:ref ::OrderedFilterFieldArg], value-or-field [:ref ::OrderComparable])
@@ -1071,10 +1142,11 @@
 (defclause not-empty field [:ref ::Emptyable])
 
 (mr/def ::StringFilterOptions
-  [:map
-   {:decode/normalize lib.schema.common/normalize-map}
-   ;; default true
-   [:case-sensitive {:optional true} :boolean]])
+  (with-common-clause-option-entries
+    [:map
+     {:closed true, :decode/normalize (normalize-dropping-undeclared-keys lib.schema.common/normalize-map)}
+     ;; default true
+     [:case-sensitive {:optional true} :boolean]]))
 
 (doseq [clause-keyword [::starts-with ::ends-with ::contains ::does-not-contain]]
   (defmethod options-style-method (keyword (name clause-keyword)) [_tag] ::options-style.𝕨𝕚𝕝𝕕)
@@ -1094,11 +1166,12 @@
                      "more-strings-or-fields" [:rest [:ref ::StringExpressionArg]])]))
 
 (mr/def ::TimeIntervalOptions
-  [:map
-   {:decode/normalize lib.schema.common/normalize-map}
-   ;; Should we include partial results for the current day/month/etc? Defaults to `false`; set this to `true` to
-   ;; include them.
-   [:include-current {:optional true} :boolean]])
+  (with-common-clause-option-entries
+    [:map
+     {:closed true, :decode/normalize (normalize-dropping-undeclared-keys lib.schema.common/normalize-map)}
+     ;; Should we include partial results for the current day/month/etc? Defaults to `false`; set this to `true` to
+     ;; include them.
+     [:include-current {:optional true} :boolean]]))
 
 ;; Filter subclause. Syntactic sugar for specifying a specific time interval.
 ;;
@@ -1198,10 +1271,11 @@
   [:sequential {:min 1} ::CaseSubclause])
 
 (mr/def ::CaseOptions
-  [:map
-   {:decode/normalize lib.schema.common/normalize-map
-    :error/message    ":case options"}
-   [:default {:optional true} [:ref ::ExpressionArg]]])
+  (with-common-clause-option-entries
+    [:map
+     {:closed true, :decode/normalize (normalize-dropping-undeclared-keys lib.schema.common/normalize-map)
+      :error/message    ":case options"}
+     [:default {:optional true} [:ref ::ExpressionArg]]]))
 
 (defclause case
   clauses [:ref ::CaseSubclauses], options (optional [:ref ::CaseOptions]))
@@ -1272,10 +1346,7 @@
   [:and
    [:ref ::FieldOrExpressionDef]
    [:any
-    {:decode/normalize (fn [x]
-                         (if (pos-int? x)
-                           [:field x nil]
-                           x))}]])
+    {:decode/legacy-int-field-ids #'normalize-raw-positive-int-to-field-ref}]])
 
 ;; For all of the 'normal' Aggregations below (excluding Metrics) fields are implicit Field IDs
 
@@ -1352,26 +1423,40 @@
                 (some aggregation-expression? (fnext args)))
             (some aggregation-expression? args))))))
 
+(mr/def ::AggregationFunction
+  (one-of count cum-count avg cum-sum distinct sum min max distinct-where sum-where count-where share stddev var median
+          percentile metric measure offset aggregation))
+
 (mr/def ::UnnamedAggregation
   [:and
-   [:ref ::AnyMBQLClause]
+   [:multi
+    {:error/message "Valid MBQL clause"
+     :dispatch      (fn [x]
+                      (if (some-> (helpers/effective-clause-tag x)
+                                  (lib.hierarchy/isa? ::lib.schema.aggregation/aggregation-clause-tag))
+                        :aggregation
+                        :expression))}
+    [:aggregation [:ref ::AggregationFunction]]
+    [:expression  [:ref ::FieldOrExpressionDef]]]
    [:fn
     {:error/message "Aggregations should contain at least one aggregation function."}
     aggregation-expression?]])
 
 (mr/def ::AggregationOptionsOptions
   "Additional options for any aggregation clause when wrapping it in `:aggregation-options`."
-  [:map
-   {:error/message    ":aggregation-options options"
-    :decode/normalize (fn [m]
-                        (let [m (if (nil? m)
-                                  {}
-                                  m)]
-                          (lib.schema.common/normalize-map m)))}
-   ;; name to use for this aggregation in the native query instead of the default name (e.g. `count`)
-   [:name         {:optional true} ::lib.schema.common/non-blank-string]
-   ;; user-facing display name for this aggregation instead of the default one
-   [:display-name {:optional true} ::lib.schema.common/non-blank-string]])
+  (with-common-clause-option-entries
+    [:map
+     {:closed true, :error/message    ":aggregation-options options"
+      :decode/normalize (normalize-dropping-undeclared-keys
+                         (fn [m]
+                           (let [m (if (nil? m)
+                                     {}
+                                     m)]
+                             (lib.schema.common/normalize-map m))))}
+     ;; name to use for this aggregation in the native query instead of the default name (e.g. `count`)
+     [:name         {:optional true} ::lib.schema.common/non-blank-string]
+     ;; user-facing display name for this aggregation instead of the default one
+     [:display-name {:optional true} ::lib.schema.common/non-blank-string]]))
 
 (defclause* aggregation-options
   [:and
@@ -1411,7 +1496,7 @@
      :decode/normalize (fn [x]
                          (or (when (is-clause? :aggregation-options x)
                                (let [[_tag wrapped options] x]
-                                 (when (empty? options)
+                                 (when (empty-value? options)
                                    wrapped)))
                              x))}]])
 
@@ -1502,7 +1587,8 @@
    [:display-name ::lib.schema.common/non-blank-string]
    ;; TODO -- `:id` is actually 100% required but we have a lot of tests that don't specify it because this constraint
    ;; wasn't previously enforced; we need to go in and fix those tests and make this non-optional
-   [:id {:optional true} [:ref ::lib.schema.template-tag/id]]])
+   [:id {:optional true} [:ref ::lib.schema.template-tag/id]]
+   [:sectionid {:optional true} ::lib.schema.common/non-blank-string]])
 
 ;; Example:
 ;;
@@ -1514,14 +1600,16 @@
 ;;     :snippet-id   1}
 (mr/def ::TemplateTag.Snippet
   "Schema for a native query snippet template tag."
-  [:merge
-   ::TemplateTag.Common
-   [:map
-    [:type         [:= {:decode/normalize helpers/normalize-keyword} :snippet]]
-    [:snippet-name ::lib.schema.common/non-blank-string]
-    [:snippet-id   ::lib.schema.id/snippet]
-    ;; database to which this Snippet belongs. Doesn't always seen to be specified.
-    [:database {:optional true} ::lib.schema.id/database]]])
+  [:and
+   [:merge
+    ::TemplateTag.Common
+    [:map {:closed true}
+     [:type         [:= {:decode/normalize helpers/normalize-keyword} :snippet]]
+     [:snippet-name ::lib.schema.common/non-blank-string]
+     [:snippet-id   ::lib.schema.id/snippet]
+     ;; database to which this Snippet belongs. Doesn't always seen to be specified.
+     [:database {:optional true} ::lib.schema.id/database]]]
+   [:ref ::lib.schema.template-tag/disallow-field-id]])
 
 ;; Example:
 ;;
@@ -1532,18 +1620,22 @@
 ;;     :card-id      1635}
 (mr/def ::TemplateTag.SourceQuery
   "Schema for a source query template tag."
-  [:merge
-   ::TemplateTag.Common
-   [:map
-    [:type    [:= {:decode/normalize helpers/normalize-keyword} :card]]
-    [:card-id ::lib.schema.id/card]]])
+  [:and
+   [:merge
+    ::TemplateTag.Common
+    [:map {:closed true}
+     [:type     [:= {:decode/normalize helpers/normalize-keyword} :card]]
+     [:card-id  ::lib.schema.id/card]
+     [:default  {:optional true} [:ref ::lib.schema.parameter/parameter.value]]
+     [:required {:optional true} :boolean]]]
+   [:ref ::lib.schema.template-tag/disallow-field-id]])
 
 (mr/def ::TemplateTag.SourceFilter
   "Schema for a single source-filter applied to a table template tag."
-  [:map
+  [:map {:closed true}
    [:field-id ::lib.schema.id/field]
    [:op       (into [:enum] lib.schema.template-tag/allowed-source-filter-ops)]
-   [:value    :any]])
+   [:value    [:ref ::lib.schema.parameter/parameter.value]]])
 
 ;; Example:
 ;;
@@ -1555,13 +1647,17 @@
 ;;     :source-filters [{:op :> :field-id 3 :value 500}]}
 (mr/def ::TemplateTag.SourceTable
   "Schema for a source query template tag."
-  [:merge
-   ::TemplateTag.Common
-   [:map
-    [:type                  [:= {:decode/normalize helpers/normalize-keyword} :table]]
-    [:table-id              ::lib.schema.id/table]
-    [:emit-alias            {:optional true} :boolean]
-    [:source-filters        {:optional true} [:sequential [:ref ::TemplateTag.SourceFilter]]]]])
+  [:and
+   [:merge
+    ::TemplateTag.Common
+    [:map {:closed true}
+     [:type                  [:= {:decode/normalize helpers/normalize-keyword} :table]]
+     [:table-id              ::lib.schema.id/table]
+     [:emit-alias            {:optional true} :boolean]
+     [:source-filters        {:optional true} [:sequential [:ref ::TemplateTag.SourceFilter]]]
+     [:default               {:optional true} [:ref ::lib.schema.parameter/parameter.value]]
+     [:required              {:optional true} :boolean]]]
+   [:ref ::lib.schema.template-tag/disallow-field-id]])
 
 (mr/def ::TemplateTag.Value.Common
   "Stuff shared between the Field filter and raw value template tag schemas."
@@ -1569,7 +1665,7 @@
    ::TemplateTag.Common
    [:map
     ;; default value for this parameter
-    [:default  {:optional true} :any]
+    [:default  {:optional true} [:ref ::lib.schema.parameter/parameter.value]]
     ;; whether or not a value for this parameter is required in order to run the query
     [:required {:optional true} :boolean]]])
 
@@ -1579,23 +1675,26 @@
 ;;     :name         "date"
 ;;     :display-name "Date"
 ;;     :type         :dimension,
-;;     :dimension    [:field 4 nil]
+;;     :field-id     4
 ;;     :widget-type  :date/all-options}
 (mr/def ::TemplateTag.FieldFilter.Options
-  [:map-of
-   {:decode/normalize (fn [m]
-                        (when (map? m)
-                          (update-keys m lib.schema.common/normalize-keyword)))}
-   :keyword
-   :any])
+  "Options appended to the filter clause a Field Filter template tag generates. Mirrors its MBQL 5 twin,
+  `:metabase.lib.schema.template-tag/field-filter.options`; the map stays open there and here because these options
+  are merged into the parameter value the QP builds for the tag."
+  [:map
+   {:closed true, :decode/normalize (fn [m]
+                                      (when (map? m)
+                                        (update-keys m lib.schema.common/normalize-keyword)))}
+   [:case-sensitive  {:optional true} :boolean]
+   [:include-current {:optional true} :boolean]])
 
 (mr/def ::TemplateTag.FieldFilter
   "Schema for a field filter template tag."
   [:merge
    ::TemplateTag.Value.Common
-   [:map
+   [:map {:closed true}
     [:type      [:= {:decode/normalize helpers/normalize-keyword} :dimension]]
-    [:dimension [:ref ::field]]
+    [:field-id  {:optional true} ::lib.schema.id/field]
     [:alias     {:optional true} :string]
     [:widget-type
      {:default :category}
@@ -1619,9 +1718,9 @@
   "Schema for a temporal unit template tag."
   [:merge
    ::TemplateTag.Value.Common
-   [:map
+   [:map {:closed true}
     [:type      [:= {:decode/normalize helpers/normalize-keyword} :temporal-unit]]
-    [:dimension [:ref ::field]]
+    [:field-id  {:optional true} ::lib.schema.id/field]
     [:alias     {:optional true} :string]]])
 
 ;; Example:
@@ -1634,15 +1733,18 @@
 ;;     :default      "1"}
 (mr/def ::TemplateTag.RawValue
   "Schema for a raw value template tag."
-  [:merge
-   ::TemplateTag.Value.Common
-   [:map
-    [:type
-     [:ref
-      {:description
-       "`:type` is used be the FE to determine which type of widget to display for the template tag, and to determine
-  which types of parameters are allowed to be passed in for this template tag."}]
-     ::lib.schema.template-tag/raw-value.type]]])
+  [:and
+   [:merge
+    ::TemplateTag.Value.Common
+    [:map {:closed true}
+     [:type
+      [:ref
+       {:description
+        "`:type` is used be the FE to determine which type of widget to display for the template tag, and to determine
+  which types of parameters are allowed to be passed in for this template tag."}
+       ::lib.schema.template-tag/raw-value.type]]
+     [:widget-type {:optional true} [:maybe [:ref ::WidgetType]]]]]
+   [:ref ::lib.schema.template-tag/disallow-field-id]])
 
 (mr/def ::TemplateTag
   "Schema for a template tag as specified in a native query. There are four types of template tags, differentiated by
@@ -1677,7 +1779,8 @@
 
   Field filters and raw values usually have their value specified by `:parameters`."
   [:multi
-   {:dispatch (comp keyword (some-fn :type #(get % "type")))}
+   {:dispatch         (comp keyword (some-fn :type #(get % "type")))
+    :decode/normalize #(cond-> % (map? %) lib.schema.template-tag/normalize-dimension)}
    [:dimension     [:ref ::TemplateTag.FieldFilter]]
    [:snippet       [:ref ::TemplateTag.Snippet]]
    [:card          [:ref ::TemplateTag.SourceQuery]]
@@ -1690,7 +1793,10 @@
 
   Map of template tag name -> template tag definition"
   [:and
-   [:map-of ::lib.schema.common/non-blank-string [:ref ::TemplateTag]]
+   [:map-of
+    {:decode/normalize #'lib.schema.template-tag/normalize-template-tag-map}
+    ::lib.schema.common/non-blank-string
+    [:ref ::TemplateTag]]
    [:ref ::lib.schema.template-tag/template-tag-map.validate-names]])
 
 (defn- remove-empty-keys [m {:keys [non-empty-keys non-nil-keys]}]
@@ -1698,7 +1804,7 @@
     (reduce-kv
      (fn [m k v]
        (if (or (and (non-empty-keys k)
-                    (empty? v))
+                    (empty-value? v))
                (and (non-nil-keys k)
                     (nil? v)))
          (dissoc m k)
@@ -1712,12 +1818,40 @@
       (remove-empty-keys m {:non-empty-keys #{:template-tags}
                             :non-nil-keys   #{:collection}}))))
 
+(def ^:private inner-query-internal-keys
+  "Map entries for the keys the query processor adds to an MBQL 5 stage, which conversion to legacy MBQL copies onto the inner query."
+  [[:parameters                    {:optional true} [:maybe [:ref ::lib.schema.parameter/parameters]]]
+   [:qp/stage-is-from-source-card  {:optional true} [:ref ::lib.schema.id/card]]
+   [:qp/stage-had-source-card      {:optional true} [:ref ::lib.schema.id/card]]
+   [:qp/skip-persisted-cache       {:optional true} :boolean]
+   [:qp.pivot/forced-shape         {:optional true} [:enum :native-pivot-query :union-all]]
+   [:persisted-info/native         {:optional true} ::lib.schema.common/non-blank-string]
+   [:source-query/model?           {:optional true} :boolean]
+   [:source-query/native-model?    {:optional true} [:maybe :boolean]]
+   [:metabase.query-processor.middleware.add-remaps/remaps {:optional true} [:ref :metabase.lib.schema/external-remappings]]
+   [:metabase.query-processor.middleware.cumulative-aggregations/replaced-indexes {:optional true} [:set [:int {:min 0}]]]])
+
+(mr/def ::native-query-form
+  "The native query itself: a SQL string, or for drivers like MongoDB a query in the driver's own shape."
+  [:or
+   :string
+   [:schema {:description "a driver's native query when it is not a string, e.g. a MongoDB pipeline; its shape is the driver's"}
+    :some]])
+
 (mr/def ::NativeQuery.Common
   [:and
-   [:map
-    [:template-tags {:optional true} [:ref ::TemplateTagMap]]
-    ;; collection (table) this query should run against. Needed for MongoDB
-    [:collection    {:optional true} [:maybe ::lib.schema.common/non-blank-string]]]
+   (into
+    [:map
+     [:template-tags {:optional true} [:ref ::TemplateTagMap]]
+     ;; collection (table) this query should run against. Needed for MongoDB
+     [:collection    {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
+     [:params        {:optional true} [:maybe [:sequential [:ref ::lib.schema.literal/param-value]]]]
+     [:projections   {:optional true} [:maybe [:sequential :string]]]
+     [:mbql?         {:optional true} [:maybe :boolean]]
+     [:qp/table-name {:optional true} [:maybe :string]]
+     [:query-permissions/referenced-card-ids {:optional true} [:maybe [:set ::lib.schema.id/card]]]
+     [:query-permissions/sandboxed-table     {:optional true} [:ref ::lib.schema.id/table]]]
+    inner-query-internal-keys)
    (lib.schema.common/disallowed-keys
     {:lib/type     "Legacy MBQL inner queries must not have :lib/type"
      :type         "An inner query must not include :type, this will cause us to mix it up with an outer query"
@@ -1730,8 +1864,8 @@
    [:merge
     {:decode/normalize #'remove-empty-keys-from-native-inner-query}
     ::NativeQuery.Common
-    [:map
-     [:query :some]]]
+    [:map {:closed true}
+     [:query ::native-query-form]]]
    (lib.schema.common/disallowed-keys
     {:native "A top-level native inner query should have the :query key, not :native"})])
 
@@ -1740,8 +1874,8 @@
    [:merge
     {:decode/normalize #'remove-empty-keys-from-native-inner-query}
     ::NativeQuery.Common
-    [:map
-     [:native :some]]]
+    [:map {:closed true}
+     [:native ::native-query-form]]]
    (lib.schema.common/disallowed-keys
     {:query "A top-level native inner query should have the :native key, not :query"})])
 
@@ -1749,9 +1883,9 @@
   "Schema for a valid value for a `:source-query`."
   [:and
    ;; normalize the keys in the map first so we can check for the presence of `:native` versus `:mbql` in the `:multi`
-   ;; schema below
-   [:map
-    {:decode/normalize lib.schema.common/normalize-map}]
+   ;; schema below. Carried on the `:and` rather than on a keyless `[:map ...]` sibling, which would declare no keys
+   ;; and so strip the whole query while decoding.
+   {:decode/normalize lib.schema.common/normalize-map}
    [:multi
     {:dispatch (fn [x]
                  (if ((every-pred map? :native) x)
@@ -1769,6 +1903,7 @@
   (when (map? m)
     (-> m
         lib.schema.common/normalize-map-no-kebab-case
+        lib.schema.common/remove-internal-keys
         ;; remove deprecated `:ident` key.
         (dissoc :ident)
         ;; set `display_name` to `name` if it's unset.
@@ -1786,11 +1921,14 @@
                              (cond-> m
                                (and (:binning_strategy m)
                                     (not (:strategy m)))
-                               (assoc :strategy (:binning_strategy m))))))}
+                               (assoc :strategy (:binning_strategy m))))))
+     :closed true}
     [:strategy         [:ref ::lib.schema.binning/strategy]]
     [:binning_strategy {:optional true} [:ref ::lib.schema.binning/strategy]]
     [:bin_width        {:optional true} [:ref ::lib.schema.binning/bin-width]]
-    [:num_bins         {:optional true} [:ref ::lib.schema.binning/num-bins]]]
+    [:num_bins         {:optional true} [:ref ::lib.schema.binning/num-bins]]
+    [:min_value        {:optional true} number?]
+    [:max_value        {:optional true} number?]]
    [:fn
     {:error/message "bin_width is a required key when strategy is bin-width"}
     (fn [m]
@@ -1835,6 +1973,17 @@
 (mr/def ::legacy-column-metadata.qualified-keys
   (legacy-column-metadata-qualified-keys-schema))
 
+(mr/def ::driver-column
+  "A column as a driver's `execute-reducible-query` reports it, before annotation adds the rest of its metadata."
+  [:map {:closed true}
+   [:name           :string]
+   [:base_type      {:optional true} [:maybe ::lib.schema.common/base-type]]
+   [:effective_type {:optional true} [:maybe ::lib.schema.common/base-type]]
+   [:semantic_type  {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
+   [:database_type  {:optional true} [:maybe :string]]
+   [:display_name   {:optional true} [:maybe :string]]
+   [:field_ref      {:optional true} [:maybe [:ref ::Reference]]]])
+
 (mr/def ::legacy-column-metadata
   "Schema for a single legacy metadata column. This is the pre-Lib equivalent of
   `:metabase.lib.schema.metadata/column`."
@@ -1842,27 +1991,67 @@
    [:merge
     [:map
      ;; this schema is allowed for Card `result_metadata` in Lib so `:decode/normalize` is used for those Lib use cases.
-     {:decode/normalize #'normalize-legacy-column}
+     {:closed           true
+      :decode/normalize #'normalize-legacy-column
+      :decode/api       lib.schema.common/remove-internal-keys}
      [:base_type          {:default :type/*} ::lib.schema.common/base-type]
      [:display_name       :string]
      [:name               :string]
+     [:active             {:optional true} :boolean]
      [:description        {:optional true} [:maybe :string]]
      [:binning_info       {:optional true} [:maybe [:ref ::legacy-column-metadata.binning-info]]]
+     [:coercion_strategy  {:optional true} [:maybe ::lib.schema.common/coercion-strategy]]
+     [:database_type      {:optional true} [:maybe :string]]
      [:effective_type     {:optional true} ::lib.schema.common/base-type]
      [:converted_timezone {:optional true} [:maybe [:ref ::lib.schema.expression.temporal/timezone-id]]]
      [:field_ref          {:optional true} [:maybe [:ref ::Reference]]]
+     ;; implicit-join provenance -- the FE renders "Orders → Category" from these, and drill-thru needs them to
+     ;; rebuild the `:source-field` option
+     [:fk_field_id        {:optional true} [:maybe ::lib.schema.id/field]]
+     [:fk_field_name      {:optional true} [:maybe :string]]
+     [:fk_join_alias      {:optional true} [:maybe [:ref ::lib.schema.join/alias]]]
+     [:fk_target_field_id {:optional true} [:maybe ::lib.schema.id/field]]
      ;; Fingerprint is required in order to use BINNING
      [:fingerprint        {:optional true} [:maybe [:ref ::lib.schema.metadata.fingerprint/fingerprint]]]
+     [:has_field_values   {:optional true} [:maybe [:ref ::lib.schema.metadata/column.has-field-values]]]
      [:id                 {:optional true} [:maybe ::lib.schema.id/field]]
+     [:inherited_temporal_unit {:optional true} [:maybe [:ref ::lib.schema.temporal-bucketing/unit]]]
+     [:nfc_path           {:optional true} [:maybe [:sequential :string]]]
+     [:position           {:optional true} [:maybe :int]]
+     [:custom_position    {:optional true} [:maybe :int]]
+     [:database_position  {:optional true} [:maybe :int]]
+     [:database_is_auto_increment {:optional true} [:maybe :boolean]]
+     [:database_partitioned       {:optional true} [:maybe :boolean]]
+     [:database_required          {:optional true} [:maybe :boolean]]
+     [:data_sensitivity   {:optional true} [:maybe [:or :string :keyword]]]
+     [:fingerprint_version {:optional true} [:maybe :int]]
+     [:parent_id          {:optional true} [:maybe ::lib.schema.id/field]]
+     [:points_of_interest {:optional true} [:maybe :string]]
+     [:preview_display    {:optional true} [:maybe :boolean]]
+     [:caveats            {:optional true} [:maybe :string]]
+     [:target             {:optional true} [:maybe [:or ::lib.schema.id/field [:ref ::legacy-column-metadata]]]]
+     [:options            {:optional true} [:maybe [:ref ::lib.schema.metadata/column.options]]]
+     [:remapped_from      {:optional true} [:maybe :string]]
+     [:remapped_to        {:optional true} [:maybe :string]]
+     [:remapped_from_index {:optional true} [:maybe :int]]
+     [:source_alias       {:optional true} [:maybe :string]]
+     [:aggregation_index  {:optional true} [:maybe :int]]
+     [:expression_name    {:optional true} [:maybe :string]]
+     [:special_type       {:optional true} [:maybe [:or :string :keyword]]]
+     [:remapping          {:optional true} [:maybe [:map-of [:ref ::lib.schema.literal/literal] [:ref ::lib.schema.literal/literal]]]]
+     [:selected?          {:optional true} :boolean]
      ;; name is allowed to be empty in some databases like SQL Server.
      [:semantic_type      {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
+     [:settings           {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
      [:source             {:optional true} [:maybe [:ref ::lib.schema.metadata/column.legacy-source]]]
+     [:table_id           {:optional true} [:maybe [:ref ::SourceTable]]]
      [:unit               {:optional true} [:maybe [:ref ::lib.schema.temporal-bucketing/unit]]]
      [:visibility_type    {:optional true} [:maybe [:ref ::lib.schema.metadata/column.visibility-type]]]]
     [:ref ::legacy-column-metadata.qualified-keys]]
    (lib.schema.common/disallowed-keys
     {:lib/type          "Legacy results metadata should not have :lib/type, use :metabase.lib.schema.metadata/column for Lib metadata"
-     :model/inner_ident ":model/inner_ident is deprecated"})
+     :model/inner_ident ":model/inner_ident is deprecated"
+     :lib/model-display-name ":lib/model-display-name is deprecated"})
    (letfn [(disallowed-key? [k]
              (or (not (keyword? k))
                  (let [disallowed-char (if (qualified-keyword? k)
@@ -1879,18 +2068,11 @@
         (and (map? m)
              (every? (complement disallowed-key?) (keys m))))])])
 
-(def source-table-card-id-regex
-  "Pattern that matches `card__id` strings that can be used as the `:source-table` of MBQL queries."
-  #"^card__[1-9]\d*$")
-
 (mr/def ::SourceTable
   "Schema for a valid value for the `:source-table` clause of an MBQL query."
   [:or
    ::lib.schema.id/table
-   [:re
-    {:error/message "'card__<id>' string Table ID"
-     :description   "`card__<id>` string Table ID"}
-    source-table-card-id-regex]])
+   ::lib.schema.id/legacy-source-card])
 
 (mr/def ::JoinFields
   [:or
@@ -1913,7 +2095,7 @@
     [:field \"my_field\" {:base-type :field/Integer, :join-alias \"my_join_alias\"}]"
   [:and
    [:map
-    {:decode/normalize lib.schema.common/normalize-map}
+    {:closed true, :decode/normalize lib.schema.common/normalize-map}
     [:source-table
      {:optional true
       :description "*What* to JOIN. Self-joins can be done by using the same `:source-table` as in the query where
@@ -1973,7 +2155,15 @@
      {:optional true
       :description "Metadata about the source query being used, if pulled in from a Card via the
   `:source-table \"card__id\"` syntax. added automatically by the `resolve-card-id-source-tables` middleware."}
-     [:maybe [:sequential [:ref ::legacy-column-metadata]]]]]
+     [:maybe [:sequential [:ref ::legacy-column-metadata]]]]
+    [:qp/is-implicit-join
+     {:optional true
+      :description "Set by the `add-implicit-joins` middleware to mark a join it generated."}
+     :boolean]
+    [:fk-field-name              {:optional true} [:maybe :string]]
+    [:fk-join-alias              {:optional true} [:maybe ::lib.schema.join/alias]]
+    [:qp/stage-is-from-source-card {:optional true} [:ref ::lib.schema.id/card]]
+    [:parameters                 {:optional true} [:maybe [:ref ::lib.schema.parameter/parameters]]]]
    ;; additional constraints
    [:fn
     {:error/message "Joins must have either a `source-table` or `source-query`, but not both."}
@@ -2043,12 +2233,14 @@
     [:fn
      {:error/message    "Fields specified in `:breakout` should not be specified in `:fields`; this is implied."
       :decode/normalize (fn [{:keys [breakout fields], :as query}]
-                          (let [breakout-fields (into #{} (map without-temporal-unit) breakout)]
-                            (u/assoc-dissoc query :fields (not-empty
-                                                           (into []
-                                                                 (remove (fn [a-ref]
-                                                                           (breakout-fields (without-temporal-unit a-ref))))
-                                                                 fields)))))}
+                          (if (every? (some-fn nil? sequential?) [breakout fields])
+                            (let [breakout-fields (into #{} (map without-temporal-unit) breakout)]
+                              (u/assoc-dissoc query :fields (not-empty
+                                                             (into []
+                                                                   (remove (fn [a-ref]
+                                                                             (breakout-fields (without-temporal-unit a-ref))))
+                                                                   fields))))
+                            query))}
      (fn [{:keys [breakout fields]}]
        (empty? (set/intersection
                 (into #{} (map without-temporal-unit) breakout)
@@ -2056,24 +2248,31 @@
 
 (mr/def ::MBQLInnerQuery
   [:and
-   [:map
-    {:decode/normalize lib.schema.common/normalize-map}
-    [:source-query {:optional true} [:ref ::SourceQuery]]
-    [:source-table {:optional true} [:ref ::SourceTable]]
-    [:aggregation  {:optional true} [:ref ::Aggregations]]
-    [:breakout     {:optional true} [:ref ::Breakouts]]
-    [:expressions  {:optional true} [:ref ::Expressions]]
-    [:fields       {:optional true} [:ref ::Fields]]
-    [:filter       {:optional true} [:ref ::Filter]]
-    [:limit        {:optional true} nat-int?]
-    [:order-by     {:optional true} [:ref ::OrderBys]]
-    [:page         {:optional true} [:ref :metabase.lib.schema/page]]
-    [:joins        {:optional true} [:ref ::Joins]]
-    [:source-metadata
-     {:optional    true
-      :description "Info about the columns of the source query. Added in automatically by middleware. This metadata is
+   (into
+    [:map
+     {:closed true, :decode/normalize lib.schema.common/normalize-map}
+     [:source-query {:optional true} [:ref ::SourceQuery]]
+     [:source-table {:optional true} [:ref ::SourceTable]]
+     [:aggregation  {:optional true} [:ref ::Aggregations]]
+     [:breakout     {:optional true} [:ref ::Breakouts]]
+     [:expressions  {:optional true} [:ref ::Expressions]]
+     [:fields       {:optional true} [:ref ::Fields]]
+     [:filter       {:optional true} [:ref ::Filter]]
+     [:limit        {:optional true} nat-int?]
+     [:order-by     {:optional true} [:ref ::OrderBys]]
+     [:page         {:optional true} [:ref :metabase.lib.schema/page]]
+     [:joins        {:optional true} [:ref ::Joins]]
+     [:source-metadata
+      {:optional    true
+       :description "Info about the columns of the source query. Added in automatically by middleware. This metadata is
   primarily used to let power things like binning when used with Field Literals instead of normal Fields."}
-     [:maybe [:sequential [:ref ::legacy-column-metadata]]]]]
+      [:maybe [:sequential [:ref ::legacy-column-metadata]]]]
+     [:qp/added-implicit-fields? {:optional true} :boolean]
+     [:query-permissions/sandboxed-table {:optional true} [:ref ::lib.schema.id/table]]
+     [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/sandbox? {:optional true} :boolean]
+     [:metabase.query-processor.middleware.add-implicit-joins/reused-join-aliases {:optional true} [:set :string]]
+     [:pivot {:optional true} [:ref :metabase.lib.schema/pivot]]]
+    inner-query-internal-keys)
    ;; remove empty query keys; this is done AFTER the map schema above because normalizing things like
    ;; `::Aggregations` will remove things like the `ROWS` aggregation which was removed in MBQL 4.
    ;; e.g. the schema above will normalize
@@ -2083,7 +2282,7 @@
    ;; but not actually remove that key; so we need this second pass to remove it.
    [:schema
     {:decode/normalize #'remove-empty-keys-from-mbql-inner-query}
-    :map]
+    :any]
    ;;
    ;; CONSTRAINTS
    ;;
@@ -2184,7 +2383,7 @@
        (fn [m k v]
          ;; remove `:parameters` which is not allowed to be nil/empty
          (if (and (= k :parameters)
-                  (empty? v))
+                  (empty-value? v))
            (dissoc m :parameters)
            m))
        query
@@ -2192,11 +2391,15 @@
 
 (mr/def ::Query
   [:and
-   [:map
-    {:decode/normalize #'normalize-query}]
+   ;; carried here rather than on a keyless `[:map ...]` sibling, which would declare no keys and so strip the whole
+   ;; query while decoding
+   {:decode/normalize #'normalize-query
+    :json-schema      {:type       "object"
+                       :properties {:type {:enum ["query" "native"]}}
+                       :required   ["type"]}}
    ;; need to move source metadata to the correct location FIRST so it gets normalized by the schema below
    [:ref ::CheckQueryDoesNotHaveSourceMetadata]
-   [:map
+   [:map {:closed true}
     [:database   {:optional true} ::DatabaseID]
     [:type
      [:enum
@@ -2222,6 +2425,39 @@
       :description "Used when recording info about this run in the QueryExecution log; things like context query was
   ran in and User who ran it."}
      [:maybe [:ref ::lib.schema.info/info]]]
+    [:cache-strategy {:optional true} [:maybe :metabase.lib.schema/cache-strategy]]
+    [:impersonation/role         {:optional true} ::lib.schema.common/non-blank-string]
+    [:impersonation/admin?       {:optional true} :boolean]
+    [:impersonation/allow-write? {:optional true} :boolean]
+    [:qp/compiled        {:optional true} :metabase.lib.schema/compiled-native-query]
+    [:qp/compiled-inline {:optional true} :metabase.lib.schema/compiled-native-query]
+    [:async?                               {:optional true} :boolean]
+    [:was-pivot                            {:optional true} [:maybe :boolean]]
+    [:pivot-rows                           {:optional true} [:maybe [:sequential [:int {:min 0}]]]]
+    [:pivot-cols                           {:optional true} [:maybe [:sequential [:int {:min 0}]]]]
+    [:pivot-measures                       {:optional true} [:maybe [:sequential [:int {:min 0}]]]]
+    [:show-row-totals                      {:optional true} [:maybe :boolean]]
+    [:show-column-totals                   {:optional true} [:maybe :boolean]]
+    [:viz-settings                         {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
+    [:user-parameters                      {:optional true} [:maybe [:ref ::lib.schema.parameter/parameters]]]
+    [:qp/source-card-id                    {:optional true} [:ref ::lib.schema.id/card]]
+    [:qp/skip-result-metadata-persistence  {:optional true} :boolean]
+    [:qp/non-default-parameterized?        {:optional true} :boolean]
+    [:qp.pivot/unremapped-breakout-combination {:optional true} [:sequential [:int {:min 0}]]]
+    [:qp.pivot/remapped-breakout-combination   {:optional true} [:maybe [:sequential [:int {:min 0}]]]]
+    [:qp.pivot/num-remapped-cols               {:optional true} [:int {:min 0}]]
+    [:qp.pivot/num-unremapped-breakouts        {:optional true} [:int {:min 0}]]
+    [:qp.pivot/num-remapped-breakouts          {:optional true} [:int {:min 0}]]
+    [:qp.pivot/remapped-indexes                {:optional true} [:map-of [:int {:min 0}] [:int {:min 0}]]]
+    [:query-permissions/referenced-card-ids {:optional true} [:maybe [:set ::lib.schema.id/card]]]
+    [:destination-database/id               {:optional true} ::DatabaseID]
+    [:metabase.query-processor.middleware.add-remaps/external-remaps {:optional true} :metabase.lib.schema/external-remappings]
+    [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/original-metadata
+     {:optional true}
+     :metabase.lib.schema/sandboxing.original-metadata]
+    [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/details
+     {:optional true}
+     :metabase.lib.schema/sandboxing.details]
     ;;
     ;; ACTIONS
     ;;

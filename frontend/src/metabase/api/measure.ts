@@ -1,5 +1,5 @@
-import { MeasureSchema } from "metabase/schema";
 import type {
+  BaseEntityId,
   CreateMeasureRequest,
   FieldValue,
   GetMeasureDimensionValuesRequest,
@@ -21,7 +21,7 @@ import {
   provideMeasureTags,
   tag,
 } from "./tags";
-import { hydrateMetadataStore } from "./utils/hydrate-metadata-store";
+import { handleLoadedByEntityId } from "./utils/lifecycle";
 
 export const measureApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -31,15 +31,21 @@ export const measureApi = Api.injectEndpoints({
         url: "/api/measure",
       }),
       providesTags: (measures = []) => provideMeasureListTags(measures),
-      onQueryStarted: hydrateMetadataStore([MeasureSchema]),
     }),
-    getMeasure: builder.query<Measure, MeasureId>({
+    getMeasure: builder.query<Measure, MeasureId | BaseEntityId>({
       query: (id) => ({
         method: "GET",
         url: `/api/measure/${id}`,
       }),
       providesTags: (measure) => (measure ? provideMeasureTags(measure) : []),
-      onQueryStarted: hydrateMetadataStore(MeasureSchema),
+      onQueryStarted: (id, { dispatch, queryFulfilled }) =>
+        handleLoadedByEntityId(id, queryFulfilled, (measure) =>
+          dispatch(
+            measureApi.util.upsertQueryEntries([
+              { endpointName: "getMeasure", arg: measure.id, value: measure },
+            ]),
+          ),
+        ),
     }),
     getMeasureDimensionValues: builder.query<
       GetMeasureDimensionValuesResponse,

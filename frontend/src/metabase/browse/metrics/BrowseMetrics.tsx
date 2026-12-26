@@ -1,19 +1,20 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
 import NoResults from "assets/img/metrics_bot.svg";
 import { skipToken } from "metabase/api";
+import { useGetLibraryChildCollectionByType } from "metabase/common/collections/hooks";
 import { EmptyState } from "metabase/common/components/EmptyState";
+import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink, Link } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
+import { trackMetricCreateStarted } from "metabase/common/data-studio/analytics";
 import { useDocsUrl } from "metabase/common/hooks";
-import { useFetchMetrics } from "metabase/common/hooks/use-fetch-metrics";
-import { trackMetricCreateStarted } from "metabase/data-studio/analytics";
-import { PLUGIN_CONTENT_VERIFICATION, PLUGIN_LIBRARY } from "metabase/plugins";
+import { isCuratedFilterEnabled } from "metabase/common/moderation/utils";
+import { canUserCreateQueries } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { getIsEmbeddingIframe } from "metabase/selectors/embed";
-import { canUserCreateQueries } from "metabase/selectors/user";
 import {
   ActionIcon,
   Box,
@@ -27,38 +28,35 @@ import {
   Tooltip,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import { isWithinIframe } from "metabase/utils/iframe";
 
 import S from "../components/BrowseContainer.module.css";
 
+import { MetricFilterControls } from "./MetricFilterControls";
 import { MetricsTable } from "./MetricsTable";
 import { trackNewMetricInitiated } from "./analytics";
+import { getDefaultMetricFilters } from "./selectors";
 import type { MetricFilterSettings, MetricResult } from "./types";
-
-const {
-  contentVerificationEnabled,
-  MetricFilterControls,
-  getDefaultMetricFilters,
-} = PLUGIN_CONTENT_VERIFICATION;
+import { useFetchMetrics } from "./use-fetch-metrics";
 
 export function BrowseMetrics() {
   const [metricFilters, setMetricFilters] = useMetricFilterSettings();
-  const { isLoading, error, metrics, hasVerifiedMetrics } =
+  const { isLoading, error, metrics, hasCuratedMetrics } =
     useFilteredMetrics(metricFilters);
 
   const isEmpty = !isLoading && !error && !metrics?.length;
   const titleId = useMemo(() => _.uniqueId("browse-metrics"), []);
 
-  const { data: libraryMetricCollection } =
-    PLUGIN_LIBRARY.useGetLibraryChildCollectionByType({
-      type: "library-metrics",
-    });
+  const { data: libraryMetricCollection } = useGetLibraryChildCollectionByType({
+    type: "library-metrics",
+  });
 
   const newMetricLink = Urls.newMetric({
     collectionId: libraryMetricCollection?.id,
   });
 
   const hasDataAccess = useSelector(canUserCreateQueries);
-  const isEmbeddingIframe = useSelector(getIsEmbeddingIframe);
+  const isEmbeddingIframe = isWithinIframe();
 
   const canCreateMetric = !isEmbeddingIframe && hasDataAccess;
 
@@ -68,7 +66,7 @@ export function BrowseMetrics() {
       flex={1}
       direction="column"
       wrap="nowrap"
-      pt="md"
+      pt="lg"
       aria-labelledby={titleId}
     >
       <Flex
@@ -85,19 +83,18 @@ export function BrowseMetrics() {
             justify="space-between"
             align="center"
           >
-            <Title order={2} c="text-primary" id={titleId}>
+            <Title order={1} c="text-primary" id={titleId}>
               <Group gap="sm">
                 <Icon size={24} c="icon-brand" name="metric" />
                 {t`Metrics`}
               </Group>
             </Title>
-            <Group gap="xs">
+            <Group gap="xxs">
               {canCreateMetric && (
                 <Tooltip label={t`Create a new metric`} position="bottom">
                   <ActionIcon
+                    variant="subtle"
                     aria-label={t`Create a new metric`}
-                    size={32}
-                    variant="viewHeader"
                     component={ForwardRefLink}
                     to={newMetricLink}
                     onClick={() => {
@@ -109,7 +106,7 @@ export function BrowseMetrics() {
                   </ActionIcon>
                 </Tooltip>
               )}
-              {hasVerifiedMetrics && (
+              {hasCuratedMetrics && (
                 <MetricFilterControls
                   metricFilters={metricFilters}
                   setMetricFilters={setMetricFilters}
@@ -121,7 +118,7 @@ export function BrowseMetrics() {
       </Flex>
       <Flex className={S.browseMain} direction="column" wrap="nowrap" flex={1}>
         <Flex maw="64rem" mx="auto" w="100%">
-          <Stack mb="lg" gap="md" w="100%">
+          <Stack mb="xl" gap="lg" w="100%">
             {isEmpty ? (
               <MetricsEmptyState
                 canCreateMetric={canCreateMetric}
@@ -152,7 +149,7 @@ function MetricsEmptyState({
   newMetricLink: string;
 }) {
   const { url: metricsDocsLink, showMetabaseLinks } = useDocsUrl(
-    "data-modeling/metrics",
+    "data-modeling/semantic-layer/metrics",
   );
 
   return (
@@ -162,16 +159,16 @@ function MetricsEmptyState({
           title={t`Create Metrics to define the official way to calculate important numbers for your team`}
           message={
             <Box>
-              <Text mt="sm" maw="25rem">
+              <Text lh="1.25rem" mt="sm" maw="25rem">
                 {t`Metrics are like pre-defined calculations: create your aggregations once, save them as metrics, and use them whenever you need to analyze your data.`}
               </Text>
-              <Flex pt="md" align="center" justify="center" gap="md">
+              <Flex pt="lg" align="center" justify="center" gap="lg">
                 {showMetabaseLinks && (
-                  <Link
-                    target="_blank"
-                    to={metricsDocsLink}
-                    variant="brandBold"
-                  >{t`Read the docs`}</Link>
+                  <Button
+                    component={ExternalLink}
+                    href={metricsDocsLink}
+                    variant="subtle"
+                  >{t`Read the docs`}</Button>
                 )}
                 {canCreateMetric && (
                   <Button
@@ -196,19 +193,19 @@ function useMetricFilterSettings() {
   return useState(defaultMetricFilters);
 }
 
-function useHasVerifiedMetrics() {
+function useHasCuratedMetrics() {
+  const curatedFilterEnabled = isCuratedFilterEnabled();
   const result = useFetchMetrics(
-    contentVerificationEnabled
+    curatedFilterEnabled
       ? {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           limit: 0,
-          verified: true,
+          curated: true,
         }
       : skipToken,
   );
 
-  if (!contentVerificationEnabled) {
+  if (!curatedFilterEnabled) {
     return {
       isLoading: false,
       error: null,
@@ -226,41 +223,41 @@ function useHasVerifiedMetrics() {
 }
 
 function useFilteredMetrics(metricFilters: MetricFilterSettings) {
-  const hasVerifiedMetrics = useHasVerifiedMetrics();
+  const hasCuratedMetrics = useHasCuratedMetrics();
 
-  const filters = cleanMetricFilters(metricFilters, hasVerifiedMetrics.result);
+  const filters = cleanMetricFilters(metricFilters, hasCuratedMetrics.result);
 
   const metricsResult = useFetchMetrics(
-    hasVerifiedMetrics.isLoading || hasVerifiedMetrics.error
+    hasCuratedMetrics.isLoading || hasCuratedMetrics.error
       ? skipToken
       : {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           ...filters,
         },
   );
 
-  const isLoading = hasVerifiedMetrics.isLoading || metricsResult.isLoading;
-  const error = hasVerifiedMetrics.error || metricsResult.error;
+  const isLoading = hasCuratedMetrics.isLoading || metricsResult.isLoading;
+  const error = hasCuratedMetrics.error || metricsResult.error;
+  // Unjustified type cast. FIXME
   const metrics = metricsResult.data?.data as MetricResult[] | undefined;
 
   return {
     isLoading,
     error,
-    hasVerifiedMetrics: hasVerifiedMetrics.result,
+    hasCuratedMetrics: hasCuratedMetrics.result,
     metrics,
   };
 }
 
 function cleanMetricFilters(
   metricFilters: MetricFilterSettings,
-  hasVerifiedMetrics: boolean,
+  hasCuratedMetrics: boolean,
 ) {
   const filters = { ...metricFilters };
-  if (!hasVerifiedMetrics || !filters.verified) {
+  if (!hasCuratedMetrics || !filters.curated) {
     // we cannot pass false or undefined to the backend
     // delete the key instead
-    delete filters.verified;
+    delete filters.curated;
   }
   return filters;
 }

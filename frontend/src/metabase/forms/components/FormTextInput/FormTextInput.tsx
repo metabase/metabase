@@ -1,11 +1,11 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useField, useFormikContext } from "formik";
 import type { ChangeEvent, FocusEvent, Ref } from "react";
 import { forwardRef, useCallback } from "react";
 
+import { getCopyButtonSectionProps } from "metabase/common/components/CopyTextField/copy-text-field-props";
 import type { TextInputProps } from "metabase/ui";
 import { TextInput } from "metabase/ui";
-
-import { CopyWidgetButton } from "./FormTextInput.styled";
 
 export interface FormTextInputProps extends Omit<
   TextInputProps,
@@ -53,12 +53,9 @@ export const FormTextInput = forwardRef(function FormTextInput(
     [setTouched, onBlur],
   );
 
-  const rightSection = hasCopyButton ? (
-    <CopyWidgetButton value={value} />
-  ) : (
-    props.rightSection
-  );
-  const rightSectionWidth = hasCopyButton ? 40 : (props.rightSectionWidth ?? 0);
+  const copySectionProps = hasCopyButton
+    ? getCopyButtonSectionProps({ value: value ?? "" })
+    : {};
 
   return (
     <TextInput
@@ -69,8 +66,7 @@ export const FormTextInput = forwardRef(function FormTextInput(
       error={(validateOnMount || touched) && error ? error : null}
       onChange={handleChange}
       onBlur={handleBlur}
-      rightSection={rightSection}
-      rightSectionWidth={rightSectionWidth}
+      {...copySectionProps}
       errorProps={{
         role: "alert",
       }}

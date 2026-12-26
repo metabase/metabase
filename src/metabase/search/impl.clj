@@ -1,17 +1,26 @@
 (ns metabase.search.impl
   (:require
    [clojure.string :as str]
+   [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
-   [metabase.collections.models.collection.root :as collection.root]
+   [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
-   [metabase.search.config :as search.config :refer [SearchableModel SearchContext]]
+   [metabase.search.config :as search.config :refer [SearchContext]]
+   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
+   ;; the in-place engine's model filter, until the engine is removed (BOT-2874)
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.filter :as search.in-place.filter]
+   ;; `top-results` ranks every engine's results; it moves out of here when in-place is removed (BOT-2874)
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.scoring :as scoring]
-   [metabase.tracing.core :as tracing]
+   [metabase.search.instrumentation :as search.instrumentation]
+   [metabase.search.permissions :as search.permissions]
+   [metabase.search.worktree :as search.worktree]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -19,96 +28,57 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]
    [toucan2.instance :as t2.instance]
    [toucan2.realize :as t2.realize]))
 
 (set! *warn-on-reflection* true)
 
-(defmulti ^:private check-permissions-for-model
-  {:arglists '([search-ctx search-result])}
-  (fn [_search-ctx search-result] ((comp keyword :model) search-result)))
-
-(defmacro ^:private ensure-current-user-perms-set-is-bound
-  "TODO FIXME -- search actually currently still requires [[metabase.api.common/*current-user-permissions-set*]] to be
-  bound (since [[mi/can-write?]] and [[mi/can-read?]] depend on it) despite search context requiring
-  `:current-user-perms` to be passed in. We should fix things so search works independently of API-specific dynamic
-  variables. This might require updating `can-read?` and `can-write?` to take explicit perms sets instead of relying
-  on dynamic variables."
-  {:style/indent 0}
-  [current-user-id current-user-perms & body]
-  `(with-bindings {(requiring-resolve 'metabase.api.common/*current-user-id*)              ~current-user-id
-                   (requiring-resolve 'metabase.api.common/*current-user-permissions-set*) (atom ~current-user-perms)}
+(defmacro ^:private with-search-user
+  "Runs `body` with the user of `search-ctx` as the current user, whom `mi/can-read?` and `mi/can-write?` answer for."
+  {:style/indent 1}
+  [search-ctx & body]
+  `(binding [api/*current-user-id* (:current-user-id ~search-ctx)
+             api/*is-superuser?*   (boolean (:is-superuser? ~search-ctx))]
      ~@body))
 
-(defn- can-write? [{:keys [current-user-id current-user-perms]} instance]
-  (ensure-current-user-perms-set-is-bound current-user-id current-user-perms (mi/can-write? instance)))
+(defn- can-write? [search-ctx instance]
+  (with-search-user search-ctx (mi/can-write? (t2/hydrate instance :can_write))))
 
-(defn- can-read? [{:keys [current-user-id current-user-perms]} instance]
-  (ensure-current-user-perms-set-is-bound current-user-id current-user-perms (mi/can-read? instance)))
+(defn- can-read? [search-ctx instance]
+  (with-search-user search-ctx (mi/can-read? (t2/hydrate instance :can_read))))
 
-(defn- can-query? [{:keys [current-user-id current-user-perms]} instance]
-  (ensure-current-user-perms-set-is-bound current-user-id current-user-perms (mi/can-query? instance)))
+(defn- can-query? [search-ctx instance]
+  (with-search-user search-ctx (mi/can-query? (t2/hydrate instance :can_query))))
 
-(defmethod check-permissions-for-model :default
+(defn- indexed-entity-queryable? [instance]
+  ;; Hydration records this answer once per batch. Missing metadata denies the result.
+  (let [answer (::queryable-database? (meta instance))]
+    (when (nil? answer)
+      (log/warn "Denying an indexed entity search result that was not tagged by hydrate-checks"))
+    (boolean answer)))
+
+(defn- check-permissions-for-model
+  "Whether the search user may see this result, including model-specific checks and archived write access."
   [search-ctx instance]
-  (if (:archived? search-ctx)
-    (can-write? search-ctx instance)
-    ;; We filter what we can (i.e., everything in a collection) out already when querying
-    true))
-
-(defmethod check-permissions-for-model :document
-  [search-ctx instance]
-  (if (:archived? search-ctx)
-    (can-write? search-ctx instance)
-    true))
-
-;; TODO: remove this implementation now that we check permissions in the SQL, leaving it in for now to guard against
-;; issue with new pure sql implementation
-(defmethod check-permissions-for-model :table
-  [search-ctx instance]
-  (can-query? search-ctx (assoc instance :db_id (:database_id instance))))
-
-(defmethod check-permissions-for-model :indexed-entity
-  [search-ctx instance]
-  (let [user-id (:current-user-id search-ctx)
-        db-id   (:database_id instance)]
-    (and
-     (= :query-builder-and-native (perms/full-db-permission-for-user user-id :perms/create-queries db-id))
-     (= :unrestricted (perms/full-db-permission-for-user user-id :perms/view-data db-id)))))
-
-(defmethod check-permissions-for-model :metric
-  [search-ctx instance]
-  (if (:archived? search-ctx)
-    (can-write? search-ctx instance)
-    (can-read? search-ctx instance)))
-
-(defmethod check-permissions-for-model :segment
-  [search-ctx instance]
-  (if (:archived? search-ctx)
-    (can-write? search-ctx instance)
-    (can-read? search-ctx instance)))
-
-(defmethod check-permissions-for-model :measure
-  [search-ctx instance]
-  (if (:archived? search-ctx)
-    (can-write? search-ctx instance)
-    (can-read? search-ctx instance)))
-
-(defmethod check-permissions-for-model :database
-  [search-ctx instance]
-  (if (:archived? search-ctx)
-    (can-write? search-ctx instance)
-    (can-read? search-ctx instance)))
+  (let [model-type (keyword (:model instance))]
+    (case model-type
+      :table          (can-query? search-ctx (assoc instance :db_id (:database_id instance)))
+      :indexed-entity (indexed-entity-queryable? instance)
+      (if (= :write (search.permissions/permission-level search-ctx))
+        (can-write? search-ctx instance)
+        (case model-type
+          (:metric :segment :measure) (can-read? search-ctx instance)
+          :database                   (mi/can-read? instance)
+          ;; Collection-backed read permissions are checked in the search query.
+          true)))))
 
 (defn- hydrate-user-metadata
   "Hydrate common-name for last_edited_by and created_by for each result."
   [results]
-  (let [user-ids             (set (flatten (for [result results]
-                                             (remove nil? ((juxt :last_editor_id :creator_id) result)))))
-        user-id->common-name (if (pos? (count user-ids))
-                               (t2/select-pk->fn :common_name [:model/User :id :first_name :last_name :email] :id [:in user-ids])
+  (let [user-ids             (into #{} (comp (mapcat (juxt :last_editor_id :creator_id)) (remove nil?)) results)
+        user-id->common-name (if (seq user-ids)
+                               (search.db/user-common-names user-ids)
                                {})]
     (mapv (fn [{:keys [creator_id last_editor_id] :as result}]
             (assoc result
@@ -116,33 +86,13 @@
                    :last_editor_common_name (get user-id->common-name last_editor_id)))
           results)))
 
-(defn add-dataset-collection-hierarchy
-  "Adds `collection_effective_ancestors` to *datasets* in the search results."
-  [search-results]
-  (let [annotate     (fn [result]
-                       (cond-> result
-                         (= (:model result) "dataset")
-                         (assoc :collection_effective_ancestors
-                                (->> (t2/hydrate
-                                      (if (nil? (:collection_id result))
-                                        collection/root-collection
-                                        {:location (:collection_location result)})
-                                      :effective_ancestors)
-                                     :effective_ancestors
-                                     ;; two pieces for backwards compatibility:
-                                     ;; - remove the root collection
-                                     ;; - remove the `personal_owner_id`
-                                     (remove collection.root/is-root-collection?)
-                                     (map #(dissoc % :personal_owner_id))))))]
-    (map annotate search-results)))
-
 (defn- add-collection-effective-location
   "Batch-hydrates `:effective_location` and `:effective_parent` on collection search results.
   Keeps search results in order."
   [search-results]
   (let [collections    (filter #(mi/instance-of? :model/Collection %) search-results)
         hydrated-colls (t2/hydrate collections :effective_parent)
-        idx->coll      (into {} (map (juxt :id identity) hydrated-colls))]
+        idx->coll      (u/index-by :id hydrated-colls)]
     (map (fn [search-result]
            (if (mi/instance-of? :model/Collection search-result)
              (idx->coll (:id search-result))
@@ -159,7 +109,7 @@
 (defn serialize
   "Massage the raw result from the DB and match data into something more useful for the client"
   [{:as result :keys [all-scores relevant-scores name display_name collection_id collection_name
-                      collection_authority_level collection_type collection_effective_ancestors effective_parent
+                      collection_authority_level collection_type effective_parent
                       archived_directly model]}]
   (let [matching-columns    (into #{} (keep :column relevant-scores))
         match-context-thunk (some :match-context-thunk relevant-scores)
@@ -187,22 +137,23 @@
                                    :authority_level collection_authority_level
                                    :type            collection_type}
                                   ;; for non-root collections, override :collection with the values for its effective parent
-                                  effective_parent
-                                  (when collection_effective_ancestors
-                                    {:effective_ancestors collection_effective_ancestors})))
+                                  effective_parent))
          :scores          (remove-thunks all-scores))
         (dissoc
          :all-scores
          :dataset_query
+         :document
+         :document_id
          :relevant-scores
-         :collection_effective_ancestors
          :collection_id
+         :collection_is_remote_synced
          :collection_location
          :collection_name
          :collection_type
          :archived_directly
          :display_name
-         :effective_parent)
+         :effective_parent
+         :slug)
         (cond-> (= model "transform")
           (dissoc :source :target)))))
 
@@ -213,9 +164,32 @@
     (not (zero? v))
     v))
 
-(defn- parse-engine [value]
+(defn- worktree-engine
+  "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
+  when asked for, else one that serves the worktree from an index of it.
+  Without one, requests the index's build and throws, as a search with no index does in the default worktree. Requests
+  no build in tests, where it would outlive the test's worktree."
+  [engine]
+  (cond
+    (= :search.engine/in-place engine)
+    engine
+
+    :else
+    (or (u/seek search.engine/serves-worktree? (cons engine (search.engine/active-engines)))
+        ;; Don't serve the worktree from the default worktree's index until its own is built: that index holds the
+        ;; default worktree's rows. A worktree's copy of an entity has an id of its own, so a hit there names a row this
+        ;; worktree cannot read or link to, shows the default worktree's version of anything the worktree changed, and
+        ;; misses what only the worktree has. A worktree has no index only until its first build after its creation, an
+        ;; upgrade or a change to a new site locale. A rebuild keeps the old index serving until the new one is ready.
+        (do (when-not config/is-test?
+              (search.worktree/request-index-build!))
+            (throw (search.worktree/index-not-found-exception))))))
+
+(defn- requested-engine
+  "The engine a search asks for with `value`: `value` when it names a supported engine, else the default one."
+  [value]
   (or (when-not (str/blank? value)
-        (let [engine (keyword "search.engine" value)]
+        (let [engine (search.engine/canonical-engine value)]
           (cond
             (not (search.engine/known-engine? engine))
             (log/warnf "Search-engine is unknown: %s" value)
@@ -223,9 +197,20 @@
             (not (search.engine/supported-engine? engine))
             (log/warnf "Search-engine is not supported: %s" value)
 
+            (= :search.engine/in-place engine)
+            (u/prog1 engine
+              (search.engine/warn-in-place-requested!))
+
             :else
             engine)))
       (search.engine/default-engine)))
+
+(defn- parse-engine
+  "The engine that serves a search asking for `value`: the [[requested-engine]], or in a remote sync worktree other than
+  the default one, its [[worktree-engine]]."
+  [value]
+  (cond-> (requested-engine value)
+    (mdb/non-default-worktree?) worktree-engine))
 
 ;; This forwarding is here for tests, we should clean those up.
 
@@ -242,126 +227,57 @@
 (defmethod search.engine/model-set :default [search-ctx]
   (search.engine/model-set (apply-default-engine search-ctx)))
 
+(defmethod search.engine/diagnose :default [search-ctx expected-model expected-id]
+  (search.engine/diagnose (apply-default-engine search-ctx) expected-model expected-id))
+
 (mr/def ::search-context.input
-  [:map {:closed true}
-   [:search-string                                        [:maybe ms/NonBlankString]]
-   [:context                             {:optional true} [:maybe :keyword]]
-   [:models                                               [:maybe [:set SearchableModel]]]
-   [:current-user-id                                      pos-int?]
-   [:is-impersonated-user?               {:optional true} :boolean]
-   [:is-sandboxed-user?                  {:optional true} :boolean]
-   [:is-superuser?                                        :boolean]
-   [:is-data-analyst?                    {:optional true} :boolean]
-   [:current-user-perms                                   [:set perms/PathSchema]]
-   [:archived                            {:optional true} [:maybe :boolean]]
-   [:created-at                          {:optional true} [:maybe ms/NonBlankString]]
-   [:created-by                          {:optional true} [:maybe [:set ms/PositiveInt]]]
-   [:filter-items-in-personal-collection {:optional true} [:maybe [:enum "all" "only" "only-mine" "exclude" "exclude-others"]]]
-   [:collection                          {:optional true} [:maybe ms/PositiveInt]]
-   [:last-edited-at                      {:optional true} [:maybe ms/NonBlankString]]
-   [:last-edited-by                      {:optional true} [:maybe [:set ms/PositiveInt]]]
-   [:limit                               {:optional true} [:maybe ms/Int]]
-   [:offset                              {:optional true} [:maybe ms/Int]]
-   [:table-db-id                         {:optional true} [:maybe ms/PositiveInt]]
-   [:search-engine                       {:optional true} [:maybe string?]]
-   [:vector-search-strategy              {:optional true} [:maybe string?]]
-   [:search-native-query                 {:optional true} [:maybe boolean?]]
-   [:model-ancestors?                    {:optional true} [:maybe boolean?]]
-   [:verified                            {:optional true} [:maybe true?]]
-   [:ids                                 {:optional true} [:maybe [:set ms/PositiveInt]]]
-   [:calculate-available-models?         {:optional true} [:maybe :boolean]]
-   [:include-dashboard-questions?        {:optional true} [:maybe boolean?]]
-   [:include-metadata?                   {:optional true} [:maybe boolean?]]
-   [:non-temporal-dim-ids                {:optional true} [:maybe ms/NonBlankString]]
-   [:has-temporal-dim                    {:optional true} [:maybe :boolean]]
-   [:display-type                        {:optional true} [:maybe [:set ms/NonBlankString]]]
-   [:weights                             {:optional true} [:maybe [:map-of :keyword number?]]]])
+  (into [:map {:closed true}]
+        (for [[k & entry] (drop 2 SearchContext)
+              :let [props (if (map? (first entry)) (first entry) {})
+                    schema (last entry)
+                    required? (contains? #{:current-user-id    :is-superuser? :is-impersonated-user?
+                                           :is-sandboxed-user? :is-routed-user?} k)
+                    schema (case k
+                             :filters ::search.config/filters.input
+                             :search-engine [:or :keyword :string]
+                             :search-native-query :boolean
+                             schema)]]
+          [k (assoc props :optional (not required?)) (if required? schema [:maybe schema])])))
+
+(defn- nonempty-options [options]
+  (into {} (remove (fn [[_ v]] (or (nil? v) (and (coll? v) (empty? v))))) options))
 
 (mu/defn search-context :- SearchContext
-  "Create a new search context that you can pass to other functions like [[search]]."
-  [{:keys [archived
-           collection
-           context
-           calculate-available-models?
-           created-at
-           created-by
-           current-user-id
-           current-user-perms
-           display-type
-           filter-items-in-personal-collection
-           ids
-           is-impersonated-user?
-           is-sandboxed-user?
-           include-dashboard-questions?
-           include-metadata?
-           is-superuser?
-           is-data-analyst?
-           last-edited-at
-           last-edited-by
-           limit
-           model-ancestors?
-           models
-           offset
-           search-engine
-           vector-search-strategy
-           search-native-query
-           search-string
-           table-db-id
-           verified
-           non-temporal-dim-ids
-           has-temporal-dim
-           weights]} :- ::search-context.input]
-  ;; for prod where Malli is disabled
-  {:pre [(pos-int? current-user-id) (set? current-user-perms)]}
-  (when (some? verified)
-    (premium-features/assert-has-any-features
-     [:content-verification :official-collections]
-     (deferred-tru "Content Management or Official Collections")))
+  "Normalize search options, apply defaults, and restrict models to those that support the requested filters."
+  [{:keys [current-user-id is-impersonated-user? is-sandboxed-user? is-routed-user?
+           context models search-engine filters vector-search]
+    :as   options} :- ::search-context.input]
+  {:pre [(pos-int? current-user-id)
+         (every? boolean? [is-impersonated-user? is-sandboxed-user? is-routed-user?])]}
+  (when (:verified filters)
+    (premium-features/assert-has-feature :content-verification (deferred-tru "Content verification")))
   (let [context (some-> context search.config/normalized-context)
-        models (if (seq models) models search.config/all-models)
-        engine (parse-engine search-engine)
-        fvalue (fn [filter-key] (search.config/filter-default engine context filter-key))
-        ctx    (cond-> {:archived?                           (boolean (or archived (fvalue :archived)))
+        engine  (parse-engine (some-> search-engine u/qualified-name))
+        models  (if (seq models) models search.config/all-models)
+        filters (nonempty-options filters)
+        ctx     (merge (nonempty-options
+                        (assoc options
+                               :vector-search (nonempty-options vector-search)
+                               :search-native-query (when (true? (:search-native-query options)) true)))
+                       {:archived?
+                        (boolean (or (:archived? options) (search.config/filter-default engine context :archived)))
                         :context                             (or context :unknown)
-                        :calculate-available-models?         (boolean calculate-available-models?)
-                        :current-user-id                     current-user-id
-                        :current-user-perms                  current-user-perms
-                        :enabled-transform-source-types      (transforms.gating/enabled-source-types)
-                        :filter-items-in-personal-collection (or filter-items-in-personal-collection
-                                                                 (fvalue :filter-items-in-personal-collection))
-                        :is-impersonated-user?               is-impersonated-user?
-                        :is-sandboxed-user?                  is-sandboxed-user?
-                        :is-superuser?                       is-superuser?
-                        :is-data-analyst?                    (boolean is-data-analyst?)
-                        :models                              models
-                        :model-ancestors?                    (boolean model-ancestors?)
                         :search-engine                       engine
-                        :search-string                       search-string
-                        :weights                             weights}
-                 (some? collection)                          (assoc :collection collection)
-                 (some? created-at)                          (assoc :created-at created-at)
-                 (seq created-by)                            (assoc :created-by created-by)
-                 (some? filter-items-in-personal-collection) (assoc :filter-items-in-personal-collection filter-items-in-personal-collection)
-                 (some? last-edited-at)                      (assoc :last-edited-at last-edited-at)
-                 (seq last-edited-by)                        (assoc :last-edited-by last-edited-by)
-                 (some? table-db-id)                         (assoc :table-db-id table-db-id)
-                 (some? limit)                               (assoc :limit-int limit)
-                 (some? offset)                              (assoc :offset-int offset)
-                 (not (str/blank? vector-search-strategy))    (assoc :vector-search-strategy (keyword vector-search-strategy))
-                 (some? search-native-query)                 (assoc :search-native-query search-native-query)
-                 (some? verified)                            (assoc :verified verified)
-                 (some? include-dashboard-questions?)        (assoc :include-dashboard-questions? include-dashboard-questions?)
-                 (some? include-metadata?)                   (assoc :include-metadata? include-metadata?)
-                 (seq ids)                                   (assoc :ids ids)
-                 (some? non-temporal-dim-ids)                (assoc :non-temporal-dim-ids non-temporal-dim-ids)
-                 (some? has-temporal-dim)                    (assoc :has-temporal-dim has-temporal-dim)
-                 (seq display-type)                          (assoc :display-type display-type))]
-    (when (and (seq ids)
-               (not= (count models) 1))
+                        :models                              models
+                        :filters                             filters
+                        :calculate-available-models?         (boolean (:calculate-available-models? options))
+                        :enabled-transform-source-types      (transforms.gating/enabled-source-types)
+                        :filter-items-in-personal-collection
+                        (or (:filter-items-in-personal-collection options)
+                            (search.config/filter-default engine context :filter-items-in-personal-collection))})]
+    (when (and (seq (:id filters)) (not= (count models) 1))
       (throw (ex-info (tru "Filtering by ids work only when you ask for a single model") {:status-code 400})))
-    ;; TODO this is rather hidden, perhaps better to do it further down the stack
     (assoc ctx :models
-           ;; We are not working to keep the legacy engine logic in sync with the new modular approach.
            (if (= :search.engine/in-place engine)
              (search.in-place.filter/search-context->applicable-models ctx)
              (search.filter/search-context->applicable-models ctx)))))
@@ -387,12 +303,147 @@
         (update :archived bit->boolean)
         (update :archived_directly bit->boolean)
         ;; Collections require some transformation before being scored and returned by search.
-        (cond-> (t2/instance-of? :model/Collection instance) map-collection))))
+        (cond-> (t2/instance-of? :model/Collection instance) map-collection)
+        ;; The Card search spec filters `[:= :this.document_id nil]`, so nothing Document-scoped is
+        ;; ever indexed and every Card result is known not to belong to one. Say so on the instance:
+        ;; the permission checks below consult `document_id` (a Document-scoped Card is gated by its
+        ;; Document), and an instance that merely *omits* it makes that resolve one from the primary
+        ;; key instead — one extra query per result row.
+        (cond-> (t2/instance-of? :model/Card instance) (assoc :document_id nil)))))
 
-(defn- add-can-write [search-ctx row]
-  (if (some #(mi/instance-of? % row) [:model/Dashboard :model/Card :model/Collection])
-    (assoc row :can_write (can-write? search-ctx row))
-    row))
+(def ^:private hydrated-checks
+  "The checks to hydrate on the search results of each model, which the permission checks and `:can_write` read."
+  {:model/Card        [:can_read :can_write]
+   :model/Dashboard   [:can_write]
+   :model/Document    [:can_write]
+   :model/Table       [:can_query :can_write]
+   :model/Segment     [:can_read :can_write]
+   :model/Measure     [:can_read :can_write]
+   :model/Database    [:can_read]})
+
+(def ^:private page-checks
+  "The checks to hydrate on the page of search results: the `:can_write` that [[add-can-write]] keeps in the response."
+  {:model/Card      [:can_write]
+   :model/Dashboard [:can_write]
+   :model/Table     [:can_write]})
+
+(def ^:private archived-checks
+  "Archived Cards require only write access, including metrics.
+  Actions, Transforms, Explorations and Data Apps need a check only when archived."
+  (assoc hydrated-checks
+         :model/Card        [:can_write]
+         :model/Action      [:can_write]
+         :model/Transform   [:can_write]
+         :model/Exploration [:can_write]
+         :model/DataApp     [:can_write]))
+
+(defn- collection-check-answers
+  "The `:can_write` answer of each Collection with `collection-ids`, keyed by model and id, from the columns the check
+  reads, which a search result lacks."
+  [collection-ids]
+  (into {}
+        (map (fn [collection]
+               [[:model/Collection (:id collection)] {:can_write (boolean (mi/can-write? collection))}]))
+        (when (seq collection-ids)
+          (t2/hydrate (search.db/collection-permission-rows collection-ids) :can_write))))
+
+(defn- with-exploration-ids
+  "Each of `documents` with its `:exploration_id`, looked up for all of them in one query when it is missing."
+  [documents]
+  ;; A Document's content gate reads `:exploration_id`, and looks it up per Document when it is missing. A search
+  ;; result does not carry it, and the semantic engine does not filter out the Documents of Explorations, so it
+  ;; cannot be assumed nil.
+  (let [lacking (into [] (comp (remove #(contains? % :exploration_id)) (map :id) (distinct)) documents)
+        lookup  (when (seq lacking) (search.db/document-exploration-ids lacking))]
+    (map #(cond-> % (contains? lookup (:id %)) (assoc :exploration_id (get lookup (:id %))))
+         documents)))
+
+(defn- model-check-answers
+  "Permission answers for `results`, keyed by model and id.
+  The read phase excludes write checks and only checks metrics among Cards.
+  The page and archived phases use [[page-checks]] and [[archived-checks]], respectively."
+  [phase results]
+  (into {}
+        (mapcat (fn [[model rows]]
+                  (when-let [checks (not-empty (case phase
+                                                 :read     (remove #{:can_write} (get hydrated-checks model))
+                                                 :page     (get page-checks model)
+                                                 :archived (get archived-checks model)))]
+                    (for [row (apply t2/hydrate
+                                     (cond->> rows
+                                       (and (= phase :read) (= model :model/Card))
+                                       (filter #(= "metric" (:model %)))
+
+                                       (= model :model/Table)    (map #(assoc % :db_id (:database_id %)))
+                                       (= model :model/Document) with-exploration-ids)
+                                     checks)]
+                      [[model (:id row)] (merge (select-keys (meta row) checks) (select-keys row checks))]))))
+        (group-by t2/model results)))
+
+(defn- indexed-entity-queryable-db-ids
+  "The ids of the Databases of the indexed-entity `results` that the user of `search-ctx` can query natively, with
+  unrestricted data access to every Table. Empty, not nil, when no result has a Database."
+  [search-ctx results]
+  (let [db-ids (into [] (comp (filter #(= "indexed-entity" (:model %))) (keep :database_id) (distinct)) results)]
+    (if (seq db-ids)
+      (let [user   (perms/user-info (:current-user-id search-ctx))
+            create (perms/every-table-in-database-permissions-for-user user :perms/create-queries db-ids)
+            view   (perms/every-table-in-database-permissions-for-user user :perms/view-data db-ids)]
+        (into #{} (filter #(and (= :query-builder-and-native (create %)) (= :unrestricted (view %)))) db-ids))
+      #{})))
+
+(defn- hydrate-checks
+  "Hydrates the checks of `results` that their permission checks read, answered together for the user of `search-ctx`:
+  per model the checks of `phase` (see [[model-check-answers]]), and `:can_write` on Collections unless it is `:read`.
+  Outside `:page`, tags the metadata of each indexed entity with `::queryable-database?`, whether its Database is
+  queryable, for its permission check."
+  [search-ctx phase results]
+  (let [results          (vec results)
+        collection-ids   (when (not= phase :read)
+                           (into []
+                                 (comp (filter #(t2/instance-of? :model/Collection %)) (map :id) (distinct))
+                                 results))
+        answers          (with-search-user search-ctx
+                           (merge (collection-check-answers collection-ids) (model-check-answers phase results)))
+        queryable-db-ids (when (not= phase :page) (indexed-entity-queryable-db-ids search-ctx results))]
+    (for [result results
+          :let   [answer (get answers [(t2/model result) (:id result)])]]
+      (-> (merge result (dissoc answer :can_read))
+          (vary-meta merge (select-keys answer [:can_read]))
+          (cond-> (and queryable-db-ids (= "indexed-entity" (:model result)))
+            (vary-meta assoc ::queryable-database? (contains? queryable-db-ids (:database_id result))))))))
+
+(defn check-result-permissions
+  "Run the post-query permission check on a single raw engine result map (the rehydrated shape an engine's
+  `results` produces). Returns a boolean. Public for the search debug API."
+  [search-ctx result]
+  (let [phase (if (:archived? search-ctx) :archived :read)]
+    (check-permissions-for-model search-ctx (first (hydrate-checks search-ctx phase [(normalize-result result)])))))
+
+(defn- hydrate-json-access
+  "Hydrates what the JSON encoding of the Database results of `results` reads, once for all of them."
+  [results]
+  (let [results  (vec results)
+        indexes  (into [] (keep-indexed (fn [i result] (when (t2/instance-of? :model/Database result) i))) results)
+        hydrated (when (seq indexes) (t2/hydrate (mapv results indexes) :json_access))]
+    (reduce (fn [acc [i row]] (assoc acc i row))
+            results
+            (map vector indexes hydrated))))
+
+(defn- add-can-write
+  "Leaves `:can_write` on the results that carry it in the response, and takes the hydrated checks off the others."
+  [search-ctx row]
+  (cond
+    (some #(mi/instance-of? % row) [:model/Dashboard :model/Card :model/Collection])
+    (-> (assoc row :can_write (can-write? search-ctx row))
+        (dissoc :can_query))
+
+    (mi/instance-of? :model/Table row)
+    (-> (assoc row :can_write (can-write? search-ctx (assoc row :db_id (:database_id row))))
+        (dissoc :can_query))
+
+    :else
+    (dissoc row :can_write :can_query)))
 
 (defn- normalize-result-more
   "Additional normalization that is done after we've filtered by permissions."
@@ -410,56 +461,145 @@
                         (filter #(contains? #{"card" "metric" "dataset"} (:model %)))
                         (map :id))
                        search-results)
-        card-metadata (if (empty? card-ids)
-                        {}
-                        (t2/select-pk->fn :result_metadata [:model/Card :id :card_schema :result_metadata] :id [:in card-ids]))]
+        card-metadata (search.db/card-result-metadata card-ids)]
     (map (fn [{:keys [model id] :as item}]
            (if (contains? #{"card" "metric" "dataset"} model)
              (assoc item :result_metadata (card-metadata id))
              item))
          search-results)))
 
-(defn- search-results [search-ctx model-set-fn ranked-results]
-  ;; Slice the ranked window down to the requested page *before* hydration/serialization so
-  ;; display-only work (including the expensive per-row `:can_write` permission check) only runs
-  ;; on the rows we actually return. The pagination of search is for UI improvement, not for
-  ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
-  ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
-  ;; of the full cap.
-  (let [paginated-results (cond->> ranked-results
-                            (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
-                            (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))
-                            true hydrate-dashboards
-                            true hydrate-user-metadata
-                            (:include-metadata? search-ctx) (add-metadata)
-                            (:model-ancestors? search-ctx) (add-dataset-collection-hierarchy)
-                            true (add-collection-effective-location)
-                            true (map (partial add-can-write search-ctx))
-                            true (map serialize))]
-    (cond-> {:data        paginated-results
-             :limit       (:limit-int search-ctx)
-             :models      (:models search-ctx)
-             :offset      (:offset-int search-ctx)
-             :table_db_id (:table-db-id search-ctx)
-             :engine      (:search-engine search-ctx)
-             :total       (count ranked-results)}
+(defn paginate-results
+  "Select the requested page from the ranked search results."
+  [search-ctx ranked]
+  (cond->> ranked
+    (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
+    (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
 
-      (:calculate-available-models? search-ctx)
-      (assoc :available_models (model-set-fn search-ctx)))))
+(defn- result-counts [ctx model-set-fn ranked capped? types-only?]
+  (let [counts  (when (:model-counts? ctx) (frequencies (map :model ranked)))
+        models  (cond
+                  (and types-only? counts (not capped?))
+                  (set (keys counts))
+
+                  (or types-only? (:calculate-available-models? ctx) (and capped? counts))
+                  (search.instrumentation/with-stage ctx :model-set
+                    (fn []
+                      ;; Semantic model-set drops the query text. At the keyword cap, keep the text
+                      ;; for the fallback lookup and retain semantic hits already in the ranking.
+                      (let [lookup (cond-> ctx
+                                     (and capped? counts (= :search.engine/semantic (:search-engine ctx)))
+                                     (update :search-engine search.engine/fallback-engine))]
+                        (into (set (keys counts)) (model-set-fn lookup))))))]
+    (cond-> {}
+      capped?              (assoc :total_capped true)
+      counts               (assoc :model_counts counts)
+      (and counts capped?) (assoc :model_counts_capped true)
+      models               (assoc :available_models models))))
+
+(defn- response [ctx ranked data]
+  {:data        data
+   :limit       (:limit-int ctx)
+   :models      (:models ctx)
+   :offset      (:offset-int ctx)
+   :table_db_id (get-in ctx [:filters :database-id])
+   :engine      (:search-engine ctx)
+   :total       (count ranked)})
+
+(defn search-results
+  "Paginate `ranked` per `search-ctx`, hydrate and serialize that page, and wrap it in the search
+  API response shape. `ranked` is any ranked seq of normalized index records — the output of
+  [[ranked-results]] for a single search, or a combination of several. `:total` reports the size of
+  the ranked set it was handed, so a caller that fuses rankings gets the total for the fused set.
+
+  Pass `:capped? true` when a cap left rows out of `ranked`.
+  The response then has `:total_capped`, and its counts are lower bounds.
+  When `search-ctx` asks for counts, a capped response also lists the matching types the cap may have left out.
+  It lists the matching types whenever `search-ctx` asks for them."
+  ([search-ctx model-set-fn ranked]
+   (search-results search-ctx model-set-fn ranked nil))
+  ([search-ctx model-set-fn ranked {:keys [capped?]}]
+   ;; Slice the ranked window down to the requested page *before* hydration/serialization so
+   ;; display-only work (including the expensive per-row `:can_write` permission check) only runs
+   ;; on the rows we actually return. The pagination of search is for UI improvement, not for
+   ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
+   ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
+   ;; of the full cap.
+   (let [page (search.instrumentation/with-stage search-ctx :page
+                (fn []
+                  (cond->> (paginate-results search-ctx ranked)
+                    true hydrate-dashboards
+                    true hydrate-user-metadata
+                    (:include-metadata? search-ctx) (add-metadata)
+                    true (add-collection-effective-location)
+                    true (hydrate-checks search-ctx :page)
+                    true (hydrate-json-access)
+                    true (map (partial add-can-write search-ctx))
+                    true (map serialize)
+                    true vec)))]
+     (merge (response search-ctx ranked page)
+            (result-counts search-ctx model-set-fn ranked capped? false)))))
+
+(mu/defn- ranked-results* :- [:map [:ranked sequential?] [:capped? :boolean]]
+  "The rows of [[ranked-results]] as `:ranked`, and as `:capped?` whether a cap left matching rows out of them.
+  The cap is [[search.config/*db-max-results*]], an engine's own limit (see [[search.engine/results]]), or
+  [[search.config/max-filtered-results]]."
+  [search-ctx :- SearchContext]
+  (let [max-raw   search.config/*db-max-results*
+        max-kept  search.config/max-filtered-results
+        raw-count (volatile! 0)
+        capped?   (volatile! false)
+        phase     (if (:archived? search-ctx) :archived :read)
+        ranked    (search.instrumentation/with-stage search-ctx :rank
+                    (fn []
+                      (let [reducible-results (search.engine/results search-ctx)
+                            scoring-ctx       (select-keys search-ctx
+                                                           [:search-engine :search-string :search-native-query])
+                            xf                (comp
+                                               ;; The engines fetch one row past the cap, which shows whether the
+                                               ;; cap cut the result short. That row is counted but not ranked.
+                                               (take (inc max-raw))
+                                               (filter (fn [_] (<= (vswap! raw-count inc) max-raw)))
+                                               (map normalize-result)
+                                               (partition-all 500)
+                                               (mapcat (partial hydrate-checks search-ctx phase))
+                                               (filter (partial check-permissions-for-model search-ctx))
+                                               (map (partial normalize-result-more search-ctx))
+                                               (keep #(search.engine/score scoring-ctx %)))
+                            top               (scoring/top-results reducible-results (inc max-kept) xf)]
+                        (vreset! capped? (or (::search.engine/truncated? (meta reducible-results))
+                                             (> @raw-count max-raw)
+                                             (> (count top) max-kept)))
+                        (take max-kept top))))]
+    {:ranked ranked, :capped? @capped?}))
+
+(mu/defn ranked-results
+  "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
+  [[search.config/max-filtered-results]]. Rows are normalized index records — not yet paginated,
+  hydrated or serialized — each carrying at least `:id` and `:model`.
+
+  Exposed as its own step so a caller holding several ranked sets can combine them (e.g. fusing
+  the rankings of several queries) and paginate the combination *before* anything is hydrated.
+  Hydration is the expensive part, so it should only ever run on the rows actually returned.
+  Pass the result to [[search-results]] for the API response shape; [[search]] composes the two.
+  It does not say whether a cap left rows out, so the response of such a caller has no `:total_capped`."
+  [search-ctx :- SearchContext]
+  (:ranked (ranked-results* search-ctx)))
 
 (mu/defn search
   "Builds a search query that includes all the searchable entities, and runs it."
   [search-ctx :- SearchContext]
-  (tracing/with-span :search "search.execute" {:search/engine       (name (:search-engine search-ctx))
-                                               :search/query-length (count (:search-string search-ctx))
-                                               :search/model-count  (count (:models search-ctx))}
-    (let [reducible-results (search.engine/results search-ctx)
-          scoring-ctx       (select-keys search-ctx [:search-engine :search-string :search-native-query])
-          xf                (comp
-                             (take search.config/*db-max-results*)
-                             (map normalize-result)
-                             (filter (partial check-permissions-for-model search-ctx))
-                             (map (partial normalize-result-more search-ctx))
-                             (keep #(search.engine/score scoring-ctx %)))
-          ranked-results    (scoring/top-results reducible-results search.config/max-filtered-results xf)]
-      (search-results search-ctx search.engine/model-set ranked-results))))
+  (search.instrumentation/with-stage search-ctx :request
+    (fn []
+      (let [{:keys [ranked capped?]} (ranked-results* search-ctx)]
+        (search-results search-ctx search.engine/model-set ranked {:capped? capped?})))))
+
+(mu/defn available-models
+  "Return matching types without hydrating a page. In-place search can list types without ranking results."
+  [search-ctx :- SearchContext]
+  (search.instrumentation/with-stage search-ctx :request
+    (fn []
+      (let [rank?                    (not= :search.engine/in-place (:search-engine search-ctx))
+            ctx                      (-> search-ctx (dissoc :limit-int :offset-int) (assoc :model-counts? rank?))
+            {:keys [ranked capped?]} (if rank? (ranked-results* ctx) {:ranked [], :capped? false})]
+        (merge (response (assoc ctx :limit-int 0) ranked [])
+               (result-counts ctx search.engine/model-set ranked capped? true))))))

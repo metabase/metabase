@@ -2,6 +2,8 @@
   (:require
    [metabase-enterprise.sandbox.api.column-filter :as col-filter]
    [metabase-enterprise.sandbox.api.util :as sandbox.api.util]
+   [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.permissions.core :as perms]
@@ -9,8 +11,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouse-schema.table :as schema.table]
-   [toucan2.core :as t2]))
+   [metabase.warehouse-schema.table :as schema.table]))
 
 (mu/defn only-sandboxed-perms? :- :boolean
   "Returns true if the user has sandboxed permissions for the given table. If a sandbox policy exists, it overrides
@@ -29,7 +30,7 @@
   `include-hidden-fields?` and `include-editable-data-model?` can be either booleans or boolean strings."
   :feature :sandboxes
   [id opts]
-  (let [table (api/check-404 (t2/select-one :model/Table :id id))
+  (let [table (api/check-404 (sandbox.db/table id))
         thunk (fn [] (schema.table/fetch-query-metadata* table opts))]
     (if (only-sandboxed-perms? table)
       (filter-fields-for-sandboxing
@@ -45,20 +46,18 @@
 (defenterprise batch-fetch-table-query-metadatas
   "Returns the query metadata used to power the Query Builder for the tables specified by`ids`.
   Options:
-    - `include-sensitive-fields?` - if true, includes fields with visibility_type :sensitive (default false)"
+    - `include-sensitive-fields?` - if true, includes fields with visibility_type :sensitive for tables the current
+      user can edit the data model of (default false)"
   :feature :sandboxes
   [ids opts]
-  (for [table (schema.table/batch-fetch-query-metadatas* ids opts)]
-    (if (only-sandboxed-perms? table)
-      (filter-fields-for-sandboxing
-       table
-       ;; if the user has sandboxed perms, temporarily upgrade their perms to read perms for the Table so they can
-       ;; fetch the metadata
-       (perms/with-additional-table-permission :perms/view-data (:db_id table) (u/the-id table) :unrestricted
-         (perms/with-additional-table-permission :perms/create-queries (:db_id table) (u/the-id table) :query-builder
-           table)))
-      ;; Not sandboxed, so user can fetch full metadata
-      table)))
+  (let [tables          (vec (schema.table/batch-fetch-query-metadatas* ids opts))
+        sandboxed-ids   (into #{} (map :table_id) (sandbox.api.util/enforced-sandboxes-for-tables (map :id tables)))
+        fields-by-table (col-filter/batch-filter-fields-by-table
+                         (into {} (comp (filter (comp sandboxed-ids :id)) (map (juxt :id :fields))) tables))]
+    (mapv (fn [{:keys [id] :as table}]
+            (cond-> table
+              (contains? fields-by-table id) (assoc :fields (get fields-by-table id))))
+          tables)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -67,7 +66,6 @@
 ;;
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case
                       :metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
@@ -77,10 +75,11 @@
   excluded from what is show in the query builder. When the user has full permissions (or no permissions) this route
   doesn't add/change anything from the OSS version. See the docs on the OSS version of the endpoint for more
   information."
-  [{:keys [id]} :- [:map
+  {:scope api-scope/data-app}
+  [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [include_sensitive_fields include_hidden_fields include_editable_data_model]}
-   :- [:map
+   :- [:map {:closed true}
        [:include_sensitive_fields    {:default false} [:maybe ms/BooleanValue]]
        [:include_hidden_fields       {:default false} [:maybe ms/BooleanValue]]
        [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]]]

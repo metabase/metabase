@@ -1,4 +1,8 @@
 import { createAction } from "redux-actions";
 
-export const SET_CURRENT_STATE = "metabase/qb/SET_CURRENT_STATE";
-export const setCurrentState = createAction(SET_CURRENT_STATE);
+import type { QueryBuilderState } from "metabase/redux/store";
+
+import { SET_CURRENT_STATE } from "../store/actions";
+
+export const setCurrentState =
+  createAction<QueryBuilderState["currentState"]>(SET_CURRENT_STATE);

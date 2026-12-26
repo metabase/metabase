@@ -15,7 +15,7 @@ System prompts let you customize instructions for Metabot. You can write a separ
 - **Natural language queries**: query-builder questions generated from natural language.
 - **SQL generation**: SQL written from prompts (sidebar or [inline](./metabot.md#inline-sql-editing)).
 
-Like text cards on dashboards, prompts support [Markdown](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/dashboards/markdown).
+Like text cards on dashboards, prompts support [Markdown](../dashboards/markdown.md).
 
 ## Prompt tips
 
@@ -29,7 +29,7 @@ Our fiscal year starts on February 1. "Last quarter" means the previous fiscal q
 ...
 ```
 
-![System prompts](./images/pythia-oracle-of-delphi-response.png)
+![System prompts](https://cdn.metabase.com/docs/7755dc9ad65708d6765498154ce825d159aa21d35cf09bb4c1e497ff630da52c/pythia-oracle-of-delphi-response.png)
 
 System prompts can only influence Metabot's behavior, not its access. A prompt can't grant Metabot permissions it doesn't already have. The person's [data](../permissions/data.md) and [collection](../permissions/collections.md) permissions still apply.
 

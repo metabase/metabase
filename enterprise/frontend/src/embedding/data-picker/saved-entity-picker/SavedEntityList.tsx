@@ -1,36 +1,41 @@
-import { Fragment } from "react";
+import { Fragment, type JSX } from "react";
 import { t } from "ttag";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
-import { PERSONAL_COLLECTIONS } from "metabase/collections/constants";
+import { PERSONAL_COLLECTIONS } from "metabase/common/collections/constants";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { SelectList } from "metabase/common/components/SelectList";
-import { useTranslateContent } from "metabase/i18n/hooks";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { getVisibleStatusIcon } from "metabase/common/moderation/utils";
+import { useTranslateContent } from "metabase/content-translation/hooks";
+import type { DataSource } from "metabase/embedding-sdk/types/components/data-picker";
+import { useSelector } from "metabase/redux";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Box } from "metabase/ui";
-import { getQuestionVirtualTableId } from "metabase-lib/v1/metadata/utils/saved-questions";
-import type { CardType, CollectionId, DatabaseId } from "metabase-types/api";
+import type { CollectionId, DatabaseId } from "metabase-types/api";
+
+import type { SavedEntityType } from "../types";
 
 import SavedEntityListS from "./SavedEntityList.module.css";
 import { CARD_INFO } from "./constants";
 
 interface SavedEntityListProps {
-  type: Extract<CardType, "model" | "question">;
-  selectedId?: string;
-  databaseId?: DatabaseId;
+  type: SavedEntityType;
+  selectedSource?: DataSource;
+  databaseId?: DatabaseId | null;
   collectionId?: CollectionId;
-  onSelect: (tableOrModelId: string) => void;
+  onSelect: (source: DataSource) => void;
 }
 
-const SavedEntityList = ({
+export const SavedEntityList = ({
   type,
-  selectedId,
+  selectedSource,
   databaseId,
   collectionId,
   onSelect,
 }: SavedEntityListProps): JSX.Element => {
   const tc = useTranslateContent();
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const emptyState = (
     <Box m="7.5rem 0">
       <EmptyState message={t`Nothing here`} />
@@ -44,8 +49,8 @@ const SavedEntityList = ({
       ? {
           id: collectionId,
           models: [CARD_INFO[type].model],
-          sort_column: "name",
-          sort_direction: "asc",
+          "sort-column": "name",
+          "sort-direction": "asc",
         }
       : skipToken,
   );
@@ -66,7 +71,8 @@ const SavedEntityList = ({
           <Fragment>
             {filteredList.map((collectionItem) => {
               const { id, name, moderated_status } = collectionItem;
-              const virtualTableId = getQuestionVirtualTableId(id);
+              const source: DataSource =
+                type === "table" ? { type: "table", id } : { type: "card", id };
 
               return (
                 <SelectList.Item
@@ -76,16 +82,20 @@ const SavedEntityList = ({
                   }}
                   key={id}
                   id={id}
-                  isSelected={selectedId === virtualTableId}
+                  isSelected={
+                    selectedSource?.type === source.type &&
+                    selectedSource.id === source.id
+                  }
                   size="small"
                   name={tc(name)}
                   icon={{
                     name: CARD_INFO[type].icon,
                     size: 16,
                   }}
-                  onSelect={() => onSelect(virtualTableId)}
-                  rightIcon={PLUGIN_MODERATION.getStatusIcon(
+                  onSelect={() => onSelect(source)}
+                  rightIcon={getVisibleStatusIcon(
                     moderated_status ?? undefined,
+                    { isSyncedContentOfficial },
                   )}
                 />
               );
@@ -98,6 +108,3 @@ const SavedEntityList = ({
     </Box>
   );
 };
-
-// eslint-disable-next-line import/no-default-export -- deprecated usage
-export default SavedEntityList;

@@ -9,20 +9,23 @@
 (set! *warn-on-reflection* true)
 
 (defn- insert-conversation!
-  [{:keys [conversation-id user-id created-at summary state slack-team-id slack-channel-id slack-thread-ts ip-address]}]
+  [{:keys [conversation-id user-id created-at title slack-team-id slack-channel-id slack-thread-ts ip-address]}]
   (t2/insert! :model/MetabotConversation
               (cond-> {:id      conversation-id
                        :user_id user-id}
                 created-at (assoc :created_at created-at)
-                summary (assoc :summary summary)
-                state (assoc :state state)
+                title (assoc :title title)
                 slack-team-id (assoc :slack_team_id slack-team-id)
                 slack-channel-id (assoc :slack_channel_id slack-channel-id)
                 slack-thread-ts (assoc :slack_thread_ts slack-thread-ts)
                 ip-address (assoc :ip_address ip-address))))
 
 (defn- insert-message!
-  [{:keys [conversation-id created-at role profile-id total-tokens data deleted-at]}]
+  [{:keys [conversation-id created-at role profile-id total-tokens data data-version
+           deleted-at external-id finished finish-reason context-window-full finished-at
+           forked-from-message-id]
+    :as   options
+    :or   {data-version 2}}]
   (first (t2/insert-returning-pks!
           :model/MetabotMessage
           (cond-> {:conversation_id conversation-id
@@ -30,12 +33,34 @@
                    :profile_id      profile-id
                    :total_tokens    total-tokens
                    :data            data
-                   :external_id     (str (random-uuid))}
-            created-at (assoc :created_at created-at)
-            deleted-at (assoc :deleted_at deleted-at)))))
+                   :data_version    data-version
+                   :external_id     (or external-id (str (random-uuid)))}
+            created-at          (assoc :created_at created-at)
+            deleted-at          (assoc :deleted_at deleted-at)
+            finished-at         (assoc :finished_at finished-at)
+            forked-from-message-id (assoc :forked_from_message_id forked-from-message-id)
+            finish-reason       (assoc :finish_reason finish-reason)
+            context-window-full (assoc :context_window_full context-window-full)
+            (contains? options :finished) (assoc :finished finished)))))
+
+(defn- insert-usage!
+  "Insert an `ai_usage_log` row for a conversation. `prompt-tokens` holds the
+   cache read tokens, as it does for every provider. `cache-read-tokens` may be
+   omitted to seed a pre-cache-columns row (NULL in the table)."
+  [{:keys [conversation-id prompt-tokens completion-tokens cache-read-tokens]
+    :or   {prompt-tokens 1 completion-tokens 1}}]
+  (t2/insert! :model/AiUsageLog
+              (cond-> {:conversation_id   conversation-id
+                       :source            "agent"
+                       :model             "anthropic/claude-sonnet-4-6"
+                       :prompt_tokens     prompt-tokens
+                       :completion_tokens completion-tokens
+                       :total_tokens      (+ prompt-tokens completion-tokens)}
+                cache-read-tokens (assoc :cache_read_tokens cache-read-tokens))))
 
 (defn- delete-conversations!
   [conversation-ids]
+  (t2/delete! :model/AiUsageLog {:where [:in :conversation_id (vec conversation-ids)]})
   (t2/delete! :model/MetabotConversation {:where [:in :id (vec conversation-ids)]}))
 
 (defn- insert-feedback!
@@ -76,53 +101,60 @@
           (insert-conversation! {:conversation-id convo-1
                                  :user-id         test-user-id
                                  :created-at      jan-1
-                                 :summary         "First conversation"
-                                 :state           {:step "one"}})
+                                 :title           "First conversation"})
           (insert-conversation! {:conversation-id convo-2
                                  :user-id         test-user-id
                                  :created-at      jan-2
-                                 :summary         "Second conversation"})
+                                 :title           "Second conversation"})
           (insert-conversation! {:conversation-id convo-3
                                  :user-id         test-user-id
                                  :created-at      jan-3
-                                 :summary         "Third conversation"})
+                                 :title           "Third conversation"})
           (insert-message! {:conversation-id convo-1
                             :created-at      jan-2
                             :role            "user"
                             :profile-id      "ignored-user-model"
                             :total-tokens    3
-                            :data            [{:role "user" :content "hello"}]})
+                            :data            [{:type "text" :text "hello"}]})
           (insert-message! {:conversation-id convo-1
                             :created-at      jan-3
                             :role            "assistant"
                             :profile-id      "nlq"
                             :total-tokens    7
-                            :data            [{:role "assistant" :content "hi"}]})
+                            :data            [{:type "text" :text "hi"}]})
           (insert-message! {:conversation-id convo-2
                             :created-at      jan-4
                             :role            "user"
                             :profile-id      "ignored-user-model"
                             :total-tokens    2
-                            :data            [{:role "user" :content "question"}]})
+                            :data            [{:type "text" :text "question"}]})
           (insert-message! {:conversation-id convo-2
                             :created-at      jan-5
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    11
-                            :data            [{:role "assistant" :content "answer"}]})
+                            :data            [{:type "text" :text "answer"}]})
           (insert-message! {:conversation-id convo-2
                             :created-at      jan-5
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    13
-                            :data            [{:role "assistant" :content "follow-up"}]})
+                            :data            [{:type "text" :text "follow-up"}]})
           (insert-message! {:conversation-id convo-3
                             :created-at      jan-4
                             :role            "assistant"
                             :profile-id      "deleted-model"
                             :total-tokens    99
-                            :data            [{:role "assistant" :content "deleted"}]
+                            :data            [{:type "text" :text "deleted"}]
                             :deleted-at      jan-5})
+          ;; convo-1 sums across usage rows; convo-2 also has a NULL-cache row
+          ;; (predates the cache-token columns); convo-3 has no usage rows at all.
+          (insert-usage! {:conversation-id convo-1 :prompt-tokens 300 :cache-read-tokens 100 :completion-tokens 20})
+          (insert-usage! {:conversation-id convo-1 :prompt-tokens 50 :cache-read-tokens 25 :completion-tokens 7})
+          (insert-usage! {:conversation-id convo-2 :prompt-tokens 90 :cache-read-tokens 40 :completion-tokens 5})
+          (insert-usage! {:conversation-id convo-2 :prompt-tokens 10 :completion-tokens 3})
+          ;; more cache reads than prompt tokens: the row adds 0 uncached tokens, it does not reduce the other rows
+          (insert-usage! {:conversation-id convo-2 :prompt-tokens 5 :cache-read-tokens 9 :completion-tokens 0})
           (thunk {:test-user-id  test-user-id
                   :response-path response-path
                   :convo-1       convo-1
@@ -149,23 +181,31 @@
         (is (= 50 (:limit response)))
         (is (= 0 (:offset response)))
         (is (= [convo-3 convo-2 convo-1] conversation-ids))
-        (is (nil? (:profile_id convo-3-response)))
-        (is (= 0 (:message_count convo-3-response)))
-        (is (= 0 (:assistant_message_count convo-3-response)))
-        (is (= 0 (:total_tokens convo-3-response)))
+        (testing "a soft-deleted / regenerated agent response still counts as spend"
+          (is (= "deleted-model" (:profile_id convo-3-response)))
+          (is (= 1 (:message_count convo-3-response)))
+          (is (= 1 (:assistant_message_count convo-3-response)))
+          (is (= 99 (:total_tokens convo-3-response)))
+          (is (= [0 0]
+                 ((juxt :uncached_tokens :cache_read_tokens) convo-3-response))
+              "no usage rows: the token split is all zeros"))
         (is (= {:conversation_id         convo-1
-                :summary                 "First conversation"
+                :title                   "First conversation"
                 :message_count           2
                 :user_message_count      1
                 :assistant_message_count 1
                 :total_tokens            10
+                ;; prompt tokens 350 minus cache reads 125, plus completion tokens 27
+                :uncached_tokens         252
+                :cache_read_tokens       125
                 :profile_id              "nlq"
                 :user                    {:id         test-user-id
                                           :email      "metabot-analytics-list-test@metabase.com"
                                           :first_name "Metabot"
                                           :last_name  "Analytics"}}
-               (-> (select-keys convo-1-response [:conversation_id :summary :message_count
+               (-> (select-keys convo-1-response [:conversation_id :title :message_count
                                                   :user_message_count :assistant_message_count :total_tokens
+                                                  :uncached_tokens :cache_read_tokens
                                                   :profile_id :user])
                    (update :user select-keys [:id :email :first_name :last_name]))))
         (is (= {:conversation_id         convo-2
@@ -173,9 +213,65 @@
                 :user_message_count      1
                 :assistant_message_count 2
                 :total_tokens            26
+                :uncached_tokens         68
+                :cache_read_tokens       49
                 :profile_id              "internal"}
                (select-keys convo-2-response [:conversation_id :message_count :user_message_count
-                                              :assistant_message_count :total_tokens :profile_id])))))))
+                                              :assistant_message_count :total_tokens :uncached_tokens
+                                              :cache_read_tokens :profile_id])))))))
+
+(deftest list-and-detail-agree-for-regenerated-conversation-test
+  (mt/with-premium-features #{:audit-app}
+    (testing "the list summary and detail report the same counts for a regenerated conversation"
+      (mt/with-temp [:model/User {owner-id :id} {}]
+        (let [conversation-id (str (random-uuid))
+              day             #(offset-date-time (format "2026-01-0%dT00:00:00Z" %))
+              insert!         #(insert-message! (assoc % :conversation-id conversation-id))]
+          (try
+            (insert-conversation! {:conversation-id conversation-id
+                                   :user-id         owner-id
+                                   :created-at      (day 1)
+                                   :summary         "Regeneration parity"})
+            (insert! {:created-at (day 1)
+                      :role "user"
+                      :profile-id "ignored-user-profile"
+                      :total-tokens 2
+                      :data [{:type "text" :text "find orders"}]})
+            (insert! {:created-at (day 2)
+                      :role "assistant"
+                      :profile-id "internal"
+                      :total-tokens 10
+                      :deleted-at (day 3)
+                      :data [{:type "text" :text "first"}
+                             {:type "tool-search"
+                              :toolCallId "s1"
+                              :state "output-available"
+                              :input {}
+                              :output {:output "results"}}]})
+            (insert! {:created-at (day 3)
+                      :role "assistant"
+                      :profile-id "internal"
+                      :total-tokens 20
+                      :data [{:type "text" :text "kept"}]})
+            (insert-usage! {:conversation-id conversation-id :prompt-tokens 20 :cache-read-tokens 5 :completion-tokens 4})
+            (insert-usage! {:conversation-id conversation-id :prompt-tokens 30 :cache-read-tokens 7 :completion-tokens 5})
+            (insert-usage! {:conversation-id conversation-id :prompt-tokens 10 :completion-tokens 6})
+            (let [summary (find-conversation
+                           (:data (mt/user-http-request :crowberto :get 200
+                                                        (str "ee/metabot-analytics/conversations?user_id=" owner-id)))
+                           conversation-id)
+                  detail  (mt/user-http-request :crowberto :get 200
+                                                (format "ee/metabot-analytics/conversations/%s" conversation-id))]
+              (is (some? summary))
+              (doseq [k [:message_count :total_tokens :uncached_tokens :cache_read_tokens
+                         :search_count :query_count]]
+                (is (= (get detail k) (get summary k))))
+              (is (= [3 32 63 12 1]
+                     ((juxt :message_count :total_tokens :uncached_tokens :cache_read_tokens
+                            :search_count)
+                      detail))))
+            (finally
+              (delete-conversations! [conversation-id]))))))))
 
 (deftest list-conversations-pagination-test
   (with-list-conversations-fixture!
@@ -195,7 +291,7 @@
 (defn- with-sortable-conversations-fixture!
   "Seeds three conversations differentiated across every sortable column: user
    (first_name/last_name), profile_id, ip_address, created_at, message_count,
-   and total_tokens. Tests pick a sort key and verify the order of the
+   title, and total_tokens. Tests pick a sort key and verify the order of the
    convo-a / convo-m / convo-z handles. Seeded into a private 2026 date window
    so a `date` filter isolates them from any other rows in the test app DB.
 
@@ -203,12 +299,17 @@
    and always returned `created_at` order would fail five of the six cases.
 
    Designed orderings (asc):
-     created_at:    (a, m, z)   jan-1 / jan-2 / jan-3
-     user:          (m, a, z)   first_name Alice / Ben / Chloe
-     profile_id:    (z, a, m)   1-profile / 2-profile / 3-profile
-     ip_address:    (z, m, a)   10.0.0.1 / 10.0.0.2 / 10.0.0.3
-     message_count: (m, z, a)   counts 1, 2, 3
-     total_tokens:  (a, z, m)   tokens 10, 20, 30"
+     created_at:        (a, m, z)   jan-1 / jan-2 / jan-3
+     user:              (m, a, z)   first_name Alice / Ben / Chloe
+     profile_id:        (z, a, m)   1-profile / 2-profile / 3-profile
+     ip_address:        (z, m, a)   10.0.0.1 / 10.0.0.2 / 10.0.0.3
+     message_count:     (m, z, a)   counts 1, 2, 3
+     total_tokens:      (a, z, m)   tokens 10, 20, 30
+     uncached_tokens:   (m, z, a)   prompt minus cache reads plus completion 10 (5+5), 19 (10+9), 22 (20+2)
+     cache_read_tokens: (z, a, m)   cache reads 5, 15 (7+8), 25
+     title:             (z, m, a)   Alpha request / Middle request / Zebra request
+       (all six permutations of three handles are taken, so these
+        necessarily repeat an earlier column's ordering)"
   [thunk]
   (mt/with-premium-features #{:audit-app}
     (mt/with-temp [:model/User {user-a :id} {:email      "metabot-analytics-sort-a@metabase.com"
@@ -235,20 +336,27 @@
                                               :role            "assistant"
                                               :profile-id      profile-id
                                               :total-tokens    tokens
-                                              :data            [{:role "assistant" :content "hi"}]}))]
+                                              :data            [{:type "text" :text "hi"}]}))]
         (try
           (insert-conversation! {:conversation-id convo-a :user-id user-a
-                                 :created-at jan-1 :ip-address "10.0.0.3"})
+                                 :created-at jan-1 :ip-address "10.0.0.3"
+                                 :title "Zebra request"})
           (insert-conversation! {:conversation-id convo-m :user-id user-m
-                                 :created-at jan-2 :ip-address "10.0.0.2"})
+                                 :created-at jan-2 :ip-address "10.0.0.2"
+                                 :title "Middle request"})
           (insert-conversation! {:conversation-id convo-z :user-id user-z
-                                 :created-at jan-3 :ip-address "10.0.0.1"})
+                                 :created-at jan-3 :ip-address "10.0.0.1"
+                                 :title "Alpha request"})
           (seed-msg! convo-a "2-profile" 4)
           (seed-msg! convo-a "2-profile" 3)
           (seed-msg! convo-a "2-profile" 3)
           (seed-msg! convo-m "3-profile" 30)
           (seed-msg! convo-z "1-profile" 10)
           (seed-msg! convo-z "1-profile" 10)
+          (insert-usage! {:conversation-id convo-a :prompt-tokens 17 :cache-read-tokens 7 :completion-tokens 1})
+          (insert-usage! {:conversation-id convo-a :prompt-tokens 18 :cache-read-tokens 8 :completion-tokens 1})
+          (insert-usage! {:conversation-id convo-m :prompt-tokens 30 :cache-read-tokens 25 :completion-tokens 5})
+          (insert-usage! {:conversation-id convo-z :prompt-tokens 15 :cache-read-tokens 5 :completion-tokens 9})
           (thunk {:response-path response-path
                   :convo-a       convo-a
                   :convo-m       convo-m
@@ -265,7 +373,10 @@
                ["profile_id"    [convo-z convo-a convo-m]]
                ["ip_address"    [convo-z convo-m convo-a]]
                ["message_count" [convo-m convo-z convo-a]]
-               ["total_tokens"  [convo-a convo-z convo-m]]]]
+               ["total_tokens"  [convo-a convo-z convo-m]]
+               ["uncached_tokens" [convo-m convo-z convo-a]]
+               ["cache_read_tokens" [convo-z convo-a convo-m]]
+               ["title"         [convo-z convo-m convo-a]]]]
         (testing (str "sort_by=" sort-by " &sort_dir=asc")
           (let [response (mt/user-http-request :crowberto :get 200
                                                (str response-path "&sort_by=" sort-by "&sort_dir=asc"))]
@@ -312,7 +423,8 @@
                                                                      :tenant_id tenant-a}
                    :model/User                       {user-b :id}   {:email     "metabot-analytics-filters-b@metabase.com"
                                                                      :tenant_id tenant-b}
-                   :model/PermissionsGroup           {group-id :id} {:name "Metabot analytics filters"}
+                   :model/PermissionsGroup           {group-id :id} {:name            "Metabot analytics filters"
+                                                                     :is_tenant_group true}
                    :model/PermissionsGroupMembership _              {:user_id user-a :group_id group-id}]
       (let [convo-1 (str (random-uuid))
             convo-2 (str (random-uuid))
@@ -375,14 +487,13 @@
           (insert-conversation! {:conversation-id conversation-id
                                  :user-id         user-id
                                  :created-at      jan-1
-                                 :summary         "Conversation detail"
-                                 :state           {:foo "bar"}})
+                                 :title           "Conversation detail"})
           (insert-message! {:conversation-id conversation-id
                             :created-at      jan-1
                             :role            "user"
                             :profile-id      "ignored-user-profile"
                             :total-tokens    4
-                            :data            [{:role "user" :content "hello"}]})
+                            :data            [{:type "text" :text "hello"}]})
           (insert-message! {:conversation-id conversation-id
                             :created-at      jan-2
                             :role            "assistant"
@@ -392,7 +503,7 @@
           (let [response (mt/user-http-request :crowberto :get 200
                                                (format "ee/metabot-analytics/conversations/%s" conversation-id))]
             (is (= conversation-id (:conversation_id response)))
-            (is (= "Conversation detail" (:summary response)))
+            (is (= "Conversation detail" (:title response)))
             (is (= {:id         user-id
                     :email      "crowberto@metabase.com"
                     :first_name "Crowberto"
@@ -401,13 +512,337 @@
             (is (nil? (:slack_permalink response)))
             (is (= "internal" (:profile_id response))
                 "profile_id comes from the first assistant message, ignoring user-message placeholders")
-            (is (= 2 (count (:chat_messages response))))
+            (is (= 2 (:message_count response)))
+            (is (= [12 0 0]
+                   ((juxt :total_tokens :uncached_tokens :cache_read_tokens) response))
+                "no usage rows: the token split is all zeros")
             (is (= [] (:feedback response)))
-            (let [{:keys [role type externalId]} (last (:chat_messages response))]
-              (is (= ["agent" "text"] [role type]))
-              (is (string? externalId))))
+            (is (= 2 (count (:messages response)))
+                "one user prompt + one assistant reply, as row-level messages")
+            (let [[user-msg asst-msg] (:messages response)]
+              (is (= ["user" "text" "hello" {:type "done"}]
+                     [(:role user-msg)
+                      (-> user-msg :parts first :type)
+                      (-> user-msg :parts first :message)
+                      (:status user-msg)]))
+              (is (nil? (:parent_message_id user-msg)) "the root prompt has no parent")
+              (is (not (contains? asst-msg :kept))
+                  "no :kept on the wire; the client derives the current path from sibling order")
+              (is (= ["agent" "text" {:type "done"}]
+                     [(:role asst-msg) (-> asst-msg :parts first :type) (:status asst-msg)]))
+              (is (= (:id user-msg) (:parent_message_id asst-msg))
+                  "the reply points at its prompt's row message id")
+              (is (string? (:externalId asst-msg)) "the agent message keeps its feedback external id")))
           (finally
             (delete-conversations! [conversation-id])))))))
+
+(defn- with-detail-conversation!
+  [thunk]
+  (mt/with-premium-features #{:audit-app}
+    (let [conversation-id (str (random-uuid))
+          user-id         (mt/user->id :crowberto)
+          day             #(offset-date-time (format "2026-01-0%dT00:00:00Z" %))
+          insert!         #(insert-message! (assoc % :conversation-id conversation-id))
+          fetch           #(mt/user-http-request :crowberto :get 200
+                                                 (format "ee/metabot-analytics/conversations/%s" conversation-id))]
+      (try
+        (insert-conversation! {:conversation-id conversation-id :user-id user-id :created-at (day 1)})
+        (thunk {:conversation-id conversation-id :user-id user-id :day day :insert! insert! :fetch fetch})
+        (finally
+          (delete-conversations! [conversation-id]))))))
+
+(defn- message-by-text
+  [messages text]
+  (or (some (fn [message]
+              (when (some #(= text (:message %)) (:parts message))
+                message))
+            messages)
+      (throw (ex-info (str "Message not found: " text) {:text text}))))
+
+(deftest get-conversation-detail-attempts-test
+  (testing "a prompt's regenerated attempts surface as flat, chronologically ordered sibling messages"
+    (with-detail-conversation!
+      (fn [{:keys [insert! day fetch]}]
+        (insert! {:created-at (day 1) :role "user" :profile-id "p" :total-tokens 2
+                  :data [{:type "text" :text "count the orders"}]})
+        (insert! {:created-at (day 2) :role "assistant" :profile-id "internal" :total-tokens 10
+                  :deleted-at (day 4) :data [{:type "text" :text "first try"}]})
+        (insert! {:created-at (day 3) :role "assistant" :profile-id "internal" :total-tokens 20
+                  :deleted-at (day 4) :data [{:type "text" :text "second try"}]})
+        (insert! {:created-at (day 4) :role "assistant" :profile-id "internal" :total-tokens 30
+                  :data [{:type "text" :text "kept answer"}]})
+        (let [{:keys [messages total_tokens message_count]} (fetch)
+              [prompt & attempts] messages]
+          (is (= ["first try" "second try" "kept answer"]
+                 (map #(-> % :parts first :message) attempts)))
+          (is (every? #(= (:id prompt) (:parent_message_id %)) attempts))
+          (is (= [62 4] [total_tokens message_count])))))))
+
+(deftest get-conversation-detail-parent-pointers-test
+  (testing "a follow-up prompt points at the kept (live) reply, not a regenerated-away one"
+    (with-detail-conversation!
+      (fn [{:keys [insert! day fetch]}]
+        (insert! {:created-at (day 1) :role "user" :profile-id "p" :total-tokens 1
+                  :data [{:type "text" :text "q1"}]})
+        (insert! {:created-at (day 2) :role "assistant" :profile-id "internal" :total-tokens 1
+                  :deleted-at (day 3) :data [{:type "text" :text "discarded"}]})
+        (insert! {:created-at (day 3) :role "assistant" :profile-id "internal" :total-tokens 1
+                  :data [{:type "text" :text "kept"}]})
+        (insert! {:created-at (day 4) :role "user" :profile-id "p" :total-tokens 1
+                  :data [{:type "text" :text "q2"}]})
+        (insert! {:created-at (day 5) :role "assistant" :profile-id "internal" :total-tokens 1
+                  :data [{:type "text" :text "a2"}]})
+        (let [messages (:messages (fetch))
+              q1       (message-by-text messages "q1")
+              kept     (message-by-text messages "kept")
+              q2       (message-by-text messages "q2")]
+          (is (nil? (:parent_message_id q1)))
+          (is (= (:id q1) (:parent_message_id kept)))
+          (is (= (:id kept) (:parent_message_id q2))))))))
+
+(deftest get-conversation-detail-turn-with-no-live-reply-test
+  (testing "a turn whose only reply was soft-deleted still keeps the following turn on the path"
+    (with-detail-conversation!
+      (fn [{:keys [insert! day fetch]}]
+        (insert! {:created-at (day 1) :role "user" :profile-id "p" :total-tokens 1
+                  :data [{:type "text" :text "q1"}]})
+        (insert! {:created-at (day 2) :role "assistant" :profile-id "internal" :total-tokens 1
+                  :deleted-at (day 3) :data [{:type "text" :text "orphaned"}]})
+        (insert! {:created-at (day 4) :role "user" :profile-id "p" :total-tokens 1
+                  :data [{:type "text" :text "q2"}]})
+        (insert! {:created-at (day 5) :role "assistant" :profile-id "internal" :total-tokens 1
+                  :data [{:type "text" :text "a2"}]})
+        (let [messages (:messages (fetch))
+              q1       (message-by-text messages "q1")
+              q2       (message-by-text messages "q2")]
+          (is (= (:id q1) (:parent_message_id q2))))))))
+
+(deftest get-conversation-detail-in-flight-attempt-test
+  (testing "a still-streaming reply surfaces as an in-progress message"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (insert! {:role "user" :profile-id "p" :total-tokens 3
+                  :data [{:type "text" :text "still thinking?"}]})
+        (insert! {:role "assistant" :profile-id "internal" :total-tokens 0 :data [] :finished nil})
+        (let [{:keys [messages message_count]} (fetch)]
+          (is (= ["user" "agent"] (map :role messages)))
+          (is (= {:type "in_progress"} (:status (second messages))))
+          (is (= [] (:parts (second messages))))
+          (is (= 2 message_count)))))))
+
+(deftest get-conversation-detail-message-created-at-test
+  (testing "each message has the insert time of its row"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at      #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              instant (fn [^java.time.OffsetDateTime t] (.toInstant t))]
+          (insert! {:created-at (at "00") :role "user" :profile-id "p" :total-tokens 1
+                    :data [{:type "text" :text "q"}]})
+          (insert! {:created-at (at "01.500") :role "assistant" :profile-id "internal" :total-tokens 1
+                    :data [{:type "text" :text "a"}]})
+          (is (= [["user" (instant (at "00"))]
+                  ["agent" (instant (at "01.500"))]]
+                 ;; the test client parses `:created_at` into an OffsetDateTime
+                 (map (juxt :role #(instant (:created_at %)))
+                      (:messages (fetch))))))))))
+
+(deftest get-conversation-detail-forked-message-created-at-test
+  (testing "a message that a fork copied has no time: the insert time of its row is the time of the fork"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at      #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              instant (fn [^java.time.OffsetDateTime t] (some-> t .toInstant))]
+          (mt/with-temp [:model/MetabotConversation {source-id :id} {:user_id (mt/user->id :crowberto)}
+                         :model/MetabotMessage {source-user :id} {:conversation_id source-id
+                                                                  :role            "user"
+                                                                  :profile_id      "p"
+                                                                  :total_tokens    1
+                                                                  :data            [{:type "text" :text "q"}]}
+                         :model/MetabotMessage {source-reply :id} {:conversation_id source-id
+                                                                   :role            "assistant"
+                                                                   :profile_id      "internal"
+                                                                   :total_tokens    1
+                                                                   :data            [{:type "text" :text "a"}]}]
+            (insert! {:created-at (at "10") :role "user" :profile-id "p" :total-tokens 0
+                      :data [{:type "text" :text "q"}] :forked-from-message-id source-user})
+            (insert! {:created-at (at "10") :role "assistant" :profile-id "internal" :total-tokens 0
+                      :data [{:type "text" :text "a"}] :forked-from-message-id source-reply})
+            (insert! {:created-at (at "20") :role "user" :profile-id "p" :total-tokens 1
+                      :data [{:type "text" :text "q2"}]})
+            (is (= [["user" nil]
+                    ["agent" nil]
+                    ["user" (instant (at "20"))]]
+                   (map (juxt :role #(instant (:created_at %)))
+                        (:messages (fetch)))))))))))
+
+(deftest get-conversation-detail-timings-test
+  (testing "a reply with a recorded end and call records has a timing"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at       #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              _        (insert! {:created-at (at "00") :role "user" :profile-id "p" :total-tokens 1
+                                 :data [{:type "text" :text "q"}]})
+              reply-id (insert! {:created-at (at "01") :finished-at (at "11.500") :role "assistant"
+                                 :profile-id "internal" :total-tokens 1 :external-id "reply-1"
+                                 :data [{:type "text" :text "a"}]})
+              [failed ok] (t2/insert-returning-pks!
+                           :model/MetabotLlmCall
+                           [{:message_id reply-id :iteration 1 :attempt 1 :provider "anthropic" :model "m"
+                             :status "error" :error_class "ExceptionInfo" :retry_delay_ms 500
+                             :started_at (at "01") :finished_at (at "02")}
+                            {:message_id reply-id :iteration 1 :attempt 2 :provider "anthropic" :model "m"
+                             :status "ok" :started_at (at "03") :finished_at (at "07.250")
+                             :trace_id "0af7651916cd43dd8448eb211c80319c"}])]
+          (is (some? failed))
+          (t2/insert! :model/MetabotToolCall
+                      [{:message_id reply-id :llm_call_id ok :tool_call_id "call-1" :tool_name "search"
+                        :status "ok" :created_at (at "07") :started_at (at "07.100") :finished_at (at "09.100")
+                        :trace_id "4bf92f3577b34da6a3ce929d0e0e4736"}
+                       {:message_id reply-id :llm_call_id ok :tool_call_id "call-2" :tool_name "run_query"
+                        :status "skipped" :created_at (at "07") :finished_at (at "07")}])
+          (let [{:keys [timings duration_ms]} (fetch)]
+            (is (= 10500 duration_ms))
+            (is (=? [{:message_id  "reply-1"
+                      :duration_ms 10500
+                      :llm_calls   [{:id failed :attempt 1 :status "error" :duration_ms 1000
+                                     :error_class "ExceptionInfo" :retry_delay_ms 500 :trace_id nil}
+                                    {:id ok :attempt 2 :status "ok" :duration_ms 4250 :model "m" :provider "anthropic"
+                                     :trace_id "0af7651916cd43dd8448eb211c80319c"}]
+                      :tool_calls  [{:call_id "call-1" :llm_call_id ok :tool_name "search" :status "ok" :wait_ms 100
+                                     :duration_ms 2000 :trace_id "4bf92f3577b34da6a3ce929d0e0e4736"}
+                                    {:call_id "call-2" :llm_call_id ok :tool_name "run_query" :status "skipped"
+                                     :wait_ms nil :duration_ms nil :trace_id nil}]}]
+                    timings))))))))
+
+(deftest get-conversation-detail-llm-call-provider-test
+  (testing "the provider of an LLM call attempt is the type of the connection that served it"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at       #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              reply-id (insert! {:created-at (at "01") :finished-at (at "09") :role "assistant"
+                                 :profile-id "internal" :total-tokens 1 :external-id "reply-1"
+                                 :data [{:type "text" :text "a"}]})
+              call     (fn [attempt provider model]
+                         {:message_id reply-id :iteration 1 :attempt attempt :provider provider :model model
+                          :status "ok" :started_at (at (format "0%d" attempt))
+                          :finished_at (at (format "0%d" (inc attempt)))})]
+          ;; the record of a managed attempt holds the adapter type, here `anthropic`
+          (t2/insert! :model/MetabotLlmCall [(call 1 "anthropic" "metabase/anthropic/claude-sonnet-4-6")
+                                             (call 2 "anthropic" "anthropic/claude-sonnet-4-6")
+                                             (call 3 "openrouter" "openrouter/anthropic/claude-sonnet-4-6")
+                                             (call 4 nil nil)])
+          (is (=? [{:attempt 1 :provider "metabase" :model "metabase/anthropic/claude-sonnet-4-6"}
+                   {:attempt 2 :provider "anthropic"}
+                   {:attempt 3 :provider "openrouter"}
+                   {:attempt 4 :provider nil}]
+                  (-> (fetch) :timings first :llm_calls))))))))
+
+(deftest get-conversation-detail-llm-call-tokens-test
+  (testing "each LLM call attempt has the tokens of its usage row, split as the conversation's token sums"
+    (with-detail-conversation!
+      (fn [{:keys [conversation-id insert! fetch]}]
+        (let [at        #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              usage!    (fn [row]
+                          (t2/insert-returning-pk! :model/AiUsageLog
+                                                   (merge {:conversation_id conversation-id
+                                                           :source          "agent"
+                                                           :model           "anthropic/claude-sonnet-4-6"
+                                                           :total_tokens    (+ (:prompt_tokens row)
+                                                                               (:completion_tokens row))}
+                                                          row)))
+              reply-id  (insert! {:created-at (at "01") :finished-at (at "09") :role "assistant"
+                                  :profile-id "internal" :total-tokens 1 :external-id "reply-1"
+                                  :data [{:type "text" :text "a"}]})
+              cached    (usage! {:prompt_tokens 1500 :completion_tokens 220 :cache_read_tokens 1200})
+              pre-cache (usage! {:prompt_tokens 300 :completion_tokens 40})
+              call      (fn [attempt status usage-log-id]
+                          {:message_id reply-id :iteration 1 :attempt attempt :provider "anthropic"
+                           :model "anthropic/claude-sonnet-4-6" :status status :usage_log_id usage-log-id
+                           :started_at (at (format "0%d" attempt)) :finished_at (at (format "0%d" (inc attempt)))})]
+          (t2/insert! :model/MetabotLlmCall [(call 1 "error" nil) (call 2 "ok" cached) (call 3 "ok" pre-cache)])
+          (let [{:keys [timings uncached_tokens cache_read_tokens]} (fetch)
+                llm-calls (-> timings first :llm_calls)]
+            (testing "an attempt with no usage row has no tokens"
+              (is (=? {:attempt 1 :tokens nil :cached_tokens nil} (first llm-calls))))
+            (testing "tokens are the input tokens minus the cache reads plus the output tokens"
+              (is (=? {:attempt 2 :tokens 520 :cached_tokens 1200} (second llm-calls))))
+            (testing "a usage row from before the cache columns has no cached tokens"
+              (is (=? {:attempt 3 :tokens 340 :cached_tokens nil} (nth llm-calls 2))))
+            (testing "the attempts add up to the conversation's token sums when every usage row has an attempt"
+              (is (= [860 1200] [uncached_tokens cache_read_tokens]))
+              (is (= [uncached_tokens cache_read_tokens]
+                     [(transduce (keep :tokens) + llm-calls)
+                      (transduce (keep :cached_tokens) + llm-calls)])))))))))
+
+(deftest get-conversation-detail-no-timings-test
+  (testing "a reply with no recorded end and no call records has no timing"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (insert! {:role "user" :profile-id "p" :total-tokens 1 :data [{:type "text" :text "q"}]})
+        (insert! {:role "assistant" :profile-id "internal" :total-tokens 1 :data [{:type "text" :text "a"}]})
+        (let [{:keys [timings duration_ms]} (fetch)]
+          (is (= [] timings))
+          (is (nil? duration_ms)))))))
+
+(deftest get-conversation-detail-running-turn-timings-test
+  (testing "a reply whose turn still runs has a timing with no duration"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [reply-id (insert! {:role "assistant" :profile-id "internal" :total-tokens 0 :data []
+                                 :finished nil :external-id "reply-2"})]
+          (t2/insert! :model/MetabotLlmCall
+                      {:message_id reply-id :attempt 1 :status "running"
+                       :started_at (offset-date-time "2026-01-02T00:00:00Z")})
+          (let [{:keys [timings duration_ms]} (fetch)]
+            (is (=? [{:message_id  "reply-2"
+                      :finished_at nil
+                      :duration_ms nil
+                      :llm_calls   [{:attempt 1 :status "running" :duration_ms nil}]
+                      :tool_calls  []}]
+                    timings))
+            (is (nil? duration_ms))))))))
+
+(deftest get-conversation-detail-incomplete-status-test
+  (testing "a reply the provider cut off surfaces as an incomplete message"
+    (with-detail-conversation!
+      (fn [{:keys [insert! day fetch]}]
+        (insert! {:created-at (day 1) :role "user" :profile-id "p" :total-tokens 3
+                  :data [{:type "text" :text "a long question"}]})
+        (insert! {:created-at (day 2) :role "assistant" :profile-id "internal" :total-tokens 9 :finished true
+                  :finish-reason "length" :data [{:type "text" :text "cut o"}]})
+        (insert! {:created-at (day 3) :role "user" :profile-id "p" :total-tokens 3
+                  :data [{:type "text" :text "go on"}]})
+        (insert! {:created-at (day 4) :role "assistant" :profile-id "internal" :total-tokens 9 :finished true
+                  :finish-reason "length" :context-window-full true
+                  :data [{:type "text" :text "cut again"}]})
+        (let [messages (:messages (fetch))]
+          (testing "a row with no full-window verdict is a plain length stop"
+            (is (= {:type "incomplete" :finishReason "length"}
+                   (:status (message-by-text messages "cut o")))))
+          (testing "a row saved as full reads as full here too, the same as on chat reload"
+            (is (= {:type "incomplete" :finishReason "length" :contextWindowFull true}
+                   (:status (message-by-text messages "cut again"))))))))))
+
+(deftest get-conversation-detail-feedback-on-discarded-attempt-test
+  (testing "feedback on a regenerated-away attempt still resolves to that attempt's message"
+    (with-detail-conversation!
+      (fn [{:keys [insert! day user-id fetch]}]
+        (let [discarded-ext (str (random-uuid))]
+          (insert! {:created-at (day 1) :role "user" :profile-id "p" :total-tokens 2
+                    :data [{:type "text" :text "help"}]})
+          (let [discarded-id (insert! {:created-at (day 2) :role "assistant" :profile-id "internal"
+                                       :total-tokens 10 :deleted-at (day 3) :external-id discarded-ext
+                                       :data [{:type "text" :text "thumbs-downed answer"}]})]
+            (insert! {:created-at (day 3) :role "assistant" :profile-id "internal" :total-tokens 20
+                      :data [{:type "text" :text "kept answer"}]})
+            (insert-feedback! {:message-id discarded-id :user-id user-id :positive false
+                               :issue-type "incorrect" :freeform "wrong table"
+                               :created-at (day 2) :updated-at (day 2)})
+            (let [{:keys [feedback messages]} (fetch)
+                  attempt-exts (into #{} (keep :externalId) messages)]
+              (is (= 1 (count feedback)))
+              (is (= discarded-ext (:external_id (first feedback))))
+              (is (contains? attempt-exts discarded-ext)))))))))
 
 (deftest get-conversation-detail-queries-test
   (mt/with-premium-features #{:audit-app}
@@ -422,14 +857,14 @@
           (insert-conversation! {:conversation-id conversation-id
                                  :user-id         user-id
                                  :created-at      jan-1
-                                 :summary         "Conversation with queries"})
+                                 :title           "Conversation with queries"})
           ;; user prompt
           (insert-message! {:conversation-id conversation-id
                             :created-at      jan-1
                             :role            "user"
                             :profile-id      "ignored-user-model"
                             :total-tokens    3
-                            :data            [{:role "user" :content "show me orders"}]})
+                            :data            [{:type "text" :text "show me orders"}]})
           ;; successful create_sql_query — should appear in :queries
           (insert-message! {:conversation-id conversation-id
                             :created-at      jan-2
@@ -437,32 +872,28 @@
                             :profile-id      "internal"
                             :total-tokens    20
                             :data            [{:type "text" :text "Sure, here it is."}
-                                              {:type     "tool-input"
-                                               :id       "call-success"
-                                               :function "create_sql_query"
-                                               :arguments {:database_id (mt/id) :sql_query sql}}
-                                              {:type   "tool-output"
-                                               :id     "call-success"
-                                               :result {:output "<result>...</result>"
-                                                        :structured-output {:query-id      "qid-success"
-                                                                            :query-content sql
-                                                                            :query         {:database (mt/id)
-                                                                                            :type     :native
-                                                                                            :native   {:query sql}}
-                                                                            :database      (mt/id)}}}]})
-          ;; failed create_sql_query (only :output, no :structured-output) — should NOT appear in :queries
+                                              {:type         "tool-create_sql_query"
+                                               :toolCallId   "call-success"
+                                               :state        "output-available"
+                                               :input        {:database_id (mt/id) :sql_query sql}
+                                               :output       {:output "<result>...</result>"
+                                                              :structured_output {:query-id      "qid-success"
+                                                                                  :query-content sql
+                                                                                  :query         {:database (mt/id)
+                                                                                                  :type     :native
+                                                                                                  :native   {:query sql}}
+                                                                                  :database      (mt/id)}}}]})
+          ;; failed create_sql_query (only :output, no structured output) — should NOT appear in :queries
           (insert-message! {:conversation-id conversation-id
                             :created-at      jan-3
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    10
-                            :data            [{:type     "tool-input"
-                                               :id       "call-failed"
-                                               :function "create_sql_query"
-                                               :arguments {:database_id (mt/id) :sql_query "SELEKT bad"}}
-                                              {:type   "tool-output"
-                                               :id     "call-failed"
-                                               :result {:output "<result>SQL query construction failed.</result>"}}]})
+                            :data            [{:type         "tool-create_sql_query"
+                                               :toolCallId   "call-failed"
+                                               :state        "output-available"
+                                               :input        {:database_id (mt/id) :sql_query "SELEKT bad"}
+                                               :output       {:output "<result>SQL query construction failed.</result>"}}]})
           (let [response (mt/user-http-request :crowberto :get 200
                                                (format "ee/metabot-analytics/conversations/%s" conversation-id))
                 queries  (:queries response)]
@@ -480,16 +911,16 @@
           (finally
             (delete-conversations! [conversation-id])))))))
 
-(defn- search-input-block
+(defn- search-part
   [call-id]
-  {:type "tool-input" :id call-id :function "search" :arguments {:q "foo"}})
-
-(defn- search-output-block
-  [call-id]
-  {:type "tool-output" :id call-id :result {:output "<result>...</result>"}})
+  {:type         "tool-search"
+   :toolCallId   call-id
+   :state        "output-available"
+   :input        {:q "foo"}
+   :output       {:output "<result>...</result>"}})
 
 (defn- with-search-count-fixture!
-  "Seed conversations with varying numbers of search tool-input blocks so we
+  "Seed conversations with varying numbers of search tool parts so we
    can assert both list and detail `:search_count` behavior without perturbing
    the existing list fixture."
   [thunk]
@@ -507,15 +938,15 @@
           (insert-conversation! {:conversation-id convo-none
                                  :user-id         test-user-id
                                  :created-at      jan-1
-                                 :summary         "no searches"})
+                                 :title           "no searches"})
           (insert-conversation! {:conversation-id convo-two
                                  :user-id         test-user-id
                                  :created-at      jan-2
-                                 :summary         "two searches across two messages"})
+                                 :title           "two searches across two messages"})
           (insert-conversation! {:conversation-id convo-errored
                                  :user-id         test-user-id
                                  :created-at      jan-3
-                                 :summary         "one errored search still counts"})
+                                 :title           "one errored search still counts"})
           ;; convo-none: only text, no search calls.
           (insert-message! {:conversation-id convo-none
                             :created-at      jan-1
@@ -529,24 +960,26 @@
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    10
-                            :data            [(search-input-block "call-a")
-                                              (search-output-block "call-a")]})
+                            :data            [(search-part "call-a")]})
           (insert-message! {:conversation-id convo-two
                             :created-at      jan-2
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    10
-                            :data            [{:type "tool-input" :id "call-x" :function "analyze_chart" :arguments {}}
-                                              (search-input-block "call-b")
-                                              (search-output-block "call-b")]})
-          ;; convo-errored: a single search whose tool-output is marked errored — should still count.
+                            :data            [{:type "tool-analyze_chart" :toolCallId "call-x"
+                                               :state "input-available" :input {}}
+                                              (search-part "call-b")]})
+          ;; convo-errored: a single search whose call errored — should still count.
           (insert-message! {:conversation-id convo-errored
                             :created-at      jan-3
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    4
-                            :data            [(search-input-block "call-err")
-                                              {:type "tool-output" :id "call-err" :error "boom"}]})
+                            :data            [{:type         "tool-search"
+                                               :toolCallId   "call-err"
+                                               :state        "output-error"
+                                               :input        {:q "foo"}
+                                               :errorText    "boom"}]})
           (thunk {:test-user-id  test-user-id
                   :convo-none    convo-none
                   :convo-two     convo-two
@@ -577,13 +1010,13 @@
             (is (= expected (:search_count response))
                 (format "expected search_count=%d for %s" expected convo))))))))
 
-(defn- query-tool-input-block
+(defn- query-tool-part
   [call-id tool-name]
-  {:type "tool-input" :id call-id :function tool-name :arguments {}})
-
-(defn- query-tool-output-block
-  [call-id]
-  {:type "tool-output" :id call-id :result {:output "ok"}})
+  {:type         (str "tool-" tool-name)
+   :toolCallId   call-id
+   :state        "output-available"
+   :input        {}
+   :output       {:output "ok"}})
 
 (defn- with-query-count-fixture!
   "Seed conversations that exercise `:query_count` for every query-generation
@@ -605,23 +1038,22 @@
           (insert-conversation! {:conversation-id convo-none
                                  :user-id         test-user-id
                                  :created-at      mar-1
-                                 :summary         "no query tools"})
+                                 :title           "no query tools"})
           (insert-conversation! {:conversation-id convo-mixed
                                  :user-id         test-user-id
                                  :created-at      mar-2
-                                 :summary         "create + edit + notebook across messages"})
+                                 :title           "create + edit + notebook across messages"})
           (insert-conversation! {:conversation-id convo-edits
                                  :user-id         test-user-id
                                  :created-at      mar-3
-                                 :summary         "only edit/replace — counted as queries"})
+                                 :title           "only edit/replace — counted as queries"})
           ;; convo-none: only a search, no new-query tools.
           (insert-message! {:conversation-id convo-none
                             :created-at      mar-1
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    5
-                            :data            [(search-input-block "call-s")
-                                              (search-output-block "call-s")]})
+                            :data            [(search-part "call-s")]})
           ;; convo-mixed: one search + create_sql_query in msg 1, then one edit_sql_query
           ;; and one construct_notebook_query in msg 2 — three counted queries.
           (insert-message! {:conversation-id convo-mixed
@@ -629,31 +1061,24 @@
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    10
-                            :data            [(search-input-block "call-mixed-s")
-                                              (search-output-block "call-mixed-s")
-                                              (query-tool-input-block "call-a" "create_sql_query")
-                                              (query-tool-output-block "call-a")]})
+                            :data            [(search-part "call-mixed-s")
+                                              (query-tool-part "call-a" "create_sql_query")]})
           (insert-message! {:conversation-id convo-mixed
                             :created-at      mar-2
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    10
-                            :data            [(query-tool-input-block "call-b" "edit_sql_query")
-                                              (query-tool-output-block "call-b")
-                                              (query-tool-input-block "call-c" "construct_notebook_query")
-                                              (query-tool-output-block "call-c")]})
+                            :data            [(query-tool-part "call-b" "edit_sql_query")
+                                              (query-tool-part "call-c" "construct_notebook_query")]})
           ;; convo-edits: search + edit + replace
           (insert-message! {:conversation-id convo-edits
                             :created-at      mar-3
                             :role            "assistant"
                             :profile-id      "internal"
                             :total-tokens    4
-                            :data            [(search-input-block "call-edits-s")
-                                              (search-output-block "call-edits-s")
-                                              (query-tool-input-block "call-e" "edit_sql_query")
-                                              (query-tool-output-block "call-e")
-                                              (query-tool-input-block "call-r" "replace_sql_query")
-                                              (query-tool-output-block "call-r")]})
+                            :data            [(search-part "call-edits-s")
+                                              (query-tool-part "call-e" "edit_sql_query")
+                                              (query-tool-part "call-r" "replace_sql_query")]})
           (thunk {:test-user-id test-user-id
                   :convo-none   convo-none
                   :convo-mixed  convo-mixed
@@ -677,6 +1102,60 @@
             (is (= expected (:query_count response))
                 (format "expected query_count=%d for %s" expected convo))))))))
 
+(deftest get-conversation-detail-slack-context-part-test
+  (mt/with-premium-features #{:audit-app}
+    (testing "a Slack conversation whose assistant rows hold the <context> part reads as it did without the part"
+      (let [user-id (mt/user->id :crowberto)
+            jan-1   (offset-date-time "2026-01-01T00:00:00Z")
+            jan-2   (offset-date-time "2026-01-02T00:00:00Z")
+            parts   [{:type "step-start"}
+                     {:type "tool-search" :toolCallId "x" :state "output-available" :input {} :output {:output "y"}}
+                     {:type "text" :text "There are 18,760 orders." :state "done"}]
+            detail  (fn [assistant-data]
+                      (let [conversation-id (str (random-uuid))]
+                        (try
+                          (insert-conversation! {:conversation-id  conversation-id
+                                                 :user-id          user-id
+                                                 :created-at       jan-1
+                                                 :title            "Slack conversation"
+                                                 :slack-team-id    "T123"
+                                                 :slack-channel-id "C123"
+                                                 :slack-thread-ts  "1712785577.123456"})
+                          (insert-message! {:conversation-id conversation-id
+                                            :created-at      jan-1
+                                            :role            "user"
+                                            :profile-id      "slackbot"
+                                            :total-tokens    0
+                                            :data            [{:type "text" :text "How many orders?"}]})
+                          (insert-message! {:conversation-id conversation-id
+                                            :created-at      jan-2
+                                            :role            "assistant"
+                                            :profile-id      "slackbot"
+                                            :total-tokens    8
+                                            :finished        true
+                                            :data            assistant-data})
+                          (mt/with-dynamic-fn-redefs [slackbot.api/conversation-permalink (constantly nil)]
+                            (mt/user-http-request :crowberto :get 200
+                                                  (format "ee/metabot-analytics/conversations/%s" conversation-id)))
+                          (finally
+                            (delete-conversations! [conversation-id])))))
+            shape   (fn [response]
+                      (-> (select-keys response [:message_count :total_tokens :profile_id :queries])
+                          (assoc :messages (mapv (fn [message]
+                                                   {:role   (:role message)
+                                                    :status (:status message)
+                                                    :parts  (mapv #(select-keys % [:type :role :message :name :result])
+                                                                  (:parts message))})
+                                                 (:messages response)))))
+            with    (detail (into [{:type "data-context"
+                                    :data {:block "<context>\nThe user is Crowberto.\n</context>\n" :full true}}]
+                                  parts))
+            without (detail parts)]
+        (is (= ["tool_call" "text"] (map :type (:parts (second (:messages with))))))
+        (is (not (re-find #"The user is Crowberto" (pr-str with)))
+            "the block is not in the response")
+        (is (= (shape without) (shape with)))))))
+
 (deftest get-conversation-detail-slack-permalink-test
   (mt/with-premium-features #{:audit-app}
     (testing "GET /api/ee/metabot-analytics/conversations/:id returns a Slack permalink when metadata is present"
@@ -686,7 +1165,7 @@
         (try
           (insert-conversation! {:conversation-id  conversation-id
                                  :user-id          user-id
-                                 :summary          "Slack conversation"
+                                 :title            "Slack conversation"
                                  :slack-team-id    "T123"
                                  :slack-channel-id "C123"
                                  :slack-thread-ts  "1712785577.123456"})
@@ -718,19 +1197,19 @@
           (insert-conversation! {:conversation-id convo-web
                                  :user-id         test-user-id
                                  :created-at      jan-1
-                                 :summary         "web conversation"
+                                 :title           "web conversation"
                                  :ip-address      "1.2.3.4"})
           (insert-conversation! {:conversation-id convo-slack
                                  :user-id         test-user-id
                                  :created-at      jan-2
-                                 :summary         "slack conversation"
+                                 :title           "slack conversation"
                                  :slack-team-id   "T123"
                                  :slack-channel-id "C123"
                                  :slack-thread-ts  "1712785577.123456"})
           (insert-conversation! {:conversation-id convo-null
                                  :user-id         test-user-id
                                  :created-at      jan-3
-                                 :summary         "legacy conversation with no ip"})
+                                 :title           "legacy conversation with no ip"})
           (thunk {:test-user-id test-user-id
                   :convo-web    convo-web
                   :convo-slack  convo-slack
@@ -765,7 +1244,7 @@
           (insert-conversation! {:conversation-id conversation-id
                                  :user-id         user-id
                                  :created-at      jan-1
-                                 :summary         "feedback conversation"})
+                                 :title           "feedback conversation"})
           (let [msg-1 (insert-message! {:conversation-id conversation-id :created-at jan-2
                                         :role "assistant" :profile-id "gpt-5" :total-tokens 5
                                         :data [{:type "text" :text "first answer"}]})
@@ -817,7 +1296,7 @@
             (insert-conversation! {:conversation-id conversation-id
                                    :user-id         owner-id
                                    :created-at      apr-1
-                                   :summary         "shared thread feedback"})
+                                   :title           "shared thread feedback"})
             (let [assistant-msg (insert-message! {:conversation-id conversation-id :created-at apr-2
                                                   :role "assistant" :profile-id "slackbot" :total-tokens 9
                                                   :data [{:type "text" :text "shared answer"}]})]

@@ -5,14 +5,14 @@ import { createMockTransform } from "metabase-types/api/mocks";
 
 import { TransformMoreMenu } from "./TransformMoreMenu";
 
-type SetupOps = {
-  readOnly?: boolean;
+type SetupOpts = {
+  canWrite?: boolean;
 };
 
-const setup = ({ readOnly }: SetupOps = {}) => {
-  const transform = createMockTransform();
+const setup = ({ canWrite = true }: SetupOpts = {}) => {
+  const transform = createMockTransform({ can_write: canWrite });
 
-  render(<TransformMoreMenu transform={transform} readOnly={readOnly} />);
+  render(<TransformMoreMenu transform={transform} />);
 };
 
 const getMenuItem = (name: string | RegExp) =>
@@ -31,8 +31,8 @@ describe("TransformMoreMenu", () => {
     expect(getMenuItem(/Delete/)).toBeInTheDocument();
   });
 
-  it("does not show move and delete options when readOnly is true", async () => {
-    setup({ readOnly: true });
+  it("does not show move and delete options when user cannot change transform", async () => {
+    setup({ canWrite: false });
     await userEvent.click(screen.getByRole("img", { name: "ellipsis icon" }));
 
     expect(getMenuItem(/History/)).toBeInTheDocument();

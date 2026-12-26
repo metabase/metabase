@@ -2,6 +2,7 @@
   (:refer-clojure :exclude [some #?(:clj doseq)])
   (:require
    [metabase.lib.hierarchy :as lib.hierarchy]
+   [metabase.lib.schema.common :as common]
    [metabase.lib.schema.expression :as expression]
    [metabase.lib.schema.mbql-clause :as mbql-clause]
    [metabase.util.i18n :as i18n]
@@ -53,10 +54,27 @@
 
 (lib.hierarchy/derive :max ::type-is-type-of-first-arg-or-number)
 
+(mr/def ::percentile-options.percentile-type
+  "How a `:percentile` or `:median` clause picks its result. `:continuous`, the default when the option is absent,
+  interpolates between the two nearest values. `:discrete` returns an actual value from the column: the first one
+  whose cumulative distribution reaches the percentile. A driver may find that value approximately, but still returns
+  a value from the column."
+  [:enum {:decode/normalize common/normalize-keyword} :continuous :discrete])
+
+;;; `:merge` also merges the properties of the maps, so this docstring becomes the description of the whole options
+;;; map of the two clauses.
+(mr/def ::percentile-options
+  "`:percentile` and `:median` take `:percentile-type` (see [[::percentile-options.percentile-type]]) in addition to
+  the common options. Absent means `:continuous`."
+  [:map
+   ;; added in 0.67.0
+   [:percentile-type {:optional true} ::percentile-options.percentile-type]])
+
 ;;; apparently median and percentile only work for numeric args in Postgres, as opposed to anything orderable. Not
 ;;; sure this makes sense conceptually, but since there probably isn't as much of a use case we can keep that
 ;;; restriction in MBQL for now.
 (mbql-clause/define-tuple-mbql-clause :median
+  {:options [:merge ::common/options ::percentile-options]}
   [:schema [:ref ::expression/number]])
 
 (lib.hierarchy/derive :median ::type-is-type-of-first-arg-or-number)
@@ -75,6 +93,7 @@
     #(<= 0 % 1)]])
 
 (mbql-clause/define-tuple-mbql-clause :percentile
+  {:options [:merge ::common/options ::percentile-options]}
   #_expr       [:ref ::expression/number]
   #_percentile [:ref ::percentile.percentile])
 
@@ -127,30 +146,83 @@
              :measure]]
   (lib.hierarchy/derive tag ::aggregation-clause-tag))
 
+;; Window-function aggregations: clauses whose value at a given row depends on other rows in the result set (running
+;; totals, offsets, etc.). Consumers that need to reason about "does this aggregation compose with GROUPING SETS / row
+;; splitting / etc." should test for this hierarchy tag.
+(doseq [tag [:cum-count
+             :cum-sum
+             :offset]]
+  (lib.hierarchy/derive tag ::window-aggregation-clause-tag))
+
+(defn- contains-clause-with-tag?
+  "True if `x` is a clause whose tag derives from `hierarchy-tag`, or an expression that transitively contains one."
+  [hierarchy-tag x]
+  (letfn [(walk [x]
+            (when-let [[tag _opts & args] (when (vector? x) x)]
+              (or (lib.hierarchy/isa? tag hierarchy-tag)
+                  ;; Case has shape [:case opts [[cond expr]...] default-expr?].
+                  ;; `:if` is an alias for `:case`.
+                  (if (#{:case :if} tag)
+                    (let [[pairs fallback] args]
+                      (or (some walk (eduction cat pairs))
+                          (walk fallback)))
+                    (some walk args)))))]
+    (walk x)))
+
 (defn- aggregation-expression?
   "A clause is a valid aggregation if it is an aggregation clause, or it is an expression that transitively contains
   a single aggregation clause."
   [x]
-  (when-let [[tag _opts & args] (when (vector? x) x)]
-    (or (lib.hierarchy/isa? tag ::aggregation-clause-tag)
-        ;; Case has the following shape [:case opts [[cond expr]...] default-expr?]
-        ;;
-        ;; `:if` is an alias for `:case`
-        (if (#{:case :if} tag)
-          (or (some aggregation-expression? (ffirst args))
-              (some aggregation-expression? (fnext args)))
-          (some aggregation-expression? args)))))
+  (contains-clause-with-tag? ::aggregation-clause-tag x))
+
+(defn window-aggregation-expression?
+  "True if `x` is a window-function aggregation clause, or an expression that transitively contains one."
+  [x]
+  (contains-clause-with-tag? ::window-aggregation-clause-tag x))
 
 (mr/def ::aggregation
   [:and
    [:ref :metabase.lib.schema.mbql-clause/clause]
    [:fn
-    {:error/message #(i18n/tru "Aggregations should contain at least one aggregation function.")
+    {:error/fn       (fn [_error _options] (str (i18n/tru "Aggregations should contain at least one aggregation function.")))
      :error/friendly true}
     aggregation-expression?]])
 
 (mr/def ::aggregations
   [:sequential {:min 1} [:ref ::aggregation]])
+
+(defn- has-unaggregated-ref?
+  "Checks if `x` contains a column reference that is not wrapped in an aggregation
+  function, e.g. the `[:field 2]` in `[:+ [:sum [:field 1]] [:field 2]]`."
+  [x]
+  (when (vector? x)
+    (let [[tag _opts & args] x]
+      (cond
+        (#{:field :expression} tag)
+        true
+
+        (lib.hierarchy/isa? tag ::aggregation-clause-tag)
+        false
+
+        ;; case/if conditions can reference unaggregated refs, we
+        ;; only need to check the result branches are aggregated
+        (#{:case :if} tag)
+        (let [[pairs default] args]
+          (boolean (or (some (fn [[_cond expr]] (has-unaggregated-ref? expr)) pairs)
+                       (has-unaggregated-ref? default))))
+
+        :else
+        (boolean (some has-unaggregated-ref? args))))))
+
+(mr/def ::aggregation-with-no-unaggregated-refs
+  "Stricter variant of ::aggregation used for query builder verification. Not enforced
+  on whole queries, so saved questions with unaggregated fields keep working."
+  [:and
+   [:ref ::aggregation]
+   [:fn
+    {:error/fn       (fn [_error _options] (str (i18n/tru "Fields in custom aggregations must be wrapped with a function like Sum.")))
+     :error/friendly true}
+    (complement has-unaggregated-ref?)]])
 
 (def aggregation-operators
   "The list of available aggregation operator.
@@ -235,7 +307,7 @@
                          :description  (i18n/tru "Maximum value of a column")})}])
 
 (mr/def ::operator
-  [:map
+  [:map {:closed true}
    [:lib/type [:= :operator/aggregation]]
    [:short (into [:enum] (map :short) aggregation-operators)]
    [:supported-field {:optional true} [:maybe :keyword]] ; TODO more precise type?

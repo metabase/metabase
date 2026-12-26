@@ -1,6 +1,9 @@
 import { t } from "ttag";
 
-import type { Revision, User } from "metabase-types/api";
+import { getModerationTimelineEvents } from "metabase/common/moderation/utils";
+import type { ModerationReview, Revision, User } from "metabase-types/api";
+
+import type { RevisionOrModerationEvent } from "./types";
 
 export function getTimelineEvents({
   revisions = [],
@@ -28,4 +31,25 @@ export function getTimelineEvents({
       revision: r,
     };
   });
+}
+
+export function getActivityTimelineEvents({
+  revisions,
+  moderationReviews = [],
+  currentUser,
+  isSyncedContentOfficial,
+}: {
+  revisions: Revision[] | undefined;
+  moderationReviews?: ModerationReview[];
+  currentUser: User | null;
+  isSyncedContentOfficial: boolean;
+}): RevisionOrModerationEvent[] {
+  return [
+    ...getTimelineEvents({ revisions, currentUser }),
+    ...getModerationTimelineEvents(moderationReviews, currentUser, {
+      isSyncedContentOfficial,
+    }),
+  ].sort(
+    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+  );
 }

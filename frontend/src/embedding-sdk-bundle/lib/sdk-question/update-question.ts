@@ -1,18 +1,21 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import _ from "underscore";
 
 import type { SdkQuestionState } from "embedding-sdk-bundle/types/question";
-import { computeQuestionPivotTable } from "metabase/query_builder/actions/core/pivot-table";
-import { getAdHocQuestionWithVizSettings } from "metabase/query_builder/actions/core/utils";
+import { selectQuestionFromCard } from "metabase/metadata-store";
+import {
+  computeQuestionPivotTable,
+  getAdHocQuestionWithVizSettings,
+} from "metabase/query_builder";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import type { Dispatch, GetState } from "metabase/redux/store";
-import { getMetadata } from "metabase/selectors/metadata";
-import { createRawSeries } from "metabase/visualizations/lib/series";
+import { createRawSeries } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
-import Question from "metabase-lib/v1/Question";
+import type Question from "metabase-lib/v1/Question";
 import type { ParameterValuesMap } from "metabase-types/api";
 import type { EntityToken } from "metabase-types/api/entity";
 
-import { runQuestionQuerySdk } from "./run-question-query";
+import { runQuestionQueryForComponent } from "./run-question-query";
 
 interface UpdateQuestionParams {
   previousQuestion: Question;
@@ -71,7 +74,9 @@ export const updateQuestionSdk =
       shouldRunQueryOnQuestionChange = false;
     }
 
-    nextQuestion = nextQuestion.applyTemplateTagParameters();
+    if (!isGuestEmbed) {
+      nextQuestion = nextQuestion.applyTemplateTagParameters();
+    }
 
     const rawSeries = createRawSeries({
       card: nextQuestion.card(),
@@ -82,7 +87,7 @@ export const updateQuestionSdk =
     const computedPivotQuestion = computeQuestionPivotTable({
       question: nextQuestion,
       currentQuestion: previousQuestion,
-      rawSeries,
+      rawSeries: rawSeries ?? undefined,
     });
 
     nextQuestion = computedPivotQuestion.question;
@@ -114,17 +119,16 @@ export const updateQuestionSdk =
       await dispatch(loadMetadataForCard(nextQuestion.card(), { token }));
     }
 
-    const metadata = getMetadata(getState());
-    nextQuestion = new Question(
+    nextQuestion = selectQuestionFromCard(
+      getState(),
       nextQuestion.card(),
-      metadata,
       nextParameterValues,
     );
 
     // In most cases, we only update the question when the query change.
     // We don't usually run the query right away unless specified.
     if (shouldRunQueryOnQuestionChange) {
-      return runQuestionQuerySdk({
+      return runQuestionQueryForComponent({
         question: nextQuestion,
         isGuestEmbed,
         token,

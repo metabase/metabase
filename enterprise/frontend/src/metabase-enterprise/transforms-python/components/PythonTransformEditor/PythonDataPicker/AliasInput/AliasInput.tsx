@@ -37,7 +37,9 @@ export function AliasInput({
   }
 
   function handleBlur() {
-    onChange(value);
+    if (value !== selection.alias) {
+      onChange(value);
+    }
   }
 
   return (
@@ -53,8 +55,8 @@ export function AliasInput({
           <ActionIcon
             onClick={() => onChange(defaultAlias)}
             aria-label={t`Reset alias to default`}
-            color="text-tertiary"
             variant="subtle"
+            size="sm"
           >
             <Icon name="refresh" size={12} />
           </ActionIcon>

@@ -14,13 +14,13 @@ export const Example = ({ columnsAndSeparators }: Props) => {
 
   return (
     <Stack gap="sm">
-      <Text color="text-secondary" lh={1} fw="bold">{t`Example`}</Text>
+      <Text c="text-secondary" lh={1} fw="bold">{t`Example`}</Text>
 
       <Card
-        bg="background-secondary"
+        bg="background_page-secondary"
         component={ScrollArea}
         p="sm"
-        radius="xs"
+        radius="xxs"
         shadow="none"
         withBorder
       >

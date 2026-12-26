@@ -14,12 +14,10 @@
                 "with caching enabled should returns the correct viz-settings #57793")
     (let [query (mt/mbql-query orders {:aggregation [[:count]
                                                      [:sum $total]]})
-          result-for-dashcard (fn [dashboard-id dashcard-id card-id]
+          result-for-dashcard (fn [dashcard]
                                 (-> (mt/as-admin
                                       (notification.payload.execute/execute-dashboard-subscription-card
-                                       {:dashboard_id dashboard-id
-                                        :card_id      card-id
-                                        :id           dashcard-id}
+                                       dashcard
                                        []))
                                     :result))
           result-for-card (fn [card-id]
@@ -39,43 +37,43 @@
                                                   :visualization_settings
                                                   {:table.cell_column "count", :table.columns [{:name "count", :enabled true} {:name "sum", :enabled false}]}}
            :model/Dashboard {dashboard-id :id}   {}
-           :model/DashboardCard {dashcard-1 :id} {:dashboard_id dashboard-id
+           :model/DashboardCard dashcard-1       {:dashboard_id dashboard-id
                                                   :card_id     card-1}
-           :model/DashboardCard {dashcard-2 :id} {:dashboard_id dashboard-id
+           :model/DashboardCard dashcard-2       {:dashboard_id dashboard-id
                                                   :card_id     card-2}
            :model/CacheConfig _                  {:model    "database"
                                                   :model_id (mt/id)
                                                   :strategy :duration
-                                                  :config   {:unit    :hours
+                                                  :config   {:unit    "hours"
                                                              :duration 1}}]
           ;; `:cached` is not asserted here — `format-qp-result` strips it from the
           ;; notification result. The regression this test guards against is viz-settings
           ;; bleeding across two cards that share a query, independent of cache state.
           (testing "Card 1 has count hidden and sum visible"
-            (is (=? {:data {:viz-settings {:metabase.models.visualization-settings/table-columns
-                                           [{:metabase.models.visualization-settings/table-column-enabled false
-                                             :metabase.models.visualization-settings/table-column-name "count"}
-                                            {:metabase.models.visualization-settings/table-column-enabled true
-                                             :metabase.models.visualization-settings/table-column-name "sum"}]}}}
-                    (result-for-dashcard dashboard-id dashcard-1 card-1)))
-            (is (=? {:data {:viz-settings {:metabase.models.visualization-settings/table-columns
-                                           [{:metabase.models.visualization-settings/table-column-enabled true
-                                             :metabase.models.visualization-settings/table-column-name "count"}
-                                            {:metabase.models.visualization-settings/table-column-enabled false
-                                             :metabase.models.visualization-settings/table-column-name "sum"}]}}}
-                    (result-for-dashcard dashboard-id dashcard-2 card-2))))
+            (is (=? {:data {:viz-settings {:table.columns
+                                           [{:enabled false
+                                             :name "count"}
+                                            {:enabled true
+                                             :name "sum"}]}}}
+                    (result-for-dashcard dashcard-1)))
+            (is (=? {:data {:viz-settings {:table.columns
+                                           [{:enabled true
+                                             :name "count"}
+                                            {:enabled false
+                                             :name "sum"}]}}}
+                    (result-for-dashcard dashcard-2))))
           (testing "Card 2 has count visible and sum hidden"
-            (is (=? {:data {:viz-settings {:metabase.models.visualization-settings/table-columns
-                                           [{:metabase.models.visualization-settings/table-column-enabled false
-                                             :metabase.models.visualization-settings/table-column-name "count"}
-                                            {:metabase.models.visualization-settings/table-column-enabled true
-                                             :metabase.models.visualization-settings/table-column-name "sum"}]}}}
+            (is (=? {:data {:viz-settings {:table.columns
+                                           [{:enabled false
+                                             :name "count"}
+                                            {:enabled true
+                                             :name "sum"}]}}}
                     (result-for-card card-1)))
-            (is (=? {:data {:viz-settings {:metabase.models.visualization-settings/table-columns
-                                           [{:metabase.models.visualization-settings/table-column-enabled true
-                                             :metabase.models.visualization-settings/table-column-name "count"}
-                                            {:metabase.models.visualization-settings/table-column-enabled false
-                                             :metabase.models.visualization-settings/table-column-name "sum"}]}}}
+            (is (=? {:data {:viz-settings {:table.columns
+                                           [{:enabled true
+                                             :name "count"}
+                                            {:enabled false
+                                             :name "sum"}]}}}
                     (result-for-card card-2)))))))))
 
 (deftest viz-settings-reflect-card-edit-after-cache-hit-test
@@ -96,20 +94,19 @@
                                                 {:name "sum"   :enabled true}]}
           table-columns-of (fn [result]
                              (get-in result [:data :viz-settings
-                                             :metabase.models.visualization-settings/table-columns]))]
+                                             :table.columns]))]
       (t2/delete! :model/QueryCache)
       (mt/with-premium-features #{:cache-granular-controls}
         (mt/with-temp
           [:model/Card          {card-id :id} {:dataset_query          query
                                                :visualization_settings initial-setting}
            :model/Dashboard     {dash-id :id} {}
-           :model/DashboardCard {dc-id :id}   {:dashboard_id dash-id :card_id card-id}
+           :model/DashboardCard dashcard      {:dashboard_id dash-id :card_id card-id}
            :model/CacheConfig   _             {:model    "database"
                                                :model_id (mt/id)
                                                :strategy :duration
-                                               :config   {:unit :hours :duration 1}}]
-          (let [dashcard         {:dashboard_id dash-id :card_id card-id :id dc-id}
-                run-sub!         (fn [] (:result (mt/as-admin
+                                               :config   {:unit "hours" :duration 1}}]
+          (let [run-sub!         (fn [] (:result (mt/as-admin
                                                    (notification.payload.execute/execute-dashboard-subscription-card
                                                     dashcard []))))
                 cache-updated-at #(t2/select-one-fn :updated_at :model/QueryCache)]
@@ -119,7 +116,7 @@
                 (is (= 1 (t2/count :model/QueryCache))
                     "The query should have been cached exactly once")))
             (let [first-updated-at (cache-updated-at)]
-              (t2/update! :model/Card card-id {:visualization_settings edited-setting})
+              (t2/update! :model/Card :id card-id {:visualization_settings edited-setting})
               (testing "after card edit, cache-hit run reflects the two-column setting"
                 (let [result (run-sub!)]
                   (is (= 1 (t2/count :model/QueryCache))
@@ -128,5 +125,5 @@
                       "Cache entry should not have been overwritten — confirms cache hit")
                   (is (= 2 (count (table-columns-of result))))
                   (is (= ["count" "sum"]
-                         (map :metabase.models.visualization-settings/table-column-name
+                         (map :name
                               (table-columns-of result)))))))))))))

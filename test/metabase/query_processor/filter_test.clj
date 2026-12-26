@@ -12,6 +12,7 @@
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.preprocess :as qp.preprocess]
+   ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.test-util :as qp.test-util]
@@ -173,11 +174,12 @@
                 {:filter   [:between $id 21 22]
                  :order-by [[:asc $id]]})))))))
 
-(deftest between-test-2
+(deftest ^:mb/report-timezone-parallel between-test-2
   (mt/test-drivers (mt/normal-drivers)
     (testing ":between with dates"
       ;; Prevent an issue with Snowflake were a previous connection's report-timezone setting can affect this
       ;; test's results
+      ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
       #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
       (when (= driver/*driver* :snowflake)
         (driver/notify-database-updated driver/*driver* (mt/id)))
@@ -1036,31 +1038,32 @@
                    :order-by [[$id :asc]]
                    :limit 1}))))))))
 
-(deftest ^:parallel order-by-nulls-test
+(deftest ^:mb/report-timezone-parallel order-by-nulls-test
   (testing "Check that we can sort by numeric columns that contain NULLs (#6615)"
     (mt/dataset daily-bird-counts
       (mt/test-drivers (mt/normal-drivers)
-        ;; the rows returned should be the ones with a nil count, in increasing ID order
-        (is (= (if (mt/sorts-nil-first? driver/*driver* :type/Integer)
-                 ;; if nils come first, we expect the first three rows having a nil count, in id ascending order
-                 [[1 "2018-09-20T00:00:00Z" nil]
-                  [8 "2018-09-27T00:00:00Z" nil]
-                  [15 "2018-10-04T00:00:00Z" nil]]
-                 ;; if nils come last, we expect the first three rows having a count of 0, in id ascending order
-                 [[2 "2018-09-21T00:00:00Z" 0]
-                  [3 "2018-09-22T00:00:00Z" 0]
-                  [9 "2018-09-28T00:00:00Z" 0]])
-               (mt/formatted-rows
-                [int identity int]
-                (mt/run-mbql-query bird-count
-                  {:order-by [[:asc $count] [:asc $id]]
-                   :limit    3}))))))))
+        (mt/with-report-timezone-id! "UTC"
+          ;; the rows returned should be the ones with a nil count, in increasing ID order
+          (is (= (if (mt/sorts-nil-first? driver/*driver* :type/Integer)
+                   ;; if nils come first, we expect the first three rows having a nil count, in id ascending order
+                   [[1 "2018-09-20T00:00:00Z" nil]
+                    [8 "2018-09-27T00:00:00Z" nil]
+                    [15 "2018-10-04T00:00:00Z" nil]]
+                   ;; if nils come last, we expect the first three rows having a count of 0, in id ascending order
+                   [[2 "2018-09-21T00:00:00Z" 0]
+                    [3 "2018-09-22T00:00:00Z" 0]
+                    [9 "2018-09-28T00:00:00Z" 0]])
+                 (mt/formatted-rows
+                  [int identity int]
+                  (mt/run-mbql-query bird-count
+                    {:order-by [[:asc $count] [:asc $id]]
+                     :limit    3})))))))))
 
-(deftest filter-on-specific-date-test
+(deftest ^:mb/report-timezone-parallel filter-on-specific-date-test
   (testing (str "Filtering on a specific date (DATE column) should work correctly regardless of report timezone/DB"
                 " timezone support (#39769)")
     (mt/test-drivers (mt/normal-drivers)
-      (mt/with-temporary-setting-values [report-timezone "America/Los_Angeles"]
+      (mt/with-report-timezone-id! "America/Los_Angeles"
         (let [metadata-provider (lib.tu/merged-mock-metadata-provider
                                  (mt/metadata-provider)
                                  {:database {:timezone "America/Los_Angeles"}})
@@ -1080,10 +1083,11 @@
                              (u/pprint-to-str
                               (select-keys checkins-date [:base-type :effective-type :database-type])))
               (testing "\nPreprocessing should give us a [:= field date] filter, not [:between field datetime datetime]"
-                (is (=? {:query {:filter [:=
-                                          [:field (mt/id :checkins :date) {:base-type #(isa? % :type/Date), :temporal-unit :default}]
-                                          [:absolute-datetime #t "2014-05-08" :default]]}}
-                        (lib/->legacy-MBQL preprocessed))))
+                (is (=? {:stages [{:filters [[:=
+                                              {}
+                                              [:field {:base-type #(isa? % :type/Date), :temporal-unit :default} (mt/id :checkins :date)]
+                                              [:absolute-datetime {} #t "2014-05-08" :default]]]}]}
+                        preprocessed)))
               (testing (format "\nPreprocessed =\n%s" (u/pprint-to-str preprocessed))
                 (mt/with-native-query-testing-context query
                   (testing "Results: should return correct rows"
@@ -1095,11 +1099,11 @@
                             [int str]
                             (qp/process-query query))))))))))))))
 
-(deftest filter-on-specific-date-timestamptz-test
+(deftest ^:mb/report-timezone-parallel filter-on-specific-date-timestamptz-test
   (testing (str "Filtering on a specific date (TIMESTAMP WITH TIME ZONE column) should work correctly regardless of"
                 " report timezone/DB timezone support (#39769)")
     (mt/test-drivers (mt/normal-drivers)
-      (mt/with-temporary-setting-values [report-timezone "America/Los_Angeles"]
+      (mt/with-report-timezone-id! "America/Los_Angeles"
         (let [metadata-provider (lib.tu/merged-mock-metadata-provider
                                  (mt/metadata-provider)
                                  {:database {:timezone "America/Los_Angeles"}})
@@ -1119,14 +1123,17 @@
                              (u/pprint-to-str
                               (select-keys orders-created-at [:base-type :effective-type :database-type])))
               (testing "\nPreprocessing should give us an optimized temporal filter"
-                (is (=? {:query {:filter [:and
-                                          [:>=
-                                           [:field (:id orders-created-at) {:temporal-unit :default}]
-                                           [:absolute-datetime #t "2019-02-11T00:00-08:00" :default]]
-                                          [:<
-                                           [:field (:id orders-created-at) {:temporal-unit :default}]
-                                           [:absolute-datetime #t "2019-02-12T00:00-08:00" :default]]]}}
-                        (lib/->legacy-MBQL preprocessed))))
+                (is (=? {:stages [{:filters [[:and
+                                              {}
+                                              [:>=
+                                               {}
+                                               [:field {:temporal-unit :default} (:id orders-created-at)]
+                                               [:absolute-datetime {} #t "2019-02-11T00:00-08:00" :default]]
+                                              [:<
+                                               {}
+                                               [:field {:temporal-unit :default} (:id orders-created-at)]
+                                               [:absolute-datetime {} #t "2019-02-12T00:00-08:00" :default]]]]}]}
+                        preprocessed)))
               (testing (format "\nPreprocessed =\n%s" (u/pprint-to-str preprocessed))
                 (mt/with-native-query-testing-context query
                   (testing "Results: should return correct rows"
@@ -1254,3 +1261,85 @@
                     (lib/limit 2))]
       (is (= [[3 "Artisan"] [4 "Asian"]]
              (mt/formatted-rows [int str] (qp/process-query query)))))))
+
+(defn- lib-field
+  "Column metadata for `table`.`field` in the current dataset."
+  [mp table field]
+  (lib.metadata/field mp (mt/id table field)))
+
+(defn- lib-filtered-count
+  "Build `SELECT count(*) FROM <table> WHERE <filter>` entirely with lib and return the integer count.
+  `filter-fn` receives the metadata provider and returns a lib filter expression."
+  [table filter-fn]
+  (let [mp    (mt/metadata-provider)
+        query (-> (lib/query mp (lib.metadata/table mp (mt/id table)))
+                  (lib/aggregate (lib/count))
+                  (lib/filter (filter-fn mp)))]
+    ;; mongo returns no rows instead of 0 for an empty count (#5419)
+    (or (ffirst (mt/formatted-rows [int] (qp/process-query query)))
+        0)))
+
+(deftest ^:parallel does-not-contain-keeps-null-rows-test
+  (mt/test-drivers (mt/normal-drivers)
+    (mt/dataset airports
+      (testing "`:does-not-contain` must keep rows with a NULL value (metabase#13332, metabase#37100)"
+        ;; region.name has 8 NULLs out of 415 rows; the NULL rows must survive the filter
+        (is (= 412
+               (lib-filtered-count :region
+                                   (fn [mp]
+                                     (lib/does-not-contain (lib-field mp :region :name) "Cali")))))))))
+
+(deftest ^:parallel compare-two-fields-filter-test
+  (mt/test-drivers (mt/normal-drivers)
+    (testing "a comparison filter with two field operands (metabase#17963)"
+      ;; orders.discount is NULL for most rows; under SQL three-valued logic those rows fail `>`
+      ;; and must land in the complement, so the two disjoint filters partition every row.
+      (let [total  18760
+            gt     (lib-filtered-count :orders
+                                       (fn [mp]
+                                         (lib/> (lib-field mp :orders :discount)
+                                                (lib-field mp :orders :quantity))))
+            not-gt (lib-filtered-count :orders
+                                       (fn [mp]
+                                         (lib/or (lib/<= (lib-field mp :orders :discount)
+                                                         (lib-field mp :orders :quantity))
+                                                 (lib/is-null (lib-field mp :orders :discount)))))]
+        (is (pos? gt))
+        (is (< gt total))
+        (is (= total (+ gt not-gt)))))))
+
+(deftest ^:parallel date-vs-datetime-equality-filter-test
+  (mt/test-drivers (mt/normal-drivers)
+    (testing "`=` filters on a datetime column distinguish a date-only literal from an exact timestamp (metabase#43057)"
+      (let [total     18760
+            whole-day (lib-filtered-count :orders
+                                          (fn [mp]
+                                            (lib/= (lib/with-temporal-bucket (lib-field mp :orders :created_at) :day)
+                                                   "2019-06-26")))
+            exact     (lib-filtered-count :orders
+                                          (fn [mp]
+                                            (lib/= (lib-field mp :orders :created_at)
+                                                   "2019-06-26T00:40:07.285Z")))]
+        (testing "a date-only literal matches the whole day, not a single instant"
+          (is (< 1 whole-day))      ; more than one row => day granularity, not instant matching
+          (is (< whole-day total))) ; and the filter is not a no-op
+        (testing "an exact timestamp matches a single instant, not the whole day"
+          ;; drivers that truncate fractional seconds match 0 rows; all match at most one, strictly fewer than the day
+          (is (<= exact 1))
+          (is (< exact whole-day)))))))
+
+(deftest ^:parallel exclude-temporal-extract-filter-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :temporal-extract)
+    (testing "an exclude-date filter on an extracted temporal unit filters rows out"
+      ;; every row is either in Q1 or not; the two extractions partition all rows, and excluding
+      ;; Q1 must actually drop rows (a dropped filter would leave the count at the total).
+      (let [total  18760
+            not-q1 (lib-filtered-count :orders
+                                       (fn [mp]
+                                         (lib/!= (lib/get-quarter (lib-field mp :orders :created_at)) 1)))
+            q1     (lib-filtered-count :orders
+                                       (fn [mp]
+                                         (lib/= (lib/get-quarter (lib-field mp :orders :created_at)) 1)))]
+        (is (pos? q1))
+        (is (< not-q1 total))
+        (is (= total (+ not-q1 q1)))))))

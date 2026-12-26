@@ -1,10 +1,12 @@
 ---
 title: Offset
+summary: Pull a value from another row to build year-over-year comparisons and rolling averages.
+nav: false
 ---
 
 # Offset
 
-> ⚠️ The `Offset` function is currently unavailable for MySQL/MariaDB, ClickHouse, MongoDB, and Druid.
+> ⚠️ The `Offset` function is currently unavailable for MySQL/MariaDB, MongoDB, and Druid.
 
 The `Offset` function returns the value of an expression in a different row. `Offset` can only be used in the query builder's Summarize step (you cannot use `Offset` to create a custom column).
 
@@ -16,7 +18,7 @@ The `rowOffset` is the number relative to the current row. For example, `-1` for
 
 Example: `Offset(Sum([Total]), -1)` would get the value of `Sum([Total])` from the previous row.
 
-## The order of the breakouts matter
+## The order of the breakouts matters
 
 Because `Offset` refers to other rows, the order of the breakouts matters (the breakouts are the groups in the "Group By" section in the Summarization step). Metabase will sort by the first group, then partition by any additional breakouts. For example, if you want to see the counts of orders by product category over time, and the counts by product category for the previous period, you should first group by `Created At`, then by the product category.
 
@@ -58,11 +60,11 @@ Offset(Sum([Total]), -1)
 
 Then group the results by `Created At` by year:
 
-![Comparing year over year](../../images/sum-of-totals-for-previous-period.png)
+![Comparing year over year](https://cdn.metabase.com/docs/ddfee5c53e2016911fb274d524ab37a7001935d981ae6dc377ba859ccd77d2f3/sum-of-totals-for-previous-period.png)
 
 Which yields:
 
-![Year over year order sum of order totals](../../images/year-over-year-sum-totals.png)
+![Year over year order sum of order totals](https://cdn.metabase.com/docs/696ccf55470e165266ee3358b480b8c1d3bd1885c447efaaf57b3e19d7d079d8/year-over-year-sum-totals.png)
 
 With these offsets (the Sums in the "Previous period" column), we can then create [custom columns](../editor.md#custom-columns) to calculate things like the difference between yearly Sums:
 
@@ -76,7 +78,7 @@ And the percentage change year to year:
 [Difference] / [Previous period] * 100
 ```
 
-![Difference and percentage change](../../images/diff-and-percentage.png)
+![Difference and percentage change](https://cdn.metabase.com/docs/d8987ed258663427bf8e8560fa19b810edc4881efab30c838272949d83316c98/diff-and-percentage.png)
 
 ## Example rolling average using `Offset`
 
@@ -90,7 +92,7 @@ For example, let's say you want to calculate the rolling average sum of order to
 
 The above expression adds up this period's total, plus the totals for the previous two periods (offset by `-1` and `-2`), and then divides by three to get the average across those periods.
 
-![Rolling average](../../images/rolling-average.png)
+![Rolling average](https://cdn.metabase.com/docs/bdb957c5636d2c596030613d91c55cf1093fc3ed3d8308c6ea5cd32f24978cc1/rolling-average.png)
 
 ## Related functions
 

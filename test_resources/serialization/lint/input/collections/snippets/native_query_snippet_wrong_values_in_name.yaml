@@ -1,0 +1,16 @@
+name:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+collection_id:
+  unexpected: true
+content:
+  unexpected: true
+creator_id:
+  unexpected: true
+template_tags:
+  unexpected: true
+serdes/meta:
+- model: NativeQuerySnippet

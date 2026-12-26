@@ -9,11 +9,8 @@
    derivation goes through [[metabase.driver.sql/db-slot-value]] so this ns
    has no workspace deps beyond the model registration."
   (:require
-   [metabase-enterprise.workspaces.models.table-remapping]
-   [metabase.driver.sql :as driver.sql]
-   [toucan2.core :as t2]))
-
-(comment metabase-enterprise.workspaces.models.table-remapping/keep-me)
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase.driver.sql :as driver.sql]))
 
 (defn- iso-db-slot
   "Value of the `:db` AST slot a `TableRemapping.to_db` carries for `database`'s
@@ -39,7 +36,4 @@
    Returns the count of rows deleted."
   [database database-id output-namespace]
   (long
-   (t2/delete! :model/TableRemapping
-               :database_id database-id
-               :to_db       (iso-db-slot database)
-               :to_schema   (or output-namespace ""))))
+   (table-remapping/delete-table-remappings-into! database-id (iso-db-slot database) (or output-namespace ""))))

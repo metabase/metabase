@@ -3,6 +3,7 @@ import { useDeepCompareEffect } from "react-use";
 import { t } from "ttag";
 
 import {
+  actionApi,
   cardApi,
   collectionApi,
   dashboardApi,
@@ -12,12 +13,21 @@ import {
   tableApi,
   transformApi,
 } from "metabase/api";
+import {
+  isLibraryRootOrSubCollection,
+  isLibrarySubCollection,
+} from "metabase/common/collections/utils";
+import {
+  allCollectionModels,
+  getCollectionItemsOptions,
+} from "metabase/common/components/Pickers/utils";
 import { useGetPersonalCollection } from "metabase/common/hooks/use-get-personal-collection";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import { PLUGIN_DATA_APPS, PLUGIN_LIBRARY } from "metabase/plugins";
 import { type DispatchFn, useDispatch } from "metabase/redux";
 import type {
   Collection,
   CollectionNamespace,
+  DataApp,
   LibraryCollection,
   SchemaName,
 } from "metabase-types/api";
@@ -31,20 +41,25 @@ import type {
   OmniPickerTableValue,
   OmniPickerValue,
 } from "../types";
-import { getCollectionItemsOptions, validCollectionModels } from "../utils";
 
-import { getRootCollectionItem, personalCollectionsRoot } from "./utils";
-const allCollectionModels = Array.from(validCollectionModels);
+import {
+  getDataAppItem,
+  getDataAppsRootItem,
+  getRootCollectionItem,
+  personalCollectionsRoot,
+} from "./utils";
 
 const getDefaultPath = async ({
   options,
   libraryCollection,
   namespaces,
+  models,
   dispatch,
 }: {
   options: EntityPickerOptions;
   libraryCollection?: LibraryCollection;
   namespaces: CollectionNamespace[];
+  models: OmniPickerCollectionItem["model"][];
   dispatch: DispatchFn;
 }): Promise<OmniPickerItem[]> => {
   if (libraryCollection && options.hasLibrary) {
@@ -55,8 +70,11 @@ const getDefaultPath = async ({
     ).unwrap();
 
     if (libraryChildrenResponse) {
+      // The Dashboards section only holds dashboards, so skip it unless we're picking them
       const firstChildCollection = libraryChildrenResponse.data.find(
-        (item) => item.model === "collection",
+        (item) =>
+          item.model === "collection" &&
+          (item.type !== "library-dashboards" || models.includes("dashboard")),
       );
       // we might also want to check if this collection has any relevant models
       if (firstChildCollection) {
@@ -87,11 +105,13 @@ export function useGetPathFromValue({
   options,
   namespaces,
   models,
+  showsDataApps = false,
 }: {
   value?: OmniPickerValue;
   options: EntityPickerOptions;
   namespaces: CollectionNamespace[];
   models: OmniPickerCollectionItem["model"][];
+  showsDataApps?: boolean;
 }) {
   const [path, setPath] = useState<OmniPickerItem[]>([]);
   const [isLoadingPath, setIsLoadingPath] = useState(false);
@@ -99,25 +119,40 @@ export function useGetPathFromValue({
   const dispatch = useDispatch();
 
   const { data: libraryCollection, isLoading: isLoadingLibraryCollection } =
-    PLUGIN_LIBRARY.useGetLibraryCollection();
+    PLUGIN_LIBRARY.useGetLibraryQuery();
 
   const { data: personalCollection, isLoading: isLoadingPersonalCollection } =
     useGetPersonalCollection();
 
+  const { data: dataApps, isLoading: isLoadingDataApps } =
+    PLUGIN_DATA_APPS.useDataApps({
+      skip: !showsDataApps || value?.model !== "data-app",
+    });
+
+  // `dataApps` isn't a dependency: a refetch of the list must not move the user out of the folder
+  // they opened.
   useDeepCompareEffect(() => {
-    if (isLoadingLibraryCollection || isLoadingPersonalCollection) {
+    if (
+      isLoadingLibraryCollection ||
+      isLoadingPersonalCollection ||
+      isLoadingDataApps
+    ) {
       return;
     }
 
     setIsLoadingPath(true);
 
     if (!value) {
-      getDefaultPath({ options, libraryCollection, namespaces, dispatch }).then(
-        (path) => {
-          setPath(path);
-          setIsLoadingPath(false);
-        },
-      );
+      getDefaultPath({
+        options,
+        libraryCollection,
+        namespaces,
+        models,
+        dispatch,
+      }).then((path) => {
+        setPath(path);
+        setIsLoadingPath(false);
+      });
       return;
     }
 
@@ -126,6 +161,7 @@ export function useGetPathFromValue({
       dispatch,
       libraryCollection,
       personalCollection,
+      dataApps,
       models,
     }).then((newPath) => {
       setPath(newPath);
@@ -137,6 +173,7 @@ export function useGetPathFromValue({
     libraryCollection,
     isLoadingLibraryCollection,
     isLoadingPersonalCollection,
+    isLoadingDataApps,
   ]);
 
   return [path, setPath, { isLoadingPath }] as const;
@@ -153,12 +190,14 @@ async function getPathFromValue({
   dispatch,
   libraryCollection,
   personalCollection,
+  dataApps,
   models,
 }: {
   value: OmniPickerValue;
   dispatch: DispatchFn;
   libraryCollection?: LibraryCollection;
   personalCollection?: Collection;
+  dataApps?: DataApp[];
   models: OmniPickerCollectionItem["model"][];
 }): Promise<OmniPickerItem[]> {
   if (value.id === "databases") {
@@ -167,6 +206,11 @@ async function getPathFromValue({
 
   if (value.id === "recents") {
     return [getFakeRecentsCollection()];
+  }
+
+  if (value.model === "data-app") {
+    const dataApp = dataApps?.find((dataApp) => dataApp.id === value.id);
+    return dataApp ? [getDataAppsRootItem(), getDataAppItem(dataApp)] : [];
   }
 
   if (!isInDbPath(value)) {
@@ -319,7 +363,7 @@ const getNamespace = (
   }
 
   if ("namespace" in item) {
-    return item.namespace as CollectionNamespace;
+    return item.namespace;
   }
   if (
     "collection" in item &&
@@ -327,10 +371,11 @@ const getNamespace = (
     !!item.collection &&
     "namespace" in item.collection
   ) {
-    return item.collection?.namespace as CollectionNamespace;
+    return item.collection?.namespace;
   }
 
   if ("collection_namespace" in item) {
+    // Unjustified type cast. FIXME
     return item.collection_namespace as CollectionNamespace;
   }
   return undefined;
@@ -364,7 +409,11 @@ async function getCollectionPathFromValue({
   }
 
   const isCollectionValue = isCollection(item, value);
-  const parentCollectionId = isCollectionValue ? item.id : item?.collection_id;
+  const parentCollectionId = isCollectionValue
+    ? item.id
+    : "collection_id" in item
+      ? item.collection_id
+      : item.collection?.id;
 
   const itemNamespace = value.namespace ?? getNamespace(item);
 
@@ -381,7 +430,7 @@ async function getCollectionPathFromValue({
         }),
       ).unwrap();
 
-  const location = PLUGIN_LIBRARY.isLibraryCollectionType(collection?.type)
+  const location = isLibraryRootOrSubCollection({ type: collection?.type })
     ? collection?.location
     : (collection?.effective_location ?? collection?.location);
 
@@ -496,7 +545,8 @@ async function getCollectionPathFromValue({
         isInLibrary &&
         libraryCollection &&
         collectionId === libraryCollection.id &&
-        PLUGIN_LIBRARY.isLibrarySubCollectionType(collection?.type)
+        collection != null &&
+        isLibrarySubCollection(collection)
       ) {
         const promotedItem = collectionItems.data.find(
           (item) =>
@@ -560,6 +610,9 @@ async function getCollectionPathFromValue({
 function getItemByModel(value: OmniPickerValue, dispatch: DispatchFn) {
   switch (value.model) {
     case "table":
+      if (typeof value.id !== "number") {
+        return Promise.reject(new Error(`Invalid table id: ${value.id}`));
+      }
       return dispatch(
         tableApi.endpoints.getTable.initiate({ id: value.id }),
       ).unwrap();
@@ -591,6 +644,10 @@ function getItemByModel(value: OmniPickerValue, dispatch: DispatchFn) {
     case "transform":
       return dispatch(
         transformApi.endpoints.getTransform.initiate(Number(value.id)),
+      ).unwrap();
+    case "action":
+      return dispatch(
+        actionApi.endpoints.getAction.initiate({ id: Number(value.id) }),
       ).unwrap();
     default:
       return Promise.resolve(null);

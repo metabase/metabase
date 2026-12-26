@@ -1,5 +1,6 @@
 ---
 title: My dashboard is slow
+summary: Speed up a slow dashboard by splitting up cards, caching results, and tracking down the real bottleneck.
 ---
 
 # My dashboard is slow
@@ -24,7 +25,7 @@ Aside from running faster, a small and focused dashboard is also easier for peop
 
 ## Dashboard used by many people at the same time
 
-1. Optional: use Metabase's [Usage analytics](../usage-and-performance-tools/usage-analytics.md) to look at your Metabase usage stats\*.
+1. Optional: use Metabase's [Usage analytics](../monitor/usage-analytics.md) to look at your Metabase usage stats\*.
 2. Set up [caching](../configuring-metabase/caching.md) for the questions on your popular dashboard.
 3. Run the dashboard during off-hours so that people can load the cached results in seconds instead of executing a fresh query to your database.
 
@@ -34,15 +35,15 @@ Aside from running faster, a small and focused dashboard is also easier for peop
 
 If you have a dashboard that many people check around the same time (e.g., at the start of the work day), you may end up with queued queries or saturated database connections. Caching allows you to prepare for peak traffic by running those slow queries once, ahead of time, so that the results are ready to go.
 
-Caching takes less effort because it doesn't involve any changes to your schemas or databases. If you're ready to invest more resources into the root cause of dashboard performance issues, check out this list of common [schema and database optimizations](https://metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#organize-data-to-anticipate-common-questions).
+Caching takes less effort because it doesn't involve any changes to your schemas or databases. If you're ready to invest more resources into the root cause of dashboard performance issues, check out this list of common [schema and database optimizations](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#organize-data-to-anticipate-common-questions).
 
 ## Embedded dashboard is slow compared to original dashboard
 
-1. To speed up the embedded dashboard, set up a [locked parameter to pre-filter your data](../embedding/static-embedding-parameters.md#restricting-data-in-a-static-embed-with-locked-parameters).
+1. To speed up the embedded dashboard, set up a [locked parameter to pre-filter your data](../embedding/parameters.md#restrict-data-on-guest-embeds).
 
 **Explanation**
 
-One of the easiest ways to make a question or dashboard run faster is to work with a smaller dataset. Your Metabase admin can apply automatic data limitations using things like [SSO](../people-and-groups/start.md#authentication), [data permissions](../permissions/data.md), and [row and column security](../permissions/row-and-column-security.md).
+One of the easiest ways to make a question or dashboard run faster is to work with a smaller dataset. Your Metabase admin can apply automatic data limitations using things like [SSO](../authentication/start.md), [data permissions](../permissions/data.md), and [row and column security](../permissions/row-and-column-security.md).
 
 When someone loads a question or a dashboard in a guest embed, however, that question or dashboard will query the full dataset (rather than a smaller dataset limited by permissions). [Guest embeds](../embedding/guest-embedding.md) don't require people to be logged in, and unauthenticated people viewing the guest embed won't be subject to the permissions and data restrictions set up by your admin.
 

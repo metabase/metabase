@@ -3,17 +3,18 @@
    and adds Slack-specific configuration and claim extraction."
   (:require
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.auth-identity.models.auth-identity :as models.auth-identity]
    [metabase.server.settings :as server.settings]
+   [metabase.sso.db :as sso.db]
    [metabase.sso.settings :as sso-settings]
    [metabase.util.i18n :refer [tru]]
-   [methodical.core :as methodical]
-   [toucan2.core :as t2]))
+   [methodical.core :as methodical]))
 
 (set! *warn-on-reflection* true)
 
 ;;; -------------------------------------------------- Provider Registration --------------------------------------------------
 
-(derive :provider/slack-connect :provider/oidc)
+(auth-identity/derive! :provider/slack-connect :provider/oidc)
 
 ;;; -------------------------------------------------- Constants --------------------------------------------------
 
@@ -77,26 +78,6 @@
     (throw (ex-info (tru "Sorry, but you''ll need a Metabase account to view this page. Please contact your administrator.")
                     {:status-code 401}))))
 
-(defn check-sso-redirect
-  "Check if open redirect is being exploited in SSO. If so, or if the redirect-url is invalid, throw a 400."
-  [redirect-url]
-  (try
-    (let [redirect (some-> redirect-url (java.net.URI.))
-          our-host (some-> ((requiring-resolve 'metabase.system.core/site-url)) (java.net.URI.) (.getHost))]
-      (when-not (or (nil? redirect-url)
-                    (and (nil? (.getHost redirect))
-                         (nil? (.getScheme redirect)))
-                    (= (.getHost redirect) our-host))
-        (throw (ex-info (tru "Invalid redirect URL")
-                        {:status-code  400
-                         :redirect-url redirect-url})))
-      redirect-url)
-    (catch clojure.lang.ExceptionInfo e (throw e))
-    (catch Exception _e
-      (throw (ex-info (tru "Invalid redirect URL")
-                      {:status-code  400
-                       :redirect-url redirect-url})))))
-
 ;;; -------------------------------------------------- Authentication Implementation --------------------------------------------------
 
 (methodical/defmethod auth-identity/authenticate :provider/slack-connect
@@ -147,13 +128,8 @@
    Used in link-only mode where we don't create users or sessions."
   [user-id provider-id]
   (when (and user-id provider-id)
-    (when-not (t2/exists? :model/AuthIdentity
-                          :user_id user-id
-                          :provider provider-name)
-      (t2/insert! :model/AuthIdentity
-                  {:user_id     user-id
-                   :provider    provider-name
-                   :provider_id provider-id}))))
+    (when-not (sso.db/auth-identity-exists? user-id provider-name)
+      (models.auth-identity/create-auth-identity! {:user_id user-id, :provider provider-name, :provider_id provider-id}))))
 
 (methodical/defmethod auth-identity/login! :provider/slack-connect
   [provider {:keys [user authenticated-user user-data] :as request}]
@@ -168,16 +144,17 @@
     ;; but don't create a session or new user
     (do
       (create-auth-identity-for-link! (:id @authenticated-user) (:provider-id user-data))
-      (assoc request :success? true))))
+      (-> request
+          (dissoc :user)
+          (assoc :success? true)))))
 
 (methodical/defmethod auth-identity/login! :after :provider/slack-connect
   [_provider result]
   (when (:success? result)
     (when-let [user-id (or (some-> result :user :id)
                            (some-> result :authenticated-user deref :id))]
-      (t2/update! :model/AuthIdentity
-                  {:user_id user-id :provider provider-name}
-                  {:metadata {:signing_secret_version (server.settings/slack-connect-signing-secret-version)}})))
-  (if (= sso-settings/slack-connect-auth-mode-link-only (sso-settings/slack-connect-authentication-mode))
-    (dissoc result :user)
-    result))
+      (when-let [auth-identity-id (sso.db/auth-identity-id user-id provider-name)]
+        (models.auth-identity/update-auth-identities!
+         [{:id       auth-identity-id
+           :metadata {:signing_secret_version (server.settings/slack-connect-signing-secret-version)}}]))))
+  result)

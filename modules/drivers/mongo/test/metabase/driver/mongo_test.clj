@@ -28,11 +28,14 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.match :as match]
+   [metabase.warehouses.models.database :as database]
    [metabase.xrays.automagic-dashboards.core :as magic]
    [taoensso.nippy :as nippy]
    [toucan2.core :as t2])
   (:import
    (org.bson.types Binary ObjectId)))
+
+(set! *warn-on-reflection* true)
 
 ;; ## Constants + Helper Fns/Macros
 ;; TODO - move these to metabase.test-data ?
@@ -44,7 +47,7 @@
    :venues])
 
 ;; ## Tests for connection functions
-(deftest can-connect-test?
+(deftest ^:parallel can-connect-test?
   (mt/test-driver :mongo
     (mt/dataset test-data (mt/db)
       (doseq [{:keys [details expected message]} [{:details  {:host   "localhost"
@@ -92,7 +95,7 @@
   (if (tdm/ssl-required?)
     (mt/test-driver :mongo
       (mt/dataset test-data (mt/db)
-        (mongo.connection/with-mongo-client [c (mt/db)]
+        (mongo.connection/with-mongo-client [c (mt/id)]
           (try
             ;; allow connecting with the client cert
             ;; https://www.mongodb.com/docs/manual/tutorial/configure-x509-client-authentication/#add-x-509-certificate-subject-as-a-user
@@ -111,7 +114,7 @@
                                       {:dropUser cert-subject}))))))
     (is true "Don't try X509 if mongo isn't configured with the necessary certs")))
 
-(deftest database-supports?-test
+(deftest ^:parallel database-supports?-test
   (mt/test-driver :mongo
     (doseq [{:keys [dbms_version expected]}
             [{:dbms_version {:semantic-version [5 0 0 0]}
@@ -136,7 +139,7 @@
     {\"$sort\": {\"_id\": 1}},
     {\"$project\": {\"_id\": false, \"count\": true}}]")
 
-(deftest native-query-test
+(deftest ^:parallel native-query-test
   (mt/test-driver :mongo
     (is (partial=
          {:status    :completed
@@ -212,6 +215,52 @@
                            :rows [[7 10] [50 10] [40 9] [2 8] [5 7]]}}
                  (qp/process-query query)))))))))
 
+(deftest ^:parallel convert-to-native-returns-collection-test
+  ;; Regression for #80725. The frontend uses this `:collection` to pre-select the source table when
+  ;; converting a MongoDB question to native.
+  (mt/test-driver :mongo
+    (testing "POST /api/dataset/native returns the source collection name for MongoDB queries"
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/limit 3))]
+        (is (=? {:query      some?
+                 :collection "venues"}
+                (mt/user-http-request :crowberto :post 200 "dataset/native" query)))))))
+
+(deftest ^:parallel convert-to-native-omits-default-limit-test
+  (mt/test-driver :mongo
+    (testing "POST /api/dataset/native compiles without the default `$limit` stage"
+      (let [mp    (mt/metadata-provider)
+            query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+        (is (not (str/includes? (:query (mt/user-http-request :crowberto :post 200 "dataset/native" query))
+                                "$limit")))
+        (testing "an explicit limit is kept"
+          (is (str/includes? (:query (mt/user-http-request :crowberto :post 200 "dataset/native" (lib/limit query 3)))
+                             "$limit")))))))
+
+(deftest convert-to-native-nested-on-converted-card-test
+  (mt/test-driver :mongo
+    (testing "A question based on a converted-to-native Mongo card can be run and converted to native again"
+      (let [mp     (mt/metadata-provider)
+            native (mt/user-http-request :crowberto :post 200 "dataset/native"
+                                         (lib/query mp (lib.metadata/table mp (mt/id :venues))))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (-> (lib/native-query mp (:query native))
+                                                                     (lib/with-native-extras {:collection (:collection native)}))}]
+          (let [mp    (mt/metadata-provider)
+                query (lib/query mp (lib.metadata/card mp card-id))]
+            (is (=? {:status    "completed"
+                     :row_count 100}
+                    (mt/user-http-request :crowberto :post 202 "dataset" query)))
+            (let [nested (mt/user-http-request :crowberto :post 200 "dataset/native" query)]
+              (is (=? {:collection "venues"} nested))
+              (is (not (str/includes? (:query nested) "$limit")))
+              (is (not (str/includes? (:query nested) "Bson")))
+              (is (=? {:status    "completed"
+                       :row_count 100}
+                      (mt/user-http-request :crowberto :post 202 "dataset"
+                                            (-> (lib/native-query mp (:query nested))
+                                                (lib/with-native-extras {:collection (:collection nested)}))))))))))))
+
 ;; ## Tests for individual syncing functions
 
 (deftest ^:parallel describe-database-test
@@ -224,7 +273,7 @@
              {:schema nil, :name "people"}
              {:schema nil, :name "products"}
              {:schema nil, :name "reviews"}}
-           (:tables (driver/describe-database :mongo (mt/db)))))))
+           (:tables (driver/describe-database :mongo (lib.metadata/database (mt/metadata-provider))))))))
 
 (tx/defdataset nested-bindata-coll
   (let [not-uuid (Binary. (byte 0) (byte-array 1))
@@ -246,7 +295,7 @@
        [(ObjectId.) 4 4.4 "4" some-date not-uuid some-uuid {"nested_data" not-uuid} {"nested_data_2" some-uuid}]
        [(ObjectId.) 5 5.5 "5" some-date not-uuid some-uuid {"nested_data" not-uuid} {"nested_data_2" some-uuid}]]]]))
 
-(deftest describe-table-test
+(deftest ^:parallel describe-table-test
   (mt/test-driver :mongo
     (is (= {:schema nil
             :name   "venues"
@@ -275,7 +324,7 @@
                        :base-type         :type/Integer
                        :pk?               true
                        :database-position 0}}}
-           (driver/describe-table :mongo (mt/db) (t2/select-one :model/Table :id (mt/id :venues)))))
+           (driver/describe-table :mongo (lib.metadata/database (mt/metadata-provider)) (t2/select-one :model/Table :id (mt/id :venues)))))
     (mt/dataset uuid-dogs
       (testing "binData uuid fields are identified as type/MongoBinData"
         (is (= {:schema nil,
@@ -285,7 +334,7 @@
                   {:name "name", :database-type "string", :base-type :type/Text, :database-position 2}
                   {:name "person_id", :database-type "binData", :base-type :type/MongoBinData, :database-position 3}
                   {:name "id", :database-type "binData", :base-type :type/MongoBinData, :database-position 1}}}
-               (driver/describe-table :mongo (mt/db) (t2/select-one :model/Table :id (mt/id :dogs)))))))
+               (driver/describe-table :mongo (lib.metadata/database (mt/metadata-provider)) (t2/select-one :model/Table :id (mt/id :dogs)))))))
     (mt/dataset nested-bindata-coll
       (testing "nested fields with mixed binData subtypes are identified as type/*"
         (is (= {:schema nil, :name "nested-bindata",
@@ -304,7 +353,17 @@
                            :nested-fields #{{:name "nested_data_2", :database-type "binData", :base-type :type/MongoBinData, :database-position 5,
                                              :nfc-path ["nested_mixed_not_uuid" "nested_data_2"]}}
                            :visibility-type :details-only}}}
-               (driver/describe-table :mongo (mt/db) (t2/select-one :model/Table :id (mt/id :nested-bindata)))))))))
+               (driver/describe-table :mongo (lib.metadata/database (mt/metadata-provider)) (t2/select-one :model/Table :id (mt/id :nested-bindata)))))))))
+
+(deftest describe-table-respects-sync-max-fields-per-table-test
+  (mt/test-driver :mongo
+    (testing "describe-table caps the total number of fields at sync-max-fields-per-table"
+      ;; `venues` has 6 fields; with a tiny limit only that many are returned (capped during the tree build so a huge
+      ;; or deeply-nested collection can't OOM sync).
+      (mt/with-temporary-setting-values [sync-max-fields-per-table 2]
+        (is (= 2 (count (:fields (driver/describe-table
+                                  :mongo (lib.metadata/database (mt/metadata-provider))
+                                  (t2/select-one :model/Table :id (mt/id :venues)))))))))))
 
 ;; Index sync is turned off across the application as it is not used ATM.
 #_(deftest sync-indexes-info-test
@@ -326,15 +385,15 @@
             (is (true? (t2/select-one-fn :database_indexed :model/Field (mt/id :singly-index :indexed))))
             (is (false? (t2/select-one-fn :database_indexed :model/Field (mt/id :singly-index :not-indexed)))))
           (testing "compound index"
-            (mongo.connection/with-mongo-database [db (mt/db)]
+            (mongo.connection/with-mongo-database [db (mt/id)]
               (mongo.util/create-index (mongo.util/collection db "compound-index") (array-map "first" 1 "second" 1)))
-            (sync/sync-database! (mt/db))
+            (sync/sync-database! (mt/id))
             (is (true? (t2/select-one-fn :database_indexed :model/Field (mt/id :compound-index :first))))
             (is (false? (t2/select-one-fn :database_indexed :model/Field (mt/id :compound-index :second)))))
           (testing "multi key index"
-            (mongo.connection/with-mongo-database [db (mt/db)]
+            (mongo.connection/with-mongo-database [db (mt/id)]
               (mongo.util/create-index (mongo.util/collection db "multi-key-index") (array-map "url.small" 1)))
-            (sync/sync-database! (mt/db))
+            (sync/sync-database! (mt/id))
             (is (false? (t2/select-one-fn :database_indexed :model/Field :name "url")))
             (is (true? (t2/select-one-fn :database_indexed :model/Field :name "small"))))
           (finally
@@ -354,9 +413,9 @@
                                             [{:field-name "name" :indexed? false :base-type :type/Text}
                                              {:field-name "class" :indexed? false :base-type :type/Text}]
                                             [["Metabase" {"name" "Physics"}]]])
-          (mongo.connection/with-mongo-database [db (mt/db)]
+          (mongo.connection/with-mongo-database [db (mt/id)]
             (mongo.util/create-index (mongo.util/collection db "nested-indexed") (array-map "class.name" 1)))
-          (sync/sync-database! (mt/db) {:scan :schema})
+          (sync/sync-database! (mt/id) {:scan :schema})
           (testing "top level indexed, nested not"
             (let [name-fields (t2/select [:model/Field :name :parent_id :database_indexed]
                                          :table_id (mt/id :top-level-indexed) :name "name")]
@@ -405,11 +464,11 @@
                                            {:field-name "text-field" :indexed? false :base-type :type/Text}
                                            {:field-name "geospatial-field" :indexed? false :base-type :type/Text}]
                                           [["Ngoc" "Khuat" [10 20]]]])
-        (sync/sync-database! (mt/db))
+        (sync/sync-database! (mt/id))
         (try
           (let [describe-indexes (fn [table-name]
-                                   (driver/describe-table-indexes :mongo (mt/db) (t2/select-one :model/Table (mt/id table-name))))]
-            (mongo.connection/with-mongo-database [db (mt/db)]
+                                   (driver/describe-table-indexes :mongo (lib.metadata/database (mt/metadata-provider)) (t2/select-one :model/Table (mt/id table-name))))]
+            (mongo.connection/with-mongo-database [db (mt/id)]
               (testing "single column index"
                 (mongo.util/create-index (mongo.util/collection db "singly-index") {"a" 1})
                 (is (= #{{:type :normal-column-index :value "_id"}
@@ -448,7 +507,7 @@
           (finally
             (t2/delete! :model/Database (mt/id)))))))
 
-(deftest nested-columns-test
+(deftest ^:parallel nested-columns-test
   (mt/test-driver :mongo
     (mt/dataset geographical-tips
       (testing "Can we filter against nested columns?"
@@ -495,7 +554,7 @@
   (mt/test-driver :mongo
     (mt/dataset all-null-columns
       ;; do a full sync on the DB to get the correct semantic type info
-      (sync/sync-database! (mt/db))
+      (sync/sync-database! (mt/id))
       (is (= [{:name "_id",            :database_type "long",   :base_type :type/Integer, :semantic_type :type/PK}
               {:name "favorite_snack", :database_type "null",   :base_type :type/*,       :semantic_type nil}
               {:name "name",           :database_type "string", :base_type :type/Text,    :semantic_type :type/Name}]
@@ -521,7 +580,7 @@
              ["Common Blackbird" "earthworms" nil]
              ["Silvereye" "cherries" nil]]]]
           ;; do a full sync on the DB to get the correct semantic type info
-          (sync/sync-database! (mt/db))
+          (sync/sync-database! (mt/id))
           (is (= #{{:name "_id",            :database_type "long",   :base_type :type/Integer, :semantic_type :type/PK}
                    {:name "favorite_snack", :database_type "string", :base_type :type/Text,    :semantic_type :type/Category}
                    {:name "name",           :database_type "string", :base_type :type/Text,    :semantic_type :type/Name}
@@ -601,7 +660,7 @@
      ["Lucky Pigeon" (ObjectId. "abcdefabcdefabcdefabcdef") #uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"]
      ["Unlucky Raven" nil]]]])
 
-(deftest bson-ids-test
+(deftest ^:parallel bson-ids-test
   (mt/test-driver :mongo
     (mt/dataset with-bson-ids
       (testing "BSON IDs"
@@ -695,7 +754,7 @@
                (rows-count {:query      "[{$match: {date: {$gte: ISODate(\"2015-12-20\")}}}]"
                             :collection "checkins"})))))))
 
-(deftest xrays-test
+(deftest ^:parallel xrays-test
   (mt/test-driver :mongo
     (testing "make sure x-rays don't use features that the driver doesn't support"
       (is (nil?
@@ -730,7 +789,7 @@
   (let [oid (ObjectId. "012345678901234567890123")]
     (is (= oid (nippy/thaw (nippy/freeze oid))))))
 
-(deftest native-query-nil-test
+(deftest ^:parallel native-query-nil-test
   (testing "Nil values (like {_id nil} below) should not get removed from native queries"
     (mt/test-driver :mongo
       (is (= [[22]]
@@ -738,7 +797,7 @@
               (qp/process-query
                {:database (mt/id)
                 :type     :native
-                :native   {:projections [:count]
+                :native   {:projections ["count"]
                            :query       [{"$project" {"price" "$price"}}
                                          {"$match" {"price" {"$eq" 1}}}
                                          {"$group" {"_id" nil, "count" {"$sum" 1}}}
@@ -747,6 +806,7 @@
                            :collection  "venues"}})))))))
 
 (defn- create-database-from-row-maps! [database-name collection-name row-maps]
+  (mt/initialize-if-needed! :db)
   (or (t2/select-one :model/Database :engine "mongo", :name database-name)
       (let [dbdef {:database-name database-name}]
         ;; destroy Mongo database if it already exists.
@@ -766,8 +826,8 @@
               (log/infof "Inserted %d rows into %s collection %s."
                          (count row-maps) (pr-str database-name) (pr-str collection-name))))
           ;; now sync the Database.
-          (let [db (first (t2/insert-returning-instances! :model/Database {:name database-name, :engine "mongo", :details details}))]
-            (sync/sync-database! db)
+          (let [db (first (database/create-databases! [{:name database-name, :engine :mongo, :details details}]))]
+            (sync/sync-database! (:id db))
             db)))))
 
 (defn- json-from-file [^String filename]
@@ -783,7 +843,7 @@
 (deftest sync-missing-fields-test
   (mt/test-driver :mongo
     (mt/with-db (missing-fields-db)
-      (sync/sync-database! (missing-fields-db))
+      (sync/sync-database! (:id (missing-fields-db)))
       (testing "Test that fields with missing or null values get synced correctly"
         (let [results (map #(into {} %)
                            (t2/select [:model/Field :id :name :database_type :base_type :semantic_type :parent_id]
@@ -840,7 +900,7 @@
     [["House Finch" "sunflower seeds, ants, nettle, dandelion"]
      ["Mourning Dove" "millet seeds, breadcrumbs, ice cream"]]]])
 
-(deftest underscore-filter-test
+(deftest ^:parallel underscore-filter-test
   (testing "Simple `_` columns should be possible to query (#4647)"
     (mt/test-driver :mongo
       (mt/dataset underscore-column
@@ -849,35 +909,36 @@
                 (mt/run-mbql-query bird_species
                   {:filter [:contains $bird_species._ "nett"]}))))))))
 
-(deftest strange-versionArray-test
+(deftest ^:parallel strange-versionArray-test
   (mt/test-driver :mongo
     (testing "Negative values in versionArray are ignored (#29678)"
       (mt/with-dynamic-fn-redefs [mongo.util/run-command (constantly {"version" "4.0.28-23"
                                                                       "versionArray" [4 0 29 -100]})]
         (is (= {:version "4.0.28-23"
                 :semantic-version [4 0 29]}
-               (driver/dbms-version :mongo (mt/db))))))
+               (driver/dbms-version :mongo (lib.metadata/database (mt/metadata-provider)))))))
     (testing "Any values after rubbish in versionArray are ignored"
       (mt/with-dynamic-fn-redefs [mongo.util/run-command (constantly {"version" "4.0.28-23"
                                                                       "versionArray" [4 0 "NaN" 29]})]
         (is (= {:version "4.0.28-23"
                 :semantic-version [4 0]}
-               (driver/dbms-version :mongo (mt/db))))))))
+               (driver/dbms-version :mongo (lib.metadata/database (mt/metadata-provider)))))))))
 
 (deftest object-columns-export-as-json
   (mt/test-driver :mongo
     (mt/with-db (missing-fields-db)
-      (sync/sync-database! (missing-fields-db))
-      (testing "Objects are formatted correctly as JSON in downloads"
-        (mt/with-temp [:model/Card card {:display       :table
-                                         :dataset_query {:database (mt/id)
-                                                         :type     :query
-                                                         :query    {:source-table (mt/id :coll)
-                                                                    :fields [(mt/id :coll :id)
-                                                                             (mt/id :coll :a)
-                                                                             (mt/id :coll :b)
-                                                                             (mt/id :coll :c)]}}}]
-          (let [results (downloads-test/card-download card {:export-format :csv :format-rows true})]
+      (sync/sync-database! (:id (missing-fields-db)))
+      (let [dataset-query {:database (mt/id)
+                           :type     :query
+                           :query    {:source-table (mt/id :coll)
+                                      :fields [(mt/id :coll :id)
+                                               (mt/id :coll :a)
+                                               (mt/id :coll :b)
+                                               (mt/id :coll :c)]}}]
+        ;; object fields sync as details-only, which the table viz hides and a table export therefore drops (#70909);
+        ;; object detail shows them, so its export keeps them
+        (testing "Objects are formatted correctly as JSON in downloads"
+          (mt/with-temp [:model/Card card {:display :object, :dataset_query dataset-query}]
             (is (= [["ID" "A" "B" "C"]
                     ["1"
                      "a string"
@@ -889,7 +950,15 @@
                      ""]
                     ["3" "a string" "{\"b_e\":{}}" ""]
                     ["4" "a string" "null" ""]]
-                   results))))))))
+                   (downloads-test/card-download card {:export-format :csv :format-rows true})))))
+        (testing "A table export leaves object columns out, like the table viz does"
+          (mt/with-temp [:model/Card card {:display :table, :dataset_query dataset-query}]
+            (is (= [["ID" "A" "C"]
+                    ["1" "a string" ""]
+                    ["2" "a string" ""]
+                    ["3" "a string" ""]
+                    ["4" "a string" ""]]
+                   (downloads-test/card-download card {:export-format :csv :format-rows true})))))))))
 
 (deftest ^:parallel mongo-uuid-test
   (testing "mongo binData fields can be filtered and are readable"
@@ -1028,7 +1097,7 @@
     (binding [mongo.execute/*aggregate* (fn [db _coll session stages timeout-ms]
                                           (mongo.execute/aggregate-database db session stages timeout-ms))
               mongo/*sample-stages* (fn [& _#] [{"$documents" documents}])]
-      (let [dbfields (delay (@#'mongo/fetch-dbfields (mt/db) (t2/select-one :model/Table :id (mt/id :venues))))
+      (let [dbfields (delay (@#'mongo/fetch-dbfields (lib.metadata/database (mt/metadata-provider)) (t2/select-one-fn :name :model/Table :id (mt/id :venues))))
             ftree (delay (@#'mongo/dbfields->ftree @dbfields))
             nested-fields (delay (@#'mongo/ftree->nested-fields @ftree))]
         (thunk dbfields ftree nested-fields)))))
@@ -1044,7 +1113,7 @@
   [documents & body]
   `(do-with-describe-table-for-sample ~documents (fn [~'dbfields ~'ftree ~'nested-fields] ~@body)))
 
-(deftest id-field-is-present-test
+(deftest ^:parallel id-field-is-present-test
   (mt/test-driver
     :mongo
     (testing "Ensure _id is present in results"
@@ -1068,7 +1137,7 @@
                    {:database-type "objectId", :database-position 0, :base-type :type/MongoBSONID, :name "_id", :pk? true}}
                  @nested-fields)))))))
 
-(deftest objects-take-precedence-test
+(deftest ^:parallel objects-take-precedence-test
   (mt/test-driver
     :mongo
     (with-describe-table-for-sample
@@ -1094,7 +1163,7 @@
                    :nested-fields #{{:database-type "int", :database-position 3, :base-type :type/Integer, :name "c", :nfc-path ["a" "b" "c"]}}}}}}
              @nested-fields)))))
 
-(deftest nulls-are-last-test
+(deftest ^:parallel nulls-are-last-test
   (mt/test-driver
     :mongo
     (with-describe-table-for-sample
@@ -1114,7 +1183,7 @@
              @nested-fields)))))
 
 ;; This behavior should be changed in future as per issue #59942.
-(deftest most-prevalent-type-used-test
+(deftest ^:parallel most-prevalent-type-used-test
   (mt/test-driver
     :mongo
     (with-describe-table-for-sample
@@ -1133,7 +1202,7 @@
                {:database-type "objectId", :database-position 0, :base-type :type/MongoBSONID, :name "_id", :pk? true}}
              @nested-fields)))))
 
-(deftest deeply-nested-objects-test
+(deftest ^:parallel deeply-nested-objects-test
   (mt/test-driver
     :mongo
     (doseq [[limit expected] [[3 [{:path "_id", :type "objectId", :indices [0]}
@@ -1154,14 +1223,14 @@
                                           "i" 10}}}}}}}]
           (is (=? expected @dbfields)))))))
 
-(deftest empty-collection-handled-gracefully-test
+(deftest ^:parallel empty-collection-handled-gracefully-test
   (mt/test-driver
     :mongo
     (with-describe-table-for-sample
       []
       (is (=? #{} @nested-fields)))))
 
-(deftest dbref-field-test
+(deftest ^:parallel dbref-field-test
   (mt/test-driver :mongo
     (let [id-1 (ObjectId. "68bee671b76da7388a01e6c1")
           id-2 (ObjectId. "68bee676e7c18921ff7dcf04")
@@ -1331,3 +1400,52 @@
                (->> (qp.compile/compile-with-inline-parameters query)
                     :query
                     (driver/prettify-native-form :mongo))))))))
+
+(deftest ^:parallel connection-hosts-test
+  (testing "hosts are read out of the connection string Mongo will actually use, `conn-uri` included"
+    (are [details expected] (= expected (driver/connection-hosts :mongo details))
+      {:host "db.example.com" :port 27017}
+      ["db.example.com"]
+
+      ;; a replica-set list in the plain host field
+      {:host "a.example.com,b.example.com"}
+      ["a.example.com" "b.example.com"]
+
+      ;; `conn-uri` can smuggle in a host the `:host` field never mentions
+      {:host "db.example.com" :use-conn-uri true
+       :conn-uri "mongodb://user:pw@10.0.0.5:27017,internal.corp:27018/db"}
+      ["10.0.0.5" "internal.corp"]
+
+      {:use-conn-uri true :conn-uri "mongodb+srv://user:pw@cluster.example.com/db"}
+      ["cluster.example.com"]))
+  (testing "a details map naming no host of its own contributes no hosts, as it does for every other driver"
+    ;; `write_data_details` is an overlay merged on top of `:details`, so it reaches us as a partial
+    ;; map; one that only carries credentials repoints nothing, and the map it overlays is validated on its own
+    (are [details] (= [] (driver/connection-hosts :mongo details))
+      {}
+      {:user "admin" :pass "x"}
+      {:host "" :user "admin"}))
+  (testing "a connection string we cannot parse throws rather than reporting a host the driver may never use"
+    (are [details] (thrown? Throwable (driver/connection-hosts :mongo details))
+      {:use-conn-uri true :conn-uri "not a connection string"}
+      ;; the dangerous shape: a benign `:host` left over from before `use-conn-uri` was turned on
+      {:host "db.example.com" :use-conn-uri true :conn-uri "not a connection string"}
+      {:use-conn-uri true :conn-uri nil})))
+
+(deftest connection-hosts-are-validated-test
+  (testing "a `conn-uri` pointing at a private address is refused"
+    (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "external-only"]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"private or internal network address"
+                            (driver.u/validate-connection-hosts!
+                             :mongo
+                             {:host "db.example.com" :use-conn-uri true
+                              :conn-uri "mongodb://10.224.7.141:27017/db"})))))
+  (testing "a `conn-uri` we cannot parse is refused, not validated as the `:host` field instead"
+    (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "external-only"]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"could not apply security policy"
+                            (driver.u/validate-connection-hosts!
+                             :mongo
+                             {:host "db.example.com" :use-conn-uri true
+                              :conn-uri "not a connection string"}))))))

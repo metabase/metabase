@@ -12,6 +12,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
@@ -19,22 +20,29 @@
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql-jdbc.sync.describe-database :as sql-jdbc.describe-database]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
+   [metabase.driver.sql.pivot :as sql.pivot]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.util :as driver.u]
    [metabase.util :as u]
+   [metabase.util.connection :as u.connection]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [trs]]
    [metabase.util.log :as log]
-   [metabase.util.performance :refer [select-keys]])
+   [metabase.util.performance :as perf :refer [select-keys]])
   (:import
    (com.facebook.presto.jdbc PrestoConnection)
    (com.mchange.v2.c3p0 C3P0ProxyConnection)
+   (java.io IOException)
    (java.sql
     Connection
     PreparedStatement
     ResultSet
     ResultSetMetaData
+    SQLException
+    SQLTimeoutException
+    SQLTransientConnectionException
     Types)
    (java.time
     LocalDateTime
@@ -47,8 +55,15 @@
 
 (set! *warn-on-reflection* true)
 
-(driver/register! :presto-jdbc, :parent #{:sql-jdbc
-                                          ::sql-jdbc.legacy/use-legacy-classes-for-read-and-set})
+(driver/register! :presto-jdbc, :parent #{:sql-jdbc ::sql-jdbc.legacy/use-legacy-classes-for-read-and-set})
+
+(defmethod driver/host-carrying-parameters :presto-jdbc
+  [_driver]
+  ["httpProxy" "socksProxy"])
+
+(defmethod driver/non-host-parameters :presto-jdbc
+  [_driver]
+  ["KerberosUseCanonicalHostname" "externalAuthenticationRedirectHandlers" "hostnameInCertificate"])
 
 (doseq [[feature supported?] {:basic-aggregations               true
                               :binning                          true
@@ -58,11 +73,23 @@
                               :expressions                      true
                               :metadata/key-constraints         false
                               :native-parameters                true
+                              :native-pivot-tables              true
                               :now                              true
                               :regex/lookaheads-and-lookbehinds false
                               :set-timezone                     true
                               :standard-deviation-aggregations  true}]
   (defmethod driver/database-supports? [:presto-jdbc feature] [_driver _feature _db] supported?))
+
+(defn- presto-version
+  "`[major minor]` parsed from `db`'s `:version` string, or nil. Presto's `:semantic-version` is always `[0 0]`."
+  [db]
+  (when-let [[_ major minor] (some->> db :dbms-version :version (re-find #"^(\d+)\.(\d+)"))]
+    [(parse-long major) (parse-long minor)]))
+
+;; Before 0.272, `?`s in a `WITH` bind out of order, so stage CTEs give wrong rows. Unknown version means off.
+(defmethod driver/database-supports? [:presto-jdbc :stage-ctes]
+  [_driver _feature db]
+  (boolean (some-> (presto-version db) (driver.u/semantic-version-gte [0 272]))))
 
 ;;; Presto API helpers
 
@@ -106,6 +133,28 @@
 (defmethod sql.qp/add-interval-honeysql-form :presto-jdbc
   [_driver expr amount unit]
   (date-add unit amount expr))
+
+;; Presto/Trino doesn't coerce untyped `NULL` across `UNION ALL` branches, so the UA pivot
+;; compiler's default bare-`NULL` pad fails preparation. Map the MBQL breakout `:base-type` to a
+;; Presto cast target so the branch's null-padded column carries the same type as its
+;; counterpart in the full-breakout branch.
+(defn- base-type->presto-cast-type
+  [base-type]
+  (cond
+    (isa? base-type :type/Text)           "varchar"
+    (isa? base-type :type/Integer)        "bigint"
+    (isa? base-type :type/Float)          "double"
+    (isa? base-type :type/Decimal)        "decimal"
+    (isa? base-type :type/Boolean)        "boolean"
+    (isa? base-type :type/Date)           "date"
+    (isa? base-type :type/Time)           "time"
+    (isa? base-type :type/DateTimeWithTZ) "timestamp with time zone"
+    (isa? base-type :type/DateTime)       "timestamp"))
+
+(defmethod sql.pivot/null-pad-breakout-hsql :presto-jdbc
+  [_driver [_tag opts _id-or-name] _breakout-expr]
+  (when-let [presto-type (base-type->presto-cast-type (or (:effective-type opts) (:base-type opts)))]
+    (h2x/cast presto-type nil)))
 
 (defn- describe-catalog-sql
   "The SHOW SCHEMAS statement that will list all schemas for the given `catalog`."
@@ -152,8 +201,8 @@
                                [:from_utf8 expr]))
 
 (defmethod sql.qp/->honeysql [:presto-jdbc ::sql.qp/cast-to-text]
-  [driver [_ expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast expr "varchar"]))
+  [driver [_ _opts expr]]
+  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "varchar"]))
 
 (defmethod sql.qp/->honeysql [:presto-jdbc Boolean]
   [_ bool]
@@ -163,20 +212,16 @@
   [_driver bs]
   [:from_base64 (u/encode-base64-bytes bs)])
 
-(defmethod sql.qp/->honeysql [:presto-jdbc :time]
-  [_ [_ t]]
-  (h2x/cast :time (u.date/format-sql (t/local-time t))))
-
 (defmethod sql.qp/->honeysql [:presto-jdbc :regex-match-first]
-  [driver [_ arg pattern]]
+  [driver [_ _opts arg pattern]]
   [:regexp_extract (sql.qp/->honeysql driver arg) (sql.qp/->honeysql driver pattern)])
 
 (defmethod sql.qp/->honeysql [:presto-jdbc :median]
-  [driver [_ arg]]
+  [driver [_ _opts arg]]
   [:approx_percentile (sql.qp/->honeysql driver arg) 0.5])
 
 (defmethod sql.qp/->honeysql [:presto-jdbc :percentile]
-  [driver [_ arg p]]
+  [driver [_ _opts arg p]]
   [:approx_percentile (sql.qp/->honeysql driver arg) (sql.qp/->honeysql driver p)])
 
 ;;; Presto mod is a function like mod(x, y) rather than an operator like x mod y
@@ -191,6 +236,7 @@
 
 (sql/register-fn! ::mod #'format-mod)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic ^:private *inline-param-style*
   "How we should include inline params when compiling SQL. `:friendly` (the default) or `:paranoid`. `:friendly` makes a
   best-effort attempt to escape strings and generate SQL that is nice to look at, but should not be considered safe
@@ -201,7 +247,7 @@
 (defmethod sql.qp/inline-value [:presto-jdbc String]
   [_ ^String s]
   (case *inline-param-style*
-    :friendly (str \' (sql.u/escape-sql s :ansi) \')
+    :friendly (sql.u/quote-literal s :ansi)
     :paranoid (format "from_utf8(from_hex('%s'))" (codecs/bytes->hex (.getBytes s "UTF-8")))))
 
 ;; See https://prestodb.io/docs/current/functions/datetime.html
@@ -309,18 +355,17 @@
 (def ^:private ^:const timestamp-with-time-zone-db-type "timestamp with time zone")
 
 (defmethod sql.qp/->honeysql [:presto-jdbc :log]
-  [driver [_ field]]
-  ;; recent Presto versions have a `log10` function (not `log`)
+  [driver [_ _opts field]]
   [:log10 (sql.qp/->honeysql driver field)])
 
 (defmethod sql.qp/->honeysql [:presto-jdbc :count-where]
-  [driver [_ pred]]
+  [driver [_ _opts pred]]
   ;; Presto will use the precision given here in the final expression, which chops off digits
   ;; need to explicitly provide two digits after the decimal
-  (sql.qp/->honeysql driver [:sum-where 1.00M pred]))
+  (sql.qp/->honeysql driver [:sum-where {} 1.00M pred]))
 
 (defmethod sql.qp/->honeysql [:presto-jdbc :time]
-  [_driver [_ t]]
+  [_driver [_ _opts t]]
   ;; make time in UTC to avoid any interpretation by Presto in the connection (i.e. report) time zone
   [:inline (t/offset-time (t/local-time t) 0)])
 
@@ -342,7 +387,10 @@
         db-type     (h2x/type-info->db-type type-info)]
     (if (and ;; AT TIME ZONE is only valid on these Presto types; if applied to something else (ex: `date`), then
          ;; an error will be thrown by the query analyzer
-         (contains? #{"timestamp" "timestamp with time zone" "time" "time with time zone"} db-type)
+         (if db-type
+           (contains? #{"timestamp" "timestamp with time zone" "time" "time with time zone"} db-type)
+           ;; the database type is lost when `expr` comes from a nested query, e.g. a custom column
+           (isa? (h2x/effective-type expr) :type/DateTimeWithTZ))
          ;; if one has already been set, don't do so again
          (not (::in-report-zone? (meta expr)))
          report-zone)
@@ -450,7 +498,23 @@
    :kerberos-service-principal-pattern "KerberosServicePrincipalPattern"
    :kerberos-config-path "KerberosConfigPath"})
 
+(defn- check-kerberos-file-paths!
+  "The keytab, config and credential-cache paths are files on the Metabase host that an admin types in, so they have
+  to be somewhere `readable-paths` allows. A credential cache may also be named by type: `FILE:`/`DIR:` name a path,
+  the others (`KEYRING:`, `MEMORY:`, `KCM:`, ...) name no file."
+  [details]
+  (doseq [k     [:kerberos-keytab-path :kerberos-config-path :kerberos-credential-cache-path]
+          :let  [v    (some-> (get details k) str str/trim)
+                 path (cond
+                        (str/blank? v)                    nil
+                        (re-find #"(?i)^(FILE|DIR):" v)   (str/replace v #"(?i)^(FILE|DIR):" "")
+                        (re-find #"^[A-Za-z]{2,}:" v)     nil
+                        :else                             v)]
+          :when path]
+    (driver-api/ensure-readable-path! path)))
+
 (defn- details->kerberos-url-params [details]
+  (check-kerberos-file-paths! details)
   (let [remove-blank-vals (fn [m] (into {} (remove (comp str/blank? val) m)))
         ks                (keys kerb-props->url-param-names)]
     (-> (select-keys details ks)
@@ -491,6 +555,11 @@
 
     :else
     (str c "/" s)))
+
+;; `jdbc-spec` splices the schema into the URL path after the catalog
+(defmethod driver/url-building-detail-keys :presto-jdbc
+  [driver]
+  (conj ((get-method driver/url-building-detail-keys :default) driver) :schema))
 
 (defn- jdbc-spec
   "Creates a spec for `clojure.java.jdbc` to use for connecting to Presto via JDBC, from the given `opts`."
@@ -562,42 +631,70 @@
 ;;; |                                                      Sync                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn- have-select-privilege?
-  "Checks whether the connected user has permission to select from the given `table-name`, in the given `schema`.
-  Adapted from the legacy Presto driver implementation."
-  [driver conn schema table-name]
-  (try
-    (let [sql (sql-jdbc.describe-database/simple-select-probe-query driver schema table-name)]
-      ;; if the query completes without throwing an Exception, we can SELECT from this table
-      (jdbc/reducible-query {:connection conn} sql)
-      true)
-    (catch Throwable _
-      false)))
+(def ^:private user-canceled-error-code
+  "Presto's `USER_CANCELED` error code."
+  3)
 
-(defn- describe-schema
-  "Gets a set of maps for all tables in the given `catalog` and `schema`. Adapted from the legacy Presto driver
-  implementation."
+(defmethod sql-jdbc/impl-query-canceled? :presto-jdbc
+  [_driver ^SQLException e]
+  (or (instance? SQLTimeoutException e)
+      (= user-canceled-error-code (.getErrorCode e))))
+
+(defn- into-from-statement
+  "Run `sql` as a plain statement and pour its rows through `xform` into `to`."
+  [driver ^Connection conn ^String sql to xform]
+  ;; The Presto client runs a prepared statement as PREPARE, EXECUTE and DEALLOCATE; a plain one is one query.
+  (with-open [stmt (sql-jdbc.execute/statement driver conn)
+              rs   (sql-jdbc.execute/execute-statement! driver stmt sql)]
+    (into to xform (jdbc/reducible-result-set rs {}))))
+
+(defn- schema-tables
+  "Return table metadata for the given catalog and schema."
   [driver conn catalog schema]
-  (let [sql (describe-schema-sql driver catalog schema)]
-    (log/tracef "Running statement in describe-schema: %s" sql)
-    (into #{} (comp (filter (fn [{table-name :table}]
-                              (have-select-privilege? driver conn schema table-name)))
-                    (map (fn [{table-name :table}]
-                           {:name        table-name
-                            :schema      schema})))
-          (jdbc/reducible-query {:connection conn} sql))))
+  (log/tracef "Listing tables in %s.%s" catalog schema)
+  (into-from-statement driver conn (describe-schema-sql driver catalog schema)
+                       []
+                       (map (fn [{table-name :table}]
+                              {:name table-name, :schema schema}))))
 
-(defn- all-schemas
-  "Gets a set of maps for all tables in all schemas in the given `catalog`. Adapted from the legacy Presto driver
-  implementation."
+(defn- catalog-schemas
+  "Return the schema names to sync in the given catalog."
   [driver conn catalog]
-  (let [sql (describe-catalog-sql driver catalog)]
-    (log/tracef "Running statement in all-schemas: %s" sql)
-    (into []
-          (map (fn [{:keys [schema]}]
-                 (when-not (contains? excluded-schemas schema)
-                   (describe-schema driver conn catalog schema))))
-          (jdbc/reducible-query {:connection conn} sql))))
+  (log/tracef "Listing schemas in catalog %s" catalog)
+  (into-from-statement driver conn (describe-catalog-sql driver catalog)
+                       []
+                       (comp (map :schema) (remove excluded-schemas))))
+
+(defn- transport-error?
+  [^Throwable e]
+  ;; JDBC's isValid is local. Its client also wraps HTTP failures in SQLExceptions without an IOException.
+  (perf/some (fn [error]
+               (or (instance? IOException error)
+                   (and (instance? SQLException error)
+                        (instance? RuntimeException (ex-cause error))
+                        (contains? #{"Error executing query" "Error fetching results"} (ex-message error)))))
+             (u/full-exception-chain e)))
+
+(defn- have-select-privilege?
+  "Whether to keep `table-name` in `schema`. Drops it only when Presto says the table can't be read."
+  [driver ^Connection conn schema table-name]
+  (let [[sql] (sql-jdbc.describe-database/simple-select-probe-query driver schema table-name)]
+    (try
+      (with-open [stmt (sql-jdbc.execute/statement driver conn)]
+        (u.connection/set-query-timeout! stmt sql-jdbc.describe-database/*select-probe-query-timeout-seconds*)
+        (with-open [rs (.executeQuery stmt sql)]
+          (.next rs)))
+      true
+      (catch Exception e
+        ;; Stop sync, so that a hung or lost connection does not cost a timeout for each table.
+        (when (transport-error? e)
+          (throw (SQLTransientConnectionException. ^String (ex-message e) "08006" e)))
+        ;; SYNTAX_ERROR (also a view whose source table was dropped) or PERMISSION_DENIED.
+        (if (contains? #{1 4} (when (instance? SQLException e) (.getErrorCode ^SQLException e)))
+          (do (log/infof "Leaving out %s.%s: SELECT probe failed: %s" schema table-name (ex-message e))
+              false)
+          (do (log/warnf "Keeping %s.%s: SELECT probe failed: %s" schema table-name (ex-message e))
+              true))))))
 
 (defmethod driver/describe-database* :presto-jdbc
   [driver database]
@@ -607,9 +704,21 @@
      database
      nil
      (fn [^Connection conn]
-       (let [schemas (if schema #{(describe-schema driver conn catalog schema)}
-                         (all-schemas driver conn catalog))]
-         {:tables (reduce set/union #{} schemas)})))))
+       ;; Close the listings before probing so sync can reuse this checkout even with a one-connection pool.
+       (let [schemas (if schema [schema] (catalog-schemas driver conn catalog))
+             tables  (into [] (mapcat #(schema-tables driver conn catalog %)) schemas)]
+         {:tables (into #{}
+                        (filter (fn [{:keys [name schema]}]
+                                  (have-select-privilege? driver conn schema name)))
+                        tables)})))))
+
+(defn- column->field
+  [database-pos {:keys [column type comment]}]
+  (cond-> {:name              column
+           :database-type     type
+           :base-type         (presto-type->base-type type)
+           :database-position database-pos}
+    (not (str/blank? comment)) (assoc :field-comment comment)))
 
 (defmethod driver/describe-table :presto-jdbc
   [driver database {schema :schema, table-name :name}]
@@ -620,17 +729,10 @@
      nil
      (fn [^Connection conn]
        (let [sql (describe-table-sql driver catalog schema table-name)]
-         (log/tracef "Running statement in describe-table: %s" sql)
+         (log/tracef "Running statement in describe-table for %s.%s.%s" catalog schema table-name)
          {:schema schema
           :name   table-name
-          :fields (into
-                   #{}
-                   (map-indexed (fn [idx {:keys [column type] :as _col}]
-                                  {:name              column
-                                   :database-type     type
-                                   :base-type         (presto-type->base-type type)
-                                   :database-position idx}))
-                   (jdbc/reducible-query {:connection conn} sql))})))))
+          :fields (into-from-statement driver conn sql #{} (map-indexed column->field))})))))
 
 ;;; The Presto JDBC driver DOES NOT support the `.getImportedKeys` method so just return `nil` here so the `:sql-jdbc`
 ;;; implementation doesn't try to use it.
@@ -662,7 +764,7 @@
       (try
         (.setFetchDirection stmt ResultSet/FETCH_FORWARD)
         (catch Throwable e
-          (log/debug e "Error setting prepared statement fetch direction to FETCH_FORWARD")))
+          (log/debugf "Error setting prepared statement fetch direction to FETCH_FORWARD: %s" (ex-message e))))
       (sql-jdbc.execute/set-parameters! driver stmt params)
       stmt
       (catch Throwable e
@@ -678,7 +780,7 @@
     (try
       (.setFetchDirection stmt ResultSet/FETCH_FORWARD)
       (catch Throwable e
-        (log/debug e "Error setting statement fetch direction to FETCH_FORWARD")))
+        (log/debugf "Error setting statement fetch direction to FETCH_FORWARD: %s" (ex-message e))))
     stmt))
 
 (defn- pooled-conn->presto-conn
@@ -691,6 +793,7 @@
 ;;; Connection spec from the top-level call, and if the `:presto-jdbc/force-fresh?` is passed in to recursive calls
 ;;; we'll create a NEW connection using the original spec every time. See for example the code
 ;;; in [[metabase.test.data.presto-jdbc]]
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic ^:private *original-connection-spec* nil)
 
 (defn- set-connection-options! [driver ^java.sql.Connection conn {:keys [^String session-timezone write?], :as _options}]
@@ -704,7 +807,7 @@
       (try
         (.setReadOnly conn read-only?)
         (catch Throwable e
-          (log/debugf e "Error setting connection read-only to %s" (pr-str read-only?)))))))
+          (log/debugf "Error setting connection read-only to %s: %s" (pr-str read-only?) (ex-message e)))))))
 
 (defmethod sql-jdbc.execute/do-with-connection-with-options :presto-jdbc
   [driver db-or-id-or-spec options f]

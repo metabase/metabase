@@ -1,12 +1,13 @@
 ---
 title: "Developer Guide"
+summary: Everything you need to work on the Metabase codebase, from setting up a dev environment to writing your own driver.
 redirect_from:
   - /docs/latest/developers-guide
 ---
 
 # Developer Guide
 
-This guide contains detailed information on how to work on Metabase codebase.
+This guide is for people who work on the Metabase codebase itself. If you're building on top of Metabase, like scripting it or connecting an agent to it, see [Building with Metabase](../build/start.md).
 
 ## Contributing
 

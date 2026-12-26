@@ -1,66 +1,76 @@
+import { act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import { Route } from "react-router";
 
 import { setupNotificationChannelsEndpoints } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import { createMockState } from "metabase/redux/store/mocks";
-import type { Advisory } from "metabase-types/api";
+import { Route } from "metabase/router";
 import {
   createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
-import { createAdvisory } from "metabase-types/api/mocks/security-center";
 
 import { SecurityCenterPromoCard } from "./SecurityCenterPromoCard";
 
 const DISMISSED_KEY = "security-center-promo-dismissed";
 
 interface SetupOpts {
-  isProSelfHosted?: boolean;
+  isAdmin?: boolean;
   emailConfigured?: boolean;
   slackConfigured?: boolean;
-  advisories?: Advisory[];
 }
 
 function setup({
-  isProSelfHosted = true,
+  isAdmin = true,
   emailConfigured = false,
   slackConfigured = false,
-  advisories = [],
 }: SetupOpts = {}) {
-  const tokenFeatures = createMockTokenFeatures(
-    isProSelfHosted
-      ? { advanced_permissions: true, hosting: false }
-      : { hosting: false },
-  );
-
-  setupNotificationChannelsEndpoints({
-    email: { configured: emailConfigured } as any,
-    slack: { configured: slackConfigured } as any,
+  const tokenFeatures = createMockTokenFeatures({
+    advanced_permissions: true,
+    hosting: false,
   });
 
-  fetchMock.get("path:/api/ee/security-center", {
-    last_checked_at: null,
-    advisories,
+  setupNotificationChannelsEndpoints({
+    email: { configured: emailConfigured },
+    slack: { configured: slackConfigured },
   });
 
   const state = createMockState({
-    currentUser: createMockUser({ is_superuser: true }),
+    currentUser: createMockUser({ is_superuser: isAdmin }),
     settings: mockSettings({
       "token-features": tokenFeatures,
     }),
   });
 
-  renderWithProviders(<Route path="*" component={SecurityCenterPromoCard} />, {
-    initialRoute: "/",
-    storeInitialState: state,
-    withRouter: true,
+  renderWithProviders(
+    <Route path="*" element={<SecurityCenterPromoCard />} />,
+    {
+      initialRoute: "/",
+      storeInitialState: state,
+      withRouter: true,
+    },
+  );
+
+  return { user: userEvent.setup({ advanceTimers: jest.advanceTimersByTime }) };
+}
+
+async function waitForRequests() {
+  await act(async () => {
+    await fetchMock.callHistory.flush(true);
+    // RTK Query batches subscriber updates on a timer.
+    await jest.runOnlyPendingTimersAsync();
   });
 }
 
 describe("SecurityCenterPromoCard", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
   afterEach(() => {
+    jest.useRealTimers();
     localStorage.removeItem(DISMISSED_KEY);
   });
 
@@ -72,13 +82,16 @@ describe("SecurityCenterPromoCard", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /Set up security alerts/i }),
-    ).toHaveAttribute("href", "/admin/security-center?open=notifications");
+    ).toHaveAttribute(
+      "href",
+      "/admin/security-center/advisories?open=notifications",
+    );
   });
 
   it("does not render when email is configured", async () => {
     setup({ emailConfigured: true });
 
-    await screen.findByText(() => false).catch(() => {});
+    await waitForRequests();
     expect(
       screen.queryByText(/Stay safe with security alerts/),
     ).not.toBeInTheDocument();
@@ -87,38 +100,34 @@ describe("SecurityCenterPromoCard", () => {
   it("does not render when slack is configured", async () => {
     setup({ slackConfigured: true });
 
-    await screen.findByText(() => false).catch(() => {});
+    await waitForRequests();
     expect(
       screen.queryByText(/Stay safe with security alerts/),
     ).not.toBeInTheDocument();
   });
 
-  it("does not render for non-pro-self-hosted plans", async () => {
-    setup({ isProSelfHosted: false });
+  it("does not render or fire admin-only requests for non-admin users", async () => {
+    setup({ isAdmin: false });
 
-    await screen.findByText(() => false).catch(() => {});
+    await waitForRequests();
     expect(
       screen.queryByText(/Stay safe with security alerts/),
     ).not.toBeInTheDocument();
-  });
 
-  it("does not render when there is an active advisory (red banner takes over)", async () => {
-    setup({
-      advisories: [createAdvisory({ match_status: "active" })],
-    });
-
-    await screen.findByText(() => false).catch(() => {});
     expect(
-      screen.queryByText(/Stay safe with security alerts/),
-    ).not.toBeInTheDocument();
+      fetchMock.callHistory.calls("path:/api/ee/security-center/advisories"),
+    ).toHaveLength(0);
+    expect(
+      fetchMock.callHistory.calls("path:/api/pulse/form_input"),
+    ).toHaveLength(0);
   });
 
   it("is dismissible", async () => {
-    setup();
+    const { user } = setup();
 
     await screen.findByText(/Stay safe with security alerts/);
-    const close = screen.getByRole("button", { name: /close/i });
-    close.click();
+    const close = screen.getByRole("button", { name: "Dismiss notification" });
+    await user.click(close);
 
     await waitFor(() => {
       expect(
@@ -133,7 +142,7 @@ describe("SecurityCenterPromoCard", () => {
 
     setup();
 
-    await screen.findByText(() => false).catch(() => {});
+    await waitForRequests();
     expect(
       screen.queryByText(/Stay safe with security alerts/),
     ).not.toBeInTheDocument();

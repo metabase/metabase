@@ -1,4 +1,3 @@
-import type { Location } from "history";
 import type { ComponentType } from "react";
 
 import type { SearchFilterKeys } from "metabase/common/search/constants";
@@ -9,14 +8,14 @@ export type CreatedByFilterProps = UserId[];
 export type CreatedAtFilterProps = string | null;
 export type LastEditedByProps = UserId[];
 export type LastEditedAtFilterProps = string | null;
-export type VerifiedFilterProps = true | null;
+export type CuratedFilterProps = true | null;
 export type NativeQueryFilterProps = true | null;
 export type SearchTrashedItemsFilterProps = true | undefined;
 export type PersonalCollectionFilterProps = "only" | undefined;
 
 export type SearchFilterPropTypes = {
   [SearchFilterKeys.Type]: TypeFilterProps;
-  [SearchFilterKeys.Verified]: VerifiedFilterProps;
+  [SearchFilterKeys.Curated]: CuratedFilterProps;
   [SearchFilterKeys.CreatedBy]: CreatedByFilterProps;
   [SearchFilterKeys.CreatedAt]: CreatedAtFilterProps;
   [SearchFilterKeys.LastEditedBy]: LastEditedByProps;
@@ -33,9 +32,6 @@ export type FilterTypeKeys = keyof SearchFilterPropTypes;
 export type SearchQueryParamValue = string | string[] | null | undefined;
 export type URLSearchFilterQueryParams = Partial<
   Record<FilterTypeKeys, SearchQueryParamValue>
->;
-export type SearchAwareLocation = Location<
-  { q?: string; page?: string } & URLSearchFilterQueryParams
 >;
 
 export type SearchFilters = Partial<SearchFilterPropTypes>;

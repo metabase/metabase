@@ -1,17 +1,22 @@
 import { t } from "ttag";
 
 import { UpsellBanner } from "metabase/common/components/upsells/components";
-import { useSetting, useStoreUrl } from "metabase/common/hooks";
+import { useStoreUrl } from "metabase/common/hooks";
+import { withUtmParams } from "metabase/selectors/settings";
+import { useSetting } from "metabase/settings";
 import { Text } from "metabase/ui";
 
 type LOCATION = "embedding-page" | "settings-general";
 
 export function UpsellDevInstances({ location }: { location: LOCATION }) {
   const isDevMode = useSetting("development-mode?");
-  const storeUrl = useStoreUrl("account/new-dev-instance");
   const campaign = "dev_instances";
+  const url = useStoreUrl(
+    "account/new-dev-instance",
+    withUtmParams({ campaign, location }),
+  );
 
-  if (isDevMode || storeUrl === undefined) {
+  if (isDevMode) {
     return null;
   }
 
@@ -20,7 +25,7 @@ export function UpsellDevInstances({ location }: { location: LOCATION }) {
       title={t`Get a development instance`}
       campaign={campaign}
       buttonText={t`Set up`}
-      buttonLink={storeUrl}
+      upsellAction={{ kind: "externalLink", url }}
       location={location}
       dismissible
     >

@@ -1,7 +1,6 @@
-import { isTrackedSearchContext } from "metabase/common/search/analytics";
 import type { SearchRequest, SearchResponse } from "metabase-types/api";
 
-import { trackSearchRequest } from "./analytics";
+import { registerSearchStarted, trackFulfilledSearch } from "./analytics";
 import { Api } from "./api";
 import { provideSearchItemListTags } from "./tags";
 import { handleQueryFulfilled } from "./utils/lifecycle";
@@ -14,18 +13,17 @@ export const searchApi = Api.injectEndpoints({
         url: "/api/search",
         params,
       }),
+      // A remote sync worktree answers 503 until its search index is built, and
+      // the client's retries of a 503 would keep a search waiting for minutes.
+      extraOptions: { retry: false },
       providesTags: (response, error, { models }) =>
         provideSearchItemListTags(response?.data ?? [], models),
       onQueryStarted: (args, { queryFulfilled, requestId }) => {
-        // Only track searches with an actual text query. Query-less requests are filter/available-model
-        // lookups and internal existence probes, not searches the user performed.
-        if (isTrackedSearchContext(args.context) && args.q?.trim()) {
-          const start = Date.now();
-          return handleQueryFulfilled(queryFulfilled, (data) => {
-            const duration = Date.now() - start;
-            trackSearchRequest(args, data, duration, requestId);
-          });
-        }
+        registerSearchStarted(args, requestId);
+        const start = Date.now();
+        return handleQueryFulfilled(queryFulfilled, (data) =>
+          trackFulfilledSearch(args, data, Date.now() - start, requestId),
+        );
       },
     }),
   }),

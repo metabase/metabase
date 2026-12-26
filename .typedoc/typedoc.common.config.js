@@ -10,6 +10,7 @@ const config = {
     "typedoc-plugin-dt-links",
     "typedoc-plugin-redirect",
     "./typedoc-plugin-replace-text.js",
+    "./typedoc-plugin-not-exported.js",
   ],
   entryPoints: ["../resources/embedding-sdk/dist/index.d.ts"],
   router: "structure",
@@ -84,11 +85,11 @@ const config = {
   },
   externalSymbolLinkMappings: {
     "@mantine/core": {
-      "*": "https://v7.mantine.dev/overview",
-      ButtonProps: "https://v7.mantine.dev/core/button/?t=props",
-      MenuProps: "https://v7.mantine.dev/core/menu/?t=props",
-      PopoverProps: "https://v7.mantine.dev/core/popover/?t=props",
-      StackProps: "https://v7.mantine.dev/core/stack/?t=props",
+      "*": "https://v9.mantine.dev/getting-started/",
+      ButtonProps: "https://v9.mantine.dev/core/button/?t=props",
+      MenuProps: "https://v9.mantine.dev/core/menu/?t=props",
+      PopoverProps: "https://v9.mantine.dev/core/popover/?t=props",
+      StackProps: "https://v9.mantine.dev/core/stack/?t=props",
     },
   },
   navigationLinks: {

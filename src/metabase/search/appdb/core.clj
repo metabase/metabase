@@ -1,34 +1,38 @@
 (ns metabase.search.appdb.core
   (:require
+   [clojure.core.memoize :as memoize]
    [clojure.string :as str]
    [environ.core :as env]
-   [honey.sql.helpers :as sql.helpers]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.models.interface :as mi]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.query :as appdb.query]
    [metabase.search.appdb.scoring :as search.scoring]
    [metabase.search.appdb.specialization.postgres :as specialization.postgres]
    [metabase.search.config :as search.config]
+   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
+   [metabase.search.hierarchy :as search.hierarchy]
+   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
-   [metabase.search.permissions :as search.permissions]
-   [metabase.search.settings :as search.settings]
-   [metabase.search.spec :as search.spec]
+   [metabase.search.instrumentation :as search.instrumentation]
+   [metabase.search.lease :as search.lease]
+   [metabase.search.scoring :as scoring]
    [metabase.search.util :as search.util]
+   [metabase.search.worktree :as search.worktree]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
-   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [methodical.core :as methodical]
-   [toucan2.core :as t2])
+   [methodical.core :as methodical])
   (:import
-   (java.time OffsetDateTime)
-   (java.util Queue)))
+   (java.time OffsetDateTime)))
 
 ;; Register the multimethods for each specialization
 (comment
@@ -37,27 +41,28 @@
 (set! *warn-on-reflection* true)
 
 ;; Make sure the legacy cookies still work.
-(derive :search.engine/fulltext :search.engine/appdb)
+(search.hierarchy/derive! :search.engine/fulltext :search.engine/appdb)
 
 (def supported-db?
   "All the databases which we have implemented fulltext search for."
-  #{:postgres :h2})
+  #{:h2 :mysql :postgres})
 
 (defmethod search.engine/supported-engine? :search.engine/appdb [_]
-  (and (or config/is-dev?
-           ;; TODO (Chris 2025-11-07) This backwards dependency is unfortunate, we should find a better solution.
-           ;;                         Perhaps just an explicit setting for enabling it.
-           ;;                         This also opens us up to swapping out the fallback, e.g. to elastic search.
-           ;; if the default engine is semantic we want appdb to be available, as we want to mix results
-           (#{"appdb" "semantic"} (some-> (search.settings/search-engine) name)))
-       (supported-db? (mdb/db-type))))
+  (supported-db? (mdb/db-type)))
 
-(defmethod search.engine/disjunction :search.engine/appdb [_ terms]
-  (when (seq terms)
-    (if (or (= (mdb/db-type) :h2)
-            (= 1 (count terms)))
-      terms
-      [(str/join " OR " (map #(str "(" % ")") terms))])))
+(defn- with-appdb-lease
+  "Run `thunk` if the appdb reindex lease can be acquired immediately."
+  [operation thunk]
+  ;; A busy lease means the index is already being built. Forced-synchronous runs skip the lease for
+  ;; the same reason [[metabase.search.core]]'s engine wrapper does: they are single-process test
+  ;; scenarios, and leases refuse to be acquired inside a transaction.
+  (if search.ingestion/*force-sync*
+    (thunk)
+    (let [{:keys [acquired? result]}
+          (search.lease/do-with-lease (search.lease/coordinates :search.engine/appdb) thunk {:wait? false})]
+      (if acquired?
+        result
+        (log/infof "Skipping appdb search %s; another node holds its lease" operation)))))
 
 (defn- parse-datetime [s]
   (when s (OffsetDateTime/parse s)))
@@ -69,103 +74,120 @@
        ;; this relies on the corresponding scorer, which is not great coupling.
        ;; ideally we would make per-user computed attributes part of the spec itself.
        :bookmark   (pos? (:bookmarked index-row 0))
+       :curated    (collections.curation/as-bool (:is_curated index-row))
        :score      (:total_score index-row 1)
        :all-scores (search.scoring/all-scores weights active-scorers index-row))
+      ;; internal permission signal (published tables) — never surfaced in API responses
       (dissoc :is_published)
       (update :created_at parse-datetime)
       (update :updated_at parse-datetime)
       (update :last_edited_at parse-datetime)))
 
-(defn add-table-where-clauses
-  "Add a `WHERE` clause to the query to only return tables the current user has access to.
-   Also adds any CTEs required for permission filtering."
-  [search-ctx qry]
-  (let [model-id-col [:cast :search_index.model_id (case (mdb/db-type)
-                                                     :mysql :signed
-                                                     :integer)]
-        {:keys [with clause]} (search.permissions/permitted-tables-clause search-ctx model-id-col)]
-    (cond-> qry
-      (seq with) (update :with (fnil into []) with)
-      true       (sql.helpers/where
-                  [:or
-                   [:= :search_index.model nil]
-                   [:!= :search_index.model [:inline "table"]]
-                   [:and
-                    [:= :search_index.model [:inline "table"]]
-                    clause]]))))
+(defn- view-count-percentiles*
+  "The `p-value` percentile of the view counts of each model in the index `table`."
+  [table p-value]
+  (u/for-map [{:keys [model vcp]} (search.db/view-count-percentile-rows table p-value)]
+    [model vcp]))
 
-(defn add-collection-join-and-where-clauses
-  "Add a `WHERE` clause to the query to only return Collections the Current User has access to; join against Collection,
-  so we can return its `:name`."
-  [search-ctx qry]
-  (let [collection-id-col :search_index.collection_id
-        permitted-clause  (search.permissions/permitted-collections-clause search-ctx collection-id-col)
-        personal-clause   (search.filter/personal-collections-where-clause search-ctx collection-id-col)
-        ;; Tables have their own dedicated permission filter (add-table-where-clauses) that checks both data
-        ;; permissions and published-via-collection access, so we exclude them from collection filtering here.
-        excluded-models   (conj (vec (search.filter/models-without-collection)) "table")
-        or-null           #(vector :or
-                                   [:in :search_index.model excluded-models]
-                                   %)]
-    (cond-> qry
-      true (sql.helpers/left-join [:collection :collection] [:= collection-id-col :collection.id])
-      true (sql.helpers/where (or-null permitted-clause))
-      personal-clause (sql.helpers/where (or-null personal-clause)))))
+(def ^{:private true
+       :arglists '([table p-value])}
+  view-count-percentiles
+  (if config/is-prod?
+    (memoize/ttl view-count-percentiles*
+                 :ttl/threshold (u/hours->ms 1))
+    view-count-percentiles*))
+
+(defn- query-index
+  "The results of `search-ctx` from the index `table`, best first, kept to the rows `restriction` admits when given.
+  View counts score against their percentiles in the index `percentiles-table`, `table` unless given."
+  [table {:keys [search-string] :as search-ctx} & [restriction percentiles-table]]
+  (let [weights     (search.config/weights search-ctx)
+        percentiles (when-not (scoring/no-scoring-required? search-ctx)
+                      (view-count-percentiles (or percentiles-table table) search.config/view-count-scaling-percentile))
+        scorers     (search.scoring/scorers search-ctx percentiles)]
+    (->> (search.instrumentation/with-stage search-ctx :query
+           #(search.db/scored-search-rows table search-ctx search-string scorers
+                                          (collections.curation/official-signals) restriction))
+         (map (partial rehydrate weights (keys scorers))))))
+
+(defn- shared-documents-clause
+  "A WHERE clause over the default worktree's index, read in a remote sync worktree other than the default one: its
+  documents of Databases, and of the Tables that are not the worktree's own, see [[search.db/own-table-ids]]."
+  []
+  ;; By ownership, not by the documents the worktree's index holds: a Table that the worktree's own settings hide has
+  ;; no document there, and must not show the default worktree's.
+  ;; Compared as integers, which the statement holds as literals, so no number of them exceeds the parameter limit.
+  (let [own (search.db/own-table-ids (mdb/worktree-id))]
+    [:or
+     [:= :search_index.model "database"]
+     (cond-> [:and [:= :search_index.model "table"]]
+       (seq own) (conj [:not-in (mi/->integer :search_index.model_id) (vec (sort own))]))]))
+
+(defn- result-order
+  "A key that sorts results as [[search.scoring/order-by-score]] sorts index rows: by descending score, then ascending
+  model and textual model ID."
+  [{:keys [score model id]}]
+  [(- score) model (str id)])
+
+(defn- merge-by-score
+  "The results of `xs` and `ys`, each in [[search.scoring/order-by-score]] order, merged in that order."
+  [xs ys]
+  (lazy-seq
+   (cond
+     (empty? xs) ys
+     (empty? ys) xs
+     :else       (let [[x & more-xs] xs
+                       [y & more-ys] ys]
+                   (if (neg? (compare (result-order y) (result-order x)))
+                     (cons y (merge-by-score xs more-ys))
+                     (cons x (merge-by-score more-xs ys)))))))
+
+(defn- from-main-table
+  "The result of `f` called with the default worktree's active index table, in this thread's remote sync worktree.
+  When another node has dropped the tracked table meanwhile, calls `f` again with the table that a sync finds, see
+  [[search.index/do-with-active-table]].
+  When the default worktree has no active index table, throws an ex-info with `:search/index-not-found?` in its
+  ex-data, as a search in the default worktree does, rather than leave out the documents every worktree shares.
+  In prod it then also starts a late initialization of the default worktree's index."
+  [f]
+  (let [worktree-id (mdb/worktree-id)]
+    (mdb/with-default-worktree-scope
+      ;; Reads the database without the slot lock when no table is tracked, and syncs when it finds one, so main's index
+      ;; that another node built is found at once.
+      (search.index/has-active-table?)
+      (search.index/do-with-active-table
+       (fn [main-table]
+         (mdb/with-worktree-scope worktree-id
+           ;; realized here, where a dropped table's error can be caught
+           (doall (f main-table))))))))
+
+(defn- worktree-results
+  "The results of `search-ctx` in a remote sync worktree other than the default one, from the worktree's index, which
+  holds its own documents, and from the default worktree's index, for its documents that every worktree shares."
+  [search-ctx]
+  ;; Each query would otherwise score recency against the database's time when it runs, and the two run apart, so the
+  ;; later one would score every document a little lower.
+  (let [search-ctx (assoc search-ctx :scored-at (t/offset-date-time))
+        shared     (shared-documents-clause)]
+    (search.index/do-with-active-table
+     (fn [worktree-table]
+       (from-main-table
+        (fn [main-table]
+          ;; Relevance scores do not depend on the rest of an index on Postgres, and both indexes score view counts
+          ;; against main's percentiles, whose index holds every shared document, so the two merge by score.
+          ;; On MySQL relevance depends on each index's corpus, so the merged order is approximate there.
+          (merge-by-score (query-index worktree-table search-ctx nil main-table)
+                          (query-index main-table search-ctx shared))))))))
 
 (defn- results
-  [{:keys [search-engine search-string] :as search-ctx}]
-  ;; Check whether there is a query-able index.
-  (when-not (search.index/active-table)
-    (let [index-state  @@#'search.index/*indexes*
-          ;; Sync, in case we're just out of sync with the database.
-          found-active (:active (#'search.index/sync-tracking-atoms!))
-          ;; If there's really no index, and we're running in prod - gulp, try to initialize now.
-          init-now?    (and (not found-active) config/is-prod?)]
-      (when init-now?
-        (log/warnf "Triggering a late initialization of the %s search index." search-engine)
-        (try
-          (future
-            (search.engine/init! search-engine {:force-reset? false}))
-          (catch Exception e
-            (log/error e))))
-      ;; Even if the index exists now, return an error so that we don't obscure that there was an issue.
-      (throw (ex-info "Search Index not found."
-                      {:search-engine      search-engine
-                       :db-type            (mdb/db-type)
-                       :version            (search.spec/index-version-hash)
-                       :lang_code          (i18n/site-locale-string)
-                       :forced-init?       init-now?
-                       :index-state-before index-state
-                       :index-state-after  @@#'search.index/*indexes*
-                       :index-metadata     (t2/select :model/SearchIndexMetadata :engine :appdb)}))))
-
+  [{:keys [search-string] :as search-ctx}]
   (tracing/with-span :search "search.appdb.query" {:search/query-length (count search-string)}
-    (try
-      (when (setting/string->boolean (:mb-experimental-search-block-on-queue env/env))
-        ;; wait for a bit for the queue to be drained
-        (let [pending-updates #(.size ^Queue @#'search.ingestion/queue)]
-          (when-not (u/poll {:thunk       pending-updates
-                             :done?       zero?
-                             :timeout-ms  2000
-                             :interval-ms 100})
-            (log/warn "Returning search results even though they may be stale. Queue size:" (pending-updates)))))
-      (let [weights (search.config/weights search-ctx)
-            scorers (search.scoring/scorers search-ctx)
-            query   (->> (search.index/search-query search-string search-ctx [:legacy_input])
-                         (add-collection-join-and-where-clauses search-ctx)
-                         (add-table-where-clauses search-ctx)
-                         (#(sql.helpers/where % (search.filter/transform-source-type-where-clause
-                                                 search-ctx
-                                                 :search_index.model
-                                                 :search_index.source_type)))
-                         (search.scoring/with-scores search-ctx scorers)
-                         (search.filter/with-filters search-ctx))]
-        (->> (t2/query query)
-             (map (partial rehydrate weights (keys scorers)))))
-      (catch Exception e
-        ;; Rule out the error coming from stale index metadata.
-        (#'search.index/sync-tracking-atoms!)
-        (throw e)))))
+    (when (setting/string->boolean (:mb-experimental-search-block-on-queue env/env))
+      (when-not (search.ingestion/await-pending-updates! 2000)
+        (log/warn "Returning search results before pending index updates finished.")))
+    (if (mdb/non-default-worktree?)
+      (worktree-results search-ctx)
+      (search.index/do-with-active-table #(query-index % search-ctx)))))
 
 (defmethod search.engine/results :search.engine/appdb
   [search-ctx]
@@ -176,19 +198,78 @@
   ;; We ignore any current models filter
   (let [unfiltered-context (assoc search-ctx :models search.config/all-models)
         applicable-models  (search.filter/search-context->applicable-models unfiltered-context)
-        search-ctx         (assoc search-ctx :models applicable-models)]
-    (->> (search.index/search-query (:search-string search-ctx) search-ctx [[[:distinct :model] :model]])
-         (add-collection-join-and-where-clauses search-ctx)
-         (#(sql.helpers/where % (search.filter/transform-source-type-where-clause
-                                 search-ctx
-                                 :search_index.model
-                                 :search_index.source_type)))
-         (search.filter/with-filters search-ctx)
-         t2/query
-         (into #{} (map :model)))))
+        search-ctx         (assoc search-ctx :models (set applicable-models))]
+    (if-let [index-table (search.index/active-table)]
+      (into #{}
+            (map :model)
+            (concat (search.db/distinct-model-rows index-table search-ctx nil)
+                    (when (mdb/non-default-worktree?)
+                      (let [shared (shared-documents-clause)]
+                        (from-main-table #(search.db/distinct-model-rows % search-ctx shared))))))
+      #{})))
 
-(defn- populate-index! [context]
-  (search.index/index-docs! context (search.ingestion/searchable-documents)))
+(defn- row-present?
+  [index-table search-ctx search-string model id layer-count]
+  (some? (search.db/search-index-probe-row index-table search-ctx search-string model id layer-count)))
+
+(defn- first-excluding-layer
+  "Apply the structural + permission `metabase.search.appdb.query/filter-layers` cumulatively to the row-restricted,
+  text-free query. Returns the label of the first layer after which the row disappears, or nil if it survives all
+  layers."
+  [index-table search-ctx model id]
+  (->> (appdb.query/filter-layer-labels search-ctx)
+       (map-indexed (fn [i label] [(inc i) label]))
+       (some (fn [[layer-count label]]
+               (when-not (row-present? index-table search-ctx nil model id layer-count)
+                 label)))))
+
+(defn- shared-document?
+  "Whether a search in a remote sync worktree other than the default one reads the `model` document with `id` from the
+  default worktree's index, see [[shared-documents-clause]]."
+  [model id]
+  (or (= "database" model)
+      (and (= "table" model)
+           (not (contains? (search.db/own-table-ids (mdb/worktree-id)) (parse-long (str id)))))))
+
+(defn- appdb-diagnose
+  [search-ctx model id]
+  (let [active (if (and (mdb/non-default-worktree?) (shared-document? model id))
+                 (mdb/with-default-worktree-scope (search.index/active-table))
+                 (search.index/active-table))]
+    (if (nil? active)
+      {:type :missing-from-index :details {:reason :no-active-index}}
+      (let [index-row (search.db/index-row active model (str id))]
+        (cond
+          (nil? index-row)
+          {:type :missing-from-index :details {:active-table active}}
+
+          ;; Perms-first invariant from `search.engine/diagnose`: an access denial is reported ahead of any query
+          ;; filter. The post-query permission check runs first since it can deny rows the SQL layers admit
+          ;; (model-specific write restrictions, table query perms, …). For read-checked models, a collection/table
+          ;; denial may be reported as the generic `:permissions` instead of the more specific SQL-layer label.
+          ;; Inside `first-excluding-layer` the SQL permission layers (collection/table) likewise precede the
+          ;; structural filter clauses (including `:models`).
+          :else
+          (if-not (search.impl/check-result-permissions search-ctx (rehydrate {} [] index-row))
+            {:type :filtered :details {:excluded-by :permissions}}
+            (if-let [layer (first-excluding-layer active search-ctx model id)]
+              {:type :filtered :details {:excluded-by layer}}
+              (let [search-string (:search-string search-ctx)]
+                (if (and (not (str/blank? search-string))
+                         (not (row-present? active search-ctx search-string model id nil)))
+                  {:type    :not-matching
+                   :details {:search-string search-string :search-native-query (boolean (:search-native-query search-ctx))}}
+                  {:type :candidate :details {:search-string search-string}})))))))))
+
+(defmethod search.engine/diagnose :search.engine/appdb
+  [search-ctx model id]
+  (appdb-diagnose search-ctx model id))
+
+(defn- populate-index!
+  [context rebuild failure-policy]
+  (binding [search.ingestion/*fail-on-error* failure-policy]
+    (let [build-failures (volatile! 0)]
+      (search.index/index-docs! context (search.ingestion/searchable-documents build-failures) rebuild build-failures))))
 
 (defmethod search.engine/init! :search.engine/appdb
   [_ {:keys [re-populate?] :as opts}]
@@ -198,9 +279,36 @@
         (log/info "Forcing early reindex because existing index is old")
         (search.engine/reindex! :search.engine/appdb {}))
       (let [created? (search.index/ensure-ready! opts)]
+        (when created?
+          ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
+          ;; writing to it finds it gone.
+          (search.index/delete-obsolete-tables!))
         (when (or created? re-populate?)
           (log/info "Populating index")
-          (populate-index! (if created? :search/reindexing :search/updating)))))))
+          ;; The table is already active, so aborting on a batch that can never be written would only leave search on
+          ;; a partly filled index.
+          (populate-index! (if created? :search/reindexing :search/updating) nil :except-writes))))))
+
+(defmethod search.engine/indexes-worktree? :search.engine/appdb [_]
+  (search.index/tracks-a-table?))
+
+(defmethod search.engine/serves-worktree? :search.engine/appdb [_]
+  (search.index/has-active-table?))
+
+(defmethod search.engine/sync-worktree-tracking! :search.engine/appdb [_]
+  (search.index/sync-tracking-atoms!)
+  nil)
+
+(defmethod search.engine/build-worktree-index! :search.engine/appdb [_]
+  ;; A pending table that a failed build left can hold documents deleted since, which nothing would remove, as when the
+  ;; site locale changed back meanwhile. The build lock keeps other builds from using it.
+  (search.index/discard-pending!)
+  ;; The table becomes active only once it holds every document, so a search never reads a partial index.
+  (when-not (search.index/maybe-create-pending!)
+    (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))
+  (u/prog1 (populate-index! :search/reindexing nil nil)
+    (when-not (search.index/activate-table!)
+      (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)})))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
@@ -209,23 +317,42 @@
   [_ {:keys [in-place?]}]
   (try
     (search.index/ensure-ready!)
-    (if in-place?
-      (when-let [table (search.index/active-table)]
-        ;; keep the current table, just delete its contents
-        (t2/delete! table))
-      (search.index/maybe-create-pending!))
-    (u/prog1 (populate-index! (if in-place? :search/updating :search/reindexing))
-      (search.index/activate-table!))
+    (let [table (if in-place?
+                  (search.index/active-table)
+                  (search.index/maybe-create-pending!))]
+      (when-not table
+        (throw (ex-info "No destination for search rebuild" {})))
+      ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.
+      ;; Drop it before populating, so a node still writing to it finds it gone.
+      (search.index/delete-obsolete-tables!)
+      (when in-place?
+        (search.index/clear-active-table! table))
+      (let [rebuild (search.index/rebuild-context table)]
+        (u/prog1 (populate-index! :search/reindexing rebuild true)
+          (when-not in-place?
+            (search.index/activate-table! rebuild)
+            (search.index/delete-obsolete-tables!)))))
     (catch Throwable e
-      (log/error e "Error during reindexing")
+      (if (search.lease/expected-abort? e)
+        (log/infof "App-db reindex stopped safely: %s" (ex-message e))
+        (log/errorf "Error during reindexing: %s" (ex-message e)))
       (throw e))))
 
-(derive :event/setting-update ::settings-changed-event)
+(events/derive! :event/setting-update ::settings-changed-event)
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
   [_topic event]
-  (when (and (= :site-locale (-> event :details :key)) (= :postgres (mdb/db-type)))
-    (log/info "Reindexing appdb index because the site locale changed.")
-    (if search.ingestion/*force-sync*
-      (search.engine/reindex! :search.engine/appdb {})
-      (future (search.engine/reindex! :search.engine/appdb {})))))
+  ;; Metadata is keyed by locale even on databases whose tokenization does not change with it.
+  (when (and (= :site-locale (-> event :details :key)) (supported-db? (mdb/db-type)))
+    (let [reindex! (fn []
+                     (log/info "Reindexing appdb index because the site locale changed.")
+                     ;; the index holds the default worktree's rows, whichever worktree the admin works in
+                     (mdb/with-default-worktree-scope
+                       (with-appdb-lease "locale-change reindex"
+                         (fn [] (search.engine/reindex! :search.engine/appdb {})))
+                       ;; An existing index in this locale missed writes made under the previous locale.
+                       (search.worktree/request-index-builds! {:rebuild? true})))]
+      (if search.ingestion/*force-sync*
+        (reindex!)
+        ;; The event fires inside the settings transaction, whose dynamic bindings a future would inherit.
+        (mdb/do-after-commit #(future (reindex!)))))))

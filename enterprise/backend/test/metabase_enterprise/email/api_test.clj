@@ -1,6 +1,5 @@
 (ns metabase-enterprise.email.api-test
   (:require
-   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.channel.email :as email]
    [metabase.premium-features.core :as premium-features]
@@ -27,12 +26,12 @@
   ;; There is a lot of overlap with the /api/email test, but enough differences that we keep them separate.
   ;; NOTE: When adding tests, ask yourself "should this also be tested in the /api/email test?"
   (testing "PUT /api/ee/email/override - check updating email settings"
-    (with-redefs [premium-features/is-hosted? (constantly false)]
+    (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly false)]
       (mt/with-premium-features [:cloud-custom-smtp]
         (testing "Cannot call without hosting"
           (is (= "API is not available on non-hosted servers."
                  (mt/user-http-request :crowberto :put 402 "ee/email/override" default-email-override-settings))))))
-    (with-redefs [premium-features/is-hosted? (constantly true)]
+    (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
       (mt/with-premium-features []
         (testing "Cannot call without the :cloud-custom-smtp feature"
           (is (= "Custom SMTP is a paid feature not currently available to your instance. Please upgrade to use it. Learn more at metabase.com/upgrade/"
@@ -48,7 +47,7 @@
                                         (with-redefs [email/retry-delay-ms 0]
                                           (thunk)))}]
             (tu/discard-setting-changes [email-smtp-host-override email-smtp-port-override email-smtp-security-override
-                                         email-smtp-username-override email-smtp-password-override]
+                                         email-smtp-username-override email-smtp-password-override smtp-override-enabled]
               (testing (format "SMTP connection is valid? %b\n" success?)
                 (f (fn []
                      (testing "API request"
@@ -73,22 +72,18 @@
           (is (= "Invalid email-smtp-port-override value"
                  (mt/user-http-request :crowberto :put 400 "ee/email/override" (assoc default-email-override-settings :email-smtp-port-override 25)))))
         (testing "Updating values with obfuscated password (#23919)"
-          (mt/with-temporary-setting-values [email-smtp-host-override "www.test.com"
+          (mt/with-temporary-setting-values [smtp-override-enabled false
+                                             email-smtp-host-override "www.test.com"
+                                             email-smtp-port-override 465
                                              email-smtp-password-override "preexisting"]
-            (mt/with-dynamic-fn-redefs [email/test-smtp-connection (fn [settings]
-                                                                     (let [obfuscated? (str/starts-with? (:pass settings) "****")]
-                                                                       (is (not obfuscated?) "We received an obfuscated password!")
-                                                                       (if obfuscated?
-                                                                         {::email/error (ex-info "Sent obfuscated password" {})}
-                                                                         settings)))]
-              (testing "If we don't change the password we don't see the password"
-                (let [payload (-> (email-override-settings)
-                                  ;; user changes one property
-                                  (assoc :email-smtp-port 999)
-                                  ;; the FE will have an obfuscated value
-                                  (update :email-smtp-password-override setting/obfuscate-value))
-                      response (mt/user-http-request :crowberto :put 200 "ee/email/override" payload)]
-                  (is (= (setting/obfuscate-value "preexisting") (:email-smtp-password-override response)))))
+            (mt/with-dynamic-fn-redefs [email/test-smtp-settings (constantly {::email/error nil})]
+              (let [payload (update (email-override-settings) :email-smtp-password-override setting/obfuscate-value)
+                    moved   (assoc payload :email-smtp-host-override "new.example.test")]
+                (mt/user-http-request :crowberto :put 400 "ee/email/override" moved)
+                (mt/user-http-request :crowberto :put 400 "setting" moved)
+                (is (= "www.test.com" (setting/get :email-smtp-host-override)))
+                (is (= (:email-smtp-password-override payload)
+                       (:email-smtp-password-override (mt/user-http-request :crowberto :put 200 "ee/email/override" payload)))))
               (testing "If we change the password we can receive the password"
                 (let [payload (-> (email-override-settings)
                                   ;; user types in a new password
@@ -98,15 +93,15 @@
 
 (deftest clear-email-override-settings-test
   (testing "DELETE /api/ee/email/override"
-    (with-redefs [premium-features/is-hosted? (constantly false)]
+    (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly false)]
       (mt/with-premium-features [:cloud-custom-smtp]
         (testing "Cannot call without hosting"
           (is (= "API is not available on non-hosted servers."
                  (mt/user-http-request :crowberto :delete 402 "ee/email/override" default-email-override-settings))))))
-    (with-redefs [premium-features/is-hosted? (constantly true)]
+    (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
       (mt/with-premium-features [:cloud-custom-smtp]
         (tu/discard-setting-changes [email-smtp-host-override email-smtp-port-override email-smtp-security-override
-                                     email-smtp-username-override email-smtp-password-override]
+                                     email-smtp-username-override email-smtp-password-override smtp-override-enabled]
           (mt/with-dynamic-fn-redefs [email/test-smtp-settings (constantly {::email/error nil})]
             (is (= (-> default-email-override-settings
                        (assoc :with-corrections {})

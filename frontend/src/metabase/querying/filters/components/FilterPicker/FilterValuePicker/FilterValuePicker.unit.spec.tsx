@@ -7,7 +7,6 @@ import {
   setupRemappedFieldValueEndpoint,
 } from "__support__/server-mocks";
 import {
-  act,
   createMockClipboardData,
   renderWithProviders,
   screen,
@@ -44,6 +43,34 @@ import {
   NumberFilterValuePicker,
   StringFilterValuePicker,
 } from "./FilterValuePicker";
+
+// The search debounce is idle time in these tests: they assert what a search
+// returns, not that the input waits before it asks.
+let searchDebounce = 0;
+
+jest.mock(
+  "metabase/querying/common/components/FieldValuePicker/SearchValuePicker/constants",
+  () => ({
+    ...jest.requireActual(
+      "metabase/querying/common/components/FieldValuePicker/SearchValuePicker/constants",
+    ),
+    get SEARCH_DEBOUNCE() {
+      return searchDebounce;
+    },
+  }),
+);
+
+const withRealSearchDebounce = () => {
+  const actual = jest.requireActual(
+    "metabase/querying/common/components/FieldValuePicker/SearchValuePicker/constants",
+  );
+  beforeEach(() => {
+    searchDebounce = actual.SEARCH_DEBOUNCE;
+  });
+  afterEach(() => {
+    searchDebounce = 0;
+  });
+};
 
 type EndpointOpts = {
   fieldId?: FieldId;
@@ -205,6 +232,23 @@ describe("StringFilterValuePicker", () => {
 
       await userEvent.click(screen.getByText("Gadget"));
       expect(onChange).toHaveBeenCalledWith(["Gadget"]);
+    });
+
+    it("should search the list of values by substring (metabase#20551)", async () => {
+      await setupStringPicker({
+        query,
+        stageIndex,
+        column,
+        values: [],
+        fieldId,
+        fieldValues: PRODUCT_CATEGORY_VALUES,
+      });
+
+      await userEvent.type(screen.getByPlaceholderText("Search the list"), "i");
+      expect(screen.getByText("Doohickey")).toBeInTheDocument();
+      expect(screen.getByText("Gizmo")).toBeInTheDocument();
+      expect(screen.getByText("Widget")).toBeInTheDocument();
+      expect(screen.queryByText("Gadget")).not.toBeInTheDocument();
     });
 
     it("should allow to update selected values", async () => {
@@ -735,73 +779,80 @@ describe("StringFilterValuePicker", () => {
       expect(onChange).toHaveBeenLastCalledWith(["a-test"]);
     });
 
-    it("should allow free-form input without waiting for search results", async () => {
-      const { onChange } = await setupStringPicker({
-        query,
-        stageIndex,
-        column,
-        values: [],
-        fieldId,
-        searchValues: {
-          "a@b.com": createMockFieldValues({
-            field_id: fieldId,
-            values: [["testa@b.com"]],
-          }),
-        },
+    // These three assert what happens before the debounced search fires, so
+    // they need the real delay.
+    describe("before the search runs", () => {
+      withRealSearchDebounce();
+
+      it("should allow free-form input without waiting for search results", async () => {
+        const { onChange } = await setupStringPicker({
+          query,
+          stageIndex,
+          column,
+          values: [],
+          fieldId,
+          searchValues: {
+            "a@b.com": createMockFieldValues({
+              field_id: fieldId,
+              values: [["testa@b.com"]],
+            }),
+          },
+        });
+
+        await userEvent.type(
+          screen.getByPlaceholderText("Search by Email"),
+          "a@b.com",
+        );
+        expect(onChange).toHaveBeenLastCalledWith(["a@b.com"]);
       });
 
-      await userEvent.type(
-        screen.getByPlaceholderText("Search by Email"),
-        "a@b.com",
-      );
-      expect(onChange).toHaveBeenLastCalledWith(["a@b.com"]);
-    });
+      it("should not be able to create duplicates with free-form input", async () => {
+        const { onChange } = await setupStringPicker({
+          query,
+          stageIndex,
+          column,
+          values: ["a@b.com"],
+          fieldId,
+          searchValues: {
+            "a@b.com": createMockFieldValues({
+              field_id: fieldId,
+              values: [["testa@b.com"]],
+            }),
+          },
+        });
 
-    it("should not be able to create duplicates with free-form input", async () => {
-      const { onChange } = await setupStringPicker({
-        query,
-        stageIndex,
-        column,
-        values: ["a@b.com"],
-        fieldId,
-        searchValues: {
-          "a@b.com": createMockFieldValues({
-            field_id: fieldId,
-            values: [["testa@b.com"]],
-          }),
-        },
+        const input = screen.getByRole("combobox", { name: "Filter value" });
+        await userEvent.type(input, "a@b.com");
+
+        // Clicking away commits the typed value, the way MultiAutocomplete's
+        // own spec blurs it. The input clears once the commit lands.
+        await userEvent.click(document.body);
+        await waitFor(() => expect(input).toHaveValue(""));
+
+        expect(onChange).toHaveBeenLastCalledWith(["a@b.com"]);
       });
 
-      const input = screen.getByRole("combobox", { name: "Filter value" });
-      await userEvent.type(input, "a@b.com");
-      // blurring commits the typed value; wrap it so the resulting state
-      // updates in MultiAutocomplete are flushed inside act()
-      act(() => {
-        input.blur();
-      });
-      expect(onChange).toHaveBeenLastCalledWith(["a@b.com"]);
-    });
+      it("should not show free-form input in search results", async () => {
+        const { onChange } = await setupStringPicker({
+          query,
+          stageIndex,
+          column,
+          values: ["a@b.com"],
+          fieldId,
+          searchValues: {
+            "a@b": createMockFieldValues({
+              field_id: fieldId,
+              values: [["a@b.com"]],
+            }),
+          },
+        });
 
-    it("should not show free-form input in search results", async () => {
-      const { onChange } = await setupStringPicker({
-        query,
-        stageIndex,
-        column,
-        values: ["a@b.com"],
-        fieldId,
-        searchValues: {
-          "a@b": createMockFieldValues({
-            field_id: fieldId,
-            values: [["a@b.com"]],
-          }),
-        },
+        await userEvent.type(
+          screen.getByRole("combobox", { name: "Filter value" }),
+          "a@b",
+        );
+        expect(onChange).toHaveBeenLastCalledWith(["a@b.com", "a@b"]);
       });
-
-      await userEvent.type(
-        screen.getByRole("combobox", { name: "Filter value" }),
-        "a@b",
-      );
-      expect(onChange).toHaveBeenLastCalledWith(["a@b.com", "a@b"]);
     });
 
     it("should trim clipboard data", async () => {
@@ -1071,6 +1122,144 @@ describe("NumberFilterValuePicker", () => {
       expect(checkboxes[2]).not.toBeChecked();
       expect(checkboxes[3]).toHaveAccessibleName("Completed");
       expect(checkboxes[3]).not.toBeChecked();
+    });
+
+    it("should filter the stored values while typing when the field has values that are not stored", async () => {
+      const { onChange } = await setupNumberPicker({
+        query,
+        stageIndex,
+        column,
+        values: [],
+        fieldId,
+        fieldValues: createMockFieldValues({
+          field_id: fieldId,
+          values: [[10], [20], [30]],
+          has_more_values: true,
+        }),
+      });
+
+      const input = screen.getByLabelText("Filter value");
+      await userEvent.click(input);
+      expect(screen.getByText("10")).toBeInTheDocument();
+      expect(screen.getByText("20")).toBeInTheDocument();
+
+      await userEvent.type(input, "2");
+      expect(await screen.findByText("20")).toBeInTheDocument();
+      expect(screen.queryByText("10")).not.toBeInTheDocument();
+      expect(screen.queryByText("30")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByText("20"));
+      expect(onChange).toHaveBeenLastCalledWith([20]);
+    });
+
+    it("should allow a value that is not stored when the field has values that are not stored", async () => {
+      const { onChange } = await setupNumberPicker({
+        query,
+        stageIndex,
+        column,
+        values: [],
+        fieldId,
+        fieldValues: createMockFieldValues({
+          field_id: fieldId,
+          values: [[10], [20], [30]],
+          has_more_values: true,
+        }),
+      });
+
+      await userEvent.type(screen.getByLabelText("Filter value"), "25{enter}");
+      expect(onChange).toHaveBeenLastCalledWith([25]);
+    });
+
+    it("should say that no stored value matches when the field has values that are not stored", async () => {
+      await setupNumberPicker({
+        query,
+        stageIndex,
+        column,
+        values: [],
+        fieldId,
+        fieldValues: createMockFieldValues({
+          field_id: fieldId,
+          values: [[10], [20], [30]],
+          has_more_values: true,
+        }),
+      });
+
+      await userEvent.type(screen.getByLabelText("Filter value"), "5");
+      expect(
+        await screen.findByText("No matching stored values found."),
+      ).toBeInTheDocument();
+    });
+
+    it("should match the typed text against the stored value as well as its label when the field has values that are not stored", async () => {
+      const { onChange } = await setupNumberPicker({
+        query,
+        stageIndex,
+        column,
+        values: [],
+        fieldId,
+        fieldValues: createMockFieldValues({
+          field_id: fieldId,
+          values: [
+            [1, "One"],
+            [2, "Two"],
+            [12, "Twelve"],
+          ],
+          has_more_values: true,
+        }),
+      });
+
+      await userEvent.type(screen.getByLabelText("Filter value"), "2");
+      expect(await screen.findByText("Two")).toBeInTheDocument();
+      expect(screen.getByText("Twelve")).toBeInTheDocument();
+      expect(screen.queryByText("One")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByText("Two"));
+      expect(onChange).toHaveBeenLastCalledWith([2]);
+    });
+
+    it("should search on the server when the field has values that are not stored and a text search field", async () => {
+      const metadata = createMockMetadata({
+        databases: [createSampleDatabase()],
+        fields: [
+          createOrdersProductIdField({
+            dimensions: [
+              createMockFieldDimension({
+                type: "external",
+                human_readable_field_id: PRODUCTS.TITLE,
+              }),
+            ],
+            has_field_values: "list",
+          }),
+        ],
+      });
+      const { query, stageIndex, findColumn } =
+        createQueryWithMetadata(metadata);
+      const { onChange } = await setupNumberPicker({
+        query,
+        stageIndex,
+        column: findColumn("ORDERS", "PRODUCT_ID"),
+        values: [],
+        fieldId: ORDERS.PRODUCT_ID,
+        searchFieldId: PRODUCTS.TITLE,
+        fieldValues: createMockFieldValues({
+          field_id: ORDERS.PRODUCT_ID,
+          values: [
+            [1, "Aerodynamic Bag"],
+            [2, "Awesome Shoes"],
+          ],
+          has_more_values: true,
+        }),
+        searchValues: {
+          z: createMockFieldValues({
+            field_id: ORDERS.PRODUCT_ID,
+            values: [[3, "Zen Table"]],
+          }),
+        },
+      });
+
+      await userEvent.type(screen.getByLabelText("Filter value"), "z");
+      await userEvent.click(await screen.findByText("Zen Table"));
+      expect(onChange).toHaveBeenLastCalledWith([3]);
     });
   });
 

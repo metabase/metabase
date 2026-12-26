@@ -1,5 +1,6 @@
 ---
 title: "Full app embedding quickstart"
+summary: Embed the whole Metabase app in your own app with JWT single sign-on, with each customer's access scoped to their own data.
 redirect_from:
   - /docs/latest/embedding/interactive-embedding-quickstart
   - /docs/latest/embedding/interactive-embedding-quickstart-guide
@@ -29,13 +30,13 @@ You'll first need a dashboard to embed. If you don't have one yet, you can use t
 
 Visit that dashboard and make a note of its URL, e.g. `/dashboard/1-e-commerce-insights`. You'll need to put this relative URL in your app, as you'll use the dashboard as the first page that logged-in people will see when they visit the analytics section in your app. It's enough to include the ID only and omit the rest of the URL, e.g. `/dashboard/1`.
 
-You could also use the dashboard's [Entity ID](../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items). On the dashboard, click on the **info** button. On the **Overview** tab, look for the dashboard's **Entity ID**. Copy that Entity ID. You'll use that Entity ID in the iframe's `src` URL: (e.g., `src=/dashboard/entity/[Entity ID]`).
+You could also use the dashboard's [Entity ID](../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items). On the dashboard, click on the **info** button. At the bottom of the info panel, click **Entity ID info**, and copy the dashboard's Entity ID. You'll use that Entity ID in the iframe's `src` URL: (e.g., `src=/dashboard/entity/[Entity ID]`).
 
 ### Enable full app embedding
 
-In Metabase, click the **grid** icon in the upper right and go to **Admin > Embedding** and toggle on **Enable full app embedding**.
+In Metabase, click the **grid** icon in the upper right, select **Embedding hub**, and go to **Security**. Toggle on **Full-app embedding**.
 
-Under **Authorized origins**, add the URL of the website or web app where you want to embed Metabase. If you're running your app locally, you can add localhost and specify the port number, e.g. `http://localhost:8080`.
+Under **Authorized origins for full-app embedding** (it appears once you flip the toggle), add the URL of the website or web app where you want to embed Metabase. If you're running your app locally, you can add localhost and specify the port number, e.g. `http://localhost:8080`.
 
 #### SameSite configuration
 
@@ -45,19 +46,15 @@ If you're embedding Metabase in a different domain, you may need to [set the ses
 
 #### Enable authentication with JWT
 
-While still in the **Embedding settings** section, scroll down and click on **Authentication** under **Related settings**.
+In the Embedding hub sidebar, click **Authentication**. The page opens to the JWT settings.
 
-On the card that says **JWT**, click the **Setup** button (you may have to scroll down to view the JWT card).
+#### Set JWT identity provider URI
 
-![Admin settings: Authentication > JWT setup.](./images/jwt-setup.png)
-
-#### Set JWT Identity provider URI
-
-In your app, you'll create a route for SSO at `/sso/metabase`. In the **JWT IDENTITY PROVIDER URI** field, enter the URL of your SSO route. For example, our sample app runs on port 8080, so in that case this JWT IDENTITY PROVIDER URI could be `http://localhost:8080/sso/metabase`.
+In your app, you'll create a route for SSO at `/sso/metabase`. In the **JWT Identity Provider URI** field, enter the URL of your SSO route. For example, our sample app runs on port 8080, so in that case this **JWT Identity Provider URI** could be `http://localhost:8080/sso/metabase`.
 
 #### Generate a JWT signing key
 
-Click on the **Generate key** button to generate a signing key. Keep this key a secret. You'll use it on your server. If you generate another key, you'll overwrite the existing key, so you'll need to update the key in your app as well.
+Click on the **Set up key** button to generate a signing key. Keep this key a secret. You'll use this JWT signing key on your server. If you generate another key, you'll overwrite the existing key, so you'll need to update the key in your app as well.
 
 Copy this key, as you'll need it in the next section.
 
@@ -173,15 +170,20 @@ In Metabase, click the **grid** icon and go to **Admin** > **People** > **Groups
 
 You'll map this string in the `groups` key to a Metabase group, so that when the person signs in via SSO, Metabase automatically assigns them to the appropriate Metabase group.
 
-In Metabase's admin section, go to **Authentication > JWT** and click **Edit**.
+Go to **Embedding hub** > **Authentication**.
 
-In the **Group schema** section, toggle on **Synchronize group memberships**. If the names of groups in the `groups` array match Metabase group names exactly (e.g. both are `"Customer Acme"`), then the groups will be mapped automatically.
+In the **Group mapping** section, select **Automatic**. Metabase adds people to the Metabase groups whose names match the group names in their JWT. If your `groups` array and your Metabase group both use `Customer Acme`, Metabase maps them for you.
 
-If the JWT group names and Metabase group names don't match, then for each group you want to sync, add a group mapping. When you click **New mapping**, enter "Customer-Acme", the string that you included in the `groups` array in your JWT payload. You can then associate that group name with the Metabase group "Customer Acme" that we created earlier.
+If your JWT group names and your Metabase group names don't match, select **Manual** instead:
 
-![Mapping user attributes to groups.](./images/sync-groups.png)
+1. Click **New mapping**.
+2. In the **JWT group name** field, enter `Customer-Acme`.
+3. From **Metabase groups**, select **Customer Acme**.
+4. Click **Add mapping**.
 
-Be sure to **Save changes**.
+Metabase saves each mapping as soon as you add it.
+
+![Mapping user attributes to groups.](https://cdn.metabase.com/docs/038b655e68c71593cce78944910262c96f111713ebb2d2c5e792da47a0868eae/sync-groups.png)
 
 ### CHECKPOINT: verify that Metabase assigns people to groups when they log in
 
@@ -201,7 +203,7 @@ Metabase ships with two initial groups: "Admins" and "All Users". By default, Me
 
 To reset permissions for the All users group, click the **grid** icon and go to **Admin** > **Permissions**. Under the **Data** tab, go to **Groups** and select **All Users**. For the **Sample Database** in the **View data** column, select "Blocked". Click **Save changes** and a modal will pop up summarizing what you're changing. Click **Yes**.
 
-![Resetting permissions of the All Users group to](./images/all-users.png)
+![Resetting permissions of the All Users group to](https://cdn.metabase.com/docs/73e138e058ac57906d2700c2833076558c1f6096315b649d2c6a2d938135d427/all-users.png)
 
 ### Allow view access to the automatically generated dashboards collection
 
@@ -229,7 +231,7 @@ In Metabase, go to **Admin** > **Permissions**. Under the **Data** tab on the le
 
 Metabase will display a list of the tables in the database. Next, change **View data access** for the "Invoices" table to **Row and column security**.
 
-![Adding row and column security to a table.](./images/secured-invoices-table.png)
+![Adding row and column security to a table.](https://cdn.metabase.com/docs/386b00a6c67a19646e3fba08dd332dbc50513acffd6de5230948c17e9ec2249e/secured-invoices-table.png)
 
 Next, Metabase will prompt you with a modal to associate a column in that table with a user attribute.
 

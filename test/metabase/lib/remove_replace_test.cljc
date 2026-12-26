@@ -3,13 +3,12 @@
    #?(:cljs [metabase.test-runner.assert-exprs.approximately-equal])
    [clojure.test :refer [are deftest is testing]]
    [medley.core :as m]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
+   [metabase.lib.fe-util :as lib.fe-util]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.join :as lib.join]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.options :as lib.options]
-   [metabase.lib.query :as lib.query]
    [metabase.lib.remove-replace :as lib.remove-replace]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.test-metadata :as meta]
@@ -353,6 +352,52 @@
                   (lib/filter (lib/= [:field {:lib/uuid (str (random-uuid)) :base-type :type/Integer} "a"] 1))
                   (lib/remove-clause 0 expr-a)))))))
 
+(deftest ^:parallel remove-clause-expression-used-in-aggregation-and-breakout-test
+  (let [query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                (lib/expression q "Item price" 1.23)
+                (lib/aggregate q (lib/sum (lib/expression-ref q "Item price")))
+                (lib/breakout q (lib/expression-ref q "Item price"))
+                (lib/append-stage q))]
+    (is (=? {:stages [{:expressions (symbol "nil #_\"key is not present.\"")
+                       :aggregation (symbol "nil #_\"key is not present.\"")
+                       :breakout    (symbol "nil #_\"key is not present.\"")}]}
+            (lib/remove-clause query 0 (first (lib/expressions query 0)))))))
+
+(deftest ^:parallel remove-clause-expression-used-in-fields-and-aggregation-test
+  (let [query             (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                            (lib/with-fields q [(meta/field-metadata :orders :id)])
+                            (lib/expression q "column1" (lib/> (meta/field-metadata :orders :subtotal) 100))
+                            (lib/expression q "column2" (lib/case [[(lib/expression-ref q "column1") 0]]
+                                                          (meta/field-metadata :orders :total)))
+                            (lib/aggregate q (lib/sum (lib/expression-ref q "column2")))
+                            (lib/append-stage q))
+        [column1 column2] (lib/expressions query 0)]
+    (testing "Removing a custom column removes the custom column that uses it, and the aggregation of that one (#88598)"
+      (is (=? {:stages [{:fields      [[:field {} (meta/id :orders :id)]]
+                         :expressions (symbol "nil #_\"key is not present.\"")
+                         :aggregation (symbol "nil #_\"key is not present.\"")}
+                        {}]}
+              (lib/remove-clause query 0 column1))))
+    (testing "Removing a custom column used in an aggregation removes the aggregation (#88598)"
+      (is (=? {:stages [{:fields      [[:field {} (meta/id :orders :id)]
+                                       [:expression {} "column1"]]
+                         :expressions [column1]
+                         :aggregation (symbol "nil #_\"key is not present.\"")}
+                        {}]}
+              (lib/remove-clause query 0 column2))))))
+
+(deftest ^:parallel remove-clause-aggregation-used-in-other-aggregations-test
+  (let [query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                (lib/aggregate q (lib/sum (meta/field-metadata :orders :total)))
+                (lib/aggregate q (lib/+ (lib/aggregation-ref q 0) 1))
+                (lib/aggregate q (lib/* (lib/aggregation-ref q 0) 2))
+                (lib/breakout q (meta/field-metadata :orders :product-id))
+                (lib/append-stage q))]
+    (is (=? {:stages [{:aggregation (symbol "nil #_\"key is not present.\"")
+                       :breakout    [[:field {} (meta/id :orders :product-id)]]}
+                      {}]}
+            (lib/remove-clause query 0 (first (lib/aggregations query 0)))))))
+
 (deftest ^:parallel replace-clause-order-by-test
   (binding [lib.schema.expression/*suppress-expression-type-check?* true]
     (let [query (-> (lib.tu/venues-query)
@@ -458,14 +503,18 @@
 
 (deftest ^:parallel replace-clause-breakout-test-3
   (testing "should ignore duplicate breakouts with the same temporal bucket when converting from legacy MBQL"
-    (let [base-query  (lib/query meta/metadata-provider (meta/table-metadata :people))
-          column      (meta/field-metadata :people :birth-date)
-          query       (-> base-query
-                          (lib/breakout (lib/with-temporal-bucket column :year))
-                          (lib/breakout (lib/with-temporal-bucket column :month)))
-          query       (->> query
-                           (lib.query/->legacy-MBQL)
-                           (lib/query meta/metadata-provider))]
+    (let [column (meta/field-metadata :people :birth-date)
+          ;; legacy MBQL, written by hand: this test is about converting it
+          query  (lib/query meta/metadata-provider
+                            {:database (meta/id)
+                             :type     :query
+                             :query    {:source-table (meta/id :people)
+                                        :breakout     [[:field
+                                                        (meta/id :people :birth-date)
+                                                        {:base-type :type/Date, :temporal-unit :year}]
+                                                       [:field
+                                                        (meta/id :people :birth-date)
+                                                        {:base-type :type/Date, :temporal-unit :month}]]}})]
       (is (= query
              (lib/replace-clause query
                                  (first (lib/breakouts query))
@@ -555,8 +604,7 @@
                                        :dataset-query
                                        (-> (lib.tu/venues-query)
                                            (lib/filter (lib/= (meta/field-metadata :venues :price) 4))
-                                           (lib/aggregate (lib/sum (meta/field-metadata :venues :price)))
-                                           lib.convert/->legacy-MBQL)
+                                           (lib/aggregate (lib/sum (meta/field-metadata :venues :price))))
                                        :description "Number of toucans plus number of pelicans"
                                        :type :metric}]})
           query (-> (lib/query metadata-provider (lib.metadata/card metadata-provider 100))
@@ -586,12 +634,14 @@
                              meta/metadata-provider
                              {:segments  [{:id          100
                                            :name        "Price is 4"
-                                           :definition  {:filter
+                                           :definition  {:source-table (meta/id :venues)
+                                                         :filter
                                                          [:= [:field (meta/id :venues :price) nil] 4]}
                                            :table-id    (meta/id :venues)}
                                           {:id          200
                                            :name        "Price is 5"
-                                           :definition  {:filter
+                                           :definition  {:source-table (meta/id :venues)
+                                                         :filter
                                                          [:= [:field (meta/id :venues :price) nil] 5]}
                                            :table-id    (meta/id :venues)}]})
           query (-> (lib/query metadata-provider (meta/table-metadata :venues))
@@ -617,13 +667,18 @@
     (is (not= expressions replaced-expressions))
     (is (= 2 (count replaced-expressions)))
     (is (= expr-b repl-expr-b))
-    (testing "replacing with dependent should cascade"
+    (testing "replacing with an aggregation dependent should drop the aggregation"
       (is (=? {:stages [{:aggregation (symbol "nil #_\"key is not present.\"")
                          :expressions [[:field {:lib/expression-name "a"} (meta/id :venues :price)]
+                                       expr-b]}]}
+              (-> query
+                  (as-> <> (lib/aggregate <> (lib/sum (lib/expression-ref <> "a"))))
+                  (lib/replace-clause 0 expr-a (meta/field-metadata :venues :price))))))
+    (testing "replacing with a later-stage dependent should drop the later-stage reference"
+      (is (=? {:stages [{:expressions [[:field {:lib/expression-name "a"} (meta/id :venues :price)]
                                        expr-b]}
                         (complement :filters)]}
               (-> query
-                  (as-> <> (lib/aggregate <> (lib/sum (lib/expression-ref <> "a"))))
                   (as-> <> (lib/with-fields <> [(lib/expression-ref <> "a")]))
                   (lib/append-stage)
                   (lib/filter (lib/= [:field {:lib/uuid (str (random-uuid)) :base-type :type/Integer} "a"] 1))
@@ -644,6 +699,175 @@
             (map lib.options/options (lib/expressions edited))))
     (is (=? [[:expression {} "b"]]
             (lib/breakouts edited)))))
+
+(defn- expression-column
+  [query expression-name]
+  (m/find-first (comp #{expression-name} :name) (lib/breakoutable-columns query)))
+
+(defn- next-day-query
+  "Orders with a `Next day` date expression grouped by `unit`."
+  [unit]
+  (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                  (lib/expression "Next day" (lib/datetime-add (meta/field-metadata :orders :created-at) 1 :day)))]
+    (lib/breakout query (lib/with-temporal-bucket (expression-column query "Next day") unit))))
+
+(defn- rename-next-day
+  "Replace the `Next day` expression of stage 0 with `replacement`, or with itself, under the name `Tomorrow`."
+  [query replacement]
+  (let [[expr] (lib/expressions query 0)]
+    (lib/replace-clause query 0 expr (lib/with-expression-name (or replacement expr) "Tomorrow"))))
+
+(defn- unbucketed? [options]
+  (not (contains? options :temporal-unit)))
+
+(deftest ^:parallel replace-expression-keeps-bucketing-of-references-test
+  (let [base-query (-> (next-day-query :month)
+                       lib/append-stage
+                       (as-> $q (lib/breakout $q (lib/with-temporal-bucket (expression-column $q "Next day") :year))))
+        query      (-> base-query
+                       (as-> $q (lib/filter $q 0 (lib/> (lib/with-temporal-bucket (lib/expression-ref $q 0 "Next day") :month)
+                                                        "2026-01-01")))
+                       (as-> $q (lib/breakout $q (lib/with-temporal-bucket (expression-column $q "Next day") :month-of-year)))
+                       (as-> $q (lib/filter $q (lib/< (expression-column $q "Next day") "2026-03-15"))))
+        renamed    (rename-next-day query nil)
+        retyped    (rename-next-day base-query (lib/+ (meta/field-metadata :orders :total) 1))]
+    (testing "a replacement of the same type keeps the bucketing of each reference, in this and later stages"
+      (is (=? [[:expression {:temporal-unit :month} "Tomorrow"]] (lib/breakouts renamed 0)))
+      (is (=? [[:> {} [:expression {:temporal-unit :month} "Tomorrow"] "2026-01-01"]] (lib/filters renamed 0)))
+      (is (=? [[:field {:temporal-unit :year} "Tomorrow"]
+               [:field {:temporal-unit :month-of-year, :effective-type :type/Integer} "Tomorrow"]]
+              (lib/breakouts renamed 1)))
+      (is (=? [[:< {} [:field unbucketed? "Tomorrow"] "2026-03-15"]] (lib/filters renamed 1))))
+    (testing "a replacement of another type drops the bucketing"
+      (is (=? [[:expression unbucketed? "Tomorrow"]] (lib/breakouts retyped 0)))
+      (is (=? [[:field unbucketed? "Tomorrow"]] (lib/breakouts retyped 1))))))
+
+(deftest ^:parallel replace-expression-with-extraction-unit-test
+  (testing "the extraction unit of this stage is not bucketing of the later stage's references to its integer column"
+    (let [query   (-> (next-day-query :month-of-year)
+                      lib/append-stage
+                      (as-> $q (lib/breakout $q (lib/with-binning (expression-column $q "Next day")
+                                                                  {:strategy :num-bins, :num-bins 4})))
+                      (as-> $q (lib/filter $q (lib/> (expression-column $q "Next day") 3))))
+          renamed (rename-next-day query nil)]
+      (is (=? [[:expression {:temporal-unit :month-of-year, :effective-type :type/Integer} "Tomorrow"]]
+              (lib/breakouts renamed 0)))
+      (is (=? [[:field #(and (unbucketed? %) (= {:strategy :num-bins, :num-bins 4} (:binning %))) "Tomorrow"]]
+              (lib/breakouts renamed 1)))
+      (is (=? [[:> {} [:field unbucketed? "Tomorrow"] 3]] (lib/filters renamed 1))))))
+
+(defn- last-stage-column
+  [query column-name]
+  (m/find-first (comp #{column-name} :name) (lib/breakoutable-columns query)))
+
+(defn- created-at-query
+  "Orders counted by `Created At` with temporal `unit`, with a second stage on top."
+  [unit]
+  (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+      (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) unit))
+      (lib/aggregate (lib/count))
+      lib/append-stage))
+
+(defn- replace-stage-0-breakout
+  "Replace the stage 0 breakout ref of `query` with `(f breakout)`."
+  [query f]
+  (let [[breakout] (lib/breakouts query 0)]
+    (lib/replace-clause query 0 breakout (f breakout))))
+
+(defn- replace-stage-0-unit
+  [query unit]
+  (replace-stage-0-breakout query #(lib/with-temporal-bucket % unit)))
+
+(deftest ^:parallel replace-extraction-breakout-keeps-later-ref-type-test
+  (testing "changing Month of year -> Day of week preserves effective-type on a later stage ref"
+    (let [query (as-> (created-at-query :month-of-year) $q
+                  (lib/filter $q (lib/> (last-stage-column $q "CREATED_AT") 3)))]
+      (is (=? [[:> {} [:field {:effective-type :type/Integer} "CREATED_AT"] 3]]
+              (lib/filters (replace-stage-0-unit query :day-of-week) 1))))))
+
+(deftest ^:parallel replace-breakout-unit-keeps-later-stage-clauses-test
+  (testing "changing Month -> Week keeps the later stage's own unit and its unbucketed filter"
+    (let [query    (as-> (created-at-query :month) $q
+                     (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :quarter))
+                     (lib/filter $q (lib/> (last-stage-column $q "CREATED_AT") "2026-01-01")))
+          replaced (replace-stage-0-unit query :week)]
+      (is (=? [[:field {:temporal-unit :week} (meta/id :orders :created-at)]]
+              (lib/breakouts replaced 0)))
+      (is (=? [[:field {:temporal-unit :quarter, :inherited-temporal-unit :week} "CREATED_AT"]]
+              (lib/breakouts replaced 1)))
+      (is (=? [[:> {} [:field unbucketed? "CREATED_AT"] "2026-01-01"]]
+              (lib/filters replaced 1))))))
+
+(deftest ^:parallel replace-breakout-unit-keeps-clauses-three-stages-test
+  (testing "changing Month -> Week keeps the units of each later stage, and each inherits from the stage before it"
+    (let [query    (as-> (created-at-query :month) $q
+                     (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :quarter))
+                     (lib/aggregate $q (lib/count))
+                     (lib/append-stage $q)
+                     (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :year))
+                     (lib/filter $q (lib/> (last-stage-column $q "CREATED_AT") "2026-01-01")))
+          replaced (replace-stage-0-unit query :week)]
+      (is (=? [[:field {:temporal-unit :quarter, :inherited-temporal-unit :week} "CREATED_AT"]]
+              (lib/breakouts replaced 1)))
+      (is (=? [[:field {:temporal-unit :year, :inherited-temporal-unit :quarter} "CREATED_AT"]]
+              (lib/breakouts replaced 2)))
+      (is (=? [[:> {} [:field unbucketed? "CREATED_AT"] "2026-01-01"]]
+              (lib/filters replaced 2))))))
+
+(deftest ^:parallel replace-joined-breakout-unit-keeps-later-stage-ref-test
+  (testing "changing a joined column's Month -> Quarter keeps the later stage's ref by its stage alias, with its own unit"
+    (let [query    (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                       (lib/join (lib/join-clause (meta/table-metadata :products)
+                                                  [(lib/= (meta/field-metadata :orders :product-id)
+                                                          (meta/field-metadata :products :id))]))
+                       (as-> $q (lib/breakout $q (lib/with-temporal-bucket
+                                                   (m/find-first (comp #{(meta/id :products :created-at)} :id)
+                                                                 (lib/breakoutable-columns $q))
+                                                   :month)))
+                       (lib/aggregate (lib/count))
+                       lib/append-stage
+                       (as-> $q (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :year))))
+          replaced (replace-stage-0-unit query :quarter)]
+      (is (=? [[:field {:temporal-unit :year, :inherited-temporal-unit :quarter} "Products__CREATED_AT"]]
+              (lib/breakouts replaced 1))))))
+
+(deftest ^:parallel replace-breakout-unit-drops-finer-later-stage-unit-test
+  (testing "changing Day -> Quarter drops the later stage's Month unit, which is finer than the stage 0 unit"
+    (let [query (as-> (created-at-query :day) $q
+                  (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :month)))]
+      (is (=? [[:field #(and (unbucketed? %) (= :quarter (:inherited-temporal-unit %))) "CREATED_AT"]]
+              (lib/breakouts (replace-stage-0-unit query :quarter) 1))))))
+
+(deftest ^:parallel replace-breakout-binning-keeps-later-stage-binning-test
+  (testing "changing 10 bins -> 50 bins keeps the later stage's own binning and its unbinned filter"
+    (let [query    (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                       (lib/breakout (lib/with-binning (meta/field-metadata :orders :total)
+                                                       {:strategy :num-bins, :num-bins 10}))
+                       (lib/aggregate (lib/count))
+                       lib/append-stage
+                       (as-> $q (lib/breakout $q (lib/with-binning (last-stage-column $q "TOTAL")
+                                                                   {:strategy :num-bins, :num-bins 4})))
+                       (as-> $q (lib/filter $q (lib/> (last-stage-column $q "TOTAL") 20))))
+          replaced (replace-stage-0-breakout query #(lib/with-binning % {:strategy :num-bins, :num-bins 50}))]
+      (is (=? [[:field {:binning {:strategy :num-bins, :num-bins 50}} (meta/id :orders :total)]]
+              (lib/breakouts replaced 0)))
+      (is (=? [[:field {:binning {:strategy :num-bins, :num-bins 4}} "TOTAL"]]
+              (lib/breakouts replaced 1)))
+      (is (=? [[:> {} [:field #(not (contains? % :binning)) "TOTAL"] 20]]
+              (lib/filters replaced 1))))))
+
+(deftest ^:parallel replace-aggregation-keeps-later-stage-binning-test
+  (testing "changing Sum -> Max keeps the later stage's binning of the aggregate column"
+    (let [query    (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                       (lib/aggregate (lib/sum (meta/field-metadata :orders :total)))
+                       (lib/breakout (meta/field-metadata :orders :product-id))
+                       lib/append-stage
+                       (as-> $q (lib/breakout $q (lib/with-binning (last-stage-column $q "sum")
+                                                                   {:strategy :num-bins, :num-bins 4}))))
+          replaced (lib/replace-clause query 0 (first (lib/aggregations query 0))
+                                       (lib/max (meta/field-metadata :orders :total)))]
+      (is (=? [[:field {:binning {:strategy :num-bins, :num-bins 4}} "max"]]
+              (lib/breakouts replaced 1))))))
 
 (deftest ^:parallel replace-order-by-breakout-col-test
   (testing "issue #30980"
@@ -1798,3 +2022,101 @@
                   (update-in [:stages 0 :aggregation] (comp vec rest))
                   (update-in [:stages 1] dissoc :filters))
               (lib/remove-clause query 0 cnt0))))))
+
+(deftest ^:parallel removing-previous-stage-filter-keeps-next-stage-expression-test
+  (testing "#14193 removing a stage-0 filter does not drop an unrelated stage-1 expression"
+    (let [q0    (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                    (lib/filter (lib/> (meta/field-metadata :orders :subtotal) 0))
+                    (lib/aggregate (lib/sum (meta/field-metadata :orders :total)))
+                    lib/append-stage)
+          sum   (first (lib/filterable-columns q0))
+          query (lib/expression q0 "Double the fun" (lib/* sum 2))
+          fltr  (first (lib/filters query -2))
+          after (lib/remove-clause query -2 fltr)]
+      (is (= 1 (count (lib/expressions after -1))))
+      (is (empty? (lib/filters after -2))))))
+
+(deftest ^:parallel remove-last-expression-unwraps-wrapping-stage-test
+  (testing "#19745 removing the only expression in a wrapping stage collapses it back to a single stage"
+    (let [query (-> (lib.tu/query-with-source-card)
+                    lib/append-stage
+                    (lib/expression "CC" (lib/+ 1 1)))
+          expr  (first (lib/expressions query -1))
+          after (lib/remove-clause query -1 expr)]
+      (is (= 2 (lib/stage-count query)))
+      (is (= 1 (lib/stage-count after))))))
+
+(deftest ^:parallel remove-one-of-two-same-field-self-join-columns-test
+  (testing "#41785 #46756 removing one of two columns that map to the same field but differ by join alias"
+    (let [query  (-> (lib/query meta/metadata-provider (meta/table-metadata :products))
+                     (lib/join (-> (lib/join-clause (meta/table-metadata :products)
+                                                    [(lib/= (meta/field-metadata :products :id)
+                                                            (meta/field-metadata :products :id))])
+                                   (lib/with-join-alias "Products_2")
+                                   (lib/with-join-fields :all))))
+          ean-2  (m/find-first #(and (= (:id %) (meta/id :products :ean))
+                                     (= "Products_2" (:lib/join-alias %)))
+                               (lib/returned-columns query))
+          query' (lib/remove-field query -1 ean-2)]
+      (is (some? ean-2))
+      (is (= (dec (count (lib/returned-columns query)))
+             (count (lib/returned-columns query'))))
+      (is (some (comp #{"Ean"} :display-name) (lib/returned-columns query'))))))
+
+(deftest ^:parallel remove-join-drops-orphaned-field-refs-test
+  (testing "#17514 removing a join drops references to its columns, leaving a valid query"
+    (let [base    (lib.tu/query-with-join)
+          cat-col (m/find-first (comp #{"Cat"} :lib/join-alias) (lib/returned-columns base))
+          query   (lib/order-by base cat-col)
+          removed (lib/remove-clause query (first (lib/joins query)))]
+      (is (empty? (lib/joins removed)))
+      (is (not-any? (comp #{"Cat"} :lib/join-alias) (lib/returned-columns removed)))
+      (is (empty? (lib/order-bys removed))))))
+
+(deftest ^:parallel remove-expression-used-in-breakout-cascades-test
+  (testing "#32625 #31635 removing an expression removes a dependent breakout but keeps the aggregation"
+    (let [query  (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                     (lib/expression "promo" (lib/case [[(lib/> (meta/field-metadata :orders :discount) 0) 1]] 0))
+                     (as-> q (lib/breakout q (lib/expression-ref q "promo")))
+                     (lib/aggregate (lib/distinct (meta/field-metadata :orders :product-id))))
+          query' (lib/remove-clause query (first (lib/expressions query)))]
+      (is (empty? (lib/expressions query')))
+      (is (empty? (lib/breakouts query')))
+      (is (= 1 (count (lib/aggregations query')))))))
+
+(deftest ^:parallel remove-clause-referencing-missing-field-test
+  (testing "#33835 an aggregation/breakout on a field absent from the metadata provider can still be removed"
+    ;; The query's own metadata provider deliberately omits Orders.total, but the aggregation/breakout is
+    ;; built (via lib) over Orders.total from the full metadata provider, so the ref points at a field the
+    ;; query itself cannot resolve.
+    (let [mp    (lib.tu/mock-metadata-provider
+                 {:database meta/database
+                  :tables   [(meta/table-metadata :orders)]
+                  :fields   (mapv #(meta/field-metadata :orders %) [:id :tax :quantity])})
+          total (meta/field-metadata :orders :total)]
+      (testing "aggregation"
+        (let [query (lib/aggregate (lib/query mp (meta/table-metadata :orders)) (lib/avg total))]
+          (is (= 1 (count (lib/aggregations query))))
+          (is (empty? (lib/aggregations (lib/remove-clause query (first (lib/aggregations query))))))))
+      (testing "binned breakout"
+        (let [query (lib/breakout (lib/query mp (meta/table-metadata :orders))
+                                  (lib/with-binning total {:strategy :num-bins :num-bins 10}))]
+          (is (= 1 (count (lib/breakouts query))))
+          (is (empty? (lib/breakouts (lib/remove-clause query (first (lib/breakouts query)))))))))))
+
+(deftest ^:parallel remove-first-of-three-sums-keeps-downstream-filter-ref-test
+  (testing "#48752 removing the first of three same-op aggregations keeps a downstream filter pointing at the right one"
+    (let [q            (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                           (lib/aggregate (lib/sum (meta/field-metadata :orders :total)))
+                           (lib/aggregate (lib/sum (meta/field-metadata :orders :subtotal)))
+                           (lib/aggregate (lib/sum (meta/field-metadata :orders :tax)))
+                           (lib/breakout (meta/field-metadata :orders :user-id))
+                           lib/append-stage)
+          subtotal-col (m/find-first (comp #{"Sum of Subtotal"} :display-name) (lib/filterable-columns q))
+          q            (lib/filter q (lib/>= subtotal-col 10))
+          q'           (lib/remove-clause q 0 (first (lib/aggregations q 0)))
+          filter-col   (->> (lib/filters q' 1)
+                            first
+                            (lib.fe-util/number-filter-parts q' 1)
+                            :column)]
+      (is (= "Sum of Subtotal" (:display-name (lib/display-info q' 1 filter-col)))))))

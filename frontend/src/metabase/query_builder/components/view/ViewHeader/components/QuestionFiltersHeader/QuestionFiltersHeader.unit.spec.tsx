@@ -2,7 +2,10 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
-import { setupFieldValuesEndpoint } from "__support__/server-mocks";
+import {
+  setupDatabaseEndpoints,
+  setupFieldValuesEndpoint,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -10,6 +13,7 @@ import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type { GetFieldValuesResponse } from "metabase-types/api";
 import {
+  ORDERS,
   ORDERS_ID,
   PEOPLE_SOURCE_VALUES,
   createSampleDatabase,
@@ -27,12 +31,20 @@ type SetupOpts = {
   isExpanded?: boolean;
 };
 
+type DateFilterCase = {
+  unit: "week" | "month" | "year";
+  values: [string, string];
+  filterName: string;
+};
+
 function setup({
   query: initialQuery = TEST_MULTISTAGE_QUERY,
   fieldValues,
   isExpanded = true,
 }: SetupOpts = {}) {
   const onChange = jest.fn();
+
+  setupDatabaseEndpoints(createSampleDatabase());
 
   if (fieldValues) {
     setupFieldValuesEndpoint(fieldValues);
@@ -93,6 +105,85 @@ describe("QuestionFiltersHeader", () => {
     expect(screen.getByText("Quantity is greater than 4")).toBeInTheDocument();
     expect(screen.getByText("Count is greater than 5")).toBeInTheDocument();
     expect(screen.getByText("User → Source is Organic")).toBeInTheDocument();
+  });
+
+  it.each<DateFilterCase>([
+    {
+      unit: "month",
+      values: ["2025-04-01", "2025-04-30"],
+      filterName: "Created At: Month is Apr 1–30, 2025",
+    },
+    {
+      unit: "week",
+      values: ["2025-07-13", "2025-07-19"],
+      filterName: "Created At: Week is Jul 13–19, 2025",
+    },
+    {
+      unit: "year",
+      values: ["2025-01-01", "2025-12-31"],
+      filterName: "Created At: Year is Jan 1 – Dec 31, 2025",
+    },
+    {
+      unit: "month",
+      values: ["2025-09-01T00:00:00", "2026-02-01T00:00:00"],
+      filterName:
+        "Created At: Month is Sep 1, 2025, 12:00 AM – Feb 1, 2026, 12:00 AM",
+    },
+  ])(
+    "should render $filterName",
+    ({ unit, values: [start, end], filterName }) => {
+      setup({
+        query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              aggregations: [{ type: "operator", operator: "count" }],
+              breakouts: [{ type: "column", name: "CREATED_AT", unit }],
+            },
+            {
+              filters: [
+                {
+                  type: "operator",
+                  operator: "between",
+                  args: [
+                    { type: "column", name: "CREATED_AT" },
+                    { type: "literal", value: start },
+                    { type: "literal", value: end },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      expect(screen.getByText(filterName)).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    { columnName: "ID", filterName: "ID is 1" },
+    { columnName: "PRODUCT_ID", filterName: "Product ID is 1" },
+  ])("should render $filterName", ({ columnName, filterName }) => {
+    setup({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            filters: [
+              {
+                type: "operator",
+                operator: "=",
+                args: [
+                  { type: "column", name: columnName },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    expect(screen.getByText(filterName)).toBeInTheDocument();
   });
 
   it("should update a filter on the last stage", async () => {
@@ -180,6 +271,29 @@ describe("QuestionFiltersHeader", () => {
     expect(Lib.filters(query, 1)).toHaveLength(1);
   });
 
+  it("should hide the filter panel after removing all filters", async () => {
+    const { getNextQuery } = setup();
+    const removeFilter = (filterName: string) =>
+      userEvent.click(
+        within(screen.getByText(filterName)).getByLabelText("Remove"),
+      );
+
+    await removeFilter("Quantity is greater than 4");
+    expect(screen.getByTestId("qb-filters-panel")).toBeInTheDocument();
+
+    await removeFilter("Count is greater than 5");
+    expect(screen.getByTestId("qb-filters-panel")).toBeInTheDocument();
+
+    await removeFilter("User → Source is Organic");
+    expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
+    const query = getNextQuery();
+    expect(
+      Lib.stageIndexes(query).flatMap((stageIndex) =>
+        Lib.filters(query, stageIndex),
+      ),
+    ).toHaveLength(0);
+  });
+
   it("should remove a filter from the previous stage", async () => {
     const { getNextQuery } = setup();
 
@@ -216,12 +330,14 @@ const TEST_MULTISTAGE_QUERY = Lib.createTestQuery(SAMPLE_PROVIDER, {
           type: "operator",
           operator: ">",
           args: [
-            { type: "column", sourceName: "ORDERS", name: "QUANTITY" },
+            { type: "column", name: "QUANTITY" },
             { type: "literal", value: 4 },
           ],
         },
       ],
-      breakouts: [{ type: "column", sourceName: "PEOPLE", name: "SOURCE" }],
+      breakouts: [
+        { type: "column", sourceFieldId: ORDERS.USER_ID, name: "SOURCE" },
+      ],
     },
     {
       breakouts: [{ type: "column", name: "SOURCE" }],

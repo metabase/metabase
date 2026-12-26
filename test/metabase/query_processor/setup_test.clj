@@ -1,10 +1,22 @@
 (ns metabase.query-processor.setup-test
   (:require
    [clojure.core.async :as a]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver.settings :as driver.settings]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
+   [metabase.lib.test-metadata :as meta]
+   [metabase.logger.core :as logger]
+   [metabase.query-processor :as qp]
    [metabase.query-processor.pipeline :as qp.pipeline]
-   [metabase.query-processor.setup :as qp.setup]))
+   [metabase.query-processor.setup :as qp.setup]
+   ;; exercises qp.setup's initialization of the ambient store itself
+   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
+   [metabase.test :as mt])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -52,6 +64,52 @@
         (is (nil? @observed-after-close)
             "a closed chan should poll nil — the timer must not have written ::timeout to it")))))
 
+;; not ^:parallel: relies on (System/gc), which pauses the whole JVM and would distort parallel siblings' timing.
+(deftest completed-query-releases-metadata-provider-test
+  (testing "metadata providers must be GC-able once their QP invocation completes (#75748)"
+    ;; Regression guard for #75748: the query-timeout timer originally (#74776) spawned an `a/go` block, which
+    ;; conveyed the thread's dynamic binding frame — including the bound metadata provider and everything it had
+    ;; cached — into a parked handler on an `a/timeout` channel. That channel lives in core.async's static timer
+    ;; queue (https://github.com/clojure/core.async/blob/master/src/main/clojure/clojure/core/async/impl/timers.clj)
+    ;; for the full *query-timeout-ms* regardless of when the query completes, so every QP invocation pinned
+    ;; ~1MB until the deadline; under sustained call rates this OOMed instances. Whatever the timer's
+    ;; implementation, it must not retain the binding frame, and must release anything it does retain as soon as
+    ;; the query completes.
+    (let [capture!  (fn []
+                      ;; fresh wrapper per invocation so each provider's reachability is independently trackable
+                      ;; (the underlying mock is a global and would never be collectable)
+                      (let [mp (lib.metadata.cached-provider/cached-metadata-provider meta/metadata-provider)
+                            wr (java.lang.ref.WeakReference. mp)]
+                        (qp.store/with-metadata-provider mp
+                          (let [f (#'qp.setup/do-with-canceled-chan
+                                   (fn [_query]
+                                     ;; realistic duration: ensures the timer go-block parks before we complete, as
+                                     ;; it would for any real query. Sub-ms bodies race go-block dispatch and make
+                                     ;; retention nondeterministic.
+                                     (Thread/sleep 50)
+                                     ::done))]
+                            (f {:type :internal})))
+                        wr))
+          wrs       (vec (repeatedly 5 capture!))
+          ;; unrelated to the timer: the single most recently bound provider can stay reachable through what is
+          ;; likely a stack-slot/register GC root (not fully diagnosed). Claim that slot with a throwaway provider
+          ;; so it cannot hold any of the five we count.
+          _         (qp.store/with-metadata-provider
+                      (lib.metadata.cached-provider/cached-metadata-provider meta/metadata-provider)
+                      ::nothing)
+          alive     (fn []
+                      (count (keep #(.get ^java.lang.ref.WeakReference %) wrs)))]
+      ;; a single System/gc can be lazy about clearing weak refs; retry briefly until they clear or we give up.
+      ;; (Relies on explicit GC being honored — this would fail spuriously under -XX:+DisableExplicitGC, which our
+      ;; CI does not set.)
+      (loop [n 0]
+        (when (and (pos? (alive)) (< n 20))
+          (System/gc)
+          (Thread/sleep 50)
+          (recur (inc n))))
+      (is (zero? (alive))
+          "completed QP invocations still pin their metadata providers via the query-timeout timer"))))
+
 (deftest ^:parallel canceled-chan-timer-does-not-consume-external-cancel-signal-test
   (testing "Timer must not consume the cancel signal when callers bind a regular (a/chan)"
     ;; Regression for mongo `kill-an-in-flight-query-test`: that test binds `*canceled-chan*` to a regular
@@ -75,3 +133,31 @@
                   "the external listener should win the take, not time out")
               (is (= ::external-cancel v)
                   "the external listener should see the original cancel sentinel"))))))))
+
+(defn- db-log-context []
+  (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))
+
+(deftest ^:parallel database-log-context-test
+  (testing "the QP puts the database of the query in the log context, and takes it out after"
+    (let [mp       meta/metadata-provider
+          database (lib.metadata/database mp)]
+      (is (= {"mb-db-id" (str (:id database)), "mb-db-name" (:name database)}
+             (qp.setup/with-qp-setup [_query (lib/query mp (meta/table-metadata :venues))]
+               (db-log-context)))))
+    (is (= {} (db-log-context))))
+  (testing "an internal query has no database"
+    (is (= {} (qp.setup/with-qp-setup [_query {:type :internal}]
+                (db-log-context))))))
+
+(deftest query-error-log-names-database-test
+  (testing "the error that a failed userland query logs names its database"
+    (mt/test-driver :h2
+      (let [marker (mt/random-name)]
+        (is (= :failed (:status (qp/process-query
+                                 (qp/userland-query
+                                  (lib/native-query (mt/metadata-provider) (str "SELECT " marker)))))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (and (str/starts-with? (str (:msg %)) "Error processing query")
+                                 (str/includes? (str (:msg %)) marker))
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))

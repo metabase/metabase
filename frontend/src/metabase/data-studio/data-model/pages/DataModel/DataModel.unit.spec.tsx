@@ -1,6 +1,5 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import { IndexRedirect, Link, Redirect, Route } from "react-router";
 
 import {
   setupCardDataset,
@@ -9,6 +8,7 @@ import {
   setupFieldsValuesEndpoints,
   setupLibraryEndpoints,
   setupTableEndpoints,
+  setupTableListEndpoint,
   setupTableSearchEndpoint,
   setupTablesBulkEndpoints,
   setupUnauthorizedFieldEndpoint,
@@ -17,6 +17,7 @@ import {
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -24,10 +25,12 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
-import { getRawTableFieldId } from "metabase/metadata/utils/field";
+import * as Analytics from "metabase/analytics";
+import { Link } from "metabase/common/components/Link";
+import { Route, redirect } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { checkNotNull } from "metabase/utils/types";
-import registerVisualizations from "metabase/visualizations/register";
+import { registerVisualizations } from "metabase/visualizations/register";
 import type {
   Database,
   Field,
@@ -61,6 +64,13 @@ import {
 import { DataModel } from "./DataModel";
 import type { ParsedRouteParams } from "./types";
 
+// The search debounce is idle time in these tests: they assert what a search
+// returns, not that the input waits before it asks.
+jest.mock("metabase/utils/constants", () => ({
+  ...jest.requireActual("metabase/utils/constants"),
+  SEARCH_DEBOUNCE_DURATION: 0,
+}));
+
 registerVisualizations();
 
 const DEFAULT_ROUTE_PARAMS: ParsedRouteParams = {
@@ -86,10 +96,6 @@ const ORDERS_QUANTITY_FIELD = createOrdersQuantityField({
       name: "Quantity",
     }),
   ],
-  remappings: [
-    [1, "1 remapped"],
-    [2, "2 remapped"],
-  ],
 });
 
 const ORDERS_TABLE = createOrdersTable({
@@ -100,7 +106,7 @@ const ORDERS_TABLE = createOrdersTable({
     ORDERS_DISCOUNT_FIELD,
     ORDERS_QUANTITY_FIELD,
   ],
-  visibility_type: "technical",
+  data_layer: "hidden",
 });
 
 const PRODUCTS_ID_FIELD = createProductsIdField();
@@ -157,7 +163,7 @@ const JSON_FIELD_NESTED = createMockField({
   id: 2,
   name: "version",
   display_name: "Version",
-  parent_id: getRawTableFieldId(JSON_FIELD_ROOT),
+  parent_id: JSON_FIELD_ROOT.id,
   nfc_path: ["JSON", "version"],
 });
 
@@ -231,9 +237,12 @@ async function setup({
   waitForDatabase = true,
   waitForTable = true,
 }: SetupOpts = {}) {
-  setupDatabasesEndpoints(databases, { hasSavedQuestions: false });
+  setupDatabasesEndpoints(databases);
   setupCardDataset();
   setupTablesBulkEndpoints();
+  setupTableListEndpoint(
+    databases.flatMap((database) => database.tables ?? []),
+  );
   setupUsersEndpoints([createMockUserListResult()]);
   setupUserAcknowledgementEndpoints({
     key: "seen-publish-tables-info",
@@ -247,33 +256,33 @@ async function setup({
 
   if (unauthorizedField) {
     setupUnauthorizedFieldEndpoint(unauthorizedField);
-    setupUnauthorizedFieldValuesEndpoints(
-      getRawTableFieldId(unauthorizedField),
-    );
+    setupUnauthorizedFieldValuesEndpoints(unauthorizedField.id);
   }
 
-  const { history } = renderWithProviders(
+  const { router } = renderWithProviders(
     <>
-      <Route path="notData" component={OtherComponent} />
+      <Route path="notData" element={<OtherComponent />} />
       <Route path="data-studio/data">
-        <IndexRedirect to="database" />
-        <Route path="database" component={DataModel} />
-        <Route path="database/:databaseId" component={DataModel} />
+        <Route index element={redirect("database")} />
+        <Route path="database" element={<DataModel />} />
+        <Route path="database/:databaseId" element={<DataModel />} />
         <Route
           path="database/:databaseId/schema/:schemaId"
-          component={DataModel}
+          element={<DataModel />}
         />
-        <Redirect
-          from="database/:databaseId/schema/:schemaId/table/:tableId"
-          to="database/:databaseId/schema/:schemaId/table/:tableId/details"
+        <Route
+          path="database/:databaseId/schema/:schemaId/table/:tableId"
+          element={redirect(
+            "../database/:databaseId/schema/:schemaId/table/:tableId/details",
+          )}
         />
         <Route
           path="database/:databaseId/schema/:schemaId/table/:tableId/:tab"
-          component={DataModel}
+          element={<DataModel />}
         />
         <Route
           path="database/:databaseId/schema/:schemaId/table/:tableId/:tab/:fieldId"
-          component={DataModel}
+          element={<DataModel />}
         />
       </Route>
       <Route path="data-studio/library/segments/new" />
@@ -300,13 +309,17 @@ async function setup({
 
   await waitForLoaderToBeRemoved();
 
-  return { history };
+  return { router };
 }
 
 describe("DataModel", () => {
   beforeEach(() => {
     // so the virtual list renders correctly in the tests
     mockGetBoundingClientRect();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it("should show empty state by default", async () => {
@@ -319,7 +332,7 @@ describe("DataModel", () => {
 
   describe("no schema database", () => {
     it("should select the first database and skip schema selection by default", async () => {
-      setup({ databases: [SAMPLE_DB_NO_SCHEMA] });
+      await setup({ databases: [SAMPLE_DB_NO_SCHEMA] });
 
       await waitFor(async () => {
         expect(
@@ -608,6 +621,70 @@ describe("DataModel", () => {
   });
 
   describe("multi schema database", () => {
+    it("switches between single-table and bulk editing as selection changes", async () => {
+      await setup({
+        databases: [SAMPLE_DB_MULTI_SCHEMA],
+        waitForTable: false,
+      });
+
+      await userEvent.click(
+        await findTablePickerSchema(PEOPLE_TABLE_MULTI_SCHEMA.schema),
+      );
+      expect(
+        await findTablePickerTable(PEOPLE_TABLE_MULTI_SCHEMA.display_name),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        await findTablePickerSchemaCheckbox(PEOPLE_TABLE_MULTI_SCHEMA.schema),
+      );
+
+      expect(
+        await screen.findByPlaceholderText("Give this table a name"),
+      ).toHaveValue(PEOPLE_TABLE_MULTI_SCHEMA.display_name);
+      expect(
+        await findTablePickerSchemaCheckbox(PEOPLE_TABLE_MULTI_SCHEMA.schema),
+      ).toBeChecked();
+
+      await userEvent.click(
+        await findTablePickerSchema(REVIEWS_TABLE_MULTI_SCHEMA.schema),
+      );
+      expect(
+        await findTablePickerTable(REVIEWS_TABLE_MULTI_SCHEMA.display_name),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        await findTablePickerSchemaCheckbox(REVIEWS_TABLE_MULTI_SCHEMA.schema),
+      );
+
+      expect(
+        await findTablePickerSchemaCheckbox(PEOPLE_TABLE_MULTI_SCHEMA.schema),
+      ).toBeChecked();
+      expect(
+        await findTablePickerSchemaCheckbox(REVIEWS_TABLE_MULTI_SCHEMA.schema),
+      ).toBeChecked();
+      expect(
+        await screen.findByRole("heading", { name: /2 tables selected/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByPlaceholderText("Give this table a name"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(
+        await findTablePickerSchemaCheckbox(REVIEWS_TABLE_MULTI_SCHEMA.schema),
+      );
+
+      expect(
+        await screen.findByPlaceholderText("Give this table a name"),
+      ).toHaveValue(PEOPLE_TABLE_MULTI_SCHEMA.display_name);
+      expect(
+        screen.queryByRole("heading", { name: /tables selected/i }),
+      ).not.toBeInTheDocument();
+      expect(
+        await findTablePickerSchemaCheckbox(PEOPLE_TABLE_MULTI_SCHEMA.schema),
+      ).toBeChecked();
+      expect(
+        await findTablePickerSchemaCheckbox(REVIEWS_TABLE_MULTI_SCHEMA.schema),
+      ).not.toBeChecked();
+    });
+
     it("should not select the first schema if there are multiple schemas", async () => {
       await setup({ databases: [SAMPLE_DB_MULTI_SCHEMA], waitForTable: false });
 
@@ -702,7 +779,7 @@ describe("DataModel", () => {
 
     describe("navigation", () => {
       it("should replace locations in history stack when being routed automatically", async () => {
-        const { history } = await setup({
+        const { router } = await setup({
           initialRoute: "notData",
           waitForDatabase: false,
           waitForTable: false,
@@ -716,7 +793,9 @@ describe("DataModel", () => {
         await waitForLoaderToBeRemoved();
         expect(screen.getByText("Sample Database")).toBeInTheDocument();
 
-        history?.goBack();
+        act(() => {
+          router?.back();
+        });
 
         await waitFor(() => {
           expect(
@@ -754,6 +833,7 @@ describe("DataModel", () => {
       });
 
       const lastCall = calls[calls.length - 1];
+      // Unjustified type cast. FIXME
       expect(JSON.parse(lastCall.options.body as string)).toEqual({
         table_ids: [ORDERS_TABLE.id],
       });
@@ -786,6 +866,7 @@ describe("DataModel", () => {
       });
 
       const lastCall = calls[calls.length - 1];
+      // Unjustified type cast. FIXME
       expect(JSON.parse(lastCall.options.body as string)).toEqual({
         table_ids: [ORDERS_TABLE.id],
       });
@@ -801,7 +882,7 @@ describe("DataModel", () => {
           schemaName: JSON_TABLE.schema,
           tableId: JSON_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(JSON_FIELD_ROOT),
+          fieldId: JSON_FIELD_ROOT.id,
         },
       });
 
@@ -815,7 +896,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_DISCOUNT_FIELD),
+          fieldId: ORDERS_DISCOUNT_FIELD.id,
         },
       });
 
@@ -829,7 +910,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_ID_FIELD),
+          fieldId: ORDERS_ID_FIELD.id,
         },
       });
 
@@ -849,7 +930,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_DISCOUNT_FIELD),
+          fieldId: ORDERS_DISCOUNT_FIELD.id,
         },
       });
 
@@ -878,7 +959,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_PRODUCT_ID_FIELD),
+          fieldId: ORDERS_PRODUCT_ID_FIELD.id,
         },
         unauthorizedField: PRODUCTS_ID_FIELD,
       });
@@ -893,7 +974,7 @@ describe("DataModel", () => {
       await setup({
         fieldValues: [
           createMockFieldValues({
-            field_id: getRawTableFieldId(ORDERS_QUANTITY_FIELD),
+            field_id: ORDERS_QUANTITY_FIELD.id,
             values: [
               [1, "1 remapped"],
               [2, "2 remapped"],
@@ -905,7 +986,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_QUANTITY_FIELD),
+          fieldId: ORDERS_QUANTITY_FIELD.id,
         },
       });
 
@@ -932,7 +1013,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_QUANTITY_FIELD),
+          fieldId: ORDERS_QUANTITY_FIELD.id,
         },
         hasFieldValuesAccess: false,
         unauthorizedField: ORDERS_QUANTITY_FIELD,
@@ -956,7 +1037,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_ID_FIELD),
+          fieldId: ORDERS_ID_FIELD.id,
         },
       });
 
@@ -982,7 +1063,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_ID_FIELD),
+          fieldId: ORDERS_ID_FIELD.id,
         },
       });
 
@@ -1047,7 +1128,8 @@ describe("DataModel", () => {
     });
 
     it("should navigate to new segment page when clicking New segment", async () => {
-      const { history } = await setup();
+      const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
+      const { router } = await setup();
 
       await userEvent.click(
         await findTablePickerTable(ORDERS_TABLE.display_name),
@@ -1057,9 +1139,60 @@ describe("DataModel", () => {
       await userEvent.click(screen.getByRole("tab", { name: /Segments/i }));
       await userEvent.click(screen.getByRole("link", { name: /New segment/i }));
 
-      expect(history?.getCurrentLocation().pathname).toBe(
+      expect(router?.location.pathname).toBe(
         `/data-studio/data/database/${ORDERS_TABLE.db_id}/schema/${ORDERS_TABLE.db_id}:${ORDERS_TABLE.schema}/table/${ORDERS_TABLE.id}/segments/new`,
       );
+      expect(trackSimpleEvent).toHaveBeenCalledWith({
+        event: "segment_create_started",
+        triggered_from: "data_studio_segments",
+        target_id: ORDERS_TABLE.id,
+      });
+    });
+
+    it("should switch between the Fields and Segments tabs through the URL", async () => {
+      const { router } = await setup();
+      const tableUrl = `/data-studio/data/database/${ORDERS_TABLE.db_id}/schema/${ORDERS_TABLE.db_id}:${ORDERS_TABLE.schema}/table/${ORDERS_TABLE.id}`;
+
+      await userEvent.click(
+        await findTablePickerTable(ORDERS_TABLE.display_name),
+      );
+      await waitForLoaderToBeRemoved();
+
+      await userEvent.click(screen.getByRole("tab", { name: /Segments/i }));
+      expect(router?.location.pathname).toBe(`${tableUrl}/segments`);
+      expect(screen.getByRole("tab", { name: /Segments/i })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.getByText("No segments yet")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("tab", { name: /Fields/i }));
+      expect(router?.location.pathname).toBe(`${tableUrl}/field`);
+      expect(screen.getByRole("tab", { name: /Fields/i })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.queryByText("No segments yet")).not.toBeInTheDocument();
+    });
+
+    it("should open the Segments tab when the page loads on its URL", async () => {
+      await setup({
+        initialRoute: Urls.dataStudioData({
+          databaseId: ORDERS_TABLE.db_id,
+          schemaName: ORDERS_TABLE.schema,
+          tableId: ORDERS_TABLE.id,
+          tab: "segments",
+        }),
+      });
+
+      expect(
+        await screen.findByRole("tab", { name: /Segments/i }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: /Fields/i })).toHaveAttribute(
+        "aria-selected",
+        "false",
+      );
+      expect(screen.getByText("No segments yet")).toBeInTheDocument();
     });
   });
 });
@@ -1086,23 +1219,31 @@ async function findTablePickerTable(name: string) {
   return await findTablePickerItem("table", name);
 }
 
+async function findTablePickerSchemaCheckbox(name: string) {
+  return within(await findTablePickerSchema(name)).getByRole("checkbox");
+}
+
 async function findTablePickerItem(
   type: "table" | "schema" | "database",
   name: string,
 ) {
   let items: HTMLElement[] = [];
 
-  await waitFor(() => {
-    const allItems = screen.queryAllByTestId("tree-item");
-    items = allItems.filter(
-      (el) =>
-        el.getAttribute("data-type") === type && el.textContent?.includes(name),
-    );
+  await waitFor(
+    () => {
+      const allItems = screen.queryAllByTestId("tree-item");
+      items = allItems.filter(
+        (el) =>
+          el.getAttribute("data-type") === type &&
+          el.textContent?.includes(name),
+      );
 
-    if (items.length !== 1) {
-      throw new Error(`Cannot find ${type} in table picker`); // trigger retry
-    }
-  });
+      if (items.length !== 1) {
+        throw new Error(`Cannot find ${type} in table picker`); // trigger retry
+      }
+    },
+    { timeout: 5000 },
+  );
 
   return items[0];
 }

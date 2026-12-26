@@ -1,6 +1,7 @@
 ---
 title: Modular embedding SDK - quickstart with sample app
 summary: Set up the Modular embedding SDK with a sample React app and JWT authentication. Includes Docker quickstart and detailed walkthrough for Metabase configuration.
+nav: false
 ---
 
 # Modular embedding SDK - quickstart with sample app
@@ -15,7 +16,7 @@ This guide sets up the modular embedding SDK with a [sample React app](https://g
 
 - [Node.js 20.x LTS or higher](https://nodejs.org/en) (for the sample application).
 - [Metabase version v1.52 or higher](https://github.com/metabase/metabase/releases).
-- [A Metabase Pro or Enterprise license](https://www.metabase.com/pricing/) (If you don't have a license, check out [this quickstart](./quickstart.md) that lacks the paid JWT SSO setup.)
+- [A Metabase Pro or Enterprise license](https://www.metabase.com/pricing) (If you don't have a license, check out [this quickstart](./quickstart.md) that lacks the paid JWT SSO setup.)
 - (Optional): [Docker](https://www.docker.com/)
 
 ## Clone the sample app repo
@@ -62,7 +63,7 @@ yarn start
 This script will:
 
 - Pull a Metabase Docker image and run it in a container.
-- Set up [JWT SSO in Metabase](../../people-and-groups/authenticating-with-jwt.md)
+- Set up [JWT SSO in Metabase](../../authentication/jwt.md)
 - Build and run the sample application with an embedded question.
 
 4. The app will start on [http://localhost:4400](http://localhost:4400).
@@ -99,7 +100,7 @@ Let's go.
 
 ## Install Metabase Enterprise Edition
 
-You can run Metabase Pro on a Cloud plan with a [free trial](https://www.metabase.com/pricing/).
+You can run Metabase Pro on a Cloud plan with a [free trial](https://www.metabase.com/pricing).
 
 Or run it locally. Here's a [docker](../../installation-and-operation/running-metabase-on-docker.md) one-liner:
 
@@ -110,7 +111,7 @@ docker run -d -p 3000:3000 --name metabase metabase/metabase-enterprise:latest
 You can also [download the JAR](https://downloads.metabase.com/enterprise/latest/metabase.jar), and run it like so:
 
 ```bash
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar
+java -jar metabase.jar
 ```
 
 By default, Metabase will run at `http://localhost:3000`.
@@ -123,11 +124,11 @@ To enable SSO with JWT when self-hosting, you'll need to [activate your license]
 
 ## Enable embedding in Metabase
 
-From any Metabase page, click the **grid** icon in the upper right and select **Admin** > **Embedding**.
+From any Metabase page, click the **grid** icon in the upper right and select **Embedding hub**. Go to **Security**.
 
 Turn on:
 
-- Modular embedding SDK
+- Modular embedding React SDK
 
 Otherwise, this whole thing is hopeless.
 
@@ -135,13 +136,11 @@ Otherwise, this whole thing is hopeless.
 
 We'll also need to update our JWT Provider URI in Metabase. By default, this URI is where the SDK will redirect login requests.
 
-From any Metabase page, click the **grid** icon in the upper right and select **Admin** > **Settings** > **Authentication**.
-
-On the card that says **JWT**, click the **Setup** button.
+From any Metabase page, click the **grid** icon in the upper right, select **Embedding hub**, and go to **Authentication**.
 
 ### JWT Identity provider URI
 
-In **JWT IDENTITY PROVIDER URI** field, paste
+In the **JWT IDENTITY PROVIDER URI** field, paste
 
 ```txt
 http://localhost:9090/sso/metabase
@@ -242,7 +241,7 @@ In your app, you'll see an embedded `InteractiveQuestion` component.
 {% include_file "{{ dirname }}/snippets/quickstart-with-sample-app/example.tsx" snippet="example" %}
 ```
 
-![Embedded Metabase components](../images/interactive-question-sample-app.png)
+![Embedded Metabase components](https://cdn.metabase.com/docs/acc35fa44fce925599186befcdba6b31b4f7f5da29dc22cfe1e136d14357be0e/interactive-question-sample-app.png)
 
 ## Next steps
 

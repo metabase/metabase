@@ -3,11 +3,11 @@
 
 ## API tutorial
 
-Check out an introduction to the [Metabase API](https://www.metabase.com/learn/administration/metabase-api.html).
+Check out an introduction to the [Metabase API](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/metabase-api).
 
 ## API keys
 
-Create keys to authenticate programmatic requests to your Metabase. See [API keys](./people-and-groups/api-keys).
+Create keys to authenticate programmatic requests to your Metabase. See [API keys](./authentication/api-keys).
 
 ## API changelog
 

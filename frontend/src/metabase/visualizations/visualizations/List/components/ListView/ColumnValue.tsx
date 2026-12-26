@@ -11,10 +11,12 @@ import {
   Text,
 } from "metabase/ui";
 import { formatNumber, getCurrencySymbol } from "metabase/utils/formatting";
+import { formatValue } from "metabase/value-formatting";
 import { MiniBarCell } from "metabase/visualizations/components/TableInteractive/cells/MiniBarCell";
-import { formatValue } from "metabase/visualizations/lib/formatting";
-import { getColumnExtent } from "metabase/visualizations/lib/utils";
-import type { ComputedVisualizationSettings } from "metabase/visualizations/types";
+import {
+  type ComputedVisualizationSettings,
+  getColumnExtent,
+} from "metabase/viz-core";
 import { TYPE } from "metabase-lib/v1/types/constants";
 import {
   isAvatarURL,
@@ -93,18 +95,18 @@ export function ColumnValue({
     return (
       <Badge
         className={styles.badge}
-        size="lg"
+        size="sm"
         c="text-primary"
         variant="outline"
         style={{
-          background: "var(--mb-color-background-primary)",
+          background: "var(--mb-color-background_page-primary)",
           textTransform: "capitalize",
         }}
         leftSection={
           <Icon
             name={rawValue === true ? "check" : "close"}
             size={12}
-            mr="xs"
+            mr="xxs"
           />
         }
       >
@@ -121,10 +123,10 @@ export function ColumnValue({
         return (
           <Badge
             className={styles.badge}
-            size="lg"
+            size="sm"
             variant="outline"
             fw={400}
-            leftSection={<Icon name="label" size={16} />}
+            leftSection={<Icon name="label" size={12} />}
           >
             {value}
           </Badge>
@@ -137,10 +139,10 @@ export function ColumnValue({
       return (
         <Badge
           className={styles.badge}
-          size="lg"
+          size="sm"
           variant="outline"
           style={{
-            background: "var(--mb-color-background-primary)",
+            background: "var(--mb-color-background_page-primary)",
             color: "var(--mb-color-text-primary)",
           }}
           leftSection={
@@ -163,10 +165,10 @@ export function ColumnValue({
       return (
         <Badge
           className={styles.badge}
-          size="lg"
+          size="sm"
           variant="outline"
           style={{
-            background: "var(--mb-color-background-primary)",
+            background: "var(--mb-color-background_page-primary)",
           }}
         >
           {value}
@@ -229,18 +231,18 @@ export function ColumnValue({
     case isPercentage(column): {
       return (
         <Badge
-          size="lg"
+          size="sm"
           className={styles.badge}
           variant="outline"
           style={{
-            background: "var(--mb-color-background-primary)",
+            background: "var(--mb-color-background_page-primary)",
           }}
         >
           <Text fw="bold">
             {String(value).slice(0, -1)}
             <span
               style={{
-                color: "var(--mb-color-text-tertiary)",
+                color: "var(--mb-color-text-secondary)",
                 paddingLeft: "0.25rem",
               }}
             >
@@ -259,20 +261,27 @@ export function ColumnValue({
         typeof options.currency === "string"
       ) {
         const currencySymbol = getCurrencySymbol(options?.currency);
-        const currencyValue = formattedValue.replace(currencySymbol, "");
+        const currencyIndex = formattedValue.indexOf(currencySymbol);
+        if (currencyIndex === -1) {
+          return <Text fw="bold">{formattedValue}</Text>;
+        }
+        const beforeCurrency = formattedValue.slice(0, currencyIndex);
+        const afterCurrency = formattedValue.slice(
+          currencyIndex + currencySymbol.length,
+        );
 
         return (
           <Text fw="bold">
-            <span
-              style={{
-                color: "var(--mb-color-text-tertiary)",
-                fontWeight: "normal",
-                paddingRight: "0.25rem",
-              }}
+            {beforeCurrency}
+            <Text
+              component="span"
+              c="text-secondary"
+              fw="normal"
+              pr={afterCurrency ? "xxs" : undefined}
             >
               {currencySymbol}
-            </span>
-            {currencyValue}
+            </Text>
+            {afterCurrency}
           </Text>
         );
       }
@@ -289,7 +298,7 @@ export function ColumnValue({
           style={{
             objectFit: "cover",
             borderRadius: "0.5rem",
-            border: "1px solid var(--mb-color-border)",
+            border: "1px solid var(--mb-color-border-neutral)",
           }}
         />
       );

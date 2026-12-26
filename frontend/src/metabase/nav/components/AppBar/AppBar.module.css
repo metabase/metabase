@@ -1,14 +1,26 @@
-.AppBarRoot {
+.appBarRoot {
   position: relative;
   z-index: 4;
 }
 
-.AppBarRoot[data-with-border="true"] {
-  border-bottom: 1px solid var(--mb-color-border);
+.appBarRoot[data-with-border="true"] {
+  border-bottom: 1px solid var(--mb-color-border-neutral);
 }
 
 @media print {
-  .AppBarRoot {
+  .appBarRoot {
     display: none;
+  }
+}
+
+.navBar {
+  border-bottom: 1px solid transparent;
+
+  &.withBorder {
+    border-bottom-color: var(--mb-color-border-neutral);
+  }
+
+  &.withTransition {
+    transition: border-bottom-color 200ms ease;
   }
 }

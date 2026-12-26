@@ -1,5 +1,6 @@
+import type { SdkInitMarks } from "embedding-sdk-shared/lib/with-sdk-timing-marks";
 import type { MetabaseEmbeddingSessionToken } from "metabase/embedding-sdk/types/refresh-token";
-import type { User } from "metabase-types/api";
+import type { EnterpriseSettings, User } from "metabase-types/api";
 
 export const SDK_AUTH_STATE_KEY = "METABASE_EMBEDDING_SDK_AUTH_STATE";
 
@@ -29,6 +30,14 @@ export interface SdkAuthState {
   status: SdkAuthStatus;
   session?: MetabaseEmbeddingSessionToken;
   user?: User;
-  siteSettings?: Record<string, any>;
+  siteSettings?: EnterpriseSettings;
   error?: Error;
+  /** `performance.now()` when the bootstrap started auth. */
+  startedAtMs?: number;
+  /** `performance.now()` when the bootstrap had the user and settings. */
+  completedAtMs?: number;
+  /** `performance.now()` at the start and end of each auth request the bootstrap made. */
+  initMarks?: SdkInitMarks;
+  /** The bootstrap skipped the SSO discovery request because `jwtProviderUri` was passed. */
+  isJwtProviderUriPassed?: boolean;
 }

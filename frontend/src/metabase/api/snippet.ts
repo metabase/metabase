@@ -1,5 +1,5 @@
-import { SnippetSchema } from "metabase/schema";
 import type {
+  BaseEntityId,
   CreateSnippetRequest,
   ListSnippetsParams,
   NativeQuerySnippet,
@@ -15,7 +15,7 @@ import {
   provideSnippetListTags,
   provideSnippetTags,
 } from "./tags";
-import { hydrateMetadataStore } from "./utils/hydrate-metadata-store";
+import { handleLoadedByEntityId } from "./utils/lifecycle";
 
 export const snippetApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -29,15 +29,24 @@ export const snippetApi = Api.injectEndpoints({
         params,
       }),
       providesTags: (snippets = []) => provideSnippetListTags(snippets),
-      onQueryStarted: hydrateMetadataStore([SnippetSchema]),
     }),
-    getSnippet: builder.query<NativeQuerySnippet, NativeQuerySnippetId>({
+    getSnippet: builder.query<
+      NativeQuerySnippet,
+      NativeQuerySnippetId | BaseEntityId
+    >({
       query: (id) => ({
         method: "GET",
         url: `/api/native-query-snippet/${id}`,
       }),
       providesTags: (snippet) => (snippet ? provideSnippetTags(snippet) : []),
-      onQueryStarted: hydrateMetadataStore(SnippetSchema),
+      onQueryStarted: (id, { dispatch, queryFulfilled }) =>
+        handleLoadedByEntityId(id, queryFulfilled, (snippet) =>
+          dispatch(
+            snippetApi.util.upsertQueryEntries([
+              { endpointName: "getSnippet", arg: snippet.id, value: snippet },
+            ]),
+          ),
+        ),
     }),
     createSnippet: builder.mutation<NativeQuerySnippet, CreateSnippetRequest>({
       query: (body) => ({
@@ -47,7 +56,6 @@ export const snippetApi = Api.injectEndpoints({
       }),
       invalidatesTags: (_, error) =>
         invalidateTags(error, [listTag("snippet")]),
-      onQueryStarted: hydrateMetadataStore(SnippetSchema),
     }),
     updateSnippet: builder.mutation<NativeQuerySnippet, UpdateSnippetRequest>({
       query: ({ id, ...body }) => ({
@@ -57,7 +65,6 @@ export const snippetApi = Api.injectEndpoints({
       }),
       invalidatesTags: (_, error, { id }) =>
         invalidateTags(error, [listTag("snippet"), idTag("snippet", id)]),
-      onQueryStarted: hydrateMetadataStore(SnippetSchema),
     }),
   }),
 });
@@ -65,6 +72,7 @@ export const snippetApi = Api.injectEndpoints({
 export const {
   useListSnippetsQuery,
   useGetSnippetQuery,
+  useLazyGetSnippetQuery,
   useCreateSnippetMutation,
   useUpdateSnippetMutation,
 } = snippetApi;

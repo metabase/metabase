@@ -1,10 +1,12 @@
 import { useReducer, useRef, useState } from "react";
 import { useAsyncFn, useUnmount } from "react-use";
 
+import type { SdkComponentPerformance } from "embedding-sdk-bundle/analytics/sdk-first-component-performance/event";
+import { useSdkComponentPerformance } from "embedding-sdk-bundle/analytics/sdk-first-component-performance/react";
 import {
   loadQuestionSdk,
   runQuestionOnNavigateSdk,
-  runQuestionQuerySdk,
+  runQuestionQueryForComponent,
   updateQuestionSdk,
 } from "embedding-sdk-bundle/lib/sdk-question";
 import { useSdkDispatch, useSdkSelector } from "embedding-sdk-bundle/store";
@@ -16,10 +18,13 @@ import type {
   SdkQuestionState,
   SqlParameterValues,
 } from "embedding-sdk-bundle/types/question";
-import { isAbortError } from "metabase/api/client";
 import { isStaticEmbeddingEntityLoadingError } from "metabase/utils/errors/is-static-embedding-entity-loading-error";
+import type { StaticEmbeddingEntityError } from "metabase/utils/errors/types";
 import type Question from "metabase-lib/v1/Question";
-import type { ParameterValuesMap } from "metabase-types/api";
+import type {
+  ParameterValuesMap,
+  QueryVisualizationDisplayType,
+} from "metabase-types/api";
 import type { EntityToken } from "metabase-types/api/entity";
 
 type LoadQuestionResult = Promise<
@@ -36,7 +41,9 @@ export interface LoadQuestionHookResult {
   isQuestionLoading: boolean;
   isQueryRunning: boolean;
 
-  queryQuestion(): Promise<Question | undefined>;
+  queryQuestion(options?: {
+    ignoreCache?: boolean;
+  }): Promise<Question | undefined>;
 
   loadAndQueryQuestion(): LoadQuestionResult;
 
@@ -60,6 +67,7 @@ export interface LoadQuestionHookResult {
 type UseLoadQuestionParams = LoadSdkQuestionParams & {
   isGuestEmbed: boolean;
   token: EntityToken | null | undefined;
+  initialVisualization?: QueryVisualizationDisplayType;
 };
 
 export function useLoadQuestion({
@@ -70,6 +78,7 @@ export function useLoadQuestion({
   deserializedCard,
   initialSqlParameters,
   targetDashboardId,
+  initialVisualization,
 }: UseLoadQuestionParams): LoadQuestionHookResult {
   const dispatch = useSdkDispatch();
 
@@ -80,6 +89,7 @@ export function useLoadQuestion({
     questionState;
 
   const isGuestEmbed = useSdkSelector(getIsGuestEmbed);
+  const componentPerformance = useSdkComponentPerformance();
 
   /**
    * Token change isn't an indicator to re-run the query. When users are refreshing
@@ -93,7 +103,7 @@ export function useLoadQuestion({
   const tokenRef = useRef(token);
   tokenRef.current = token;
 
-  const controllerRef = useRef<AbortController>();
+  const controllerRef = useRef<AbortController>(undefined);
 
   function nextSignal() {
     // Cancel the previous query when a new one is started.
@@ -112,29 +122,43 @@ export function useLoadQuestion({
   const sqlParameterKey = getParameterDependencyKey(initialSqlParameters);
 
   const shouldLoadQuestion = questionId != null || deserializedCard != null;
-  const [isQuestionLoading, setIsQuestionLoading] =
-    useState(shouldLoadQuestion);
+  const [isLoadInFlight, setIsLoadInFlight] = useState(shouldLoadQuestion);
+
+  const isQuestionLoading = isLoadInFlight || !shouldLoadQuestion;
 
   const [, loadAndQueryQuestion] = useAsyncFn(async () => {
-    if (shouldLoadQuestion) {
-      setIsQuestionLoading(true);
+    if (!shouldLoadQuestion) {
+      return {};
     }
 
+    setIsLoadInFlight(true);
+
+    const questionState = await dispatch(
+      loadQuestionSdk({
+        options,
+        deserializedCard,
+        questionId,
+        token: tokenRef.current,
+        initialSqlParameters,
+        targetDashboardId,
+      }),
+    ).catch((error: unknown) => {
+      if (isStaticEmbeddingEntityLoadingError(error, { isGuestEmbed })) {
+        showGuestEmbedError(error);
+      }
+      clearQuestion();
+      return null;
+    });
+
+    if (!questionState) {
+      return {};
+    }
+
+    mergeQuestionState(questionState);
+    componentPerformance?.recordMark("metadata_end");
+
     try {
-      const questionState = await dispatch(
-        loadQuestionSdk({
-          options,
-          deserializedCard,
-          questionId,
-          token: tokenRef.current,
-          initialSqlParameters,
-          targetDashboardId,
-        }),
-      );
-
-      mergeQuestionState(questionState);
-
-      const results = await runQuestionQuerySdk({
+      const results = await runQuestionQueryForComponent({
         question: questionState.question,
         isGuestEmbed,
         token: tokenRef.current,
@@ -142,40 +166,56 @@ export function useLoadQuestion({
         parameterValues: questionState.parameterValues,
         signal: nextSignal(),
         dispatch,
+        initialVisualization,
+        onQueryStart: () => componentPerformance?.recordMark("query_start"),
+        onQueryEnd: (result) =>
+          finishSdkComponentPerformanceAtQueryEnd(componentPerformance, result),
       });
 
-      mergeQuestionState(results);
+      const queryError = results.queryResults?.[0]?.error;
 
-      setIsQuestionLoading(false);
-      return { ...results, originalQuestion };
-    } catch (err) {
-      // Ignore cancelled requests (e.g. when the component unmounts, or when a
-      // controlled `sqlParameters` push cancels the in-flight load query via the
-      // shared `controllerRef`). React simulates unmounting on strict mode,
-      // therefore "Question not found" will be shown without this.
-      if (isAbortError(err)) {
-        setIsQuestionLoading(false);
+      if (isStaticEmbeddingEntityLoadingError(queryError, { isGuestEmbed })) {
+        showGuestEmbedError(queryError);
+        clearQuestion();
         return {};
       }
 
-      if (isStaticEmbeddingEntityLoadingError(err, { isGuestEmbed })) {
-        dispatch(
-          setError({
-            status: err.status,
-            message: err.data,
-          }),
-        );
+      if (queryError) {
+        finishSdkComponentPerformanceAtQueryEnd(componentPerformance, {
+          error: queryError,
+        });
       }
 
+      mergeQuestionState(results);
+
+      setIsLoadInFlight(false);
+      return { ...results, originalQuestion };
+    } catch {
+      // Ignore cancelled requests (e.g. when the component unmounts, or when a
+      // controlled `sqlParameters` push cancels the in-flight query via the
+      // shared `controllerRef`). React simulates unmounting on strict mode,
+      // therefore the aborted query would be shown as an error without this.
+      setIsLoadInFlight(false);
+      return {};
+    }
+
+    function showGuestEmbedError(error: StaticEmbeddingEntityError) {
+      dispatch(
+        setError({
+          status: error.status,
+          message: error.data,
+        }),
+      );
+    }
+
+    function clearQuestion() {
+      setIsLoadInFlight(false);
       mergeQuestionState({
         question: undefined,
         originalQuestion: undefined,
         queryResults: undefined,
         parameterValues: undefined,
       });
-
-      setIsQuestionLoading(false);
-      return {};
     }
   }, [
     dispatch,
@@ -185,34 +225,45 @@ export function useLoadQuestion({
     sqlParameterKey,
     questionId,
     targetDashboardId,
+    initialVisualization,
+    componentPerformance,
   ]);
 
-  const [runQuestionState, queryQuestion] = useAsyncFn(async () => {
-    if (!question) {
-      return;
-    }
+  const [runQuestionState, queryQuestion] = useAsyncFn(
+    async (options?: { ignoreCache?: boolean }) => {
+      if (!question) {
+        return;
+      }
 
-    const state = await runQuestionQuerySdk({
+      try {
+        const state = await runQuestionQueryForComponent({
+          question,
+          isGuestEmbed,
+          token,
+          originalQuestion,
+          parameterValues,
+          signal: nextSignal(),
+          dispatch,
+          ignoreCache: options?.ignoreCache,
+        });
+
+        mergeQuestionState(state);
+
+        return state.question;
+      } catch {
+        // The query was cancelled, so there is no finished run to report.
+        return;
+      }
+    },
+    [
+      dispatch,
       question,
       isGuestEmbed,
       token,
       originalQuestion,
       parameterValues,
-      signal: nextSignal(),
-      dispatch,
-    });
-
-    mergeQuestionState(state);
-
-    return state.question;
-  }, [
-    dispatch,
-    question,
-    isGuestEmbed,
-    token,
-    originalQuestion,
-    parameterValues,
-  ]);
+    ],
+  );
 
   const [updateQuestionState, updateQuestion] = useAsyncFn(
     async (nextQuestion: Question, options: { run?: boolean }) => {
@@ -338,6 +389,19 @@ export function useLoadQuestion({
     updateParameterValues,
     navigateToNewCard,
   };
+}
+
+// The query end is the last mark of the performance event, so we send the event there
+function finishSdkComponentPerformanceAtQueryEnd(
+  componentPerformance: SdkComponentPerformance | null,
+  result: { error?: unknown },
+) {
+  componentPerformance?.recordMark("query_end");
+  componentPerformance?.finish(
+    result.error != null
+      ? { result: "failure", error: "query" }
+      : { result: "success" },
+  );
 }
 
 const questionReducer = (state: SdkQuestionState, next: SdkQuestionState) => ({

@@ -2,11 +2,9 @@ import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link/Link";
-import { DataStudioBreadcrumbs } from "metabase/data-studio/common/components/DataStudioBreadcrumbs";
-import { PaneHeader } from "metabase/data-studio/common/components/PaneHeader";
-import { useCollectionPath } from "metabase/data-studio/common/hooks/use-collection-path/useCollectionPath";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
-import { useSelector } from "metabase/redux";
+import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
+import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
+import { useCollectionPath } from "metabase/common/data-studio/hooks/use-collection-path/useCollectionPath";
 import type { StackProps } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Transform } from "metabase-types/api";
@@ -19,7 +17,6 @@ type TransformHeaderProps = {
   actions?: ReactNode;
   hasMenu?: boolean;
   isEditMode?: boolean;
-  readOnly?: boolean;
   transform: Transform;
 } & Omit<StackProps, "title">;
 
@@ -28,12 +25,8 @@ export function TransformHeader({
   actions,
   hasMenu = true,
   isEditMode = false,
-  readOnly,
   ...restProps
 }: TransformHeaderProps) {
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
   const { path, isLoadingPath } = useCollectionPath({
     collectionId: transform.collection_id,
     namespace: "transforms",
@@ -41,22 +34,15 @@ export function TransformHeader({
 
   return (
     <PaneHeader
-      title={<TransformNameInput transform={transform} readOnly={readOnly} />}
+      title={<TransformNameInput transform={transform} />}
       icon="transform"
-      menu={
-        hasMenu && (
-          <TransformMoreMenu
-            readOnly={readOnly || isRemoteSyncReadOnly}
-            transform={transform}
-          />
-        )
-      }
+      menu={hasMenu && <TransformMoreMenu transform={transform} />}
       tabs={!isEditMode && <TransformTabs transform={transform} />}
       actions={actions}
       data-testid="transforms-header"
       breadcrumbs={
         <DataStudioBreadcrumbs loading={isLoadingPath}>
-          <Link to={Urls.transformList()}>{t`Transforms`}</Link>
+          <Link to={Urls.transformList()}>{t`Data transformation`}</Link>
           {path?.map((folder) => (
             <Link
               key={folder.id}
@@ -68,7 +54,6 @@ export function TransformHeader({
           {transform.name}
         </DataStudioBreadcrumbs>
       }
-      showMetabotButton
       {...restProps}
     />
   );

@@ -13,6 +13,11 @@ on:
         required: true
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       version:
         description: 'Metabase version (e.g. v0.46.3)'
         type: string
@@ -26,15 +31,23 @@ permissions:
   id-token: write
   contents: write
   checks: write
-  issues: write
   actions: read
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: tag-for-release.yml
+      map: ${{ inputs.runner-map }}
+
   start-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - start-message'] }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             release
@@ -51,7 +64,6 @@ jobs:
             const { sendPreReleaseMessage } = require('${{ github.workspace }}/release/dist/index.cjs');
 
             await sendPreReleaseMessage({
-              github,
               owner: context.repo.owner,
               repo: context.repo.repo,
               version: '${{ inputs.version }}',
@@ -60,9 +72,27 @@ jobs:
               userName: '${{ github.actor }}',
               channelName: '${{ vars.SLACK_RELEASE_CHANNEL }}',
             }).catch(console.error);
+      - name: Write job summary
+        if: always()
+        uses: actions/github-script@v9
+        with:
+          script: | # js
+            const { owner, repo } = context.repo;
+            const commit = '${{ inputs.commit }}';
+            const version = '${{ inputs.version }}';
+
+            await core.summary
+              .addHeading(`🚀 ${version} Release Overview`)
+              .addList([
+                `Version: ${version}`,
+                `Release commit: <a href="https://github.com/${owner}/${repo}/commit/${commit}">${commit.slice(0, 7)}</a>`,
+                `Started by: @${{ github.actor }}`,
+              ])
+              .write();
 
   check-version:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - check-version'] }}
     timeout-minutes: 10
     outputs:
       ee: ${{ fromJson(steps.canonical_version.outputs.result).ee }}
@@ -75,7 +105,7 @@ jobs:
         echo "It must start with either 'v0.' or 'v1.'."
         echo "Please, try again."
         exit 1
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         sparse-checkout: |
           release
@@ -114,11 +144,12 @@ jobs:
           return versions;
 
   check-commit:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - check-commit'] }}
     timeout-minutes: 10
     steps:
     - name: Check out the code to verify the release branch
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0  # IMPORTANT! to get all the branches
         sparse-checkout: |
@@ -140,44 +171,14 @@ jobs:
       run: |
         RELEASE_BRANCH=${{ steps.release_branch.outputs.result }}
         git checkout $RELEASE_BRANCH
-        git branch --contains ${{ inputs.commit }} | grep -q $RELEASE_BRANCH \
-          && echo "Commit found in correct release branch" \
+        (git branch --contains ${{ inputs.commit }} | grep -q $RELEASE_BRANCH \
+          && echo "Commit found in correct release branch") \
           || (echo "Commit not found in correct release branch" && exit 1)
         git checkout -
 
-  trigger-milestone-check:
-    # Posts a Slack FYI about issues that still need review for this release.
-    # Informational only — nothing depends on it, so it never blocks the release.
-    needs: [check-version, check-commit]
-    permissions:
-      contents: read
-      issues: read
-    uses: ./.github/workflows/release-milestone-check.yml
-    secrets: inherit
-    with:
-      version: ${{ inputs.version }}
-      commit: ${{ inputs.commit }}
-
-  manage-milestones:
-    # Close the milestone we're about to ship and open the next one BEFORE tagging,
-    # so any PRs that merge while the release is in flight are tagged with the next
-    # milestone (not the one about to be released).
-    #
-    # Sequenced after trigger-milestone-check so that the check sees the milestone
-    # in its open state. milestone-check is informational and must never block, so
-    # we run regardless of its outcome; only preflight failures suppress this.
-    needs: [check-version, check-commit, trigger-milestone-check]
-    if: ${{ !cancelled() && needs.check-version.result == 'success' && needs.check-commit.result == 'success' }}
-    permissions:
-      contents: read
-      issues: write
-    uses: ./.github/workflows/release-milestone-manage.yml
-    with:
-      version: ${{ inputs.version }}
-
   tag-uberjar-for-release:
-    needs: [check-version, check-commit]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [check-version, check-commit, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - tag-uberjar-for-release'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -185,7 +186,7 @@ jobs:
     env:
       INTERACTIVE: false
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         sparse-checkout: .github
     - name: Get correct version number
@@ -196,12 +197,12 @@ jobs:
           version='${{ needs.check-version.outputs.oss }}'
         fi
 
-        echo "VERSION=$version" >> $GITHUB_ENV
+        echo "VERSION=$version" >> "$GITHUB_ENV"
     - name: Setup Java
       uses: actions/setup-java@v5.2.0
       with:
         distribution: 'temurin'
-        java-version: 21
+        java-version: 25
 
     - name: Retrieve test build uberjar artifact for ${{ matrix.edition }}
       uses: ./.github/actions/fetch-artifact
@@ -215,9 +216,9 @@ jobs:
         echo "Old version.properties:"
         cat version.properties
         sed -i "s/^tag=.*/tag=$VERSION/" version.properties
-        echo "\n\nNew version.properties:"
+        printf "\n\nNew version.properties:"
         cat version.properties
-        echo "\n\nUpdating metabase.jar with new version.properties"
+        printf "\n\nUpdating metabase.jar with new version.properties"
         jar uf metabase.jar version.properties
 
     - name: Store commit's SHA-1 hash
@@ -236,8 +237,8 @@ jobs:
           ./SHA256.sum
 
   upload-to-cloud:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: tag-uberjar-for-release
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - upload-to-cloud'] }}
+    needs: [tag-uberjar-for-release, runners]
     timeout-minutes: 15
     steps:
     - name: Configure AWS credentials
@@ -245,7 +246,7 @@ jobs:
       with:
         role-to-assume: ${{ secrets.CI_RELEASE_IAM_ROLE }}
         aws-region: ${{ vars.AWS_REGION }}
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         sparse-checkout: .github
     - name: Retrieve release ee uberjar artifact
@@ -274,18 +275,36 @@ jobs:
         AWS_S3_CLOUD_DEPLOY_BUCKET: ${{ secrets.AWS_S3_CLOUD_DEPLOY_BUCKET }}
   run-pre-release-tests:
     name: Run pre-release tests for ${{ inputs.version }}
-    needs: tag-uberjar-for-release
+    needs: [tag-uberjar-for-release, runners]
     uses: ./.github/workflows/pre-release.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       commit: ${{ inputs.commit }}
       version: ${{ inputs.version }}
 
-  auto-publish-release:
-    name: Auto-publish release ${{ inputs.version }}
-    needs: run-pre-release-tests
-    uses: ./.github/workflows/release.yml
-    secrets: inherit
-    with:
-      version: ${{ inputs.version }}
-      commit: ${{ inputs.commit }}
+  notify-failure:
+    needs:
+      - runners
+      - start-message
+      - check-version
+      - check-commit
+      - tag-uberjar-for-release
+      - upload-to-cloud
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - notify-failure'] }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            release
+            .github
+      - name: Send release failure message
+        uses: ./.github/actions/notify-release-failure
+        with:
+          title: Tagging
+          version: ${{ inputs.version }}
+          needs: ${{ toJSON(needs) }}
+          slack-channel: ${{ vars.SLACK_RELEASE_CHANNEL }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}

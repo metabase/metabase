@@ -1,8 +1,8 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.metrics-test
+(ns metabase.query-processor.middleware.metrics-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.metrics-test]}}}}}}
   (:require
    [clojure.set :as set]
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer :all]
    [java-time.api :as t]
    [mb.hawk.assert-exprs.approximately-equal :as =?]
    [medley.core :as m]
@@ -19,12 +19,19 @@
    [metabase.lib.util :as lib.util]
    [metabase.query-processor.middleware.fetch-source-query :as fetch-source-query]
    [metabase.query-processor.middleware.metrics :as metrics]
+   ;; binds mock metadata providers via the ambient store, which the code under test reads
+   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]))
 
+(set! *warn-on-reflection* true)
+
 ;;; TODO (Cam 7/18/25) -- update the tests in this namespace to use mock metadata providers instead of with-temp
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private counter (atom 2000))
 
@@ -167,6 +174,17 @@
                        :aggregation [[:avg {} [:field {} (meta/id :products :rating)]]]}]}
             (adjust query)))))
 
+(deftest ^:parallel metric-with-name-override-test
+  (testing "name from the metric clause options is preserved (GHY-4517) so later stages can reference the column"
+    (let [[source-metric mp] (mock-metric)
+          query (-> (lib/query mp (meta/table-metadata :products))
+                    (lib/aggregate (lib.options/update-options (lib/ref (lib.metadata/metric mp (:id source-metric)))
+                                                               assoc :name "avg_rating")))]
+      (is (=? {:stages [{:aggregation [[:avg {:name "avg_rating"} some?]]}]}
+              (adjust query)))
+      (is (= ["avg_rating"]
+             (map :name (lib/returned-columns (adjust query))))))))
+
 (deftest ^:parallel adjust-aggregation-metric-ref-test
   (let [[source-metric mp] (mock-metric)
         query (-> (lib/query mp (meta/table-metadata :products))
@@ -186,12 +204,11 @@
       (is (=?
            {:stages [{:source-table (meta/id :orders)
                       :joins [{:stages [{:source-table (meta/id :products)}]}]
-                      :aggregation [[:sum {} [:case {}
-                                              [[[:= {}
-                                                 [:field {} (meta/id :products :category)]
-                                                 [:value {} "Gadget"]]
-                                                1]]
-                                              0]]]}]}
+                      :aggregation [[:count {} [:case {}
+                                                [[[:= {}
+                                                   [:field {} (meta/id :products :category)]
+                                                   [:value {} "Gadget"]]
+                                                  1]]]]]}]}
            (adjust query)))
       (testing "With an explicit product join in consumer query"
         (is (=?
@@ -199,12 +216,11 @@
                         :joins [{:stages [{:source-table (meta/id :products)}]}
                                 {:stages [{:source-table (meta/id :products)}]}]
                         :filters [[:= {} [:field {} (meta/id :products :title)] "foobar"]]
-                        :aggregation [[:sum {} [:case {}
-                                                [[[:= {}
-                                                   [:field {} (meta/id :products :category)]
-                                                   [:value {} "Gadget"]]
-                                                  1]]
-                                                0]]]}]}
+                        :aggregation [[:count {} [:case {}
+                                                  [[[:= {}
+                                                     [:field {} (meta/id :products :category)]
+                                                     [:value {} "Gadget"]]
+                                                    1]]]]]}]}
              (adjust (as-> (lib/query mp (meta/table-metadata :orders)) $q
                        (lib/join $q (meta/table-metadata :products))
                        (lib/filter $q (lib/= (m/find-first (comp #{(meta/id :products :title)} :id) (lib/filterable-columns $q))
@@ -215,12 +231,11 @@
              {:stages [{:source-table (meta/id :orders)
                         :joins [{:stages [{:source-table (meta/id :products)}]}]
                         :filters [[:= {} [:field {} (meta/id :products :title)] "foobar"]]
-                        :aggregation [[:sum {} [:case {}
-                                                [[[:= {}
-                                                   [:field {} (meta/id :products :category)]
-                                                   [:value {} "Gadget"]]
-                                                  1]]
-                                                0]]]}]}
+                        :aggregation [[:count {} [:case {}
+                                                  [[[:= {}
+                                                     [:field {} (meta/id :products :category)]
+                                                     [:value {} "Gadget"]]
+                                                    1]]]]]}]}
              (adjust (as-> (lib/query mp (meta/table-metadata :orders)) $q
                        (lib/filter $q (lib/= (m/find-first (comp #{(meta/id :products :title)} :id) (lib/filterable-columns $q))
                                              "foobar"))
@@ -242,14 +257,16 @@
                   (lib/aggregate (lib.options/ensure-uuid [:metric {} (:id second-metric)])))]
     (is (=? {:stages [{:source-table (meta/id :orders)
                        :joins [{:stages [{:source-table (meta/id :products)}]}]
-                       :aggregation [[:sum {} [:case {}
-                                               [[[:= {} [:field {} (meta/id :products :category)] [:value {} "Gadget"]]
-                                                 1]]
-                                               0]]
-                                     [:sum {} [:case {}
-                                               [[[:= {} [:field {} (meta/id :products :title)] [:value {} "Title"]]
-                                                 1]]
-                                               0]]]}]}
+                       :aggregation [[:count {} [:case {}
+                                                 [[[:= {}
+                                                    [:field {} (meta/id :products :category)]
+                                                    [:value {} "Gadget"]]
+                                                   1]]]]
+                                     [:count {} [:case {}
+                                                 [[[:= {}
+                                                    [:field {} (meta/id :products :title)]
+                                                    [:value {} "Title"]]
+                                                   1]]]]]}]}
             (adjust query)))))
 
 (deftest ^:parallel adjust-aggregation-metric-ordering-test
@@ -319,6 +336,25 @@
                                     [[#_some? [:= {} [:expression {} "qux_2"] [:expression {} "foobar_2"]]
                                       [:field {} (meta/id :products :rating)]]]]]]}]}
          (adjust query)))))
+
+(deftest ^:parallel metric-defined-as-ratio-of-metrics-test
+  (testing "a metric defined as a custom-named ratio of two different metric refs expands both nested :metric clauses and executes (#30574)"
+    (let [base-mp      (mt/metadata-provider)
+          ;; Two DIFFERENT metrics so the ratio is discriminating: if both refs collapsed to the same
+          ;; underlying aggregation the result would be 1.0 and tell us nothing about what was expanded.
+          count-q      (-> (lib/query base-mp (lib.metadata/table base-mp (mt/id :products)))
+                           (lib/aggregate (lib/count)))
+          [m-count mp] (mock-metric base-mp count-q {:name "Count metric", :database-id (mt/id)})
+          sum-q        (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                           (lib/aggregate (lib/sum (lib.metadata/field mp (mt/id :products :rating)))))
+          [m-sum mp]   (mock-metric mp sum-q {:name "Sum metric", :database-id (mt/id)})
+          m2-query     (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                           (lib/aggregate (-> (lib// (lib.metadata/metric mp (:id m-count)) (lib.metadata/metric mp (:id m-sum)))
+                                              (lib/with-expression-name "X"))))
+          [m2 mp]      (mock-metric mp m2-query {:name "M2", :database-id (mt/id)})
+          query        (lib/query mp (lib.metadata/card mp (:id m2)))]
+      ;; count(products)=200 / sum(rating)=694.3 = 0.2881 (rounded), i.e. clearly not 1.0.
+      (is (= [[0.2881]] (mt/formatted-rows [4.0] (qp/process-query query)))))))
 
 (deftest ^:parallel adjust-filter-test
   (let [[source-metric mp] (mock-metric (lib/filter (basic-metric-query) (lib/> (meta/field-metadata :products :price) 1)))
@@ -504,7 +540,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :name          "new_metric"
                                 :type          :metric}]})
@@ -520,7 +556,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :name          "new_metric"
                                 :type          :metric}]})
@@ -538,7 +574,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :name          "new_metric"
                                 :type          :metric}]})
@@ -559,7 +595,7 @@
                        (lib.tu/mock-metadata-provider
                         $mp
                         {:cards [{:id            1
-                                  :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                  :dataset-query source-query
                                   :database-id   (mt/id)
                                   :name          "new_metric"
                                   :type          :metric}]})
@@ -584,7 +620,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :table-id      (mt/id :products)
                                 :name          "new_metric"
@@ -593,8 +629,7 @@
                                {:id            2
                                 :dataset-query (-> source-query
                                                    lib/append-stage
-                                                   (lib/aggregate (lib/count))
-                                                   lib.convert/->legacy-MBQL)
+                                                   (lib/aggregate (lib/count)))
                                 :database-id   (mt/id)
                                 :table-id      (mt/id :products)
                                 :name          "new_metric"
@@ -611,7 +646,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :name          "new_metric"
                                 :type          :metric}]})
@@ -622,17 +657,29 @@
 (deftest ^:parallel default-metric-names-test
   (let [[source-metric mp] (mock-metric)]
     (is (=?
-         {:stages [{:aggregation [[:avg {:display-name (symbol "nil #_\"key is not present.\""), :name "avg"} some?]]}]}
+         {:stages [{:aggregation [[:avg {:display-name "Mock Metric", :name "avg"} some?]]}]}
          (adjust (-> (lib/query mp (meta/table-metadata :products))
                      (lib/aggregate (lib.metadata/metric mp (:id source-metric)))))))))
 
-(deftest ^:parallel include-source-names-test
-  (let [[source-metric mp] (mock-metric (-> (basic-metric-query)
-                                            (add-aggregation-options {:display-name "My cool metric" :name "Named Metric"})))]
-    (is (=?
-         {:stages [{:aggregation [[:avg {:display-name "My cool metric" :name "Named Metric"} some?]]}]}
-         (adjust (-> (lib/query mp (meta/table-metadata :products))
-                     (lib/aggregate (lib.metadata/metric mp (:id source-metric)))))))))
+(deftest ^:parallel metric-name-overrides-inner-display-name-test
+  (testing "Result column should use the metric card's name, not the inner aggregation's display-name (#58307)"
+    (let [[source-metric mp] (mock-metric (-> (basic-metric-query)
+                                              (add-aggregation-options {:display-name "My cool metric" :name "Named Metric"})))]
+      (is (=?
+           {:stages [{:aggregation [[:avg {:display-name "Mock Metric" :name "Named Metric"} some?]]}]}
+           (adjust (-> (lib/query mp (meta/table-metadata :products))
+                       (lib/aggregate (lib.metadata/metric mp (:id source-metric))))))))))
+
+(deftest ^:parallel metric-name-in-returned-columns-test
+  (testing "Returned column display-name should match the metric card name (#58307)"
+    (let [[source-metric mp] (mock-metric meta/metadata-provider
+                                          (-> (basic-metric-query)
+                                              (add-aggregation-options {:display-name "total_price_no_tax_no_discount"}))
+                                          {:name "total_price_no_tax_no_discount_metric"})
+          query (-> (lib/query mp (meta/table-metadata :products))
+                    (lib/aggregate (lib.metadata/metric mp (:id source-metric))))]
+      (is (= "total_price_no_tax_no_discount_metric"
+             (-> query adjust lib/returned-columns last :display-name))))))
 
 (deftest ^:parallel override-source-names-test
   (let [[source-metric mp] (mock-metric (-> (basic-metric-query)
@@ -680,44 +727,43 @@
                                               (add-aggregation-options {:display-name "My Cool Aggregation"})))
           before {:source-table (meta/id :venues)
                   :aggregation  [[:metric (:id source-metric)]]}
+          ;; the stage that `before` becomes once the metric is expanded
           after {:source-table (meta/id :venues)
-                 :aggregation  [[:aggregation-options
-                                 [:sum [:case [[[:= [:field (meta/id :venues :name) {}] [:value "abc" {}]]
-                                                [:field (meta/id :venues :price) {}]]]]]
-                                 {:display-name "My Cool Aggregation"}]]}
+                 :aggregation  [[:sum
+                                 {:display-name "Mock Metric"}
+                                 [:case
+                                  {}
+                                  [[[:= {} [:field {} (meta/id :venues :name)] [:value {} "abc"]]
+                                    [:field {} (meta/id :venues :price)]]]]]]}
           expand-macros (fn [mbql-query]
-                          (lib.convert/->legacy-MBQL (adjust (lib/query mp (lib.convert/->mbql5 mbql-query)))))]
-      (comment
-        (testing "nested 1 level"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query after})
-                  (expand-macros (lib.tu.macros/mbql-query nil
-                                   {:source-query before})))))
-        (testing "nested 2 levels"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query {:source-query after}})
-                  (expand-macros
-                   (lib.tu.macros/mbql-query nil
-                     {:source-query {:source-query before}})))))
-        (testing "nested 3 levels"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query {:source-query {:source-query after}}})
-                  (expand-macros
-                   (lib.tu.macros/mbql-query nil
-                     {:source-query {:source-query {:source-query before}}}))))))
-      (testing "inside :source-query inside :joins"
-        (is (=? (lib.tu.macros/mbql-query checkins
-                  {:joins [{:condition    [:= [:field (meta/id :checkins :id) nil] 2]
-                            :source-query after}]})
+                          (adjust (lib/query mp (lib.convert/->mbql5 mbql-query))))]
+      (testing "nested 1 level"
+        (is (=? {:stages [after {}]}
+                (expand-macros (lib.tu.macros/mbql-query nil
+                                 {:source-query before})))))
+      (testing "nested 2 levels"
+        (is (=? {:stages [after {} {}]}
+                (expand-macros
+                 (lib.tu.macros/mbql-query nil
+                   {:source-query {:source-query before}})))))
+      (testing "nested 3 levels"
+        (is (=? {:stages [after {} {} {}]}
+                (expand-macros
+                 (lib.tu.macros/mbql-query nil
+                   {:source-query {:source-query {:source-query before}}})))))
+      (testing "inside a stage inside :joins"
+        (is (=? {:stages [{:source-table (meta/id :checkins)
+                           :joins        [{:conditions [[:= {} [:field {} (meta/id :checkins :id)] 2]]
+                                           :stages     [after]}]}]}
                 (expand-macros
                  (lib.tu.macros/mbql-query checkins
                    {:joins [{:condition    [:= [:field (meta/id :checkins :id) nil] 2]
                              :source-query before}]})))))
-      (testing "inside :joins inside :source-query"
-        (is (=? (lib.tu.macros/mbql-query nil
-                  {:source-query {:source-table (meta/id :checkins)
-                                  :joins        [{:condition    [:= [:field (meta/id :checkins :venue-id) nil] 2]
-                                                  :source-query after}]}})
+      (testing "inside :joins inside an earlier stage"
+        (is (=? {:stages [{:source-table (meta/id :checkins)
+                           :joins        [{:conditions [[:= {} [:field {} (meta/id :checkins :venue-id)] 2]]
+                                           :stages     [after]}]}
+                          {}]}
                 (expand-macros (lib.tu.macros/mbql-query nil
                                  {:source-query {:source-table (meta/id :checkins)
                                                  :joins
@@ -771,11 +817,10 @@
                                         [:case {}
                                          [[[:< {} [:field {} "RATING"] [:value {} 5]]
                                            [:field {} "RATING"]]]]]
-                                       [:sum {:name "count"}
+                                       [:count {:name "count"}
                                         [:case {}
                                          [[[:> {} [:field {} "RATING"] [:value {} 3]]
-                                           1]]
-                                         0]]]}]}
+                                           1]]]]]}]}
               (adjust query))))))
 
 (deftest ^:parallel model-based-metric-with-implicit-join-test
@@ -785,7 +830,7 @@
                        (lib.tu/mock-metadata-provider
                         $mp
                         {:cards [{:id            1
-                                  :dataset-query (lib.convert/->legacy-MBQL model-query)
+                                  :dataset-query model-query
                                   :database-id   (mt/id)
                                   :name          "Orders model"
                                   :type          :model}]})
@@ -796,8 +841,7 @@
                                   (as-> (lib/query $mp (lib.metadata/card $mp 1)) $q
                                     (lib/breakout $q (m/find-first (comp #{"Category"} :display-name)
                                                                    (lib/breakoutable-columns $q)))
-                                    (lib/aggregate $q (lib/count))
-                                    (lib.convert/->legacy-MBQL $q))
+                                    (lib/aggregate $q (lib/count)))
                                   :database-id (mt/id)
                                   :name        "Orders model metric"
                                   :type        :metric}]}))
@@ -821,7 +865,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL metric-query)
+                                :dataset-query metric-query
                                 :database-id   (mt/id)
                                 :name          "Orders Total Sum metric"
                                 :type          :metric}]})
@@ -836,7 +880,7 @@
         mp            (lib.tu/mock-metadata-provider
                        mp
                        {:cards [{:id            1
-                                 :dataset-query (lib.convert/->legacy-MBQL metric-query)
+                                 :dataset-query metric-query
                                  :database-id   (mt/id)
                                  :name          "Orders Total Sum metric"
                                  :type          :metric}]})
@@ -854,6 +898,35 @@
              [u.date/temporal-str->iso8601-str int]
              (mt/rows (qp/process-query query)))))))
 
+(deftest ^:parallel metric-card-with-field-filter-parameter-test
+  (testing "a mapped field-filter parameter narrows a metric card's result via an implicit join, matching an explicit filter"
+    (let [mp0         (mt/metadata-provider)
+          [metric mp] (mock-metric mp0
+                                   (-> (lib/query mp0 (lib.metadata/table mp0 (mt/id :orders)))
+                                       (lib/aggregate (lib/count)))
+                                   {:name "Orders, Count", :database-id (mt/id)})
+          metric-id   (:id metric)]
+      (qp.store/with-metadata-provider mp
+        (let [orders-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+              ;; products.category reached from orders via the product_id FK (an implicit join)
+              category-col (m/find-first #(and (= (mt/id :products :category) (:id %))
+                                               (= (mt/id :orders :product_id) (:fk-field-id %)))
+                                         (lib/visible-columns orders-query))
+              metric-agg   (lib.metadata/metric mp metric-id)
+              param-query  (-> orders-query
+                               (lib/aggregate metric-agg)
+                               (assoc :parameters
+                                      [{:type   :string/=
+                                        :target [:dimension (lib.convert/->legacy-MBQL-ref (lib/ref category-col))]
+                                        :value  ["Gadget"]}]))
+              filter-query (-> orders-query
+                               (lib/aggregate metric-agg)
+                               (lib/filter (lib/= category-col "Gadget")))
+              param-rows   (mt/rows (qp/process-query param-query))]
+          (is (seq param-rows))
+          (is (= (mt/rows (qp/process-query filter-query))
+                 param-rows)))))))
+
 (deftest ^:parallel metric-in-offset-test
   (let [mp            (mt/metadata-provider)
         metric-query  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
@@ -861,7 +934,7 @@
         mp            (lib.tu/mock-metadata-provider
                        mp
                        {:cards [{:id            1
-                                 :dataset-query (lib.convert/->legacy-MBQL metric-query)
+                                 :dataset-query metric-query
                                  :database-id   (mt/id)
                                  :name          "Orders, Count"
                                  :type          :metric}]})
@@ -919,7 +992,7 @@
           mp           (lib.tu/mock-metadata-provider
                         mp
                         {:cards [{:id            1
-                                  :dataset-query (lib.convert/->legacy-MBQL metric-query)
+                                  :dataset-query metric-query
                                   :database-id   (mt/id)
                                   :name          "Orders, Count"
                                   :type          :metric}]})
@@ -1014,7 +1087,7 @@
 
 (defmethod driver/database-supports? [:starburst :test/inaccurate-approx-percentile] [_ _ _] true)
 
-(deftest ^:parallel metric-comparison-test
+(deftest ^:parallel ^:mb/driver-tests metric-comparison-test
   (doseq [{:keys [feature operator aggregate]} tested-aggregations]
     (mt/test-drivers (if (some? feature)
                        (mt/normal-drivers-with-feature feature)
@@ -1058,7 +1131,7 @@
                              0.01)))
                       results-combined)))))))
 
-(deftest ^:parallel next-stage-reference-test
+(deftest ^:parallel ^:mb/driver-tests next-stage-reference-test
   (doseq [{:keys [feature operator aggregate]} tested-aggregations]
     (mt/test-drivers (if (some? feature)
                        (mt/normal-drivers-with-feature feature)
@@ -1090,7 +1163,7 @@
           (is (=? {:status :completed}
                   (qp/process-query query))))))))
 
-(deftest ^:parallel metrics-with-conflicting-filters-produce-meaningful-result-test
+(deftest ^:parallel ^:mb/driver-tests metrics-with-conflicting-filters-produce-meaningful-result-test
   (let [mp       (mt/metadata-provider)
         filter   #(lib/filter %1 (%2 (m/find-first (comp #{"Created At"} :display-name)
                                                    (lib/filterable-columns %1))
@@ -1133,3 +1206,79 @@
                  (disj (descendants @lib.hierarchy/hierarchy :metabase.lib.schema.aggregation/aggregation-clause-tag)
                        :aggregation :metric :measure :offset)
                  (set (map :operator tested-aggregations)))))))
+
+(def ^:private count-aggregations
+  "The aggregations that count, each with the driver feature it needs, if any."
+  [{:operator :count, :count-fn lib/count}
+   {:operator :cum-count, :count-fn lib/cum-count, :feature :window-functions/cumulative}])
+
+(defn- metric-rows-by-year
+  "The values of `metric-ids`, one row per year of the test data's orders (2016 to 2020), for a query on orders that
+  references them."
+  [mp metric-ids]
+  (let [created-at (lib.metadata/field mp (mt/id :orders :created_at))
+        query      (reduce (fn [query metric-id]
+                             (lib/aggregate query (lib.metadata/metric mp metric-id)))
+                           (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                               (lib/breakout (lib/with-temporal-bucket created-at :year)))
+                           metric-ids)]
+    (map rest (mt/formatted-rows (into [identity] (map (constantly int)) metric-ids)
+                                 (qp/process-query query)))))
+
+(deftest ^:parallel ^:mb/driver-tests filtered-metric-count-of-column-test
+  (testing "A referenced metric with a filter counts the non-NULL values of the column it counts, not the rows (#88988)"
+    (doseq [{:keys [operator count-fn feature]} count-aggregations]
+      (mt/test-drivers (if feature
+                         (mt/normal-drivers-with-feature feature)
+                         (mt/normal-drivers))
+        (let [mp     (mt/metadata-provider)
+              ;; most orders have no discount
+              metric (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :total)) 100))
+                         (lib/aggregate (count-fn (lib.metadata/field mp (mt/id :orders :discount)))))
+              mp     (lib.tu/mock-metadata-provider
+                      mp
+                      {:cards [{:id 1, :type :metric, :dataset-query metric}]})]
+          (testing operator
+            (is (= (case operator
+                     :count     [[0] [2] [226] [241] [78]]
+                     :cum-count [[0] [2] [228] [469] [547]])
+                   (metric-rows-by-year mp [1])))))))))
+
+(deftest ^:parallel ^:mb/driver-tests count-metric-filtered-twice-test
+  (testing "A count metric is 0, not NULL, where no row passes, also when another metric adds a filter to it (#88989)"
+    (doseq [{:keys [operator count-fn feature]} count-aggregations]
+      (mt/test-drivers (if feature
+                         (mt/normal-drivers-with-feature feature)
+                         (mt/normal-drivers))
+        (let [mp           (mt/metadata-provider)
+              orders       (lib.metadata/table mp (mt/id :orders))
+              has-quantity #(lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 0)
+              recent       #(lib/>= (lib.metadata/field mp (mt/id :orders :created_at)) "2019-01-01")
+              mp           (lib.tu/mock-metadata-provider
+                            mp
+                            {:cards [{:id            1
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (has-quantity))
+                                                         (lib/aggregate (count-fn)))}]})
+              mp           (lib.tu/mock-metadata-provider
+                            mp
+                            {:cards [;; metric 1 with a second filter
+                                     {:id            2
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (recent))
+                                                         (lib/aggregate (lib.metadata/metric mp 1)))}
+                                     ;; the same two filters on one metric
+                                     {:id            3
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (has-quantity))
+                                                         (lib/filter (recent))
+                                                         (lib/aggregate (count-fn)))}]})]
+          (testing operator
+            (is (= (case operator
+                     :count     [[0 0] [0 0] [0 0] [6551 6551] [1980 1980]]
+                     :cum-count [[0 0] [0 0] [0 0] [6551 6551] [8531 8531]])
+                   (metric-rows-by-year mp [2 3])))))))))

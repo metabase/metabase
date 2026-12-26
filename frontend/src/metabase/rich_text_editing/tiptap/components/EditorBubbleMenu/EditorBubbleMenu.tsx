@@ -1,13 +1,15 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import type { BubbleMenuOptions } from "@tiptap/extension-bubble-menu";
 import type { EditorState } from "@tiptap/pm/state";
 import type { Editor as TiptapEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
+import cx from "classnames";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { t } from "ttag";
 
-import { useForceUpdate } from "metabase/common/hooks/use-force-update";
 import { Flex } from "metabase/ui";
+import { useForceUpdate } from "metabase/utils/use-force-update";
 
 import { FormatButton } from "../FormatButton/FormatButton";
 
@@ -36,6 +38,15 @@ const DEFAULT_ALLOWED_FORMATTING: FormattingOptions = {
   link: true,
 };
 
+function getAvailableFormatting(
+  editor: TiptapEditor,
+  allowedFormatting: FormattingOptions,
+): FormattingOptions {
+  return editor.isActive("codeBlock")
+    ? { code_block: allowedFormatting.code_block }
+    : allowedFormatting;
+}
+
 interface EditorBubbleMenuProps {
   editor: TiptapEditor;
   disallowedNodes: string[];
@@ -54,7 +65,9 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
   className,
 }) => {
   const forceUpdate = useForceUpdate();
+  const formatting = getAvailableFormatting(editor, allowedFormatting);
   const [initialLinkUrl, setInitialLinkUrl] = useState<string | null>(null);
+  const [contentKey, setContentKey] = useState(0);
 
   const handleLinkClick = () => {
     const existingLink = editor.getAttributes("link");
@@ -89,11 +102,15 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
 
   return (
     <BubbleMenu
-      className={className}
       editor={editor}
       options={{
-        onHide: () => setInitialLinkUrl(null),
         ...options,
+        onHide: () => {
+          setInitialLinkUrl(null);
+          //remount the content to clean up any lingering tooltips
+          setContentKey((key) => key + 1);
+          options?.onHide?.();
+        },
       }}
       shouldShow={({
         editor,
@@ -109,6 +126,14 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
         // Don't show bubble menu if nothing is selected
         const { empty } = state.selection;
         if (empty) {
+          return false;
+        }
+
+        if (
+          !Object.values(
+            getAvailableFormatting(editor, allowedFormatting),
+          ).some(Boolean)
+        ) {
           return false;
         }
 
@@ -139,9 +164,10 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
       }}
     >
       <Flex
+        key={contentKey}
         gap={4}
         p="2px"
-        className={S.bubbleMenu}
+        className={cx(S.bubbleMenu, className)}
         data-testid="document-formatting-menu"
       >
         {initialLinkUrl != null ? (
@@ -152,7 +178,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
           />
         ) : (
           <>
-            {allowedFormatting.bold && (
+            {formatting.bold && (
               <FormatButton
                 isActive={editor.isActive("bold")}
                 onClick={() => editor.chain().focus().toggleBold().run()}
@@ -160,7 +186,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 icon="text_bold"
               />
             )}
-            {allowedFormatting.italic && (
+            {formatting.italic && (
               <FormatButton
                 isActive={editor.isActive("italic")}
                 onClick={() => editor.chain().focus().toggleItalic().run()}
@@ -168,7 +194,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 icon="text_italic"
               />
             )}
-            {allowedFormatting.strikethrough && (
+            {formatting.strikethrough && (
               <FormatButton
                 isActive={editor.isActive("strike")}
                 onClick={() => editor.chain().focus().toggleStrike().run()}
@@ -176,7 +202,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 icon="text_strike"
               />
             )}
-            {allowedFormatting.inline_code && (
+            {formatting.inline_code && (
               <FormatButton
                 isActive={editor.isActive("code")}
                 onClick={() => editor.chain().focus().toggleCode().run()}
@@ -184,7 +210,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 icon="format_code"
               />
             )}
-            {allowedFormatting.link && (
+            {formatting.link && (
               <FormatButton
                 isActive={initialLinkUrl != null || editor.isActive("link")}
                 onClick={handleLinkClick}
@@ -192,7 +218,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 icon="link"
               />
             )}
-            {allowedFormatting.h1 && (
+            {formatting.h1 && (
               <FormatButton
                 isActive={editor.isActive("heading", { level: 1 })}
                 onClick={() =>
@@ -202,7 +228,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 text="H1"
               />
             )}
-            {allowedFormatting.h2 && (
+            {formatting.h2 && (
               <FormatButton
                 isActive={editor.isActive("heading", { level: 2 })}
                 onClick={() =>
@@ -212,7 +238,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 text="H2"
               />
             )}
-            {allowedFormatting.h3 && (
+            {formatting.h3 && (
               <FormatButton
                 isActive={editor.isActive("heading", { level: 3 })}
                 onClick={() =>
@@ -222,7 +248,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 text="H3"
               />
             )}
-            {allowedFormatting.list && (
+            {formatting.list && (
               <FormatButton
                 isActive={editor.isActive("bulletList")}
                 onClick={() => editor.chain().focus().toggleBulletList().run()}
@@ -230,7 +256,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 icon="list"
               />
             )}
-            {allowedFormatting.ordered_list && (
+            {formatting.ordered_list && (
               <FormatButton
                 isActive={editor.isActive("orderedList")}
                 onClick={() => editor.chain().focus().toggleOrderedList().run()}
@@ -238,7 +264,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 icon="ordered_list"
               />
             )}
-            {allowedFormatting.quote && (
+            {formatting.quote && (
               <FormatButton
                 isActive={editor.isActive("blockquote")}
                 onClick={() => editor.chain().focus().toggleBlockquote().run()}
@@ -246,7 +272,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
                 icon="quote"
               />
             )}
-            {allowedFormatting.code_block && (
+            {formatting.code_block && (
               <FormatButton
                 isActive={editor.isActive("codeBlock")}
                 onClick={() => editor.chain().focus().toggleCodeBlock().run()}

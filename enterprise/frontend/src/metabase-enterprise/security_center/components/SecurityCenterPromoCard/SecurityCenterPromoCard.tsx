@@ -1,16 +1,13 @@
+import { skipToken } from "@reduxjs/toolkit/query/react";
 import { useCallback, useState } from "react";
 import { t } from "ttag";
 
-import {
-  useGetChannelInfoQuery,
-  useListSecurityAdvisoriesQuery,
-} from "metabase/api";
-import { useSetting } from "metabase/common/hooks";
-import { getPlan } from "metabase/common/utils/plan";
+import { useGetChannelInfoQuery } from "metabase/api";
+import { getUserIsAdmin } from "metabase/current-user";
 import { NavbarPromoCard } from "metabase/nav/components/NavbarPromoCard";
+import { useSelector } from "metabase/redux";
 import { Icon } from "metabase/ui";
-
-import { isAffected } from "../../utils";
+import * as Urls from "metabase/urls";
 
 const DISMISSED_KEY = "security-center-promo-dismissed";
 
@@ -28,19 +25,17 @@ function useDismissed() {
 }
 
 export function SecurityCenterPromoCard() {
-  const tokenFeatures = useSetting("token-features");
-  const plan = getPlan(tokenFeatures);
+  const isAdmin = useSelector(getUserIsAdmin);
   const { data: channelInfo, isLoading: isChannelInfoLoading } =
-    useGetChannelInfoQuery();
-  const { data: advisoriesResponse, isLoading: isAdvisoriesLoading } =
-    useListSecurityAdvisoriesQuery();
+    useGetChannelInfoQuery(isAdmin ? undefined : skipToken);
   const { dismissed, dismiss } = useDismissed();
 
-  if (plan !== "pro-self-hosted") {
+  // The promo links to /admin/security-center, so only admins should see it.
+  if (!isAdmin) {
     return null;
   }
 
-  if (isChannelInfoLoading || isAdvisoriesLoading) {
+  if (isChannelInfoLoading) {
     return null;
   }
 
@@ -48,14 +43,6 @@ export function SecurityCenterPromoCard() {
   const hasSlack = !!channelInfo?.channels?.slack?.configured;
 
   if (hasEmail || hasSlack) {
-    return null;
-  }
-
-  const advisories = advisoriesResponse?.advisories ?? [];
-  const hasActiveAdvisory = advisories.some(isAffected);
-
-  // Active advisories are shown in the red top-of-page banner instead.
-  if (hasActiveAdvisory) {
     return null;
   }
 
@@ -70,14 +57,14 @@ export function SecurityCenterPromoCard() {
           name="shield_stroke"
           height={24}
           width={24}
-          style={{ stroke: "var(--mb-color-brand)", fill: "transparent" }}
+          style={{ stroke: "var(--mb-color-core-brand)", fill: "transparent" }}
         />
       }
       title={t`Stay safe with security alerts`}
       // eslint-disable-next-line metabase/no-literal-metabase-strings -- This only shows for admins
       body={t`Metabase's Security Center can send you alerts via email or Slack immediately about security vulnerabilities.`}
       linkText={t`Set up security alerts`}
-      linkTo="/admin/security-center?open=notifications"
+      linkTo={Urls.securityCenterNotifications()}
       onDismiss={dismiss}
     />
   );

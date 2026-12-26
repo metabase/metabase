@@ -36,6 +36,7 @@ const createTableItem = (table: Table): OmniPickerTableItem => ({
   ...table,
   name: table.display_name ?? table.name,
   database_id: table.db_id, // make the API consistent
+  is_published: table.collection != null,
   model: "table",
 });
 
@@ -55,6 +56,7 @@ const useGetDbItemListData = (
     .with({ model: "database" }, () => Number(parentItem.id))
     .with(
       { model: "schema" },
+      // Unjustified type cast. FIXME
       () => (parentItem as OmniPickerSchemaItem).database_id,
     )
     .otherwise(() => undefined);

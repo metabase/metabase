@@ -1,11 +1,11 @@
-import { dissoc } from "icepick";
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { t } from "ttag";
+import _ from "underscore";
 
-import { useGetDefaultCollectionId } from "metabase/collections/hooks";
+import { useGetDefaultCollectionId } from "metabase/common/collections/hooks";
+import { CopyCardForm } from "metabase/common/components/CopyCardForm/CopyCardForm";
 import { CopyDashboardFormConnected } from "metabase/common/components/CopyDashboardForm";
-import { useEscapeToCloseModal } from "metabase/common/hooks/use-escape-to-close-modal";
-import { DocumentCopyForm } from "metabase/documents/components/DocumentCopyForm/DocumentCopyForm";
-import { CopyCardForm } from "metabase/questions/components/CopyCardForm/CopyCardForm";
+import { DocumentCopyForm } from "metabase/common/components/DocumentCopyForm/DocumentCopyForm";
 import { Modal } from "metabase/ui";
 
 import type { CopyModalProps } from "./types";
@@ -34,20 +34,18 @@ export function CopyModal(props: CopyModalProps) {
     : resolvedObject;
 
   const initialValues = {
-    ...dissoc(resolvedObjectWithDefaultCollection, "id"),
+    ..._.omit(resolvedObjectWithDefaultCollection, "id"),
     name: resolvedObjectWithDefaultCollection.name + " - " + t`Duplicate`,
   };
 
-  useEscapeToCloseModal(onClose);
-
   return (
     <Modal
+      density="relaxed"
       title={
         title || t`Duplicate "${resolvedObjectWithDefaultCollection.name}"`
       }
       opened
       onClose={onClose}
-      closeOnEscape={false}
     >
       {entityType === "dashboards" && (
         <CopyDashboardFormConnected

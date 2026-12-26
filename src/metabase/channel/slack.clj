@@ -13,6 +13,7 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
@@ -24,6 +25,14 @@
   ;; received. This would happen if access to the Slack workspace is manually revoked via the Slack UI.
   #{"invalid_auth", "account_inactive", "token_revoked", "token_expired"})
 
+(def ^:private slack-rejected-error-codes
+  "Error codes for a request that Slack will reject again on retry."
+  ;; Each depends only on the request or the workspace setup, so a retry can't succeed (see the method docs on
+  ;; docs.slack.dev).
+  #{"not_in_channel" "missing_scope" "invalid_arguments" "invalid_channel" "posting_to_channel_denied"
+    "file_type_not_allowed"})
+
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *send-token-error-emails?*
   "Whether to send an email to all admins when an invalid or revoked token error is received in response to a Slack
   API call. Should be set to false when checking if an unsaved token is valid. (Default: `true`)"
@@ -32,12 +41,14 @@
 (defn- handle-error [body]
   (let [invalid-token?   (slack-token-error-codes (:error body))
         missing-channel? (= (:error body) "channel_not_found")
+        rejected?        (slack-rejected-error-codes (:error body))
         message          (format "Slack API error: %s" (:error body))
         error-stub       {:error-code (:error body)
                           :error-type :slack/unknown}
         error            (cond
                            invalid-token?   (assoc error-stub :error-type :slack/invalid-token)
                            missing-channel? (assoc error-stub :error-type :slack/channel-not-found)
+                           rejected?        (assoc error-stub :error-type :slack/rejected :response body)
                            :else            (assoc error-stub :response body))]
     (when (and invalid-token? *send-token-error-emails?*)
       ;; Check `slack-token-valid?` before sending emails to avoid sending repeat emails for the same invalid token.
@@ -50,6 +61,14 @@
       (log/warn (u/colorize :red (str "🔒 Your Slack authorization token is invalid or has been revoked. Please"
                                       " update your integration in Admin Settings -> Slack."))))
     (throw (ex-info message error))))
+
+(defn- check-slack-configured!
+  "Throws when no Slack app token is set. An `ex-info` and not an `AssertionError`, so that the send of an alert records
+  the failure of its Slack handler and goes on with its other handlers. The render of a dashboard subscription catches
+  it for each card, so that send records a success."
+  []
+  (when-not (channel.settings/slack-configured?)
+    (throw (ex-info "Slack is not connected: no Slack app token is set" {:error-type :slack/not-configured}))))
 
 (defn- handle-response [{:keys [headers status body]}]
   (with-open [reader (io/reader body)]
@@ -64,7 +83,7 @@
                   (channel.settings/unobfuscated-slack-app-token))]
     (when token
       (let [url     (str "https://slack.com/api/" (name endpoint))
-            _       (log/tracef "Slack API request: %s %s" (pr-str url) (pr-str request))
+            _       (log/tracef "Slack API request: %s" (pr-str url))
             request (m/deep-merge
                      {:headers        {:authorization (str "Bearer\n" token)}
                       :as             :stream
@@ -76,7 +95,10 @@
         (try
           (handle-response (request-fn url request))
           (catch Throwable e
-            (throw (ex-info (.getMessage e) (merge (ex-data e) {:url url}) e))))))))
+            (throw (ex-info (.getMessage e)
+                            (cond-> (merge (ex-data e) {:url url})
+                              (= 429 (:status (ex-data e))) (assoc :error-type :slack/rate-limited))
+                            e))))))))
 
 (defn GET
   "Make a GET request to the Slack API."
@@ -110,9 +132,8 @@
   `results-key` in the response. If additional pages of results exist, fetches those lazily, up to a total of
   `max-list-results`."
   [endpoint response->data params]
-  ;; use default limit (page size) of 1000 instead of 100 so we don't end up making a hundred API requests for orgs
-  ;; with a huge number of channels or users.
-  (let [default-params {:limit 1000}
+  ;; Slack's `conversations.list` and `users.list` docs require a limit under 1000.
+  (let [default-params {:limit 999}
         response       (m/mapply GET endpoint (merge default-params params))
         data           (response->data response)]
     (when (seq response)
@@ -157,6 +178,13 @@
                              (:channels (channel.settings/slack-cached-channels-and-usernames)))]
      (and channel-name (contains? channel-names channel-name)))))
 
+(defn auth-test
+  "Calls Slack API `auth.test` with the saved token, and returns nil when no token is saved. Throws when Slack rejects
+  the token, without marking it invalid or emailing the admins."
+  []
+  (binding [*send-token-error-emails?* false]
+    (GET "auth.test")))
+
 (mu/defn valid-token?
   "Check whether a Slack token is valid by checking if the `conversations.list` Slack api accepts it."
   [token :- ms/NonBlankString]
@@ -180,14 +208,10 @@
   "Calls Slack API `users.list` endpoint and returns the list of available users with their @ prefix. Note the call
   to [[paged-list-request]] will only fetch the first [[max-list-results]] items."
   [& {:as query-parameters}]
-  (->> (paged-list-request "users.list"
-                           ;; response -> user names
-                           #(->> % :members (map user-transform))
-                           query-parameters)
-       ;; remove deleted users and bots. At the time of this writing there's no way to do this in the Slack API
-       ;; itself so we need to do it after the fact.
+  (->> (paged-list-request "users.list" :members query-parameters)
        (remove :deleted)
-       (remove :is_bot)))
+       (remove :is_bot)
+       (map user-transform)))
 
 (defonce ^:private refresh-lock (Object.))
 
@@ -208,9 +232,12 @@
   []
   (when (channel.settings/slack-configured?)
     (log/info "Refreshing slack channels and usernames.")
-    (let [users (future (vec (users-list)))
-          private-channels? #(contains? (oauth-scopes) "groups:read")
-          conversations (future (vec (conversations-list :private-channels (private-channels?))))]
+    (let [scopes        (oauth-scopes)
+          users         (future (if (contains? scopes "users:read")
+                                  (vec (users-list))
+                                  (do (log/info "Skipping Slack users: the token lacks the users:read scope.")
+                                      [])))
+          conversations (future (vec (conversations-list :private-channels (contains? scopes "groups:read"))))]
       (channel.settings/slack-cached-channels-and-usernames! {:channels (concat @conversations @users)})
       (channel.settings/slack-channels-and-usernames-last-updated! (t/zoned-date-time)))))
 
@@ -243,29 +270,17 @@
    (ms/InstanceOfClass (Class/forName "[B"))
    [:fn not-empty]])
 
-(defn- poll
-  "Returns `(thunk)` if the result satisfies the `done?` predicate within the timeout and nil otherwise."
-  [{:keys [thunk done? timeout-ms ^long interval-ms]}]
-  (let [start-time (System/currentTimeMillis)]
-    (loop []
-      (let [response (thunk)]
-        (if (done? response)
-          response
-          (let [current-time (System/currentTimeMillis)
-                elapsed-time (- current-time start-time)]
-            (if (>= elapsed-time timeout-ms)
-              nil ; timeout reached
-              (do
-                (Thread/sleep interval-ms)
-                (recur)))))))))
-
 (defn complete!
-  "Completes the file upload to a Slack channel by calling the `files.completeUploadExternal` endpoint, and polls the
-   same endpoint until the file is uploaded to the channel. Returns the URL of the uploaded file."
-  [& {:keys [file-id filename]}]
+  "Completes the file upload by calling the `files.completeUploadExternal` endpoint, and polls the same endpoint until
+   the file is uploaded. Returns the URL of the uploaded file. Shares into a channel via `channel-id`, or with a user
+   via `user-id` — `channel_id` rejects user IDs, while `channels` takes them and opens the DM itself."
+  [& {:keys [file-id filename channel-id user-id initial-comment]}]
   (let [complete! (fn []
                     (POST "files.completeUploadExternal"
-                      {:query-params {:files (json/encode [{:id file-id, :title filename}])}}))
+                      {:query-params (cond-> {:files (json/encode [{:id file-id, :title filename}])}
+                                       channel-id      (assoc :channel_id channel-id)
+                                       user-id         (assoc :channels user-id)
+                                       initial-comment (assoc :initial_comment initial-comment))}))
         complete-response
         (try
           (complete!)
@@ -298,7 +313,7 @@
    the URL of the uploaded file."
   [file       :- NonEmptyByteArray
    filename   :- ms/NonBlankString]
-  {:pre [(channel.settings/slack-configured?)]}
+  (check-slack-configured!)
   ;; TODO: we could make uploading files a lot faster by uploading the files in parallel.
   ;; Steps 1 and 2 can be done for all files in parallel, and step 3 can be done once at the end.
   (let [;; Step 1: Get the upload URL using files.getUploadURLExternal
@@ -312,6 +327,58 @@
               :id file_id}
       (log/debug "Uploaded image" (:url <>)))))
 
+(defn- join-channel!
+  "Best-effort: have the bot join `channel-id`. Sharing a file into a channel requires membership (Slack returns
+  `not_in_channel` otherwise); posting messages does not, since that uses `chat:write.public`. Joining only works for
+  public channels — private channels need the bot invited, so a failure here is logged and ignored."
+  [channel-id]
+  (try
+    (POST "conversations.join" {:query-params {:channel channel-id}})
+    (catch Throwable e
+      (log/warnf "Could not join Slack channel %s; a file share may fail: %s" channel-id (ex-message e)))))
+
+(def ^:private slack-user-id-pattern
+  "Slack user IDs start with U (people) or W (Enterprise Grid). They are rejected by `files.completeUploadExternal`'s
+  `channel_id`, so a file shared with a user goes through its `channels` parameter instead."
+  #"^[UW][A-Z0-9]{8,}$")
+
+(defn- complete-upload!
+  "Get an upload URL from Slack, push the `file` bytes to it, and complete the upload — sharing it as described by
+  `share` (`{:channel-id …}` or `{:user-id …}`), with `initial-comment` as the message text when provided. Returns the
+  uploaded file URL."
+  [file filename share initial-comment]
+  (let [{:keys [upload_url file_id]} (get-upload-url! filename file)]
+    (upload-file-to-url! upload_url file)
+    (complete! (assoc share
+                      :file-id         file_id
+                      :filename        filename
+                      :initial-comment initial-comment))))
+
+(mu/defn upload-file-to-channel!
+  "Upload `file` bytes to Slack and share them as a downloadable file; returns the file URL. `channel-id` may be a
+  channel ID, a user ID, or a legacy display name (\"#general\"/\"@bob\") resolved via the cached channel/user list.
+  Either way the file arrives as one message with `initial-comment` (mrkdwn, optional) as its caption. A channel is
+  joined first, since sharing into one requires membership; a user's DM is opened by Slack itself."
+  ([file       :- NonEmptyByteArray
+    filename   :- ms/NonBlankString
+    channel-id :- ms/NonBlankString]
+   (upload-file-to-channel! file filename channel-id nil))
+  ([file            :- NonEmptyByteArray
+    filename        :- ms/NonBlankString
+    channel-id      :- ms/NonBlankString
+    initial-comment :- [:maybe :string]]
+   (check-slack-configured!)
+   (let [target (or (:id (channel.settings/find-cached-slack-channel-or-username channel-id)) channel-id)]
+     (if (re-matches slack-user-id-pattern target)
+       (complete-upload! file filename {:user-id target} initial-comment)
+       (do
+         (join-channel! target)
+         (complete-upload! file filename {:channel-id target} initial-comment))))))
+
+(mr/def ::slack-block
+  "A Slack Block Kit block or legacy `attachments` entry, whose keys are Slack's (see https://api.slack.com/block-kit)."
+  [:map {:closed false, :description "Slack Block Kit block"}])
+
 (mu/defn post-chat-message!
   "Calls Slack API `chat.postMessage` endpoint and posts a message to a channel.
   message-blocks if provided should be a map containing slack message blocks
@@ -319,9 +386,9 @@
   See: https://app.slack.com/block-kit-builder"
   [message-content :- [:map {:closed true}
                        [:channel                      :string]
-                       [:blocks      {:optional true} [:sequential :map]]
+                       [:blocks      {:optional true} [:sequential ::slack-block]]
                        [:text        {:optional true} :string]
-                       [:attachments {:optional true} [:sequential :map]]]]
+                       [:attachments {:optional true} [:sequential ::slack-block]]]]
   ;; TODO: it would be nice to have an emoji or icon image to use here
   (let [base-params    {:username "Metabot"
                         :icon_url "http://static.metabase.com/metabot_slack_avatar_whitebg.png"}

@@ -25,7 +25,7 @@ The upload icon only appears in collections where you have Curate access. Everyo
 2. Click the **Upload** icon (the cloud with an arrow) in the upper right of the collection page.
 3. Select your CSV file.
 
-![Upload CSV data](../databases/images/upload-icon.png)
+![Upload CSV data](https://cdn.metabase.com/docs/7b0e51ac7457b312431c6567a1785db1116b26890fa6d2884048d6bc7aafaa87/upload-icon.png)
 
 **From the sidebar**:
 
@@ -35,25 +35,25 @@ The upload icon only appears in collections where you have Curate access. Everyo
 4. Choose the destination collection at the bottom of the modal.
 5. Click **Upload**.
 
-You can also add data from [Google Sheets](../cloud/google-sheets.md) (Metabase Cloud only).
+You can also add data from [Google Sheets](https://www.metabase.com/docs/latest/cloud/google-sheets) (Metabase Cloud only).
 
 ## Create, append, or replace models with uploads
 
 When you upload a CSV file, Metabase may ask to select a destination for that upload (depending on whether there are other uploads).
 
-If your CSV has the same columns as a model from a previously uploaded file, you can append data to that model. Otherwise, you can create a new [model](../data-modeling/models.md). You can:
+If your CSV has the same columns as a model from a previously uploaded file, you can append data to that model. Otherwise, you can create a new [model](../data-modeling/models/models.md). You can:
 
 - Create a new model
 - [Append to an existing model created by an upload](#appending-to-a-model-created-by-an-upload)
 - [Replace the data for an existing model created by an upload](#replacing-the-data-of-an-uploaded-model)
 
-Metabase will create a [model](../data-modeling/models.md) that contains that CSV data, as well as the model's underlying table.
+Metabase will create a [model](../data-modeling/models/models.md) that contains that CSV data, as well as the model's underlying table.
 
 ## Appending to a model created by an upload
 
 You can upload additional CSV data to an existing model created by a previous CSV upload.
 
-![Append data to existing upload model](./images/append-data.png)
+![Append data to existing upload model](https://cdn.metabase.com/docs/1631809dd18e5f0f47746243e83810b583cecdd532a5f934900b9aeab47cbc4c/append-data.png)
 
 The uploaded CSV must have the same column name, order, and type as the columns in the model. Metabase will look for a header row to check that the column names are the same. So if you split a large CSV into multiple CSVs, make sure to include header rows for all of the files.
 

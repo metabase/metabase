@@ -1,0 +1,17 @@
+name: Dashboard without collection position
+entity_id: dashboard_00000000003
+creator_id: user@example.com
+auto_apply_filters: false
+parameters:
+- id: text
+  type: number
+- id: text
+  target:
+  - text-tag
+  - text
+  type: number
+serdes/meta:
+- model: Dashboard
+dashcards: []
+tabs: []
+width: fixed

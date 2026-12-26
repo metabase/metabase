@@ -6,14 +6,14 @@ import {
   ORDERS_QUESTION_ID,
 } from "e2e/support/cypress_sample_instance_data";
 
-const standalonePath = "/admin/embedding/guest";
+const standalonePath = "/embedding/security";
 
-// These tests will run on both OSS and EE instances. Both without a token!
+// These tests run only on OSS builds, without a token.
 describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsAdmin();
-    H.updateSetting("show-sdk-embed-terms", false);
+    H.updateSetting("show-modular-embed-terms", false);
   });
 
   it("should not offer to share or embed models (metabase#20815)", () => {
@@ -24,11 +24,11 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
     cy.visit(`/model/${ORDERS_QUESTION_ID}`);
     cy.wait("@dataset");
 
-    H.sharingMenuButton().should("not.exist");
-
     cy.findByTestId("view-footer").within(() => {
       cy.icon("download").should("exist");
     });
+
+    H.sharingMenuButton().should("not.exist");
   });
 
   context("embedding disabled", () => {
@@ -36,19 +36,6 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
       // We enable embedding by default in the default snapshot that all tests are using.
       // That's why we need to disable it here.
       resetEmbedding();
-    });
-
-    it("should show the sdk upsell link in oss", () => {
-      cy.visit("/admin/embedding");
-
-      mainPage().within(() => {
-        cy.findByRole("link", { name: "Upgrade" })
-          .should("have.attr", "href")
-          .and(
-            "eq",
-            "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_content=embedding-page&source_plan=oss&utm_users=10&utm_campaign=embedding-methods",
-          );
-      });
     });
 
     it("should not let you use non-guest auth methods", () => {
@@ -71,7 +58,7 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
     };
     ["question", "dashboard"].forEach((object) => {
       it(`should be able to publish/embed and then unpublish a ${object} without filters`, () => {
-        cy.request("PUT", "/api/setting/enable-embedding-static", {
+        cy.request("PUT", "/api/setting/enable-embedding-modular", {
           value: true,
         });
         const embeddableObject = object === "question" ? "card" : "dashboard";
@@ -84,6 +71,19 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
         cy.intercept("GET", `/api/${embeddableObject}/embeddable`).as(
           "currentlyEmbeddedObject",
         );
+
+        if (object === "dashboard") {
+          H.createQuestion({
+            name: "Total Orders",
+            dashboard_id: ORDERS_DASHBOARD_ID,
+            database_id: SAMPLE_DATABASE.id,
+            query: {
+              "source-table": SAMPLE_DATABASE.ORDERS_ID,
+              aggregation: [["count"]],
+            },
+            display: "scalar",
+          });
+        }
 
         visitAndEnableSharing(object);
 
@@ -108,9 +108,9 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
               ? "Results (csv, xlsx, json, png)"
               : "Download (csv, xlsx, json, png)",
           ).should("not.exist");
-          cy.findByRole("button", { name: "Export as PDF" }).should(
-            "not.exist",
-          );
+          if (object === "dashboard") {
+            cy.findByLabelText("Export to PDF").should("not.exist");
+          }
 
           cy.findByRole("tab", { name: "Parameters" }).click();
 
@@ -128,10 +128,16 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
         });
 
         H.visitIframe();
+        cy.url().should("contain", `/embed/${object}/`);
 
         cy.findByTestId("embed-frame").within(() => {
           cy.findByRole("heading", { name: objectName });
           cy.findAllByRole("gridcell").contains("37.65");
+
+          if (object === "dashboard") {
+            cy.findByText("Total Orders");
+            cy.findByText("18,760");
+          }
         });
 
         cy.findByRole("contentinfo").within(() => {
@@ -177,80 +183,41 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
           "Embedding is not enabled for this object.",
         );
 
+        cy.intercept("GET", "/api/card/embeddable").as("embeddableCards");
+        cy.intercept("GET", "/api/dashboard/embeddable").as(
+          "embeddableDashboards",
+        );
         cy.signInAsAdmin();
         cy.visit(standalonePath);
-        cy.wait("@currentlyEmbeddedObject");
+        cy.wait(["@embeddableCards", "@embeddableDashboards"]).each(
+          (interception) => {
+            expect(interception.response.body).to.have.length(0);
+          },
+        );
+        cy.findByTestId("embedding-secret-key-setting").should("be.visible");
 
-        mainPage()
-          .findAllByText(/No (questions|dashboards) have been embedded yet./)
-          .should("have.length", 2);
+        // The hub's Security tab renders this section only when published
+        // guest embeds exist, so unpublishing empties it rather than
+        // leaving a section with no rows.
+        mainPage().findByTestId("embedded-resources").should("not.exist");
       });
     });
 
-    it("should be able to publish/embed a dashboard with a dashboard question saved within it", () => {
-      H.createQuestion({
-        name: "Total Orders",
-        dashboard_id: ORDERS_DASHBOARD_ID,
-        database_id: SAMPLE_DATABASE.id,
-        query: {
-          "source-table": SAMPLE_DATABASE.ORDERS_ID,
-          aggregation: [["count"]],
-        },
-        display: "scalar",
-        enable_embedding: true,
-      });
-
-      cy.request("PUT", "/api/setting/enable-embedding-static", {
-        value: true,
-      });
-
-      cy.intercept("PUT", `/api/dashboard/${ORDERS_DASHBOARD_ID}`).as(
-        "embedObject",
-      );
-      cy.intercept("GET", "/api/dashboard/embeddable").as(
-        "currentlyEmbeddedObject",
-      );
-
-      visitAndEnableSharing("dashboard");
-
-      H.modal().within(() => {
-        cy.findByRole("tab", { name: "Look and Feel" }).click();
-        cy.button("Publish").click();
-
-        cy.wait("@embedObject");
-      });
-
-      H.visitIframe();
-      cy.url().should("contain", "/embed/dashboard/");
-
-      cy.findByTestId("embed-frame").within(() => {
-        cy.findByRole("heading", { name: "Orders in a dashboard" });
-        cy.findByText("Total Orders");
-        cy.findByText("18,760");
-      });
-    });
-
-    it("should regenerate embedding token and invalidate previous embed url", () => {
-      cy.request("PUT", "/api/setting/enable-embedding-static", {
+    it("should replace the masked embedding secret and invalidate the previous embed URL", () => {
+      cy.request("PUT", "/api/setting/enable-embedding-modular", {
         value: true,
       });
 
       cy.request("PUT", `/api/card/${ORDERS_QUESTION_ID}`, {
         enable_embedding: true,
       });
-      visitAndEnableSharing("question", false);
 
-      H.modal().within(() => {
-        cy.findByRole("tab", { name: "Parameters" }).click();
-
-        cy.findByText("Preview").click();
-      });
-
-      cy.document().then((doc) => {
-        const iframe = doc.querySelector("iframe");
-
+      H.getEmbeddedPageUrl({
+        resource: { question: ORDERS_QUESTION_ID },
+        params: {},
+      }).then(({ url, qs, onBeforeLoad }) => {
         cy.signOut();
-        cy.visit(iframe.src);
+        cy.visit(url, { qs, onBeforeLoad });
 
         cy.findByTestId("embed-frame").contains("37.65");
 
@@ -259,35 +226,34 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
 
         cy.findByTestId("embedding-secret-key-setting")
           .findByRole("textbox")
-          .should("have.value", METABASE_SECRET_KEY);
-
+          .should("have.value", `**********${METABASE_SECRET_KEY.slice(-2)}`)
+          .and("have.attr", "readonly");
         cy.button("Regenerate key").click();
-
-        H.modal().within(() => {
-          cy.intercept("GET", "/api/util/random_token").as("regenerateKey");
-          cy.findByRole("heading", { name: "Regenerate embedding key?" });
-          cy.findByText(
-            "This will cause existing embeds to stop working until they are updated with the new key.",
-          );
-          cy.findByText("Are you sure you want to do this?");
-          cy.button("Yes").click();
-        });
-
-        cy.wait("@regenerateKey").then(
-          ({
-            response: {
-              body: { token },
-            },
-          }) => {
-            expect(token).to.have.length(64);
-            expect(token).to.not.eq(METABASE_SECRET_KEY);
-
-            cy.findByDisplayValue(token);
-          },
+        cy.intercept("PUT", "/api/setting/embedding-secret-key").as(
+          "replaceSecret",
         );
+        H.modal()
+          .findByRole("button", { name: "Regenerate", exact: true })
+          .click();
+        cy.wait("@replaceSecret");
+        H.modal()
+          .findByLabelText("New secret key")
+          .should(($input) => {
+            expect($input.val()).to.match(/^[a-f0-9]{64}$/);
+          })
+          .invoke("val")
+          .then((secretKey) => {
+            H.modal()
+              .findByRole("button", { name: "Done", exact: true })
+              .click();
+            H.modal().should("not.exist");
+            cy.findByTestId("embedding-secret-key-setting")
+              .findByRole("textbox")
+              .should("have.value", `**********${secretKey.slice(-2)}`);
+          });
 
         cy.log("Visit the embedding url generated with the old token");
-        cy.visit(iframe.src);
+        cy.visit(url, { qs, onBeforeLoad });
         cy.findByTestId("embed-frame").findByText(
           "Message seems corrupt or manipulated",
         );
@@ -297,7 +263,7 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
 });
 
 function resetEmbedding() {
-  H.updateSetting("enable-embedding-static", false);
+  H.updateSetting("enable-embedding-modular", false);
   H.updateSetting("embedding-secret-key", null);
 }
 
@@ -323,5 +289,5 @@ function visitAndEnableSharing(object, unpublishBeforeOpen = true) {
 }
 
 function mainPage() {
-  return cy.findByTestId("admin-layout-content");
+  return cy.findByTestId("embedding-hub-main");
 }

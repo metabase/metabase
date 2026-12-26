@@ -1,0 +1,76 @@
+entity_id: malformed_00000000071
+name: Transform python
+source:
+  body: text
+  source-database: Fixture Database
+  source-incremental-strategy:
+    type: checkpoint
+  source-tables:
+  - unexpected: true
+  - alias: text
+    database_id: Fixture Database
+    schema: text
+    table: text
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    unexpected: true
+  - alias:
+      unexpected: true
+    database_id: Fixture Database
+    schema: text
+    table: text
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  - database_id: Fixture Database
+    schema: text
+    table: text
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  - alias: text
+    database_id:
+      unexpected: true
+    schema: text
+    table: text
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  - alias: text
+    database_id: Fixture Database
+    schema:
+      unexpected: true
+    table: text
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  - alias: text
+    database_id: Fixture Database
+    schema: text
+    table:
+      unexpected: true
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  - alias: text
+    database_id: Fixture Database
+    schema: text
+    table: text
+    table_id:
+      unexpected: true
+  type: python
+target:
+  name: text
+  target-incremental-strategy:
+    type: merge
+    unique-key: []
+  type: table-incremental
+serdes/meta:
+- model: Transform

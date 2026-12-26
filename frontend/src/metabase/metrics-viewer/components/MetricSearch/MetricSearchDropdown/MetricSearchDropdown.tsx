@@ -10,6 +10,7 @@ import {
 import { useUnmount } from "react-use";
 import { t } from "ttag";
 
+import { useGetLibraryChildCollectionByType } from "metabase/common/collections/hooks";
 import {
   EntityPickerModal,
   MiniPicker,
@@ -19,7 +20,6 @@ import type {
   MiniPickerItem,
   MiniPickerPickableItem,
 } from "metabase/common/components/Pickers/MiniPicker/types";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { MenuProps } from "metabase/ui";
 import type { SearchRequest } from "metabase-types/api";
 
@@ -30,7 +30,7 @@ import type { MetricNameMap } from "../utils";
 export interface MetricSearchDropdownRef {
   onArrowDown: () => boolean;
   onArrowUp: () => boolean;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
 }
 
 type MetricSearchDropdownProps = {
@@ -64,7 +64,7 @@ export const MetricSearchDropdown = forwardRef<
   const [isBrowsing, setIsBrowsing] = useState(false);
 
   const { data: libraryMetricsCollection, isLoading: isLoadingLibraryMetrics } =
-    PLUGIN_LIBRARY.useGetLibraryChildCollectionByType({
+    useGetLibraryChildCollectionByType({
       type: "library-metrics",
     });
 
@@ -93,6 +93,7 @@ export const MetricSearchDropdown = forwardRef<
       const firstElement =
         miniPickerRef.current?.querySelector('[role="menuitem"]');
       if (firstElement) {
+        // Unjustified type cast. FIXME
         (firstElement as HTMLElement).focus();
       }
       return true;
@@ -102,6 +103,7 @@ export const MetricSearchDropdown = forwardRef<
         miniPickerRef.current?.querySelectorAll('[role="menuitem"]') ?? [];
       const lastElement = elements[elements.length - 1];
       if (lastElement) {
+        // Unjustified type cast. FIXME
         (lastElement as HTMLElement).focus();
       }
       return true;
@@ -217,7 +219,7 @@ export const MetricSearchDropdown = forwardRef<
             libraryMetricsCollection
               ? {
                   model: "collection",
-                  id: libraryMetricsCollection.id as number,
+                  id: libraryMetricsCollection.id,
                 }
               : undefined
           }

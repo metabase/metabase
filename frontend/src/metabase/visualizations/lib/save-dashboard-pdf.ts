@@ -4,6 +4,12 @@ import { t } from "ttag";
 import { isStorybookActive } from "metabase/env";
 import { getCspNonce } from "metabase/utils/csp";
 import { openImageBlobOnStorybook } from "metabase/utils/loki-utils";
+import {
+  fixParameterLegendOffsetForExport,
+  resolveSvgVarPaint,
+  restoreNestedSvgOverflow,
+  runWithinExportGrant,
+} from "metabase/viz-core";
 import type { Dashboard } from "metabase-types/api";
 
 import {
@@ -11,7 +17,6 @@ import {
   getBrandingConfig,
   getBrandingSize,
 } from "./exports-branding-utils";
-import { fixParameterLegendOffsetForExport } from "./image-exports";
 import { SAVING_DOM_IMAGE_CLASS } from "./save-chart-image";
 
 // DOM ids on exportable nodes so the PDF exporter and downloads thunk can find them
@@ -22,18 +27,20 @@ export const DASHBOARD_HEADER_PARAMETERS_PDF_EXPORT_NODE_ID =
 
 const TARGET_ASPECT_RATIO = 21 / 17;
 
-interface DashCardBounds {
+interface CardBounds {
   top: number;
   bottom: number;
   height: number;
   allowedBreaks: Set<number>;
 }
 
-const getSortedDashCardBounds = (node: HTMLElement): DashCardBounds[] => {
-  const dashCards = Array.from(node.querySelectorAll("[data-dashcard-key]"));
+const getSortedCardBounds = (
+  node: HTMLElement,
+  cards: Element[],
+): CardBounds[] => {
   const parentOffset = node.getBoundingClientRect().top;
 
-  return dashCards
+  return cards
     .map((card) => {
       const rect = card.getBoundingClientRect();
 
@@ -55,7 +62,7 @@ const getSortedDashCardBounds = (node: HTMLElement): DashCardBounds[] => {
 };
 
 export const findPageBreakCandidates = (
-  cards: DashCardBounds[],
+  cards: CardBounds[],
   offset = 0,
 ): number[] => {
   if (cards.length === 0) {
@@ -66,8 +73,8 @@ export const findPageBreakCandidates = (
 
   const possibleBreaks = new Set(
     cards
-      .filter((card) => card.bottom < maxBottom)
-      .flatMap((card) => [card.bottom, ...card.allowedBreaks]),
+      .flatMap((card) => [card.bottom, ...card.allowedBreaks])
+      .filter((pageBreak) => pageBreak < maxBottom),
   );
 
   for (const card of cards) {
@@ -87,7 +94,7 @@ export const findPageBreakCandidates = (
 };
 
 export const getPageBreaks = (
-  sortedCards: DashCardBounds[],
+  sortedCards: CardBounds[],
   optimalPageHeight: number,
   totalHeight: number,
   minPageHeight: number,
@@ -148,7 +155,7 @@ const createHeaderElement = (dashboardName: string, marginBottom: number) => {
     font-size: 24px;
     font-weight: 700;
     color: var(--mb-color-text-primary);
-    border-bottom: 1px solid var(--mb-color-border);
+    border-bottom: 1px solid var(--mb-color-border-neutral);
     padding: 24px 16px 16px 16px;
     margin-bottom: ${marginBottom}px;
   `;
@@ -180,117 +187,38 @@ async function isValidColor(str: string) {
   }
 }
 
-export const saveDashboardPdf = async ({
+const toPdfBackgroundColor = async (color: string): Promise<string> => {
+  const backgroundColor =
+    color === "transparent" ? "transparent" : Color(color).hex();
+
+  return (await isValidColor(backgroundColor)) ? backgroundColor : "white";
+};
+
+interface SavePdfPagesOpts {
+  image: HTMLCanvasElement;
+  fileName: string;
+  cardsBounds: CardBounds[];
+  contentWidth: number;
+  contentHeight: number;
+  verticalOffset: number;
+  backgroundColor: string;
+  brandingHeight: number | null;
+  imageScale: number;
+}
+
+const savePdfPages = async ({
+  image,
   fileName,
-  selector,
-  parametersNodeSelector,
-  dashboardName,
-  includeBranding,
-}: SavePdfProps) => {
-  const dashboardRoot = document.querySelector(selector);
-  const gridNode = dashboardRoot?.querySelector(".react-grid-layout");
-
-  if (!gridNode || !(gridNode instanceof HTMLElement)) {
-    console.warn("No dashboard content found", selector);
-    return;
-  }
-  const cardsBounds = getSortedDashCardBounds(gridNode);
-
-  const pdfHeader = createHeaderElement(dashboardName, HEADER_MARGIN_BOTTOM);
-  const parametersNode = dashboardRoot
-    ?.querySelector(parametersNodeSelector)
-    ?.cloneNode(true);
-
-  let parametersHeight = 0;
-  if (parametersNode instanceof HTMLElement) {
-    gridNode.append(parametersNode);
-    parametersNode.style.cssText = `margin-bottom: ${PARAMETERS_MARGIN_BOTTOM}px`;
-    parametersHeight =
-      parametersNode.getBoundingClientRect().height + PARAMETERS_MARGIN_BOTTOM;
-    gridNode.removeChild(parametersNode);
-  }
-
-  gridNode.appendChild(pdfHeader);
-  const headerHeight =
-    pdfHeader.getBoundingClientRect().height + HEADER_MARGIN_BOTTOM;
-  gridNode.removeChild(pdfHeader);
-
-  const contentWidth = gridNode.offsetWidth;
-  const width = contentWidth + PAGE_PADDING * 2;
-
-  const size = getBrandingSize(width);
-  const brandingHeight = getBrandingConfig(size).h;
-  const verticalOffset =
-    headerHeight + parametersHeight + (includeBranding ? brandingHeight : 0);
-  const contentHeight = gridNode.offsetHeight + verticalOffset;
-
-  const rawBackgroundColor = getComputedStyle(document.documentElement)
-    .getPropertyValue("--mb-color-bg-dashboard")
-    .trim();
-  let backgroundColor =
-    rawBackgroundColor === "transparent"
-      ? "transparent"
-      : Color(rawBackgroundColor).hex();
-
-  if (!(await isValidColor(backgroundColor))) {
-    backgroundColor = "white"; // Fallback to white if the color is invalid
-  }
-
-  const { default: html2canvas } = await import("html2canvas-pro");
-  const image = await html2canvas(gridNode, {
-    height: contentHeight,
-    width: contentWidth,
-    useCORS: true,
-    backgroundColor,
-    scale: Math.min(window.devicePixelRatio || 1, 2),
-    // We have patched html2canvas so that we can use our Nonce token. Without the patch, it complains
-    // that the token is not long enough
-    cspNonce: getCspNonce(),
-    onclone: (_doc: Document, node: HTMLElement) => {
-      node.classList.add(SAVING_DOM_IMAGE_CLASS);
-      node.style.height = `${contentHeight}px`;
-      node.style.backgroundColor = backgroundColor;
-
-      // Handle all dashboard card containers and their children
-      const dashboardCards = node.querySelectorAll("[data-dashcard-key]");
-      dashboardCards.forEach((card) => {
-        if (card instanceof HTMLElement) {
-          // Set background color for the card container
-          card.style.backgroundColor = backgroundColor;
-
-          // Remove any box shadows that might cause grey borders
-          card.style.boxShadow = "none";
-
-          // Set a clean border if needed
-          card.style.border = "1px solid var(--mb-color-border)";
-        }
-      });
-
-      if (parametersNode instanceof HTMLElement) {
-        fixParameterLegendOffsetForExport(parametersNode);
-        node.insertBefore(parametersNode, node.firstChild);
-      }
-      node.insertBefore(pdfHeader, node.firstChild);
-
-      if (includeBranding) {
-        const branding = createBrandingElement(size);
-        node.insertBefore(branding, node.firstChild);
-      }
-    },
-  });
-
-  // For Storybook/Loki visual testing, display the canvas as an image and skip PDF generation
-  if (isStorybookActive) {
-    const blob = await new Promise<Blob | null>((resolve) =>
-      image.toBlob(resolve, "image/png"),
-    );
-    if (blob) {
-      openImageBlobOnStorybook({ canvas: image, blob });
-    }
-    return;
-  }
-
+  cardsBounds,
+  contentWidth,
+  contentHeight,
+  verticalOffset,
+  backgroundColor,
+  brandingHeight,
+  imageScale: scale,
+}: SavePdfPagesOpts) => {
   const { default: jspdf } = await import("jspdf");
+  const width = contentWidth + PAGE_PADDING * 2;
 
   // Page page height cannot be smaller than page width otherwise the content will be cut off
   // or the page should have a landscape orientation.
@@ -311,8 +239,6 @@ export const saveDashboardPdf = async ({
 
   // Remove initial empty page
   pdf.deletePage(1);
-
-  const scale = window.devicePixelRatio || 1;
 
   const pageEnds = [...pageBreaks, contentHeight];
   let prevBreak = 0;
@@ -367,7 +293,7 @@ export const saveDashboardPdf = async ({
         sourceHeight,
       );
 
-      if (isFirstPage && includeBranding) {
+      if (isFirstPage && brandingHeight !== null) {
         const url =
           "https://www.metabase.com?utm_source=product&utm_medium=export&utm_campaign=exports_branding&utm_content=pdf_export";
 
@@ -387,6 +313,224 @@ export const saveDashboardPdf = async ({
   image.height = 0;
 
   pdf.save(fileName);
+};
+
+export const saveDashboardPdf = async ({
+  fileName,
+  selector,
+  parametersNodeSelector,
+  dashboardName,
+  includeBranding,
+}: SavePdfProps) => {
+  const dashboardRoot = document.querySelector(selector);
+  const gridNode = dashboardRoot?.querySelector(".react-grid-layout");
+
+  if (!gridNode || !(gridNode instanceof HTMLElement)) {
+    console.warn("No dashboard content found", selector);
+    return;
+  }
+  const cardsBounds = getSortedCardBounds(
+    gridNode,
+    Array.from(gridNode.querySelectorAll("[data-dashcard-key]")),
+  );
+
+  const pdfHeader = createHeaderElement(dashboardName, HEADER_MARGIN_BOTTOM);
+  const parametersNode = dashboardRoot
+    ?.querySelector(parametersNodeSelector)
+    ?.cloneNode(true);
+
+  let parametersHeight = 0;
+  if (parametersNode instanceof HTMLElement) {
+    gridNode.append(parametersNode);
+    parametersNode.style.cssText = `margin-bottom: ${PARAMETERS_MARGIN_BOTTOM}px`;
+    parametersHeight =
+      parametersNode.getBoundingClientRect().height + PARAMETERS_MARGIN_BOTTOM;
+    gridNode.removeChild(parametersNode);
+  }
+
+  gridNode.appendChild(pdfHeader);
+  const headerHeight =
+    pdfHeader.getBoundingClientRect().height + HEADER_MARGIN_BOTTOM;
+  gridNode.removeChild(pdfHeader);
+
+  const contentWidth = gridNode.offsetWidth;
+  const width = contentWidth + PAGE_PADDING * 2;
+
+  const size = getBrandingSize(width);
+  const brandingHeight = getBrandingConfig(size).h;
+  const verticalOffset =
+    headerHeight + parametersHeight + (includeBranding ? brandingHeight : 0);
+  const contentHeight = gridNode.offsetHeight + verticalOffset;
+
+  const backgroundColor = await toPdfBackgroundColor(
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--mb-color-bg-dashboard")
+      .trim(),
+  );
+
+  const { default: html2canvas } = await import("html2canvas-pro");
+  const image = await html2canvas(gridNode, {
+    height: contentHeight,
+    width: contentWidth,
+    useCORS: true,
+    backgroundColor,
+    scale: Math.min(window.devicePixelRatio || 1, 2),
+    // We have patched html2canvas so that we can use our Nonce token. Without the patch, it complains
+    // that the token is not long enough
+    cspNonce: getCspNonce(),
+    onclone: (_doc: Document, node: HTMLElement) => {
+      node.classList.add(SAVING_DOM_IMAGE_CLASS);
+      node.style.height = `${contentHeight}px`;
+      node.style.backgroundColor = backgroundColor;
+
+      // Handle all dashboard card containers and their children
+      const dashboardCards = node.querySelectorAll("[data-dashcard-key]");
+      dashboardCards.forEach((card) => {
+        if (card instanceof HTMLElement) {
+          // Set background color for the card container
+          card.style.backgroundColor = backgroundColor;
+
+          // Remove any box shadows that might cause grey borders
+          card.style.boxShadow = "none";
+
+          // Set a clean border if needed
+          card.style.border = "1px solid var(--mb-color-border-neutral)";
+        }
+      });
+
+      if (parametersNode instanceof HTMLElement) {
+        fixParameterLegendOffsetForExport(parametersNode);
+        node.insertBefore(parametersNode, node.firstChild);
+      }
+      node.insertBefore(pdfHeader, node.firstChild);
+
+      if (includeBranding) {
+        const branding = createBrandingElement(size);
+        node.insertBefore(branding, node.firstChild);
+      }
+
+      resolveSvgVarPaint(node);
+      restoreNestedSvgOverflow(node);
+    },
+  });
+
+  // For Storybook/Loki visual testing, display the canvas as an image and skip PDF generation
+  if (isStorybookActive) {
+    const blob = await new Promise<Blob | null>((resolve) =>
+      image.toBlob(resolve, "image/png"),
+    );
+    if (blob) {
+      openImageBlobOnStorybook({ canvas: image, blob });
+    }
+    return;
+  }
+
+  await savePdfPages({
+    image,
+    fileName,
+    cardsBounds,
+    contentWidth,
+    contentHeight,
+    verticalOffset,
+    backgroundColor,
+    brandingHeight: includeBranding ? brandingHeight : null,
+    imageScale: window.devicePixelRatio || 1,
+  });
+};
+
+const getVisibleBackgroundColor = (element: Element | null): string => {
+  if (!element) {
+    return "white";
+  }
+
+  const color = getComputedStyle(element).backgroundColor;
+
+  return Color(color).alpha() > 0
+    ? color
+    : getVisibleBackgroundColor(element.parentElement);
+};
+
+interface SaveElementPdfProps {
+  element: HTMLElement;
+  fileName: string;
+  includeBranding: boolean;
+}
+
+export const saveElementPdf = async ({
+  element,
+  fileName,
+  includeBranding,
+}: SaveElementPdfProps) => {
+  await document.fonts.ready;
+
+  const imageScale = Math.min(window.devicePixelRatio || 1, 2);
+  const contentWidth = element.offsetWidth;
+  const size = getBrandingSize(contentWidth + PAGE_PADDING * 2);
+  const brandingHeight = includeBranding ? getBrandingConfig(size).h : 0;
+  const { paddingTop, position } = getComputedStyle(element);
+  const exportPaddingTop = `${parseFloat(paddingTop) + brandingHeight}px`;
+
+  const originalStyle = element.getAttribute("style");
+  element.style.paddingTop = exportPaddingTop;
+  const cardsBounds = getSortedCardBounds(
+    element,
+    Array.from(element.children),
+  );
+  const contentHeight = element.offsetHeight;
+  if (originalStyle === null) {
+    element.removeAttribute("style");
+  } else {
+    element.setAttribute("style", originalStyle);
+  }
+
+  const backgroundColor = await toPdfBackgroundColor(
+    getVisibleBackgroundColor(element),
+  );
+
+  const { default: html2canvas } = await import("html2canvas-pro");
+  const image = await runWithinExportGrant(() =>
+    html2canvas(element, {
+      height: contentHeight,
+      width: contentWidth,
+      windowWidth: element.ownerDocument.documentElement.clientWidth,
+      useCORS: true,
+      backgroundColor,
+      scale: imageScale,
+      cspNonce: getCspNonce(),
+      onclone: (_doc: Document, node: HTMLElement) => {
+        node.classList.add(SAVING_DOM_IMAGE_CLASS);
+
+        if (includeBranding) {
+          const branding = createBrandingElement(size);
+          branding.style.position = "absolute";
+          branding.style.top = "0";
+          branding.style.left = "0";
+          branding.style.boxSizing = "border-box";
+
+          if (position === "static") {
+            node.style.position = "relative";
+          }
+          node.style.paddingTop = exportPaddingTop;
+          node.prepend(branding);
+        }
+
+        resolveSvgVarPaint(node);
+        restoreNestedSvgOverflow(node);
+      },
+    }),
+  );
+
+  await savePdfPages({
+    image,
+    fileName,
+    cardsBounds,
+    contentWidth,
+    contentHeight,
+    verticalOffset: 0,
+    backgroundColor,
+    brandingHeight: includeBranding ? brandingHeight : null,
+    imageScale,
+  });
 };
 
 export const getExportTabAsPdfButtonText = (tabs: Dashboard["tabs"]) => {

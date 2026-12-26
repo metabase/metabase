@@ -1,5 +1,5 @@
 import type { CommonStylingProps } from "embedding-sdk-bundle/types/props";
-import type { UpdateQueryHookProps } from "metabase/query_builder/hooks";
+import type { UpdateQueryHookProps } from "metabase/query_builder";
 import {
   FilterPicker as InnerFilterPicker,
   type FilterPickerProps as InnerFilterPickerProps,
@@ -86,7 +86,7 @@ export const FilterPicker = ({
       onClose={onClose}
       onBack={onBack}
       query={query}
-      stageIndex={LAST_STAGE_INDEX}
+      stageIndex={filterItem?.stageIndex ?? LAST_STAGE_INDEX}
       onQueryChange={onQueryChange}
     />
   );

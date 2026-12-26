@@ -21,7 +21,7 @@ The [Metabase Representation Format](https://github.com/metabase/representations
 ## Serialization use cases
 
 - **Staging environments**. Enable a staging-to-production workflow for important dashboards by exporting from a staging instance of Metabase and then importing them into your production instance(s).
-- **Version control**. Check the exported files into version control and audit changes to them, as the YAML files contained within the export are pretty readable. For a built-in Git workflow with push/pull from the Metabase UI, see [Remote Sync](./remote-sync.md).
+- **Version control**. Check the exported files into version control and audit changes to them, as the YAML files contained within the export are pretty readable. For a built-in Git workflow with push/pull from the Metabase UI, see [Git integration](../data-modeling/semantic-layer/git-integration.md).
 - **Duplicating assets to other Metabases**. Export the "template" data from a source Metabase and import them to one or more target instances.
 
 Check out our guides for:
@@ -53,7 +53,7 @@ Metabase will only export the following entities:
 - Collections (but personal collections don't get exported unless you explicitly specify them with the [Select collections](#select-collections) option)
 - Dashboards
 - Questions (cards)
-- Transforms (including tags and jobs)
+- Transforms (including tags, jobs, and tests)
 - Documents (without comments)
 - Actions
 - Models
@@ -69,13 +69,18 @@ Metabase will only export the following entities:
 - Notification channels (email and webhook destinations used by alerts and subscriptions)
 - Metabot configuration (AI assistant settings and prompts)
 - Python libraries (shared Python modules used by transforms)
-- Database connection strings (only if specified through the [Include database connection details](#include-database-connection-details) option)
 
 All other entities—including users, groups, permissions, alerts, subscriptions, document comments—won't get exported. Those entities are tied to user accounts, and therefore aren't portable between Metabases.
+
+Exports leave out whether a transform job is enabled. When you import, existing jobs keep their enabled or disabled status, and new jobs start enabled.
 
 ### General Metabase settings that are exported
 
 Here's the list of the general settings Metabase exports in the `settings.yaml` file. For more on Metabase settings, see [Configuring Metabase](../configuring-metabase/start.md).
+
+Metabase leaves out any setting that an [environment variable](../configuring-metabase/environment-variables.md) sets on the source Metabase, so an import doesn't change that setting on the target Metabase.
+
+If target Metabase has an environment variable that sets one of the exported settings, the import can fail. To avoid this, [exclude settings from the export](#skip-settings).
 
 ```
 aggregated-query-row-limit
@@ -146,6 +151,7 @@ show-homepage-data
 show-homepage-pin-message
 show-homepage-xrays
 show-metabot
+show-modular-embed-terms
 show-sdk-embed-terms
 show-simple-embed-terms
 show-static-embed-terms
@@ -161,7 +167,7 @@ unaggregated-query-row-limit
 
 ### Customize what gets exported
 
-You can customize what gets exported — select specific collections, exclude settings or the data model, include field values or database connection details, and more. The same options are available through both the CLI and the API; only the syntax differs.
+You can customize what gets exported — select specific collections, exclude settings or the data model, include field values, and more. The same options are available through both the CLI and the API; only the syntax differs.
 
 See [Export options](#export-options) for the full list.
 
@@ -173,6 +179,7 @@ Some things to keep in mind when reading or editing exported YAML:
 
 - To preserve a native query's multi-line format, remove trailing whitespace from native queries. If your native query has trailing whitespace, YAML will convert your query to a single string literal (which only affects presentation, not functionality).
 - To keep exported files compact, Metabase omits fields from the YAML when their values match the default. For example, `archived` defaults to `false`, so it won't appear unless the item is archived. Top-level fields with `null` values are also omitted.
+- In a native query, a reference to another question uses the question's Entity ID instead of its numeric ID, like `{% raw %}{{#onou5H28Wvy3kWnjxxdKQ-orders}}{% endraw %}` instead of `{% raw %}{{#5-orders}}{% endraw %}`. On import, Metabase swaps in the question's numeric ID on the target Metabase. Metabase still imports references that use a numeric ID.
 - Fields prefixed with `lib/` (like `lib/type`, `lib/source`) are internal metadata that Metabase generates during export. You don't need to provide or edit them when hand-writing YAML — see the [Metabase Representation Format spec](https://github.com/metabase/representations) for which fields are required vs. informational.
 
 ### Metabase uses Entity IDs to identify Metabase items
@@ -183,9 +190,12 @@ To get an item's Entity ID in Metabase:
 
 1. Visit the item in Metabase.
 2. Click on the info button.
-3. In the overview tab, copy the Entity ID.
+3. At the bottom of the info panel, click **Entity ID info**.
+4. Copy the Entity ID.
 
-You can also see the Entity IDs of items in the exported YAML files in the `entity_id` field. This ID also appears in the `serdes/meta → id` field (these IDs must match).
+The **Entity ID info** section only appears on Pro and Enterprise plans, and not when Metabase is embedded in an iframe.
+
+You can also see the Entity IDs of items in the exported YAML files in the `entity_id` field. The `serdes/meta` field names only the type of the item, like `model: Card`.
 
 Metabase uses simplified versions of entity names for file and directory names in exports. Names are lowercased, and special characters are replaced with underscores. Names are also truncated for filesystem compatibility.
 
@@ -216,7 +226,9 @@ A high-level workflow for using Entity IDs when embedding Metabase in your app w
 
 ### Databases, schemas, tables, and fields are identified by name
 
-By default, Metabase exports some database and data model settings. Exports exclude database connection strings by default. You can [explicitly include database connection strings](#include-database-connection-details). You can also choose to exclude the data model entirely.
+By default, Metabase exports some database and data model settings. Exports exclude database connection strings, sync schedules, the database version, and the initial sync status. On import, Metabase marks the initial sync of each imported database as finished. You can also choose to exclude the data model entirely.
+
+If an owner](../data-modeling/metadata/managing-tables.md#owner) of a table is a Metabase account, the owner is exported as the owner's email. If no person on the target Metabase has that email, the import creates a deactivated account with that email.
 
 Metabase serializes databases and tables in the `databases` directory. It will include YAML files for every database, table, field, segment, and metric.
 
@@ -237,7 +249,7 @@ Metabase will read the imported YAML files and look for [Entity IDs](#metabase-u
 
 - If you import an item with an [`entity_id`](#metabase-uses-entity-ids-to-identify-metabase-items) that doesn't exist in your target Metabase, Metabase will create a new item.
 - If you import an item with an `entity_id` that already exists in your target Metabase, the import will overwrite the existing item. In particular, this means that if you export a question, then make a change in an exported YAML file — like rename a question by directly editing the `name` field — and then import the edited file back, Metabase will try to apply the changes you made to the YAML.
-- If you import an item with a blank `entity_id`, Metabase will create a new item. Any `serdes/meta → id` will be ignored in this case.
+- If you import an item with no `entity_id`, or with `entity_id: null`, Metabase will create a new item.
 - All items and data sources referenced in YAML must either exist in the target Metabase already, or be included in the import. For example, if an exported YAML has the field `collection_id: onou5H28Wvy3kWnjxxdKQ`, then the collection `onou5H28Wvy3kWnjxxdKQ` must already exist in the target instance, or there must be a YAML file with the export of a collection that has this ID.
 
 ## Export options
@@ -267,7 +279,7 @@ Examples:
 CLI (include collections 1, 2, and 3):
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar export export_name --collection 1,2,3
+java -jar metabase.jar export export_name --collection 1,2,3
 ```
 
 API (include collections 1 and 2):
@@ -307,7 +319,7 @@ Type: Boolean.
 
 Default: Data model is included.
 
-Excludes [table metadata](../data-studio/managing-tables.md) settings, which admins define in **Data Studio > Data structure**. Excluding the data model is useful for subsequent exports where you only want content changes.
+Excludes [table metadata](../data-modeling/metadata/managing-tables.md) settings, which admins define in **Data Studio > Connected data**. Excluding the data model is useful for subsequent exports where you only want content changes.
 
 ### Include field values
 
@@ -319,17 +331,6 @@ Type: Boolean.
 Default: Field values are excluded.
 
 Includes sample values for fields, which Metabase uses to present dropdown menus. Excluded by default to keep exports compact.
-
-### Include database connection details
-
-- **CLI:** `-s, --include-database-secrets`
-- **API:** `database_secrets=true`
-
-Type: Boolean.
-
-Default: Database connection details are excluded.
-
-Includes database connection details (including the database username and password) in plain text. Use with caution. If you don't include this option, you'll need to manually input the credentials in the target Metabase.
 
 ### Output directory name
 
@@ -346,7 +347,7 @@ Sets the name of the directory that holds the exported YAML files.
 
 > Just like the CLI serialization commands, these endpoints are only available for [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
 
-You can import and export serialized Metabase data via Metabase's API, which makes serialization possible for [Metabase Cloud](https://www.metabase.com/cloud/) deployments.
+You can import and export serialized Metabase data via Metabase's API, which makes serialization possible for [Metabase Cloud](https://www.metabase.com/cloud) deployments.
 
 There are two endpoints:
 
@@ -407,7 +408,7 @@ Here's a typical serialization export/import setup with default settings via the
 
 ### Step 1: Set up an API key
 
-1. Create an [API key](../people-and-groups/api-keys.md).
+1. Create an [API key](../authentication/api-keys.md).
 2. Assign the key to the Admin group.
 
 ### Step 2: Export
@@ -473,7 +474,7 @@ See [How export works](#how-export-works), [How import works](#how-import-works)
 To export the contents of a Metabase instance, change into the directory where you're running the Metabase JAR and run:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar export dir_name
+java -jar metabase.jar export dir_name
 ```
 
 Where `dir_name` can be whatever you want to call the directory.
@@ -483,13 +484,13 @@ Where `dir_name` can be whatever you want to call the directory.
 To customize what's included in an export, add flags after the `export` command. See [Export options](#export-options) for the full list. You can combine multiple flags:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar export my_export -S -D --include-field-values
+java -jar metabase.jar export my_export -S -D --include-field-values
 ```
 
 You can also print all available flags with the `help` command:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar help export
+java -jar metabase.jar help export
 ```
 
 ### Importing with CLI
@@ -497,7 +498,7 @@ java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar help export
 To import exported artifacts into a Metabase instance, go to the directory where you're running your target Metabase (the Metabase you want to import into) and use the following command, where `path_to_export` is the path to the export that you want to import:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar import path_to_export
+java -jar metabase.jar import path_to_export
 ```
 
 ### `import` options
@@ -505,7 +506,7 @@ java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar import path_to
 Most options are defined when exporting data from a Metabase. To view a list of import flags, run:
 
 ```
-java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar help import
+java -jar metabase.jar help import
 ```
 
 Which prints out:
@@ -529,7 +530,7 @@ If you're instead looking to do a one-time migration from the default H2 databas
 
 Currently, serialization only works if source and target Metabase have the same major version. If you're using the CLI serialization commands, the version of the .jar file that you are using to run the serialization commands should match both the source and target Metabase versions as well.
 
-Metabase will log a warning if the versions doesn't match, but it won't block the import.
+Metabase will log a warning if the versions don't match, but it won't block the import.
 
 ### If you're using H2 as your application database, you'll need to stop Metabase before importing or exporting
 
@@ -561,9 +562,8 @@ Before starting this perilous journey, review [how export works](#how-export-wor
 You'll need to keep in mind:
 
 - Importing an item with an Entity ID that already exists will overwrite the existing item. To use an existing YAML file to create a new item, you'll need to either a) create a new Entity ID or b) clear the Entity ID.
-- Two items cannot have the same Entity IDs.
-- `entity_id` and `serdes/meta → id` fields in the YAML file should match.
-- If the `entity_id` and `serdes/meta → id` fields in a YAML file for an item are blank, Metabase will create a new item with a new Entity ID.
+- Two items of the same type (for example, two questions, or a question and a model) can't have the same Entity ID.
+- If the YAML file for an item has no `entity_id` field, or its `entity_id` is `null`, Metabase will create a new item with a new Entity ID.
 - All items and data sources referenced by an item should either already exist in target Metabase or be included in the import.
 
   For example, a collection can contain a dashboard that contains a question that is built on a model that references a data source. All of those dependencies must be either included in the import or already exist in the target instance.
@@ -579,7 +579,7 @@ For example, to duplicate a collection that contains _only_ questions that are b
 4. Get the Entity ID of the target collection from its export.
 5. In the YAML files for questions in the template collection export:
 
-   - Clear the values for the fields `entity_id` and `serdes/meta → id` for questions. This will ensure that the template questions don't get overwritten, and instead Metabase will create new questions.
+   - Remove the `entity_id` field from questions, or set it to `null`. This will ensure that the template questions don't get overwritten, and instead Metabase will create new questions.
    - Replace `collection_id` references to the template collection with the ID of the new collection
 
 6. Import the edited files.
@@ -588,13 +588,13 @@ This process assumes that your duplicated questions will all use the same data s
 
 If you want to create multiple copies of a collection at once, then instead of repeating this process for every copy, you could create your own target Entity IDs (they can be any string that uses the [NanoID format](https://github.com/ai/nanoid)), duplicate all the template YAML files, and replace template Entity IDs and any references to them with your created Entity IDs.
 
-If your collections contains dashboards, models, and other items that can add dependencies, this process can become even more complicated -- you need to handle every dependency. We strongly recommend that you first test your serialization on a non-production Metabase, and reach out to [help@metabase.com](mailto:help@metabase.com) if you need any help.
+If your collections contain dashboards, models, and other items that can add dependencies, this process can become even more complicated -- you need to handle every dependency. We strongly recommend that you first test your serialization on a non-production Metabase, and reach out to [help@metabase.com](mailto:help@metabase.com) if you need any help.
 
 ### Using serialization to swap the data source for questions within one instance
 
-> We've since built an official solution for situations where you want to build one dashboard and change the database it queries based on who's viewing it. Check out [Database routing](../permissions/database-routing.md).
+> We've since built an official solution for situations where you want to build one dashboard and change the database it queries based on who's viewing it. Check out [Database routing](../databases/database-routing.md).
 
-Read the blockquote above before proceeding, as that's probably what you're looking for. We're leaving the docs below as a backup in case [database routing](../permissions/database-routing.md) doesn't solve your problem.
+Read the blockquote above before proceeding, as that's probably what you're looking for. We're leaving the docs below as a backup in case [database routing](../databases/database-routing.md) doesn't solve your problem.
 
 If you want to switch _every_ question built on database A to use database B instead, and database B has exactly the same schema as database A, you don't need to use serialization: you can just swap the connection string in **Admin > Databases**.
 
@@ -605,7 +605,6 @@ Your databases must have the same engine, and ideally they should have the same 
 You'll need to keep in mind:
 
 - Databases, tables and fields are [referred to in Metabase by name](#databases-schemas-tables-and-fields-are-identified-by-name)
-- Database connection details are not exported by default. To export database connection details, you'll need to enable the [Include database connection details](#include-database-connection-details) option.
 - Databases, tables and fields referenced by an item should either already exist in the target Metabase, or be included in the import.
 
 For example, if you want to switch all questions in the `Movie reviews` collection to use the `Romance` database instead of the `Horror` database, and _both databases have the same schema_, you could follow a process like this:
@@ -627,7 +626,7 @@ This process assumes that your new data source has exactly the same schema. If t
 If you're upgrading from Metabase version 46.X or older, here's what you need to know:
 
 - The `export` command replaces the `dump` command.
-- The `import` command replace the `load` command.
+- The `import` command replaces the `load` command.
 
 Starting with Metabase 60, the export format changed:
 
@@ -648,9 +647,9 @@ We're interested in how we can improve serialization to suit your workflow. [Upv
 
 ## Further reading
 
-- [Remote Sync](./remote-sync.md)
+- [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Serialization tutorial](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/serialization)
-- [Database routing](../permissions/database-routing.md)
+- [Database routing](../databases/database-routing.md)
 - [Multiple environments](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/multi-env)
 - [Setting up a git-based workflow](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/git-based-workflow)
 - Need help? Contact [support@metabase.com](mailto:support@metabase.com)

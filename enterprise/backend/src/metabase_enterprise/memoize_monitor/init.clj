@@ -1,0 +1,65 @@
+(ns metabase-enterprise.memoize-monitor.init
+  "Reports the size of a curated set of in-memory memoization caches as telemetry.
+
+  Some memoization caches in the app are keyed on argument spaces that can grow large or unbounded (field IDs, table
+  IDs, decrypted-secret ciphertexts, per-request collection-visibility configs, serialization paths, ...). Rather than
+  instrument each cache at its definition site, this namespace references the vars that hold those caches directly and
+  reads each cache's size on a periodic basis via a Prometheus `pull-collector`. For each monitored cache we emit:
+
+  - `:metabase-memoize/cache-size`             -- number of entries
+
+  It is an enterprise feature, so OSS-only builds get no memoize-cache telemetry.
+
+  Only caches built with [[clojure.core.memoize]] (`memo`, `ttl`, and
+  [[metabase.app-db.core/memoize-for-application-db]], which is built on `memo`) can be measured, because their
+  backing cache is reachable through the memoized function's metadata."
+  (:require
+   [metabase.analytics-interface.core :as analytics.interface]
+   [metabase.analytics.core :as analytics]
+   [metabase.driver.util :as driver.u]
+   [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
+   [metabase.util.log :as log])
+  (:import
+   (clojure.core.memoize PluggableMemoization)))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private monitored-cache-vars
+  "The vars holding the memoization caches whose sizes we export. Each must hold a [[clojure.core.memoize]]-backed
+  function (see the namespace docstring)."
+  [#'driver.u/memoized-supports?*
+   #'driver.u/memoized-features*
+   #'mi/cached-encrypted-json-out
+   #'serialization/serialization-sorted-map])
+
+(defn- cache-object
+  "The backing cache of a [[clojure.core.memoize]]-memoized function `f`, or `nil` if it isn't reachable. The returned
+  object is a `clojure.core.cache` cache that is both `count`able and measurable."
+  [f]
+  (when-let [pm (some-> f meta :clojure.core.memoize/cache deref)]
+    (when (instance? PluggableMemoization pm)
+      (.cache ^PluggableMemoization pm))))
+
+(defn- memoization-cache-stats
+  "Map of `{:cache name, :entries n}` given a var holding a memoized function with a reachable backing cache, or `nil`
+  otherwise."
+  [cache-var]
+  (try
+    (when-let [cache (cache-object @cache-var)]
+      (let [entries (count cache)]
+        {:cache      (str (symbol cache-var))
+         :entries    entries}))
+    (catch Exception e
+      (log/warn "Error measuring memoization cache size" {:cache (str (symbol cache-var))
+                                                          :error (ex-message e)}))))
+
+(defn- all-cache-stats
+  []
+  (keep memoization-cache-stats monitored-cache-vars))
+
+(defmethod analytics/pull-collector ::memoize-cache-sizes [_]
+  {:min-interval-s (* 10 60)
+   :f              (fn []
+                     (doseq [{:keys [cache entries]} (all-cache-stats)]
+                       (analytics.interface/set-gauge! :metabase-memoize/cache-size {:cache cache} entries)))})

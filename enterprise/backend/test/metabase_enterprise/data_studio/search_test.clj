@@ -5,10 +5,18 @@
    [medley.core :as m]
    [metabase.collections.models.collection :as collection]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.models.data-permissions :as data-perms]
-   [metabase.search.core :as search]
+   [metabase.permissions.data-permissions :as data-perms]
+   [metabase.search.engine :as search.engine]
+   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.util.random :refer [random-name]]))
+
+(defn- test-engines
+  "The engines to exercise: in-place always, appdb only where the app db supports it.
+  An explicit search_engine the instance cannot serve returns a 400 rather than falling back."
+  []
+  (filter #(search.engine/supported-engine? (keyword "search.engine" %))
+          ["in-place" "appdb"]))
 
 (deftest published-table-collection-filter-test
   (mt/with-premium-features #{:library}
@@ -20,13 +28,16 @@
          :model/Collection {child-coll :id}  {:name     "Child Collection"
                                               :location (collection/location-path parent-coll)
                                               :type     "library-data"}
-         :model/Table      {table-1 :id}     {:name "Published Table" :is_published true :collection_id parent-coll}
-         :model/Table      {table-2 :id}     {:name "Child Published Table" :is_published true :collection_id child-coll}
-         :model/Table      {table-3 :id}     {:name "Unpublished Table" :is_published false}
-         :model/Table      {table-4 :id}     {:name "Root Published Table" :is_published true :collection_id nil}]
+         :model/Table      {table-1 :id}     {:name "Published Table"}
+         :model/TableUserSettings _ {:table_id table-1 :is_published true :collection_id parent-coll}
+         :model/Table      {table-2 :id}     {:name "Child Published Table"}
+         :model/TableUserSettings _ {:table_id table-2 :is_published true :collection_id child-coll}
+         :model/Table      {table-3 :id}     {:name "Unpublished Table"}
+         :model/Table      {table-4 :id}     {:name "Root Published Table"}
+         :model/TableUserSettings _ {:table_id table-4 :is_published true}]
         ;; Initialize search index for appdb engine
-        (search/reindex! {:async? false :in-place? true})
-        (doseq [engine ["in-place" "appdb"]]
+        (search.tu/sync-reindex!)
+        (doseq [engine (test-engines)]
           (testing (str "with engine " engine)
             (testing "Global search"
               (let [results (mt/user-http-request :crowberto :get 200 "search" :search_engine engine)]
@@ -58,7 +69,8 @@
                           :table_id table-4
                           :table_name "Root Published Table"}]
                         (->> (:data results)
-                             (filter (comp #{table-1 table-2 table-3 table-4} :id))
+                             (filter #(and (= "table" (:model %))
+                                           (contains? #{table-1 table-2 table-3 table-4} (:id %))))
                              (sort-by :id))))))
             (testing "Filter by parent collection returns published tables in that collection and descendants"
               (let [results (mt/user-http-request :crowberto :get 200 "search" :collection parent-coll :search_engine engine)]
@@ -83,9 +95,10 @@
                     "Unpublished table should not be in results")))))))
     (testing "Published tables in root collection (collection_id=nil) appear in unfiltered search"
       (mt/with-temp
-        [:model/Table {root-table :id} {:name "Root Published Searchable" :is_published true :collection_id nil}]
-        (search/reindex! {:async? false :in-place? true})
-        (doseq [engine ["in-place" "appdb"]]
+        [:model/Table {root-table :id} {:name "Root Published Searchable"}
+         :model/TableUserSettings _ {:table_id root-table :is_published true}]
+        (search.tu/sync-reindex!)
+        (doseq [engine (test-engines)]
           (testing (str "with engine " engine)
             (let [results (mt/user-http-request :crowberto :get 200 "search" :q "Root Published Searchable" :search_engine engine)]
               (is (some #(= root-table (:id %)) (:data results))
@@ -97,14 +110,12 @@
                                               :type     "library-data"
                                               :location "/"}
          :model/Table      {pub-table :id}   {:name "ContextTestTablePub"
-                                              :db_id db-id
-                                              :is_published true
-                                              :collection_id coll-id}
+                                              :db_id db-id}
+         :model/TableUserSettings _ {:table_id pub-table :is_published true :collection_id coll-id}
          :model/Table      {unpub-table :id} {:name "ContextTestTableUnpub"
-                                              :db_id db-id
-                                              :is_published false}]
-        (search/reindex! {:async? false :in-place? true})
-        (doseq [engine ["in-place" "appdb"]]
+                                              :db_id db-id}]
+        (search.tu/sync-reindex!)
+        (doseq [engine (test-engines)]
           (testing (str "with engine " engine)
             (let [results (mt/user-http-request :crowberto :get 200 "search"
                                                 :q "Context" :models "table" :search_engine engine)
@@ -127,13 +138,14 @@
             name-1 (str search-term " 1")
             name-2 (str search-term " 2")]
         (mt/with-no-data-perms-for-all-users!
-          (mt/with-temp [:model/Table {unpub-table :id} {:collection_id nil :is_published false :name name-1}
-                         :model/Table {pub-table :id} {:collection_id nil :is_published true :name name-2}]
+          (mt/with-temp [:model/Table {unpub-table :id} {:name name-1}
+                         :model/Table {pub-table :id} {:name name-2}
+                         :model/TableUserSettings _ {:table_id pub-table :is_published true}]
             ;; Explicitly deny both view and query perms so this assertion doesn't depend on global defaults.
             (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :blocked)
             (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :no)
-            (doseq [engine ["in-place" "appdb"]]
-              (search/reindex! {:async? false :in-place? true})
+            (doseq [engine (test-engines)]
+              (search.tu/sync-reindex!)
               (mt/with-non-admin-groups-no-root-collection-perms
                 (let [results (mt/user-http-request :rasta :get 200 "search"
                                                     :q search-term :models "table" :search_engine engine)
@@ -153,12 +165,13 @@
           (mt/with-temp [:model/Collection {coll-id :id} {:name     "No Access Collection"
                                                           :location "/"
                                                           :type     "library-data"}
-                         :model/Table      {pub-table :id} {:name table-name :is_published true :collection_id coll-id}]
+                         :model/Table      {pub-table :id} {:name table-name}
+                         :model/TableUserSettings _ {:table_id pub-table :is_published true :collection_id coll-id}]
             ;; Grant data permissions on the table
             (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
             (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :query-builder)
-            (doseq [engine ["in-place" "appdb"]]
-              (search/reindex! {:async? false :in-place? true})
+            (doseq [engine (test-engines)]
+              (search.tu/sync-reindex!)
               ;; Remove collection permissions so the user has data perms but NO collection access
               (mt/with-non-admin-groups-no-root-collection-perms
                 (let [result-ids (->> (mt/user-http-request :rasta :get 200 "search"
@@ -184,20 +197,18 @@
          :model/Collection {data-sub :id}        {:name "Data Sub"
                                                   :type collection/library-data-collection-type
                                                   :location (collection/location-path lib-id data-coll)}
-         :model/Table      {pub-table :id}       {:name          (str search-term " Published Table")
-                                                  :is_published  true
-                                                  :collection_id data-coll}
-         :model/Table      {sub-table :id}       {:name          (str search-term " Sub Table")
-                                                  :is_published  true
-                                                  :collection_id data-sub}
+         :model/Table      {pub-table :id}       {:name          (str search-term " Published Table")}
+         :model/TableUserSettings _ {:table_id pub-table :is_published true :collection_id data-coll}
+         :model/Table      {sub-table :id}       {:name          (str search-term " Sub Table")}
+         :model/TableUserSettings _ {:table_id sub-table :is_published true :collection_id data-sub}
          :model/Card       {metric :id}          {:name          (str search-term " My Metric")
                                                   :type          :metric
                                                   :collection_id metrics-coll}
          :model/Collection {outside-coll :id}    {:name "Outside" :location "/"}
          :model/Card       {outside-card :id}    {:name          (str search-term " Outside Card")
                                                   :collection_id outside-coll}]
-        (search/reindex! {:async? false :in-place? true})
-        (doseq [engine ["in-place" "appdb"]]
+        (search.tu/sync-reindex!)
+        (doseq [engine (test-engines)]
           (testing (str "with engine " engine)
             (let [results    (mt/user-http-request :crowberto :get 200 "search"
                                                    :q search-term
@@ -217,12 +228,12 @@
     (let [search-term (random-name)
           table-name  (str search-term " unpublished")]
       (mt/with-no-data-perms-for-all-users!
-        (mt/with-temp [:model/Table {unpub-table :id} {:collection_id nil :is_published false :name table-name}]
+        (mt/with-temp [:model/Table {unpub-table :id} {:name table-name}]
           ;; Explicitly grant data/query perms so this does not rely on global test defaults.
           (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
           (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :query-builder)
-          (doseq [engine ["in-place" "appdb"]]
-            (search/reindex! {:async? false :in-place? true})
+          (doseq [engine (test-engines)]
+            (search.tu/sync-reindex!)
             (mt/with-non-admin-groups-no-root-collection-perms
               (let [result-ids (->> (mt/user-http-request :rasta :get 200 "search"
                                                           :q search-term :models "table" :search_engine engine)
@@ -256,8 +267,8 @@
             (perms/grant-collection-read-permissions! (perms/all-users-group) metrics-coll)
             (perms/grant-collection-read-permissions! (perms/all-users-group) accessible)
             (perms/revoke-collection-permissions! (perms/all-users-group) no-access)
-            (search/reindex! {:async? false :in-place? true})
-            (doseq [engine ["in-place" "appdb"]]
+            (search.tu/sync-reindex!)
+            (doseq [engine (test-engines)]
               (testing (str "with engine " engine)
                 (let [result-ids (->> (mt/user-http-request :rasta :get 200 "search"
                                                             :q search-term :search_engine engine)
@@ -268,3 +279,25 @@
                     (is (contains? result-ids visible-metric)))
                   (testing "metric in no-access subcollection is hidden"
                     (is (not (contains? result-ids hidden-metric)))))))))))))
+
+(deftest published-table-can-write-test
+  (mt/with-premium-features #{:library :advanced-permissions}
+    (testing "Table results have `can_write` from the table metadata permission"
+      (let [search-term (random-name)]
+        (mt/with-temp [:model/Collection {coll-id :id} {:type "library-data"}
+                       :model/Table      {table-id :id} {:name          (str search-term " published")}
+                       :model/TableUserSettings _ {:table_id table-id :is_published true :collection_id coll-id}]
+          (perms/grant-collection-read-permissions! (perms/all-users-group) coll-id)
+          (doseq [engine (test-engines)]
+            (search.tu/sync-reindex!)
+            (let [table-result (fn [user]
+                                 (->> (mt/user-http-request user :get 200 "search"
+                                                            :q search-term :models "table" :search_engine engine)
+                                      :data
+                                      (filter #(= table-id (:id %)))))]
+              (testing engine
+                (is (=? [{:can_write true}] (table-result :crowberto)))
+                (is (=? [{:can_write false}] (table-result :rasta)))
+                (mt/with-restored-data-perms-for-group! (:id (perms/all-users-group))
+                  (data-perms/set-table-permission! (perms/all-users-group) table-id :perms/manage-table-metadata :yes)
+                  (is (=? [{:can_write true}] (table-result :rasta))))))))))))

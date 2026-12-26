@@ -1,5 +1,6 @@
 ---
 title: Activating your Metabase commercial license
+summary: Activate a Pro or Enterprise license on a self-hosted Metabase, upgrade from Open Source, and get token validation working through proxies and firewalls.
 redirect_from:
   - /docs/latest/enterprise-guide/activating-the-enterprise-edition
   - /docs/latest/paid-features/activating-the-enterprise-edition
@@ -7,25 +8,39 @@ redirect_from:
 
 # Activating your Metabase commercial license
 
-The [paid Pro and Enterprise editions](https://www.metabase.com/pricing/) of Metabase are distinct from the free [Open Source edition](../installation-and-operation/running-the-metabase-jar-file.md) and the [Starter version of Metabase Cloud](https://www.metabase.com/cloud/).
+The [paid Pro and Enterprise editions](https://www.metabase.com/pricing) of Metabase are distinct from the free [Open Source edition](../installation-and-operation/running-the-metabase-jar-file.md) and the [Starter version of Metabase Cloud](https://www.metabase.com/cloud).
 
 ## If you're running on Metabase Cloud
 
-If you've signed up for or upgraded to a Pro or Enterprise plan on Metabase Cloud, all of this will be taken care of for you.
+If you've signed up for or upgraded to a Pro or Enterprise plan on Metabase Cloud, all of this will be taken care of for you. You don't need to enter a license token.
 
 ## If you're self-hosting Metabase
 
 To use your Pro/Enterprise features, you’ll need to do two things:
 
 - Download Metabase Enterprise Edition
-- Enter your license.
+- Enter your [license token](#find-your-license-token).
 
-You can get a license by signing up for a free trial of the [Pro or Enterprise edition plans](https://www.metabase.com/pricing/), both of which can be self-hosted or hosted on Metabase Cloud.
+You can get a license by signing up for a free trial of the [Pro or Enterprise edition plans](https://www.metabase.com/pricing), both of which can be self-hosted or hosted on Metabase Cloud.
 
 ### Download the Enterprise edition
 
 - **Download Enterprise Edition**. You can download the latest Docker image or jar file from [Metabase releases](https://github.com/metabase/metabase/releases). Find the release with the latest badge. Download that specific point version. For example, `metabase/metabase-enterprise:v1.XX.X.x`. We recommend using Docker in production.
 - **Set up your application database**. You'll also need to set up a dedicated [application database](../installation-and-operation/configuring-application-database.md) to store your Metabase data.
+
+### Find your license token
+
+Your license token is in your [Metabase Store account](https://store.metabase.com/account). The Store calls it a "license key," but it's the same thing as your license token.
+
+1. Log in to your [Store account](https://store.metabase.com/account).
+2. Under **Instances**, find your self-hosted instance.
+3. Copy the token:
+   - **Pro plans**: the token is next to **License key**. Click the copy icon next to the token.
+   - **Enterprise plans**: the token is in the **License Key** section. Click **Copy**.
+
+The Store also shows your token on the last page of checkout when you buy a self-hosted Pro plan. When you start a new self-hosted plan, the Store emails the token to your account's contacts.
+
+You don't need a license token on Metabase Cloud, so the Store doesn't show one for Cloud instances.
 
 ### Activate your license
 
@@ -39,7 +54,7 @@ OR
 
 ## Upgrading from a self-hosted Metabase Open Source Edition to a Pro or Enterprise plan
 
-To get all the features available when upgrading to a _self-hosted_ [Pro or Enterprise plan](https://www.metabase.com/pricing/), you'll need to:
+To get all the features available when upgrading to a _self-hosted_ [Pro or Enterprise plan](https://www.metabase.com/pricing), you'll need to:
 
 1. Change to the Metabase Enterprise Edition (that goes for both the Pro and Enterprise plans).
 2. Activate your license.
@@ -89,7 +104,7 @@ Depending on your organization’s setup, you may need to take additional config
 
 ## IP addresses to whitelist
 
-If you're hosting Metabase behind a firewall that blocks outgoing connections, **you must allow outbound stateful connections to port 443 on the all of the following IP addresses**:
+If you're hosting Metabase behind a firewall that blocks outgoing connections, **you must allow outbound stateful connections to port 443 on all of the following IP addresses**:
 
 ```
 23.23.111.13

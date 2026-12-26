@@ -2,35 +2,48 @@ import { memo } from "react";
 import { t } from "ttag";
 
 import { Breadcrumbs } from "metabase/common/components/Breadcrumbs";
-import S from "metabase/common/components/Sidebar.module.css";
-import { SidebarItem } from "metabase/common/components/SidebarItem";
 import CS from "metabase/css/core/index.css";
-
-import type { StubbedField, StubbedSegment } from "../types";
+import S from "metabase/reference/components/Sidebar.module.css";
+import { SidebarItem } from "metabase/reference/components/SidebarItem";
+import * as Urls from "metabase/urls";
+import type { FieldId, SegmentId } from "metabase-types/api";
 
 interface SegmentFieldSidebarProps {
-  segment: StubbedSegment;
-  field: StubbedField;
+  segmentId: SegmentId;
+  segmentName?: string;
+  fieldId: FieldId;
+  fieldName?: string;
 }
 
-const SegmentFieldSidebar = ({ segment, field }: SegmentFieldSidebarProps) => (
+const SegmentFieldSidebar = ({
+  segmentId,
+  segmentName,
+  fieldId,
+  fieldName,
+}: SegmentFieldSidebarProps) => (
   <div className={S.sidebar}>
     <ul className={CS.mx3}>
       <div>
         <Breadcrumbs
           className={CS.py4}
           crumbs={[
-            [t`Segments`, "/reference/segments"],
-            [segment.name, `/reference/segments/${segment.id}`],
-            [field.name],
+            [t`Segments`, Urls.referenceSegments()],
+            [
+              segmentName,
+              Urls.referenceSegment({ id: segmentId, name: segmentName }),
+            ],
+            [fieldName],
           ]}
           inSidebar={true}
           placeholder={t`Data Reference`}
         />
       </div>
       <SidebarItem
-        key={`/reference/segments/${segment.id}/fields/${field.id}`}
-        href={`/reference/segments/${segment.id}/fields/${field.id}`}
+        key="details"
+        href={Urls.referenceSegmentField(
+          { id: segmentId, name: segmentName },
+          fieldId,
+        )}
         icon="document"
         name={t`Details`}
       />

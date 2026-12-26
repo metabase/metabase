@@ -3,19 +3,28 @@ import userEvent from "@testing-library/user-event";
 import {
   findRequests,
   setupGeoJSONEndpoint,
+  setupGeoJSONEndpointWithError,
+  setupMalformedGeoJSONEndpoint,
   setupPropertiesEndpoints,
   setupSettingsEndpoints,
   setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { createMockSettingsState } from "__support__/state";
+import {
+  createMockDOMRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
-import { createMockSettingsState } from "metabase/redux/store/mocks";
 import type {
   CustomGeoJSONMap,
   CustomGeoJSONSetting,
 } from "metabase-types/api";
 import {
   createMockGeoJSONFeatureCollection,
+  createMockProjectedGeoJSONFeatureCollection,
   createMockSettingDefinition,
   createMockSettings,
 } from "metabase-types/api/mocks";
@@ -177,11 +186,11 @@ describe("CustomGeoJSONWIdget", () => {
 
     // Select map features for key and name
     const keySelect = within(screen.getByTestId("map-region-key-select"));
-    await userEvent.click(await keySelect.findByTestId("select-button"));
+    await userEvent.click(await keySelect.findByPlaceholderText(/Select/));
     await userEvent.click(await screen.findByText("scalerank"));
 
     const nameSelect = within(screen.getByTestId("map-region-name-select"));
-    await userEvent.click(await nameSelect.findByTestId("select-button"));
+    await userEvent.click(await nameSelect.findByPlaceholderText(/Select/));
     await userEvent.click(screen.getByText("featureclass"));
 
     // Save and check body contains data
@@ -197,6 +206,7 @@ describe("CustomGeoJSONWIdget", () => {
     const puts = await findRequests("PUT");
     const { body } = puts[0];
     const testMapEntry = Object.values(body.value).find(
+      // Unjustified type cast. FIXME
       (item) => (item as CustomGeoJSONMap).name === "Test Two",
     );
     expect(testMapEntry).toEqual({
@@ -241,11 +251,11 @@ describe("CustomGeoJSONWIdget", () => {
 
     // Select map features for key and name
     const keySelect = within(screen.getByTestId("map-region-key-select"));
-    await userEvent.click(await keySelect.findByTestId("select-button"));
+    await userEvent.click(await keySelect.findByPlaceholderText(/Select/));
     await userEvent.click(await screen.findByText("featureclass"));
 
     const nameSelect = within(screen.getByTestId("map-region-name-select"));
-    await userEvent.click(await nameSelect.findByTestId("select-button"));
+    await userEvent.click(await nameSelect.findByPlaceholderText(/Select/));
     await userEvent.click(screen.getByText("scalerank"));
 
     await userEvent.click(screen.getByRole("button", { name: /Save map/i }));
@@ -260,6 +270,7 @@ describe("CustomGeoJSONWIdget", () => {
     const puts = await findRequests("PUT");
     const { body } = puts[0];
     const testMapEntry = Object.values(body.value).find(
+      // Unjustified type cast. FIXME
       (item) => (item as CustomGeoJSONMap).name === "Test Edit",
     );
     expect(testMapEntry).toEqual({
@@ -267,6 +278,155 @@ describe("CustomGeoJSONWIdget", () => {
       region_key: "featureclass",
       region_name: "scalerank",
       url: "https://test.com/download/GeoJSON_two.json",
+    });
+  });
+
+  it("should start new map with empty preview after cancelling loaded map", async () => {
+    await setup({});
+
+    await userEvent.click(screen.getByRole("button", { name: "Add a map" }));
+    await userEvent.type(
+      screen.getByPlaceholderText(
+        "Like https://my-mb-server.com/maps/my-map.json",
+      ),
+      "https://test.com/download/GeoJSON_two.json",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(
+      await screen.findByRole("button", { name: "Refresh" }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Add a map" }));
+
+    expect(screen.getByRole("button", { name: "Load" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Load a GeoJSON file to see a preview"),
+    ).toBeInTheDocument();
+  });
+
+  describe("load errors", () => {
+    const loadMap = async (url: string) => {
+      await userEvent.click(screen.getByRole("button", { name: "Add a map" }));
+      await userEvent.type(
+        screen.getByPlaceholderText(
+          "Like https://my-mb-server.com/maps/my-map.json",
+        ),
+        url,
+      );
+      await userEvent.click(screen.getByRole("button", { name: /Load/i }));
+    };
+
+    it("should show the error the server rejected the URL with", async () => {
+      const url = "bad-url";
+      await setup({});
+      setupGeoJSONEndpointWithError({
+        url,
+        message:
+          "Invalid GeoJSON file location: must start with http:// or https://. " +
+          "URLs referring to hosts that supply internal hosting metadata are prohibited.",
+      });
+
+      await loadMap(url);
+
+      expect(
+        await screen.findByText(/Invalid GeoJSON file location/),
+      ).toBeInTheDocument();
+    });
+
+    it("should show an error when the payload has no features", async () => {
+      const url = "https://test.com/download/not-geojson.json";
+      await setup({});
+      setupMalformedGeoJSONEndpoint({ url, payload: { type: "Topology" } });
+
+      await loadMap(url);
+
+      expect(
+        await screen.findByText(
+          "Invalid custom GeoJSON: does not contain features",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("should show an error when coordinates are not lat/lng", async () => {
+      const url = "https://test.com/download/projected.json";
+      await setup({});
+      setupMalformedGeoJSONEndpoint({
+        url,
+        payload: createMockProjectedGeoJSONFeatureCollection(),
+      });
+
+      await loadMap(url);
+
+      expect(
+        await screen.findByText(
+          "Invalid custom GeoJSON: coordinates are outside bounds for latitude and longitude",
+        ),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("sample values tooltip", () => {
+    beforeEach(() => {
+      jest
+        .spyOn(window.Element.prototype, "getBoundingClientRect")
+        .mockReturnValue(createMockDOMRect({ width: 200, height: 20 }));
+      jest
+        .spyOn(window.Range.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: Range) {
+          return createMockDOMRect({
+            width: this.toString().length * 10,
+            height: 20,
+          });
+        });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("should show truncated sample values of picked property in tooltip", async () => {
+      await setup({});
+
+      await userEvent.click(screen.getByRole("button", { name: "Add a map" }));
+      await userEvent.type(
+        screen.getByPlaceholderText(
+          "Like https://my-mb-server.com/maps/my-map.json",
+        ),
+        "https://test.com/download/GeoJSON_two.json",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Load" }));
+      const keySelect = within(screen.getByTestId("map-region-key-select"));
+      await userEvent.click(await keySelect.findByPlaceholderText(/Select/));
+      await userEvent.click(await screen.findByText("featureclass"));
+      await userEvent.hover(keySelect.getByText(/Sample values/));
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Sample values: WGS84 bounding box",
+      );
+    });
+
+    it("should show truncated sample values in tooltip after picking another property", async () => {
+      await setup({});
+
+      await userEvent.click(screen.getByRole("button", { name: "Add a map" }));
+      await userEvent.type(
+        screen.getByPlaceholderText(
+          "Like https://my-mb-server.com/maps/my-map.json",
+        ),
+        "https://test.com/download/GeoJSON_two.json",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Load" }));
+      const keySelect = within(screen.getByTestId("map-region-key-select"));
+      await userEvent.click(await keySelect.findByPlaceholderText(/Select/));
+      await userEvent.click(await screen.findByText("scalerank"));
+      await userEvent.click(keySelect.getByPlaceholderText(/Select/));
+      await userEvent.click(await screen.findByText("featureclass"));
+      await userEvent.hover(keySelect.getByText(/Sample values/));
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Sample values: WGS84 bounding box",
+      );
     });
   });
 

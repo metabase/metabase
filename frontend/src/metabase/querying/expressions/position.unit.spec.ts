@@ -1,6 +1,6 @@
 import expression from "ts-dedent";
 
-import { enclosingFunction } from "./position";
+import { enclosingFunction, tokenAtPos } from "./position";
 
 describe("enclosingFunction", () => {
   function setup(doc: string) {
@@ -61,6 +61,16 @@ describe("enclosingFunction", () => {
     expect(setup("concat(First, Middle, Las|t ")).toEqual(result);
     expect(setup("concat(First, Middle, Last| ")).toEqual(result);
     expect(setup("concat(First, Middle, Last |")).toEqual(result);
+  });
+
+  it("should match a function right after its opening parenthesis", () => {
+    expect(setup("lower(|")).toEqual({
+      name: "lower",
+      from: 0,
+      to: 6,
+      arg: null,
+    });
+    expect(setup("lower(|)")?.name).toEqual("lower");
   });
 
   it("should handle nested function calls", () => {
@@ -166,4 +176,18 @@ describe("enclosingFunction", () => {
       },
     });
   });
+});
+
+describe("tokenAtPos", () => {
+  it.each(["[Profit and loss", "[Address line 2", "[Product → Vend"])(
+    "includes the opening bracket when completing %s",
+    (text) => {
+      const source = `sum(${text}`;
+      expect(tokenAtPos(source, source.length)).toMatchObject({
+        text,
+        start: 4,
+        end: source.length,
+      });
+    },
+  );
 });

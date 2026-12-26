@@ -1,20 +1,49 @@
 import {
   assertConversation,
   enterChatMessage,
+  lastReqBody,
   mockAgentEndpoint,
   setup,
+  whoIsYourFavoriteResponse,
 } from "./utils";
 
 describe("metabot > experimental", () => {
+  describe("slash commands", () => {
+    it("sends a message that starts with an unknown command as an ordinary message", async () => {
+      setup();
+      const agentSpy = mockAgentEndpoint({
+        events: whoIsYourFavoriteResponse,
+      });
+
+      await enterChatMessage("/var/log/metabase.log shows a timeout");
+
+      expect(await lastReqBody(agentSpy)).toMatchObject({
+        message: "/var/log/metabase.log shows a timeout",
+      });
+    });
+  });
+
   describe("debug mode", () => {
     const mockResponse = () => {
       mockAgentEndpoint({
-        textChunks: [
-          `0:"Before"`,
-          `9:{"toolCallId":"debug_test","toolName":"debug_test","args":""}`,
-          `a:{"toolCallId":"debug_test","result":""}`,
-          `0:"After"`,
-          `d:{"finishReason":"stop","usage":{"promptTokens":4916,"completionTokens":8}}`,
+        events: [
+          { type: "text-start", id: "t1" },
+          { type: "text-delta", id: "t1", delta: "Before" },
+          { type: "text-end", id: "t1" },
+          {
+            type: "tool-input-available",
+            toolCallId: "debug_test",
+            toolName: "debug_test",
+            input: {},
+          },
+          {
+            type: "tool-output-available",
+            toolCallId: "debug_test",
+            output: "",
+          },
+          { type: "text-start", id: "t2" },
+          { type: "text-delta", id: "t2", delta: "After" },
+          { type: "text-end", id: "t2" },
         ],
       });
     };

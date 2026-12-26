@@ -4,12 +4,12 @@
    [clojure.test :refer :all]
    [flatland.ordered.map :as ordered-map]
    [medley.core :as m]
-   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.mongo.connection :as mongo.connection]
    [metabase.driver.mongo.util :as mongo.util]
    [metabase.test.data.interface :as tx]
+   [metabase.util :as u]
    [metabase.util.json :as json])
   (:import
    (com.mongodb.client MongoDatabase)))
@@ -25,8 +25,10 @@
     [_driver _feature _database]
     false))
 
-;; During tests don't treat Mongo as having FK support
-(defmethod driver/database-supports? [:mongo :metadata/key-constraints] [_driver _feature _db] (not config/is-test?))
+;; Python transforms swap in a new table with a drop and then a rename, since this driver doesn't support
+;; `:atomic-renames`.
+(defmethod driver/database-supports? [:mongo :test/python-transforms-without-atomic-renames]
+  [_driver _feature _database] true)
 
 (defn ssl-required?
   "Returns if the mongo server requires an SSL connection."
@@ -100,14 +102,14 @@
     (str "_" table-or-field-name)
     table-or-field-name))
 
-(deftest json-raw-test
+(deftest ^:parallel json-raw-test
   (testing "Make sure the `raw-json-generator` util fn actually works the way we expect it to"
     (is (= "{\"x\":{{param}}}"
            (json/encode {:x (json/raw-json-generator "{{param}}")})))))
 
 (defmethod tx/count-with-template-tag-query :mongo
   [_driver table-name field-name _param-type]
-  {:projections [:count]
+  {:projections ["count"]
    :query       (json/encode
                  [{:$match {(name field-name) (json/raw-json-generator (format "{{%s}}" (name field-name)))}}
                   {:$group {"_id" nil, "count" {:$sum 1}}}
@@ -117,7 +119,7 @@
 
 (defmethod tx/count-with-field-filter-query :mongo
   [_driver table-name field-name]
-  {:projections [:count]
+  {:projections ["count"]
    :query       (json/encode
                  [{:$match (json/raw-json-generator (format "{{%s}}" (name field-name)))}
                   {:$group {"_id" nil, "count" {:$sum 1}}}
@@ -144,12 +146,12 @@
   [_driver database view-name table-name {:keys [materialized?]}]
   (when materialized?
     (throw (Exception. "Material Views not supported.")))
-  (mongo.connection/with-mongo-database [^MongoDatabase db database]
+  (mongo.connection/with-mongo-database [^MongoDatabase db (u/the-id database)]
     (.createView db view-name table-name [])))
 
 (defmethod tx/drop-view! :mongo
   [_driver database view-name {:keys [materialized?]}]
   (when materialized?
     (throw (Exception. "Material Views not supported.")))
-  (mongo.connection/with-mongo-database [^MongoDatabase db database]
+  (mongo.connection/with-mongo-database [^MongoDatabase db (u/the-id database)]
     (some-> db (mongo.util/collection view-name) .drop)))

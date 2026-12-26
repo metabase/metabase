@@ -38,6 +38,12 @@
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable]
   (lib.metadata.protocols/database (->metadata-provider metadata-providerable)))
 
+(mu/defn database-or-nil :- [:maybe ::lib.schema.metadata/database]
+  "Metadata about the Database we're querying, or nil when `metadata-providerable` has none, as when the Database
+  was deleted."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable]
+  (lib.metadata.protocols/database (->metadata-provider metadata-providerable)))
+
 (mu/defn tables :- [:sequential ::lib.schema.metadata/table]
   "Get metadata about all Tables for the Database we're querying."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable]
@@ -82,11 +88,13 @@
 
   Options:
     - `:include-sensitive?` - if true, includes fields with visibility_type :sensitive (default false)"
-  ([metadata-providerable table-id]
+  ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+    table-id              :- ::lib.schema.id/table]
    (active-fields metadata-providerable table-id nil))
   ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
     table-id              :- ::lib.schema.id/table
-    opts]
+    opts                  :- [:maybe [:map {:closed true}
+                                      [:include-sensitive? {:optional true} [:maybe :boolean]]]]]
    (fields* metadata-providerable table-id opts)))
 
 (mu/defn metadatas-for-table :- [:maybe [:sequential [:or
@@ -275,6 +283,17 @@
       (into []
             (keep id->result)
             ids))))
+
+(mu/defn metadatas :- [:maybe [:sequential :metabase.lib.metadata.protocols/metadata]]
+  "Return a sequence of metadata objects matching `metadata-spec` (see
+  `:metabase.lib.metadata.protocols/metadata-spec`). A thin wrapper over [[lib.metadata.protocols/metadatas]] that
+  resolves the MetadataProvider from `metadata-providerable` for you, so callers don't need to reach for
+  [[->metadata-provider]] or the protocol namespace directly.
+
+  Like the underlying method, can be called for side-effects to warm the cache."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metadata-spec         :- :metabase.lib.metadata.protocols/metadata-spec]
+  (lib.metadata.protocols/metadatas (->metadata-provider metadata-providerable) metadata-spec))
 
 (defn- missing-bulk-metadata-error [metadata-type id]
   (ex-info (i18n/tru "Failed to fetch {0} {1}: either it does not exist, or it belongs to a different Database"

@@ -1,13 +1,16 @@
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
 import type { MiniPickerTableItem } from "metabase/common/components/Pickers/MiniPicker/types";
+import type * as Lib from "metabase-lib";
+import type Question from "metabase-lib/v1/Question";
 import type {
+  BaseRecentCollectionItem,
   CardDisplayType,
   CardType,
   Database,
   Dataset,
   DatasetQuery,
   NativeQuerySnippet,
-  RecentCollectionItem,
+  RowValue,
   VisualizationSettings,
 } from "metabase-types/api";
 
@@ -25,8 +28,8 @@ export type SidebarFeatures = {
   dataReference?: boolean;
   variables?: boolean;
   snippets?: boolean;
-  promptInput?: boolean;
   formatQuery?: boolean;
+  previewQuery?: boolean;
 };
 
 export type QueryEditorSidebarType =
@@ -39,7 +42,7 @@ export type QueryEditorModalType = "preview-query";
 
 export type QueryEditorDataPickerItem =
   | OmniPickerItem
-  | RecentCollectionItem
+  | BaseRecentCollectionItem
   | MiniPickerTableItem;
 
 export type QueryEditorDatabasePickerItem = Pick<Database, "id">;
@@ -66,7 +69,6 @@ export type QueryEditorUiOptions = {
   canConvertToNative?: boolean;
   convertToNativeTitle?: string;
   convertToNativeButtonLabel?: string;
-  disableDefaultLimit?: boolean;
   shouldDisableDataPickerItem?: (item: QueryEditorDataPickerItem) => boolean;
   getDataPickerItemTooltip?: (
     item: QueryEditorDataPickerItem,
@@ -75,8 +77,26 @@ export type QueryEditorUiOptions = {
     item: QueryEditorDatabasePickerItem,
   ) => boolean;
   editorHeight?: number;
+  canUseSampleDatabase?: boolean;
   shouldShowLibrary?: false;
   hidePreview?: boolean;
   hideRunButton?: boolean;
+  hidePreviewQueryButton?: boolean;
   resizable?: boolean;
+  /** If true, a mod+Enter hotkey to run query will be attached */
+  canRunViaHotkey?: boolean;
+};
+
+/**
+ * The component always renders content, because NativeQuerySidebar draws the sidebar panel around it before it runs.
+ */
+export type TemplateTagsSidebarProps = {
+  question: Question;
+  query: Lib.Query;
+  parameterValues: Record<string, RowValue>;
+  parametersAreUserVisible?: boolean;
+  canUseSampleDatabase?: boolean;
+  onChangeQuery: (newQuery: Lib.Query) => void;
+  setParameterValues: (newParameterValues: Record<string, RowValue>) => void;
+  onClose: () => void;
 };

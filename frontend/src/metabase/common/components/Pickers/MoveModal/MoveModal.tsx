@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import { useCallback } from "react";
 import { t } from "ttag";
 import _ from "underscore";
@@ -6,18 +7,20 @@ import type {
   MoveCollectionDestination,
   MoveDestination,
   OnMoveWithOneItem,
-} from "metabase/collections/types";
+} from "metabase/common/collections/types";
 import {
   canPlaceEntityInCollection,
   canPlaceEntityInCollectionOrDescendants,
   isItemCollection,
-} from "metabase/collections/utils";
+  isLibraryRootOrSubCollection,
+  isLibrarySubCollection,
+} from "metabase/common/collections/utils";
 import {
   EntityPickerModal,
-  isInDbTree,
+  isInCollectionTree,
 } from "metabase/common/components/Pickers";
 import { isItemInCollectionOrItsDescendants } from "metabase/common/components/Pickers/utils";
-import { PLUGIN_LIBRARY, PLUGIN_TENANTS } from "metabase/plugins";
+import { PLUGIN_TENANTS } from "metabase/plugins";
 import type { CollectionId, CollectionItem } from "metabase-types/api";
 
 import type {
@@ -58,7 +61,7 @@ export const MoveModal = ({
         return false;
       }
 
-      if (isInDbTree(item)) {
+      if (!isInCollectionTree(item)) {
         return true;
       }
 
@@ -81,8 +84,8 @@ export const MoveModal = ({
       }
 
       if (
-        !isInDbTree(item) &&
-        !isInDbTree(movingItem) &&
+        isInCollectionTree(item) &&
+        isInCollectionTree(movingItem) &&
         item.namespace &&
         movingItem.namespace
       ) {
@@ -91,7 +94,7 @@ export const MoveModal = ({
       }
 
       if (isDisabledItem) {
-        return isDisabledItem(item as OmniPickerCollectionItem);
+        return isDisabledItem(item);
       }
 
       return false;
@@ -101,7 +104,7 @@ export const MoveModal = ({
 
   const canSelectItem = useCallback(
     (item: OmniPickerItem): boolean => {
-      if (isInDbTree(item)) {
+      if (!isInCollectionTree(item)) {
         return false;
       }
 
@@ -166,7 +169,7 @@ export const MoveModal = ({
         return onMove({
           id: destination.id,
           model: destination.model,
-        } as MoveDestination);
+        });
       }
     },
     [onMove, canMoveToDashboard],
@@ -215,12 +218,12 @@ export function canMoveCollectionToLibraryDestination(
 
   const destinationType = getCollectionType(destination);
 
-  if (!PLUGIN_LIBRARY.isLibraryCollectionType(destinationType)) {
+  if (!isLibraryRootOrSubCollection({ type: destinationType })) {
     return true;
   }
 
   if (destinationType === "library") {
-    return PLUGIN_LIBRARY.isLibrarySubCollectionType(movingItem.type);
+    return isLibrarySubCollection(movingItem);
   }
 
   return movingItem.type === destinationType;
@@ -246,7 +249,7 @@ export const BulkMoveModal = ({
 
   const shouldDisableItem = useCallback(
     (item: OmniPickerItem): boolean => {
-      if (isInDbTree(item)) {
+      if (!isInCollectionTree(item)) {
         return true;
       }
 
@@ -266,10 +269,7 @@ export const BulkMoveModal = ({
       if (item.model === "collection") {
         const hasInvalidItem = selectedItems.some(
           (selectedItem) =>
-            !canMoveCollectionToLibraryDestination(
-              selectedItem as OmniPickerCollectionItem,
-              item,
-            ) ||
+            !canMoveCollectionToLibraryDestination(selectedItem, item) ||
             !canPlaceEntityInCollectionOrDescendants(
               selectedItem.model,
               getCollectionType(item),
@@ -287,7 +287,7 @@ export const BulkMoveModal = ({
 
   const canSelectItem = useCallback(
     (item: OmniPickerItem): boolean => {
-      if (isInDbTree(item)) {
+      if (!isInCollectionTree(item)) {
         return false;
       }
       if (shouldDisableItem(item)) {
@@ -333,6 +333,7 @@ export const BulkMoveModal = ({
         return !selectedItems.every(
           (selectedItem) =>
             canMoveCollectionToLibraryDestination(
+              // Unjustified type cast. FIXME
               selectedItem as OmniPickerCollectionItem,
               item,
             ) &&
@@ -349,6 +350,7 @@ export const BulkMoveModal = ({
 
   const handleMove = useCallback(
     async (destination: OmniPickerItem) => {
+      // Unjustified type cast. FIXME
       return onMove({
         id: destination.id,
         model: destination.model,

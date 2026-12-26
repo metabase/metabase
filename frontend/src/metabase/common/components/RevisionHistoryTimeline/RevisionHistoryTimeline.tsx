@@ -2,15 +2,24 @@ import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { getFormattedTime } from "metabase/common/components/DateTime/DateTime";
-import type { RevisionOrModerationEvent } from "metabase/plugins";
-import { useDispatch } from "metabase/redux";
+import { useDispatch, useSelector } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
-import { Box, Button, Center, Flex, Icon, Text, Tooltip } from "metabase/ui";
+import { getApplicationName } from "metabase/selectors/whitelabel";
+import {
+  ActionIcon,
+  Box,
+  Center,
+  Flex,
+  Icon,
+  Text,
+  Tooltip,
+} from "metabase/ui";
 import { getRelativeTime } from "metabase/utils/time-dayjs";
 import type { Revision } from "metabase-types/api";
 
 import S from "./RevisionHistoryTimeline.module.css";
 import { trackVersionRevertClicked } from "./analytics";
+import type { RevisionOrModerationEvent } from "./types";
 
 export type RevisionHistoryEntity =
   | "card"
@@ -38,6 +47,7 @@ export function RevisionHistoryTimeline({
   entity,
 }: RevisionHistoryTimelineProps) {
   const dispatch = useDispatch();
+  const applicationName = useSelector(getApplicationName);
 
   const handleRevert = async (revision: Revision) => {
     trackVersionRevertClicked(entity);
@@ -46,8 +56,7 @@ export function RevisionHistoryTimeline({
     } catch (error) {
       dispatch(
         addUndo({
-          icon: "warning",
-          toastColor: "error",
+          variant: "negative",
           message: getErrorMessage(
             error,
             t`Failed to revert to previous version.`,
@@ -95,16 +104,24 @@ export function RevisionHistoryTimeline({
               </Flex>
               <Flex>
                 {revision && canWrite && isNotFirstEvent && (
-                  <Tooltip label={t`Revert to this version`}>
-                    <Button
+                  <Tooltip
+                    label={
+                      revision.is_revertible
+                        ? t`Revert to this version`
+                        : t`Can’t revert: this old revision isn’t compatible with your version of ${applicationName}.`
+                    }
+                  >
+                    <ActionIcon
                       className={S.revertButton}
                       variant="subtle"
+                      size="sm"
+                      disabled={!revision.is_revertible}
                       onClick={() => handleRevert(revision)}
                       data-testid="question-revert-button"
                       aria-label={t`revert to ${title}`}
                     >
                       <Icon name="revert" />
-                    </Button>
+                    </ActionIcon>
                   </Tooltip>
                 )}
               </Flex>
@@ -127,10 +144,10 @@ function EventIconCircle({ icon }: EventIconCircleProps) {
         w={24}
         h={24}
         className={S.iconCircle}
-        bd="1px solid var(--mb-color-border)"
-        bg="background-primary"
+        bd="1px solid var(--mb-color-border-neutral)"
+        bg="background_page-primary"
       >
-        <Icon name={icon} c="text-tertiary" size={12} />
+        <Icon name={icon} c="text-secondary" size={12} />
       </Center>
     );
   }
@@ -140,8 +157,8 @@ function EventIconCircle({ icon }: EventIconCircleProps) {
   }
 
   return (
-    <Center w={24} h={24} className={S.iconCircle} bg="brand">
-      <Icon name={icon.name} c="white" size={12} />
+    <Center w={24} h={24} className={S.iconCircle} bg="core-brand">
+      <Icon name={icon.name} c="core-white" size={12} />
     </Center>
   );
 }

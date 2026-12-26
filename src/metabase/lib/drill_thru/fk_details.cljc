@@ -7,7 +7,7 @@
 
   Requirements:
 
-  - Column is `type/FK`
+  - Column is `type/FK` and has an FK target
   - `value` is not `null`
 
   Query transformation:
@@ -50,6 +50,10 @@
    _stage-number                       :- :int
    {:keys [column value] :as _context} :- ::lib.schema.drill-thru/context]
   (when (and (lib.types.isa/foreign-key? column)
+             ;; The drill queries the FK's target table, so it needs the target. A column can be `:type/FK` without
+             ;; one: an FK with no target set, or an aggregation of an FK column like `min(USER_ID)`, which keeps the
+             ;; semantic type but not the target.
+             (:fk-target-field-id column)
              (some? value)
              (not= value :null))
     {:lib/type  :metabase.lib.drill-thru/drill-thru
@@ -74,7 +78,7 @@
   (when-let [fk-column-id (or (:fk-target-field-id column)
                               (do
                                 (log/warnf "Cannot apply :fk-details drill because column is missing :fk-target-field-id: %s"
-                                           (pr-str column))
+                                           (pr-str (:id column)))
                                 nil))]
     (when-let [fk-column (lib.metadata/field query fk-column-id)]
       (when-let [fk-column-table (lib.metadata/table query (:table-id fk-column))]

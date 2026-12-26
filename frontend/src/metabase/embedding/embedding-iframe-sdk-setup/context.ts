@@ -1,7 +1,10 @@
 import { createContext, useContext } from "react";
 
-import type { EmbeddingParametersValues } from "metabase/embedding/types";
-import type { SdkIframeEmbedSetupModalInitialState } from "metabase/plugins";
+import type {
+  EmbeddingParametersValues,
+  SdkIframeEmbedSetupExperience,
+  SdkIframeEmbedSetupModalInitialState,
+} from "metabase/embedding/types";
 import type {
   Card,
   Dashboard,
@@ -10,7 +13,6 @@ import type {
 } from "metabase-types/api";
 
 import type {
-  SdkIframeEmbedSetupExperience,
   SdkIframeEmbedSetupRecentItem,
   SdkIframeEmbedSetupRecentItemType,
   SdkIframeEmbedSetupSettings,
@@ -83,8 +85,7 @@ export interface SdkIframeEmbedSetupContextType {
   isEmbedSettingsLoaded: boolean;
 
   // guest embed
-  guestEmbedSignedTokenForSnippet: string | null;
-  guestEmbedSignedTokenForPreview: string | null;
+  guestEmbedUnsignedPreviewToken: string | null;
 
   // modal handlers
   onClose: () => void;

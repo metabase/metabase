@@ -34,6 +34,9 @@
   (:require
    [malli.core :as mc]
    [malli.transform :as mtx]
+   [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.sql-errors :as sql-errors]
+   [metabase.user-key-value.db :as user-key-value.db]
    [metabase.user-key-value.models.user-key-value.types :as types]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
@@ -47,54 +50,13 @@
   (derive :metabase/model)
   (derive :hook/timestamped?))
 
-(mu/defn put!
-  "Upserts a KV-pair"
-  [user-id :- :int
-   kvp :- ::types/user-key-value]
-  (let [{:keys [namespace key value expires-at]}
-        (mc/encode ::types/user-key-value
-                   kvp
-                   (mtx/transformer
-                    (mtx/default-value-transformer)
-                    {:name :database}))]
-    (t2/with-transaction [_]
-      (if (t2/select-one :model/UserKeyValue :user_id user-id :namespace namespace :key key)
-        (t2/update! :model/UserKeyValue :user_id user-id :namespace namespace :key key {:value value
-                                                                                        :expires_at expires-at})
-        (try
-          (t2/insert! :model/UserKeyValue {:user_id user-id
-                                           :namespace namespace
-                                           :key key
-                                           :value value
-                                           :expires_at expires-at})
-          ;; in case we caught a duplicate key exception (a row was inserted between our read and write), try updating
-          (catch Exception _
-            (t2/update! :model/UserKeyValue :user_id user-id :namespace namespace :key key {:value value
-                                                                                            :expires_at expires-at})))))
-    value))
-
-(mu/defn delete!
-  "Deletes a KV-pair"
-  [user-id :- :int
-   namespace :- :string
-   k :- :string]
-  (t2/delete! :model/UserKeyValue :namespace namespace :user_id user-id :key k))
-
 (mu/defn retrieve
   "Retrieves a KV-pair"
   [user-id :- :int
    namespace :- :string
    k :- :string]
   (when-let [ukv
-             (t2/select-one :model/UserKeyValue
-                            {:where
-                             [:and
-                              [:= :user_id user-id]
-                              [:= :namespace namespace]
-                              [:= :key k]
-                              [:or
-                               [:>= :expires_at :%now]
-                               [:= :expires_at nil]]]})]
+             (user-key-value.db/unexpired-user-key-value user-id namespace k)]
     (:value (mc/decode ::types/user-key-value
                        ukv
                        (mtx/transformer
@@ -105,17 +67,51 @@
   "Retrieves all KV-pairs in a namespace"
   [user-id :- :int
    namespace :- :string]
-  (when-let [kvs (seq (t2/select :model/UserKeyValue
-                                 {:where
-                                  [:and
-                                   [:= :user_id user-id]
-                                   [:= :namespace namespace]
-                                   [:or
-                                    [:>= :expires_at :%now]
-                                    [:= :expires_at nil]]]}))]
+  (when-let [kvs (seq (user-key-value.db/unexpired-user-key-values user-id namespace))]
     (let [parsed-kvs (mc/decode [:sequential ::types/user-key-value]
                                 kvs
                                 (mtx/transformer
                                  (mtx/default-value-transformer)
                                  {:name :database}))]
       (into {} (map (juxt :key :value) parsed-kvs)))))
+
+;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(defn- duplicate-key?
+  "Whether `e` is the duplicate key of an insert that lost a race with a concurrent insert of the same row."
+  [e]
+  (= :duplicate-key (sql-errors/error-kind e)))
+
+(mu/defn put-user-key-value!
+  "Store the value of `kvp` for the User with `user-id`, replacing any stored under its key, and return the value."
+  [user-id :- :int
+   kvp :- ::types/user-key-value]
+  (let [{:keys [namespace key value expires-at]}
+        (mc/encode ::types/user-key-value
+                   kvp
+                   (mtx/transformer
+                    (mtx/default-value-transformer)
+                    {:name :database}))]
+    (t2/with-transaction [_]
+      (if (user-key-value.db/user-key-value user-id namespace key)
+        (user-key-value.db/update-user-key-value! user-id namespace key value expires-at)
+        (try
+          (t2/with-transaction [_]
+            (user-key-value.db/insert-user-key-value! user-id namespace key value expires-at))
+          (catch Exception e
+            (if (duplicate-key? e)
+              (user-key-value.db/update-user-key-value! user-id namespace key value expires-at)
+              (throw e))))))
+    value))
+
+(mu/defn delete-user-key-value!
+  "Delete the value the User with `user-id` stores under `k` in `namespace`, returning the number deleted."
+  [user-id :- :int
+   namespace :- :string
+   k :- :string]
+  (user-key-value.db/delete-user-key-value! user-id namespace k))
+
+;;; ----------------------------------------------------- Specs ------------------------------------------------------
+
+(defmethod app-db-copy/spec :model/UserKeyValue [_model]
+  {:skip? true})

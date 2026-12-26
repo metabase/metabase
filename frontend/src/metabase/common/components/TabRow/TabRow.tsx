@@ -25,12 +25,14 @@ import {
 import { usePreviousDistinct } from "react-use";
 
 import { ExplicitSize } from "metabase/common/components/ExplicitSize";
+import { TabList } from "metabase/common/components/TabList";
 import { useDndSensors } from "metabase/common/hooks";
-import { Icon } from "metabase/ui";
+import { getPortalRootElement } from "metabase/common/utils/portal";
+import { Box, Icon, rem } from "metabase/ui";
 
 import type { TabListProps } from "../TabList/TabList";
 
-import { ScrollButton, TabList } from "./TabRow.styled";
+import S from "./TabRow.module.css";
 import { tabsCollisionDetection } from "./collision-detection";
 
 interface TabRowProps<T> extends TabListProps<T> {
@@ -102,11 +104,13 @@ const TabRowInner = forwardRef<HTMLDivElement, TabRowProps<unknown>>(
 
     return (
       <TabList
+        // Unjustified type cast. FIXME
         onChange={onChange as (value: unknown) => void}
         onScroll={(event) => setScrollPosition(event.currentTarget.scrollLeft)}
         ref={mergedRef}
         {...props}
         className={cx(
+          S.tabList,
           {
             scrollable: showScrollLeft || showScrollRight,
           },
@@ -118,6 +122,7 @@ const TabRowInner = forwardRef<HTMLDivElement, TabRowProps<unknown>>(
           modifiers={[restrictToHorizontalAxis, restrictToParentElement]}
           sensors={sensors}
           collisionDetection={tabsCollisionDetection}
+          accessibility={{ container: getPortalRootElement() }}
         >
           <SortableContext
             items={itemIds ?? []}
@@ -137,6 +142,7 @@ const TabRowInner = forwardRef<HTMLDivElement, TabRowProps<unknown>>(
   },
 );
 
+// Unjustified type cast. FIXME
 export const TabRow = ExplicitSize<TabRowProps<unknown>>()(TabRowInner) as <T>(
   props: TabRowProps<T>,
 ) => ReactNode;
@@ -148,12 +154,17 @@ interface ScrollArrowProps {
 
 export function ScrollArrow({ direction, onClick }: ScrollArrowProps) {
   return (
-    <ScrollButton
+    <Box
+      component="button"
+      className={cx(S.scrollButton, S[direction])}
+      pos="absolute"
+      top={0}
+      w={rem(48)}
+      ta={direction}
       onClick={onClick}
-      direction={direction}
       aria-label={`scroll tabs ${direction}`}
     >
       <Icon name={`chevron${direction}`} />
-    </ScrollButton>
+    </Box>
   );
 }

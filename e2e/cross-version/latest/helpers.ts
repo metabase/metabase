@@ -1,3 +1,5 @@
+import { XV_DATABASE_NAME } from "../constants";
+
 const { H } = cy;
 
 export function saveQuestion(name: string) {
@@ -6,6 +8,18 @@ export function saveQuestion(name: string) {
   cy.findByTestId("qb-header").button("Save").click();
   cy.findByTestId("save-question-modal").within(() => {
     cy.findByLabelText("Name").clear().type(name);
+    cy.findByLabelText(/Where do you want to save this/).click();
+  });
+  H.entityPickerModal().within(() => {
+    H.entityPickerModalLevel(0).findByText("Our analytics").click();
+    cy.findByTestId("entity-picker-select-button").click();
+  });
+  H.entityPickerModal().should("not.exist");
+  cy.findByTestId("save-question-modal").within(() => {
+    cy.findByLabelText(/Where do you want to save this/).should(
+      "contain.text",
+      "Our analytics",
+    );
     cy.button("Save").click();
     cy.wait("@saveQuestion");
   });
@@ -34,12 +48,45 @@ export function visitRootCollectionAndWait() {
   cy.findByTestId("collection-table").should("exist");
 }
 
+type FilterBarFilter = Parameters<typeof H.addFilterBarFilter>[0];
+
+/**
+ * Adds a filter in the notebook filter step. Versions with the filter bar get `filterBarFilter`; older versions
+ * click the "Add filters to narrow your answer" button and run `addLegacyFilter`.
+ */
+export function addNotebookFilter({
+  filterBarFilter,
+  addLegacyFilter,
+}: {
+  filterBarFilter: FilterBarFilter;
+  addLegacyFilter: () => void;
+}) {
+  const legacyButtonText = "Add filters to narrow your answer";
+
+  H.getNotebookStep("filter")
+    .should(($step) => {
+      const hasFilterBar = $step.find(".ProseMirror").length > 0;
+      const hasLegacyButton = $step.text().includes(legacyButtonText);
+      expect(hasFilterBar || hasLegacyButton, "filter step is rendered").to.be
+        .true;
+    })
+    .then(($step) => {
+      if ($step.find(".ProseMirror").length > 0) {
+        cy.wrap($step).find(".ProseMirror").focus();
+        H.addFilterBarFilter(filterBarFilter);
+      } else {
+        cy.wrap($step).findByText(legacyButtonText).click();
+        addLegacyFilter();
+      }
+    });
+}
+
 export function joinTables(baseTable: string, joinTable: string) {
-  selectFromPopover("Sample Database");
+  selectFromPopover(XV_DATABASE_NAME);
   selectFromPopover(baseTable);
 
   H.join();
 
-  selectFromPopover("Sample Database");
+  selectFromPopover(XV_DATABASE_NAME);
   selectFromPopover(joinTable);
 }

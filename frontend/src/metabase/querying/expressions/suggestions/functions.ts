@@ -1,38 +1,29 @@
 import type { CompletionContext } from "@codemirror/autocomplete";
 
 import type * as Lib from "metabase-lib";
-import type Metadata from "metabase-lib/v1/metadata/Metadata";
+import type { Database } from "metabase-types/api";
 
 import { getSupportedClauses } from "../clause";
 import { tokenAtPos } from "../position";
-import {
-  GROUP,
-  LOGICAL_AND,
-  LOGICAL_NOT,
-  LOGICAL_OR,
-  type Token,
-} from "../pratt";
-import { getDatabase } from "../utils";
+import { GROUP } from "../pratt";
 
 import {
   expressionClauseCompletion,
   fuzzyMatcher,
   isFieldReference,
-  isIdentifier,
+  isPotentialFunctionPrefix,
 } from "./util";
 
 export type Options = {
   expressionMode: Lib.ExpressionMode;
-  query: Lib.Query;
-  metadata: Metadata;
+  database: Pick<Database, "features"> | undefined;
 };
 
-export function suggestFunctions({ expressionMode, query, metadata }: Options) {
+export function suggestFunctions({ expressionMode, database }: Options) {
   if (expressionMode !== "expression" && expressionMode !== "filter") {
     return null;
   }
 
-  const database = getDatabase(query, metadata);
   const functions = getSupportedClauses({ expressionMode, database }).map(
     (func) => expressionClauseCompletion(func, { type: "function" }),
   );
@@ -64,10 +55,4 @@ export function suggestFunctions({ expressionMode, query, metadata }: Options) {
       options,
     };
   };
-}
-
-const PREFIX_OPERATORS = new Set([LOGICAL_OR, LOGICAL_AND, LOGICAL_NOT]);
-
-function isPotentialFunctionPrefix(token: Token) {
-  return isIdentifier(token) || PREFIX_OPERATORS.has(token.type);
 }

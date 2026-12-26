@@ -5,6 +5,7 @@
    [clojure.data.csv :as csv]
    [clojure.test :refer :all]
    [metabase-enterprise.content-translation.utils :as ct-utils]
+   [metabase.embedding.jwt-test :as jwt-test]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
    [metabase.util.random :as u.random]
@@ -116,7 +117,17 @@
           (is (=? {:errors ["Row 4: Invalid locale: xx"]}
                   (mt/user-http-request :crowberto :post 422 "ee/content-translation/upload-dictionary"
                                         {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                                        {:file csv-with-invalid-locale}))))))))
+                                        {:file csv-with-invalid-locale}))))))
+    (testing "admin can upload a file with non-ASCII characters"
+      (ct-utils/with-clean-translations!
+        (mt/with-premium-features #{:content-translation}
+          (let [csv (.getBytes "Language,String,Translation\nar,Cat,قطة" "UTF-8")]
+            (is (=? {:success true}
+                    (mt/user-http-request :crowberto :post 200 "ee/content-translation/upload-dictionary"
+                                          {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                                          {:file csv})))
+            (is (=? [{:locale "ar" :msgid "Cat" :msgstr "قطة"}]
+                    (t2/select :model/ContentTranslation)))))))))
 
 (defn random-embedding-secret-key [] (u.random/secure-hex 32))
 
@@ -129,7 +140,7 @@
   `(do-with-new-secret-key! (fn ~binding ~@body)))
 
 (defmacro with-static-embedding! ^{:style/indent 0} [& body]
-  `(mt/with-temporary-setting-values [~'enable-embedding-static true]
+  `(mt/with-temporary-setting-values [~'enable-embedding-modular true]
      ~@body))
 
 (defn- embedded-dictionary-url [token]
@@ -206,3 +217,13 @@
         (mt/assert-has-premium-feature-error
          "Content translation"
          (mt/user-http-request :rasta :get 402 "ee/content-translation/dictionary?locale=sv"))))))
+
+(deftest dictionary-refuses-preview-token-test
+  (mt/with-premium-features #{:content-translation}
+    (mt/with-temporary-setting-values [embedding-secret-key (u.random/secure-hex 32)]
+      (doseq [[token message] [[(jwt-test/unsecured-token {:resource {:question 1} :params {}})
+                                "JWT `alg` cannot be `none`."]
+                               [(jwt/sign {:resource {:question 1} :params {}} (u.random/secure-hex 32))
+                                "Message seems corrupt or manipulated"]]]
+        (is (= message
+               (client/client :get 400 (str "ee/content-translation/dictionary/" token) :locale "de")))))))

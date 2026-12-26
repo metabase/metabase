@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { ReduxProvider } from "__support__/storybook";
+import upsellPerformanceToolsImage from "assets/img/upsell-performance-tools.png";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Box, Modal } from "metabase/ui";
 
@@ -12,9 +13,9 @@ const args = {
     "Find and fix issues fast, with an overview of all errors and model caching logs.",
   buttonText: "Try for free",
   campaign: "upsell-big-card",
-  source: "storybook",
+  location: "storybook",
   title: "Troubleshoot faster",
-  illustrationSrc: "app/assets/img/upsell-performance-tools.png",
+  illustrationSrc: upsellPerformanceToolsImage,
 } as const;
 
 const argTypes = {
@@ -27,7 +28,7 @@ const argTypes = {
   campaign: {
     control: { type: "text" },
   },
-  source: {
+  location: {
     control: { type: "text" },
   },
   title: {
@@ -35,26 +36,27 @@ const argTypes = {
   },
 };
 
-const DefaultTemplate = (args: Omit<UpsellBigCardProps, "onClick">) => (
+const EXTERNAL_LINK_ACTION = {
+  kind: "externalLink",
+  url: "https://www.metabase.com",
+} as const;
+
+const DefaultTemplate = (args: UpsellBigCardProps) => (
   <ReduxProvider>
     <Box>
-      <UpsellBigCardInner {...args} buttonLink="https://www.metabase.com" />
+      <UpsellBigCardInner {...args} upsellAction={EXTERNAL_LINK_ACTION} />
     </Box>
   </ReduxProvider>
 );
 
-const SecondaryTemplate = ({
-  children,
-  buttonLink,
-  ...args
-}: Omit<UpsellBigCardProps, "onClick">) => (
+const SecondaryTemplate = ({ children, ...args }: UpsellBigCardProps) => (
   <ReduxProvider>
     <Box>
-      <UpsellBigCardInner {...args} buttonLink="https://www.metabase.com">
+      <UpsellBigCardInner {...args} upsellAction={EXTERNAL_LINK_ACTION}>
         {children}
         <ExternalLink
           className={S.SecondaryCTALink}
-          href="https://www.metabase.com/docs"
+          href="https://www.metabase.com/docs/latest/"
         >
           Learn more
         </ExternalLink>
@@ -63,10 +65,7 @@ const SecondaryTemplate = ({
   </ReduxProvider>
 );
 
-const ModalTemplate = ({
-  children,
-  ...args
-}: Omit<UpsellBigCardProps, "buttonLink">) => {
+const ModalTemplate = ({ children, ...args }: UpsellBigCardProps) => {
   const [opened, setOpened] = useState(false);
   return (
     <ReduxProvider>
@@ -78,11 +77,14 @@ const ModalTemplate = ({
         I am just a basic Mantine modal.
       </Modal>
       <Box>
-        <UpsellBigCardInner {...args} onClick={() => setOpened(true)}>
+        <UpsellBigCardInner
+          {...args}
+          upsellAction={{ kind: "callback", onClick: () => setOpened(true) }}
+        >
           {children}
           <ExternalLink
             className={S.SecondaryCTALink}
-            href="https://www.metabase.com/docs"
+            href="https://www.metabase.com/docs/latest/"
           >
             Learn more
           </ExternalLink>

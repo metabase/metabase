@@ -1,0 +1,6 @@
+name: Refused SQLite
+engine: sqlite
+settings:
+  database-enable-actions: true
+serdes/meta:
+- {id: Refused SQLite, model: Database}

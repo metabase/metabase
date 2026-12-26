@@ -2,18 +2,21 @@
   "Common logging interface that wraps clojure.tools.logging in JVM Clojure and Glogi in CLJS.
 
   The interface is the same as [[clojure.tools.logging]]."
+  ;; kondo mis-tracks unquote nesting in the doubly syntax-quoted log macros below
   {:clj-kondo/ignore [:unquote-not-syntax-quoted]}
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.pprint :as pprint]
    [clojure.string :as str]
+   ;; this ns is the facade over tools.logging; it has to require the real thing
    ^{:clj-kondo/ignore [:discouraged-namespace]}
    [clojure.tools.logging]
    [clojure.tools.logging.impl]
    [metabase.config.core :as config]
    [metabase.util.format :as u.format]
    [metabase.util.log.capture]
+   [metabase.util.log.throttle]
    [metabase.util.performance :as perf]
    [net.cgrand.macrovich :as macros])
   (:import
@@ -71,26 +74,47 @@
          (lambdaisland.glogi/log logger# level# nil s#)
          a#))))
 
+(def ^:private context-key-prefix
+  "The prefix of each log context key that [[with-thread-context]] sets."
+  "mb-")
+
+(defn metabase-context
+  "The entries of `context`, a Log4j context map, that Metabase set: a map of each key without its `mb-` prefix to its
+  value, for example `{\"db-id\" \"1\"}`. It leaves out the entries of other code, for example the trace ids."
+  [context]
+  (into {}
+        (keep (fn [[^String k v]]
+                (when (.startsWith k context-key-prefix)
+                  [(subs k (count context-key-prefix)) v])))
+        context))
+
 (defn with-thread-context-fn
   "Not for public consumption. See macro docstring for details."
   [context-map f]
-  (let [context-map (perf/update-keys context-map #(str "mb-" (u.format/qualified-name %)))
-        context-keys (keys context-map)
-        ;; Store original values before modifying
-        original-context (into {}
-                               (keep (fn [k]
-                                       (when-let [v (ThreadContext/get (name k))]
-                                         [(name k) v])))
-                               context-keys)]
+  (let [;; Store original values before modifying
+        original-context (ThreadContext/getImmutableContext)]
     (try
-      (doseq [k context-keys]
-        (ThreadContext/put (name k) (str (get context-map k))))
+      (reduce-kv (fn [_ k v]
+                   (ThreadContext/put (perf/str context-key-prefix (u.format/qualified-name k))
+                                      (str v)))
+                 nil context-map)
       (f)
       (finally
-        (doseq [k context-keys]
-          (if-let [original (find original-context (name k))]
-            (ThreadContext/put (name k) (val original))
-            (ThreadContext/remove (name k))))))))
+        (ThreadContext/clearMap)
+        (ThreadContext/putAll original-context)))))
+
+(defn bound-context-fn
+  "A function that calls `f` with the log context that this thread has now, as `bound-fn*` does for dynamic bindings.
+  Use it for work that runs on another thread: a thread does not inherit the log context. After `f`, the function
+  puts back the log context that its thread had before."
+  [f]
+  (let [context (ThreadContext/getImmutableContext)]
+    (fn [& args]
+      (with-thread-context-fn {}
+        (fn []
+          (ThreadContext/clearMap)
+          (ThreadContext/putAll context)
+          (apply f args))))))
 
 (defmacro with-thread-context
   "Executes body with the given context map and message prefix in ThreadContext.
@@ -106,23 +130,42 @@
   `(with-thread-context-fn ~context-map
      (fn [] ~@body)))
 
-(let [config (-> (if (config/jar?)
-                   (io/resource "metabase/config/modules.edn")
-                   (io/file ".clj-kondo/config/modules/config.edn"))
-                 slurp edn/read-string :metabase/modules)
-      first-segment (fn first-segment [ns-sym]
-                      (-> (str/split (name ns-sym) #"\.") second))
-      chop (fn chop [ns-sym]
-             (if (str/starts-with? (name ns-sym) "metabase-enterprise")
-               (symbol "enterprise" (first-segment ns-sym))
-               (symbol (first-segment ns-sym))))]
+(defn- module-for-ns
+  "Copy of `hooks.common.modules/declared-module`, which the packaged application cannot load."
+  [prefix->module ns-sym]
+  (loop [candidate (str/replace (str ns-sym) #"-test$" "")]
+    (or (get prefix->module candidate)
+        (when-let [dot (str/last-index-of candidate ".")]
+          (recur (subs candidate 0 dot))))))
+
+(let [config         (-> (if (config/jar?)
+                           (io/resource "metabase/config/modules.edn")
+                           (io/file ".clj-kondo/config/modules/config.edn"))
+                         slurp edn/read-string :metabase/modules)
+      prefix->module (into {}
+                           (map (fn [[module {:keys [ns-prefix]}]]
+                                  [(or ns-prefix
+                                       (str (if (= "enterprise" (namespace module)) "metabase-enterprise." "metabase.")
+                                            (name module)))
+                                   module]))
+                           config)
+      parent         (fn [module]
+                       (let [module-name (name module)]
+                         (if-let [dot (str/last-index-of module-name ".")]
+                           (symbol (namespace module) (subs module-name 0 dot))
+                           (when (= "enterprise" (namespace module))
+                             (let [oss (symbol module-name)]
+                               (when (contains? config oss)
+                                 oss))))))]
   (defn ns->team*
-    "Chops the namespace symbol to look up which team owns this namespace in the module config. Assumes that the first
-  segment of the namespace is a module. Should be memoized for speed."
+    "Return the nearest configured team for the namespace's module.
+
+    The caller should memoize this lookup."
     [ns-sym]
     (if ('#{metabase.server.middleware.log} ns-sym)
       ::skip
-      (-> ns-sym chop config :team))))
+      (when-let [module (module-for-ns prefix->module ns-sym)]
+        (some #(get-in config [% :team]) (take-while some? (iterate parent module)))))))
 
 (let [attribution (if (config/config-bool :mb-log-team-attribution)
                     (memoize ns->team*)
@@ -267,7 +310,6 @@
   [& args]
   `(logf :error ~@args))
 
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
 (defmacro fatal
   "Log one or more args at the `:fatal` level."
   {:arglists '([& args] [e & args])}
@@ -290,6 +332,7 @@
      :cljs (glogi-spy (str *ns*) level expr
                       #(str/trim-newline
                         (with-out-str
+                          ;; spy's own formatter: pprint goes into with-out-str, nothing is printed
                           #_{:clj-kondo/ignore [:discouraged-var]}
                           (pprint/with-pprint-dispatch pprint/code-dispatch
                             (pprint/pprint '~expr)
@@ -297,7 +340,7 @@
                             (pprint/pprint %)))))
      :clj  `(clojure.tools.logging/spy ~level ~expr))))
 
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
+;; legacy REPL/debug API with no in-tree callers; retained pending a compatibility/removal audit
 (defmacro spyf
   "Evaluates an expression, and may write both the form and its formatted result to the log.
   Defaults to the `:debug` level."
@@ -313,6 +356,23 @@
   [& body]
   `(binding [clojure.tools.logging/*logger-factory* clojure.tools.logging.impl/disabled-logger-factory]
      ~@body))
+
+(defmacro throttle
+  "Evaluate `body` at most once per `interval-ms`, throttled per call site.
+
+  Intended to wrap a log call on a hot path so it can't flood the logs:
+
+    (log/throttle (* 60 1000)
+      (log/errorf e \"Couldn't do the thing: %s\" (ex-message e)))
+
+  When throttled, `body` is skipped *entirely* — including the underlying logger lookup.
+  Returns the value of `body`, or `nil` when throttled."
+  {:arglists '([interval-ms & body])}
+  [interval-ms & body]
+  (let [m (meta &form)
+        k (keyword (str *ns*) (str (:line m) \- (:column m)))]
+    `(when (metabase.util.log.throttle/allow? ~k ~interval-ms)
+       ~@body)))
 
 (defn- copy-ex-info
   "Copies an ExceptionInfo into a new ExceptionInfo with different ex-data & cause, but all other data the same"
@@ -384,10 +444,7 @@
 (defn with-context-meta
   "Given a map, returns the map with the `::context` set. Used for propagation of log context across threads."
   [m]
-  (vary-meta m assoc ::context (->> (ThreadContext/getImmutableContext)
-                                    (keep (fn [[k v]] (when (str/starts-with? k "mb-")
-                                                        [(str/replace k "mb-" "") v])))
-                                    (into {}))))
+  (vary-meta m assoc ::context (metabase-context (ThreadContext/getImmutableContext))))
 
 (defmacro with-restored-context-from-meta
   "Given a map presumably containing metadata from `with-context-meta`, sets the current ThreadContext"

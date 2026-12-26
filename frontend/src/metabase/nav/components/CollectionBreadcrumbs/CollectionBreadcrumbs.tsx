@@ -1,107 +1,51 @@
-import { Fragment } from "react";
-import { t } from "ttag";
-
-import { Breadcrumb } from "metabase/common/components/Breadcrumb";
-import { useToggle } from "metabase/common/hooks/use-toggle";
-import { useTranslateContent } from "metabase/i18n/hooks";
-import { CollectionBadge } from "metabase/questions/components/CollectionBadge";
-import { ActionIcon, Box, Flex, Icon } from "metabase/ui";
+import {
+  skipToken,
+  useGetCollectionQuery,
+  useGetDashboardQuery,
+} from "metabase/api";
+import { useTranslateContent } from "metabase/content-translation/hooks";
 import * as Urls from "metabase/urls";
-import type {
-  Collection,
-  CollectionEssentials,
-  CollectionId,
-  Dashboard,
-} from "metabase-types/api";
+import type { CollectionId, DashboardId } from "metabase-types/api";
 
-import { getCollectionList } from "./utils";
+import { collectionToCrumbs } from "../../utils";
+import { CollectionBreadcrumbTrail } from "../CollectionBreadcrumbTrail";
 
-export interface CollectionBreadcrumbsProps {
-  collection?: Collection;
-  dashboard?: Dashboard;
-  onClick?: (collection: CollectionEssentials) => void;
-  baseCollectionId: CollectionId | null;
-}
+type CollectionBreadcrumbsProps = {
+  collectionId?: CollectionId;
+  dashboardId?: DashboardId;
+  truncateLongestFirst?: boolean;
+};
 
-export const CollectionBreadcrumbs = ({
-  collection,
-  dashboard,
-  onClick,
-  baseCollectionId = null,
-}: CollectionBreadcrumbsProps): JSX.Element | null => {
-  const [isExpanded, { toggle }] = useToggle(false);
+export function CollectionBreadcrumbs({
+  collectionId = "root",
+  dashboardId,
+  truncateLongestFirst,
+}: CollectionBreadcrumbsProps) {
+  const { data: collection } = useGetCollectionQuery({ id: collectionId });
+  const { data: dashboard } = useGetDashboardQuery(
+    dashboardId != null ? { id: dashboardId } : skipToken,
+  );
   const tc = useTranslateContent();
 
   if (!collection) {
     return null;
   }
 
-  const parts = getCollectionList({
-    baseCollectionId,
-    collection,
-  });
-
-  const separator = (
-    <Box
-      c="text-tertiary"
-      fz="0.8em"
-      fw="bold"
-      mx="0.5rem"
-      style={{ userSelect: "none" }}
-    >
-      /
-    </Box>
-  );
-
-  const content =
-    parts.length > 1 && !isExpanded ? (
-      <>
-        <CollectionBadge
-          collectionId={parts[0].id}
-          onClick={onClick ? () => onClick(collection) : undefined}
-        />
-        {separator}
-        <ActionIcon
-          onClick={toggle}
-          aria-label={isExpanded ? t`Collapse` : t`Expand`}
-        >
-          <Icon name="ellipsis" />
-        </ActionIcon>
-        {separator}
-      </>
-    ) : (
-      parts.map((collection) => (
-        <Fragment key={collection.id}>
-          <CollectionBadge
-            collectionId={collection.id}
-            onClick={onClick ? () => onClick(collection) : undefined}
-          />
-          {separator}
-        </Fragment>
-      ))
-    );
-
   return (
-    <>
-      <Flex align="center" miw="0">
-        {content}
-        <CollectionBadge
-          collectionId={collection.id}
-          onClick={onClick ? () => onClick(collection) : undefined}
-        />
-      </Flex>
-      {dashboard && (
-        <>
-          {separator}
-
-          <Breadcrumb icon="dashboard" to={Urls.dashboard(dashboard)}>
-            {tc(dashboard.name)}
-          </Breadcrumb>
-        </>
-      )}
-    </>
+    <CollectionBreadcrumbTrail
+      path={collectionToCrumbs({ collection })}
+      terminal={
+        dashboardId != null && dashboard
+          ? {
+              kind: "static",
+              key: `dashboard-${dashboard.id}`,
+              icon: "dashboard",
+              label: tc(dashboard.name),
+              to: Urls.dashboard(dashboard),
+            }
+          : undefined
+      }
+      truncateLongestFirst={truncateLongestFirst}
+    />
   );
-};
-
-// eslint-disable-next-line import/no-default-export -- deprecated usage
-export default CollectionBreadcrumbs;
+}

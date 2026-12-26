@@ -1,16 +1,27 @@
 import userEvent from "@testing-library/user-event";
-import { Route } from "react-router";
+import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  setupPropertiesEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
   setupSettingsEndpoints,
+  setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen, within } from "__support__/ui";
-import { createMockSetupState } from "metabase/redux/store/mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockSetupState } from "__support__/state";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
+import { Route } from "metabase/router";
+import { settingsApi } from "metabase/settings";
+import type { SearchResult } from "metabase-types/api";
 import {
   createMockCollection,
   createMockSearchResult,
+  createMockSettings,
+  createMockTokenFeatures,
   createMockUser,
   createMockUserPermissions,
 } from "metabase-types/api/mocks";
@@ -27,37 +38,65 @@ interface SetupOptions {
   modelCount: number;
   recentModelCount?: number;
   hasDataPermissions?: boolean;
+  hasNativePermissions?: boolean;
+  searchError?: boolean;
+  curatedModelIds?: ReadonlySet<SearchResult["id"]>;
 }
 
 const setup = ({
   modelCount,
   recentModelCount = 5,
   hasDataPermissions = true,
+  hasNativePermissions = hasDataPermissions,
+  searchError = false,
+  curatedModelIds,
 }: SetupOptions) => {
+  const hasCuratedModels = curatedModelIds != null;
+  const settings = mockSettings({
+    "token-features": createMockTokenFeatures({
+      remote_sync: hasCuratedModels,
+    }),
+    "browse-filter-only-verified-models": hasCuratedModels,
+  });
+  if (hasCuratedModels) {
+    setupEnterpriseOnlyPlugin("remote_sync");
+  }
   const mockModelResults = mockModels.map((model) =>
     createMockModelResult(model),
   );
-  const mockRecentModels = mockModels
-    .slice(0, recentModelCount)
-    .map((model) => createMockRecentModel(model));
+  const mockRecentModels = mockModels.slice(0, recentModelCount).map((model) =>
+    createMockRecentModel({
+      ...model,
+      curated: curatedModelIds?.has(model.id) ?? false,
+    }),
+  );
   const models = mockModelResults.slice(0, modelCount);
-  setupSearchEndpoints(models.map((model) => createMockSearchResult(model)));
+  if (searchError) {
+    setupSearchErrorEndpoint();
+  } else {
+    setupSearchEndpoints(
+      models.map((model) => createMockSearchResult(model)),
+      undefined,
+      { curatedIds: curatedModelIds },
+    );
+  }
   setupSettingsEndpoints([]);
   setupRecentViewsEndpoints(mockRecentModels);
   return renderWithProviders(
     <>
-      <Route path="/" component={() => <BrowseModels />} />
+      <Route path="/" element={<BrowseModels />} />
       <Route
         path="/model/:slug"
-        component={() => <div data-testid="model-detail-page" />}
+        element={<div data-testid="model-detail-page" />}
       />
     </>,
     {
       storeInitialState: {
+        settings,
         currentUser: createMockUser({
           permissions: createMockUserPermissions({
             can_create_queries: hasDataPermissions,
-            can_create_native_queries: hasDataPermissions,
+            can_create_native_queries: hasNativePermissions,
           }),
         }),
         setup: createMockSetupState({
@@ -325,7 +364,7 @@ describe("BrowseModels", () => {
         await within(emptyState).findByRole("link", { name: "Read the docs" }),
       ).toHaveAttribute(
         "href",
-        "https://www.metabase.com/docs/latest/data-modeling/models.html",
+        "https://www.metabase.com/docs/latest/data-modeling/models/models.html",
       );
     });
 
@@ -342,6 +381,23 @@ describe("BrowseModels", () => {
       const src = youtubeVideo.getAttribute("src");
       expect(src).toContain("youtube.com");
       expect(src).toContain("autoplay=0");
+    });
+
+    it("correctly displays models empty states (no models)", async () => {
+      setup({ modelCount: 0 });
+
+      const emptyState = await screen.findByTestId("empty-state");
+      expect(
+        within(emptyState).getByRole("heading", {
+          name: "Create models to clean up and combine tables to make your data easier to explore",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(emptyState).getByTitle(
+          "Use Models in Metabase | Getting started with Metabase",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
     });
 
     it("should display a new model button in the header along when in empty state", async () => {
@@ -376,13 +432,46 @@ describe("BrowseModels", () => {
         await within(banner).findByRole("link", { name: "Read the docs" }),
       ).toHaveAttribute(
         "href",
-        "https://www.metabase.com/docs/latest/data-modeling/models.html",
+        "https://www.metabase.com/docs/latest/data-modeling/models/models.html",
       );
 
       const dismissButton = await within(banner).findByRole("button", {
         name: "Dismiss",
       });
       expect(dismissButton).toBeInTheDocument();
+    });
+
+    it("correctly displays models empty states (dismiss the banner)", async () => {
+      setupPropertiesEndpoints(createMockSettings());
+      setupUpdateSettingEndpoint();
+      const { store } = setup({ modelCount: 1 });
+      await store.dispatch(
+        settingsApi.endpoints.getSessionProperties.initiate(),
+      );
+
+      await screen.findByRole("table", { name: /Table of models/ });
+      const banner = screen.getByRole("complementary");
+      await userEvent.click(
+        within(banner).getByRole("button", { name: "Dismiss" }),
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByRole("complementary")).not.toBeInTheDocument(),
+      );
+      const settingUrl = "path:/api/setting/dismissed-browse-models-banner";
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.called(settingUrl, { method: "PUT" }),
+        ).toBe(true),
+      );
+      const call = fetchMock.callHistory.lastCall(settingUrl, {
+        method: "PUT",
+      });
+      const body: unknown = JSON.parse(String(call?.options.body));
+      expect(body).toEqual({ value: true });
+      expect(
+        screen.getByRole("table", { name: /Table of models/ }),
+      ).toBeInTheDocument();
     });
 
     it("explanation banner can open an autoplaying embedded YouTube video in a modal", async () => {
@@ -424,6 +513,19 @@ describe("BrowseModels", () => {
         within(header).queryByLabelText("Create a new model"),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("should not display a new model button to a user who cannot write native queries", async () => {
+    setup({
+      modelCount: 1,
+      hasDataPermissions: true,
+      hasNativePermissions: false,
+    });
+    const header = await screen.findByTestId("browse-models-header");
+    expect(within(header).getByRole("heading")).toHaveTextContent("Models");
+    expect(
+      within(header).queryByLabelText("Create a new model"),
+    ).not.toBeInTheDocument();
   });
 
   it("displays the Our Analytics collection if it has a model", async () => {
@@ -482,6 +584,54 @@ describe("BrowseModels", () => {
     ).not.toBeInTheDocument();
   });
 
+  describe("curated filter", () => {
+    afterEach(reinitialize);
+
+    it("shows only curated recently viewed models, and every recently viewed model after turning filter off", async () => {
+      setupUpdateSettingEndpoint();
+      setup({
+        modelCount: 25,
+        curatedModelIds: new Set(mockModels.slice(2, 25).map(({ id }) => id)),
+      });
+
+      const curatedSwitch = await screen.findByRole("switch", {
+        name: "Show all models",
+      });
+      expect(curatedSwitch).toHaveAttribute("aria-selected", "true");
+      const recentModelsGrid = await screen.findByRole("grid", {
+        name: /Recents/,
+      });
+      expect(
+        await within(recentModelsGrid).findByText("Model 2"),
+      ).toBeInTheDocument();
+      expect(
+        within(recentModelsGrid).queryByText("Model 1"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(curatedSwitch);
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory
+            .calls("path:/api/setting/browse-filter-only-verified-models", {
+              method: "PUT",
+            })
+            .map((call): unknown => JSON.parse(String(call.options.body))),
+        ).toEqual([{ value: false }]),
+      );
+      expect(
+        await within(
+          await screen.findByRole("grid", { name: /Recents/ }),
+        ).findByText("Model 1"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("switch", {
+          name: "Only show verified or curated models",
+        }),
+      ).toHaveAttribute("aria-selected", "false");
+    });
+  });
+
   it("displays no recently viewed models when there are fewer than 9 models - but instance analytics models do not count", async () => {
     setup({ modelCount: 8 });
     const recentModelsGrid = screen.queryByRole("grid", {
@@ -491,7 +641,7 @@ describe("BrowseModels", () => {
   });
 
   it("should render links that point directly to /model/{id}-{slug} (metabase#55166)", async () => {
-    const { history } = setup({ modelCount: 25 });
+    const { router } = setup({ modelCount: 25 });
     const recentModelsGrid = await screen.findByRole("grid", {
       name: /Recents/,
     });
@@ -516,6 +666,47 @@ describe("BrowseModels", () => {
     expect(screen.queryByTestId("model-detail-page")).not.toBeInTheDocument();
     await userEvent.click(within(recentModelsGrid).getByText("Model 1"));
     expect(screen.getByTestId("model-detail-page")).toBeInTheDocument();
-    expect(history?.getCurrentLocation().pathname).toBe("/model/1-model-1");
+    expect(router?.location.pathname).toBe("/model/1-model-1");
+  });
+
+  it("The Browse models page shows an error message if the search endpoint throws an error", async () => {
+    setup({ modelCount: 25, searchError: true });
+
+    const page = screen.getByLabelText("Models");
+    expect(await within(page).findAllByText("An error occurred")).toHaveLength(
+      2,
+    );
+    expect(screen.queryByTestId("empty-state")).not.toBeInTheDocument();
+  });
+
+  describe("modifier-click on a table row", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it.each(["Meta", "Control"])(
+      "can browse to a model in a new tab by meta-clicking (%s key)",
+      async (modifierKey) => {
+        const openSpy = jest
+          .spyOn(window, "open")
+          .mockImplementation(() => null);
+        const { router } = setup({ modelCount: 2 });
+        const { keyboard, click } = userEvent.setup();
+        const modelsTable = await screen.findByRole("table", {
+          name: /Table of models/,
+        });
+
+        await keyboard(`{${modifierKey}>}`);
+        await click(within(modelsTable).getByText("Model 1"));
+        await keyboard(`{/${modifierKey}}`);
+
+        expect(openSpy).toHaveBeenCalledTimes(1);
+        expect(openSpy).toHaveBeenCalledWith("/model/1-model-1", "_blank");
+        expect(
+          screen.queryByTestId("model-detail-page"),
+        ).not.toBeInTheDocument();
+        expect(router?.location.pathname).toBe("/");
+      },
+    );
   });
 });

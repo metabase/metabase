@@ -103,7 +103,22 @@
         [:model/User {id :id} {}]
         (mt/user-http-request :crowberto :put 200 (format "mt/user/%d/attributes" id) {:login_attributes {"foo" "bar"}})
         (is (= {"foo" "bar"}
-               (t2/select-one-fn :login_attributes :model/User :id id)))))))
+               (t2/select-one-fn :login_attributes :model/User :id id)))))
+    (testing "404 for API-key pseudo-users; attributes cannot be set on them (UXW-4240)"
+      (mt/with-temp [:model/User {id :id} {:type :api-key}]
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :put 404 (format "mt/user/%d/attributes" id) {:login_attributes {"foo" "bar"}})))
+        (is (nil? (t2/select-one-fn :login_attributes :model/User :id id)))))))
+
+(deftest update-user-attributes-rejects-list-values-test
+  (mt/with-premium-features #{:sandboxes}
+    (mt/with-temp [:model/User {id :id} {}]
+      (doseq [attr-value [["50" "1"] []]]
+        (testing (pr-str attr-value)
+          (is (=? {:errors {:login_attributes some?}}
+                  (mt/user-http-request :crowberto :put 400 (format "mt/user/%d/attributes" id)
+                                        {:login_attributes {"cat" attr-value}})))))
+      (is (nil? (t2/select-one-fn :login_attributes :model/User :id id))))))
 
 (deftest attributes-endpoint-includes-jwt-attributes-test
   (testing "GET /api/mt/user/attributes includes keys from jwt_attributes"

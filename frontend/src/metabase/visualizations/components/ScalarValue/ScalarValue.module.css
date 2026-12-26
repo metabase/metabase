@@ -1,5 +1,14 @@
 .value {
-  display: inline;
+  /* shrinks to the text so the parent can center it, and once the text is
+     wider than the card it fills the width and truncates from the end */
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  text-align: start;
+  /* clip only horizontally so deep descenders still render (metabase#72443) */
+  overflow-x: clip;
+  overflow-y: visible;
+  text-overflow: ellipsis;
   color: var(--scalar-value-color, inherit);
 }
 
@@ -8,5 +17,41 @@
 }
 
 .hoverable:hover {
-  color: var(--mb-color-brand);
+  color: var(--mb-color-core-brand);
+}
+
+.titleLink {
+  && {
+    /* The link wraps a block (Ellipsified). Inline, its outline has nothing to draw round. */
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: top;
+    line-height: inherit;
+  }
+
+  &&:focus-visible {
+    outline: 2px solid var(--mb-color-input-focus);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+.describedCard:focus-visible {
+  /* Inset, as the dashboard card clips anything outside it. */
+  outline: 2px solid var(--mb-color-input-focus);
+  outline-offset: -4px;
+  border-radius: 0.5rem;
+}
+
+.titleIcon {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+/* A browser centers a clamped line before it adds the ellipsis, which then
+   sticks out of the box and gets clipped. This widens the box by the room an
+   ellipsis needs, without moving or widening the text. */
+.ellipsisRoom {
+  margin-inline: -1em;
+  padding-inline: 1em;
 }

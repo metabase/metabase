@@ -1,10 +1,8 @@
-import type { ReactNode } from "react";
-
 import { skipToken, useGetTransformQuery } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { PageContainer } from "metabase/data-studio/common/components/PageContainer";
+import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
+import { Outlet, useParams } from "metabase/router";
 import { Card, Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -14,25 +12,14 @@ export type TransformDependenciesPageParams = {
   transformId: string;
 };
 
-type TransformDependenciesPageProps = {
-  params?: TransformDependenciesPageParams;
-  children?: ReactNode;
-};
-
-export function TransformDependenciesPage({
-  params,
-  children,
-}: TransformDependenciesPageProps) {
-  const id = Urls.extractEntityId(params?.transformId);
+export function TransformDependenciesPage() {
+  const params = useParams<TransformDependenciesPageParams>();
+  const id = Urls.extractEntityId(params.transformId);
   const {
     data: transform,
-    isLoading: isLoadingTransform,
-    error: transformError,
+    isLoading,
+    error,
   } = useGetTransformQuery(id ?? skipToken);
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
-  const isLoading = isLoadingTransform || isLoadingDatabases;
-  const error = transformError || databasesError;
 
   if (id == null || transform == null || isLoading || error != null) {
     return (
@@ -44,15 +31,15 @@ export function TransformDependenciesPage({
 
   return (
     <PageContainer data-testid="transforms-dependencies-content">
-      <TransformHeader transform={transform} readOnly={readOnly} />
+      <TransformHeader transform={transform} />
       <PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider
         value={{
-          baseUrl: Urls.transformDependencies(transform.id),
+          baseUrl: Urls.transformDependencies(transform),
           defaultEntry: { id: transform.id, type: "transform" },
         }}
       >
         <Card flex={1} p={0} withBorder>
-          {children}
+          <Outlet />
         </Card>
       </PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider>
     </PageContainer>

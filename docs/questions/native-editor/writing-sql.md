@@ -1,6 +1,7 @@
 ---
 title: SQL editor
-redirect-from:
+summary: Write SQL to ask questions the query builder can't express, with auto-formatting, snippets, and filter widgets to help.
+redirect_from:
   - /docs/latest/users-guide/writing-sql
   - /docs/latest/questions/native-editor
 ---
@@ -23,7 +24,7 @@ Select **+ New** in the main nav bar. If you have the [permissions](../../permis
 
 After clicking **SQL query**, you'll see an editor where you can write and run queries in SQL (or your database's native querying language).
 
-![SQL editor](../images/SQLInterface.png)
+![SQL editor](https://cdn.metabase.com/docs/97605a59a31cbe07824437453a74a34065f4468e98900ef5da37a47467377920/SQLInterface.png)
 
 To try it out, make sure you've selected the [Sample Database][sample-database-gloss], then paste in this short SQL query:
 
@@ -82,7 +83,7 @@ The formatter works only for SQL queries, and isn’t available for SQLite and S
 
 If you or someone else wrote a SQL query that includes [variables][variable-gloss], that question might have filter widgets at the top of the screen above the editor. Filter widgets let you modify the SQL query before it's run, changing the results you might get.
 
-![SQL filter](../images/SQL-filter-widget.png)
+![SQL filter](https://cdn.metabase.com/docs/f13261b37d9197e47720549aa0ac1c5845b867268fbd21b68f067ba025f3e30c/SQL-filter-widget.png)
 
 Writing SQL queries that use variables or parameters can be powerful, but it's also a bit more advanced, so that topic has its own page if you'd like to [learn more](./sql-parameters.md).
 
@@ -94,9 +95,9 @@ You can use [Snippets](snippets.md) to save, reuse, and share SQL code across mu
 
 When you run a query from the SQL editor, Metabase sends the query to your database exactly as it is written. Any results or errors displayed in Metabase are the same as the results or errors that you would get if you ran the query directly against your database. If the SQL syntax of your query doesn’t match the SQL dialect used by your database, your database won’t be able to run the query.
 
-## The native query editor is designed for reading data, not writing it
+## SQL commands the editor doesn't support
 
-The native SQL editor is designed for asking questions about your data. Don't use the editor for:
+The native SQL editor is designed for asking questions about your data. The editor doesn't support:
 
 - Multi-statement queries
 - Stored procedures and function calls
@@ -104,9 +105,11 @@ The native SQL editor is designed for asking questions about your data. Don't us
 
 Depending on your connection's privileges, some of the above actions may work, but none are officially supported, and we recommend against using the native query editor for these tasks.
 
+On databases that use [impersonation](../../permissions/impersonation.md), Metabase enforces this: queries must be a single `SELECT` statement, and Metabase will reject multi-statement queries, temporary tables, and DDL.
+
 ## Question version history
 
-For questions, [dashboards](../../dashboards/start.md), and [models](../../data-modeling/models.md), Metabase keeps a version history for the previous fifteen versions of that item.
+For questions, [dashboards](../../dashboards/start.md), and [models](../../data-modeling/models/models.md), Metabase keeps a version history for the previous fifteen versions of that item.
 
 See [History](../../exploration-and-organization/history.md).
 
@@ -114,7 +117,7 @@ See [History](../../exploration-and-organization/history.md).
 
 On saved SQL questions without [parameters](./sql-parameters.md), you'll get the **Explore results** button. It will create a new Query Builder question that uses the SQL question results as a data source.
 
-![Explore results button](../images/explore-results.png)
+![Explore results button](https://cdn.metabase.com/docs/219b36a693f992c562e4d6c737643f5b9c475cce6cf7e35560943fee0d17950a/explore-results.png)
 
 ## Drill-through in SQL questions
 
@@ -127,8 +130,10 @@ Visualizations created with SQL have limited [drill-through][drill-through] capa
 
 See [Caching question policies](../../configuring-metabase/caching.md#question-caching-policy).
 
-## Learn more
+## Further reading
 
+- [SQL parameters](./sql-parameters.md)
+- [Snippets](./snippets.md)
 - [Best practices for writing SQL queries](https://www.metabase.com/learn/sql/working-with-sql/sql-best-practices)
 - [SQL troubleshooting guide][troubleshooting-sql].
 
@@ -138,4 +143,4 @@ See [Caching question policies](../../configuring-metabase/caching.md#question-c
 [sql-gloss]: https://www.metabase.com/glossary/sql
 [troubleshooting-sql]: ../../troubleshooting-guide/sql.md
 [variable-gloss]: https://www.metabase.com/glossary/variable
-[drill-through]: https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/questions/drill-through
+[drill-through]: https://www.metabase.com/docs/latest/questions/visualizations/drill-through

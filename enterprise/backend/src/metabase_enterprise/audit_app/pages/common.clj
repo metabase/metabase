@@ -2,20 +2,22 @@
   "Shared functions used by audit internal queries across different namespaces."
   (:require
    [clojure.core.memoize :as memoize]
-   [clojure.walk :as walk]
    [honey.sql.helpers :as sql.helpers]
    [medley.core :as m]
    [metabase-enterprise.audit-app.query-processor.middleware.handle-audit-queries
     :as qp.middleware.audit]
    [metabase.app-db.core :as mdb]
+   [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.funnysql.schema :as funnysql.schema]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.match :as match]))
 
 (set! *warn-on-reflection* true)
 
@@ -66,16 +68,12 @@
                         (assoc ctes alias (CTEs->subselects definition ctes)))
                       ctes
                       with)]
-     (walk/postwalk
-      (fn [form]
-        (if (map? form)
-          (-> form
-              (m/update-existing :from inject-cte-body-into-from ctes)
-              ;; TODO -- make this work with all types of joins
-              (m/update-existing :left-join inject-cte-body-into-join ctes)
-              (m/update-existing :join inject-cte-body-into-join ctes))
-          form))
-      (dissoc query :with)))))
+     (match/replace-all (dissoc query :with)
+       #'map? (-> &match
+                  (m/update-existing :from inject-cte-body-into-from ctes)
+                  ;; TODO -- make this work with all types of joins
+                  (m/update-existing :left-join inject-cte-body-into-join ctes)
+                  (m/update-existing :join inject-cte-body-into-join ctes))))))
 
 (def ^:private ^{:arglists '([])} application-db-default-timezone
   ;; cache the application DB's default timezone for an hour. I don't expect this information to change *ever*,
@@ -84,6 +82,7 @@
   (mdb/memoize-for-application-db
    (memoize/ttl
     (fn []
+      ;; the JDBC-spec variant works on the app-db datasource without building a driver connection pool
       #_{:clj-kondo/ignore [:deprecated-var]}
       (sql-jdbc.sync/db-default-timezone (mdb/db-type) {:datasource (mdb/app-db)}))
     :ttl/threshold (u/hours->ms 1))))
@@ -100,14 +99,16 @@
                       e)))))
 
 (mu/defn- reduce-results* :- :some
-  [honeysql-query :- :map
+  [honeysql-query :- ::funnysql.schema/query
    rff            :- ::qp.schema/rff
-   init]
+   init           :- ::qp.schema/accumulator]
   (let [driver         (mdb/db-type)
         [sql & params] (compile-honeysql driver honeysql-query)]
     ;; MySQL driver normalizies timestamps. Setting `*results-timezone-id-override*` is a shortcut
-    ;; instead of mocking up a chunk of regular QP pipeline.
-    (binding [qp.timezone/*results-timezone-id-override* (application-db-default-timezone)]
+    ;; instead of mocking up a chunk of regular QP pipeline. `*driver*` must be bound too: the MySQL
+    ;; timestamp reader calls `results-timezone-id`, whose `:keyword` driver arg is validated in tests.
+    (binding [driver/*driver*                            driver
+              qp.timezone/*results-timezone-id-override* (application-db-default-timezone)]
       (try
         (with-open [conn (.getConnection (mdb/app-db))
                     stmt (sql-jdbc.execute/prepared-statement driver conn sql params)
@@ -145,7 +146,7 @@
   `metabase-enterprise.audit-app.query-processor.middleware.handle-audit-queries.internal-queries`)"
   [honeysql-query]
   (let [rff (fn rff [{:keys [cols]}]
-              (let [col-names (mapv (comp keyword :name) cols)]
+              (let [col-names (mapv :name cols)]
                 ((map (partial zipmap col-names)) conj)))]
     (reduce-results* honeysql-query rff [])))
 
@@ -165,9 +166,9 @@
      [:and [:= nil first-name] [:= nil last-name]]
      email
      [:or [:= nil first-name] [:= nil last-name]]
-     (h2x/concat [:coalesce first-name ""] [:coalesce last-name ""])
+     [:concat [:coalesce first-name ""] [:coalesce last-name ""]]
      :else
-     (h2x/concat [:coalesce first-name ""] (h2x/literal " ") [:coalesce last-name ""])]))
+     [:concat [:coalesce first-name ""] [:literal " "] [:coalesce last-name ""]]]))
 
 (defn lowercase-field
   "Lowercase a SQL field, to enter into honeysql query"
@@ -180,15 +181,25 @@
   (add-search-clause {} \"birds\" :t.name :db.name)"
   [query query-string & fields-to-search]
   (sql.helpers/where query (when (seq query-string)
-                             (let [query-string (str \% (u/lower-case-en query-string) \%)]
-                               (cons
-                                :or
-                                (for [field fields-to-search]
-                                  [:like (lowercase-field field) query-string]))))))
+                             (let [query-string (funnysql.util/like-substring query-string)]
+                               ;; this has to be a vector: a seq compiles as a list of values, not a call to `:or`
+                               (into [:or]
+                                     (for [field fields-to-search]
+                                       [:like (lowercase-field field) query-string]))))))
+
+(def ^:private sort-directions
+  "The only two directions an audit page may sort in."
+  {"asc" :asc, "desc" :desc})
 
 (defn add-sort-clause
   "Add an `ORDER BY` clause to `query` on `sort-column` and `sort-direction`.
 
   Most queries will just have explicit default `ORDER BY` clauses"
   [query sort-column sort-direction]
-  (sql.helpers/order-by query [(keyword sort-column) (keyword sort-direction)]))
+  (let [direction (get sort-directions (u/lower-case-en (if (keyword? sort-direction)
+                                                          (name sort-direction)
+                                                          (str sort-direction))))]
+    (when-not direction
+      (throw (ex-info (tru "Invalid sort direction: {0}" (pr-str sort-direction))
+                      {:status-code 400})))
+    (sql.helpers/order-by query [(keyword sort-column) direction])))

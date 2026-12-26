@@ -3,6 +3,7 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
+   [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.sql-jdbc.actions :as sql-jdbc.actions]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -17,7 +18,7 @@
 (defn- constraint->column-names
   "Given a constraint with `constraint-name` fetch the column names associated with that constraint."
   [database constraint-name]
-  (let [jdbc-spec (sql-jdbc.conn/db->pooled-connection-spec (u/the-id database))
+  (let [jdbc-spec (sql-jdbc.conn/db->pooled-connection-spec database)
         sql-args  ["select column_name from information_schema.constraint_column_usage where constraint_name = ?" constraint-name]]
     (into []
           (map :column_name)
@@ -99,35 +100,6 @@
      :message (tru "Some of your values violate the constraint: {0}" constraint-name)
      :errors  {}}))
 
-(defn- maybe-parse-sql-error-with-postgres
-  [driver error-type database action-type error-message]
-  ((get-method sql-jdbc.actions/maybe-parse-sql-error [:postgres error-type])
-   driver error-type database action-type error-message))
-
-(defmethod sql-jdbc.actions/maybe-parse-sql-error [:postgres-mbql5 driver-api/violate-not-null-constraint]
-  [driver error-type database action-type error-message]
-  (maybe-parse-sql-error-with-postgres driver error-type database action-type error-message))
-
-(defmethod sql-jdbc.actions/maybe-parse-sql-error [:postgres-mbql5 driver-api/violate-unique-constraint]
-  [driver error-type database action-type error-message]
-  (maybe-parse-sql-error-with-postgres driver error-type database action-type error-message))
-
-(defmethod sql-jdbc.actions/maybe-parse-sql-error [:postgres-mbql5 driver-api/violate-foreign-key-constraint]
-  [driver error-type database action-type error-message]
-  (maybe-parse-sql-error-with-postgres driver error-type database action-type error-message))
-
-(defmethod sql-jdbc.actions/maybe-parse-sql-error [:postgres-mbql5 driver-api/incorrect-value-type]
-  [driver error-type database action-type error-message]
-  (maybe-parse-sql-error-with-postgres driver error-type database action-type error-message))
-
-(defmethod sql-jdbc.actions/maybe-parse-sql-error [:postgres-mbql5 driver-api/violate-permission-constraint]
-  [driver error-type database action-type error-message]
-  (maybe-parse-sql-error-with-postgres driver error-type database action-type error-message))
-
-(defmethod sql-jdbc.actions/maybe-parse-sql-error [:postgres-mbql5 driver-api/violate-check-constraint]
-  [driver error-type database action-type error-message]
-  (maybe-parse-sql-error-with-postgres driver error-type database action-type error-message))
-
 (defmethod sql-jdbc.actions/base-type->sql-type-map :postgres
   [_driver]
   {:type/BigInteger          "BIGINT"
@@ -159,12 +131,7 @@
       (finally
         (.releaseSavepoint conn savepoint)))))
 
-;;; Add returning * so that we don't have to make an additional query.
-(defmethod sql-jdbc.actions/prepare-query* [:postgres :model.row/create]
-  [_driver _action hsql-query]
-  (assoc hsql-query :returning [:*]))
-
-;;; Result is already the created row.
-(defmethod sql-jdbc.actions/select-created-row :postgres
-  [_driver _create-hsql _conn result]
-  result)
+;;; `RETURNING *` gives back the created row, so that we don't have to make an additional query.
+(defmethod driver/action-create-row! :postgres
+  [driver database args]
+  (sql-jdbc.actions/create-row! driver database args {:returning? true}))

@@ -1,14 +1,22 @@
 import { t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellPill } from "metabase/common/components/upsells/components";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { useHasTokenFeature } from "metabase/common/hooks";
-import { useSelector } from "metabase/redux";
-import { getIsHosted } from "metabase/selectors/settings";
+import { useSetting } from "metabase/settings";
 
-export const UpsellEmailWhitelabelPill = ({ source }: { source: string }) => {
-  const isHosted = useSelector(getIsHosted);
+export const UpsellEmailWhitelabelPill = ({
+  location,
+}: {
+  location: string;
+}) => {
+  const isHosted = useSetting("is-hosted?");
   const hasCloudSMTPFeature = useHasTokenFeature("cloud_custom_smtp");
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
+    campaign: "smtp-whitelabeling",
+    location,
+    feature: "cloud_custom_smtp",
+  });
 
   if (!isHosted || hasCloudSMTPFeature) {
     return null;
@@ -17,8 +25,8 @@ export const UpsellEmailWhitelabelPill = ({ source }: { source: string }) => {
   return (
     <UpsellPill
       campaign="smtp-whitelabeling"
-      link={UPGRADE_URL}
-      source={source}
+      upsellAction={upsellAction}
+      location={location}
     >
       {t`Whitelabel email notifications`}
     </UpsellPill>

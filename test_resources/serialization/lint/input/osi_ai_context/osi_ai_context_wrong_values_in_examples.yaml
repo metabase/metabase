@@ -1,0 +1,11 @@
+ai_context:
+  examples:
+  - unexpected: true
+  - unexpected: true
+  synonyms:
+  - unexpected: true
+  - unexpected: true
+entity_local_id: malformed_00000000039
+entity_type: card
+serdes/meta:
+- model: OsiAiContext

@@ -1,7 +1,10 @@
 import type { CSSProperties, ReactNode, RefObject } from "react";
 
+import type { ToastVariant } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import type { DashCardId, DashboardTabId, IconName } from "metabase-types/api";
+
+export type UndoVariant = ToastVariant;
 
 export interface Undo {
   id: string | number;
@@ -13,7 +16,8 @@ export interface Undo {
   actions?: (() => void)[];
   showProgress?: boolean;
   icon?: IconName | null;
-  toastColor?: string;
+  variant?: UndoVariant;
+  toastColor?: ColorName;
   dark?: boolean;
   iconColor?: ColorName;
   style?: CSSProperties;
@@ -35,7 +39,7 @@ export interface Undo {
     label: string;
     action: () => void;
   };
-  ref?: RefObject<HTMLDivElement>;
+  ref?: RefObject<HTMLDivElement | null>;
   renderChildren?: (undo: Undo) => ReactNode;
   onDismiss?: (undoId: string | number) => void;
 }

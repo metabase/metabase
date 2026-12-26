@@ -1,6 +1,8 @@
 import type { SortingState } from "@tanstack/react-table";
 import { t } from "ttag";
 
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
+import { TimezoneIndicator } from "metabase/transforms/components/TimezoneIndicator";
 import {
   formatRunMethod,
   formatStatus,
@@ -18,8 +20,7 @@ import {
   Text,
   Tooltip,
 } from "metabase/ui";
-import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
-import { formatDurationLong } from "metabase/utils/formatting/time";
+import { formatDurationLong } from "metabase/utils/formatting";
 import {
   TRANSFORM_RUN_SORT_COLUMNS,
   type TransformRun,
@@ -31,7 +32,6 @@ import {
 import type { TransformRunSortOptions } from "../types";
 
 import { TagList } from "./TagList";
-import { TimezoneIndicator } from "./TimezoneIndicator";
 
 function getTransformColumn(): TreeTableColumnDef<TransformRun> {
   return {
@@ -53,7 +53,7 @@ function getTransformColumn(): TreeTableColumnDef<TransformRun> {
           {isTransformDeleted ? (
             <Tooltip label={t`${value} has been deleted`}>
               <Text
-                c="text-tertiary"
+                c="text-disabled"
                 component="span"
                 display="inline"
                 fs="italic"
@@ -76,7 +76,7 @@ function getStartedAtColumn(
   return {
     id: "start-time" satisfies TransformRunSortColumn,
     header: ({ header }) => (
-      <Group gap="xs" wrap="nowrap">
+      <Group gap="xxs" wrap="nowrap">
         <SortableHeaderPill
           name={t`Started at`}
           sort={header.column.getIsSorted() || undefined}
@@ -104,7 +104,7 @@ function getEndedAtColumn(
   return {
     id: "end-time" satisfies TransformRunSortColumn,
     header: ({ header }) => (
-      <Group gap="xs" wrap="nowrap">
+      <Group gap="xxs" wrap="nowrap">
         <SortableHeaderPill
           name={t`Ended at`}
           sort={header.column.getIsSorted() || undefined}
@@ -122,7 +122,7 @@ function getEndedAtColumn(
     cell: ({ getValue }) => {
       const value = getValue<string | null>();
       if (value == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return <EmptyCell />;
       }
       return <Ellipsified>{String(value)}</Ellipsified>;
     },
@@ -144,7 +144,7 @@ function getDurationColumn(): TreeTableColumnDef<TransformRun> {
     cell: ({ getValue }) => {
       const ms = getValue<number | null>();
       if (ms == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return <EmptyCell />;
       }
       return <Ellipsified>{formatDurationLong(ms)}</Ellipsified>;
     },
@@ -161,7 +161,7 @@ function getStatusColumn(): TreeTableColumnDef<TransformRun> {
     cell: ({ row }) => {
       const { status } = row.original;
       return (
-        <Box c={isErrorStatus(status) ? "error" : undefined}>
+        <Box c={isErrorStatus(status) ? "feedback-negative" : undefined}>
           {formatStatus(status)}
         </Box>
       );
@@ -213,7 +213,7 @@ function getTransformTagsColumn(
     cell: ({ row }) => {
       const run = row.original;
       const tags = getTagList(run.transform?.tag_ids ?? [], tagsById);
-      return <TagList tags={tags} />;
+      return tags.length > 0 ? <TagList tags={tags} /> : <EmptyCell />;
     },
   };
 }

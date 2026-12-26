@@ -1,5 +1,4 @@
 .SelectRoot {
-  border-color: var(--mb-color-border);
   padding: 0;
 
   & > div {
@@ -8,15 +7,9 @@
 }
 
 .SelectWrapper {
-  color: var(--mb-color-text-primary);
-
   &[data-disabled] {
     opacity: 1;
     pointer-events: auto;
-  }
-
-  svg[data-error] {
-    color: var(--mb-color-error);
   }
 
   &:has([data-position]) {
@@ -26,31 +19,15 @@
   }
 }
 
-.Select {
-  &:has(.SelectLabel),
-  &:has(.SelectDescription),
-  &:has(.SelectError) {
-    .SelectWrapper {
-      margin-top: var(--mb-spacing-xs);
-    }
-  }
-}
-
 .SelectInput {
-  color: var(--mb-color-text-primary);
-  background-color: var(--mb-color-background-primary);
+  text-overflow: ellipsis;
 
   &[data-disabled] {
     opacity: 1;
-    color: var(--mb-color-text-tertiary);
-  }
-
-  &::placeholder {
-    color: var(--mb-color-text-tertiary);
   }
 
   [data-position="right"] {
-    color: var(--mb-color-text-tertiary);
+    color: var(--mb-color-text-secondary);
   }
 
   /*
@@ -63,12 +40,12 @@
 }
 
 .SelectInputSection {
-  color: var(--mb-color-text-primary);
+  [data-disabled] & {
+    color: var(--mb-color-icon-disabled);
+  }
 
   svg {
     color: inherit;
-    width: 1rem !important;
-    height: 1rem !important;
 
     &:not([data-combobox-chevron]) path {
       d: path(
@@ -77,74 +54,26 @@
     }
   }
 
-  [data-disabled] & {
-    opacity: 1;
-    color: var(--mb-color-text-tertiary);
-    background-color: var(--mb-color-background-tertiary);
+  /* With a value and a clear button, the clear button replaces the chevron.
+     TODO: replace with `clearSectionMode="clear"` after upgrading Mantine */
+  &:has([data-combined-clear-section]) {
+    /* Mantine widens the section for the clear button + chevron pair (60px at md) */
+    --section-size: var(--input-right-section-size) !important;
+  }
 
-    &::placeholder {
-      color: var(--mb-color-text-tertiary);
+  [data-combined-clear-section] {
+    /* Mantine sets `padding-inline-end` as an inline style on this wrapper (10px at md)
+       to offset the clear button + chevron pair from the edge. With the chevron hidden,
+       it would push the clear button off-center. */
+    padding-inline-end: 0 !important;
+
+    [data-combobox-chevron] {
+      display: none;
     }
   }
 }
 
-.SelectItems_Item {
-  --combobox-option-padding: 0;
-
-  color: var(--mb-color-text-primary);
-  font-size: var(--select-item-font-size);
-  line-height: var(--select-item-line-height);
-  margin-top: 1px;
-
-  &:hover {
-    color: var(--mb-color-text-hover);
-    background-color: var(--mb-color-background-hover);
-  }
-
-  &[aria-selected="true"] {
-    color: var(--mb-color-text-selected);
-    background-color: var(--mb-color-background-selected);
-  }
-
-  &[data-combobox-disabled] {
-    cursor: default;
-    color: var(--mb-color-text-tertiary);
-    pointer-events: none;
-    opacity: 0.75;
-  }
-}
-
-.SelectItems_Group {
-  &:not(:first-of-type) {
-    &::before {
-      content: "";
-      display: block;
-      margin-top: calc(var(--mantine-spacing-sm) - 1px);
-      margin-bottom: var(--mantine-spacing-sm);
-      margin-inline: var(--mantine-spacing-sm);
-      border-top: 1px solid var(--mb-color-border);
-    }
-  }
-}
-
-.SelectItems_GroupLabel {
-  color: var(--mb-color-text-primary);
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
-
-  &::after {
-    display: none;
-  }
-}
-
-.SelectItemsNothingFound {
-  color: var(--mb-color-text-tertiary);
-  padding: var(--mantine-spacing-sm);
-  font-size: var(--select-item-font-size);
-  line-height: var(--select-item-line-height);
-}
-
-.SelectItems_Options {
-  padding: 0.75rem;
+.SelectOptions {
   /*
     this clobbers bottom padding when the content overflows, but it's less bad than
     double scrollbars or overflowing the viewport, see #62466, #61889
@@ -152,17 +81,16 @@
   max-height: rem(500px);
 }
 
-.Dropdown {
-  background-color: var(--mb-color-background-primary);
-  border-color: var(--mb-color-border);
-}
-
-.SelectError {
-  &::first-letter {
-    text-transform: capitalize;
-  }
+/* As before the dropdown restyle: disabled Select and MultiSelect options
+   don't react to the mouse (no hover, no clicks). Call sites that show a
+   tooltip on a disabled option turn mouse events back on for the icon
+   (DisplayValuesPicker) or the option (TagMultiSelect). */
+.SelectItems_Item[data-combobox-disabled] {
+  pointer-events: none;
 }
 
 .SelectClearButton {
+  --cb-icon-size: var(--input-section-icon-size);
+
   color: var(--mb-color-text-primary) !important;
 }

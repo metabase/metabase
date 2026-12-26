@@ -57,16 +57,17 @@ const FeedbackButton = forwardRef<HTMLButtonElement, FeedbackButtonProps>(
   ) {
     return (
       <ActionIcon
+        variant="subtle"
         data-testid={dataTestId}
         onClick={onClick}
         disabled={disabled}
-        h="sm"
+        size="sm"
         ref={ref}
       >
         <Icon
           name={icon}
           size="1rem"
-          c={hasBeenClicked ? "brand" : "currentColor"}
+          c={hasBeenClicked ? "core-brand" : "currentColor"}
         />
       </ActionIcon>
     );

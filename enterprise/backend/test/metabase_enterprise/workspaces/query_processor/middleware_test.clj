@@ -4,9 +4,9 @@
    [metabase-enterprise.workspaces.query-processor.middleware :as ws.middleware]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -232,7 +232,7 @@
   (testing "Phase 2 throws when the request is db-routed -- workspace remap is incompatible"
     (mt/with-premium-features #{:workspaces}
       (with-remappings (mt/id) {["PUBLIC" "VENUES"] ["mb_iso_abc" "VENUES"]}
-        (with-redefs [qp.middleware.enterprise/currently-db-routed? (constantly true)]
+        (mt/with-dynamic-fn-redefs [qp.middleware.enterprise/currently-db-routed? (constantly true)]
           (let [next-called? (atom false)
                 mock-qp      (fn [_ _] (reset! next-called? true) :ok)
                 wrapped      (#'ws.middleware/apply-workspace-sql-remapping mock-qp)
@@ -253,8 +253,8 @@
   (testing "Phase 2 throws when the user has connection-impersonation enforced -- iso role mismatch"
     (mt/with-premium-features #{:workspaces}
       (with-remappings (mt/id) {["PUBLIC" "VENUES"] ["mb_iso_abc" "VENUES"]}
-        (with-redefs [qp.middleware.enterprise/currently-db-routed? (constantly false)
-                      perms/impersonation-enforced-for-db?          (constantly true)]
+        (mt/with-dynamic-fn-redefs [qp.middleware.enterprise/currently-db-routed? (constantly false)
+                                    perms/impersonation-enforced-for-db?          (constantly true)]
           (binding [api/*current-user-id* 1]
             (let [next-called? (atom false)
                   mock-qp      (fn [_ _] (reset! next-called? true) :ok)
@@ -277,11 +277,11 @@
     (mt/with-premium-features #{:workspaces}
       (with-remappings (mt/id) {["PUBLIC" "VENUES"] ["mb_iso_abc" "VENUES"]}
         (let [impersonation-checked? (atom false)]
-          (with-redefs [qp.middleware.enterprise/currently-db-routed? (constantly false)
-                        perms/impersonation-enforced-for-db?
-                        (fn [_db]
-                          (reset! impersonation-checked? true)
-                          (throw (ex-info "must not be called without a current user" {})))]
+          (mt/with-dynamic-fn-redefs [qp.middleware.enterprise/currently-db-routed? (constantly false)
+                                      perms/impersonation-enforced-for-db?
+                                      (fn [_db]
+                                        (reset! impersonation-checked? true)
+                                        (throw (ex-info "must not be called without a current user" {})))]
             (binding [api/*current-user-id* nil
                       driver/*driver*       :h2]
               (let [captured (atom nil)
@@ -308,13 +308,13 @@
              (get result {:schema "public" :table "orders"})))
       (is (= {:schema "mb_iso" :table "users"}
              (get result {:schema "public" :table "users"})))))
-  (testing "3-level remappings (BigQuery-style) preserve :db"
-    ;; 3-slot specs translate to SQLGlot's `:catalog`+`:schema`+`:table` shape.
-    ;; Our `:db` -> SQLGlot's `:catalog`; our `:schema` stays as `:schema`.
+  (testing "3-level remappings (BigQuery-style) leave the catalog out of the key"
+    ;; 3-slot specs translate to SQLGlot's `:schema`+`:table` shape: the key matches the
+    ;; reference in any catalog, and the replacement leaves the catalog as written.
     (let [remappings {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
           result (#'ws.table-remapping/build-table-replacements remappings)]
-      (is (= {:catalog "proj" :schema "ws_ds" :table "orders"}
-             (get result {:catalog "proj" :schema "ds" :table "orders"})))))
+      (is (= {:schema "ws_ds" :table "orders"}
+             (get result {:schema "ds" :table "orders"})))))
   (testing "schema-less drivers (MySQL-style) prune both :db and :schema"
     (let [remappings {{:db "" :schema "" :table "orders"} {:db "" :schema "ws_db" :table "orders"}}
           result (#'ws.table-remapping/build-table-replacements remappings)]
@@ -403,7 +403,7 @@
                                            (str "SELECT o.id, u.name "
                                                 "FROM PUBLIC.ORDERS o "
                                                 "JOIN PUBLIC.USERS u ON o.user_id = u.id"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace" rewritten)
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\"" rewritten)
             "ORDERS is remapped to the workspace schema")
         (is (re-find #"(?i)PUBLIC\.USERS" rewritten)
             "USERS has no remapping — its canonical reference survives")))))
@@ -417,8 +417,8 @@
                                            (str "SELECT o.id, u.name "
                                                 "FROM PUBLIC.ORDERS o "
                                                 "JOIN PUBLIC.USERS u ON o.user_id = u.id"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace" rewritten))
-        (is (re-find #"(?i)ws_alice\.users_workspace"  rewritten))
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\"" rewritten))
+        (is (re-find #"\"ws_alice\"\.\"users_workspace\""  rewritten))
         (is (not (re-find #"(?i)PUBLIC\.ORDERS\b" rewritten)))
         (is (not (re-find #"(?i)PUBLIC\.USERS\b"  rewritten)))))))
 
@@ -432,8 +432,8 @@
                                                 "FROM PUBLIC.ORDERS o "
                                                 "JOIN PUBLIC.PRODUCTS p ON o.product_id = p.id "
                                                 "JOIN PUBLIC.USERS u    ON o.user_id    = u.id"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace"   rewritten))
-        (is (re-find #"(?i)ws_alice\.products_workspace" rewritten))
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\""   rewritten))
+        (is (re-find #"\"ws_alice\"\.\"products_workspace\"" rewritten))
         (is (re-find #"(?i)PUBLIC\.USERS" rewritten)
             "USERS is the only un-remapped table; its canonical ref survives")))))
 
@@ -448,7 +448,7 @@
                                                 "SELECT o.id, u.email "
                                                 "FROM recent_orders o "
                                                 "JOIN PUBLIC.USERS u ON o.user_id = u.id"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace" rewritten)
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\"" rewritten)
             "ORDERS reference inside the CTE body is rewritten")
         (is (re-find #"(?i)PUBLIC\.USERS" rewritten)
             "USERS outside the CTE keeps its canonical ref")))))
@@ -461,7 +461,7 @@
                                            (str "SELECT u.id, u.name, "
                                                 "       (SELECT COUNT(*) FROM PUBLIC.ORDERS o WHERE o.user_id = u.id) AS n "
                                                 "FROM PUBLIC.USERS u"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace" rewritten)
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\"" rewritten)
             "ORDERS inside the correlated subquery is rewritten")
         (is (re-find #"(?i)PUBLIC\.USERS" rewritten)
             "USERS in the outer query keeps its canonical ref")))))
@@ -473,8 +473,7 @@
         (let [venues          (lib.metadata/table (qp.store/metadata-provider) (mt/id :venues))
               original-schema (:schema venues)
               original-name   (:name venues)
-              venues-query    (lib.convert/->legacy-MBQL
-                               (lib/query (qp.store/metadata-provider) venues))]
+              venues-query    (lib/query (qp.store/metadata-provider) venues)]
           (mt/with-temp [:model/Card {card-id :id} {:dataset_query venues-query
                                                     :database_id   (mt/id)}]
             (with-remappings (mt/id) {[original-schema original-name] ["ws_alice" "venues_workspace"]}
@@ -502,12 +501,10 @@
     (mt/with-premium-features #{:workspaces}
       (qp.store/with-metadata-provider (mt/id)
         ;; One card targets a remapped table (VENUES), the other a non-remapped table (CHECKINS).
-        (let [venues-query   (lib.convert/->legacy-MBQL
-                              (lib/query (qp.store/metadata-provider)
-                                         (lib.metadata/table (qp.store/metadata-provider) (mt/id :venues))))
-              checkins-query (lib.convert/->legacy-MBQL
-                              (lib/query (qp.store/metadata-provider)
-                                         (lib.metadata/table (qp.store/metadata-provider) (mt/id :checkins))))]
+        (let [venues-query   (lib/query (qp.store/metadata-provider)
+                                        (lib.metadata/table (qp.store/metadata-provider) (mt/id :venues)))
+              checkins-query (lib/query (qp.store/metadata-provider)
+                                        (lib.metadata/table (qp.store/metadata-provider) (mt/id :checkins)))]
           (mt/with-temp [:model/Dashboard {dash-id :id} {}
                          :model/Card {venues-card-id :id} {:dataset_query venues-query
                                                            :database_id   (mt/id)}
@@ -591,21 +588,45 @@
           "the canonical schema-qualified reference is gone"))))
 
 (deftest phase-2-cardinality-3-bigquery-project-dataset-table-test
-  (testing "BigQuery-style: project.dataset.table SQL preserves the project, swaps the dataset"
-    (let [rewritten (rewrite-via-phase-2-with-driver
-                     :bigquery-cloud-sdk
-                     {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
-                     "SELECT * FROM `proj`.`ds`.`orders`")]
-      (is (re-find #"(?i)ws_ds" rewritten)
-          "the workspace dataset appears in the rewritten SQL")
-      (is (re-find #"(?i)proj" rewritten)
-          "the project (catalog) is preserved")
-      (is (not (re-find #"`ds`\.`orders`" rewritten))
-          "the canonical dataset.table is gone"))))
+  (when (workspaces.tu/driver-loadable? :bigquery-cloud-sdk)
+    (testing "BigQuery-style: project.dataset.table SQL preserves the project, swaps the dataset"
+      (let [rewritten (rewrite-via-phase-2-with-driver
+                       :bigquery-cloud-sdk
+                       {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
+                       "SELECT * FROM `proj`.`ds`.`orders`")]
+        (is (re-find #"(?i)ws_ds" rewritten)
+            "the workspace dataset appears in the rewritten SQL")
+        (is (re-find #"(?i)proj" rewritten)
+            "the project (catalog) is preserved")
+        (is (not (re-find #"`ds`\.`orders`" rewritten))
+            "the canonical dataset.table is gone")))))
+
+(deftest phase-2-sqlserver-two-part-reference-test
+  (when (workspaces.tu/driver-loadable? :sqlserver)
+    (testing "SQL Server: a two-part `dbo.orders` reference is rewritten when the remapping carries the catalog"
+      (let [rewritten (rewrite-via-phase-2-with-driver
+                       :sqlserver
+                       {{:db "mydb" :schema "dbo" :table "orders"} {:db "mydb" :schema "ws_dbo" :table "orders"}}
+                       "SELECT * FROM dbo.orders")]
+        (is (re-find #"(?i)ws_dbo" rewritten)
+            "the workspace schema appears in the rewritten SQL")
+        (is (not (re-find #"(?i)\bdbo\.orders" rewritten))
+            "the canonical schema-qualified reference is gone")))))
+
+(deftest phase-2-bigquery-two-part-reference-test
+  (when (workspaces.tu/driver-loadable? :bigquery-cloud-sdk)
+    (testing "BigQuery: a dataset-qualified reference without the project is rewritten"
+      (let [rewritten (rewrite-via-phase-2-with-driver
+                       :bigquery-cloud-sdk
+                       {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
+                       "SELECT * FROM `ds`.`orders`")]
+        (is (re-find #"(?i)ws_ds" rewritten))
+        (is (not (re-find #"`ds`\.`orders`" rewritten))
+            "the canonical dataset.table is gone")))))
 
 ;;; =========== T0.1 — native-origin queries: stage `:native` must be rewritten ============
 ;;;
-;;; The stage's `:native` is the source of truth for native-origin SQL. `lib/->legacy-MBQL`
+;;; The stage's `:native` is the source of truth for native-origin SQL. `lib/->legacy-native-query`
 ;;; (called inside `metabase.query-processor.execute/run` immediately before driver dispatch)
 ;;; rebuilds the legacy top-level `:native` from `(get-in query [:stages -1 :native])`. So
 ;;; patching legacy `:native` directly is futile — the rebuild from the stage clobbers it.
@@ -629,7 +650,7 @@
           (wrapped query identity)
           (testing ":qp/compiled is rewritten (covers FE :native_form display)"
             (is (re-find #"(?i)ws_alice" (get-in @called-with [:qp/compiled :query]))))
-          (testing "stage's :native is rewritten -- this is what reaches the warehouse via lib/->legacy-MBQL"
+          (testing "stage's :native is rewritten -- this is what reaches the warehouse via lib/->legacy-native-query"
             (is (re-find #"(?i)ws_alice" (get-in @called-with [:stages 0 :native])))
             (is (not (re-find #"(?i)PUBLIC\.VENUES" (get-in @called-with [:stages 0 :native])))
                 "no canonical reference survives in the stage")))))))

@@ -1,21 +1,23 @@
-import { assocIn, dissocIn, getIn } from "icepick";
 import _ from "underscore";
 
 import { cardApi, dashboardApi } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
-import { clickBehaviorIsValid } from "metabase/parameters/utils/click-behavior";
 import { createThunkAction } from "metabase/redux";
 import { UPDATE_DASHBOARD_AND_CARDS } from "metabase/redux/dashboard";
 import type { StoreDashboard, StoreDashcard } from "metabase/redux/store";
+import type { Location } from "metabase/router";
 import type {
+  ClickBehavior,
   DashCardId,
+  Dashboard,
   ParameterId,
   UpdateCardRequest,
 } from "metabase-types/api";
+import { clickBehaviorIsValid } from "metabase-types/guards";
 
 import { trackDashboardSaved } from "../analytics";
 import { getDashboardBeforeEditing } from "../selectors";
-import { getInlineParameterTabMap } from "../utils";
+import { getDashcardClickBehavior, getInlineParameterTabMap } from "../utils";
 
 import { setEditingDashboard } from "./core";
 import { fetchDashboard, fetchDashboardCardData } from "./data-fetching";
@@ -25,11 +27,90 @@ import {
   trackAddedIFrameDashcards,
 } from "./utils";
 
+function setClickBehavior<T extends StoreDashcard>(
+  card: T,
+  clickBehavior: ClickBehavior | null | undefined,
+): T {
+  if (clickBehavior == null) {
+    if (!card.visualization_settings) {
+      return card;
+    }
+    const { click_behavior: _removed, ...visualizationSettings } =
+      card.visualization_settings;
+    return { ...card, visualization_settings: visualizationSettings };
+  }
+  return {
+    ...card,
+    visualization_settings: {
+      ...card.visualization_settings,
+      click_behavior: clickBehavior,
+    },
+  };
+}
+
+function keepExistingParameterSources(
+  clickBehavior: ClickBehavior,
+  hasParameter: (parameterId: ParameterId) => boolean,
+): ClickBehavior {
+  if (
+    !("parameterMapping" in clickBehavior) ||
+    !clickBehavior.parameterMapping
+  ) {
+    return clickBehavior;
+  }
+  return {
+    ...clickBehavior,
+    parameterMapping: Object.fromEntries(
+      Object.entries(clickBehavior.parameterMapping).filter(
+        ([, mapping]) =>
+          mapping?.source?.type !== "parameter" ||
+          hasParameter(mapping.source.id),
+      ),
+    ),
+  };
+}
+
+function keepExistingClickBehaviorSources<T extends StoreDashcard>(
+  dashcard: T,
+  hasParameter: (parameterId: ParameterId) => boolean,
+): T {
+  const clickBehavior = getDashcardClickBehavior(dashcard);
+  const columnSettings = dashcard.visualization_settings?.column_settings;
+  if (!clickBehavior && !columnSettings) {
+    return dashcard;
+  }
+  return {
+    ...dashcard,
+    visualization_settings: {
+      ...dashcard.visualization_settings,
+      ...(clickBehavior && {
+        click_behavior: keepExistingParameterSources(
+          clickBehavior,
+          hasParameter,
+        ),
+      }),
+      ...(columnSettings && {
+        column_settings: _.mapObject(columnSettings, (settings) =>
+          settings?.click_behavior
+            ? {
+                ...settings,
+                click_behavior: keepExistingParameterSources(
+                  settings.click_behavior,
+                  hasParameter,
+                ),
+              }
+            : settings,
+        ),
+      }),
+    },
+  };
+}
+
 export const UPDATE_DASHBOARD = "metabase/dashboard/UPDATE_DASHBOARD";
 
 export const updateDashboardAndCards = createThunkAction(
   UPDATE_DASHBOARD_AND_CARDS,
-  function () {
+  function (location?: Omit<Location, "query" | "action">) {
     return async function (dispatch, getState) {
       const startTime = performance.now();
       const state = getState();
@@ -67,6 +148,7 @@ export const updateDashboardAndCards = createThunkAction(
         );
 
         if (!cardsHaveChanged && !dashboardHasChanged) {
+          dispatch(setEditingDashboard(null, location));
           return;
         }
       }
@@ -75,16 +157,12 @@ export const updateDashboardAndCards = createThunkAction(
       // We currently only do this for dashcard click behavior.
       // Invalid (partially complete) states are fine during editing,
       // but we should restore the previous value if saved while invalid.
-      const clickBehaviorPath = ["visualization_settings", "click_behavior"];
       dashboard.dashcards = dashboard.dashcards.map((card, index) => {
-        if (!clickBehaviorIsValid(getIn(card, clickBehaviorPath))) {
-          const startingValue = getIn(dashboardBeforeEditing?.dashcards ?? [], [
-            index,
-            ...clickBehaviorPath,
-          ]);
-          return startingValue == null
-            ? dissocIn(card, clickBehaviorPath)
-            : assocIn(card, clickBehaviorPath, startingValue);
+        if (!clickBehaviorIsValid(getDashcardClickBehavior(card))) {
+          const startingValue =
+            dashboardBeforeEditing?.dashcards?.[index] &&
+            getDashcardClickBehavior(dashboardBeforeEditing.dashcards[index]);
+          return setClickBehavior(card, startingValue);
         }
         return card;
       });
@@ -144,7 +222,10 @@ export const updateDashboardAndCards = createThunkAction(
             );
           },
         );
-        return Object.assign({}, dc, { parameter_mappings });
+        return keepExistingClickBehaviorSources(
+          Object.assign({}, dc, { parameter_mappings }),
+          hasParameter,
+        );
       });
 
       // update modified cards
@@ -154,6 +235,7 @@ export const updateDashboardAndCards = createThunkAction(
           .map((dc) =>
             dispatch(
               cardApi.endpoints.updateCard.initiate(
+                // Unjustified type cast. FIXME
                 dc.card as UpdateCardRequest,
               ),
             ).unwrap(),
@@ -191,7 +273,8 @@ export const updateDashboardAndCards = createThunkAction(
         .filter((tab) => !tab.isRemoved)
         .map(({ id, name }) => ({ id, name }));
 
-      await runRtkEndpoint(
+      // `runRtkEndpoint` is untyped; `updateDashboard` responds with the saved dashboard
+      const updatedDashboard = (await runRtkEndpoint(
         {
           ...dashboard,
           dashcards: dashcardsToUpdate,
@@ -199,7 +282,7 @@ export const updateDashboardAndCards = createThunkAction(
         },
         dispatch,
         dashboardApi.endpoints.updateDashboard,
-      );
+      )) as Dashboard;
 
       const endTime = performance.now();
       const duration_milliseconds = Math.trunc(endTime - startTime);
@@ -210,24 +293,22 @@ export const updateDashboardAndCards = createThunkAction(
         });
       }
 
-      dispatch(setEditingDashboard(null));
+      dispatch(setEditingDashboard(null, location));
 
-      // make sure that we've fully cleared out any dirty state from editing (this is overkill, but simple)
-      //
-      // UPD 16.09.2024
-      // This code is a source of race condition on slow network.
-      // it fetches a dashboard without parameters and if `fetchDashboardCardData` from the lines below is slow
-      // the dashboard itself is re-rendered and re-fetches data again without parameters, so later on
-      // dashboard component re-fetches data and cancels correct query with parameters
-      // e.g. `should pass a temporal unit with 'update dashboard filter' click behavior` from temporal-unit-parameters.cy.spec.js
-      // with 3g simulation is an example of such race condition
+      // Reset the dashboard state from the save response instead of re-fetching
+      // it. Re-using the just-returned dashboard avoids an extra round-trip and
+      // the race condition where a parameter-less GET could cancel the
+      // parameterized card-data fetch below on slow networks.
       await dispatch(
         fetchDashboard({
           dashId: dashboard.id,
           queryParams: {},
-          options: { preserveParameters: false },
+          options: {
+            preserveParameters: false,
+            prefetchedDashboard: updatedDashboard,
+          },
         }),
-      ); // disable using query parameters when saving
+      );
 
       // There might have been changes to dashboard card-filter wiring,
       // which require re-fetching card data (issue #35503). We expect

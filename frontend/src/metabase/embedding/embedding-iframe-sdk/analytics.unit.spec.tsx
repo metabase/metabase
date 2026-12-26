@@ -6,6 +6,7 @@ import { createEmbeddedAnalyticsJsUsage } from "./analytics";
 import type { SdkIframeEmbedBaseSettings } from "./types/embed";
 
 const defineMetabaseConfig = (config: SdkIframeEmbedBaseSettings) => {
+  // Unjustified type cast. FIXME
   (window as any).metabaseConfig = config;
 };
 
@@ -1048,6 +1049,25 @@ describe("createEmbeddedAnalyticsJsUsage", () => {
         });
       });
     });
+
+    describe("data app", () => {
+      it("should track data app embeds as one component without properties", () => {
+        const usage = createEmbeddedAnalyticsJsUsage(
+          new Set([
+            createEmbeddedAnalyticsJsElement("metabase-data-app", {
+              path: "my-store/orders",
+            }),
+            createEmbeddedAnalyticsJsElement("metabase-data-app", {
+              path: "my-crm",
+            }),
+          ]),
+        );
+
+        expect(usage.components).toEqual([
+          { name: "data_app", properties: [] },
+        ]);
+      });
+    });
   });
 
   describe("Guest embed defaults", () => {
@@ -1116,11 +1136,13 @@ type Component =
   | "metabase-dashboard"
   | "metabase-question"
   | "metabase-browser"
-  | "metabase-metabot";
+  | "metabase-metabot"
+  | "metabase-data-app";
 function createEmbeddedAnalyticsJsElement(
   componentName: Component,
   properties: Record<string, any> = {},
 ): MetabaseEmbedElement {
+  // Unjustified type cast. FIXME
   const component = document.createElement(
     componentName,
   ) as MetabaseEmbedElement;

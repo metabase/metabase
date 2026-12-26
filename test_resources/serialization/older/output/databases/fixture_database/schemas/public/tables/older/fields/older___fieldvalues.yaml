@@ -1,0 +1,12 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- OLDER
+- OLDER
+human_readable_values: []
+type: full
+values:
+- 1
+- 2
+serdes/meta:
+- model: FieldValues

@@ -7,6 +7,8 @@
   scope grants."
   (:require
    [metabase.api-scope.core :as api-scope]
+   [metabase.api.common :as api]
+   [metabase.metabot.settings :as metabot.settings]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [deferred-tru]]))
 
@@ -15,6 +17,16 @@
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; Scope declarations
 ;;; ──────────────────────────────────────────────────────────────────
+;;
+;; A scope that only an endpoint of the Agent API (removed in 0.67) declared is not registered here any more, for
+;; example `agent:query:execute`, and neither are the scopes of MCP v1, for example `agent:viz:mcp-ui:query`. A stored
+;; OAuth client or token can still hold such a name. It gives no access: no
+;; endpoint or tool declares it, and it is not a wildcard. The OAuth server drops an unregistered scope that a
+;; registration, an authorization request or a refresh names. A refresh without `scope` returns the stored scopes.
+;;
+;; Do not give one of those names to a new scope. A token that still holds the name would get the access of the new
+;; scope without a new consent. `metabase.mcp.v2.api-test/retired-scopes-reach-nothing-test` lists the names and fails
+;; when an endpoint or the MCP surface accepts one.
 
 ;; SQL
 (api-scope/defscope agent-sql-create "agent:sql:create"
@@ -24,47 +36,56 @@
 (api-scope/defscope agent-sql-read "agent:sql:read"
   (deferred-tru "Read and clarify SQL queries"))
 
-;; Notebook / Query
+;; Notebook
 (api-scope/defscope agent-notebook-create "agent:notebook:create"
   (deferred-tru "Create notebook queries"))
-(api-scope/defscope agent-query "agent:query"
-  (deferred-tru "Construct and execute queries"))
-(api-scope/defscope agent-query-construct "agent:query:construct"
-  (deferred-tru "Construct queries"))
-(api-scope/defscope agent-query-execute "agent:query:execute"
-  (deferred-tru "Execute queries"))
 
-;; Question (saved cards via Agent API)
+;;; ──────────────────────────────────────────────────────────────────
+;;; Rationalized MCP v2 scopes (GHY-4225)
+;;; ──────────────────────────────────────────────────────────────────
+;;
+;; Five scopes a human can actually read on a consent screen, replacing the per-entity leaves below
+;; across the MCP surface. Those leaves stay declared: Metabot's own tools still gate on some of
+;; them, and a token carrying one satisfies no other name, so they can never be renamed
+;; away.
+;;
+;; The `agent:` prefix is deliberate — these gate Metabot too, not only MCP, so an
+;; `mcp:` prefix would both misdescribe them and strand two prefixes side by side forever.
+
+(api-scope/defscope agent-content-read "agent:content:read"
+  (deferred-tru "See your Metabase content and data structure"))
+(api-scope/defscope agent-content-write "agent:content:write"
+  (deferred-tru "Create, edit and trash Metabase content"))
+(api-scope/defscope agent-query-run "agent:query:run"
+  (deferred-tru "Run queries against your connected databases and see the results"))
+(api-scope/defscope agent-sql-run "agent:sql:run"
+  (deferred-tru "Write and run its own raw SQL on your connected databases"))
+(api-scope/defscope agent-delivery-write "agent:delivery:write"
+  (deferred-tru "Set up scheduled delivery of your data to email addresses and Slack channels it chooses"))
+
+;; Question (saved cards)
 (api-scope/defscope agent-question-create "agent:question:create"
   (deferred-tru "Create saved questions"))
-(api-scope/defscope agent-question-update "agent:question:update"
-  (deferred-tru "Update saved questions"))
-
-;; Transforms
-(api-scope/defscope agent-transforms-read "agent:transforms:read"
-  (deferred-tru "View transforms"))
-(api-scope/defscope agent-transforms-write "agent:transforms:write"
-  (deferred-tru "Create and edit transforms"))
 
 ;; Snippets
 (api-scope/defscope agent-snippets-read "agent:snippets:read"
   (deferred-tru "View SQL snippets"))
 
+;; Timelines
+(api-scope/defscope agent-timelines-read "agent:timelines:read"
+  (deferred-tru "View timelines and timeline events"))
+
+;; Explorations (Research mode)
+(api-scope/defscope agent-explorations-read "agent:explorations:read"
+  (deferred-tru "View exploration research candidates"))
+(api-scope/defscope agent-explorations-write "agent:explorations:write"
+  (deferred-tru "Edit an exploration research plan"))
+
 ;; Dashboard
 (api-scope/defscope agent-dashboard-create "agent:dashboard:create"
   (deferred-tru "Create dashboards"))
-(api-scope/defscope agent-dashboard-update "agent:dashboard:update"
-  (deferred-tru "Update dashboards"))
 (api-scope/defscope agent-dashboard-subscribe "agent:dashboard:subscribe"
   (deferred-tru "Subscribe to dashboard alerts"))
-
-;; Collection
-(api-scope/defscope agent-collection-create "agent:collection:create"
-  (deferred-tru "Create collections"))
-
-;; SQL execution (MCP execute_sql tool, distinct from execute_query)
-(api-scope/defscope agent-sql-execute "agent:sql:execute"
-  (deferred-tru "Execute raw SQL queries"))
 
 ;; Document
 (api-scope/defscope agent-document-read "agent:document:read"
@@ -79,14 +100,18 @@
   (deferred-tru "Create charts and visualizations"))
 (api-scope/defscope agent-viz-edit "agent:viz:edit"
   (deferred-tru "Edit charts and visualizations"))
-(api-scope/defscope agent-viz-navigate "agent:viz:navigate"
-  (deferred-tru "Navigate to visualizations"))
-(api-scope/defscope agent-viz-mcp-ui-query "agent:viz:mcp-ui:query"
-  (deferred-tru "Render query visualizations in the MCP UI"))
-(api-scope/defscope agent-viz-mcp-ui-drill-through "agent:viz:mcp-ui:drill-through"
-  (deferred-tru "Render drill-through visualizations in the MCP UI"))
+;; The v2 UI resources declare `agent:query:run`, not a viz scope of their own. The shell itself is
+;; served to any token -- a host reads it alongside the tool call, and it carries no data; the scope
+;; is what the UI credential a shell embeds costs. It is `agent:query:run` because rendering a chart
+;; is what running a query looks like on screen, and `visualize_query`'s fresh-query path means a
+;; viz-only grant would run a query the user thought they had declined. Client capability is gated
+;; by the `:mcp-app-ui` extension, and the iframe executes under the user's own session, so a
+;; separate scope was not a data boundary. The v0.62 per-shell scopes `agent:viz:mcp-ui:query` and
+;; `agent:viz:mcp-ui:drill-through` went out with the v1 resources they gated, and `agent:viz:navigate`
+;; with the v1 tool that declared it.
 
 ;; Alert
+;; Gates the Metabot create-alert tool; v2's alert_write gates on `agent:delivery:write`.
 (api-scope/defscope agent-alert-create "agent:alert:create"
   (deferred-tru "Create alerts"))
 
@@ -100,13 +125,7 @@
 
 ;; Resource
 (api-scope/defscope agent-resource-read "agent:resource:read"
-  (deferred-tru "View resources"))
-
-;; Todo
-(api-scope/defscope agent-todo-read "agent:todo:read"
-  (deferred-tru "View todos"))
-(api-scope/defscope agent-todo-write "agent:todo:write"
-  (deferred-tru "Create and edit todos"))
+  (deferred-tru "Read MCP resources"))
 
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; Metabot permission type definitions
@@ -134,12 +153,14 @@
 ;;; Metabot-specific scope state
 ;;; ──────────────────────────────────────────────────────────────────
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *current-user-scope*
   "Set of scope strings granted to the current user. Defaults to `#{}` (no
   permissions granted). Bind this in the request path once scope resolution
   is wired up."
   #{})
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *current-user-metabot-permissions*
   "Map of metabot permission type to value for the current user.
   e.g. `{:permission/metabot-sql-generation :yes, :permission/metabot-nlq :no, ...}`.
@@ -147,16 +168,17 @@
   consumers should fall back to `perm-type-defaults`."
   nil)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *current-user-capabilities*
   "The request's capabilities (strings/keywords as sent by the API). Bound in the request path
   alongside `*current-user-scope*` so capability-gated checks (e.g. which skills are loadable)
   match the manifest, which is built from the same capabilities. Defaults to `#{}`."
   #{})
 
-(def ^:dynamic *current-loadable-skill-ids*
-  "Request-scoped atom containing the set of skill ids that appeared in the current
-  profile's skill manifest. When bound, `load_skill` rejects ids outside this set
-  even if the skill otherwise satisfies capability/scope gates."
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *current-skill-modes*
+  "Request-scoped atom mapping visible skill IDs to :always-on or :on-demand.
+  When bound, `load_skill` loads only `:on-demand` skills, so guessing an ID can't load a hidden skill."
   nil)
 
 ;;; ──────────────────────────────────────────────────────────────────
@@ -166,14 +188,35 @@
 (def ^:private perm-type->scopes
   "Map from metabot permission type to the wildcard scope strings granted when
   that permission is `:yes`."
-  {:permission/metabot-sql-generation #{"agent:sql:*" "agent:transforms:*" "agent:snippets:*"}
-   :permission/metabot-nlq            #{"agent:notebook:*" "agent:query:*" "agent:question:*"}
-   :permission/metabot-other-tools    #{"agent:viz:*" "agent:dashboard:*" "agent:document:*" "agent:alert:*"
-                                        "agent:collection:*"}})
+  {:permission/metabot-sql-generation #{"agent:sql:*" "agent:snippets:*"}
+   ;; NLQ grants `agent:content:read` (not the `agent:content:*` wildcard): an NLQ-only user reads
+   ;; content and data structure, but content *writes* are an other-tools capability. Granting the
+   ;; wildcard here would satisfy `agent:content:write` too, over-granting NLQ-only users.
+   ;;
+   ;; `agent:timelines:*` and `agent:explorations:*` are granted under nlq: the
+   ;; NLQ-gated :explorations profile offers the exploration + read-only timeline
+   ;; tools (and its prompt instructs their use), so NLQ-only users must not have
+   ;; them silently scope-filtered away.
+   :permission/metabot-nlq            #{"agent:notebook:*"
+                                        "agent:query:*"
+                                        "agent:question:*"
+                                        "agent:timelines:*"
+                                        "agent:explorations:*"
+                                        "agent:content:read"}
+   ;; `agent:content:*` (the full read+write wildcard) rides other-tools, which owns content writes.
+   ;; `agent:delivery:*` covers `agent:delivery:write`, the v2 scope that gates scheduled-delivery
+   ;; setup — no other bucket's wildcard reaches it, so without this the scope would be dead config.
+   :permission/metabot-other-tools    #{"agent:viz:*"
+                                        "agent:dashboard:*"
+                                        "agent:document:*"
+                                        "agent:alert:*"
+                                        "agent:delivery:*"
+                                        "agent:timelines:*"
+                                        "agent:content:*"}})
 
 (def always-granted-scopes
   "Scopes granted to every user regardless of permissions."
-  #{"agent:search" "agent:resource:*" "agent:todo:*" "agent:metadata:*"})
+  #{"agent:search" "agent:resource:*" "agent:metadata:*"})
 
 (def all-yes-permissions
   "Permissions map granting all permissions. Used for superuser context."
@@ -205,6 +248,25 @@
   [_user-id]
   all-yes-permissions)
 
+(defn current-user-metabot-permissions
+  "The Metabot permissions of the current user: [[*current-user-metabot-permissions*]] when it is bound, every
+  permission for a superuser, and otherwise the permissions of the user's groups."
+  []
+  (or *current-user-metabot-permissions*
+      (if api/*is-superuser?*
+        all-yes-permissions
+        (resolve-user-permissions api/*current-user-id*))))
+
+(defn missing-permission
+  "Validate a resolved metabot `perms` map against required permissions. Always
+  checks the base `:permission/metabot`. When `required-perm` is non-nil, also
+  checks that permission. Returns the first permission keyword that's not `:yes`,
+  or nil when all required perms are granted."
+  [perms required-perm]
+  (cond
+    (not= :yes (:permission/metabot perms))                   :permission/metabot
+    (and required-perm (not= :yes (get perms required-perm))) required-perm))
+
 (defn user-metabot-perms->scopes
   "Convert a resolved metabot permissions map into a set of scope strings.
   Maps `:yes` permissions to the corresponding wildcard scope sets and always
@@ -217,3 +279,14 @@
        acc))
    always-granted-scopes
    (or perms perm-type-defaults)))
+
+(defn sql-execution-allowed?
+  "Whether Metabot may run SQL for the current user: SQL execution is on, the user has Metabot's SQL
+  generation permission, and the request's scope satisfies `agent:sql:run`, the scope MCP's `execute_sql` requires.
+  NLQ alone grants `agent:query:run`, which is all `run_query` itself needs, so running SQL checks this too.
+  Native query permission on the query's database is checked separately, per query."
+  []
+  (boolean
+   (and (metabot.settings/metabot-sql-execution-enabled?)
+        (= :yes (:permission/metabot-sql-generation (or *current-user-metabot-permissions* perm-type-defaults)))
+        (api-scope/scope-matches? *current-user-scope* agent-sql-run))))

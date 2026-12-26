@@ -1,0 +1,851 @@
+# The aggregations and filters of MBQL 4 that import as MBQL 5.
+name: Every legacy clause
+entity_id: older_card_all_clause
+creator_id: user@example.com
+display: table
+dataset_query:
+  database: Fixture Database
+  query:
+    aggregation:
+    - - aggregation-options
+      - - count
+      - base-type: type/DateTime
+        database-type: text
+        display-name: text
+        effective-type: type/DateTime
+        name: text
+    - - count
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - count
+      - - abs
+        - 1
+    - - count
+    - - cum-count
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - cum-count
+      - - abs
+        - 1
+    - - cum-count
+    - - avg
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - avg
+      - - abs
+        - 1
+    - - cum-sum
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - cum-sum
+      - - abs
+        - 1
+    - - distinct
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - distinct
+      - - abs
+        - 1
+    - - sum
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - sum
+      - - abs
+        - 1
+    - - min
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - min
+      - - abs
+        - 1
+    - - max
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - max
+      - - abs
+        - 1
+    - - distinct-where
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - distinct-where
+      - - abs
+        - 1
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - sum-where
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - sum-where
+      - - abs
+        - 1
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - count-where
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - share
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - stddev
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - stddev
+      - - abs
+        - 1
+    - - var
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - var
+      - - abs
+        - 1
+    - - median
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - median
+      - - abs
+        - 1
+    - - percentile
+      - - abs
+        - 1
+      - 1
+    - - metric
+      - card_0000000000000000
+    - - measure
+      - measure_0000000000000
+    - - offset
+      - {}
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+    - - offset
+      - {}
+      - - upper
+        - text
+      - 1
+    - - offset
+      - {}
+      - - count
+      - 1
+    expressions:
+      text:
+      - upper
+      - - field
+        - NAME
+        - base-type: type/Text
+    filter:
+    - and
+    - - +
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - - interval
+        - 1
+        - day
+    - - convert-timezone
+      - - field
+        - Field
+        - base-type: type/DateTime
+      - UTC
+      - UTC
+    - - now
+    - - date
+      - - field
+        - Field
+        - base-type: type/Text
+    - - datetime
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - base-type: type/DateTime
+        database-type: text
+        display-name: text
+        effective-type: type/DateTime
+        mode: simple-bytes
+        name: text
+    - - today
+    - - '-'
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - - interval
+        - 1
+        - day
+    - - /
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - 1.5
+      - - abs
+        - 1
+    - - '*'
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - 1.5
+      - - abs
+        - 1
+    - - length
+      - - field
+        - Field
+        - base-type: type/Text
+    - - floor
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - ceil
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - round
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - abs
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - power
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - sqrt
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - exp
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - log
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - datetime-diff
+      - - field
+        - Field
+        - base-type: type/DateTime
+      - - field
+        - Field
+        - base-type: type/DateTime
+      - second
+    - - integer
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - float
+      - - field
+        - Field
+        - base-type: type/Text
+    - - temporal-extract
+      - - field
+        - Field
+        - base-type: type/DateTime
+      - year-of-era
+      - iso
+    - - get-year
+      - - field
+        - Field
+        - base-type: type/DateTime
+    - - get-quarter
+      - - field
+        - Field
+        - base-type: type/DateTime
+    - - get-month
+      - - field
+        - Field
+        - base-type: type/DateTime
+    - - get-week
+      - - field
+        - Field
+        - base-type: type/DateTime
+      - iso
+    - - get-day
+      - - field
+        - Field
+        - base-type: type/DateTime
+    - - get-day-of-week
+      - - field
+        - Field
+        - base-type: type/DateTime
+      - iso
+    - - get-hour
+      - - field
+        - Field
+        - base-type: type/DateTime
+    - - get-minute
+      - - field
+        - Field
+        - base-type: type/DateTime
+    - - get-second
+      - - field
+        - Field
+        - base-type: type/DateTime
+    - - substring
+      - - field
+        - Field
+        - base-type: type/Text
+      - 1
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - trim
+      - - field
+        - Field
+        - base-type: type/Text
+    - - ltrim
+      - - field
+        - Field
+        - base-type: type/Text
+    - - rtrim
+      - - field
+        - Field
+        - base-type: type/Text
+    - - replace
+      - - field
+        - Field
+        - base-type: type/Text
+      - text
+      - text
+    - - lower
+      - - field
+        - Field
+        - base-type: type/Text
+    - - upper
+      - - field
+        - Field
+        - base-type: type/Text
+    - - concat
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - text
+      - - upper
+        - text
+    - - regex-match-first
+      - - field
+        - Field
+        - base-type: type/Text
+      - text
+    - - host
+      - - field
+        - Field
+        - base-type: type/Text
+    - - domain
+      - - field
+        - Field
+        - base-type: type/Text
+    - - subdomain
+      - - field
+        - Field
+        - base-type: type/Text
+    - - path
+      - - field
+        - Field
+        - base-type: type/Text
+    - - month-name
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - quarter-name
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - day-name
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - text
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - split-part
+      - - field
+        - Field
+        - base-type: type/Text
+      - text
+      - 1
+    - - collate
+      - - field
+        - Field
+        - base-type: type/Text
+      - text
+    - - or
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - not
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - =
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - 1
+      - text
+      - true
+      - null
+      - - relative-datetime
+        - current
+    - - '!='
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - 1
+      - text
+      - true
+      - null
+      - - relative-datetime
+        - current
+    - - <
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+    - - '>'
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+    - - <=
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+    - - '>='
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+    - - between
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - 1
+    - - starts-with
+      - - field
+        - Field
+        - base-type: type/Text
+      - - field
+        - Field
+        - base-type: type/Text
+      - base-type: type/DateTime
+        case-sensitive: false
+        database-type: text
+        display-name: text
+        effective-type: type/DateTime
+        name: text
+    - - ends-with
+      - - field
+        - Field
+        - base-type: type/Text
+      - - field
+        - Field
+        - base-type: type/Text
+      - base-type: type/DateTime
+        case-sensitive: false
+        database-type: text
+        display-name: text
+        effective-type: type/DateTime
+        name: text
+    - - contains
+      - - field
+        - Field
+        - base-type: type/Text
+      - - field
+        - Field
+        - base-type: type/Text
+      - base-type: type/DateTime
+        case-sensitive: false
+        database-type: text
+        display-name: text
+        effective-type: type/DateTime
+        name: text
+    - - in
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - 1
+      - text
+      - true
+      - null
+      - - relative-datetime
+        - current
+    - - not-in
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - 1
+      - text
+      - true
+      - null
+      - - relative-datetime
+        - current
+    - - does-not-contain
+      - - field
+        - Field
+        - base-type: type/Text
+      - - field
+        - Field
+        - base-type: type/Text
+      - base-type: type/DateTime
+        case-sensitive: false
+        database-type: text
+        display-name: text
+        effective-type: type/DateTime
+        name: text
+    - - inside
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+      - 1
+      - 1
+      - 1
+    - - is-empty
+      - - field
+        - Field
+        - base-type: type/Text
+    - - not-empty
+      - - field
+        - Field
+        - base-type: type/Text
+    - - is-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - relative-time-interval
+      - - field
+        - Field
+        - base-type: type/Text
+      - 1
+      - minute
+      - 1
+      - minute
+    - - time-interval
+      - - field
+        - Field
+        - base-type: type/Text
+      - 1
+      - minute
+      - include-current: true
+    - - during
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - '2024-01-02'
+      - quarter
+    - - value
+      - text
+      - base_type: type/DateTime
+        database_type: text
+        effective_type: type/DateTime
+        name: text
+        unit: quarter
+    - - segment
+      - segment_0000000000000
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  type: query
+visualization_settings: {}
+serdes/meta:
+- model: Card

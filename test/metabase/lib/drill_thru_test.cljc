@@ -723,37 +723,37 @@
 (deftest ^:parallel available-drill-thrus-test-9
   (testing (str "fk-filter should not get returned for non-fk column (#34440) "
                 "fk-details should not get returned for non-fk column (#34441) "
-                "underlying-records should only get shown once for aggregated query (#34439)"))
-  (lib.drill-thru.tu/test-drill-variants-with-merged-args
-   lib.drill-thru.tu/test-available-drill-thrus
-   "aggregated cell click on count column"
-   {:click-type  :cell
-    :query-type  :aggregated
-    :column-name "count"
-    :expected    [{:type :drill-thru/automatic-insights
-                   :dimensions [{:column {:name "PRODUCT_ID"}}
-                                {:column {:name "CREATED_AT"}}]}
-                  {:type      :drill-thru/quick-filter
-                   :operators [{:name "<"}
-                               {:name ">"}
-                               {:name "="}
-                               {:name "≠"}]}
-                  {:type       :drill-thru/underlying-records
-                   :row-count  77
-                   :table-name "Orders"}
-                  {:display-name "See this month by week"
-                   :type         :drill-thru/zoom-in.timeseries}]
-    ;; Underlying records and automatic insights are not supported for native.
-    ;; zoom-in.timeseries can't be because we don't know what unit (if any) it's currently bucketed by.
-    :native-drills #{:drill-thru/quick-filter}}
+                "underlying-records should only get shown once for aggregated query (#34439)")
+    (lib.drill-thru.tu/test-drill-variants-with-merged-args
+     lib.drill-thru.tu/test-available-drill-thrus
+     "aggregated cell click on count column"
+     {:click-type    :cell
+      :query-type    :aggregated
+      :column-name   "count"
+      :expected      [{:type       :drill-thru/automatic-insights
+                       :dimensions [{:column {:name "PRODUCT_ID"}}
+                                    {:column {:name "CREATED_AT"}}]}
+                      {:type      :drill-thru/quick-filter
+                       :operators [{:name "<"}
+                                   {:name ">"}
+                                   {:name "="}
+                                   {:name "≠"}]}
+                      {:type       :drill-thru/underlying-records
+                       :row-count  77
+                       :table-name "Orders"}
+                      {:display-name "See this month by week"
+                       :type         :drill-thru/zoom-in.timeseries}]
+      ;; Underlying records and automatic insights are not supported for native.
+      ;; zoom-in.timeseries can't be because we don't know what unit (if any) it's currently bucketed by.
+      :native-drills #{:drill-thru/quick-filter}}
 
-   "drill thrus are disabled for native queries with template-tag variables"
-   {:custom-native #(lib/with-native-query %
-                      "SELECT COUNT(*) FROM orders GROUP BY product_id HAVING product_id > {{mytag}}")
-    :native-drills #{}}
+     "drill thrus are disabled for native queries with template-tag variables"
+     {:custom-native #(lib/with-native-query %
+                        "SELECT COUNT(*) FROM orders GROUP BY product_id HAVING product_id > {{mytag}}")
+      :native-drills #{}}
 
-   "snippets and card tags are allowed"
-   {:custom-native #(lib/with-native-query % "SELECT COUNT(*) FROM {{#123-mycard}} GROUP BY {{snippet:mysnip}}")}))
+     "snippets and card tags are allowed"
+     {:custom-native #(lib/with-native-query % "SELECT COUNT(*) FROM {{#123-mycard}} GROUP BY {{snippet:mysnip}}")})))
 
 (deftest ^:parallel available-drill-thrus-test-10
   (testing (str "fk-filter should not get returned for non-fk column (#34440) "
@@ -1182,3 +1182,44 @@
       (is (= input (-> input
                        lib.drill-thru.common/js->drill-value
                        lib.drill-thru.common/drill-value->js))))))
+
+(deftest ^:parallel aggregation-of-fk-column-gets-no-fk-drills-test
+  (testing "an aggregation of an FK column keeps :type/FK, but it has no FK target and its cells get no FK drills"
+    (let [user-id  (meta/field-metadata :orders :user-id)
+          discrete #(lib/update-options % assoc :percentile-type :discrete)]
+      (doseq [aggregation [(lib/min user-id)
+                           (lib/max user-id)
+                           (lib/avg user-id)
+                           (lib/median user-id)
+                           (discrete (lib/median user-id))
+                           (discrete (lib/percentile user-id 0.9))]]
+        (testing (first aggregation)
+          (let [query   (lib/aggregate orders-query aggregation)
+                column  (last (lib/returned-columns query))
+                context (basic-context column 1)]
+            (is (=? {:semantic-type      :type/FK
+                     :fk-target-field-id (symbol "nil #_\"key is not present.\"")}
+                    column))
+            (is (= [:drill-thru/pivot :drill-thru/underlying-records]
+                   (mapv :type (lib/available-drill-thrus query -1 (assoc context :row [context])))))))))))
+
+(deftest ^:parallel aggregation-of-fk-column-from-saved-question-gets-no-fk-filter-test
+  (testing "an aggregation of an FK column computed in a source card gets no fk-filter (#89566)"
+    (let [card-query   (-> orders-query
+                           (lib/aggregate (lib/max (meta/field-metadata :orders :user-id)))
+                           (lib/breakout (meta/field-metadata :orders :product-id)))
+          provider     (lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider [card-query])
+          on-card      (lib/query provider (lib.metadata/card provider 1))
+          provider     (lib.tu/metadata-provider-with-cards-for-queries provider [card-query on-card])
+          drill-types  (fn [query column-name]
+                         (let [column (m/find-first #(= (:name %) column-name) (lib/returned-columns query))]
+                           (is (=? {:semantic-type :type/FK, :lib/source :source/card} column))
+                           (into #{}
+                                 (map :type)
+                                 (lib/available-drill-thrus query -1 (basic-context column 1)))))]
+      (doseq [[query-desc query] {"on the card"         on-card
+                                  "on a card on a card" (lib/query provider (lib.metadata/card provider 2))}]
+        (testing query-desc
+          (is (not (contains? (drill-types query "max") :drill-thru/fk-filter)))
+          (testing "a breakout of an FK column in the card still gets fk-filter"
+            (is (contains? (drill-types query "PRODUCT_ID") :drill-thru/fk-filter))))))))

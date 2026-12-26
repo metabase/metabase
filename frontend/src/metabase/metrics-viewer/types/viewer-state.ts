@@ -1,18 +1,20 @@
 import type {
-  DimensionType,
-  GeoSubtype,
-} from "metabase/metrics/common/utils/dimension-types";
+  MetricsViewerDimensionBreakoutType,
+  MetricsViewerDisplayType,
+  SerializedDefinitionInfo,
+} from "metabase/common/metrics-viewer";
+import type { GeoSubtype } from "metabase/common/metrics/utils/dimension-types";
 import type {
   DimensionGroup,
   MetricDefinition,
   ProjectionClause,
 } from "metabase-lib/metric";
 import type {
-  CardDisplayType,
   CardId,
   DimensionId,
   IconName,
   MathOperator,
+  SeriesCard,
   SingleSeries,
   TemporalUnit,
   VisualizationSettings,
@@ -20,19 +22,16 @@ import type {
 
 import type { DimensionFilterValue } from "../utils/dimension-filters";
 import type { MetricSlot } from "../utils/metric-slots";
-import type { SerializedDefinitionInfo } from "../utils/url-serialization";
+
+export type {
+  MetricsViewerDimensionBreakoutType,
+  MetricsViewerDisplayType,
+} from "metabase/common/metrics-viewer";
 
 // ── Core types ──
 
-export type MetricsViewerDisplayType = Extract<
-  CardDisplayType,
-  "line" | "area" | "bar" | "map" | "scatter" | "scalar"
->;
-
 export type MetricSourceId = `metric:${number}` | `measure:${number}`;
 export type MetricExpressionId = `expression:${string}`;
-
-export type MetricsViewerDimensionBreakoutType = DimensionType | "scalar";
 
 export interface StoredMetricsViewerDimensionBreakout {
   id: string;
@@ -120,7 +119,6 @@ export interface MetricsViewerDimensionBreakoutState {
   type: MetricsViewerDimensionBreakoutType;
   label: string | null;
   display: MetricsViewerDisplayType;
-  showColumnLabels?: boolean;
   visualizationSettings?: Partial<VisualizationSettings>;
   dimensionMapping: Record<number, DimensionId | null>;
   projectionConfig: MetricsViewerDimensionBreakoutProjectionConfig;
@@ -138,6 +136,7 @@ export interface AvailableDimension {
   group?: DimensionGroup;
   canListValues?: boolean;
   isPreferred?: boolean;
+  isDefault?: boolean;
   geoSubtype?: GeoSubtype | null;
   dimensionBreakoutInfo: DimensionBreakoutInfo;
 }
@@ -201,6 +200,12 @@ export interface SourceDisplayInfo {
   name: string;
 }
 
+// ── Series types ──
+
+export type MetricsViewerSeries = SingleSeries<
+  SeriesCard & Required<Pick<SeriesCard, "id" | "name">>
+>;
+
 export interface UseViewerStateResult {
   definitions: Record<MetricSourceId, MetricsViewerDefinitionEntry>;
   formulaEntities: MetricsViewerFormulaEntity[];
@@ -210,7 +215,7 @@ export interface UseViewerStateResult {
   queriesError: string | null;
   modifiedDefinitionsBySlotIndex: Map<number, MetricDefinition>;
   metricSlots: MetricSlot[];
-  series: SingleSeries[];
+  series: MetricsViewerSeries[];
   cardIdToEntityIndex: Record<CardId, number>;
   activeBreakoutColors: SourceBreakoutColorMap;
   sourceColors: SourceColorMap;
@@ -232,7 +237,9 @@ export interface UseViewerStateResult {
     options?: { updateExisting?: boolean },
   ) => void;
   updateActiveDimensionBreakout: (
-    updates: Partial<MetricsViewerDimensionBreakoutState>,
+    setterFn: (
+      prev: MetricsViewerDimensionBreakoutState,
+    ) => MetricsViewerDimensionBreakoutState,
   ) => void;
   setShowColumnLabels: (showColumnLabels: boolean) => void;
   setBreakoutDimension: (

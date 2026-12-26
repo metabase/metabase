@@ -1,5 +1,5 @@
 (ns metabase.driver.sparksql
-  (:refer-clojure :exclude [select-keys every? empty? not-empty get-in])
+  (:refer-clojure :exclude [select-keys every? empty? not-empty])
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
@@ -11,6 +11,7 @@
    [metabase.driver.hive-like :as hive-like]
    [metabase.driver.hive-like.fixed-hive-connection :as fixed-hive-connection]
    [metabase.driver.sql-jdbc :as sql-jdbc]
+   [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
@@ -18,8 +19,11 @@
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.query-processor.like-escape-char-built-in :as-alias sql.qp.like-built-in]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.util.honey-sql-2 :as h2x]
-   [metabase.util.performance :refer [select-keys every? empty? not-empty get-in]])
+   [metabase.util.malli :as mu]
+   [metabase.util.performance :refer [select-keys every? empty? not-empty]])
   (:import
    (java.sql Connection ResultSet Types)))
 
@@ -34,11 +38,11 @@
   "t1")
 
 (defmethod sql.qp/->honeysql [:sparksql :field]
-  [driver [_ _ {::sql.params.substitution/keys [compiling-field-filter?]} :as field-clause]]
+  [driver [_ {::sql.params.substitution/keys [compiling-field-filter?]} _ :as field-clause]]
   ;; use [[source-table-alias]] instead of the usual `schema.table` to qualify fields e.g. `t1.field` instead of the
   ;; normal `schema.table.field`
   (let [parent-method (get-method sql.qp/->honeysql [:hive-like :field])
-        field-clause  (driver-api/update-field-options
+        field-clause  (lib/update-options
                        field-clause
                        (fn [{source-table driver-api/qp.add.source-table, :as options}]
                          (-> options
@@ -93,17 +97,31 @@
   (getConnection [_this]
     (fixed-hive-connection/fixed-hive-connection url properties)))
 
+(defn- connection-url
+  [{:keys [host port db jdbc-flags dbname]}]
+  (let [port (or port 10000)
+        port (cond-> port
+               (string? port) Integer/parseInt)]
+    (format "jdbc:hive2://%s:%s/%s%s" (or host "localhost") port (or dbname db "") (or jdbc-flags ""))))
+
 (defmethod sql-jdbc.conn/connection-details->spec :sparksql
-  [_driver {:keys [host port db jdbc-flags dbname]
-            :or   {host "localhost", port 10000, db "", jdbc-flags ""}
-            :as   opts}]
-  (let [port        (cond-> port
-                      (string? port) Integer/parseInt)
-        db          (or dbname db)
-        url         (format "jdbc:hive2://%s:%s/%s%s" host port db jdbc-flags)
-        properties  (driver-api/map->properties (dissoc opts :host :port :jdbc-flags))
-        data-source (->SparkSQLDataSource url properties)]
+  [_driver opts]
+  (let [properties  (driver-api/map->properties (dissoc opts :host :port :jdbc-flags))
+        data-source (->SparkSQLDataSource (connection-url opts) properties)]
     {:datasource data-source}))
+
+;; The connection string is built into a `DataSource` rather than left on the spec, so the generic `:sql-jdbc`
+;; implementations cannot see it and both of these read it from [[connection-url]] instead. That is also the only
+;; place the substituted `localhost` shows up when the details name no host at all.
+(defmethod driver/connection-hosts :sparksql
+  [_driver details]
+  (sql-jdbc.common/connection-string-hosts (connection-url details)))
+
+(defmethod driver/connection-parameter-hosts :sparksql
+  [driver details]
+  (sql-jdbc.common/connection-parameter-hosts (connection-url details)
+                                              nil
+                                              (driver/host-carrying-parameters driver)))
 
 (defn- dash-to-underscore [s]
   (when s
@@ -130,6 +148,12 @@
                       (complement #(str/starts-with? % "#")))
           [col_name data_type]))
 
+(defn- describe-table-section-header?
+  "Whether a describe row is a typeless `#` row, such as `# Partition Information`, that starts a section after the columns."
+  [{:keys [col_name data_type]}]
+  (and (some-> col_name (str/starts-with? "#"))
+       (str/blank? data_type)))
+
 ;; workaround for SPARK-9686 Spark Thrift server doesn't return correct JDBC metadata
 (defmethod driver/describe-table :sparksql
   [driver database {table-name :name, schema :schema}]
@@ -147,7 +171,7 @@
                                                                        (dash-to-underscore schema)
                                                                        (dash-to-underscore table-name)))])]
         (set
-         (for [[idx {col-name :col_name, data-type :data_type, :as result}] (m/indexed results)
+         (for [[idx {col-name :col_name, data-type :data_type, :as result}] (m/indexed (take-while (complement describe-table-section-header?) results))
                :when (valid-describe-table-row? result)]
            {:name              col-name
             :database-type     data-type
@@ -155,16 +179,14 @@
             :database-position idx})))))})
 
 ;; bound variables are not supported in Spark SQL (maybe not Hive either, haven't checked)
-(defmethod driver/execute-reducible-query :sparksql
-  [driver {{sql :query, :keys [params], :as inner-query} :native, :as outer-query} context respond]
-  (assert (empty? params) "Spark SQL does not support parameterized JDBC queries.")
-  (let [inner-query (-> (assoc inner-query
-                               :remark   (driver-api/query->remark :sparksql outer-query)
-                               :query    sql
-                               :max-rows #_{:clj-kondo/ignore [:deprecated-var]} (driver-api/query->max-rows-limit outer-query))
-                        (dissoc :params))
-        query       (assoc outer-query :native inner-query)]
-    ((get-method driver/execute-reducible-query :sql-jdbc) driver query context respond)))
+(mu/defmethod driver/execute-reducible-query :sparksql
+  [driver  :- :keyword
+   query   :- ::lib.schema/native-only-query
+   context :- ::driver/execute-reducible-query.context
+   respond :- ::driver/execute-reducible-query.respond-fn]
+  (assert (empty? (:params (lib/query-stage query 0)))
+          "Spark SQL does not support parameterized JDBC queries.")
+  ((get-method driver/execute-reducible-query :hive-like) driver query context respond))
 
 (defmethod sql.qp/format-honeysql :sparksql
   [driver honeysql-form]
@@ -193,12 +215,6 @@
                                                         :paranoid
                                                         :friendly)]
       ((get-method sql.qp/format-honeysql :hive-like) driver honeysql-form))))
-
-(defmethod driver/execute-reducible-query :sparksql
-  [driver query context respond]
-  (assert (empty? (get-in query [:native :params]))
-          "Spark SQL queries should not be parameterized; they should have been compiled with metabase.driver/*compile-with-inline-parameters*")
-  ((get-method driver/execute-reducible-query :hive-like) driver query context respond))
 
 ;; 1.  SparkSQL doesn't support `.supportsTransactionIsolationLevel`
 ;; 2.  SparkSQL doesn't support session timezones (at least our driver doesn't support it)
@@ -240,14 +256,13 @@
                               :standard-deviation-aggregations true
                               :metadata/key-constraints        false
                               :test/jvm-timezone-setting       false
-                              ;; disabled for now, see issue #40991 to fix this.
-                              :window-functions/cumulative     false
                               :database-routing                false
                               :jdbc/statements                 false
                               ;; Calling Statement.setQueryTimeout on Hive's JDBC driver closes the Thrift transport
                               ;; on the server side; subsequent statement close() then throws "Failed to close
                               ;; statement". Skip the call entirely.
-                              :jdbc/set-query-timeout          false}]
+                              :jdbc/set-query-timeout          false
+                              :stage-ctes                      true}]
   (defmethod driver/database-supports? [:sparksql feature] [_driver _feature _db] supported?))
 
 (defmethod sql.qp/quote-style :sparksql
@@ -259,8 +274,8 @@
   (sql.qp/->integer-with-round driver value))
 
 (defmethod sql.qp/->honeysql [:sparksql ::sql.qp/cast-to-text]
-  [driver [_ expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast expr "string"]))
+  [driver [_ _opts expr]]
+  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "string"]))
 
 (defmethod sql-jdbc/impl-table-known-to-not-exist? :sparksql
   [_ e]

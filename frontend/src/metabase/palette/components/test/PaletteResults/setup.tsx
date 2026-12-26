@@ -1,6 +1,5 @@
 import { VisualState, useKBar } from "kbar";
 import { useEffect } from "react";
-import { Route, type WithRouterProps, withRouter } from "react-router";
 import _ from "underscore";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
@@ -9,62 +8,91 @@ import {
   setupDatabasesEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
-import { renderWithProviders } from "__support__/ui";
-import { useCommandPalette } from "metabase/palette/hooks/useCommandPalette";
-import { useCommandPaletteBasicActions } from "metabase/palette/hooks/useCommandPaletteBasicActions";
 import {
   createMockAdminAppState,
   createMockAdminState,
   createMockState,
-} from "metabase/redux/store/mocks";
-import type { RecentItem, Settings } from "metabase-types/api";
+} from "__support__/state";
+import { renderWithProviders } from "__support__/ui";
+import { PaletteModals } from "metabase/palette/components/PaletteModals";
+import { useCommandPalette } from "metabase/palette/hooks/useCommandPalette";
+import { Route, useLocation } from "metabase/router";
+import { parseSearchQuery } from "metabase/utils/browser";
+import type {
+  CollectionItem,
+  Database,
+  RecentItem,
+  SearchResult,
+  Settings,
+  TokenFeatures,
+  UserMetabotPermissions,
+} from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItem,
   createMockDatabase,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockTokenFeatures,
   createMockUser,
+  createMockUserMetabotPermissions,
   createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { PaletteResults } from "../../PaletteResults";
 
-const TestComponent = withRouter(
-  ({ q, ...props }: WithRouterProps & { q?: string; isLoggedIn: boolean }) => {
-    useCommandPaletteBasicActions(props);
-    const {
-      searchRequestId,
-      searchResults,
-      liveSearchTerm,
-      debouncedSearchTerm,
-    } = useCommandPalette({
-      disabled: false,
-      locationQuery: props.location.query,
-    });
+const TestComponent = ({
+  q,
+  isLoggedIn,
+}: {
+  q?: string;
+  isLoggedIn: boolean;
+}) => {
+  const location = useLocation();
+  const locationQuery = parseSearchQuery(location.search);
+  const {
+    searchRequestId,
+    searchResults,
+    liveSearchTerm,
+    debouncedSearchTerm,
+  } = useCommandPalette({
+    disabled: false,
+    locationQuery,
+  });
 
-    const { query } = useKBar();
+  const { query } = useKBar();
 
-    useEffect(() => {
-      query.setVisualState(VisualState.showing);
-      if (q) {
-        query.setSearch(q);
-      }
-    }, [q, query]);
+  useEffect(() => {
+    query.setVisualState(VisualState.showing);
+    if (q) {
+      query.setSearch(q);
+    }
+  }, [q, query]);
 
-    return (
+  return (
+    <>
+      <button
+        aria-label="Hide palette"
+        onClick={() => query.setVisualState(VisualState.hidden)}
+      />
+      <button
+        aria-label="Show palette"
+        onClick={() => query.setVisualState(VisualState.showing)}
+      />
+      <PaletteModals isLoggedIn={isLoggedIn} />
       <PaletteResults
-        locationQuery={props.location.query}
+        locationQuery={locationQuery}
         searchRequestId={searchRequestId}
         searchResults={searchResults}
         liveSearchTerm={liveSearchTerm}
         debouncedSearchTerm={debouncedSearchTerm}
       />
-    );
-  },
-);
+    </>
+  );
+};
 
 const DATABASE = createMockDatabase();
 
@@ -95,9 +123,8 @@ const dashboard = createMockCollectionItem({
   description: "Such Bar. Much Wow.",
 });
 
-const recents_1 = createMockRecentCollectionItem({
+const recents_1 = createMockRecentModel({
   ..._.pick(model_1, "id", "name"),
-  model: "dataset",
   moderated_status: "verified",
   parent_collection: {
     id: "root",
@@ -108,32 +135,45 @@ const recents_2 = createMockRecentCollectionItem({
   ..._.pick(dashboard, "id", "name"),
   model: "dashboard",
   parent_collection: {
+    // Unjustified type cast. FIXME
     id: dashboard.collection?.id as number,
+    // Unjustified type cast. FIXME
     name: dashboard.collection?.name as string,
   },
 });
 
-const TOKEN_FEATURES = createMockTokenFeatures({
+const TOKEN_FEATURES: Partial<TokenFeatures> = {
   content_verification: true,
-});
+};
 
 export interface CommonSetupProps {
   query?: string;
   settings?: Partial<Settings>;
+  tokenFeatures?: Partial<TokenFeatures>;
   recents?: RecentItem[];
+  searchItems?: (CollectionItem | SearchResult)[];
   isEE?: boolean;
   isAdmin?: boolean;
+  databases?: Database[];
+  metabotPermissions?: Partial<UserMetabotPermissions>;
 }
 
 export const commonSetup = ({
   query,
   settings = {},
+  tokenFeatures = {},
   recents = [recents_1, recents_2],
+  searchItems = [model_1, model_2, dashboard],
   isEE,
   isAdmin = false,
+  databases = [DATABASE],
+  metabotPermissions,
 }: CommonSetupProps = {}) => {
-  setupDatabasesEndpoints([DATABASE]);
-  setupSearchEndpoints([model_1, model_2, dashboard]);
+  setupDatabasesEndpoints(databases);
+  setupUserMetabotPermissionsEndpoint(
+    createMockUserMetabotPermissions(metabotPermissions),
+  );
+  setupSearchEndpoints(searchItems);
   setupRecentViewsEndpoints(recents);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root", can_write: true })],
@@ -143,11 +183,20 @@ export const commonSetup = ({
         app: createMockAdminAppState({
           paths: [
             {
-              name: "Permissions",
+              getName: () => "Permissions",
               path: "/admin/permissions",
               key: "permissions",
             },
-            { name: "Settings", path: "/admin/settings", key: "settings" },
+            {
+              getName: () => "Settings",
+              path: "/admin/settings",
+              key: "settings",
+            },
+            {
+              getName: () => "AI",
+              path: "/admin/metabot",
+              key: "metabot",
+            },
           ],
         }),
       })
@@ -155,7 +204,13 @@ export const commonSetup = ({
 
   const storeInitialState = createMockState({
     admin: adminState,
-    settings: mockSettings({ ...settings, "token-features": TOKEN_FEATURES }),
+    settings: mockSettings({
+      ...settings,
+      "token-features": createMockTokenFeatures({
+        ...TOKEN_FEATURES,
+        ...tokenFeatures,
+      }),
+    }),
     currentUser: createMockUser({
       is_superuser: isAdmin,
       permissions: createMockUserPermissions({
@@ -169,8 +224,8 @@ export const commonSetup = ({
     setupEnterprisePlugins();
   }
 
-  renderWithProviders(
-    <Route path="/" component={() => <TestComponent q={query} isLoggedIn />} />,
+  return renderWithProviders(
+    <Route path="*" element={<TestComponent q={query} isLoggedIn />} />,
     {
       withKBar: true,
       withRouter: true,

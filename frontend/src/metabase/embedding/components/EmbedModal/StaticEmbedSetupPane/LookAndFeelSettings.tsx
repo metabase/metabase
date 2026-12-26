@@ -1,48 +1,49 @@
+import type { JSX } from "react";
 import { match } from "ts-pattern";
 import { jt, t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { UpsellMetabaseBanner } from "metabase/common/components/upsells/UpsellMetabaseBanner";
-import { useDocsUrl } from "metabase/common/hooks";
+import { useDocsUrl, useUpgradeUrl } from "metabase/common/hooks";
 import type {
   DisplayTheme,
   EmbedResourceType,
   EmbeddingDisplayOptions,
 } from "metabase/embedding/types";
 import { useSelector } from "metabase/redux";
-import { getSetting, getUpgradeUrl } from "metabase/selectors/settings";
 import { getCanWhitelabel } from "metabase/selectors/whitelabel";
+import { getSetting } from "metabase/settings";
 import {
   Divider,
   SegmentedControl,
+  type SegmentedControlItem,
   Select,
   Stack,
   Switch,
   Text,
 } from "metabase/ui";
 
+import { DisplayOptionSection } from "./DisplayOptionSection";
 import {
   DashboardDownloadSettings,
   QuestionDownloadSettings,
 } from "./DownloadSettings";
-import { DisplayOptionSection } from "./StaticEmbedSetupPane.styled";
 import { StaticEmbedSetupPaneSettingsContentSection } from "./StaticEmbedSetupPaneSettingsContentSection";
 
-const THEME_OPTIONS = [
+const THEME_OPTIONS: readonly SegmentedControlItem<DisplayTheme>[] = [
   {
     get label() {
       return t`Light`;
     },
-    value: "light" as DisplayTheme,
+    value: "light",
   },
   {
     get label() {
       return t`Dark`;
     },
-    value: "night" as DisplayTheme,
+    value: "night",
   },
-] as const;
-type ThemeOptions = (typeof THEME_OPTIONS)[number]["value"];
+];
 
 interface AppearanceSettingsProps {
   resourceType: EmbedResourceType;
@@ -56,8 +57,8 @@ export const LookAndFeelSettings = ({
   onChangeDisplayOptions,
 }: AppearanceSettingsProps): JSX.Element => {
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Only appear to admins
-  const { url: docsUrl } = useDocsUrl("embedding/static-embedding", {
-    anchor: "customizing-the-appearance-of-static-embeds",
+  const { url: docsUrl } = useDocsUrl("embedding/guest-embedding", {
+    anchor: "customizing-appearance-of-guest-embeds",
     utm: {
       utm_source: "product",
       utm_medium: "docs",
@@ -65,12 +66,10 @@ export const LookAndFeelSettings = ({
       utm_content: "static-embed-settings-look-and-feel",
     },
   });
-  const upgradePageUrl = useSelector((state) =>
-    getUpgradeUrl(state, {
-      utm_campaign: "embedding-static-font",
-      utm_content: "static-embed-settings-look-and-feel",
-    }),
-  );
+  const upgradePageUrl = useUpgradeUrl({
+    campaign: "embedding-static-font",
+    location: "static-embed-settings-look-and-feel",
+  });
   const canWhitelabel = useSelector(getCanWhitelabel);
   const availableFonts = useSelector((state) =>
     getSetting(state, "available-fonts"),
@@ -92,11 +91,7 @@ export const LookAndFeelSettings = ({
 
           {canWhitelabel ? (
             <Select
-              label={
-                <Text fw="bold" mb="0.25rem" lh="1rem">
-                  {t`Font`}
-                </Text>
-              }
+              label={t`Font`}
               value={displayOptions.font}
               data={[
                 {
@@ -127,9 +122,9 @@ export const LookAndFeelSettings = ({
           <DisplayOptionSection title={t`Theme`}>
             <SegmentedControl
               value={displayOptions.theme ?? undefined}
-              data={[...THEME_OPTIONS]}
+              data={THEME_OPTIONS}
               fullWidth
-              onChange={(value: ThemeOptions) => {
+              onChange={(value) => {
                 onChangeDisplayOptions({
                   ...displayOptions,
                   theme: value,
@@ -147,7 +142,6 @@ export const LookAndFeelSettings = ({
             <Switch
               label={t`Dashboard background`}
               labelPosition="left"
-              size="sm"
               variant="stretch"
               checked={displayOptions.background}
               onChange={(e) =>
@@ -162,7 +156,6 @@ export const LookAndFeelSettings = ({
           <Switch
             label={getBorderLabel(resourceType)}
             labelPosition="left"
-            size="sm"
             variant="stretch"
             checked={displayOptions.bordered}
             onChange={(e) =>
@@ -176,7 +169,6 @@ export const LookAndFeelSettings = ({
           <Switch
             label={getTitleLabel(resourceType)}
             labelPosition="left"
-            size="sm"
             variant="stretch"
             checked={displayOptions.titled}
             onChange={(e) =>
