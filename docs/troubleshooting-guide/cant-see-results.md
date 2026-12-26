@@ -1,6 +1,6 @@
 ---
 title: Someone can't see a question's results
-summary: Find out which permission is stopping someone from seeing a question or dashboard card, starting with whether they can open the question itself.
+summary: Figure out why someone can't see the results of a question or dashboard card, and which collection or data permissions to change.
 ---
 
 # Someone can't see a question's results
