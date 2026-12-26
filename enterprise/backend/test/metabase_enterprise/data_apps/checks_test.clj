@@ -572,6 +572,35 @@
                   (perms/grant-collection-read-permissions! (perms/all-users-group) actions-collection-id)
                   (is (= {:rows-updated 1} (execute! :rasta 200 as-data-app)))))))))))))
 
+(deftest tenant-user-runs-opted-in-action-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (mt/with-temporary-setting-values [use-tenants true]
+      (do-with-app-collection
+       (fn [collection-id]
+         (mt/with-additional-premium-features #{:tenants}
+           (mt/with-temp [:model/Collection                 {actions-collection-id :id} {:namespace :data-actions}
+                          :model/Tenant                     tenant                      {:name (mt/random-name)}
+                          :model/User                       {user-id :id}               {:tenant_id (:id tenant)}
+                          :model/PermissionsGroup           {group-id :id}              {:is_tenant_group true}
+                          :model/PermissionsGroupMembership _                           {:group_id group-id
+                                                                                         :user_id  user-id}]
+             (do-with-rename-action!
+              actions-collection-id
+              (fn [action-id]
+                (let [app      (t2/select-one :model/DataApp :resource_collection_id collection-id)
+                      execute! (fn [status]
+                                 (mt/user-http-request user-id :post status (format "action/%d/execute" action-id)
+                                                       as-data-app {:parameters category-parameters}))]
+                  (mt/with-temp [:model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}]
+                    (group-access/add-groups! app [group-id])
+                    (testing "a tenant user whose tenant group reads the app, but not the action's collection, can't run it"
+                      (is (= "You don't have permissions to do that." (execute! 403))))
+                    (testing "and runs it once the tenant group reads the collection, with access to its table as any user"
+                      (perms/grant-collection-read-permissions! group-id actions-collection-id)
+                      (mt/with-perm-for-group-and-table! group-id (mt/id :categories) :perms/view-data :unrestricted
+                        (mt/with-perm-for-group-and-table! group-id (mt/id :categories) :perms/create-queries :query-builder
+                          (is (= {:rows-updated 1} (execute! 200)))))))))))))))))
+
 (deftest preview-runs-only-adhoc-implicit-actions-test
   (mt/with-actions-test-data-and-actions-enabled
     (do-with-app-collection

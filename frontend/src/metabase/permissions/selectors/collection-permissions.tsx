@@ -329,6 +329,9 @@ export const getCollectionsPermissionEditor = createSelector(
     const toggleLabel = hasChildren ? getToggleLabel(namespace) : null;
     const isAdminOnlyWrite = isAdminOnlyWriteNamespace(namespace);
     const isTenantCollection = PLUGIN_TENANTS.isTenantCollection(collection);
+    // Tenant groups may view data actions, which the data apps of tenant users run.
+    const isDataActions = namespace === "data-actions";
+    const isOpenToTenantGroups = isTenantCollection || isDataActions;
 
     const sortedGroups = [...groups].sort(
       (a, b) => getGroupSortOrder(a) - getGroupSortOrder(b),
@@ -339,7 +342,10 @@ export const getCollectionsPermissionEditor = createSelector(
         const isExternalUsersGroup = PLUGIN_TENANTS.isExternalUsersGroup(group);
         const isTenantGroup = PLUGIN_TENANTS.isTenantGroup(group);
         const isExternal = isExternalUsersGroup || isTenantGroup;
-        const groupType = getSpecialGroupType(group, isExternal);
+        const groupType = getSpecialGroupType(
+          group,
+          isExternal && !isDataActions,
+        );
         const isLibrary = isLibraryRootOrSubCollection(collection);
         const defaultGroup = _.find(
           groups,
@@ -348,7 +354,7 @@ export const getCollectionsPermissionEditor = createSelector(
             : isDefaultGroup,
         );
 
-        if (isTenantGroup && !isTenantCollection) {
+        if (isTenantGroup && !isOpenToTenantGroups) {
           return null;
         }
 
@@ -394,7 +400,7 @@ export const getCollectionsPermissionEditor = createSelector(
         );
 
         const isDisabled =
-          (!isTenantCollection && isExternal) || disabledTooltip !== null;
+          (!isOpenToTenantGroups && isExternal) || disabledTooltip !== null;
 
         return {
           id: group.id,
