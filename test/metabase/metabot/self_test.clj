@@ -1368,10 +1368,13 @@
 (defn- sse-events
   "Run `parts` through [[self.core/parts->aisdk-sse-xf]] and decode each
   `data: {json}` line back to a map, asserting every event validates against
-  the wire schema. The `[DONE]` terminator is checked then excluded."
+  the wire schema. Keepalive comments are dropped. The `[DONE]` terminator is checked then excluded."
   ([parts] (sse-events nil parts))
   ([opts parts]
-   (let [lines (into [] (self.core/parts->aisdk-sse-xf opts) parts)]
+   (let [lines (into []
+                     (comp (self.core/parts->aisdk-sse-xf opts)
+                           (remove #{": keepalive\n"}))
+                     parts)]
      (is (every? #(str/starts-with? % "data: ") lines))
      (is (= "data: [DONE]\n" (last lines)))
      (let [events (mapv #(json/decode+kw (subs (str/trimr %) 6)) (butlast lines))]
@@ -1509,7 +1512,7 @@
                  (sse-events [{:type :reasoning :id "r1" :text "hmm"}
                               {:type :text :id "t1" :text "answer"}
                               {:type :reasoning :id "r2" :text "more"}])))))
-  (testing "empty-text parts (metadata carriers) emit nothing"
+  (testing "empty-text parts (metadata carriers) emit no events"
     (is (= ["finish"]
            (mapv :type
                  (sse-events [{:type :reasoning :id "r1" :text ""
@@ -1519,6 +1522,12 @@
                  (sse-events [{:type :reasoning :id "r1" :text "hi"}
                               {:type :reasoning :id "r1" :text ""
                                :provider-metadata {:anthropic {:signature "sig"}}}])))))
+  (testing "an empty part sends an SSE comment, so a proxy sees traffic while the model thinks"
+    (is (= [": keepalive\n" ": keepalive\n"]
+           (->> [{:type :reasoning :id "r1" :text ""}
+                 {:type :reasoning :id "r1" :text "" :provider-metadata {:anthropic {:signature "sig"}}}]
+                (into [] (self.core/parts->aisdk-sse-xf))
+                (filterv #(str/starts-with? % ":"))))))
   (testing "a whitespace-only part (paragraph separator) flows as a delta"
     (is (= [["reasoning-delta" "part one"]
             ["reasoning-delta" "\n\n"]

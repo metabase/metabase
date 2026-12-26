@@ -335,11 +335,13 @@
   - Closes the input stream on completion or early termination
 
   Also implements Closeable for explicit cleanup if needed."
-  [^Closeable input]
+  [^InputStream input]
   (reify
     clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (with-open [r (io/reader input)]
+      ;; Java's gzip stream always reports that more data is available, so the reader would block until its buffer
+      ;; is full. With 0, it returns each event as it arrives.
+      (with-open [r (io/reader (proxy [FilterInputStream] [input] (available [] 0)))]
         (loop [acc init]
           (if (reduced? acc)
             @acc
@@ -703,6 +705,10 @@
   "AI SDK stream terminator line."
   "data: [DONE]\n")
 
+(def ^:private keepalive-sse-line
+  "SSE comment line. Clients ignore it, but its bytes stop a proxy from closing an idle connection."
+  ": keepalive\n")
+
 (defn format-sse-event
   "Format a payload map as an SSE event line: data: {JSON}\\n. The streaming
   writer appends another newline, forming the blank-line event boundary."
@@ -863,7 +869,7 @@
     :start (1st)      -> start + start-step
     :start (Nth)      -> finish-step + start-step
     :text             -> [text-end]? [text-start]? text-delta
-    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> nothing)
+    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> keepalive comment)
     :tool-input-start -> tool-input-start
     :tool-input       -> tool-input-available
     :tool-output      -> tool-output-available | tool-output-error
@@ -961,11 +967,11 @@
                         (rf (format-sse-event {:type "text-start" :id id}))
                         (rf (format-sse-event {:type "text-delta" :id id :delta (:text part)}))))))
 
-              ;; empty-text parts (signature/metadata carriers, redacted blocks) open
-              ;; no reasoning block; whitespace-only deltas (paragraph separators) flow
+              ;; Empty parts open no reasoning block. They send a keepalive, because Claude Opus and Sonnet 5.6 stream
+              ;; only these until their thinking ends. Whitespace-only deltas (paragraph separators) flow.
               :reasoning
               (if (empty? (:text part))
-                result
+                (rf result keepalive-sse-line)
                 (let [id (or (:id part) (mkid))]
                   (if (= id @current-reasoning-id)
                     (rf result (format-sse-event {:type "reasoning-delta" :id @reasoning-wire-id :delta (:text part)}))
