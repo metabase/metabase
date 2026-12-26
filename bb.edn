@@ -122,6 +122,35 @@
                                       :description "Files or directories to fix unused requires in"}]]
    :task (task! (fix/fix-files parsed))}
 
+  index-usages
+  {:group "Find usages"
+   :doc "Parse the backend and write target/usages.index, which find-usages reads"
+   :examples [["./bin/mage index-usages" "Index the working tree as it is now"]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/write-index!))}
+
+  find-usages
+  {:group "Find usages"
+   :doc "Find everything in the backend that a change to a var, model, event, schema or hydration key can affect"
+   :examples [["./bin/mage find-usages metabase.segments.models.segment/create-segments!" "What uses a function, and what that affects in turn"]
+              ["./bin/mage find-usages --hops 1 :model/Segment :event/segment-create" "The direct uses of a model and of an event"]
+              ["./bin/mage changed-names HEAD^ HEAD | xargs ./bin/mage find-usages" "What the last commit can affect"]]
+   :options [["-n" "--hops N" "Stop after N hops, 3 by default" :parse-fn parse-long]]
+   :arg-schema [:sequential {:min 1} [:string {:name "name", :description "A full name, as a.b/c, :model/A, :event/a, :a.b/schema or :hydration_key"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/print-usages parsed))}
+
+  changed-names
+  {:group "Find usages"
+   :doc "Name the vars, models, events, schemas and hydration keys that a diff changes, for find-usages"
+   :examples [["./bin/mage changed-names HEAD^ HEAD" "Those of the last commit"]
+              ["./bin/mage changed-names $(git merge-base origin/master HEAD) HEAD" "Those of the branch"]]
+   :arg-schema [:tuple
+                [:string {:name "before", :description "The commit before the change"}]
+                [:string {:name "after", :description "The commit after it"}]]
+   :requires [[mage.find-usages]]
+   :task (task! (mage.find-usages/print-changed-names parsed))}
+
   load-namespaces
   {:group "Tests & checks"
    :doc "Checks that every shipped namespace loads without :dev dependencies (and finds circular dependencies)"

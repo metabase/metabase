@@ -319,7 +319,7 @@
     ring/ring-devel              {:mvn/version "1.15.6"}                    ; reload clojure files on the fly
     ring/ring-mock               {:mvn/version "0.6.2"}                     ; creating Ring request maps for testing purposes
     talltale/talltale            {:mvn/version "0.5.14"}}                   ; generates fake data, useful for prototyping or load testing
-   :extra-paths ["dev/src" "local/src" "test" "test_resources" ".clj-kondo/src" ".clj-kondo/test" "dev/resources"]
+   :extra-paths ["dev/src" "dev/find_usages/src" "local/src" "test" "test_resources" ".clj-kondo/src" ".clj-kondo/test" "dev/resources"]
    :jvm-opts    ["-Dmb.run.mode=dev"
                  "-Dmb.field.filter.operators.enabled=true"
                  "-Dmb.test.env.setting=ABCDEFG"
@@ -582,6 +582,21 @@
 
    :main-opts
    ["-m" "clj-kondo.main"]}
+
+  ;; clojure -X:find-usages dev.find-usages/print-usages :names '["metabase.events.core/publish-event!"]'
+  ;;
+  ;; Find what uses a var, a model, an event or a schema; see `./bin/mage find-usages --help`. Only needs clj-kondo, so
+  ;; it starts fast.
+  :find-usages
+  {:replace-deps
+   {org.clojure/clojure {:mvn/version "1.12.7"}
+    clj-kondo/clj-kondo {:mvn/version "2026.10.20"}}
+
+   :replace-paths
+   ["dev/find_usages/src"]
+
+   :jvm-opts
+   ["-Xmx10g"]}
 
   ;; clojure -M:kondo:kondo/all
   ;;
