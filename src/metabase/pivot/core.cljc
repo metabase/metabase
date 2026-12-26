@@ -514,30 +514,52 @@
        (sort-by (fn [[idx val]] (key-fn val idx)))
        (map second)))
 
+(defn- build-subtotal-clicked
+  "Builds the drill-through (`:clicked`) metadata for each measure cell of a subtotal or grand total (#75105).
+
+  `:dimensions` and `:data` are shared by every measure cell, so they are built once. Like a normal cell, each one
+  also carries `:colIdx` and `:value` for its own aggregation column, which drill-thrus like `underlying-records`
+  need to lift the aggregation's inner filter (#79023)."
+  [indexes index-values raw-values val-indexes]
+  (let [dimensions (mapv (fn [idx val] {:colIdx idx :value val}) indexes index-values)
+        data       (into dimensions
+                         (map (fn [val-idx val] {:colIdx val-idx :value val})
+                              val-indexes
+                              raw-values))]
+    (mapv (fn [val-idx val]
+            {:dimensions dimensions
+             :data       data
+             :colIdx     val-idx
+             :value      val})
+          val-indexes
+          raw-values)))
+
 (defn- format-subtotal-values
   "Formats subtotal values and adds additional attributes."
-  [raw-values value-formatters other-attrs]
-  (map #(merge % {:isSubtotal true} other-attrs)
-       (format-values raw-values value-formatters)))
+  [raw-values value-formatters other-attrs {:keys [indexes index-values val-indexes]}]
+  (map (fn [formatted-value clicked]
+         (merge formatted-value {:isSubtotal true} other-attrs {:clicked clicked}))
+       (format-values raw-values value-formatters)
+       (build-subtotal-clicked indexes index-values raw-values val-indexes)))
 
 (defn- get-subtotals
   "Returns formatted subtotal values for a position in the pivot table.
    Handles both regular subtotals and grand totals."
-  [subtotal-values breakout-indexes values other-attrs value-formatters]
+  [subtotal-values breakout-indexes values other-attrs value-formatters click-context]
   (let [breakout-key (vec (sort-by-indexed (fn [_ index] (nth breakout-indexes index)) breakout-indexes))
         value-key (vec (sort-by-indexed (fn [_ index] (nth breakout-indexes index)) values))
         raw-values (get-in subtotal-values [breakout-key value-key])]
-    (format-subtotal-values raw-values value-formatters other-attrs)))
+    (format-subtotal-values raw-values value-formatters other-attrs click-context)))
 
 (defn- get-grand-total
   "Special case handler for grand total cells."
-  [subtotal-values indexes index-values value-formatters]
-  (get-subtotals subtotal-values indexes index-values {:isGrandTotal true} value-formatters))
+  [subtotal-values indexes index-values value-formatters click-context]
+  (get-subtotals subtotal-values indexes index-values {:isGrandTotal true} value-formatters click-context))
 
 (defn- get-regular-subtotal
   "Handler for regular subtotal cells (not grand totals)."
-  [subtotal-values indexes index-values value-formatters]
-  (get-subtotals subtotal-values indexes index-values {} value-formatters))
+  [subtotal-values indexes index-values value-formatters click-context]
+  (get-subtotals subtotal-values indexes index-values {} value-formatters click-context))
 
 (defn- get-normal-cell-values
   "Processes and formats values for normal data cells (non-subtotal)."
@@ -565,25 +587,26 @@
 
 (defn- handle-subtotal-cell
   "Processes subtotal cells, including grand totals."
-  [subtotal-values row-values col-values row-indexes col-indexes value-formatters]
-  (let [row-idxs (take (count row-values) row-indexes)
-        col-idxs (take (count col-values) col-indexes)
-        indexes (concat col-idxs row-idxs)
-        index-values (concat col-values row-values)]
+  [subtotal-values row-values col-values row-indexes col-indexes val-indexes value-formatters]
+  (let [row-idxs     (take (count row-values) row-indexes)
+        col-idxs     (take (count col-values) col-indexes)
+        indexes      (vec (concat col-idxs row-idxs))
+        index-values (vec (concat col-values row-values))
+        click-context {:indexes indexes :index-values index-values :val-indexes val-indexes}]
     (if (zero? (count row-values))
-      (get-grand-total subtotal-values indexes index-values value-formatters)
-      (get-regular-subtotal subtotal-values indexes index-values value-formatters))))
+      (get-grand-total subtotal-values indexes index-values value-formatters click-context)
+      (get-regular-subtotal subtotal-values indexes index-values value-formatters click-context))))
 
 (defn- create-row-section-getter
   "Returns a memoized function that retrieves and formats values for a specific cell
   position in the pivot table."
-  [values-by-key subtotal-values value-formatters col-indexes row-indexes col-paths row-paths color-getter]
+  [values-by-key subtotal-values value-formatters col-indexes row-indexes val-indexes col-paths row-paths color-getter]
   (fn [col-index row-index]
     (let [col-values (nth col-paths col-index [])
           row-values (nth row-paths row-index [])
           index-values (concat col-values row-values)
           result (if (is-subtotal? row-values col-values row-indexes col-indexes)
-                   (handle-subtotal-cell subtotal-values row-values col-values row-indexes col-indexes value-formatters)
+                   (handle-subtotal-cell subtotal-values row-values col-values row-indexes col-indexes val-indexes value-formatters)
                    (get-normal-cell-values values-by-key index-values value-formatters color-getter))]
       ;; Convert to JavaScript object if in ClojureScript context
       #?(:cljs (perf/clj->js result)
@@ -683,4 +706,4 @@
       :rowIndex row-paths
       :leftHeaderItems (tree-to-array formatted-row-tree-with-totals)
       :topHeaderItems (tree-to-array formatted-col-tree)
-      :getRowSection (create-row-section-getter values-by-key subtotal-values value-formatters col-indexes row-indexes col-paths row-paths color-getter)})))
+      :getRowSection (create-row-section-getter values-by-key subtotal-values value-formatters col-indexes row-indexes val-indexes col-paths row-paths color-getter)})))

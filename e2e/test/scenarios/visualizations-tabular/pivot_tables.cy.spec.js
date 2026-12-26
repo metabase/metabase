@@ -120,6 +120,32 @@ describe("scenarios > visualizations > pivot tables", { tags: "@slow" }, () => {
     cy.findByText("3,193"); // new grand total
   });
 
+  it("should allow drill through on row and grand totals (#75105)", () => {
+    createTestQuestion();
+
+    cy.log("row total drill-through");
+    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
+    cy.findByText("3,520").click();
+    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
+    cy.findByText("See these Orders").click();
+    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
+    cy.findByText("User → Source is Affiliate");
+    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
+    cy.findByText("Product → Category is Doohickey").should("not.exist");
+
+    createTestQuestion();
+
+    cy.log("grand total drill-through");
+    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
+    cy.findByText("18,760").click();
+    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
+    cy.findByText("See these Orders").click();
+    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
+    cy.findByText("User → Source is Affiliate").should("not.exist");
+    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
+    cy.findByText("Product → Category is Doohickey").should("not.exist");
+  });
+
   it("should rearrange pivoted columns", () => {
     createTestQuestion();
 
