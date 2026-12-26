@@ -28,14 +28,20 @@
                                  [table-1 table-2 table-3] ["a" "b" "c"])))]
           (is (= (sort [field-1 field-2 field-3]) (f) (mt/with-partition-size 2 (f)))))))
     (testing "a reducible over several partitions of triples"
-      (let [triples (mapv (fn [{:keys [name table_id]}]
-                            (let [{table-name :name schema :schema} (by-id table_id)]
-                              [(or schema "__null__") table-name name]))
-                          fields)
-            f       #(sort (into [] (map :id) (sync.db/top-level-field-ids-by-schema-table-and-name-reducible (mt/id) triples)))]
-        (is (= (sort (map :id fields)) (f)))
-        (when-not (= :mysql (mdb/db-type))
-          (is (= (f) (mt/with-partition-size 2 (f)))))))
+      (mt/with-temp [:model/Table {nil-schema-table :id} {:db_id (mt/id), :schema nil, :name "NIL_SCHEMA_TABLE"}
+                     :model/Field {nil-schema-field :id} {:table_id nil-schema-table, :name "COL_1", :parent_id nil}]
+        (let [non-nil-triples (mapv (fn [{:keys [name table_id]}]
+                                      (let [{table-name :name schema :schema} (by-id table_id)]
+                                        [(or schema "__null__") table-name name]))
+                                    fields)
+              all-triples     (conj non-nil-triples ["__null__" "NIL_SCHEMA_TABLE" "COL_1"])
+              lookup          #(sort (into [] (map :id)
+                                           (sync.db/top-level-field-ids-by-schema-table-and-name-reducible (mt/id) %)))]
+          (is (= (sort (map :id fields)) (lookup non-nil-triples)))
+          (is (= [nil-schema-field] (lookup [["__null__" "NIL_SCHEMA_TABLE" "COL_1"]])))
+          (is (= (sort (conj (map :id fields) nil-schema-field)) (lookup all-triples)))
+          (when-not (= :mysql (mdb/db-type))
+            (is (= (lookup all-triples) (mt/with-partition-size 2 (lookup all-triples))))))))
     (testing "foreign keys resolved over partitions of table names and ids"
       (let [entries [{:fk-table-schema "PUBLIC" :fk-table-name "CHECKINS" :fk-column-name "USER_ID"
                       :pk-table-schema "PUBLIC" :pk-table-name "VENUES" :pk-column-name "ID"}
