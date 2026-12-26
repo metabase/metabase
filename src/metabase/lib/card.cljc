@@ -330,14 +330,6 @@
                  options))
               (card-returned-columns query card))))))
 
-(mu/defn internal-remap-column? :- :boolean
-  "Is `col`, a column of a Card's result metadata, the column that an internal remapping (custom values) adds? It is only
-  in the Card's own results, so a query that uses the Card as its source cannot reference it. Such a query can still
-  reach the column that an external remapping adds, through the foreign key."
-  [{:keys [remapped-from id]} :- ::lib.schema.metadata/column]
-  ;; the column of an external remapping is a Field, so it has an ID
-  (and (some? remapped-from) (nil? id)))
-
 (mu/defn source-card-type :- [:maybe ::lib.schema.metadata/card.type]
   "The type of the query's source-card, if it has one."
   [query :- ::lib.schema/query]

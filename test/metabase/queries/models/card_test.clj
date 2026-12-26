@@ -795,12 +795,13 @@
           (t2/select-one-fn (comp :values_source_type first :parameters) :model/Card :id param-card))))))
 
 (deftest reset-values-source-of-remapped-column-test
-  (testing "the column of an internal remapping is not in a query on the card, so a parameter can't take its values from it"
-    (mt/with-column-remappings [venues.category_id (values-of categories.name)]
-      (is (nil? (values-source-type-after-source-update! :venues)))))
-  (testing "the column of an external remapping still gives values, through the foreign key"
-    (mt/with-column-remappings [orders.product_id products.title]
-      (is (= :card (values-source-type-after-source-update! :orders))))))
+  (testing "a remapped column is not a returned column of a query on the card, so a parameter can't take its values from it"
+    (testing "internal remapping"
+      (mt/with-column-remappings [venues.category_id (values-of categories.name)]
+        (is (nil? (values-source-type-after-source-update! :venues)))))
+    (testing "external remapping"
+      (mt/with-column-remappings [orders.product_id products.title]
+        (is (nil? (values-source-type-after-source-update! :orders)))))))
 
 (defn- content-dependencies [card]
   (into #{}
