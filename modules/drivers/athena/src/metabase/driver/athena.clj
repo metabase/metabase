@@ -9,6 +9,8 @@
    [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
+   ;; loaded only so the uberjar AOT-compiles its gen-class; the JDBC driver instantiates it by name
+   [metabase.driver.athena.assume-role-credentials-provider]
    [metabase.driver.athena.schema-parser :as athena.schema-parser]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
@@ -21,6 +23,7 @@
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [some select-keys mapv empty? not-empty]])
@@ -105,8 +108,29 @@
             hostname)}
    [:host]))
 
+(defn- assume-role-properties
+  "Connection properties that make the JDBC driver assume the IAM role `role_arn`, or nil when it is blank. Throws a 400
+  when the role cannot be used with the rest of `details`."
+  [{:keys [role_arn external_id region access_key secret_key]}]
+  (when-not (str/blank? role_arn)
+    (let [refuse! #(throw (ex-info % {:status-code 400}))]
+      ;; the role would be assumed with Metabase's own credentials, which on Metabase Cloud are not the customer's
+      (when (driver-api/is-hosted?)
+        (refuse! (tru "IAM role ARN is not supported on Metabase Cloud. Use an access key and secret key instead.")))
+      (when-not (and (str/blank? access_key) (str/blank? secret_key))
+        (refuse! (tru "Leave the access key and secret key empty when you set an IAM role ARN.")))
+      (when-not (and (str/starts-with? role_arn "arn:aws") (str/includes? role_arn ":role/"))
+        (refuse! (tru "IAM role ARN must look like arn:aws:iam::123456789012:role/role-name.")))
+      ;; the JDBC driver splits CredentialsProviderArguments on commas
+      (when (some-> external_id (str/includes? ","))
+        (refuse! (tru "External ID may not contain a comma.")))
+      {:CredentialsProvider          "metabase.driver.athena.AssumeRoleCredentialsProvider"
+       :CredentialsProviderArguments (str/join "," (cond-> [role_arn region]
+                                                     (not (str/blank? external_id)) (conj external_id)))})))
+
 (defmethod sql-jdbc.conn/connection-details->spec :athena
-  [_driver {:keys [region access_key secret_key s3_staging_dir workgroup catalog dbname hostname], :as details}]
+  [_driver {:keys [region access_key secret_key s3_staging_dir workgroup catalog dbname hostname role_arn]
+            :as   details}]
   (-> (merge
        {:classname      "com.amazon.athena.jdbc.AthenaDriver"
         :subprotocol    "athena"
@@ -120,15 +144,21 @@
         :Region      region}
        (when dbname
          {:database dbname})
-       (when (and (not (driver-api/is-hosted?)) (str/blank? access_key))
+       (when (and (not (driver-api/is-hosted?)) (str/blank? access_key) (str/blank? role_arn))
          {:CredentialsProvider "DefaultChain"})
+       (assume-role-properties details)
+       ;; JDBC 4.x has no MetadataRetrievalMethod property; Catalog alone selects the catalog
        (when-not (str/blank? catalog)
-         {:MetadataRetrievalMethod "ProxyAPI"
-          :Catalog                 catalog})
+         {:Catalog catalog})
        (dissoc details
                ;; Remove 2.x jdbc driver version options from details.
                ;; They are mapped to appropriate 3.x keys on preceding lines
-               :db :dbname :catalog :region :access_key :secret_key :s3_staging_dir :workgroup :hostname))
+               :db :dbname :catalog :region :access_key :secret_key :s3_staging_dir :workgroup :hostname
+               :role_arn :external_id
+               ;; Metabase-only settings; the JDBC driver warns about any property it does not know
+               :engine :schema-filters-type :schema-filters-patterns :include-user-id-and-hash
+               :advanced-options :auto_run_queries :let-user-control-scheduling :schedules :refingerprint
+               :destination-database :write-data-connection))
       (sql-jdbc.common/handle-additional-options details, :seperator-style :semicolon)))
 
 (defmethod sql-jdbc.conn/data-source-name :athena
