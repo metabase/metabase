@@ -942,6 +942,29 @@
         (testing "handles empty input"
           (is (= [] (#'semantic.index/filter-read-permitted []))))))))
 
+(deftest ^:synchronized collection-scope-filter-tables-test
+  (testing "The SQL collection scope keeps tables only with the :library feature, as the appdb engine does"
+    (mt/with-premium-features #{:semantic-search}
+      (with-open [_ (semantic.tu/open-temp-index!)]
+        (mt/with-temp [:model/Collection {scope-id :id} {}]
+          (let [card (first (semantic.tu/mock-documents))]
+            (semantic.tu/upsert-index!
+             [(assoc card :id 1, :collection_id scope-id)
+              (assoc card :id 2, :model "table", :collection_id scope-id)])
+            (let [models (fn []
+                           (->> (jdbc/execute! (semantic.env/get-pgvector-datasource!)
+                                               (semantic.index/sql-format-quoted
+                                                {:select   [:model]
+                                                 :from     [(keyword (:table-name semantic.tu/mock-index))]
+                                                 :where    (#'semantic.index/collection-scope-filter
+                                                            {:filters {:collection-id scope-id}})
+                                                 :order-by [:model]})
+                                               {:builder-fn jdbc.rs/as-unqualified-lower-maps})
+                                (mapv :model)))]
+              (mt/with-premium-features #{:semantic-search :library}
+                (is (= ["card" "table"] (models))))
+              (is (= ["card"] (models))))))))))
+
 (deftest ^:synchronized analytics-cards-filter-test
   (testing "Cards in the audit app's collections are dropped in SQL, so they cannot take the slots under the results limit"
     (mt/with-premium-features #{:semantic-search :audit-app}
