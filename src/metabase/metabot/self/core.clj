@@ -159,16 +159,17 @@
    [:provider-metadata {:optional true} [:maybe ProviderMetadata]]])
 
 (def ^:private ApiKeyCredentials
-  "The `{:api-key ... :base-url ...}` connection shape shared by most providers. `:model-reasoning` and
-  `:probed-model` are not admin-entered: a connect-time probe records them on the connection (vLLM). An
-  OpenAI-compatible connection names its model in `:model-id`."
+  "The `{:api-key ... :base-url ...}` connection shape shared by most providers. `:model-reasoning`,
+  `:forced-tool-calls` and `:probed-model` are not admin-entered: a connect-time probe records them on the
+  connection (vLLM and OpenAI-compatible). An OpenAI-compatible connection names its model in `:model-id`."
   [:map {:closed true}
-   [:api-key         {:optional true} [:maybe :string]]
-   [:base-url        {:optional true} [:maybe :string]]
-   [:model-id        {:optional true} [:maybe :string]]
-   [:model-reasoning {:optional true} [:maybe [:or :boolean :string]]]
-   [:probed-model    {:optional true} [:maybe :string]]
-   [:mini-model      {:optional true} [:maybe :string]]])
+   [:api-key           {:optional true} [:maybe :string]]
+   [:base-url          {:optional true} [:maybe :string]]
+   [:model-id          {:optional true} [:maybe :string]]
+   [:model-reasoning   {:optional true} [:maybe [:or :boolean :string]]]
+   [:forced-tool-calls {:optional true} [:maybe :string]]
+   [:probed-model      {:optional true} [:maybe :string]]
+   [:mini-model        {:optional true} [:maybe :string]]])
 
 (def ^:private AzureCredentials
   "An Azure connection's config: the API-key pair plus the model family and deployment name its model is composed from."

@@ -416,8 +416,8 @@
                      :help  (deferred-tru "Required for Ollama Cloud. Leave blank if your server doesn''t require one.")}]}
    {:type                 "openai-compatible"
     :label                (deferred-tru "OpenAI-compatible API")
-    ;; served by vLLM's adapter, whose connect check adds :model-reasoning to the stored config
-    :stored-config-fields [:model-reasoning]
+    ;; served by vLLM's adapter, whose connect check adds these to the stored config
+    :stored-config-fields [:model-reasoning :forced-tool-calls]
     :default-model        nil
     :model-fields         [:model-id]
     :fields               [{:key         :base-url
