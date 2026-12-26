@@ -223,7 +223,11 @@ jobs:
           build-static-viz: ${{ matrix.job.build-static-viz }}
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.job.name }}
-          test-args: ${{ matrix.job.test-args }}
+          test-args: >-
+            ${{ matrix.job.test-args }}
+            ${{ matrix.version.name == 'MySQL 8' &&
+                (matrix.job.name == 'EE App DB Tests (Part 1)' && ':mysql8-app-db-shard :migrations' ||
+                 matrix.job.name == 'EE App DB Tests (Part 3)' && ':mysql8-app-db-shard :regular') || '' }}
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]

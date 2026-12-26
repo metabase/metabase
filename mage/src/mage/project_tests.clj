@@ -26,7 +26,8 @@
 (def ^:private backend-check-namespaces
   (vec (concat module-check-namespaces
                ratchet-test-namespaces
-               source-layout-check-namespaces)))
+               source-layout-check-namespaces
+               '[metabase.core.mysql8-shards-test])))
 
 (def ^:private default-suites
   "Suites the bare `project-tests` command runs, in order."
