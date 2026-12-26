@@ -471,6 +471,10 @@
    ;;
    ;; the name of the expression where this column came from, if the column came from a previous stage of the query
    [:lib/original-expression-name {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
+   ;;
+   ;; the ID of the Field that an expression only refers to, in this stage or a previous one. The column is not that
+   ;; Field and has no `:id`; this only lets a Field ID ref in a later stage resolve to it (#70233).
+   [:lib/wrapped-field-id {:optional true} [:maybe ::lib.schema.id/field]]
    ;; where this column came from. See docstring for `::column.source`.
    [:lib/source {:optional true} [:maybe [:ref ::column.source]]]
    ;;

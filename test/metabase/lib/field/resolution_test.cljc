@@ -818,6 +818,103 @@
                -1
                [:field {:base-type :type/Integer, :lib/uuid "00000000-0000-0000-0000-000000000000"} "double-price"]))))))
 
+(deftest ^:parallel plain-field-expression-in-inlined-source-model-test
+  (testing "A plain-field expression of an inlined source model keeps its own display name and gets no Field :id"
+    (let [model-query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                        (lib/expression q "CTax" (meta/field-metadata :orders :tax))
+                        (lib/with-fields q (lib/visible-columns q)))
+          mp          (lib.tu/metadata-provider-with-card-from-query
+                       meta/metadata-provider
+                       1
+                       model-query
+                       {:type            :model
+                        :result-metadata (lib.metadata.result-metadata/returned-columns model-query)})
+          query       (-> (mock-preprocess-resolve-cards (lib/query mp (lib.metadata/card mp 1)))
+                          (update-in [:stages 0] dissoc :lib/stage-metadata))
+          ctax        (m/find-first #(= (:name %) "CTax") (lib/visible-columns query))]
+      (is (=? {:name         "CTax"
+               :display-name "CTax"
+               :id           (symbol "nil #_\"key is not present.\"")
+               :table-id     (symbol "nil #_\"key is not present.\"")}
+              (lib.field.resolution/resolve-field-ref query -1 (lib/ref ctax)))))))
+
+(defn- tax-identity-query
+  "A query on ORDERS whose first stage returns ID and `CTax = [TAX]`, with the stages `add-stages` appends."
+  [add-stages]
+  (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+    (lib/expression q "CTax" (meta/field-metadata :orders :tax))
+    (lib/with-fields q [(meta/field-metadata :orders :id) (lib/expression-ref q "CTax")])
+    (add-stages q)))
+
+(deftest ^:parallel resolve-field-id-ref-to-identity-expression-test
+  (testing "A Field id ref resolves to an expression of an earlier stage whose value is that Field (#70233)"
+    (doseq [[stages add-stages] {"in the previous stage"   lib/append-stage
+                                 "passed through a stage" (comp lib/append-stage lib/append-stage)}]
+      (testing stages
+        (let [query (tax-identity-query add-stages)]
+          (is (=? {:name "CTax", :lib/source :source/previous-stage}
+                  (lib.field.resolution/resolve-field-ref query -1 (lib/ref (meta/field-metadata :orders :tax))))))))))
+
+(deftest ^:parallel resolve-field-id-ref-skips-redefined-identity-expression-test
+  (testing "A Field id ref does not resolve to a later stage's expression that reuses the name of an identity expression"
+    (let [query (tax-identity-query
+                 (fn [q]
+                   (as-> (lib/append-stage q) q
+                     (lib/expression q "CTax" (lib/* (m/find-first #(= "CTax" (:name %)) (lib/visible-columns q)) 100))
+                     (lib/with-fields q [(m/find-first #(= "ID" (:name %)) (lib/visible-columns q))
+                                         (lib/expression-ref q "CTax")])
+                     (lib/append-stage q))))]
+      (is (=? {:name "TAX"}
+              (lib.field.resolution/resolve-field-ref query -1 (lib/ref (meta/field-metadata :orders :tax))))))))
+
+(deftest ^:parallel resolve-field-id-ref-to-expression-with-options-test
+  (testing "A Field id ref resolves to an expression of a bucketed or a joined ref to that Field"
+    (doseq [[field expression-ref] {(meta/field-metadata :orders :created-at)
+                                    (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :month)
+
+                                    (meta/field-metadata :products :category)
+                                    (lib/with-join-alias (meta/field-metadata :products :category) "P")}]
+      (let [query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                    (lib/join q (-> (lib/join-clause (meta/table-metadata :products)
+                                                     [(lib/= (meta/field-metadata :orders :product-id)
+                                                             (meta/field-metadata :products :id))])
+                                    (lib/with-join-alias "P")
+                                    (lib/with-join-fields :none)))
+                    (lib/expression q "E" expression-ref)
+                    (lib/with-fields q [(meta/field-metadata :orders :id) (lib/expression-ref q "E")])
+                    (lib/append-stage q))]
+        (is (=? {:name "E", :lib/source :source/previous-stage}
+                (lib.field.resolution/resolve-field-ref query -1 (lib/ref field))))))))
+
+(deftest ^:parallel resolve-field-id-ref-to-expression-in-join-test
+  (testing "A Field id ref with a join alias resolves to an expression of the joined query that wraps that Field"
+    (let [product-id (meta/field-metadata :orders :product-id)
+          joined     (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                       (lib/expression q "E" product-id)
+                       (lib/with-fields q [(meta/field-metadata :orders :id) (lib/expression-ref q "E")]))
+          query      (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                         (lib/join (-> (lib/join-clause joined [(lib/= (meta/field-metadata :orders :user-id)
+                                                                       (meta/field-metadata :orders :id))])
+                                       (lib/with-join-alias "J"))))
+          field-ref  (-> product-id (lib/with-join-alias "J") lib/ref)]
+      (testing "in the stage of the join"
+        (is (=? {:name "E", :lib/source :source/joins}
+                (lib.field.resolution/resolve-field-ref query -1 field-ref))))
+      (testing "in a later stage, where the column of the outer Table with that id is not a match"
+        (is (=? {:name "E", :lib/source :source/previous-stage, :lib/source-column-alias "J__E"}
+                (lib.field.resolution/resolve-field-ref (lib/append-stage query) -1 field-ref)))))))
+
+(deftest ^:parallel resolve-field-id-ref-to-expression-of-name-ref-test
+  (testing "A Field id ref resolves to an expression that wraps a column of an earlier stage"
+    (let [query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                  (lib/with-fields q [(meta/field-metadata :orders :product-id)])
+                  (lib/append-stage q)
+                  (lib/expression q "E" (first (lib/visible-columns q)))
+                  (lib/with-fields q [(lib/expression-ref q "E")])
+                  (lib/append-stage q))]
+      (is (=? {:name "E"}
+              (lib.field.resolution/resolve-field-ref query -1 (lib/ref (meta/field-metadata :orders :product-id))))))))
+
 (deftest ^:parallel resolve-field-from-card-test
   (let [q1 (-> (lib/query meta/metadata-provider (meta/table-metadata :products))
                (lib/join (meta/table-metadata :reviews)))
