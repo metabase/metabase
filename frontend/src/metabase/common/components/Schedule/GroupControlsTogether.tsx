@@ -42,8 +42,10 @@ import { combineConsecutiveStrings } from "./utils";
  * */
 export const GroupControlsTogether = ({
   children,
+  disabled = false,
 }: {
   children: ReactNode;
+  disabled?: boolean;
 }) => {
   const childNodes: ReactNode[] = Children.toArray(children);
   const groupedNodes: ReactNode[] = [];
@@ -64,7 +66,11 @@ export const GroupControlsTogether = ({
         if (nextIndex === compactChildren.length - 1) {
           if (typeof nextChild === "string" && !!nextChild.trim()) {
             currentGroup.push(
-              <Text key={`node-${nextIndex}`} ml="0.5rem">
+              <Text
+                key={`node-${nextIndex}`}
+                ml="0.5rem"
+                c={disabled ? "text-disabled" : undefined}
+              >
                 {nextChild}
               </Text>,
             );

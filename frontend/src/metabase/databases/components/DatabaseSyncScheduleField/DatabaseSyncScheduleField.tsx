@@ -1,13 +1,19 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
-import { useField } from "formik";
-import type { JSX, ReactNode } from "react";
+import { useField, useFormikContext } from "formik";
+import type { ChangeEvent, JSX, ReactNode } from "react";
 import { useCallback } from "react";
 import { t } from "ttag";
 
 import { Schedule } from "metabase/common/components/Schedule";
+import type { ScheduleValue } from "metabase/common/components/Schedule/domain";
 import type { ScheduleChangeEvent } from "metabase/common/components/Schedule/types";
-import { FormField } from "metabase/forms";
-import type { ScheduleSettings, ScheduleType } from "metabase-types/api";
+import { Box, Switch } from "metabase/ui";
+import type {
+  DatabaseData,
+  ScheduleSettings,
+  ScheduleType,
+} from "metabase-types/api";
+
+import { getSharedSwitchProps } from "../styles";
 
 const DEFAULT_SCHEDULE: ScheduleSettings = {
   schedule_day: "mon",
@@ -29,24 +35,46 @@ const DatabaseSyncScheduleField = ({
   title,
   description,
 }: DatabaseSyncScheduleFieldProps): JSX.Element => {
-  const [{ value }, , { setValue }] = useField(name);
+  const [{ value }, , { setValue }] = useField<ScheduleValue | undefined>(name);
+  const { values, setFieldValue } = useFormikContext<DatabaseData>();
+
+  const isScheduledSyncEnabled =
+    values.settings?.["database-enable-scheduled-sync"] ?? true;
+
+  const handleToggleScheduledSync = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      void setFieldValue("settings", {
+        ...values.settings,
+        "database-enable-scheduled-sync": event.target.checked,
+      });
+    },
+    [setFieldValue, values.settings],
+  );
 
   const handleScheduleChange = useCallback(
-    ({ value }: ScheduleChangeEvent) => setValue(value),
+    ({ value }: ScheduleChangeEvent) => void setValue(value),
     [setValue],
   );
 
   return (
-    <FormField mb="lg" title={title} description={description}>
+    <Box mb="lg" data-testid="database-sync-schedule-field">
+      <Switch
+        checked={isScheduledSyncEnabled}
+        onChange={handleToggleScheduledSync}
+        label={title}
+        description={description}
+        {...getSharedSwitchProps()}
+      />
       <Schedule
         mt="lg"
+        disabled={!isScheduledSyncEnabled}
         value={value ?? DEFAULT_SCHEDULE}
         scheduleOptions={SCHEDULE_OPTIONS}
         verb={t`Sync`}
         minutesOnHourPicker
         onScheduleChange={handleScheduleChange}
       />
-    </FormField>
+    </Box>
   );
 };
 

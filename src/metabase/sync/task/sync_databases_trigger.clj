@@ -8,6 +8,8 @@
    [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.audit-app.core :as audit]
+   [metabase.settings.core :as setting]
+   [metabase.sync.settings :as sync.settings]
    [metabase.task.core :as task]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
@@ -97,6 +99,12 @@
                                (format "Unscheduling task for Database %d: trigger: %s" (u/the-id database) (.getName trigger-key))))
     (task/delete-trigger! trigger-key)))
 
+(mu/defn unschedule-task-for-db!
+  "Cancel the scheduled trigger for `task-info` of `database`."
+  [database  :- (ms/InstanceOf :model/Database)
+   task-info :- TaskInfo]
+  (delete-trigger! database task-info))
+
 (mu/defn unschedule-tasks-for-db!
   "Cancel *all* scheduled sync and FieldValues caching tasks for `database-or-id`."
   [database :- (ms/InstanceOf :model/Database)]
@@ -107,25 +115,34 @@
 ;;; |                                         (RE)SCHEDULING TASKS FOR A DB                                          |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(mu/defn- task-enabled? :- :boolean
+  "Whether scheduled execution for `task-info` is enabled for `database`."
+  [database  :- (ms/InstanceOf :model/Database)
+   task-info :- TaskInfo]
+  (or (not= task-info sync-analyze-task-info)
+      (not (false? (setting/with-database database
+                     (sync.settings/database-enable-scheduled-sync))))))
+
 (mu/defn- trigger :- [:maybe (ms/InstanceOfClass CronTrigger)]
-  "Build a Quartz Trigger for `database` and `task-info` if a schedule exists."
+  "Build a Quartz Trigger for `database` and `task-info` if a schedule exists and the task is enabled."
   ^CronTrigger [database  :- (ms/InstanceOf :model/Database)
                 task-info :- TaskInfo]
-  (when-let [task-schedule (cron-schedule database task-info)]
-    (triggers/build
-     (triggers/with-description (trigger-description database task-info))
-     (triggers/with-identity (trigger-key database task-info))
-     (triggers/using-job-data {"db-id" (u/the-id database)})
-     (triggers/for-job (job-key task-info))
-     (triggers/start-now)
-     (triggers/with-schedule
-      (cron/schedule
-       (cron/cron-schedule task-schedule)
-       ;; if we miss a sync for one reason or another (such as system being down) do not try to run the sync again.
-       ;; Just wait until the next sync cycle.
-       ;;
-       ;; See https://www.nurkiewicz.com/2012/04/quartz-scheduler-misfire-instructions.html for more info
-       (cron/with-misfire-handling-instruction-do-nothing))))))
+  (when (task-enabled? database task-info)
+    (when-let [task-schedule (cron-schedule database task-info)]
+      (triggers/build
+       (triggers/with-description (trigger-description database task-info))
+       (triggers/with-identity (trigger-key database task-info))
+       (triggers/using-job-data {"db-id" (u/the-id database)})
+       (triggers/for-job (job-key task-info))
+       (triggers/start-now)
+       (triggers/with-schedule
+        (cron/schedule
+         (cron/cron-schedule task-schedule)
+         ;; if we miss a sync for one reason or another (such as system being down) do not try to run the sync again.
+         ;; Just wait until the next sync cycle.
+         ;;
+         ;; See https://www.nurkiewicz.com/2012/04/quartz-scheduler-misfire-instructions.html for more info
+         (cron/with-misfire-handling-instruction-do-nothing)))))))
 
 (defn- update-db-trigger-if-needed!
   "Replace or remove the existing trigger if the schedule changes, do nothing if schedule is the same."
@@ -141,14 +158,13 @@
                                                          %)
                                                       (:triggers job))))]
     (cond
-      ;; no new schedule
+      ;; no new schedule (or task disabled)
       ;; delete the existing trigger
       (nil? new-trigger)
-      (do
+      (when (delete-trigger! database task-info)
         (log/infof "Trigger for \"%s\" of Database %d has been removed. It will no longer run on a schedule."
                    (:name task-info)
-                   (u/the-id database))
-        (delete-trigger! database task-info))
+                   (u/the-id database)))
 
       ;; need to recreate the new trigger
       (and (some? new-trigger)

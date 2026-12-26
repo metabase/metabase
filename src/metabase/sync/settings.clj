@@ -20,6 +20,14 @@
   :audit      :never
   :getter     #'-show-database-syncing-modal)
 
+(defsetting database-enable-scheduled-sync
+  (deferred-tru "Whether scheduled metadata syncing is enabled for a specific Database.")
+  :type           :boolean
+  :default        true
+  :visibility     :authenticated
+  :database-local :only
+  :export?        true)
+
 (defsetting auto-cruft-columns
   "A list of pattern strings that get converted into additional regexes that match Fields that should automatically be
   marked as visibility-type = `:hidden`. Not to be set directly, this setting lives in the metabase_database.settings json blob."

@@ -51,4 +51,48 @@ describe("checkFormIsDirty", () => {
 
     expect(checkFormIsDirty(initialValues, currentValues)).toBe(false);
   });
+
+  it("should treat absent, null, or non-user-controlled database-enable-scheduled-sync as true", () => {
+    const withCustomScheduling = { "let-user-control-scheduling": true };
+
+    for (const settings of [undefined, null, {}] as const) {
+      const initialValues = createMockDatabaseData({
+        details: withCustomScheduling,
+        settings,
+      });
+
+      expect(
+        checkFormIsDirty(
+          initialValues,
+          createMockDatabaseData({
+            details: withCustomScheduling,
+            settings: { "database-enable-scheduled-sync": true },
+          }),
+        ),
+      ).toBe(false);
+
+      expect(
+        checkFormIsDirty(
+          initialValues,
+          createMockDatabaseData({
+            details: withCustomScheduling,
+            settings: { "database-enable-scheduled-sync": false },
+          }),
+        ),
+      ).toBe(true);
+    }
+
+    expect(
+      checkFormIsDirty(
+        createMockDatabaseData({
+          details: { "let-user-control-scheduling": false },
+          settings: {},
+        }),
+        createMockDatabaseData({
+          details: { "let-user-control-scheduling": false },
+          settings: { "database-enable-scheduled-sync": false },
+        }),
+      ),
+    ).toBe(false);
+  });
 });

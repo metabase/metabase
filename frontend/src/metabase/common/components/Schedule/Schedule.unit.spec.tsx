@@ -128,6 +128,74 @@ describe("Schedule", () => {
     expect(getInputValues()).toEqual(["custom", "0/5 * * * ?"]);
   });
 
+  it("disables schedule controls when disabled is true", () => {
+    setup({
+      value: scheduleFromCron("0 0 8 * * ? *"),
+      disabled: true,
+    });
+
+    expect(screen.getByTestId("select-frequency")).toBeDisabled();
+    expect(screen.getByTestId("select-time")).toBeDisabled();
+    within(screen.getByTestId("select-am-pm"))
+      .getAllByRole("radio")
+      .forEach((radio) => expect(radio).toBeDisabled());
+  });
+
+  it("disables hourly minute, weekly, monthly, every_n_minutes, and custom cron inputs when disabled is true", async () => {
+    const cases: {
+      value: Parameters<typeof setup>[0]["value"];
+      minutesOnHourPicker?: boolean;
+      testIds: string[];
+    }[] = [
+      {
+        value: scheduleFromCron("0 15 * * * ? *"),
+        minutesOnHourPicker: true,
+        testIds: ["select-frequency", "select-minute"],
+      },
+      {
+        value: scheduleFromCron("0 0 8 ? * 2 *"),
+        testIds: ["select-frequency", "select-weekday", "select-time"],
+      },
+      {
+        value: scheduleFromCron("0 0 8 ? * 2#1 *"),
+        testIds: [
+          "select-frequency",
+          "select-frame",
+          "select-weekday-of-month",
+          "select-time",
+        ],
+      },
+      {
+        value: scheduleFromCron("0 0/10 * * * ? *"),
+        testIds: ["select-frequency", "select-minute"],
+      },
+    ];
+
+    for (const { value, minutesOnHourPicker, testIds } of cases) {
+      const { unmount, onScheduleChange } = setup({
+        value,
+        minutesOnHourPicker,
+        disabled: true,
+      });
+
+      for (const testId of testIds) {
+        expect(screen.getByTestId(testId)).toBeDisabled();
+      }
+      await userEvent.click(screen.getByTestId("select-frequency"));
+      expect(onScheduleChange).not.toHaveBeenCalled();
+      unmount();
+    }
+
+    const { onScheduleChange } = setup({
+      value: { schedule_type: "cron", cron: "0 0/5 * * * ? *" },
+      disabled: true,
+    });
+    expect(screen.getByTestId("select-frequency")).toBeDisabled();
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("select-frequency"));
+    expect(onScheduleChange).not.toHaveBeenCalled();
+  });
+
   describe("rendered fields per frequency", () => {
     const ALL_SCHEDULE_FIELD_LABELS = [
       "Frequency",
