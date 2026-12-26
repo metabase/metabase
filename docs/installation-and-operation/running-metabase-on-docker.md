@@ -172,6 +172,7 @@ networks:
 - [Mounting a mapped file storage volume](#mounting-a-mapped-file-storage-volume)
 - [Getting your config back if you stopped your container](#getting-your-config-back-if-you-stopped-your-container)
 - [Adding external dependencies or plugins](#adding-external-dependencies-or-plugins)
+- [Running with a read-only root filesystem](#running-with-a-read-only-root-filesystem)
 - [Use Docker Secrets to hide sensitive parameters](#use-docker-secrets-to-hide-sensitive-parameters)
 - [Troubleshooting](#troubleshooting)
 - [Continue to setup](#continue-to-setup)
@@ -270,6 +271,82 @@ docker run -d -p 3000:3000 \
 ```
 
 Note that Metabase will use this directory to extract plugins bundled with the default Metabase distribution (such as drivers for various databases such as SQLite), thus it must be readable and writable by Docker.
+
+### Running with a read-only root filesystem
+
+Some deployments mount the container's root filesystem as read-only, for example with `docker run --read-only` or with `readOnlyRootFilesystem: true` in a Kubernetes `securityContext`. Metabase still needs to write to a few directories, so mount a writable volume on each of them.
+
+| Path | Why Metabase writes there | When it needs to be writable |
+| --- | --- | --- |
+| `/plugins` | Metabase extracts the bundled database drivers and the sample database into the [plugins directory](../configuring-metabase/environment-variables.md#mb_plugins_dir), and loads any third-party drivers you add there. | Always, unless `/tmp` is writable. If `/plugins` isn't writable, Metabase logs a warning and uses the temporary directory instead. If neither is writable, Metabase fails to start. |
+| `/tmp` | The JVM temporary directory (`java.io.tmpdir`). Metabase writes subscription and alert attachments here, XLSX exports use it, uploaded files are stored here while they're processed, and the SQLite driver unpacks its native library here. | Always. Metabase can start without it, but features fail later. For example, dashboard subscriptions can't be delivered, and queries against SQLite databases, including the sample database, fail. |
+| The directory that holds the H2 application database file | When the container runs as a non-root user, the default application database is an H2 file named `metabase.db.mv.db` in the working directory, `/`. | Only if you use the default H2 application database. If you use a [production application database](./migrating-from-h2.md#supported-databases-for-storing-your-metabase-application-data) such as Postgres, Metabase doesn't write an application database file. |
+
+You also need to run the container as a non-root user, for example with `--user 2000:2000` or `runAsUser: 2000`. When the container starts as root, the [startup script](https://github.com/metabase/metabase/blob/master/bin/docker/run_metabase.sh) creates the `metabase` user and group in `/etc/group` and `/etc/passwd`, creates the H2 database directory, and changes the permissions of the Metabase JAR. Those writes fail on a read-only root filesystem, and the container exits. When the container starts as a non-root user, the script skips those steps and starts Metabase directly as that user.
+
+#### Docker example
+
+This example runs Metabase with a read-only root filesystem as user 2000, with temporary filesystems mounted on `/plugins` and `/tmp`, and with a Postgres application database:
+
+```
+docker run -d -p 3000:3000 \
+  --read-only \
+  --user 2000:2000 \
+  --tmpfs /plugins \
+  --tmpfs /tmp \
+  -e "MB_DB_TYPE=postgres" \
+  -e "MB_DB_DBNAME=metabaseappdb" \
+  -e "MB_DB_PORT=5432" \
+  -e "MB_DB_USER=name" \
+  -e "MB_DB_PASS=password" \
+  -e "MB_DB_HOST=my-database-host" \
+  --name metabase metabase/metabase:v0.{{ page.latest_release }}
+```
+
+If you add third-party drivers, or want the plugins directory to survive container restarts, mount a directory from the host on `/plugins` instead of a temporary filesystem. Make sure user 2000 can write to that directory.
+
+If you use the default H2 application database, also mount a writable volume on the directory that holds the database file. For example, add `-v ~/metabase-data:/metabase-data` and `-e "MB_DB_FILE=/metabase-data/metabase.db"`, as in [Mounting a mapped file storage volume](#mounting-a-mapped-file-storage-volume). User 2000 must be able to write to that directory.
+
+#### Kubernetes example
+
+This container spec runs Metabase with a read-only root filesystem as user 2000, and mounts `emptyDir` volumes on `/plugins` and `/tmp`:
+
+```yml
+containers:
+  - name: metabase
+    image: metabase/metabase:v0.{{ page.latest_release }}
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 2000
+      runAsGroup: 2000
+      readOnlyRootFilesystem: true
+      allowPrivilegeEscalation: false
+    env:
+      - name: MB_DB_TYPE
+        value: postgres
+      - name: MB_DB_HOST
+        value: my-database-host
+      - name: MB_DB_PORT
+        value: "5432"
+      - name: MB_DB_DBNAME
+        value: metabaseappdb
+      - name: MB_DB_USER
+        value: name
+      - name: MB_DB_PASS
+        value: password
+    volumeMounts:
+      - name: plugins
+        mountPath: /plugins
+      - name: tmp
+        mountPath: /tmp
+volumes:
+  - name: plugins
+    emptyDir: {}
+  - name: tmp
+    emptyDir: {}
+```
+
+If you use the default H2 application database, add another volume mounted on the directory that holds the database file, and point [`MB_DB_FILE`](../configuring-metabase/environment-variables.md#mb_db_file) at a file in that directory.
 
 ### Use Docker Secrets to hide sensitive parameters
 

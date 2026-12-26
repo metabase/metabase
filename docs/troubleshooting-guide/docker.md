@@ -153,5 +153,7 @@ These steps will help you determine whether the problem is with the network or w
 
 If you're running Metabase from the JAR in any Unix-like operating system, you can see which user is running Metabase by opening a terminal and typing `ps -uA | grep metabase`.
 
+If you run the container with a read-only root filesystem (`docker run --read-only`, or `readOnlyRootFilesystem: true` on Kubernetes), Metabase needs writable volumes on `/plugins` and `/tmp`, and the container must run as a non-root user. See [Running with a read-only root filesystem](../installation-and-operation/running-metabase-on-docker.md#running-with-a-read-only-root-filesystem).
+
 [configuring-application-database]: ../installation-and-operation/configuring-application-database.md
 [persistent-volume]: ../installation-and-operation/running-metabase-on-docker.md#mounting-a-mapped-file-storage-volume
