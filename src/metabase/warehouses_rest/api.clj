@@ -33,7 +33,6 @@
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :as i18n :refer [deferred-tru tru]]
-   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -666,19 +665,16 @@
                                   [:substring {:optional true} [:maybe ms/NonBlankString]]]]
   (api/read-check (warehouses/get-database id))
   (api/check-400 (or substring prefix) (tru "Must include prefix or substring"))
-  (try
-    {:status  200
-     ;; Presumably user will repeat same prefixes many times writing the query,
-     ;; so let them cache response to make autocomplete feel fast. 60 seconds
-     ;; is not enough to be a nuisance when schema or permissions change. Cache
-     ;; is user-specific since we're checking for permissions.
-     :headers {"Cache-Control" "public, max-age=60"
-               "Vary"          "Cookie"}
-     :body    (cond
-                substring (autocomplete-suggestions id (funnysql.util/like-substring substring))
-                prefix    (autocomplete-suggestions id (funnysql.util/like-prefix prefix)))}
-    (catch Throwable e
-      (log/warn e "Error with autocomplete"))))
+  {:status  200
+   ;; Presumably user will repeat same prefixes many times writing the query,
+   ;; so let them cache response to make autocomplete feel fast. 60 seconds
+   ;; is not enough to be a nuisance when schema or permissions change. Cache
+   ;; is user-specific since we're checking for permissions.
+   :headers {"Cache-Control" "public, max-age=60"
+             "Vary"          "Cookie"}
+   :body    (cond
+              substring (autocomplete-suggestions id (funnysql.util/like-substring substring))
+              prefix    (autocomplete-suggestions id (funnysql.util/like-prefix prefix)))})
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -693,13 +689,9 @@
                                                    [:query                       ms/NonBlankString]
                                                    [:include_dashboard_questions {:optional true} ms/BooleanValue]]]
   (api/read-check (warehouses/get-database id))
-  (try
-    (->> (autocomplete-cards id query include_dashboard_questions)
-         mi/readable
-         (map #(select-keys % [:id :name :type :collection_name])))
-    (catch Throwable e
-      (log/warn e "Error with autocomplete")
-      [])))
+  (->> (autocomplete-cards id query include_dashboard_questions)
+       mi/readable
+       (map #(select-keys % [:id :name :type :collection_name]))))
 
 (mu/defn- card-column-suggestions :- [:sequential ::card-column-autocomplete-suggestion]
   "Suggestions for the columns in the saved `:result_metadata` of a Card, by their aliases in the Card's query. Leaves
