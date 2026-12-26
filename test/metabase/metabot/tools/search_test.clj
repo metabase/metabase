@@ -761,6 +761,45 @@
                                         :entity-types     ["question"]
                                         :partial-results? true}))))))))))
 
+(deftest semantic-and-keyword-groups-run-concurrently-test
+  (mt/with-test-user :rasta
+    (testing "the semantic and keyword searches overlap, and ties still put the semantic group's hit first"
+      (let [started  {"meaning" (promise), "orders" (promise)}
+            other    {"meaning" "orders", "orders" "meaning"}
+            overlap? (atom {})]
+        (do-with-search-stub!
+         [:search.engine/semantic :search.engine/appdb]
+         (fn [query]
+           ;; If the groups ran one after the other, the first search would wait out its timeout.
+           (deliver (started query) true)
+           (swap! overlap? assoc query (deref (started (other query)) 5000 false))
+           [{:id (if (= "meaning" query) 1 2), :model "card", :name query}])
+         (fn []
+           (let [results (search/search {:semantic-queries ["meaning"]
+                                         :term-queries     ["orders"]
+                                         :entity-types     ["question"]})]
+             (is (= {"meaning" true, "orders" true} @overlap?))
+             (is (= [1 2] (map :id results)))
+             (is (= {:total 2, :strong-total 2, :failed-queries []} (meta results))))))))
+    (testing "both groups together still hold at most the turns there are"
+      (let [running (atom 0)
+            peak    (atom 0)]
+        (do-with-search-turns
+         2 10000
+         (fn [_]
+           (do-with-search-stub!
+            [:search.engine/semantic :search.engine/appdb]
+            (fn [query]
+              (swap! peak max (swap! running inc))
+              (Thread/sleep 20)
+              (swap! running dec)
+              [{:id 1, :model "card", :name query}])
+            (fn []
+              (search/search {:semantic-queries ["a" "b" "c"]
+                              :term-queries     ["d" "e" "f"]
+                              :entity-types     ["question"]})))))
+        (is (<= @peak 2))))))
+
 (deftest repeated-queries-are-searched-once-test
   (testing "a repeated keyword or semantic query is searched once, so its ranking enters the fusion once"
     (let [searched (atom [])]
