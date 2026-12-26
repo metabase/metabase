@@ -17,59 +17,33 @@ Access to a dashboard doesn't include access to all of its cards, because a dash
 
 If the person can see results, but some rows or columns are missing, see [Troubleshooting row and column security](./row-and-column-security.md) instead.
 
-## Check whether the person can open the question
+Before you start, go to **Admin** > **People** and note which groups the person is in. Everyone is also in the All Users group. If a person's groups have different permissions, the person gets the most permissive access.
 
-1. Go to **Admin** > **People** and note which groups the person is in. Everyone is also in the All Users group. If a person's groups have different permissions, the person gets the most permissive access.
-2. If the problem is on a dashboard, click the title of the card to open the question.
-3. Send the person a link to the question, and ask them to open it.
+On Pro and Enterprise plans, you can use the [dependency graph](../data-modeling/tools/graph.md) to see all of the questions, models, and tables that a question is built on, instead of opening them one by one in steps 2 and 3.
 
-If the person can't open the question, [check the question's collection](#the-person-cant-open-the-question). If they can open the question but can't see the results, [check what the question is built on](#the-person-can-open-the-question-but-cant-see-results).
+## 1. Check the question's collection
 
-## The person can't open the question
+Check that the person can access the collection where the question is saved. If the problem is on a dashboard, click the title of the card to open the question and see where it's saved. Moving a dashboard to another collection doesn't move questions that are saved in other collections.
 
-The person doesn't have access to the collection where the question is saved. You can either:
+If the person can open the question itself, they have access to its collection, so you can go to the next step.
+
+If the person doesn't have access to the collection, you can either:
 
 - Give one of the person's groups **View** access to the collection. See [Setting permissions for collections](../permissions/collections.md#setting-permissions-for-collections).
 - Move the question to a collection that the person can access.
 
 If the question is in someone's [personal collection](../permissions/collections.md#personal-collections), you'll need to move the question, because you can't change the permissions on a personal collection.
 
-Moving a dashboard to another collection doesn't move questions that are saved in other collections.
-
-## The person can open the question, but can't see results
-
-The person is missing access to something that the question is built on.
-
-### Find the question's sources
-
-1. Open the question in the editor and note its data source, as well as any tables, questions, or models that it joins.
-2. If a source is another question or model, open that one and note its sources too. Repeat until you get to tables or a SQL query.
-
-On Pro and Enterprise plans, you can use the [dependency graph](../data-modeling/tools/graph.md) to see all of a question's sources in one place.
-
-Once you have the list of sources, check each of the following.
-
-### Check the collections of source questions and models
-
-Check that one of the person's groups has at least **View** access to the collection of every question and model on your list. For example, if question B is built on question A, people need access to the collections of both questions to see the results of question B.
-
-If the person is missing access to a collection, give one of their groups access, or move the source question or model to a collection that the person can access.
-
-### Check for blocked tables
+## 2. If the question uses SQL, check for any blocked tables in the database
 
 {% include plans-blockquote.html feature="Blocked view data permission" %}
 
-If you're not on a Pro or Enterprise plan, you can skip this check.
+If you're not on a Pro or Enterprise plan, you can skip this step.
 
-1. Go to **Admin** > **Permissions** > **Data** and select one of the person's groups.
-2. Check the group's **View data** permission for every table on your list.
-3. Repeat for the person's other groups.
-
-If a table is **Blocked** in all of the person's groups, change **View data** to **Can view** for one of the groups, or change the question to use a different table.
-
-### If there's a SQL query, check every table in the database
-
-If the question, or any question or model that it's built on, uses SQL, check the **View data** permission for _every_ table in the database, including tables that the query doesn't use.
+1. Check whether the question is a SQL question. If it's a query builder question, check whether any of the questions or models that it's built on use SQL. You may need to go back through several questions.
+2. If there's SQL anywhere in the chain, go to **Admin** > **Permissions** > **Data** and select one of the person's groups.
+3. Check whether **View data** is set to **Blocked** for _any_ table in the database, including tables that the SQL query doesn't use.
+4. Repeat for the person's other groups. A table is only blocked for the person if none of their groups can view it.
 
 Metabase doesn't parse SQL to find out which tables a query uses. If even one table in the database is blocked for a person, they can't see the results of any SQL question that queries that database. See [Blocked view data permission](../permissions/data.md#blocked-view-data-permission).
 
@@ -77,6 +51,17 @@ To fix the problem, you can either:
 
 - Change **View data** to **Can view** for all of the blocked tables in the database. The group will be able to see the data in those tables, so check that they're allowed to.
 - Rebuild the SQL question in the query builder, using only tables that the person can view.
+
+## 3. Check every source table and question
+
+If the problem isn't the question's collection or a SQL query, check everything that the question is built on.
+
+1. Open the question in the editor and note its data source, as well as any tables, questions, or models that it joins.
+2. If a source is another question or model, open that one and note its sources too. Repeat until you get to the tables.
+3. For each source question or model, check that one of the person's groups has at least **View** access to the collection where it's saved. For example, if question B is built on question A, people need access to the collections of both questions to see the results of question B.
+4. For each table, go to **Admin** > **Permissions** > **Data** and check whether **View data** is set to **Blocked** in all of the person's groups. Blocked is only available on Pro and Enterprise plans.
+
+If the person is missing access to a source question or model, give one of their groups access to its collection, or move it to a collection that the person can access. If a table is blocked, change **View data** to **Can view** for one of the person's groups, or change the question to use a different table.
 
 ## Check that the problem is fixed
 
