@@ -393,6 +393,61 @@ Some tips:
 - **Add filters to your dashboard**. [Adding filters](./filters.md) to dashboards makes them more useful. For example, instead of your dashboard being full of questions that are restricted to a specific time span, you can make more general questions and use dashboard filters to change the time span you're looking at.
 - **Make your dashboards interactive.** [Customize what happens when users click on a chart or table in your dashboard](./interactive.md).
 
+## Dashboard representation
+
+{% include plans-blockquote.html feature="Serialization" %}
+
+When you export a dashboard with [serialization](../installation-and-operation/serialization.md) or [Git integration](../data-modeling/semantic-layer/git-integration.md), Metabase writes the dashboard as a YAML file, called a [representation](../installation-and-operation/representations.md). You can review changes to the file in a pull request, or have an [AI agent](../ai/agent-driven-development.md) edit it.
+
+This dashboard has a [metric](../data-modeling/semantic-layer/metrics.md#metric-representation), a [question](../questions/introduction.md#question-representation), and a date filter that's connected to the question. The example leaves out optional keys that are empty:
+
+```yaml
+name: Orders overview
+entity_id: Tk5mP9wSd1VxEb8zNq3Ga
+creator_id: person@example.com
+width: fixed
+parameters:
+  - id: 8f14e45f
+    name: Date
+    slug: date
+    type: date/all-options
+    sectionId: date
+dashcards:
+  - entity_id: Lr7cZ2hYf6TuWi0oJp4Kx
+    card_id: Bz4rY7pGc2JhUo9sDf1Ei
+    row: 0
+    col: 0
+    size_x: 6
+    size_y: 6
+  - entity_id: Ny1gQ8aMv3BsRe5dXk9Uc
+    card_id: Wd3nT8xKq5LmZ1vRb7YcP
+    row: 0
+    col: 6
+    size_x: 18
+    size_y: 6
+    parameter_mappings:
+      - card_id: Wd3nT8xKq5LmZ1vRb7YcP
+        parameter_id: 8f14e45f
+        target:
+          - dimension
+          - - field
+            - - Sample Database
+              - null
+              - ORDERS
+              - CREATED_AT
+            - base-type: type/DateTime
+          - stage-number: 0
+serdes/meta:
+  - model: Dashboard
+```
+
+- **`parameters`**: The dashboard's filters.
+- **`dashcards`**: The cards on the dashboard. `card_id` is the entity ID of the question, model, or metric that the card shows. Each question, model, or metric has its own file.
+- **`row`, `col`, `size_x`, and `size_y`**: The card's position and size on the dashboard's grid, which is 24 columns wide. Rows and columns count from 0.
+- **`parameter_mappings`**: Connects a filter to a card. `parameter_id` matches the `id` of the filter, and `target` is the field to filter.
+
+For every key you can use, including tabs, text cards, and click behavior, see the [full specification](../installation-and-operation/representations.md#full-specification).
+
 ## Further reading
 
 - [Dashboard filters](./filters.md)
