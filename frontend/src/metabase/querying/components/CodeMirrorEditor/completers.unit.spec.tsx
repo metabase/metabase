@@ -775,6 +775,24 @@ describe("useLocalsCompletion", () => {
     });
   });
 
+  it.each([
+    { query: "SELECT Foo as Bar FROM Baz SORT BY ba| ASC", to: undefined },
+    { query: "SELECT Foo as Bar FROM Baz SORT BY b|a ASC", to: 37 },
+  ])(
+    "should replace only the word at the cursor: $query",
+    async ({ query, to }) => {
+      const { complete } = setup({ engine: "postgres" });
+      expect(await complete(query)).toEqual({
+        from: 35,
+        to,
+        options: [
+          { label: "Bar", detail: "local" },
+          { label: "Baz", detail: "local" },
+        ],
+      });
+    },
+  );
+
   it("should not complete locals that come from the dialect", async () => {
     const { complete } = setup({ engine: "postgres" });
     const results = await complete(
@@ -870,6 +888,21 @@ describe("useKeywordsCompletion", () => {
         ],
       });
     });
+
+    it.each([
+      { query: "SELE| * FROM table", to: undefined },
+      { query: "SEL|E * FROM table", to: 4 },
+    ])(
+      "should replace only the word at the cursor: $query",
+      async ({ query, to }) => {
+        const { complete } = setup({ engine: "sql" });
+        expect(await complete(query)).toEqual({
+          from: 0,
+          to,
+          options: [{ label: "SELECT", detail: "keyword" }],
+        });
+      },
+    );
 
     it("should not complete keywords inside of tags or snippets", async () => {
       const queries = [
