@@ -1,39 +1,56 @@
+/**
+ * Cypress uses repo-relative paths, while timings.json is relative to e2e/support.
+ * Normalize both inputs before comparing them or combining different runs.
+ * @param {unknown} data
+ * @returns {Map<string, number>}
+ */
+function readTimings(data) {
+  /** @type {Map<string, number>} */
+  const timings = new Map();
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("durations" in data) ||
+    !Array.isArray(data.durations)
+  ) {
+    return timings;
+  }
+
+  /** @type {unknown[]} */
+  const rows = data.durations;
+  for (const row of rows) {
+    if (
+      !row ||
+      typeof row !== "object" ||
+      !("spec" in row) ||
+      typeof row.spec !== "string" ||
+      !row.spec ||
+      !("duration" in row) ||
+      typeof row.duration !== "number" ||
+      !Number.isFinite(row.duration) ||
+      row.duration < 0
+    ) {
+      continue;
+    }
+    const spec = row.spec.replace(/^e2e\/test\//, "../test/");
+    timings.set(spec, row.duration);
+  }
+  return timings;
+}
+
+/** @param {{oldTimings: unknown, newTimings: unknown}} options */
 const extractChangedTimings = ({ oldTimings, newTimings }) => {
-  const oldTimingMap =
-    oldTimings.durations?.reduce((map, item) => {
-      if (item.spec) {
-        map[item.spec] = item.duration;
-      }
-      return map;
-    }, {}) || {};
-
-  const changedDurations = newTimings.durations
-    .filter((item) => {
-      if (!item || !item.spec || typeof item.duration !== "number") {
-        return false;
-      }
-      const newSpec = convertPathFormat(item.spec);
-      const oldDuration = oldTimingMap[newSpec] || oldTimingMap[item.spec];
-      // Include if it's a new spec or the duration has changed
-      return oldDuration === undefined || oldDuration !== item.duration;
-    })
-    .map((item) => ({
-      spec: convertPathFormat(item.spec),
-      duration: item.duration,
-    }));
-
+  const previous = readTimings(oldTimings);
+  const durations = [];
+  for (const [spec, duration] of readTimings(newTimings)) {
+    if (previous.get(spec) !== duration) {
+      durations.push({ spec, duration });
+    }
+  }
   return {
-    changedTimings: { durations: changedDurations },
-    hasChanges: changedDurations.length > 0,
+    changedTimings: { durations },
+    hasChanges: durations.length > 0,
   };
 };
 
-// Convert cypress-split path format to timings.json path format
-// from "e2e/test/scenarios/..." to "../test/scenarios/..."
-function convertPathFormat(specPath) {
-  return specPath.startsWith("e2e/test/")
-    ? specPath.replace("e2e/test/", "../test/")
-    : specPath;
-}
-
-module.exports = { extractChangedTimings };
+module.exports = { extractChangedTimings, readTimings };
