@@ -292,6 +292,65 @@ describe("Visualizations > PivotTable > PivotTable", () => {
           ).toBeInTheDocument();
         });
       });
+
+      it("keeps hidden rows at a collapsed level collapsed after expanding a visible row at that level (#89783)", async () => {
+        const multiLevelRows = [
+          ["Doohickey", "Affiliate", "2020", 0, 10, 20],
+          ["Doohickey", "Affiliate", "2021", 0, 15, 25],
+          ["Doohickey", "Facebook", "2020", 0, 12, 22],
+          ["Gadget", "Affiliate", "2022", 0, 30, 40],
+          ["Gadget", "Affiliate", "2023", 0, 35, 45],
+          ["Gadget", "Facebook", "2024", 0, 50, 60],
+          ["Doohickey", "Affiliate", null, 4, 25, 45],
+          ["Doohickey", "Facebook", null, 4, 12, 22],
+          ["Gadget", "Affiliate", null, 4, 65, 85],
+          ["Gadget", "Facebook", null, 4, 50, 60],
+          ["Doohickey", null, null, 6, 37, 67],
+          ["Gadget", null, null, 6, 115, 145],
+          [null, null, null, 7, 152, 212],
+        ];
+
+        const collapsedTwoLevelsSettings = createMockVisualizationSettings({
+          ...settings,
+          "pivot_table.collapsed_rows": {
+            rows: [cols[0].name, cols[1].name, cols[2].name],
+            value: ["1", "2"],
+          },
+        });
+
+        setupPivotTable({
+          data: { rows: multiLevelRows, cols },
+          initialSettings: collapsedTwoLevelsSettings,
+          isDashboard: testCase.isDashboard,
+        });
+
+        expect(screen.getByText("Totals for Doohickey")).toBeInTheDocument();
+        expect(screen.getByText("Totals for Gadget")).toBeInTheDocument();
+        expect(screen.queryByText("2020")).not.toBeInTheDocument();
+        expect(screen.queryByText("2022")).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByTestId("Doohickey-toggle-button"));
+        expect(screen.getByText("Totals for Affiliate")).toBeInTheDocument();
+        expect(screen.getByText("Totals for Facebook")).toBeInTheDocument();
+        expect(screen.queryByText("2020")).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByTestId("Affiliate-toggle-button"));
+        expect(screen.getByText("2020")).toBeInTheDocument();
+        expect(screen.getByText("2021")).toBeInTheDocument();
+        expect(screen.getByText("Totals for Facebook")).toBeInTheDocument();
+
+        await userEvent.click(screen.getByTestId("Gadget-toggle-button"));
+        expect(screen.queryByText("2022")).not.toBeInTheDocument();
+        expect(screen.queryByText("2023")).not.toBeInTheDocument();
+        expect(screen.queryByText("2024")).not.toBeInTheDocument();
+
+        const gadgetAffiliateToggles = screen.getAllByTestId(
+          "Affiliate-toggle-button",
+        );
+        expect(
+          within(gadgetAffiliateToggles[1]).getByRole("img", { name: /add/i }),
+        ).toBeInTheDocument();
+      });
     });
   });
 
