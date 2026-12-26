@@ -12,6 +12,7 @@
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
+   [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.funnysql.util :as funnysql.util]
@@ -574,18 +575,23 @@
   "The most suggestions that an autocomplete endpoint returns."
   50)
 
+(mr/def ::quoted-name
+  "A name that is safe to use in SQL, in the quotes that the driver of the Database uses. Nil if the driver isn't for SQL."
+  [:maybe :string])
+
 (mr/def ::table-autocomplete-suggestion
   [:map
    {:closed true}
-   [:name :string]])
+   [:name        :string]
+   [:quoted_name ::quoted-name]])
 
 (mr/def ::field-autocomplete-suggestion
   [:map
    {:closed true}
    [:name          :string]
+   [:quoted_name   ::quoted-name]
    [:table_name    :string]
-   [:database_type :string]
-   [:semantic_type [:maybe ::lib.schema.common/semantic-or-relation-type]]])
+   [:database_type :string]])
 
 (mr/def ::card-autocomplete-suggestion
   [:map
@@ -599,8 +605,16 @@
   [:map
    {:closed true}
    [:name          {:description "The name that the column has in SQL."} :string]
+   [:quoted_name   ::quoted-name]
    [:card_name     :string]
    [:database_type [:maybe :string]]])
+
+(mu/defn- quoted-name :- ::quoted-name
+  [driver          :- :keyword
+   identifier-type :- [:enum :table :field]
+   identifier      :- :string]
+  (when (isa? driver/hierarchy (driver/the-driver driver) :sql)
+    (sql.u/quote-name driver identifier-type identifier)))
 
 (defn- autocomplete-tables [db-id like-pattern limit]
   (warehouses-rest.db/autocomplete-tables db-id like-pattern limit))
@@ -619,15 +633,19 @@
 (defn- autocomplete-fields [db-id like-pattern limit]
   (warehouses-rest.db/autocomplete-fields db-id like-pattern limit))
 
-(defn- autocomplete-results [tables fields limit]
+(defn- autocomplete-results [driver tables fields limit]
   (let [tbl-count   (count tables)
         fld-count   (count fields)
         take-tables (min tbl-count (- limit (/ fld-count 2)))
         take-fields (- limit take-tables)]
-    (concat (for [table (take take-tables tables)]
-              (select-keys table [:name]))
-            (for [field (take take-fields fields)]
-              (select-keys field [:name :table_name :database_type :semantic_type])))))
+    (concat (for [{table-name :name} (take take-tables tables)]
+              {:name        table-name
+               :quoted_name (quoted-name driver :table table-name)})
+            (for [{field-name :name, :keys [table_name database_type]} (take take-fields fields)]
+              {:name          field-name
+               :quoted_name   (quoted-name driver :field field-name)
+               :table_name    table_name
+               :database_type database_type}))))
 
 (mu/defn- autocomplete-suggestions :- [:sequential [:or
                                                     ::table-autocomplete-suggestion
@@ -638,7 +656,7 @@
    like-pattern :- [:or :string vector?]]
   (let [tables (mi/readable (autocomplete-tables db-id like-pattern autocomplete-limit))
         fields (readable-fields-only (autocomplete-fields db-id like-pattern autocomplete-limit))]
-    (autocomplete-results tables fields autocomplete-limit)))
+    (autocomplete-results (driver.u/database->driver db-id) tables fields autocomplete-limit)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -654,8 +672,8 @@
   This is intended for use with the ACE Editor when the User is typing raw SQL. Suggestions include matching `Tables`
   and `Fields` in this `Database`.
 
-  Tables are returned with their `name`. Fields are returned with their `name`, `table_name`, `database_type` and
-  `semantic_type`."
+  Tables are returned with their `name` and `quoted_name`. Fields also have a `table_name` and `database_type`. The
+  `quoted_name` is safe to use in SQL. It is null if the `Database` doesn't use SQL."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [prefix substring]} :- [:map {:closed true}
@@ -704,10 +722,11 @@
 
 (defn- card-column-suggestions
   "Suggestions for the columns that SQL can select from `{{#card-id}}`, by the names that they have in SQL."
-  [metadata-provider {card-id :id, card-name :name}]
+  [driver metadata-provider {card-id :id, card-name :name}]
   (let [query (lib/query metadata-provider (lib.metadata/card metadata-provider card-id))]
     (for [{:keys [database-type], column-name :lib/source-column-alias} (lib/returned-columns query)]
       {:name          column-name
+       :quoted_name   (quoted-name driver :field column-name)
        :card_name     card-name
        :database_type database-type})))
 
@@ -718,7 +737,8 @@
   This is intended for use when the User is typing SQL that references Cards, e.g. {{#123}}. Cards that the User can't
   read, or that belong to another Database, are left out.
 
-  Columns are returned with the `name` that they have in SQL, their `database_type` and the `card_name` of their Card."
+  Columns are returned with the `name` that they have in SQL, their `database_type` and the `card_name` of their Card.
+  The `quoted_name` is safe to use in SQL. It is null if the `Database` doesn't use SQL."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [card-ids prefix substring]} :- [:map {:closed true}
@@ -729,12 +749,13 @@
   (when (and (str/blank? prefix) (str/blank? substring))
     (throw (ex-info (tru "Must include prefix or search") {:status-code 400})))
   (try
-    (let [metadata-provider (lib-be/application-database-metadata-provider id)
+    (let [driver            (driver.u/database->driver id)
+          metadata-provider (lib-be/application-database-metadata-provider id)
           search            (u/lower-case-en (or substring prefix))
           matches?          (if substring str/includes? str/starts-with?)]
       (->> (warehouses-rest.db/autocomplete-column-cards id card-ids)
            mi/readable
-           (mapcat #(card-column-suggestions metadata-provider %))
+           (mapcat #(card-column-suggestions driver metadata-provider %))
            (filter #(matches? (u/lower-case-en (:name %)) search))
            (take autocomplete-limit)
            ;; inside the `try`, so that an error in a Card's query is caught

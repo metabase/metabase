@@ -75,15 +75,15 @@ describe("useSchemaCompletion", () => {
   const MOCK_RESULTS: AutocompleteSuggestion[] = [
     {
       name: "SEATS",
+      quoted_name: '"SEATS"',
       table_name: "ACCOUNTS",
       database_type: "INTEGER",
-      semantic_type: null,
     },
     {
       name: "SOURCE",
+      quoted_name: '"SOURCE"',
       table_name: "PEOPLE",
       database_type: "VARCHAR",
-      semantic_type: "type/State",
     },
   ];
 
@@ -172,10 +172,12 @@ describe("useSchemaCompletion", () => {
         {
           label: "SEATS",
           detail: "ACCOUNTS INTEGER",
+          apply: '"SEATS"',
         },
         {
           label: "SOURCE",
-          detail: "PEOPLE VARCHAR type/State",
+          detail: "PEOPLE VARCHAR",
+          apply: '"SOURCE"',
         },
       ],
     });
@@ -188,15 +190,15 @@ describe("useSchemaCompletion", () => {
       results: [
         {
           name: "SOURCE",
+          quoted_name: '"SOURCE"',
           table_name: "ACCOUNTS",
           database_type: "VARCHAR",
-          semantic_type: null,
         },
         {
           name: "SOURCE",
+          quoted_name: '"SOURCE"',
           table_name: "ANALYTICS",
           database_type: "INTEGER",
-          semantic_type: null,
         },
       ],
     });
@@ -209,6 +211,7 @@ describe("useSchemaCompletion", () => {
         {
           detail: "ACCOUNTS VARCHAR",
           label: "SOURCE",
+          apply: '"SOURCE"',
         },
       ],
     });
@@ -245,10 +248,12 @@ describe("useSchemaCompletion", () => {
           {
             label: "SEATS",
             detail: "ACCOUNTS INTEGER",
+            apply: '"SEATS"',
           },
           {
             label: "SOURCE",
-            detail: "PEOPLE VARCHAR type/State",
+            detail: "PEOPLE VARCHAR",
+            apply: '"SOURCE"',
           },
         ],
       });
@@ -274,18 +279,55 @@ describe("useSchemaCompletion", () => {
           {
             label: "SEATS",
             detail: "ACCOUNTS INTEGER",
+            apply: '"SEATS"',
           },
           {
             label: "SOURCE",
-            detail: "PEOPLE VARCHAR type/State",
+            detail: "PEOPLE VARCHAR",
+            apply: '"SOURCE"',
           },
         ],
       });
     });
   });
 
+  it.each([
+    { doc: "SELECT Ca|", from: 7, to: undefined, apply: '"Cat__ID"' },
+    { doc: 'SELECT "Ca|', from: 8, to: undefined, apply: 'Cat__ID"' },
+    { doc: 'SELECT "Ca|"', from: 8, to: undefined, apply: "Cat__ID" },
+    { doc: 'SELECT "Ca|t__"', from: 8, to: 13, apply: "Cat__ID" },
+    { doc: 'SELECT Ca| FROM "T"', from: 7, to: undefined, apply: '"Cat__ID"' },
+    { doc: "SELECT Ca|t FROM t", from: 7, to: 10, apply: '"Cat__ID"' },
+  ])(
+    "should insert the quoted name without touching the text around it: $doc",
+    async ({ doc, from, to, apply }) => {
+      const { complete } = setup({
+        results: [{ name: "Cat__ID", quoted_name: '"Cat__ID"' }],
+      });
+      expect(await complete(doc)).toEqual({
+        from,
+        to,
+        validFor: expect.any(Function),
+        options: [{ label: "Cat__ID", detail: "Table", apply }],
+      });
+    },
+  );
+
+  it("should insert the plain name when the database has no quoted names", async () => {
+    const { complete } = setup({
+      results: [{ name: "products", quoted_name: null }],
+    });
+    expect(await complete("pro|")).toEqual({
+      from: 0,
+      validFor: expect.any(Function),
+      options: [{ label: "products", detail: "Table" }],
+    });
+  });
+
   it("should describe tables", async () => {
-    const { complete } = setup({ results: [{ name: "ACCOUNTS" }] });
+    const { complete } = setup({
+      results: [{ name: "ACCOUNTS", quoted_name: '"ACCOUNTS"' }],
+    });
     expect(await complete("SELECT * FROM A|")).toMatchObject({
       options: [{ label: "ACCOUNTS", detail: "Table" }],
     });
@@ -566,10 +608,16 @@ describe("useReferencedCardCompletion", () => {
   const MOCK_RESULTS: CardColumnAutocompleteSuggestion[] = [
     {
       name: "Foobar",
+      quoted_name: '"Foobar"',
       card_name: "Referenced Question",
       database_type: "varchar",
     },
-    { name: "Bar", card_name: "Referenced Question", database_type: "varchar" },
+    {
+      name: "Bar",
+      quoted_name: '"Bar"',
+      card_name: "Referenced Question",
+      database_type: "varchar",
+    },
   ];
 
   function setup({
@@ -654,8 +702,12 @@ describe("useReferencedCardCompletion", () => {
       from: 7,
       validFor: expect.any(Function),
       options: [
-        { label: "Foobar", detail: "Referenced Question varchar" },
-        { label: "Bar", detail: "Referenced Question varchar" },
+        {
+          label: "Foobar",
+          detail: "Referenced Question varchar",
+          apply: '"Foobar"',
+        },
+        { label: "Bar", detail: "Referenced Question varchar", apply: '"Bar"' },
       ],
     });
   });
@@ -668,8 +720,12 @@ describe("useReferencedCardCompletion", () => {
       to: 10,
       validFor: expect.any(Function),
       options: [
-        { label: "Foobar", detail: "Referenced Question varchar" },
-        { label: "Bar", detail: "Referenced Question varchar" },
+        {
+          label: "Foobar",
+          detail: "Referenced Question varchar",
+          apply: '"Foobar"',
+        },
+        { label: "Bar", detail: "Referenced Question varchar", apply: '"Bar"' },
       ],
     });
   });

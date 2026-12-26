@@ -28,8 +28,30 @@ function getSchemaSuggestionDetail(suggestion: AutocompleteSuggestion) {
   if (!("table_name" in suggestion)) {
     return t`Table`;
   }
-  const { table_name, database_type, semantic_type } = suggestion;
-  return [table_name, database_type, semantic_type].filter(isNotNull).join(" ");
+  return `${suggestion.table_name} ${suggestion.database_type}`;
+}
+
+// The text to insert for a name, without the quotes that are already around the
+// completed word in the query
+function getQuotedNameToInsert(
+  context: CompletionContext,
+  { from, to = context.pos }: { from: number; to?: number },
+  quotedName: string | null,
+) {
+  if (quotedName == null) {
+    return undefined;
+  }
+
+  const { doc } = context.state;
+  const hasOpeningQuote =
+    from > 0 && doc.sliceString(from - 1, from) === quotedName.at(0);
+  const hasClosingQuote =
+    hasOpeningQuote && doc.sliceString(to, to + 1) === quotedName.at(-1);
+
+  return quotedName.slice(
+    hasOpeningQuote ? 1 : 0,
+    hasClosingQuote ? -1 : undefined,
+  );
 }
 
 type SchemaCompletionOptions = {
@@ -39,12 +61,13 @@ type SchemaCompletionOptions = {
 function matchAfter(context: CompletionContext, expr: RegExp) {
   const line = context.state.doc.lineAt(context.pos);
   const str = line.text.slice(context.pos - line.from);
-  const found = str.search(expr);
-  if (found < 0) {
+  const match = str.match(expr);
+  if (!match || match.index !== 0) {
+    // only text directly after the cursor belongs to the word that is completed
     return null;
   }
 
-  const text = str.slice(found);
+  const text = match[0];
   return {
     from: context.pos,
     to: context.pos + text.length,
@@ -107,6 +130,11 @@ export function useSchemaCompletion({ databaseId }: SchemaCompletionOptions) {
         options: deduped.map((suggestion) => ({
           label: suggestion.name,
           detail: getSchemaSuggestionDetail(suggestion),
+          apply: getQuotedNameToInsert(
+            context,
+            { from: word.from, to: suffix?.to },
+            suggestion.quoted_name,
+          ),
         })),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
@@ -286,10 +314,17 @@ export function useReferencedCardCompletion({
       return {
         from: word.from,
         to: suffix?.to,
-        options: data.map(({ name, card_name, database_type }) => ({
-          label: name,
-          detail: [card_name, database_type].filter(isNotNull).join(" "),
-        })),
+        options: data.map(
+          ({ name, quoted_name, card_name, database_type }) => ({
+            label: name,
+            detail: [card_name, database_type].filter(isNotNull).join(" "),
+            apply: getQuotedNameToInsert(
+              context,
+              { from: word.from, to: suffix?.to },
+              quoted_name,
+            ),
+          }),
+        ),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
             // If there are more suggestions than the limit, we want subsequent

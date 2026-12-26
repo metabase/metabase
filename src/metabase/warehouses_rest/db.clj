@@ -175,7 +175,7 @@
   ;; adding a index on `lower(metabase_field.name)` for ordering (trgm index having on impact on queries with index).
   ;; Pgsql now has an index on that (see migration `v49.2023-01-24T12:00:00`) as other dbms do not support indexes on
   ;; expressions.
-  (t2/select [:model/Field :name :database_type :semantic_type :id :table_id [:table.name :table_name]]
+  (t2/select [:model/Field :name :database_type :id :table_id [:table.name :table_name]]
              (u/qualified-key (t2/table-name :model/Field) :active)          true
              (u/qualified-key (t2/table-name :model/Field) :visibility_type) [:not-in ["sensitive" "retired"]]
              :table.db_id                    database-id

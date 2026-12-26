@@ -227,8 +227,9 @@ nav: false
   `POST /api/model-index`, must first turn the question into a model with `PUT /api/card/:id` and `"type": "model"`.
 
 - `GET /api/database/:id/autocomplete_suggestions` now returns objects instead of `[name, detail]` arrays. A table has a
-  `name`. A field has a `name`, `table_name`, `database_type` and `semantic_type`. The `database_type`, such as `INTEGER`,
-  replaces the base type, such as `:type/Integer`, that was part of the `detail`.
+  `name` and a `quoted_name`, which is the name in the quotes that the database uses, or `null` if the database doesn't
+  use SQL. A field also has a `table_name` and a `database_type`, such as `INTEGER`. The base type and semantic type that
+  were part of the `detail` are no longer returned.
 
 ## Metabase 0.66.4
 

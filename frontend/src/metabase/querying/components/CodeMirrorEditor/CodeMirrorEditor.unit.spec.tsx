@@ -315,6 +315,7 @@ describe("CodemirrorEditor", () => {
     fetchMock.get("path:/api/database/1/card-column-autocomplete-suggestions", [
       {
         name: "A_UNIQUE_COLUMN_NAME",
+        quoted_name: '"A_UNIQUE_COLUMN_NAME"',
         card_name: "Referenced Question",
         database_type: "int4",
       },
@@ -328,6 +329,29 @@ describe("CodemirrorEditor", () => {
     expect(
       await screen.findByRole("listbox", { name: "Completions" }),
     ).toHaveTextContent("A_UNIQUE_COLUMN_NAME");
+  });
+
+  it("inserts the quoted name and keeps the rest of the line", async () => {
+    fetchMock.get("path:/api/database/1/autocomplete_suggestions", []);
+    fetchMock.get("path:/api/database/1/card-column-autocomplete-suggestions", [
+      {
+        name: "Cat__UNIQUE",
+        quoted_name: '"Cat__UNIQUE"',
+        card_name: "Referenced Question",
+        database_type: "int4",
+      },
+    ]);
+    const { onChange } = setup({ text: "SELECT  FROM {{#42-question}}" });
+
+    await waitForRequestsToSettle();
+    await userEvent.click(screen.getByRole("textbox"));
+    await userEvent.keyboard("{Control>}{Home}{/Control}{ArrowRight>7/}cat__u");
+    await userEvent.click(await screen.findByRole("option", { name: /NIQUE/ }));
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      'SELECT "Cat__UNIQUE" FROM {{#42-question}}',
+      expect.anything(),
+    );
   });
 
   it("completes card names inside a card tag", async () => {
@@ -357,9 +381,9 @@ describe("CodemirrorEditor", () => {
       suggestions: [
         {
           name: "SEATS",
+          quoted_name: '"SEATS"',
           table_name: "ACCOUNTS",
           database_type: "INTEGER",
-          semantic_type: null,
         },
       ],
     });
@@ -382,21 +406,21 @@ describe("CodemirrorEditor", () => {
       suggestions: [
         {
           name: "ACCOUNT_ID",
+          quoted_name: '"ACCOUNT_ID"',
           table_name: "FEEDBACK",
           database_type: "INTEGER",
-          semantic_type: "type/FK",
         },
         {
           name: "ACCOUNT_ID",
+          quoted_name: '"ACCOUNT_ID"',
           table_name: "INVOICES",
           database_type: "INTEGER",
-          semantic_type: "type/FK",
         },
         {
           name: "ACCOUNT_ID",
+          quoted_name: '"ACCOUNT_ID"',
           table_name: "ANALYTIC_EVENTS",
           database_type: "INTEGER",
-          semantic_type: "type/FK",
         },
       ],
     });
@@ -408,7 +432,7 @@ describe("CodemirrorEditor", () => {
 
     await waitFor(async () => {
       const completions = await findCompletions();
-      expect(completions).toContain("ACCOUNT_IDFEEDBACK INTEGER type/FK");
+      expect(completions).toContain("ACCOUNT_IDFEEDBACK INTEGER");
     });
     const accountIds = (await findCompletions()).filter((completion) =>
       completion.startsWith("ACCOUNT_ID"),
@@ -422,9 +446,9 @@ describe("CodemirrorEditor", () => {
       suggestions: [
         {
           name: "order_mode",
+          quoted_name: '"order_mode"',
           table_name: "ORDERS",
           database_type: "VARCHAR",
-          semantic_type: null,
         },
       ],
     });
@@ -444,24 +468,24 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        { name: "products" },
+        { name: "products", quoted_name: null },
         {
           name: "group_id",
+          quoted_name: '"group_id"',
           table_name: "orders",
           database_type: "INTEGER",
-          semantic_type: null,
         },
         {
           name: "price",
+          quoted_name: '"price"',
           table_name: "products",
           database_type: "DOUBLE",
-          semantic_type: null,
         },
         {
           name: "product_id",
+          quoted_name: '"product_id"',
           table_name: "orders",
           database_type: "INTEGER",
-          semantic_type: null,
         },
       ],
     });

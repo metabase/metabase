@@ -1,7 +1,5 @@
-import type { Card, CardId } from "./card";
+import type { CardId, CardType } from "./card";
 import type { DatabaseId } from "./database";
-import type { Field } from "./field";
-import type { Table } from "./table";
 
 export type AutocompleteRequest = {
   databaseId: DatabaseId;
@@ -9,13 +7,16 @@ export type AutocompleteRequest = {
   substring?: string;
 };
 
-export type TableAutocompleteSuggestion = Pick<Table, "name">;
+export type TableAutocompleteSuggestion = {
+  name: string;
+  quoted_name: string | null;
+};
 
-export type FieldAutocompleteSuggestion = Pick<
-  Field,
-  "name" | "database_type" | "semantic_type"
-> & {
-  table_name: Table["name"];
+export type FieldAutocompleteSuggestion = {
+  name: string;
+  quoted_name: string | null;
+  table_name: string;
+  database_type: string;
 };
 
 export type AutocompleteSuggestion =
@@ -27,7 +28,10 @@ export type CardAutocompleteRequest = {
   query: string;
 };
 
-export type CardAutocompleteSuggestion = Pick<Card, "id" | "name" | "type"> & {
+export type CardAutocompleteSuggestion = {
+  id: CardId;
+  name: string;
+  type: CardType;
   collection_name: string | null;
 };
 
@@ -38,7 +42,9 @@ export type CardColumnAutocompleteRequest = {
   substring?: string;
 };
 
-export type CardColumnAutocompleteSuggestion = Pick<Field, "name"> & {
-  database_type: Field["database_type"] | null;
-  card_name: Card["name"];
+export type CardColumnAutocompleteSuggestion = {
+  name: string;
+  quoted_name: string | null;
+  card_name: string;
+  database_type: string | null;
 };
