@@ -8851,7 +8851,7 @@
       "metabase-enterprise.serialization.v2.schema.lint-rule-id" : {
         "description" : "The rule an entity file breaks.",
         "type" : "string",
-        "enum" : [ "read-error", "schema-error", "missing-entity", "circular-dependency", "missing-database", "missing-table", "missing-field" ]
+        "enum" : [ "read-error", "duplicate-entity", "schema-error", "missing-entity", "circular-dependency", "missing-database", "missing-table", "missing-field" ]
       },
       "metabase-enterprise.session-management.api.EndedOnlyCriterion" : {
         "not" : { }
@@ -20046,7 +20046,7 @@
       "metabase.lib.schema.info.context" : {
         "description" : "Schema for `info.context`; used for informational purposes to record how a query was executed.",
         "type" : "string",
-        "enum" : [ "action", "action-execute", "ad-hoc", "agent", "cache-refresh", "map-tiles", "metabot", "metric", "pulse", "dashboard-subscription", "dashboard", "dynamic-goal", "question", "csv-download", "xlsx-download", "json-download", "public-action-execute", "public-dashboard", "public-question", "public-csv-download", "public-xlsx-download", "public-json-download", "embedded-dashboard", "embedded-question", "embedded-csv-download", "embedded-xlsx-download", "embedded-json-download", "table-grid", "table-rows-sample", "transform-inspector", "slackbot", "exploration" ]
+        "enum" : [ "action", "action-execute", "ad-hoc", "agent", "cache-refresh", "map-tiles", "metabot", "metric", "pulse", "dashboard-subscription", "dashboard", "dynamic-goal", "question", "csv-download", "xlsx-download", "json-download", "public-action-execute", "public-dashboard", "public-question", "public-csv-download", "public-xlsx-download", "public-json-download", "embedded-dashboard", "embedded-question", "embedded-csv-download", "embedded-xlsx-download", "embedded-json-download", "table-grid", "table-rows-sample", "transform-inspector", "slackbot", "exploration", "filter-stats" ]
       },
       "metabase.lib.schema.info.hash" : {
         "type" : "string",
@@ -20209,6 +20209,13 @@
           "metabot-tool-call-id" : {
             "anyOf" : [ {
               "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "pivot/subquery?" : {
+            "anyOf" : [ {
+              "type" : "boolean"
             }, {
               "type" : "null"
             } ]
@@ -37972,7 +37979,7 @@
       },
       "metabase.security-center.schema.health-check-id" : {
         "type" : "string",
-        "enum" : [ "supported-version", "encryption-secret-key", "session-secret-key", "legacy-startup-encryption", "https-site-url", "https-redirect", "sso-login", "scim-provisioning", "mfa-required", "all-users-permissions", "notification-channels" ]
+        "enum" : [ "supported-version", "encryption-secret-key", "session-secret-key", "legacy-startup-encryption", "https-site-url", "https-redirect", "sso-login", "scim-provisioning", "mfa-required", "notification-channels" ]
       },
       "metabase.security-center.schema.health-check-item" : {
         "description" : "The `entity_` keys are named as in task runs. `entity_id` is `\"root\"` for the root collection.",
@@ -53608,6 +53615,43 @@
         "tags" : [ "/api/dataset" ]
       }
     },
+    "/api/dataset/stats" : {
+      "post" : {
+        "operationId" : "post-api-dataset-stats",
+        "summary" : "POST /api/dataset/stats",
+        "description" : "Run a stats query the same way as `POST /api/dataset`: the same body, the same response format and the same\n  permissions. Does not use the cache. Records the run with the `filter-stats` context, and does not count it as a\n  view of its source table or card.",
+        "parameters" : [ ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase.query-processor.schema.query-result"
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-or-internal-query"
+              }
+            }
+          },
+          "required" : true
+        },
+        "tags" : [ "/api/dataset" ]
+      }
+    },
     "/api/dataset/{export-format}" : {
       "post" : {
         "operationId" : "post-api-dataset-export-format",
@@ -64323,7 +64367,7 @@
       "post" : {
         "operationId" : "post-api-ee-remote-sync-create-branch",
         "summary" : "POST /api/ee/remote-sync/create-branch",
-        "description" : "Create the branch `name` in the repository at the tip of the main app's branch, whichever worktree the request works\n  in.",
+        "description" : "Create the branch `name` in the repository at the tip of the main app's branch, whichever worktree the request works\n  in; a read-only instance can't.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -67152,7 +67196,7 @@
       "post" : {
         "operationId" : "post-api-ee-serialization-lint",
         "summary" : "POST /api/ee/serialization/lint",
-        "description" : "Lint report of a serialization archive, without importing it. Only errors make `status` `failed`.\n\n  Errors:\n\n  - `read-error`: the file does not read as an entity of a model that serialization supports.\n  - `schema-error`: the entity does not match the schema of its model.\n  - `missing-entity`: the entity refers to an entity id that no file in the archive has.\n\n  Warnings:\n\n  - `missing-database`, `missing-table`, `missing-field`: the entity refers to a database, table or field that no file\n    in the archive has.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
+        "description" : "Lint report of a serialization archive, without importing it. Only errors make `status` `failed`.\n\n  Errors:\n\n  - `read-error`: the file does not read as an entity of a model that serialization supports.\n  - `duplicate-entity`: another file in the archive holds the same entity.\n  - `schema-error`: the entity does not match the schema of its model.\n  - `missing-entity`: the entity refers to an entity id that no file in the archive has.\n\n  Warnings:\n\n  - `missing-database`, `missing-table`, `missing-field`: the entity refers to a database, table or field that no file\n    in the archive has.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -67214,7 +67258,7 @@
       "post" : {
         "operationId" : "post-api-ee-serialization-normalize",
         "summary" : "POST /api/ee/serialization/normalize",
-        "description" : "Normalize a serialization archive without importing it.\n\n  Outputs a `.tar.gz` file with the files of the archive, each entity file as /export writes it: decoded by the schema of\n  its model, which drops the keys the schema does not declare and normalizes queries, and without the values an export\n  leaves out. The other files are unchanged. Fails with a 422 when an entity file does not read or does not match the\n  schema of its model.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
+        "description" : "Normalize a serialization archive without importing it.\n\n  Outputs a `.tar.gz` file with the files of the archive, each entity file as /export writes it: decoded by the schema of\n  its model, which drops the keys the schema does not declare and normalizes queries, and without the values an export\n  leaves out. The other files are unchanged. Fails with a 422 when an entity file does not read, does not match the\n  schema of its model, or holds the same entity as another file.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -86891,6 +86935,29 @@
           },
           "5XX" : {
             "description" : "Server error response"
+          },
+          "409" : {
+            "description" : "A search index rebuild is already running. Retry the reset after it finishes. `engine` names the busy engine. The app-DB index is reset first, so when only the semantic engine is busy, the app-DB index has already been rebuilt.",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "object",
+                  "required" : [ "engine", "error-code", "message" ],
+                  "properties" : {
+                    "engine" : {
+                      "type" : "string"
+                    },
+                    "error-code" : {
+                      "type" : "string",
+                      "const" : "search-index-busy"
+                    },
+                    "message" : {
+                      "type" : "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "tags" : [ "/api/search" ]

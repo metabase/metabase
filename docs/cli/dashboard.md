@@ -13,11 +13,10 @@ Every command on this page takes the [output](start.md#output-flags), [profile](
 
 Agent skills:
 
-- `mb skills get dashboard`: wiring filters, linked filters, cross-filtering, click behavior, tabs
+- `mb skills get dashboard`: 24-column grid layout, filters, cross-filtering, click behavior, tabs
 - `mb skills get visualization`: dashcard display and visualization_settings
-- `mb skills get core`: the 24-column dashcard grid layout
 
-A body with an unknown parameter `type` is refused before sending, and the error lists every allowed type. An edit replaces the whole `parameters` array: a parameter it leaves out is deleted. A parameter\'s `id` is any non-blank string unique within the dashboard, and each dashcard\'s `parameter_mappings[].parameter_id` must match one exactly.
+A parameter\'s `id` is any non-blank string unique within the dashboard, and each dashcard\'s `parameter_mappings[].parameter_id` must match one exactly.
 
 ## Dashcards
 
@@ -32,6 +31,8 @@ A parameter\'s `id` needn\'t be random: its `slug` (`order_status`) is a good ch
 ## mb dashboard list
 
 List dashboards.
+
+Leaves out each dashboard\'s dashcards and tabs, which `mb dashboard get <id>` returns. `--filter archived` lists archived dashboards instead of active ones.
 
 ```sh
 mb dashboard list [flags]
@@ -54,6 +55,8 @@ mb dashboard list --filter archived --json
 ## mb dashboard get
 
 Get a dashboard by id.
+
+The compact view leaves out the filters (`parameters`) and each dashcard\'s `series` and settings, so never send it back through `mb dashboard update`. Read the filters with `--fields parameters`.
 
 The compact view carries `id`, `name`, `description`, `archived`, `collection_id`, and the `dashcards` and `tabs` in compact form (each dashcard\'s `id`, `card_id`, tab, position, size and `parameter_mappings`). `--full` returns the whole hydrated dashboard, each dashcard with its card.
 
@@ -98,9 +101,7 @@ mb dashboard cards 1 --json
 
 Fetch the selectable values for a dashboard parameter.
 
-Reads the chain-filter value endpoint. With \--query the server returns only values containing the substring (first 1000 matches). \--constraints sets other parameters\' values, by parameter id, which narrow the values of a parameter linked to them; an array sets several values.
-
-Returns `{ values, has_more_values }`.
+Returns `{ values, has_more_values }`. With \--query the server returns only values containing the substring (first 1000 matches, in any case). \--constraints sets other parameters\' values, by parameter id, which narrow the values of a parameter linked to them; an array sets several values.
 
 The values come from the parameter\'s static list, its source card, or the field it\'s mapped to.
 
@@ -151,9 +152,9 @@ mb dashboard subscriptions 10 --json
 
 Create a dashboard from JSON.
 
-Every dashcard must include card_id (a card id, or null for a virtual card). Any positive card_id is pre-flight-validated (exists and readable, not archived) before the dashboard is created. When a card fails that check, nothing is written: stdout gets `{ "ok": false, "errors": [{ "path", "message" }] }`, one entry per such dashcard with a `path` like `/dashcards/3/card_id`, and the command exits 2. No flag skips the check.
+Every dashcard must include card_id (a card id, or null for a virtual card). Any positive card_id is pre-flight-validated (exists and readable, not archived) before the dashboard is created. When a card fails that check, nothing is written: stdout gets `{ "ok": false, "errors": [{ "path", "message" }] }`, one entry per such dashcard with a `path` like `/dashcards/3/card_id`, and the command exits 2. No flag skips the check. A virtual card (text, heading, link, …) also needs `visualization_settings.virtual_card`, such as `{"display": "heading"}`. A negative dashcard or tab id creates a new one. Send `tabs` together with `dashcards`: the server doesn\'t read `tabs` without `dashcards`. The grid is 24 columns wide, so keep `col` + `size_x` at 24 or less, and the server stores overlaps as sent. A parameter filters a card only through that dashcard\'s `parameter_mappings`. An unknown parameter `type` is refused before sending, and the error lists every allowed type. The body takes the same `dashcards`, `tabs` and `parameters` as `mb dashboard update`, so one call can lay out the whole dashboard.
 
-A negative dashcard id creates a new dashcard. With dashcards or tabs in the body, a follow-up update applies them and the command prints the dashboard as that update left it; when that update fails, the dashboard still exists.
+With dashcards in the body, a follow-up update applies them and the tabs, and the command prints the dashboard as that update left it; when that update fails, the dashboard still exists.
 
 If the follow-up update fails, the error reads `dashboard <id> created but the follow-up update to dashboard <id> failed: <reason>; dashcards not applied`. Send the layout again with `mb dashboard update <id> --body '{"dashcards":[…]}'`, or archive the dashboard with [`mb dashboard archive`](#mb-dashboard-archive).
 
@@ -176,9 +177,13 @@ mb dashboard create --body '{"name":"D","dashcards":[{"id":-1,"card_id":42,"row"
 
 Update a dashboard (and optionally its dashcards/tabs) by id.
 
-Every dashcard must include card_id (a card id, or null for a virtual card). Any positive card_id is pre-flight-validated (exists and readable, not archived) before the PUT. When a card fails that check, nothing is written: stdout gets `{ "ok": false, "errors": [{ "path", "message" }] }`, one entry per such dashcard with a `path` like `/dashcards/3/card_id`, and the command exits 2. No flag skips the check. dashcards and tabs each replace the whole list. A body with dashcards and no tabs keeps the current tabs, and on a dashboard with several tabs every dashcard then needs its dashboard_tab_id. Send tabs to change them, or [] with every dashboard_tab_id null to remove them all.
+dashcards, tabs and parameters each replace the whole list, and an entry the list leaves out is deleted. To change one dashcard, use `mb dashboard update-dashcard`. To change a list, read it with `mb dashboard get <id> --json --fields parameters,dashcards,tabs --max-bytes 0`, edit it and send all of it. Never send back the output of a plain `get --json`: it leaves out `parameters` and each dashcard\'s `series` and settings, so the filters and overlaid series would be lost. The `dashboard` skill shows how to trim what you read.
 
-In `dashcards` and `tabs`, an entry the list leaves out is deleted, and a negative id creates a new one.
+A body with dashcards and no tabs keeps the current tabs, and on a dashboard with several tabs every dashcard then needs its dashboard_tab_id. Send tabs to change them, or [] with every dashboard_tab_id null to remove them all.
+
+Every dashcard must include card_id (a card id, or null for a virtual card). Any positive card_id is pre-flight-validated (exists and readable, not archived) before the PUT. When a card fails that check, nothing is written: stdout gets `{ "ok": false, "errors": [{ "path", "message" }] }`, one entry per such dashcard with a `path` like `/dashcards/3/card_id`, and the command exits 2. No flag skips the check.
+
+A virtual card (text, heading, link, …) also needs `visualization_settings.virtual_card`, such as `{"display": "heading"}`. A negative dashcard or tab id creates a new one. Send `tabs` together with `dashcards`: the server doesn\'t read `tabs` without `dashcards`. The grid is 24 columns wide, so keep `col` + `size_x` at 24 or less, and the server stores overlaps as sent. A parameter filters a card only through that dashcard\'s `parameter_mappings`. An unknown parameter `type` is refused before sending, and the error lists every allowed type.
 
 ```sh
 mb dashboard update <id> [flags]
@@ -254,7 +259,7 @@ mb dashboard copy 1 --deep --collection-id 4 --name "Orders (copy)" --json
 
 Mark a dashboard verified, or withdraw the mark with \--remove.
 
-Records a moderation review on the dashboard (admins only). Verified content carries a check mark in the product and ranks higher in search. Each call adds a review and makes it the dashboard\'s most recent one; `--remove` records a review with no status, which withdraws the verification. `--text` stores a note with the review. `dashboard get <id> --fields moderation_reviews` reads the reviews, newest first. Prints the review.
+Records a moderation review on the dashboard (admins only). Verify only what you checked and the user approved. Verified content carries a check mark in the product and ranks higher in search. Each call adds a review and makes it the dashboard\'s most recent one; `--remove` records a review with no status, which withdraws the verification. `--text` stores a note with the review. `dashboard get <id> --fields moderation_reviews` reads the reviews, newest first. Prints the review.
 
 The `status` of the first review (`verified` or `null`) is the current state.
 
