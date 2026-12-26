@@ -54,7 +54,7 @@
 (deftest ^:parallel report-data-test
   (let [data (report/report-data [scenario] (frozen [1 0]) {:commit "fixture"} options)]
     (is (= (mapv name stats/engines) (:engines data)))
-    (is (= {:commit "fixture", :model "fixture", :cutoff 0.7} (:provenance data)))
+    (is (= {:commit "fixture", :model "fixture", :cutoff 0.8} (:provenance data)))
     (is (= [{:case "alpha", :text "Alpha matches."}] (:findings data)))
     (is (= ["A"] (:hits (engine-entry (get-in data [:sameQuery :cases 0]) "appdb-mysql"))))
     (is (= {"A" 0.0} (:distances (engine-entry (get-in data [:sameQuery :cases 0]) "semantic-only"))))

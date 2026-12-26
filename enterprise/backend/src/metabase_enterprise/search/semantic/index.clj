@@ -743,7 +743,11 @@
      :order-by [[:keyword_rank :asc]]
      :limit (semantic-settings/semantic-search-results-limit)}))
 
-(def ^:private ^:const max-cosine-distance "Cut-off used to filter semantic search results" 0.7)
+(def ^:private ^:const max-cosine-distance
+  "Cut-off used to filter semantic search results.
+  Queries embedded with the Arctic model's `query: ` prefix sit farther from every document than unprefixed ones, so a
+  cutoff of 0.7 drops relevant hits."
+  0.8)
 
 (defn- hnsw-search-query
   "Build the semantic vector subquery using the HNSW index, applying `filters` after candidate selection."

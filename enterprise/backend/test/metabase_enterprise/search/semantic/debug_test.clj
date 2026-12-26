@@ -25,7 +25,7 @@
             (is (=? {:type :candidate}
                     (diagnose-row! (assoc all :search-string "puppy") "card" card-id))))
           (testing "a query whose embedding is beyond the cosine cutoff is not-matching"
-            (is (=? {:type :not-matching :details {:max-cosine-distance 0.7 :distance number?}}
+            (is (=? {:type :not-matching :details {:max-cosine-distance 0.8 :distance number?}}
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz") "card" card-id))))
           (testing "excluded by a structural filter, attributed to the specific filter"
             (is (=? {:type :filtered :details {:excluded-by :models}}

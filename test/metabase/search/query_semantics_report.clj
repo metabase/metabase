@@ -9,7 +9,7 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private default-cutoff 0.7)
+(def ^:private default-cutoff 0.8)
 
 (def ^:private default-findings
   "Opening findings with the scenario and result memberships needed to validate each claim."
