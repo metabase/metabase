@@ -588,6 +588,38 @@
                                                (:database definition))))))
           :bare-table-only? (> (count stages) 1)})))))
 
+(defn- source-cards-readable?
+  "Whether the current user can read every card that `query` reads, at any depth. A missing card is not readable."
+  [query]
+  (let [card-ids (lib/all-source-card-ids-recursive query)
+        readable (readable-source-cards card-ids)]
+    (every? #(contains? readable %) card-ids)))
+
+(defn metric-definition-filters
+  "Return the display names of the filters in the definition of metric `card`, in stage order. Return nil when the
+  definition has no filters or cannot be read.
+
+  Also return nil when the current user cannot read every card that the definition reads, since a filter on a column
+  of a joined card includes the card's name. The MCP `get_content` tool withholds its `query_summary` by the same
+  rule.
+
+  `card` is a lib metadata card or a Toucan row. Read the definition through `metadata-providerable`, or through an
+  app-DB metadata provider for the definition's database when it is nil."
+  [metadata-providerable card]
+  (when-let [definition (not-empty (metric-card-shape-get card :dataset-query :dataset_query))]
+    (try
+      (let [query   (lib/query (or metadata-providerable
+                                   (lib-be/application-database-metadata-provider (:database definition)))
+                               definition)
+            filters (vec (for [stage-number  (range (lib/stage-count query))
+                               filter-clause (lib/filters query stage-number)]
+                           (lib/display-name query stage-number filter-clause :long)))]
+        (when (and (seq filters) (source-cards-readable? query))
+          filters))
+      (catch Exception e
+        (log/debug e "Could not describe the filters of a metric definition")
+        nil))))
+
 (defn- table-breakouts
   "Return the stage 0 breakouts of `definition` that a query on table `table-query` can also break out by.
 
