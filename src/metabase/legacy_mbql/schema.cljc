@@ -2046,7 +2046,8 @@
      [:source             {:optional true} [:maybe [:ref ::lib.schema.metadata/column.legacy-source]]]
      [:table_id           {:optional true} [:maybe [:ref ::SourceTable]]]
      [:unit               {:optional true} [:maybe [:ref ::lib.schema.temporal-bucketing/unit]]]
-     [:visibility_type    {:optional true} [:maybe [:ref ::lib.schema.metadata/column.visibility-type]]]]
+     [:visibility_type    {:optional true} [:maybe [:ref ::lib.schema.metadata/column.visibility-type]]]
+     [:overridden_properties {:optional true} [:maybe [:ref ::lib.schema.metadata/column.overridden-properties]]]]
     [:ref ::legacy-column-metadata.qualified-keys]]
    (lib.schema.common/disallowed-keys
     {:lib/type          "Legacy results metadata should not have :lib/type, use :metabase.lib.schema.metadata/column for Lib metadata"

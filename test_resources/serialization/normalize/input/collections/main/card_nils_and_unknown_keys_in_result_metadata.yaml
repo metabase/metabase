@@ -316,6 +316,8 @@ result_metadata:
   id: null
   inherited_temporal_unit: null
   name: text
+  overridden_properties:
+  - display-name
   parent_id: null
   points_of_interest: null
   preview_display: null

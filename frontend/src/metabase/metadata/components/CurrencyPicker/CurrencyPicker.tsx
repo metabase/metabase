@@ -28,7 +28,7 @@ export const CurrencyPicker = ({
   ...props
 }: Props) => {
   return (
-    <Select
+    <Select<string | null>
       comboboxProps={{
         keepMounted: false,
         middlewares: {
@@ -69,7 +69,12 @@ export const CurrencyPicker = ({
       }
       searchable
       value={value}
-      onChange={(value) => onChange(value)}
+      onChange={(value) => {
+        // `onClear` reports a cleared value
+        if (value !== null) {
+          onChange(value);
+        }
+      }}
       {...props}
     />
   );

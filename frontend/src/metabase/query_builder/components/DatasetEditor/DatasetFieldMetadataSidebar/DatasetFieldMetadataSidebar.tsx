@@ -21,7 +21,8 @@ import {
   FormTextInput,
   FormTextarea,
 } from "metabase/forms";
-import { Alert, Box, Icon, Radio, Stack, Tabs } from "metabase/ui";
+import { useSelector } from "metabase/redux";
+import { Alert, Box, Icon, Input, Radio, Stack, Tabs } from "metabase/ui";
 import { color } from "metabase/ui/colors";
 import { formatNumber } from "metabase/utils/formatting";
 import {
@@ -44,6 +45,8 @@ import type { ModelIndex } from "metabase-types/api/modelIndexes";
 
 import type { FieldWithMaybeIndex } from "../../../model-indexes/actions";
 import { canIndexField } from "../../../model-indexes/utils";
+import { getOriginalModelColumn } from "../../../store/selectors";
+import { isPropertyOverridden } from "../../../utils";
 import { EDITOR_TAB_INDEXES } from "../constants";
 
 import { DatasetFieldMetadataCurrencyPicker } from "./DatasetFieldMetadataCurrencyPicker";
@@ -65,6 +68,12 @@ type FieldMetadataFormValues = {
   settings: Field["settings"];
   id?: Field["id"];
 };
+
+type InheritableProperty =
+  | "display_name"
+  | "description"
+  | "semantic_type"
+  | "fk_target_field_id";
 
 type DatasetFieldMetadataSidebarProps = {
   dataset: Question;
@@ -110,6 +119,8 @@ const TAB = {
   FORMATTING: "formatting",
 } as const;
 
+const DEBOUNCE_MS = 500;
+
 type DatasetFieldTab = (typeof TAB)[keyof typeof TAB];
 
 const TAB_OPTIONS = [
@@ -127,6 +138,17 @@ const TAB_OPTIONS = [
   },
 ];
 
+function ClearFieldButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Input.ClearButton
+      aria-label={t`Clear`}
+      c="text-primary"
+      tabIndex={-1}
+      onClick={onClick}
+    />
+  );
+}
+
 function DatasetFieldMetadataSidebarInner({
   dataset,
   field,
@@ -137,6 +159,9 @@ function DatasetFieldMetadataSidebarInner({
   modelIndexes,
 }: DatasetFieldMetadataSidebarProps) {
   const displayNameInputRef = useRef<HTMLInputElement>(null);
+  const originalField = useSelector((state) =>
+    getOriginalModelColumn(state, field.name),
+  );
 
   const canIndex = dataset.isSaved() && canIndexField(field, dataset);
   const { isNative } = Lib.queryDisplayInfo(dataset.query());
@@ -146,11 +171,21 @@ function DatasetFieldMetadataSidebarInner({
   });
 
   const initialValues = useMemo(() => {
+    const { overridden_properties } = field;
+    const isOverridden = (property: InheritableProperty) =>
+      isPropertyOverridden({ overridden_properties }, property);
+    // what the user did not override is a placeholder and not a value
     const values: FieldMetadataFormValues = {
-      display_name: field.display_name,
-      description: field.description ?? null,
-      semantic_type: field.semantic_type ?? null,
-      fk_target_field_id: field.fk_target_field_id || null,
+      display_name: isOverridden("display_name") ? field.display_name : "",
+      description: isOverridden("description")
+        ? (field.description ?? null)
+        : null,
+      semantic_type: isOverridden("semantic_type")
+        ? (field.semantic_type ?? null)
+        : null,
+      fk_target_field_id: isOverridden("fk_target_field_id")
+        ? field.fk_target_field_id || null
+        : null,
       visibility_type: field.visibility_type || "normal",
       should_index: shouldIndex,
       settings: field.settings,
@@ -160,17 +195,7 @@ function DatasetFieldMetadataSidebarInner({
       values.id = field.id;
     }
     return values;
-  }, [
-    field.display_name,
-    field.description,
-    field.semantic_type,
-    field.fk_target_field_id,
-    field.visibility_type,
-    field.settings,
-    field.id,
-    isNative,
-    shouldIndex,
-  ]);
+  }, [field, isNative, shouldIndex]);
 
   const [tab, setTab] = useState<DatasetFieldTab>(TAB.SETTINGS);
 
@@ -219,26 +244,45 @@ function DatasetFieldMetadataSidebarInner({
       [isLastField, handleFirstFieldFocus],
     );
 
-  const onFieldMetadataChangeDebounced = useMemo(
-    () => _.debounce(onFieldMetadataChange, 500),
+  const changeDisplayNameDebounced = useMemo(
+    () =>
+      _.debounce(
+        (display_name: string) => onFieldMetadataChange({ display_name }),
+        DEBOUNCE_MS,
+      ),
+    [onFieldMetadataChange],
+  );
+
+  const changeDescriptionDebounced = useMemo(
+    () =>
+      _.debounce(
+        (description: string) => onFieldMetadataChange({ description }),
+        DEBOUNCE_MS,
+      ),
     [onFieldMetadataChange],
   );
 
   const handleDisplayNameChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) =>
-      onFieldMetadataChangeDebounced({
-        display_name: e.target.value,
-      }),
-    [onFieldMetadataChangeDebounced],
+      changeDisplayNameDebounced(e.target.value),
+    [changeDisplayNameDebounced],
   );
+
+  const handleDisplayNameClear = useCallback(() => {
+    changeDisplayNameDebounced.cancel();
+    onFieldMetadataChange({ display_name: "" });
+  }, [changeDisplayNameDebounced, onFieldMetadataChange]);
 
   const handleDescriptionChange = useCallback(
     (e: ChangeEvent<HTMLTextAreaElement>) =>
-      onFieldMetadataChangeDebounced({
-        description: e.target.value,
-      }),
-    [onFieldMetadataChangeDebounced],
+      changeDescriptionDebounced(e.target.value),
+    [changeDescriptionDebounced],
   );
+
+  const handleDescriptionClear = useCallback(() => {
+    changeDescriptionDebounced.cancel();
+    onFieldMetadataChange({ description: "" });
+  }, [changeDescriptionDebounced, onFieldMetadataChange]);
 
   const handleSemanticTypeChange = useCallback(
     (value: string | null) =>
@@ -282,7 +326,7 @@ function DatasetFieldMetadataSidebarInner({
         enableReinitialize
         onSubmit={_.noop}
       >
-        {({ values: formFieldValues }) => {
+        {({ values: formFieldValues, setFieldValue }) => {
           return (
             <Form>
               <div className={DatasetFieldMetadataSidebarS.MainFormContainer}>
@@ -290,6 +334,18 @@ function DatasetFieldMetadataSidebarInner({
                   name="display_name"
                   onChange={handleDisplayNameChange}
                   label={t`Display name`}
+                  placeholder={originalField?.display_name ?? field.name}
+                  rightSection={
+                    formFieldValues.display_name && (
+                      <ClearFieldButton
+                        onClick={() => {
+                          setFieldValue("display_name", "");
+                          handleDisplayNameClear();
+                        }}
+                      />
+                    )
+                  }
+                  rightSectionPointerEvents="all"
                   tabIndex={EDITOR_TAB_INDEXES.ESSENTIAL_FORM_FIELD}
                   ref={displayNameInputRef}
                   mb="1.5rem"
@@ -314,6 +370,18 @@ function DatasetFieldMetadataSidebarInner({
                 <FormTextarea
                   name="description"
                   label={t`Description`}
+                  placeholder={originalField?.description ?? undefined}
+                  rightSection={
+                    formFieldValues.description && (
+                      <ClearFieldButton
+                        onClick={() => {
+                          setFieldValue("description", "");
+                          handleDescriptionClear();
+                        }}
+                      />
+                    )
+                  }
+                  rightSectionPointerEvents="all"
                   tabIndex={EDITOR_TAB_INDEXES.ESSENTIAL_FORM_FIELD}
                   mb="1.5rem"
                   onChange={handleDescriptionChange}
@@ -332,20 +400,22 @@ function DatasetFieldMetadataSidebarInner({
                 <Stack gap="sm" mb="1.5rem">
                   <DatasetFieldMetadataSemanticTypePicker
                     field={field}
+                    originalField={originalField}
                     tabIndex={EDITOR_TAB_INDEXES.ESSENTIAL_FORM_FIELD}
                     onChange={handleSemanticTypeChange}
                     onKeyDown={onLastEssentialFieldKeyDown}
                   />
-                  {isCurrency(formFieldValues) && (
+                  {isCurrency(field) && (
                     <DatasetFieldMetadataCurrencyPicker
                       onChange={handleFormattingSettingsChange}
                     />
                   )}
-                  {isFK(formFieldValues) && (
+                  {isFK(field) && (
                     <DatasetFieldMetadataFkTargetPicker
                       // a model always maps to a concrete database
                       databaseId={dataset.databaseId()!}
                       field={field}
+                      originalField={originalField}
                       onChange={handleFkTargetChange}
                     />
                   )}

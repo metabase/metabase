@@ -159,6 +159,8 @@ result_metadata:
   fk_target_field_id: null
   id: null
   name: text
+  overridden_properties:
+  - display_name
   visibility_type: null
 - name: text
 visualization_settings: {}

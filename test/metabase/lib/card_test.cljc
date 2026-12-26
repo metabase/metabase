@@ -2,7 +2,7 @@
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.set :as set]
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [are deftest is testing]]
    [medley.core :as m]
    [metabase.lib.breakout-test]
    [metabase.lib.card :as lib.card]
@@ -848,6 +848,83 @@
     (testing "non-native model does not override :id"
       (is (=? [{:id 100}]
               (lib.card/merge-model-metadata [result-col] [model-col]))))))
+
+(deftest ^:parallel merge-model-metadata-overridden-properties-test
+  (let [result-col {:lib/type       :metadata/column
+                    :name           "FOO"
+                    :base-type      :type/Integer
+                    :effective-type :type/Integer
+                    :display-name   "Foo"
+                    :description    "Fresh"
+                    :semantic-type  :type/Quantity
+                    :lib/source     :source/card
+                    :lib/card-id    1}
+        model-col  (assoc result-col :display-name "Custom Foo", :description "Stored", :semantic-type :type/Score)
+        merged     (fn [overridden options]
+                     (-> (lib.card/merge-model-metadata [result-col]
+                                                        [(cond-> model-col overridden (assoc :overridden-properties overridden))]
+                                                        options)
+                         first
+                         (select-keys [:display-name :description :semantic-type :overridden-properties])))]
+    (testing "the model's own query takes only the overridden properties and says which they are"
+      (are [overridden expected] (= expected (merged overridden {:own-model-query? true}))
+        [:display_name] {:display-name "Custom Foo", :description "Fresh", :semantic-type :type/Quantity
+                         :overridden-properties [:display_name]}
+        [:description]  {:display-name "Foo", :description "Stored", :semantic-type :type/Quantity
+                         :overridden-properties [:description]}
+        []              {:display-name "Foo", :description "Fresh", :semantic-type :type/Quantity
+                         :overridden-properties []}
+        nil             {:display-name "Custom Foo", :description "Stored", :semantic-type :type/Score}))
+    (testing "a query on the model takes its display name as well, and doesn't say what the model overrides"
+      (is (= {:display-name "Custom Foo", :description "Fresh", :semantic-type :type/Quantity}
+             (merged [] {}))))
+    (testing "a native model keeps the semantic type that its results gave"
+      (is (= {:display-name "Foo", :description "Fresh", :semantic-type :type/Score, :overridden-properties []}
+             (merged [] {:native-model? true, :own-model-query? true}))))
+    (testing "a column that the model has no metadata for overrides nothing if other columns say what they override"
+      (let [other-col (assoc model-col :name "BAR")]
+        (are [model-cols expected] (= expected
+                                      (map #(select-keys % [:display-name :overridden-properties])
+                                           (lib.card/merge-model-metadata [result-col] model-cols {:own-model-query? true})))
+          [(assoc other-col :overridden-properties [])] [{:display-name "Foo", :overridden-properties []}]
+          [other-col]                                   [{:display-name "Foo"}]
+          nil                                           [{:display-name "Foo"}])))))
+
+(deftest ^:parallel card-returned-columns-overridden-properties-test
+  (let [columns    (fn [overridden query]
+                     (let [mp (lib.tu/mock-metadata-provider
+                               (lib.tu/merged-mock-metadata-provider
+                                meta/metadata-provider
+                                {:fields [{:id (meta/id :venues :name), :description "Field description"}]})
+                               {:cards [{:id              1
+                                         :name            "Model"
+                                         :type            :model
+                                         :database-id     (meta/id)
+                                         :dataset-query   query
+                                         :result-metadata [(cond-> {:name         "NAME"
+                                                                    :id           (meta/id :venues :name)
+                                                                    :base_type    :type/Text
+                                                                    :display_name "Saved name"
+                                                                    :description  "Saved description"}
+                                                             overridden (assoc :overridden_properties overridden))]}]})]
+                       (map #(select-keys % [:display-name :description :overridden-properties])
+                            (lib.card/card-returned-columns mp (lib.metadata/card mp 1)))))
+        query      (lib.tu.macros/mbql-query venues)
+        saved      [{:display-name "Saved name", :description "Saved description"}]
+        from-field [{:display-name "Saved name", :description "Field description"}]]
+    (testing "a column takes from its Field what the user did not override"
+      (is (= from-field (columns [:display_name] query)))
+      (is (= from-field (columns [] query))))
+    (testing "and keeps what the user overrode, everything when the column doesn't say"
+      (is (= saved (columns [:display_name :description] query)))
+      (is (= saved (columns nil query))))
+    (testing "a query that reads another Card keeps the saved value, which can come from that Card"
+      (doseq [query [(lib.tu.macros/mbql-query nil {:source-table "card__2"})
+                     (lib.tu.macros/mbql-query venues
+                       {:joins [{:source-table "card__2", :alias "J", :condition [:= $id &J.venues.id]}]})]]
+        (is (= saved (columns [:display_name] query)))))
+    (testing "so does a native query"
+      (is (= saved (columns [:display_name] {:database (meta/id), :type :native, :native {:query "SELECT NAME FROM VENUES"}}))))))
 
 (deftest ^:parallel fallback-display-name-test
   (is (= "Question 42" (lib.card/fallback-display-name 42)))

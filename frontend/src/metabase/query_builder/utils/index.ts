@@ -7,6 +7,7 @@ import type { DraftQuestionBuilder } from "metabase/metadata-store";
 import type { DatasetEditorTab, QueryBuilderMode } from "metabase/redux/store";
 import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls";
+import { deepMerge } from "metabase/utils/deep-merge";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type {
@@ -14,6 +15,7 @@ import type {
   DatasetColumn,
   Field,
   NormalizedField,
+  OverridableColumnProperty,
 } from "metabase-types/api";
 
 interface GetPathNameFromQueryBuilderModeOptions {
@@ -206,7 +208,7 @@ export const isNavigationAllowed = ({
   return true;
 };
 
-const WRITABLE_MBQL_COLUMN_PROPERTIES = [
+const WRITABLE_MBQL_COLUMN_PROPERTIES: OverridableColumnProperty[] = [
   "display_name",
   "description",
   "semantic_type",
@@ -215,19 +217,156 @@ const WRITABLE_MBQL_COLUMN_PROPERTIES = [
   "settings",
 ];
 
-const WRITABLE_NATIVE_COLUMN_PROPERTIES = [
+const WRITABLE_NATIVE_COLUMN_PROPERTIES: OverridableColumnProperty[] = [
   "id",
   ...WRITABLE_MBQL_COLUMN_PROPERTIES,
 ];
+
+const getWritableColumnPropertyNames = (isNative: boolean) =>
+  isNative
+    ? WRITABLE_NATIVE_COLUMN_PROPERTIES
+    : WRITABLE_MBQL_COLUMN_PROPERTIES;
 
 export function getWritableColumnProperties(
   column: DatasetColumn | NormalizedField | Field,
   isNative: boolean,
 ) {
-  return _.pick(
-    column,
-    isNative
-      ? WRITABLE_NATIVE_COLUMN_PROPERTIES
-      : WRITABLE_MBQL_COLUMN_PROPERTIES,
+  return _.pick(column, getWritableColumnPropertyNames(isNative));
+}
+
+const isCleared = (value: unknown): boolean =>
+  value == null ||
+  value === "" ||
+  (_.isObject(value) && Object.values(value).every(isCleared));
+
+/**
+ * Returns the properties that a model column overrides once `changes` are
+ * applied: a changed property is added, and a cleared one is removed.
+ * `settings` is cleared once none of the overridden settings has a value.
+ * `storedColumn` is the column that the model has saved. Without one the
+ * column is new and overrides nothing. Returns `undefined` for a saved column
+ * that has no list, and so overrides everything, unless a property is cleared.
+ */
+export function getOverriddenProperties({
+  storedColumn,
+  changes = {},
+  isNative,
+}: {
+  storedColumn:
+    | Pick<DatasetColumn, "overridden_properties" | "settings">
+    | undefined;
+  changes?: Partial<Pick<Field, OverridableColumnProperty>>;
+  isNative: boolean;
+}): OverridableColumnProperty[] | undefined {
+  const writableProperties = getWritableColumnPropertyNames(isNative);
+  const overridden = storedColumn ? storedColumn.overridden_properties : [];
+  const overriddenSettings =
+    !overridden || overridden.includes("settings")
+      ? storedColumn?.settings
+      : undefined;
+  const newValues = {
+    ...changes,
+    settings: { ...overriddenSettings, ...changes.settings },
+  };
+  const [cleared, changed] = _.partition(
+    writableProperties.filter((property) => property in changes),
+    (property) => isCleared(newValues[property]),
   );
+  if (!overridden && cleared.length === 0) {
+    return undefined;
+  }
+  return _.difference(
+    _.union(overridden ?? writableProperties, changed),
+    cleared,
+  );
+}
+
+/** Whether the user overrode a property of a column of the model being edited. */
+export function isPropertyOverridden(
+  column: Pick<DatasetColumn, "overridden_properties">,
+  property: OverridableColumnProperty,
+): boolean {
+  return column.overridden_properties?.includes(property) ?? true;
+}
+
+/**
+ * Returns what to apply to a query result column of the model being edited:
+ * what its saved column overrides, then the unsaved `changes`. A property that
+ * the changes clear gets back the value of the result column. When the result
+ * columns don't have the original values, as `hasOriginalValues` says, the
+ * display name becomes the column name and other properties become empty.
+ */
+export function getModelColumnChanges({
+  storedColumn,
+  changes = {},
+  isNative,
+  hasOriginalValues,
+}: {
+  storedColumn: DatasetColumn | undefined;
+  changes: Partial<Field> | undefined;
+  isNative: boolean;
+  hasOriginalValues: boolean;
+}) {
+  const storedProperties = storedColumn
+    ? getWritableColumnProperties(storedColumn, isNative)
+    : {};
+  const overriddenProperties = getOverriddenProperties({
+    storedColumn,
+    changes,
+    isNative,
+  });
+  const overriddenValues = deepMerge<Partial<Field>>(
+    storedColumn?.overridden_properties
+      ? _.pick(storedProperties, storedColumn.overridden_properties)
+      : storedProperties,
+    changes,
+  );
+  if (!overriddenProperties) {
+    return overriddenValues;
+  }
+
+  const clearedProperties = _.difference(
+    getWritableColumnPropertyNames(isNative).filter(
+      (property) => property in changes,
+    ),
+    overriddenProperties,
+  );
+  return {
+    ..._.omit(overriddenValues, clearedProperties),
+    ...(!hasOriginalValues &&
+      Object.fromEntries(
+        clearedProperties.map((property) => [
+          property,
+          property === "display_name" ? storedColumn?.name : null,
+        ]),
+      )),
+    overridden_properties: overriddenProperties,
+  };
+}
+
+/**
+ * Returns the columns to save for a model. Results of a query that reads the
+ * model don't say what the model overrides, so that comes from `storedColumns`.
+ */
+export function getModelColumnsToSave({
+  columns,
+  storedColumns,
+  isNative,
+}: {
+  columns: DatasetColumn[];
+  storedColumns: DatasetColumn[];
+  isNative: boolean;
+}): DatasetColumn[] {
+  const storedColumnsByName = new Map(
+    storedColumns.map((column) => [column.name, column]),
+  );
+  return columns.map((column) => ({
+    ...column,
+    overridden_properties:
+      column.overridden_properties ??
+      getOverriddenProperties({
+        storedColumn: storedColumnsByName.get(column.name),
+        isNative,
+      }),
+  }));
 }

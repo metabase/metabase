@@ -383,6 +383,11 @@ function getHeaderCell(name: string) {
   return cell;
 }
 
+/** The value that applies: an overridden one, or the original as the placeholder */
+function getShownValue(input: HTMLElement) {
+  return input.getAttribute("value") || input.getAttribute("placeholder");
+}
+
 const MAX_HEADER_CLICK_ATTEMPTS = 3;
 
 /**
@@ -394,7 +399,7 @@ async function clickHeader(name: string) {
   await waitForHeaderCell(name);
   const isSelected = () => {
     const input = screen.queryByLabelText("Display name");
-    return input instanceof HTMLInputElement && input.value === name;
+    return input != null && getShownValue(input) === name;
   };
   for (
     let attempt = 0;
@@ -404,13 +409,13 @@ async function clickHeader(name: string) {
     await userEvent.click(within(getHeaderCell(name)).getByText(name));
   }
   await waitFor(() =>
-    expect(screen.getByLabelText("Display name")).toHaveValue(name),
+    expect(getShownValue(screen.getByLabelText("Display name"))).toBe(name),
   );
 }
 
 async function renameColumn(oldName: string, newName: string) {
   const input = await screen.findByLabelText("Display name");
-  await waitFor(() => expect(input).toHaveValue(oldName));
+  await waitFor(() => expect(getShownValue(input)).toBe(oldName));
   await userEvent.clear(input);
   await userEvent.type(input, newName);
   await userEvent.tab();
@@ -420,7 +425,7 @@ async function renameColumn(oldName: string, newName: string) {
 async function setColumnType(oldType: string, newType: string) {
   const sidebar = screen.getByTestId("sidebar-right");
   const input = within(sidebar).getByLabelText("Column type");
-  expect(input).toHaveValue(oldType);
+  expect(getShownValue(input)).toBe(oldType);
   await userEvent.click(input);
   const listbox = await screen.findByRole("listbox");
   await userEvent.click(within(listbox).getByText(newType));
@@ -545,9 +550,6 @@ async function setColumnName(oldName: string, newName: string) {
 
 async function verifyColumnName(name: string) {
   await clickHeader(name);
-  await waitFor(() =>
-    expect(screen.getByLabelText("Display name")).toHaveValue(name),
-  );
 }
 
 function getNotebookStep(type: string) {
@@ -1142,6 +1144,194 @@ describe("QueryBuilder - model editor", () => {
     });
   });
 
+  describe("overridden properties", () => {
+    const ORIGINAL_COLUMNS: DatasetColumn[] = ORDERS_COLUMNS.map((column) =>
+      column.name === "TOTAL"
+        ? { ...column, semantic_type: "type/Income" }
+        : column,
+    );
+
+    async function setupColumnsTab(total: Partial<DatasetColumn>) {
+      const model: Card = createMockCard({
+        ...ORDERS_MODEL,
+        id: 60,
+        result_metadata: ORIGINAL_COLUMNS.map((column) => ({
+          ...column,
+          ...(column.name === "TOTAL" ? total : { overridden_properties: [] }),
+        })),
+      });
+      setupModelServer({
+        card: model,
+        runQuery: () => createOrdersDataset(ORDERS_ROWS, ORIGINAL_COLUMNS),
+      });
+      await setup({
+        card: model,
+        initialRoute: `/model/${model.id}/columns`,
+      });
+      await waitForResponses();
+      return { model };
+    }
+
+    async function selectColumn(headerName: string) {
+      await waitForHeaderCell(headerName);
+      await userEvent.click(
+        within(getHeaderCell(headerName)).getByText(headerName),
+      );
+    }
+
+    function getSavedColumn(model: Card, name: string) {
+      const body = getCardPutBodies(model).at(-1);
+      const columns = isObject(body) ? body.result_metadata : undefined;
+      return Array.isArray(columns)
+        ? columns.filter(isObject).find((column) => column.name === name)
+        : undefined;
+    }
+
+    function getClearButton(label: string) {
+      const input = screen.getByLabelText(label);
+      // eslint-disable-next-line testing-library/no-node-access -- each field has a button named "Clear"
+      const wrapper = checkNotNull(input.parentElement);
+      return within(wrapper).getByLabelText("Clear");
+    }
+
+    it("runs the query of the model itself, to get the original values", async () => {
+      const { model } = await setupColumnsTab({ overridden_properties: [] });
+
+      expect(getFirstStage(getAdhocQueryBodies().at(-1))).toEqual(
+        expect.objectContaining({ "source-table": ORDERS_ID }),
+      );
+      expect(
+        fetchMock.callHistory.calls(`path:/api/card/${model.id}/query`),
+      ).toHaveLength(0);
+    });
+
+    it("shows original values as placeholders, and saves a changed property", async () => {
+      const { model } = await setupColumnsTab({ overridden_properties: [] });
+      await selectColumn("Total");
+
+      const displayName = await screen.findByPlaceholderText("Total");
+      expect(displayName).toHaveValue("");
+      expect(screen.getByLabelText("Description")).toHaveValue("");
+      expect(screen.getByLabelText("Description")).toHaveAttribute(
+        "placeholder",
+        "Total description",
+      );
+      expect(screen.getByLabelText("Column type")).toHaveValue("");
+      expect(screen.getByLabelText("Column type")).toHaveAttribute(
+        "placeholder",
+        "Income",
+      );
+
+      await userEvent.type(displayName, "Grand total");
+      await waitForHeaderCell("Grand total");
+      await clickSaveChanges();
+
+      expect(getSavedColumn(model, "TOTAL")).toEqual(
+        expect.objectContaining({
+          display_name: "Grand total",
+          description: "Total description",
+          overridden_properties: ["display_name"],
+        }),
+      );
+      expect(getSavedColumn(model, "TAX")).toEqual(
+        expect.objectContaining({ overridden_properties: [] }),
+      );
+    });
+
+    it("gets the original values back when overrides are cleared", async () => {
+      const { model } = await setupColumnsTab({
+        display_name: "Grand total",
+        description: "Custom",
+        semantic_type: "type/Cost",
+        overridden_properties: ["display_name", "description", "semantic_type"],
+      });
+      await selectColumn("Grand total");
+      const displayName = await screen.findByPlaceholderText("Total");
+      expect(displayName).toHaveValue("Grand total");
+      expect(screen.getByLabelText("Description")).toHaveValue("Custom");
+      expect(screen.getByLabelText("Column type")).toHaveValue("Cost");
+
+      await userEvent.click(getClearButton("Display name"));
+      await userEvent.click(getClearButton("Column type"));
+
+      await waitForHeaderCell("Total");
+      expect(displayName).toHaveValue("");
+      expect(screen.getByLabelText("Column type")).toHaveValue("");
+      expect(screen.getByLabelText("Column type")).toHaveAttribute(
+        "placeholder",
+        "Income",
+      );
+      await clickSaveChanges();
+
+      expect(getSavedColumn(model, "TOTAL")).toEqual(
+        expect.objectContaining({
+          display_name: "Total",
+          description: "Custom",
+          semantic_type: "type/Income",
+          overridden_properties: ["description"],
+        }),
+      );
+    });
+
+    it("does not bring back a name that was being typed when it was cleared", async () => {
+      await setupColumnsTab({
+        display_name: "Grand total",
+        overridden_properties: ["display_name"],
+      });
+      await selectColumn("Grand total");
+      const displayName = await screen.findByPlaceholderText("Total");
+      await waitFor(() => expect(displayName).toHaveValue("Grand total"));
+
+      await userEvent.type(displayName, "s");
+      await userEvent.click(getClearButton("Display name"));
+      await userEvent.type(screen.getByLabelText("Description"), "Sum");
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeEnabled(),
+      );
+      await waitForHeaderCell("Total");
+
+      expect(getHeaderNames()).not.toContain("Grand totals");
+      expect(displayName).toHaveValue("");
+    });
+
+    it("treats every property as overridden when a column has no list", async () => {
+      const { model } = await setupColumnsTab({
+        display_name: "Grand total",
+        description: "Custom",
+      });
+      await selectColumn("Grand total");
+      await waitFor(() =>
+        expect(screen.getByLabelText("Display name")).toHaveValue(
+          "Grand total",
+        ),
+      );
+      expect(screen.getByLabelText("Description")).toHaveValue("Custom");
+
+      await userEvent.click(getClearButton("Description"));
+      await waitFor(() =>
+        expect(screen.getByLabelText("Description")).toHaveValue(""),
+      );
+      await clickSaveChanges();
+
+      const savedColumn = getSavedColumn(model, "TOTAL");
+      expect(savedColumn).toEqual(
+        expect.objectContaining({
+          display_name: "Grand total",
+          description: "Total description",
+        }),
+      );
+      expect(savedColumn?.overridden_properties).toEqual([
+        "display_name",
+        "semantic_type",
+        "fk_target_field_id",
+        "visibility_type",
+        "settings",
+      ]);
+    });
+  });
+
   describe("new model", () => {
     it("allows browser history navigation between tabs (metabase#34514, metabase#45787)", async () => {
       setupAdhocQueryEndpoint((call) => runOrdersQuery(parseBody(call)));
@@ -1159,7 +1349,8 @@ describe("QueryBuilder - model editor", () => {
       expect(getAdhocQueryBodies()).toHaveLength(1);
 
       await userEvent.click(screen.getByTestId("editor-tabs-columns-name"));
-      expect(await screen.findByLabelText("Description")).toHaveValue(
+      expect(await screen.findByLabelText("Description")).toHaveAttribute(
+        "placeholder",
         "ID description",
       );
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();

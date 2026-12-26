@@ -8,5 +8,9 @@ display:
   unexpected: true
 dataset_query:
   unexpected: true
+result_metadata:
+- name: text
+  overridden_properties:
+  - unexpected
 serdes/meta:
 - model: Card

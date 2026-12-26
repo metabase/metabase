@@ -72,6 +72,18 @@
                                     "type"                    "internal"
                                     "human_readable_field_id" nil}]})
 
+(deftest ^:parallel parse-card-overridden-properties-test
+  (let [metadata #js {"questions" #js {"1" #js {"id"              1
+                                                "name"            "Model"
+                                                "type"            "model"
+                                                "result_metadata" #js [#js {"name"                  "NAME"
+                                                                            "display_name"          "Venue"
+                                                                            "base_type"             "type/Text"
+                                                                            "overridden_properties" #js ["display_name"]}]}}}]
+    (is (= [[:display_name]]
+           (map :overridden-properties
+                (:result-metadata (lib.metadata/card (lib.js.metadata/metadata-provider 1 metadata) 1)))))))
+
 (deftest ^:parallel parse-field-with-internal-remap-test
   (let [metadata          #js {:fields #js {"33" mock-field-metadata-with-internal-remap}}
         metadata-provider (lib.js.metadata/metadata-provider 1 metadata)]

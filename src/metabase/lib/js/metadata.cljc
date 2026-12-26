@@ -350,6 +350,7 @@
       :inherited-temporal-unit          (keyword v)
       :semantic-type                    (keyword v)
       :visibility-type                  (keyword v)
+      :overridden-properties            (some->> v (perf/mapv keyword))
       :id                               (parse-field-id v)
       :lib/external-remap               (parse-external-remap v)
       :lib/internal-remap               (parse-internal-remap v)

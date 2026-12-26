@@ -1378,6 +1378,52 @@
               (is (= 1
                      @called)))))))))
 
+(deftest model-overridden-properties-test
+  (mt/with-temp-copy-of-db
+    (mt/with-model-cleanup [:model/Card]
+      (let [mp             (mt/metadata-provider)
+            query          (lib/limit (lib/query mp (lib.metadata/table mp (mt/id :venues))) 1)
+            name-column    (fn [columns]
+                             (select-keys (u/seek #(= (:name %) "NAME") columns)
+                                          [:display_name :description :overridden_properties]))
+            {:keys [id result_metadata]}
+            (mt/user-http-request :crowberto :post 200 "card"
+                                  (assoc (card-with-name-and-query (mt/random-name) query) :type "model"))
+            stored         #(name-column (t2/select-one-fn :result_metadata :model/Card :id id))
+            save-name!     (fn [changes]
+                             (mt/user-http-request :crowberto :put 200 (str "card/" id)
+                                                   {:dataset_query   query
+                                                    :result_metadata (for [column result_metadata]
+                                                                       (cond-> column
+                                                                         (= (:name column) "NAME") (merge changes)))}))
+            run-model!     #(mt/user-http-request :crowberto :post 202 (format "card/%d/query" id))
+            on-model       (fn []
+                             (let [mp (mt/metadata-provider)]
+                               (-> (mt/user-http-request :crowberto :post 202 "dataset"
+                                                         (lib/query mp (lib.metadata/card mp id)))
+                                   (get-in [:data :cols])
+                                   name-column)))]
+        (testing "a model that is saved without the lists doesn't get them"
+          (is (not-any? :overridden_properties result_metadata)))
+        (save-name! {:display_name "Venue", :overridden_properties ["display_name"]})
+        (t2/update! :model/Field :id (mt/id :venues :name) {:description "New description"})
+        (testing "a query on the model has the overridden name and the current description of the Field"
+          (is (= {:display_name "Venue", :description "New description"} (on-model))))
+        (testing "a run of the model stores both"
+          (run-model!)
+          (is (= {:display_name "Venue", :description "New description", :overridden_properties [:display_name]}
+                 (stored))))
+        (testing "a run of the model restores a property that is no longer overridden"
+          (save-name! {:display_name "Venue", :overridden_properties []})
+          (run-model!)
+          (is (= {:display_name "Name", :description "New description", :overridden_properties []}
+                 (stored))))
+        (testing "a column that doesn't say overrides everything"
+          (save-name! {:display_name "Venue", :description "Old description", :overridden_properties nil})
+          (run-model!)
+          (is (=? {:display_name "Venue", :description "Old description"}
+                  (stored))))))))
+
 (deftest save-card-metadata-asynchronously-test
   (testing "POST and PUT /api/card save result metadata that is not ready within the sync wait once it is computed"
     (let [orig    (mt/original-fn #'card.metadata/legacy-result-metadata-future)

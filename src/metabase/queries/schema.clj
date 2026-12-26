@@ -54,7 +54,8 @@
    [:semantic_type           {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
    [:fk_target_field_id      {:optional true} [:maybe ::lib.schema.id/field]]
    [:settings                {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
-   [:visibility_type         {:optional true} [:maybe ::lib.schema.metadata/column.visibility-type]]])
+   [:visibility_type         {:optional true} [:maybe ::lib.schema.metadata/column.visibility-type]]
+   [:overridden_properties   {:optional true} [:maybe ::lib.schema.metadata/column.overridden-properties]]])
 
 (mr/def ::external-result-metadata
   "The columns a Card exports: those of a model with the keys a user can override, and those of a native query or an

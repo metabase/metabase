@@ -27,6 +27,7 @@ import {
 } from "../store/actions";
 import {
   getAllNativeEditorSelectedText,
+  getCanEditorRunAdHoc,
   getCard,
   getFirstQueryResult,
   getIsResultDirty,
@@ -170,7 +171,9 @@ export const runQuestionQuery = ({
       dispatch,
       signal: cancelQueryController.signal,
       ignoreCache: ignoreCache,
-      isDirty: isQueryDirty,
+      // a saved model runs with its overrides applied, and the editor needs
+      // to know what they override
+      isDirty: isQueryDirty || getCanEditorRunAdHoc(getState()),
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
       .catch((error) => {

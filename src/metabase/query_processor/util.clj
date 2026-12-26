@@ -1,6 +1,6 @@
 (ns metabase.query-processor.util
   "Utility functions used by the global query processor and middleware functions."
-  (:refer-clojure :exclude [select-keys get-in])
+  (:refer-clojure :exclude [select-keys some get-in])
   (:require
    [buddy.core.codecs :as codecs]
    [clojure.string :as str]
@@ -11,7 +11,7 @@
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [select-keys get-in]]
+   [metabase.util.performance :refer [select-keys some get-in]]
    [potemkin :as p]))
 
 (set! *warn-on-reflection* true)
@@ -118,16 +118,22 @@
   Ensure that saved metadata from datasets or source queries can remain in the results metadata. We always recompute
   metadata in general, so need to blend the saved metadata on top of the computed metadata. First argument should be
   the metadata from a run from the query, and `old-metadata` should be the metadata from the database we wish to
-  ensure survives."
+  ensure survives.
+
+  An old column with `:overridden_properties` gives only those. If there is one, a new column without an old one
+  overrides nothing."
   {:deprecated "0.57.0"}
   [new-metadata old-metadata]
   ;; deprecated fn using its own deprecated helper; both leave together
   #_{:clj-kondo/ignore [:deprecated-var]}
-  (map (fn [new-col old-col]
-         (cond-> new-col
-           old-col (merge (select-keys old-col preserved-keys))))
-       new-metadata
-       (lib/match-returned-columns old-metadata new-metadata)))
+  (let [mark-new-cols? (some :overridden_properties old-metadata)]
+    (map (fn [new-col {:keys [overridden_properties] :as old-col}]
+           (cond
+             (nil? old-col)        (cond-> new-col mark-new-cols? (assoc :overridden_properties []))
+             overridden_properties (merge new-col (select-keys old-col (conj overridden_properties :overridden_properties)))
+             :else                 (merge new-col (select-keys old-col preserved-keys))))
+         new-metadata
+         (lib/match-returned-columns old-metadata new-metadata))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *execute-async?*

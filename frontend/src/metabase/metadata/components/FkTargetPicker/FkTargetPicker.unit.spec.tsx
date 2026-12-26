@@ -46,6 +46,8 @@ interface SetupOpts {
   value?: FieldId | null;
   disabled?: boolean;
   isLoading?: boolean;
+  inheritedValue?: FieldId | null;
+  clearable?: boolean;
 }
 
 function setup({
@@ -54,6 +56,8 @@ function setup({
   value = null,
   disabled,
   isLoading,
+  inheritedValue,
+  clearable,
 }: SetupOpts = {}) {
   const onChange = jest.fn();
 
@@ -64,6 +68,8 @@ function setup({
       value={value}
       disabled={disabled}
       isLoading={isLoading}
+      inheritedValue={inheritedValue}
+      clearable={clearable}
       onChange={onChange}
     />,
   );
@@ -204,6 +210,21 @@ describe("FkTargetPicker", () => {
     setup({ idFields: [], disabled: false });
 
     expect(screen.getByPlaceholderText("No key available")).toBeDisabled();
+  });
+
+  it("calls onChange with null when cleared", async () => {
+    const { onChange } = setup({ value: ID_FIELD_1.id, clearable: true });
+
+    await userEvent.click(screen.getByLabelText("Clear"));
+    expect(onChange).toHaveBeenCalledWith(null);
+  });
+
+  it("shows the inherited target as the placeholder", () => {
+    setup({ inheritedValue: ID_FIELD_2.id });
+
+    expect(screen.getByPlaceholderText("Other.Table 2 → Field B")).toHaveValue(
+      "",
+    );
   });
 
   it("should be disabled when disabled by the caller", () => {

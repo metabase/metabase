@@ -121,6 +121,19 @@
                 :database_type "INTEGER"}]
               ((get-method driver/query-result-metadata :default) :h2 query))))))
 
+(deftest ^:parallel combine-metadata-overridden-properties-test
+  (testing "an old column gives only the properties that it says are overridden, and a new column overrides nothing"
+    (is (= [{:name "A", :display_name "Custom", :description "Fresh", :overridden_properties [:display_name]}
+            {:name "B", :display_name "B", :overridden_properties []}]
+           ;; the deprecated combine-metadata is itself under test
+           #_{:clj-kondo/ignore [:deprecated-var]}
+           (qp.util/combine-metadata [{:name "A", :display_name "A", :description "Fresh"}
+                                      {:name "B", :display_name "B"}]
+                                     [{:name                  "A"
+                                       :display_name          "Custom"
+                                       :description           "Stored"
+                                       :overridden_properties [:display_name]}])))))
+
 (deftest ^:parallel combine-metadata-test
   ;; the deprecated combine-metadata is itself under test
   #_{:clj-kondo/ignore [:deprecated-var]}

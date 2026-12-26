@@ -14,6 +14,7 @@
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.performance :refer [empty? get-in]]))
 
@@ -310,6 +311,19 @@
 (mr/def ::column.visibility-type
   (into [:enum {:decode/normalize keyword}] column-visibility-types))
 
+;;; The properties go by their names in `result_metadata`, in snake_case, in Lib-style columns as well.
+(mr/def ::column.overridable-property
+  "A property of a model column that a user can override."
+  [:enum
+   {:decode/normalize (fn [x]
+                        (cond-> x
+                          (or (string? x) (keyword? x)) (-> u/->snake_case_en keyword)))}
+   :id :description :display_name :semantic_type :fk_target_field_id :settings :visibility_type])
+
+(mr/def ::column.overridden-properties
+  "The properties of a model column that a user overrode. A column without this key counts as overriding all of them."
+  [:sequential [:ref ::column.overridable-property]])
+
 (def column-data-sensitivity-types
   "Possible values for column `:data-sensitivity`, most severe first. The order is the precedence an automated
   classifier uses when several categories match a single column. `nil` means the column has never been scanned or
@@ -413,6 +427,8 @@
    [:database-type  {:optional true} [:maybe :string]]
    [:active         {:optional true} :boolean]
    [:visibility-type {:optional true} [:maybe ::column.visibility-type]]
+   ;; only on the columns that a model stores and that its own query returns, never on those of a query that reads it
+   [:overridden-properties {:optional true} [:maybe [:ref ::column.overridden-properties]]]
    [:data-sensitivity {:optional true} [:maybe ::column.data-sensitivity]]
    ;; if this is a field from another table (implicit join), this is the field in the current table that should be
    ;; used to perform the implicit join. e.g. if current table is `VENUES` and this field is `CATEGORIES.ID`, then the

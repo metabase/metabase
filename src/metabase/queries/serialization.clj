@@ -62,9 +62,12 @@
   (= (keyword (:type card)) :model))
 
 (defn- model-override-keys
-  "The keys of a model's result metadata columns that a user can override, which export keeps for models."
-  []
-  (into #{:name} (map u/->snake_case_en) (lib/model-preserved-keys false)))
+  "The keys that export keeps of `column`, a result metadata column of a model: those that the user overrode, or all
+  that a user can override when the column does not say."
+  [{:keys [overridden_properties]}]
+  (into #{:name :overridden_properties}
+        (or overridden_properties
+            (map u/->snake_case_en (lib/model-preserved-keys false)))))
 
 (defn- without-card-table-id
   "`column` without a `:table_id` that stands for a Card, as `card__<id>` does, instead of a Table."
@@ -86,7 +89,7 @@
       (mapv (fn [column]
               (-> (select-keys column [:name :base_type :effective_type :field_ref :database_type :display_name
                                        :semantic_type :description :visibility_type :settings :fk_target_field_id
-                                       :id :table_id])
+                                       :id :table_id :overridden_properties])
                   without-card-table-id
                   (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                   (m/update-existing :id field)
@@ -96,7 +99,7 @@
 
       (model-card? card)
       (mapv (fn [column]
-              (-> (select-keys column (model-override-keys))
+              (-> (select-keys column (model-override-keys column))
                   (m/update-existing :fk_target_field_id field)
                   (m/update-existing :id field)))
             result_metadata)
@@ -252,12 +255,11 @@
   "Whether each column of `metadata`, the exported overrides of a model, matches the column of `stored` metadata at
   its position in the keys a user can override."
   [metadata stored]
-  (let [ks (model-override-keys)]
-    (and (= (count metadata) (count stored))
-         (every? true? (map (fn [column stored-column]
-                              (let [column (select-keys column ks)]
-                                (= column (select-keys stored-column (keys column)))))
-                            metadata stored)))))
+  (and (= (count metadata) (count stored))
+       (every? true? (map (fn [column stored-column]
+                            (let [column (select-keys column (model-override-keys column))]
+                              (= column (select-keys stored-column (conj (keys column) :overridden_properties)))))
+                          metadata stored))))
 
 (defn- with-model-metadata
   "The imported `row` of a Card that writes a model, without the exported overrides of its metadata when the `local`
@@ -277,7 +279,7 @@
       row
 
       :else
-      (let [overrides (mapv #(select-keys % (model-override-keys)) metadata)]
+      (let [overrides (mapv #(select-keys % (model-override-keys %)) metadata)]
         (assoc row :result_metadata
                (or (card.metadata/infer-metadata-with-model-overrides query (assoc row :result_metadata overrides))
                    metadata))))))

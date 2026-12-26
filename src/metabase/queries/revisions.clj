@@ -8,7 +8,7 @@
   "The overrides that a user can set in the columns of `metadata` that `other` has too, by column name."
   [metadata other]
   (let [names (into #{} (map :name) other)
-        keys* (into #{:name} (map u/->snake_case_en) (lib/model-preserved-keys false))]
+        keys* (into #{:name :overridden_properties} (map u/->snake_case_en) (lib/model-preserved-keys false))]
     (into {}
           (comp (filter (comp names :name))
                 (map (juxt :name #(select-keys % keys*))))

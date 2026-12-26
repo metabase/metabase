@@ -46,6 +46,15 @@ export type AggregationType =
   | "median"
   | "stddev";
 
+export type OverridableColumnProperty =
+  | "id"
+  | "display_name"
+  | "description"
+  | "semantic_type"
+  | "fk_target_field_id"
+  | "visibility_type"
+  | "settings";
+
 export interface DatasetColumn {
   id?: FieldId;
   name: string;
@@ -84,6 +93,8 @@ export interface DatasetColumn {
   // model with customized metadata
   fk_target_field_id?: FieldId | null;
   should_index?: boolean;
+  /** A model column without this list overrides every property. */
+  overridden_properties?: OverridableColumnProperty[] | null;
 
   remapping?: Map<RowValue, RowValue>;
 }

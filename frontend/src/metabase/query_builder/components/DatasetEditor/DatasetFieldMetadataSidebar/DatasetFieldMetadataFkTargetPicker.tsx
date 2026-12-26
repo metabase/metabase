@@ -8,12 +8,14 @@ import type { DatabaseId, DatasetColumn, FieldId } from "metabase-types/api";
 interface Props {
   databaseId: DatabaseId;
   field: DatasetColumn;
+  originalField: DatasetColumn | undefined;
   onChange: (value: FieldId | null) => void;
 }
 
 export const DatasetFieldMetadataFkTargetPicker = ({
   databaseId,
   field,
+  originalField,
   onChange,
 }: Props) => {
   const [formField, _meta, { setValue }] = useField("fk_target_field_id");
@@ -28,12 +30,14 @@ export const DatasetFieldMetadataFkTargetPicker = ({
 
   return (
     <FkTargetPicker
+      clearable
       comboboxProps={{
         width: 300,
       }}
       field={field}
       fw="bold"
       idFields={idFields}
+      inheritedValue={originalField?.fk_target_field_id ?? null}
       value={formField.value}
       onChange={handleChange}
     />

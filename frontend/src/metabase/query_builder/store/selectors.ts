@@ -61,7 +61,7 @@ import type {
 import type { DeepPartial } from "metabase-types/utils/types";
 
 import { cleanIndexFlags } from "../model-indexes/actions";
-import { getWritableColumnProperties } from "../utils";
+import { getModelColumnChanges, getModelColumnsToSave } from "../utils";
 import { isLegacyTimelineEventsSource } from "../utils/timeline-events";
 import {
   getQuestionWithDefaultVisualizationSettings,
@@ -266,36 +266,81 @@ export const getIsNative = createSelector([getQuestion], (question) =>
   question ? Lib.queryDisplayInfo(question.query()).isNative : false,
 );
 
-const getCardResultMetadata = createSelector(
-  [getCard],
-  (card) => card?.result_metadata,
+/**
+ * Whether a model is being edited by a user who can run its query directly,
+ * which gives results that the model's overrides are not applied to.
+ */
+export const getCanEditorRunAdHoc = createSelector(
+  [getQuestion, getQueryBuilderMode],
+  (question, queryBuilderMode) =>
+    queryBuilderMode === "dataset" &&
+    question?.type() === "model" &&
+    Lib.queryDisplayInfo(question.query()).isEditable,
 );
 
-const getModelMetadataDiff = createSelector(
-  [getCardResultMetadata, getMetadataDiff, getQueryBuilderMode, getIsNative],
-  (resultMetadata, metadataDiff, queryBuilderMode, isNative) => {
-    if (!resultMetadata || queryBuilderMode !== "dataset") {
-      return metadataDiff;
+/**
+ * The columns that the model being edited has saved. They come from the
+ * original card, because a completed query run replaces those of the card.
+ */
+const getSavedModelColumns = createSelector(
+  [getOriginalCard],
+  (card): DatasetColumn[] =>
+    card?.type === "model" ? (card.result_metadata ?? []) : [],
+);
+
+const getColumnChangesByName = createSelector(
+  [
+    getSavedModelColumns,
+    getMetadataDiff,
+    getQueryBuilderMode,
+    getIsNative,
+    getCanEditorRunAdHoc,
+  ],
+  (
+    savedColumns,
+    metadataDiff,
+    queryBuilderMode,
+    isNative,
+    hasOriginalValues,
+  ) => {
+    if (queryBuilderMode !== "dataset") {
+      return (name: string) => metadataDiff[name];
     }
 
-    return {
-      ...metadataDiff,
-      ...Object.fromEntries(
-        resultMetadata.map((column) => [
-          column.name,
-          {
-            ...getWritableColumnProperties(column, isNative),
-            ...metadataDiff[column.name],
-          },
-        ]),
-      ),
-    };
+    const storedColumns = new Map(
+      savedColumns.map((column) => [column.name, column]),
+    );
+    return (name: string) =>
+      getModelColumnChanges({
+        storedColumn: storedColumns.get(name),
+        changes: metadataDiff[name],
+        isNative,
+        hasOriginalValues,
+      });
   },
 );
 
+/**
+ * Returns the column of the model being edited as its query returns it, without
+ * the model's overrides. `undefined` for a user who can't run the query directly.
+ */
+export const getOriginalModelColumn = createSelector(
+  [
+    getRawQueryResults,
+    getCanEditorRunAdHoc,
+    (_state: QueryBuilderStoreState, columnName: string) => columnName,
+  ],
+  (queryResults, hasOriginalValues, columnName) =>
+    hasOriginalValues
+      ? queryResults?.[0]?.data?.results_metadata?.columns.find(
+          (column) => column.name === columnName,
+        )
+      : undefined,
+);
+
 export const getQueryResults = createSelector(
-  [getRawQueryResults, getModelMetadataDiff],
-  (queryResults, metadataDiff): Dataset[] | null => {
+  [getRawQueryResults, getColumnChangesByName],
+  (queryResults, getColumnChanges): Dataset[] | null => {
     if (!Array.isArray(queryResults) || !queryResults.length) {
       return null;
     }
@@ -307,7 +352,7 @@ export const getQueryResults = createSelector(
     const { cols, results_metadata } = result.data;
 
     function applyMetadataDiff<T extends DatasetColumn | Field>(column: T): T {
-      const columnDiff = metadataDiff[column.name];
+      const columnDiff = getColumnChanges(column.name);
       if (!columnDiff) {
         return column;
       }
@@ -1169,11 +1214,18 @@ export const getSubmittableQuestion = (
     ? getVisualizationTransformed(extractRemappings(rawSeries)).series
     : null;
 
-  const resultsMetadata = getResultsMetadata(state);
+  let resultsMetadata = getResultsMetadata(state);
   const isResultDirty = getIsResultDirty(state);
 
   if (question.type() === "model" && resultsMetadata) {
-    resultsMetadata.columns = cleanIndexFlags(resultsMetadata.columns);
+    resultsMetadata = {
+      ...resultsMetadata,
+      columns: getModelColumnsToSave({
+        columns: cleanIndexFlags(resultsMetadata.columns),
+        storedColumns: getSavedModelColumns(state),
+        isNative: Lib.queryDisplayInfo(question.query()).isNative,
+      }),
+    };
   }
 
   let submittableQuestion = question;

@@ -16,6 +16,9 @@ dataset_query:
 result_metadata:
 - display_name: ID
   name: ID
+  overridden_properties:
+  - display_name
+  - visibility_type
   visibility_type: normal
 visualization_settings: {}
 serdes/meta:
