@@ -13,6 +13,8 @@
    [org.corfield.log4j2-conflict-handler :refer [log4j2-conflict-handler]])
   (:import
    (java.io File)
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)
    (java.util.jar Manifest)))
 
 (set! *warn-on-reflection* true)
@@ -65,21 +67,39 @@
     (delete! class-dir)
     (delete! uberjar-filename)))
 
-;; this topo sort order stuff is required for stuff to work correctly... I copied it from my Cloverage PR
-;; https://github.com/cloverage/cloverage/pull/303
 (defn- dependencies-graph
-  "Return a `clojure.tools.namespace` dependency graph of namespaces named by `ns-symbol`."
+  "Return a `clojure.tools.namespace` dependency graph of namespaces in `ns-decls`."
   [ns-decls]
-  (reduce
-   (fn [graph ns-decl]
-     (let [ns-symbol (ns.parse/name-from-ns-decl ns-decl)]
-       (reduce
-        (fn [graph dep]
-          (ns.deps/depend graph ns-symbol dep))
-        graph
-        (ns.parse/deps-from-ns-decl ns-decl))))
-   (ns.deps/graph)
-   ns-decls))
+  ;; Build adjacency maps directly in O(V + E). Calling `ns.deps/depend` per edge runs a full transitive cycle check
+  ;; on every insertion (O(E^2)), taking ~80-125s on CI. Multi-node cycles are checked once after `ns.deps/topo-sort`.
+  (let [[dependencies dependents]
+        (reduce (fn [acc ns-decl]
+                  (let [ns-symbol (ns.parse/name-from-ns-decl ns-decl)]
+                    (reduce (fn [[deps rdeps] dep]
+                              (when (= ns-symbol dep)
+                                (throw (ex-info (str "Circular dependency on " (pr-str ns-symbol))
+                                                {:reason     ::ns.deps/circular-dependency
+                                                 :node       ns-symbol
+                                                 :dependency dep})))
+                              [(update deps ns-symbol (fnil conj #{}) dep)
+                               (update rdeps dep (fnil conj #{}) ns-symbol)])
+                            acc
+                            (ns.parse/deps-from-ns-decl ns-decl))))
+                [{} {}]
+                ns-decls)]
+    (ns.deps/->MapDependencyGraph dependencies dependents)))
+
+(defn- topo-sorted-namespaces [ns-decls]
+  (let [ns-symbols (into #{} (map ns.parse/name-from-ns-decl) ns-decls)
+        graph      (dependencies-graph ns-decls)
+        topo       (ns.deps/topo-sort graph)]
+    (when-let [cyclic (seq (remove (set topo) (ns.deps/nodes graph)))]
+      (throw (ex-info (str "Circular dependency involving: " (str/join ", " (sort cyclic)))
+                      {:reason ::ns.deps/circular-dependency
+                       :nodes  (set cyclic)})))
+    (let [sorted  (filter ns-symbols topo)
+          orphans (remove (set sorted) ns-symbols)]
+      (concat orphans sorted))))
 
 (def ^:private drivers-excluded-from-aot
   "Drivers whose JDBC dependencies are not bundled due to licensing restrictions (users must supply the JDBC driver JAR
@@ -103,15 +123,45 @@
                                (mapcat ns.find/find-ns-decls-in-dir))
                          (all-paths basis))
         ns-symbols (into #{} (map ns.parse/name-from-ns-decl) ns-decls)
-        sorted     (->> (dependencies-graph ns-decls)
-                        ns.deps/topo-sort
-                        (filter ns-symbols))
-        orphans    (remove (set sorted) ns-symbols)
-        all        (concat orphans sorted (all-drivers))]
+        all        (concat (topo-sorted-namespaces ns-decls) (all-drivers))]
     (assert (contains? (set all) 'metabase.core.bootstrap))
     (when (contains? ns-symbols 'metabase-enterprise.core.dummy-namespace)
       (assert (contains? (set all) 'metabase-enterprise.core.dummy-namespace)))
     all))
+
+(defn- compile-clj-direct!
+  "AOT-compile `ns-compile` directly into `target-class-dir` in a child JVM."
+  [{:keys [basis ns-compile out-file err-file], target-class-dir :class-dir}]
+  ;; Writing straight to `target-class-dir` skips `b/compile-clj`'s temp-dir copy and delete of ~100k `.class` files.
+  ;; ParallelGC outperforms G1GC on this batch AOT workload.
+  (let [^File class-dir-file (doto (b/resolve-path target-class-dir) .mkdirs)
+        class-dir-path       (.getCanonicalPath class-dir-file)
+        ^File work-dir       (.toFile (Files/createTempDirectory "compile-metabase-" (make-array FileAttribute 0)))
+        ^File nses-file      (io/file work-dir "nses.edn")
+        ^File script-file    (io/file work-dir "compile.clj")]
+    (try
+      (spit nses-file (pr-str (vec ns-compile)))
+      (spit script-file
+            (format (str "(require '[clojure.edn :as edn])\n"
+                         "(binding [*compile-path* %s]\n"
+                         "  (doseq [ns-sym (edn/read-string (slurp %s))]\n"
+                         "    (compile ns-sym)))\n"
+                         "(System/exit 0)\n")
+                    (pr-str class-dir-path)
+                    (pr-str (.getCanonicalPath nses-file))))
+      (let [cmd            (b/java-command {:basis     basis
+                                            :cp        [class-dir-path]
+                                            :java-opts ["-XX:+UseParallelGC"]
+                                            :main      'clojure.main
+                                            :main-args [(.getCanonicalPath script-file)]})
+            {:keys [exit]} (b/process (cond-> cmd
+                                        out-file (assoc :out :write, :out-file out-file)
+                                        err-file (assoc :err :write, :err-file err-file)))]
+        (when-not (zero? exit)
+          (throw (ex-info (format "Clojure compilation failed with exit code %d" exit)
+                          {:exit exit, :class-dir class-dir-path}))))
+      (finally
+        (b/delete {:path (.getPath work-dir)})))))
 
 (defn- compile-sources!
   "AOT-compile the sources in `basis`. The compiler runs in a child JVM; pass `:out-file` and `:err-file` to write its
@@ -123,12 +173,11 @@
           ns-decls (u/step "Determine compilation order for Metabase files"
                      (metabase-namespaces-in-topo-order basis))]
       (with-duration-ms [duration-ms]
-        (b/compile-clj (cond-> {:basis      basis
-                                :src-dirs   paths
-                                :class-dir  class-dir
-                                :ns-compile ns-decls}
-                         out-file (assoc :out :write, :out-file out-file)
-                         err-file (assoc :err :write, :err-file err-file)))
+        (compile-clj-direct! {:basis      basis
+                              :class-dir  class-dir
+                              :ns-compile ns-decls
+                              :out-file   out-file
+                              :err-file   err-file})
         (u/announce "Finished compilation in %.1f seconds." (/ duration-ms 1000.0))))))
 
 (def ^:private resource-ignore-patterns
