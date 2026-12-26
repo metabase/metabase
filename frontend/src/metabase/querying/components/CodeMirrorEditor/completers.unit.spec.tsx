@@ -1,5 +1,6 @@
 import {
   CompletionContext,
+  type CompletionResult,
   type CompletionSource,
 } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
@@ -9,6 +10,7 @@ import {
   setupDatabaseAutocompleteSuggestionsEndpoint,
   setupDatabaseCardAutocompleteSuggestionsEndpoint,
   setupDatabaseCardColumnAutocompleteSuggestionsEndpoint,
+  setupDatabaseCardColumnAutocompleteSuggestionsErrorEndpoint,
   setupNativeQuerySnippetEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -83,6 +85,14 @@ function completer(
   };
 }
 
+function isValidForText(result: CompletionResult | null, text: string) {
+  const validFor = result?.validFor;
+  if (typeof validFor !== "function") {
+    throw new Error("The completion result has no validFor function");
+  }
+  return validFor(text, 0, text.length, EditorState.create({ doc: text }));
+}
+
 describe("useSchemaCompletion", () => {
   const DATABASE_ID = 1;
   const MOCK_RESULTS = [
@@ -98,15 +108,17 @@ describe("useSchemaCompletion", () => {
     }),
   ];
 
+  type SetupOpts = {
+    databaseId?: number;
+    matchStyle?: AutocompleteMatchStyle;
+    results?: AutocompleteSuggestion[];
+  };
+
   function setup({
     databaseId = DATABASE_ID,
     matchStyle = "prefix",
     results = MOCK_RESULTS,
-  }: {
-    databaseId?: number;
-    matchStyle?: AutocompleteMatchStyle;
-    results?: AutocompleteSuggestion[];
-  }) {
+  }: SetupOpts) {
     const state = createMockState({
       settings: mockSettings({
         "native-query-autocomplete-match-style": matchStyle,
@@ -307,6 +319,23 @@ describe("useSchemaCompletion", () => {
     },
   );
 
+  it.each([
+    { count: 49, isValid: true },
+    { count: 50, isValid: false },
+  ])(
+    "should request tables and fields again for the next letter only when the list is full: $count suggestions",
+    async ({ count, isValid }) => {
+      const { complete } = setup({
+        results: Array.from({ length: count }, (_, index) =>
+          createMockFieldAutocompleteSuggestion({ name: `SEAT_${index}` }),
+        ),
+      });
+      const result = await complete("SELECT SE|");
+
+      expect(isValidForText(result, "SEA")).toBe(isValid);
+    },
+  );
+
   it("should describe tables", async () => {
     const { complete } = setup({
       results: [createMockTableAutocompleteSuggestion({ name: "ACCOUNTS" })],
@@ -325,11 +354,11 @@ describe("useSnippetCompletion", () => {
 
   const url = "path:/api/native-query-snippet";
 
-  async function setup({
-    results = MOCK_RESULTS,
-  }: {
+  type SetupOpts = {
     results?: NativeQuerySnippet[];
-  } = {}) {
+  };
+
+  async function setup({ results = MOCK_RESULTS }: SetupOpts = {}) {
     setupNativeQuerySnippetEndpoints({ snippets: results });
 
     const complete = completer(() => useSnippetCompletion());
@@ -453,13 +482,15 @@ describe("useCardTagCompletion", () => {
     }),
   ];
 
+  type SetupOpts = {
+    databaseId?: number;
+    results?: CardAutocompleteSuggestion[];
+  };
+
   function setup({
     databaseId = DATABASE_ID,
     results = MOCK_RESULTS,
-  }: {
-    databaseId?: number;
-    results?: CardAutocompleteSuggestion[];
-  } = {}) {
+  }: SetupOpts = {}) {
     const url = `path:/api/database/${databaseId}/card-autocomplete-suggestions`;
     setupDatabaseCardAutocompleteSuggestionsEndpoint({
       databaseId,
@@ -562,6 +593,33 @@ describe("useCardTagCompletion", () => {
     expect(fetchMock.callHistory.calls(url)).toHaveLength(1);
   });
 
+  it("should describe models in the root collection", async () => {
+    const { complete } = setup({
+      results: [
+        createMockCardAutocompleteSuggestion({
+          id: 7,
+          name: "People Model",
+          type: "model",
+          collection_name: null,
+        }),
+      ],
+    });
+    const results = await complete("SELECT {{ #people|");
+
+    expect(results).toEqual({
+      from: 10,
+      to: 17,
+      validFor: expect.any(Function),
+      options: [
+        {
+          label: "#7-people-model",
+          apply: "#7-people-model }}",
+          detail: "Model in Our analytics",
+        },
+      ],
+    });
+  });
+
   it("should autocomplete cards when inside a closed card tag, inside a word", async () => {
     const { complete, url } = setup();
     const results = await complete("SELECT {{ #ba|r }}");
@@ -602,17 +660,21 @@ describe("useReferencedCardCompletion", () => {
     }),
   ];
 
+  type SetupOpts = {
+    databaseId?: number;
+    cardIds?: number[];
+    matchStyle?: AutocompleteMatchStyle;
+    results?: CardColumnAutocompleteSuggestion[];
+    hasError?: boolean;
+  };
+
   function setup({
     databaseId = DATABASE_ID,
     cardIds = [42],
     matchStyle = "substring",
     results = MOCK_RESULTS,
-  }: {
-    databaseId?: number;
-    cardIds?: number[];
-    matchStyle?: AutocompleteMatchStyle;
-    results?: CardColumnAutocompleteSuggestion[];
-  } = {}) {
+    hasError = false,
+  }: SetupOpts = {}) {
     const state = createMockState({
       settings: mockSettings({
         "native-query-autocomplete-match-style": matchStyle,
@@ -620,10 +682,16 @@ describe("useReferencedCardCompletion", () => {
     });
 
     const url = `path:/api/database/${databaseId}/card-column-autocomplete-suggestions`;
-    setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
-      databaseId,
-      suggestions: results,
-    });
+    if (hasError) {
+      setupDatabaseCardColumnAutocompleteSuggestionsErrorEndpoint({
+        databaseId,
+      });
+    } else {
+      setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
+        databaseId,
+        suggestions: results,
+      });
+    }
 
     const complete = completer(
       () =>
@@ -711,6 +779,37 @@ describe("useReferencedCardCompletion", () => {
         { label: "Bar", detail: "Referenced Question varchar" },
       ],
     });
+  });
+
+  it.each([
+    { count: 49, isValid: true },
+    { count: 50, isValid: false },
+  ])(
+    "should request card columns again for the next letter only when the list is full: $count suggestions",
+    async ({ count, isValid }) => {
+      const { complete } = setup({
+        results: Array.from({ length: count }, (_, index) =>
+          createMockCardColumnAutocompleteSuggestion({ name: `Bar_${index}` }),
+        ),
+      });
+      const result = await complete("SELECT Ba|");
+
+      expect(isValidForText(result, "Bar")).toBe(isValid);
+    },
+  );
+
+  it("should return no suggestions when the referenced cards have no matching columns", async () => {
+    const { complete, url } = setup({ results: [] });
+
+    expect(await complete("SELECT Ba|")).toMatchObject({ options: [] });
+    expect(fetchMock.callHistory.calls(url)).toHaveLength(1);
+  });
+
+  it("should return no suggestions when the card column request fails", async () => {
+    const { complete, url } = setup({ hasError: true });
+
+    expect(await complete("SELECT Ba|")).toBe(null);
+    expect(fetchMock.callHistory.calls(url)).toHaveLength(1);
   });
 });
 
@@ -832,11 +931,11 @@ describe("useLocalsCompletion", () => {
 });
 
 describe("useKeywordsCompletion", () => {
-  function setup({
-    engine = "sql",
-  }: {
+  type SetupOpts = {
     engine?: string;
-  } = {}) {
+  };
+
+  function setup({ engine = "sql" }: SetupOpts = {}) {
     const complete = completer(() => useKeywordsCompletion({ engine }));
     return { complete };
   }

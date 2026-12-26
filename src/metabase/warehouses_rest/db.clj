@@ -154,15 +154,14 @@
               :limit    50}))
 
 (mu/defn autocomplete-column-cards
-  "The id, type, name, Database id and Collection id of the Cards with `card-ids` in the Database with `database-id`,
-  archived Cards included, in id order."
+  "The Cards with `card-ids` in the Database with `database-id`, archived Cards included, in id order. They have only
+  their id, type, name, Database id, Collection id and result metadata."
   [database-id :- ::lib.schema.id/database
    card-ids    :- [:maybe [:sequential ::lib.schema.id/card]]]
-  (when (seq card-ids)
-    (t2/select [:model/Card :id :type :database_id :name :collection_id]
-               :id          [:in card-ids]
-               :database_id database-id
-               {:order-by [[:id :asc]]})))
+  (t2/select [:model/Card :id :type :database_id :name :collection_id :result_metadata]
+             :id          [:in card-ids]
+             :database_id database-id
+             {:order-by [[:id :asc]]}))
 
 (mu/defn autocomplete-fields
   "The name, database type, id, Table id and Table name of up to `limit` active, non-sensitive Fields of active Tables

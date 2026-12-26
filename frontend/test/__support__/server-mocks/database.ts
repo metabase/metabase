@@ -93,6 +93,17 @@ export function setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
   );
 }
 
+export function setupDatabaseCardColumnAutocompleteSuggestionsErrorEndpoint({
+  databaseId,
+}: {
+  databaseId: DatabaseId;
+}) {
+  fetchMock.get(
+    `path:/api/database/${databaseId}/card-column-autocomplete-suggestions`,
+    500,
+  );
+}
+
 export function setupDatabaseMetadataEndpoint(db: Database) {
   fetchMock.get(`path:/api/database/${db.id}/metadata`, db, {
     name: `database-${db.id}-metadata`,

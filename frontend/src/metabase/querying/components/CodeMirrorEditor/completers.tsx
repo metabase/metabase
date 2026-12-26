@@ -1,7 +1,9 @@
 import type { CompletionContext } from "@codemirror/autocomplete";
 import { useCallback, useMemo } from "react";
 import slugg from "slugg";
+import { match } from "ts-pattern";
 import { t } from "ttag";
+import _ from "underscore";
 
 import {
   useLazyListAutocompleteSuggestionsQuery,
@@ -24,12 +26,13 @@ import { getCardAutocompleteResultMeta, matchTagAtCursor } from "./util";
 const AUTOCOMPLETE_SUGGESTIONS_LIMIT = 50;
 
 function getSchemaSuggestionDetail(suggestion: AutocompleteSuggestion) {
-  switch (suggestion.type) {
-    case "table":
-      return t`Table`;
-    case "field":
-      return `${suggestion.table_name} ${suggestion.database_type}`;
-  }
+  return match(suggestion)
+    .with({ type: "table" }, () => t`Table`)
+    .with(
+      { type: "field" },
+      ({ table_name, database_type }) => `${table_name} ${database_type}`,
+    )
+    .exhaustive();
 }
 
 type SchemaCompletionOptions = {
@@ -39,16 +42,68 @@ type SchemaCompletionOptions = {
 function matchAfter(context: CompletionContext, expr: RegExp) {
   const line = context.state.doc.lineAt(context.pos);
   const str = line.text.slice(context.pos - line.from);
-  const match = str.match(expr);
-  if (!match || match.index !== 0) {
+  const found = str.match(expr);
+  if (!found || found.index !== 0) {
     return null;
   }
 
-  const text = match[0];
+  const text = found[0];
   return {
     from: context.pos,
     to: context.pos + text.length,
     text,
+  };
+}
+
+type IdentifierCompletionOptions<T> = {
+  listSuggestions: (search: string) => Promise<{ data?: T[] }>;
+  getDetail: (suggestion: T) => string;
+};
+
+async function completeIdentifier<T extends { name: string }>(
+  context: CompletionContext,
+  { listSuggestions, getDetail }: IdentifierCompletionOptions<T>,
+) {
+  const tag = matchTagAtCursor(context.state, {
+    allowOpenEnded: true,
+    position: context.pos,
+  });
+
+  if (tag) {
+    // the cursor is inside a variable, card or snippet tag
+    // do not complete identifiers here
+    return null;
+  }
+
+  const word = context.matchBefore(/\w+/);
+  if (!word) {
+    return null;
+  }
+
+  const suffix = matchAfter(context, /\w+/);
+
+  const { data } = await listSuggestions(word.text);
+  if (!data) {
+    return null;
+  }
+
+  return {
+    from: word.from,
+    to: suffix?.to,
+    options: data.map((suggestion) => ({
+      label: suggestion.name,
+      detail: getDetail(suggestion),
+    })),
+    validFor(text: string) {
+      if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
+        // If there are more suggestions than the limit, we want subsequent
+        // edits to fetch more completions because we can't assume that we've seen all
+        // suggestions
+        return false;
+      }
+
+      return text.startsWith(word.text);
+    },
   };
 }
 
@@ -65,60 +120,13 @@ export function useSchemaCompletion({ databaseId }: SchemaCompletionOptions) {
         return null;
       }
 
-      const tag = matchTagAtCursor(context.state, {
-        allowOpenEnded: true,
-        position: context.pos,
+      const result = await completeIdentifier(context, {
+        listSuggestions: (search) =>
+          listAutocompleteSuggestions({ databaseId, [matchStyle]: search }),
+        getDetail: getSchemaSuggestionDetail,
       });
 
-      if (tag) {
-        // the cursor is inside a variable, card or snippet tag
-        // do not complete identifiers here
-        return null;
-      }
-
-      const word = context.matchBefore(/\w+/);
-      if (!word) {
-        return null;
-      }
-
-      const suffix = matchAfter(context, /\w+/);
-
-      const { data } = await listAutocompleteSuggestions({
-        databaseId,
-        [matchStyle]: word.text.trim(),
-      });
-      if (!data) {
-        return null;
-      }
-
-      const seen = new Set();
-
-      const deduped = data.filter(({ name }) => {
-        if (seen.has(name)) {
-          return false;
-        }
-        seen.add(name);
-        return true;
-      });
-
-      return {
-        from: word.from,
-        to: suffix?.to,
-        options: deduped.map((suggestion) => ({
-          label: suggestion.name,
-          detail: getSchemaSuggestionDetail(suggestion),
-        })),
-        validFor(text: string) {
-          if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
-            // If there are more suggestions than the limit, we want subsequent
-            // edits to fetch more completions because we can't assume that we've seen all
-            // suggestions
-            return false;
-          }
-
-          return text.startsWith(word.text);
-        },
-      };
+      return result && { ...result, options: _.uniq(result.options, "label") };
     },
     [databaseId, matchStyle, listAutocompleteSuggestions],
   );
@@ -252,52 +260,16 @@ export function useReferencedCardCompletion({
         return null;
       }
 
-      const tag = matchTagAtCursor(context.state, {
-        allowOpenEnded: true,
-        position: context.pos,
-      });
-
-      if (tag) {
-        // the cursor is inside in a variable, card or snippet tag
-        // do not complete identifiers here
-        return null;
-      }
-
-      const word = context.matchBefore(/\w+/);
-      if (!word) {
-        return null;
-      }
-
-      const suffix = matchAfter(context, /\w+/);
-
       const shouldCache = true;
-      const { data } = await listCardColumnAutocompleteSuggestions(
-        {
-          databaseId,
-          cardIds: referencedCardIds,
-          [matchStyle]: word.text,
-        },
-        shouldCache,
-      );
-      if (!data || data.length === 0) {
-        return null;
-      }
-
-      return {
-        from: word.from,
-        to: suffix?.to,
-        options: data.map(({ name, card_name, database_type }) => ({
-          label: name,
-          detail: `${card_name} ${database_type}`,
-        })),
-        validFor(text: string) {
-          if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
-            return false;
-          }
-
-          return text.startsWith(word.text);
-        },
-      };
+      return completeIdentifier(context, {
+        listSuggestions: (search) =>
+          listCardColumnAutocompleteSuggestions(
+            { databaseId, cardIds: referencedCardIds, [matchStyle]: search },
+            shouldCache,
+          ),
+        getDetail: ({ card_name, database_type }) =>
+          `${card_name} ${database_type}`,
+      });
     },
     [
       databaseId,
