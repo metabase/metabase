@@ -5,12 +5,16 @@ import { t } from "ttag";
 
 import {
   useLazyGetCardQuery,
+  useLazyGetCardQueryMetadataQuery,
   useLazyListAutocompleteSuggestionsQuery,
   useLazyListCardAutocompleteSuggestionsQuery,
   useListSnippetsQuery,
 } from "metabase/api";
+import { selectMetadataProvider } from "metabase/metadata-store";
+import { useStore } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
 import type {
   Card,
   CardId,
@@ -217,6 +221,30 @@ export function useCardTagCompletion({ databaseId }: CardTagCompletionOptions) {
   );
 }
 
+// The columns that a query can select from the card. The card's own results can
+// have more, such as display values that replace IDs.
+function getSelectableColumns(
+  metadataProvider: Lib.MetadataProvider,
+  card: Card,
+): DatasetColumn[] {
+  const cardMetadata = Lib.cardMetadata(metadataProvider, card.id);
+  if (cardMetadata == null) {
+    return [];
+  }
+
+  const query = Lib.queryFromTableOrCardMetadata(
+    metadataProvider,
+    cardMetadata,
+  );
+  const stageIndex = -1;
+  const names = new Set(
+    Lib.returnedColumns(query, stageIndex).map(
+      (column) => Lib.displayInfo(query, stageIndex, column).name,
+    ),
+  );
+  return (card.result_metadata ?? []).filter(({ name }) => names.has(name));
+}
+
 type ReferencedCardCompletionOptions = {
   referencedCardIds: CardId[];
 };
@@ -226,26 +254,34 @@ type ReferencedCardCompletionOptions = {
 export function useReferencedCardCompletion({
   referencedCardIds,
 }: ReferencedCardCompletionOptions) {
+  const store = useStore();
   const [getCard] = useLazyGetCardQuery();
+  const [getCardQueryMetadata] = useLazyGetCardQueryMetadataQuery();
 
   const getCardColumns = useCallback(async (): Promise<
     { card: Card; field: DatasetColumn }[]
   > => {
     const shouldCache = true;
     const data = await Promise.all(
-      referencedCardIds.map((id) => getCard({ id }, shouldCache)),
+      referencedCardIds.map(async (id) => {
+        const [card] = await Promise.all([
+          getCard({ id }, shouldCache),
+          getCardQueryMetadata(id, shouldCache),
+        ]);
+        return card;
+      }),
     );
 
     return data
       .map((item) => item.data)
       .filter(isNotNull)
       .flatMap((card) =>
-        (card.result_metadata ?? []).map((field) => ({
+        getSelectableColumns(
+          selectMetadataProvider(store.getState(), card.database_id ?? null),
           card,
-          field,
-        })),
+        ).map((field) => ({ card, field })),
       );
-  }, [referencedCardIds, getCard]);
+  }, [referencedCardIds, getCard, getCardQueryMetadata, store]);
 
   return useCallback(
     async function completeReferencedCardIdentifiers(

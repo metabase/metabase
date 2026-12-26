@@ -427,17 +427,18 @@
                               (lib/->card-metadata-columns (lib-be/application-database-metadata-provider (u/the-id db))
                                                            (u/the-id source)
                                                            (:result_metadata source)))
-              source-fields (map (fn [field card-column]
-                                   (as-> field field
-                                     (update field :base_type keyword)
-                                     (update field :semantic_type keyword)
-                                     (mi/instance :model/Field field)
-                                     (analyze/run-classifiers field {})
-                                     (assoc field :db db :xrays/database-id (u/the-id db))
-                                     (cond-> field
-                                       card-column (assoc :xrays/card-column card-column))))
-                                 (:result_metadata source)
-                                 (or card-columns (repeat nil)))]
+              source-fields (for [[field card-column] (map vector
+                                                           (:result_metadata source)
+                                                           (or card-columns (repeat nil)))
+                                  :when (not (some-> card-column lib/custom-value-labels-column?))]
+                              (as-> field field
+                                (update field :base_type keyword)
+                                (update field :semantic_type keyword)
+                                (mi/instance :model/Field field)
+                                (analyze/run-classifiers field {})
+                                (assoc field :db db :xrays/database-id (u/the-id db))
+                                (cond-> field
+                                  card-column (assoc :xrays/card-column card-column))))]
           (constantly source-fields))
         (constantly [])))))
 

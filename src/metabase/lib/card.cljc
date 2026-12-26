@@ -330,6 +330,13 @@
                  options))
               (card-returned-columns query card))))))
 
+(mu/defn custom-value-labels-column? :- :boolean
+  "Is `col`, a column of a Card's result metadata, the labels of another column's custom values? Those labels are added
+  to the Card's own results, so a query that uses the Card as its source cannot reference them. The display column of a
+  foreign key is not one of these: such a query can still reach its Field through the foreign key."
+  [{:keys [remapped-from id]} :- ::lib.schema.metadata/column]
+  (and (some? remapped-from) (nil? id)))
+
 (mu/defn source-card-type :- [:maybe ::lib.schema.metadata/card.type]
   "The type of the query's source-card, if it has one."
   [query :- ::lib.schema/query]

@@ -299,6 +299,14 @@
       (is (=? expected-col
               (#'lib.card/->card-metadata-column meta/metadata-provider col card-id field))))))
 
+(deftest ^:parallel custom-value-labels-column?-test
+  (let [column {:lib/type :metadata/column, :name "LABEL", :base-type :type/Text}]
+    (is (true? (lib/custom-value-labels-column? (assoc column :remapped-from "CATEGORY_ID"))))
+    (testing "the display column of a foreign key has a Field"
+      (is (false? (lib/custom-value-labels-column? (assoc column :remapped-from "CATEGORY_ID" :id 1)))))
+    (testing "an expression has neither"
+      (is (false? (lib/custom-value-labels-column? column))))))
+
 (deftest ^:parallel source-card-type-test
   (is (= :model (lib.card/source-card-type (lib.tu/query-with-source-model))))
   (is (= :question (lib.card/source-card-type (lib.tu/query-with-source-card))))
