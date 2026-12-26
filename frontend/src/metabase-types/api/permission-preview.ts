@@ -36,6 +36,8 @@ export type PermissionDebugAction =
 
 export type PermissionDebugRequest = {
   user_id: UserId;
+  /** The group preview whose attribute values apply */
+  preview_id?: PermissionPreviewId;
   model_id: CardId | DashboardId | RegularCollectionId;
   action_type: PermissionDebugAction;
 };

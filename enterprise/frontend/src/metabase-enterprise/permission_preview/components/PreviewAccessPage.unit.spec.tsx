@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCardEndpoints,
+  setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupGroupTableAccessPoliciesEndpoint,
   setupGroupsEndpoint,
@@ -37,6 +38,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCard,
+  createMockCollection,
   createMockDatabase,
   createMockGroup,
   createMockTenant,
@@ -565,13 +567,15 @@ describe("PreviewAccessPage", () => {
       ).not.toBeInTheDocument(),
     );
     releaseStart();
-    // The stand-in's id is the same, so only a dropped answer is asked for again
+    // The stand-in's id is the same, so the preview's id says whose values apply
     await waitFor(() =>
       expect(
-        fetchMock.callHistory.calls("path:/api/ee/permission_debug", {
-          query: { action_type: "card/query" },
-        }),
-      ).toHaveLength(2),
+        fetchMock.callHistory
+          .calls("path:/api/ee/permission_debug", {
+            query: { action_type: "card/query" },
+          })
+          .map(({ url }) => new URL(url).searchParams.get("preview_id")),
+      ).toEqual(["1", "2"]),
     );
     expect(screen.queryByText(/can't see its results/)).not.toBeInTheDocument();
     secondAnswer.resolve(createAnswer());
@@ -813,6 +817,45 @@ describe("PreviewAccessPage", () => {
       expect(screen.getByRole("button", { name: "Preview again" })).toHaveStyle(
         { marginTop: "var(--mantine-spacing-lg)" },
       );
+    });
+
+    it("hides Explain access and disables its button until the preview starts again", async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+      setupCollectionByIdEndpoint({
+        collections: [createMockCollection({ id: 5 })],
+      });
+      setupPermissionDebugEndpoints({ "collection/read": createAnswer() });
+      setup({ initialRoute: `${PAGE_PATH}?group=4&item=collection/5` });
+      await getFrame("Sales");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Explain access" }),
+      );
+      expect(
+        await screen.findByRole("heading", { name: "Explain access" }),
+      ).toBeInTheDocument();
+
+      act(() => {
+        jest.advanceTimersByTime(TEN_MINUTES_MS);
+      });
+
+      const previewAgain = await screen.findByRole("button", {
+        name: "Preview again",
+      });
+      expect(
+        screen.queryByRole("heading", { name: "Explain access" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Explain access" }),
+      ).toBeDisabled();
+
+      await userEvent.click(previewAgain);
+
+      expect(
+        await screen.findByRole("heading", { name: "Explain access" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Explain access" }),
+      ).toBeEnabled();
     });
 
     it("removes the frame, and previews the same person at the same question again", async () => {
@@ -1352,6 +1395,25 @@ describe("PreviewAccessPage", () => {
         "/metabase/api/ee/permission_debug/preview/session/1",
       ]);
       expect(calls[0].options.keepalive).toBe(true);
+    });
+
+    it("starts the preview again when the browser's Back button restores the page", async () => {
+      setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      await getFrame("Sandy Sales");
+
+      fireEvent(window, new Event("pagehide"));
+      fireEvent(
+        window,
+        Object.assign(new Event("pageshow"), { persisted: true }),
+      );
+
+      await waitFor(() =>
+        expect(startedBodies()).toEqual([
+          JSON.stringify({ user_id: 2 }),
+          JSON.stringify({ user_id: 2 }),
+        ]),
+      );
     });
   });
 });

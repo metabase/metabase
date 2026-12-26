@@ -19,6 +19,7 @@ import type {
   IconName,
   PermissionDebugAction,
   PermissionDebugAnswer,
+  PermissionPreviewId,
   UserId,
 } from "metabase-types/api";
 
@@ -37,6 +38,8 @@ interface ExplainAccessProps {
   target: PreviewTarget;
   /** The person to explain: a group's stand-in, `undefined` until its preview started */
   userId?: UserId;
+  /** The group preview whose attribute values apply */
+  previewId?: PermissionPreviewId;
   /** The item the frame shows, as `type/id` */
   item: string;
   /** Over the frame, for a window too narrow to show it beside the frame */
@@ -48,6 +51,7 @@ interface ExplainAccessProps {
 export function ExplainAccess({
   target,
   userId,
+  previewId,
   item,
   isSheet,
   onClose,
@@ -76,6 +80,7 @@ export function ExplainAccess({
       key={item}
       target={target}
       userId={userId}
+      previewId={previewId}
       item={item}
       detail={detail}
       onOpenDetail={(detail) => setOpened({ item, detail })}
@@ -135,7 +140,7 @@ export function ExplainAccess({
 
 type ExplainAccessContentProps = Pick<
   ExplainAccessProps,
-  "target" | "userId" | "item"
+  "target" | "userId" | "previewId" | "item"
 > &
   DetailProps;
 
@@ -148,12 +153,14 @@ interface DetailProps {
 function ExplainAccessContent({
   target,
   userId,
+  previewId,
   item,
   detail,
   onOpenDetail,
 }: ExplainAccessContentProps) {
   const parsed = parseItem(item);
-  const props = { target, userId, detail, onOpenDetail };
+  const person = { userId, previewId };
+  const props = { target, person, detail, onOpenDetail };
 
   if (parsed?.type === "question") {
     return <ExplainedQuestion {...props} id={parsed.id} />;
@@ -173,31 +180,41 @@ function ExplainAccessContent({
   );
 }
 
-type ExplainedItemProps = Pick<ExplainAccessProps, "target" | "userId"> &
-  DetailProps & { id: number };
+type ExplainedPerson = Pick<ExplainAccessProps, "userId" | "previewId">;
+
+interface ExplainedItemProps extends DetailProps {
+  target: PreviewTarget;
+  person: ExplainedPerson;
+  id: number;
+}
 
 type ExplainedCollectionProps = Omit<ExplainedItemProps, "id"> & {
   id: number | "root";
 };
 
 function getRequest(
-  userId: UserId | undefined,
+  { userId, previewId }: ExplainedPerson,
   id: number | "root",
   actionType: PermissionDebugAction,
 ) {
   return userId === undefined
     ? skipToken
-    : { user_id: userId, model_id: id, action_type: actionType };
+    : {
+        user_id: userId,
+        preview_id: previewId,
+        model_id: id,
+        action_type: actionType,
+      };
 }
 
-function ExplainedQuestion({ userId, id, ...props }: ExplainedItemProps) {
+function ExplainedQuestion({ person, id, ...props }: ExplainedItemProps) {
   const card = useGetCardQuery({ id });
-  const read = useGetPermissionDebugQuery(getRequest(userId, id, "card/read"));
+  const read = useGetPermissionDebugQuery(getRequest(person, id, "card/read"));
   const query = useGetPermissionDebugQuery(
-    getRequest(userId, id, "card/query"),
+    getRequest(person, id, "card/query"),
   );
   const download = useGetPermissionDebugQuery(
-    getRequest(userId, id, "card/download-data"),
+    getRequest(person, id, "card/download-data"),
   );
 
   return (
@@ -215,13 +232,13 @@ function ExplainedQuestion({ userId, id, ...props }: ExplainedItemProps) {
   );
 }
 
-function ExplainedDashboard({ userId, id, ...props }: ExplainedItemProps) {
+function ExplainedDashboard({ person, id, ...props }: ExplainedItemProps) {
   const dashboard = useGetDashboardQuery({ id });
   const read = useGetPermissionDebugQuery(
-    getRequest(userId, id, "dashboard/read"),
+    getRequest(person, id, "dashboard/read"),
   );
   const query = useGetPermissionDebugQuery(
-    getRequest(userId, id, "dashboard/query"),
+    getRequest(person, id, "dashboard/query"),
   );
 
   return (
@@ -322,14 +339,14 @@ function ExplainedData({
 
 function ExplainedCollection({
   target,
-  userId,
+  person,
   id,
   detail,
   onOpenDetail,
 }: ExplainedCollectionProps) {
   const collection = useGetCollectionQuery({ id });
   const read = useGetPermissionDebugQuery(
-    getRequest(userId, id, "collection/read"),
+    getRequest(person, id, "collection/read"),
   );
   const reasons = read.currentData?.reasons.collection;
 

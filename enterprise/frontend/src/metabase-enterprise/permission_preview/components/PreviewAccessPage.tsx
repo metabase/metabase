@@ -293,8 +293,19 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
       });
     }
 
+    // The browser's Back button can bring the page back as it was left, after its preview has ended
+    function handlePageShow({ persisted }: PageTransitionEvent) {
+      if (persisted) {
+        setRestartCount((count) => count + 1);
+      }
+    }
+
     window.addEventListener("pagehide", handlePageHide);
-    return () => window.removeEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
   }, [session]);
 
   const handleLocationChange = useCallback(
@@ -326,6 +337,8 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
     : null;
   const isFrameShown = frameKey != null && shownFrameKey === frameKey;
   const isLoading = !refusal && !isEnded && !isFrameShown;
+  // Kept open in state, so the panel comes back when the preview starts again
+  const isExplainShown = isExplainOpen && !isEnded;
 
   return (
     <>
@@ -346,7 +359,8 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
                 getLinkText(ALL_COLLECTIONS_ITEM),
               )
             }
-            isExplainOpen={isExplainOpen}
+            isExplainOpen={isExplainShown}
+            isExplainDisabled={isEnded}
             onToggleExplain={() => setIsExplainOpen((isOpen) => !isOpen)}
           />
         )}
@@ -390,13 +404,14 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
           )}
         </Box>
       </Flex>
-      {!refusal && isExplainOpen && (
+      {!refusal && isExplainShown && (
         <ExplainAccess
           // Another person or group starts the panel over: no open reason, every fold closed
           key={`${targetKind}:${targetId}`}
           target={target}
-          // A group's stand-in asks again after each start, which may write other attribute values
           userId={target.kind === "user" ? target.user.id : session?.user_id}
+          // A group's attribute values belong to its preview, so each start asks again
+          previewId={target.kind === "group" ? session?.id : undefined}
           item={item}
           isSheet={!isWide}
           onClose={() => setIsExplainOpen(false)}
