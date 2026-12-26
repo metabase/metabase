@@ -99,34 +99,45 @@
   [defaults k v]
   (and (some? v) (not= v (get defaults k))))
 
+(defn refused-child-keys
+  "A function giving, for an entity or a row of `model`, the keys of the children of `model` whose `:when` refuses it.
+  It reads the spec of `model` when it is built, so a caller builds it once for a batch."
+  [model]
+  (let [conditional (into {} (keep (fn [[k {applies? :when}]] (when applies? [k applies?])))
+                          (:children (serialization.spec/spec model)))]
+    (fn [entity]
+      (into #{} (keep (fn [[k applies?]] (when-not (applies? entity) k))) conditional))))
+
 (declare serialize-rows)
 
 (defn- serialize-children
-  "For each of `rows`, rows of `model`, the vector of the exported rows of `child-model` whose parent it is, sorted by
-  the `:order` of its parent, or by entity id."
-  [model child-model store rows]
+  "For each of `parents`, rows of `model` or nils, the vector of the exported rows of `child-model` whose parent it
+  is, sorted by the `:order` of its parent, or by entity id; or nil for a nil."
+  [model child-model store parents]
   (let [pk                    (serialization.spec/primary-key model)
         {k :key order :order} (serialization.spec/parent child-model)
-        parent-pks            (into #{} (keep #(get % pk)) rows)
+        parent-pks            (into #{} (keep #(get % pk)) parents)
         children              (when (seq parent-pks)
                                 (sort-by (or order :entity_id)
                                          (protocol/select-by-parent-pks store child-model parent-pks nil)))
         exported              (serialize-rows child-model store (vec children))
         by-parent             (group-by #(get (nth children %) k) (range (count children)))]
-    (mapv (fn [row] (mapv exported (get by-parent (get row pk)))) rows)))
+    (mapv (fn [row] (when row (mapv exported (get by-parent (get row pk))))) parents)))
 
 (defn serialize-rows
   "The `rows` of `model` exported as entities by its spec, with their database ids resolved to references in `store`
   all at once, leaving out the columns that are nil or at their default, and with their children nested under the keys
-  of its spec's `:children`, but those that are `:import-only?`."
+  of its spec's `:children`, but those that are `:import-only?` and the [[refused-child-keys]] of the row."
   [model store rows]
   (let [defaults (serialization.spec/defaults model)
+        refused  (mapv (refused-child-keys model) rows)
         columns  (concat (for [[k transform] (serialization.spec/transforms model)
                                :when (:export transform)]
                            [(:as transform k) (transformed store rows k {} (:export transform))])
                          (for [[k child-model] (serialization.spec/children model)
-                               :when (not (:import-only? (serialization.spec/parent child-model)))]
-                           [k (serialize-children model child-model store rows)]))
+                               :when (not (:import-only? (serialization.spec/parent child-model)))
+                               :let  [parents (mapv #(when-not (contains? %2 k) %1) rows refused)]]
+                           [k (serialize-children model child-model store parents)]))
         exported (fn [i row]
                    (reduce (fn [entity [k values]]
                              (let [v (nth values i)]
