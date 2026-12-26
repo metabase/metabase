@@ -83,6 +83,20 @@
      stage-number)
     query))
 
+(defn- without-joined-stages
+  "Return `stage` with joins that lack their `:stages`. References in those belong to the joined query, which has
+  columns of its own that can have the same names or IDs as the columns of `stage`."
+  [stage]
+  (m/update-existing stage :joins (partial mapv #(dissoc % :stages))))
+
+(defn- update-outside-joined-stages
+  "Return `(f stage)` with the `:stages` of the joins of `stage` left as they are and hidden from `f`, which must keep
+  the number and the order of the joins."
+  [stage f]
+  (let [joins (:joins stage)]
+    (-> (f (without-joined-stages stage))
+        (m/update-existing :joins (partial mapv #(m/assoc-some %2 :stages (:stages %1)) joins)))))
+
 (defn- update-stale-references-in-stage
   "Fix stale references in `stage-number` stage of `query-modfied`.
 
@@ -93,6 +107,7 @@
         source-uuid->new-column (m/index-by :lib/source-uuid new-columns)]
     (lib.util/update-query-stage
      query-modified stage-number
+     update-outside-joined-stages
      #(match/replace
         %
         [:field & _]
@@ -347,13 +362,13 @@
       column-name (lib.util/top-level-expression-clause column-name))))
 
 (defn- local-replace-expression-references [stage target-ref-id replacement-ref keep-bucketing?]
-  (let [replace-embedded-refs (fn replace-refs [stage]
-                                (match/replace stage
-                                  [:expression _ (id :guard (= id target-ref-id))]
-                                  (-> replacement-ref
-                                      (cond-> keep-bucketing? (with-bucketing-of &match))
-                                      (in-place-of &match))))]
-    (replace-embedded-refs stage)))
+  (update-outside-joined-stages
+   stage
+   #(match/replace %
+      [:expression _ (id :guard (= id target-ref-id))]
+      (-> replacement-ref
+          (cond-> keep-bucketing? (with-bucketing-of &match))
+          (in-place-of &match)))))
 
 (defn- local-replace-expression
   [stage target replacement keep-bucketing?]
@@ -421,7 +436,7 @@
                  drop-unit-if-finer-than-inherited
                  (in-place-of target-ref))
              keep-bucketing?])
-          (match/match-many (lib.util/query-stage query next-stage-number)
+          (match/match-many (without-joined-stages (lib.util/query-stage query next-stage-number))
             [:field _ (id :guard (= id target-ref-id))] &match))))
 
 (defn- typed-expression
@@ -434,44 +449,52 @@
       (lib.options/update-options expression assoc :effective-type t))))
 
 (defn- refresh-stored-type
-  "Recalculate the type that the custom column definition `expression` stores in its options, if it stores one."
+  "Recalculate the type that the custom column definition `expression` stores in its options, if it stores one and is
+  not a reference."
   [query stage-number expression]
   (if (or (lib.util/ref-clause? expression)
           (not (:effective-type (lib.options/options expression))))
     expression
     (typed-expression query stage-number (lib.options/update-options expression dissoc :effective-type))))
 
+(defn- update-references-to-column
+  "If the definition of the custom column at `index` differs from the one in `unmodified-query`, refresh its stored
+  type. If its type has changed too, give the references to it in stage `stage-number` the new type and no bucketing.
+  `column-types` maps the indexes of columns to their types as of the last update of their references. Returns the
+  updated `[query column-types]`."
+  [unmodified-query stage-number [query column-types] index]
+  (let [definition     #(get-in (lib.util/query-stage % stage-number) [:expressions index])
+        old-expression (definition unmodified-query)]
+    (if (= (definition query) old-expression)
+      [query column-types]
+      (let [expression (refresh-stored-type query stage-number (definition query))
+            query      (lib.util/update-query-stage query stage-number assoc-in [:expressions index] expression)
+            old-type   (or (get column-types index)
+                           (lib.metadata.calculation/type-of unmodified-query stage-number old-expression))
+            new-type   (lib.metadata.calculation/type-of query stage-number expression)]
+        (if (= old-type new-type)
+          [query column-types]
+          (let [column-name (lib.util/expression-name expression)
+                new-ref     [:expression {:effective-type new-type} column-name]]
+            [(lib.util/update-query-stage query stage-number
+                                          local-replace-expression-references column-name new-ref false)
+             (assoc column-types index new-type)]))))))
+
 (defn- update-indirect-references
   "Update stage `stage-number` of `query` after references in its custom column definitions were replaced. Each
   reference to a column whose type is no longer the one it has in `unmodified-query` gets the new type and loses its
-  bucketing.  `target` is the replaced clause, whose replacement keeps its type as it is."
+  bucketing. `target` is the clause that was replaced in this stage together with the references to it, or nil."
   [query stage-number unmodified-query target]
-  (let [old-expressions (:expressions (lib.util/query-stage unmodified-query stage-number))
-        update-column   (fn [[query column-types] index]
-                          (let [old-expression (nth old-expressions index)
-                                expression     (get-in (lib.util/query-stage query stage-number) [:expressions index])]
-                            (if (= expression old-expression)
-                              [query column-types]
-                              (let [refreshed (cond->> expression
-                                                (not= old-expression target) (refresh-stored-type query stage-number))
-                                    query     (lib.util/update-query-stage query stage-number
-                                                                           assoc-in [:expressions index] refreshed)
-                                    old-type  (or (get column-types index)
-                                                  (lib.metadata.calculation/type-of unmodified-query stage-number
-                                                                                    old-expression))
-                                    new-type  (lib.metadata.calculation/type-of query stage-number refreshed)]
-                                (if (= old-type new-type)
-                                  [query column-types]
-                                  (let [column-name (lib.util/expression-name refreshed)
-                                        new-ref     [:expression {:effective-type new-type} column-name]]
-                                    [(lib.util/update-query-stage query stage-number local-replace-expression-references
-                                                                  column-name new-ref false)
-                                     (assoc column-types index new-type)]))))))
-        indexes         (range (count old-expressions))]
+  (let [indexes (keep-indexed (fn [index expression]
+                                (when (not= expression target)
+                                  index))
+                              (:expressions (lib.util/query-stage unmodified-query stage-number)))]
     ;; A column can be defined before the columns it uses, so one pass over the definitions may not be enough. Without
     ;; cyclic definitions, as many passes as there are columns always are.
-    (loop [query query, column-types {}, passes (count old-expressions)]
-      (let [[new-query new-column-types] (reduce update-column [query column-types] indexes)]
+    (loop [query query, column-types {}, passes (count indexes)]
+      (let [[new-query new-column-types] (reduce (partial update-references-to-column unmodified-query stage-number)
+                                                 [query column-types]
+                                                 indexes)]
         (if (or (= new-column-types column-types) (<= passes 1))
           new-query
           (recur new-query new-column-types (dec passes)))))))
@@ -561,6 +584,29 @@
                   (dissoc &match :effective-type))]
     (not (lib.equality/= a-conds b-conds))))
 
+(defn- remove-duplicate-clauses
+  "Remove the breakouts, order bys and fields of `query` that repeat an earlier one in the same list, and the clauses in
+  later stages that use the removed ones."
+  [query]
+  (let [remove-one (fn [stage-number location query clause]
+                     (remove-replace-location
+                      query stage-number query location clause
+                      ;; [[lib.util/remove-clause]] can drop the whole `:fields` list, which means all fields.
+                      (fn [stage location clause]
+                        (update-in stage location (partial into [] (remove #(= (lib.options/uuid %)
+                                                                               (lib.options/uuid clause))))))))]
+    (reduce (fn [query [stage-number location]]
+              (->> (get-in (lib.util/query-stage query stage-number) location)
+                   (group-by lib.schema.util/mbql-clause-distinct-key)
+                   vals
+                   (mapcat rest)
+                   (reduce (partial remove-one stage-number location) query)))
+            query
+            (for [stage-number (range (count (:stages query)))
+                  location     (stage-paths query stage-number)
+                  :when        (#{:breakout :order-by :fields} (last location))]
+              [stage-number location]))))
+
 (mu/defn- replace-expression-removing-erroneous-parts :- ::lib.schema/query
   [unmodified-query :- ::lib.schema/query
    stage-number     :- :int
@@ -568,7 +614,9 @@
    replacement      :- ::lib.schema.expression/expression]
   (mu/disable-enforcement
     (let [location (find-location unmodified-query stage-number target)
-          query (loop [query (tweak-expression unmodified-query stage-number target replacement)]
+          query (loop [query (cond-> (tweak-expression unmodified-query stage-number target replacement)
+                               ;; References that differ only in bucketing become equal when a new type drops it.
+                               (= location [:expressions]) remove-duplicate-clauses)]
                   (let [explanation (mr/explain ::lib.schema/query query)
                         error-paths (->> (:errors explanation)
                                          (keep #(on-stage-path query %))
