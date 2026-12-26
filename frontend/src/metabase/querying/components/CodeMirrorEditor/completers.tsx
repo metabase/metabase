@@ -22,6 +22,8 @@ import type {
   DatasetColumn,
 } from "metabase-types/api";
 
+import { getCardColumnListInfo } from "../DataReference/utils";
+
 import { source } from "./language";
 import { getCardAutocompleteResultMeta, matchTagAtCursor } from "./util";
 
@@ -221,26 +223,20 @@ export function useCardTagCompletion({ databaseId }: CardTagCompletionOptions) {
   );
 }
 
-// The columns that a query can select from the card. The card's own results can
-// have more, such as display values that replace IDs.
+// The columns that a query can select from the card. The card's own results also
+// have its remapped columns.
 function getSelectableColumns(
   metadataProvider: Lib.MetadataProvider,
   card: Card,
 ): DatasetColumn[] {
-  const cardMetadata = Lib.cardMetadata(metadataProvider, card.id);
-  if (cardMetadata == null) {
+  const columnListInfo = getCardColumnListInfo(metadataProvider, card.id);
+  if (columnListInfo == null) {
     return [];
   }
 
-  const query = Lib.queryFromTableOrCardMetadata(
-    metadataProvider,
-    cardMetadata,
-  );
-  const stageIndex = -1;
+  const { query, stageIndex, columns } = columnListInfo;
   const names = new Set(
-    Lib.returnedColumns(query, stageIndex).map(
-      (column) => Lib.displayInfo(query, stageIndex, column).name,
-    ),
+    columns.map((column) => Lib.displayInfo(query, stageIndex, column).name),
   );
   return (card.result_metadata ?? []).filter(({ name }) => names.has(name));
 }

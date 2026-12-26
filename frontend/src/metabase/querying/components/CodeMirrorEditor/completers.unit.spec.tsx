@@ -663,7 +663,7 @@ describe("useReferencedCardCompletion", () => {
     expect(fetchMock.callHistory.calls(url)).toHaveLength(1);
   });
 
-  it("should not return display values that a query cannot select from the card", async () => {
+  it("should not return remapped columns, which a query cannot select from the card", async () => {
     const { complete } = setup({
       results: [
         createMockCard({

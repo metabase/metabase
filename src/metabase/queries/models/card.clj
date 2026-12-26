@@ -523,7 +523,7 @@
                               (when (and (contains? changes :result_metadata) (not (:archived changes)))
                                 [id (when-let [result-metadata (:result_metadata changes)]
                                       (into []
-                                            (remove lib/custom-value-labels-column?)
+                                            (remove lib/internal-remap-column?)
                                             (lib/->card-metadata-columns
                                              (lib-be/application-database-metadata-provider database_id)
                                              result-metadata)))])))

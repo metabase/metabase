@@ -413,8 +413,8 @@
                          (ex-message e))))
                   (:name card)))))))))
 
-(deftest custom-value-labels-of-model-generate-runnable-cards-test
-  (testing "X-ray of a model makes no card from custom value labels, which a query on the model can't reference"
+(deftest internal-remap-column-of-model-generates-runnable-cards-test
+  (testing "X-ray of a model makes no card from an internal remap column, which a query on the model can't reference"
     (mt/with-temp [:model/Dimension   _ {:field_id (mt/id :venues :price), :name "Country", :type :internal}
                    :model/FieldValues _ {:field_id              (mt/id :venues :price)
                                          :values                [1 2 3 4]

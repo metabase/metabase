@@ -227,8 +227,8 @@
                      (mapv :name (:result_metadata (content-one {:items items :include ["fields"]}))))
                   "and that call lists the columns the model returns"))))))))
 
-(deftest card-fields-mark-display-only-columns-test
-  (testing "the fields section keeps the columns that only the card's own results have, and marks them"
+(deftest card-fields-include-remapped-columns-test
+  (testing "the fields section keeps the remapped columns, with the `remapped_from` that its description tells agents to check"
     (mt/with-column-remappings [orders.product_id products.title]
       (let [mp (mt/metadata-provider)]
         (mt/with-temp [:model/Card {card-id :id} (mt/card-with-source-metadata-for-query
@@ -237,7 +237,7 @@
             (is (= [["TITLE" "PRODUCT_ID"]]
                    (->> (content-one {:items [{:type "question" :id card-id}] :include ["fields"]})
                         :result_metadata
-                        (filter :display_only)
+                        (filter :remapped_from)
                         (mapv (juxt :name :remapped_from)))))))))))
 
 (deftest get-content-dashboard-skeleton-test
