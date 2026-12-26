@@ -1,4 +1,5 @@
 import cx from "classnames";
+import DOMPurify from "dompurify";
 import { type CSSProperties, useEffect, useRef } from "react";
 
 import CS from "metabase/css/core/index.css";
@@ -10,6 +11,37 @@ import {
 } from "metabase-enterprise/settings/selectors";
 
 const DEFAULT_HEIGHT = 32;
+
+/**
+ * Parses SVG markup into the first `<svg>` element, with scripts, event handlers,
+ * `<foreignObject>` and other non-SVG content removed. Returns `null` if the
+ * markup has no `<svg>` element.
+ */
+function parseSanitizedSvg(markup: string): SVGSVGElement | null {
+  const fragment = DOMPurify.sanitize(markup, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    // Design tools export logos that reuse shapes and bitmaps through `<use>`,
+    // so keep it, but only for references to elements inside the same document.
+    ADD_TAGS: ["use"],
+    RETURN_DOM_FRAGMENT: true,
+  });
+  if (!fragment) {
+    return null;
+  }
+  fragment.querySelectorAll("use").forEach((use) => {
+    if (!isLocalReference(use)) {
+      use.remove();
+    }
+  });
+  return fragment.querySelector("svg");
+}
+
+function isLocalReference(use: SVGUseElement): boolean {
+  return Array.from(use.attributes).every(
+    ({ name, value }) =>
+      !/(^|:)href$/i.test(name) || value.trim().startsWith("#"),
+  );
+}
 
 type LogoIconProps = {
   width?: number;
@@ -73,20 +105,24 @@ export function LogoIcon({
       container.appendChild(img);
     };
 
+    const renderSvg = (markup: string) => {
+      const svg = parseSanitizedSvg(markup);
+      if (svg) {
+        svg.setAttribute("fill", "currentcolor");
+        applySize(svg);
+        container.replaceChildren(svg);
+      } else {
+        renderImgFallback();
+      }
+    };
+
     const loadImage = async () => {
       container.replaceChildren();
 
       const parsed = parseDataUri(url);
       if (parsed) {
         if (parsed.mimeType === "image/svg+xml") {
-          container.innerHTML = parsed.data;
-          const svg = container.getElementsByTagName("svg")[0];
-          if (svg) {
-            svg.setAttribute("fill", "currentcolor");
-            applySize(svg);
-          } else {
-            renderImgFallback();
-          }
+          renderSvg(parsed.data);
         } else {
           renderImgFallback();
         }
@@ -100,18 +136,7 @@ export function LogoIcon({
           return;
         }
 
-        const text = await response.text();
-        const doc = new DOMParser().parseFromString(text, "image/svg+xml");
-        const svg = doc.getElementsByTagName("svg")[0];
-
-        if (svg) {
-          svg.setAttribute("fill", "currentcolor");
-          applySize(svg);
-          container.replaceChildren();
-          container.appendChild(svg);
-        } else {
-          renderImgFallback();
-        }
+        renderSvg(await response.text());
       } catch (error) {
         // Unjustified type cast. FIXME
         if ((error as Error).name !== "AbortError") {
