@@ -4550,3 +4550,29 @@
                        (get-in result [:structured-output :repairs]))))
               (testing "the text the model reads does not hold it"
                 (is (not (str/includes? (tools/render-text (:output result)) "rewrite-operator-name-aliases")))))))))))
+
+(deftest sort-by-one-of-two-similar-aggregations-returns-the-right-rows-test
+  (testing "a sort that repeats one of two aggregations, which differ only in the unit, sorts by that one"
+    (mt/test-driver :h2
+      (let [db       (:name (mt/db))
+            field    (fn [column opts] ["field" opts [db "PUBLIC" "ORDERS" column]])
+            distinct-of (fn [unit] ["distinct" {} (field "CREATED_AT" {"temporal-unit" unit})])
+            rows     (fn [stage-keys]
+                       (->> {"lib/type" "mbql/query"
+                             "stages"   [(merge {"lib/type"     "mbql.stage/mbql"
+                                                 "source-table" [db "PUBLIC" "ORDERS"]
+                                                 "aggregation"  [(distinct-of "month") (distinct-of "day-of-week")]
+                                                 "breakout"     [(field "USER_ID" {})]}
+                                                stage-keys)]}
+                            construct/execute-representations-query
+                            :structured-output
+                            :query
+                            qp/process-query
+                            mt/rows))]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (let [every-user (rows {})]
+            (doseq [[unit value] [["month" second] ["day-of-week" last]]]
+              (testing unit
+                (is (= (take 5 (sort > (map value every-user)))
+                       (map value (rows {"order-by" [["desc" {} (distinct-of unit)]]
+                                         "limit"    5}))))))))))))

@@ -1907,6 +1907,37 @@
       (is (= ["aggregation" {} sum-uuid] (get-in stage ["order-by" 1 2]))
           "second order-by (sum TOTAL) refers to the sum aggregation"))))
 
+(deftest ^:parallel rewrite-order-by-compares-options-test
+  (let [orders      (fn [column opts] ["field" opts ["Sample" "PUBLIC" "ORDERS" column]])
+        distinct-of (fn [unit] ["distinct" {} (orders "CREATED_AT" {"temporal-unit" unit})])
+        max-via     (fn [fk] ["max" {} ["field"
+                                        (if fk {"source-field" ["Sample" "PUBLIC" "ORDERS" fk]} {})
+                                        ["Sample" "PUBLIC" "PEOPLE" "AGE"]]])
+        ;; the index of the aggregation that the repaired sort refers to, or nil when the sort stays inline
+        sorted-by   (fn [aggs sort-expr]
+                      (let [stage (#'repair/rewrite-order-by-inline-aggs-in-stage
+                                   {"aggregation" aggs, "order-by" [["desc" {} sort-expr]]})
+                            inner (get-in stage ["order-by" 0 2])]
+                        (when (= "aggregation" (first inner))
+                          (first (keep-indexed (fn [i agg] (when (= (peek inner) (get-in agg [1 "lib/uuid"])) i))
+                                               (get stage "aggregation"))))))]
+    (testing "aggregations that differ only in an option are told apart"
+      (is (= 0 (sorted-by [(distinct-of "month") (distinct-of "day-of-week")] (distinct-of "month"))))
+      (is (= 1 (sorted-by [(distinct-of "month") (distinct-of "day-of-week")] (distinct-of "day-of-week"))))
+      (is (= 0 (sorted-by [(max-via "OWNER_ID") (max-via "REVIEWER_ID")] (max-via "OWNER_ID")))))
+    (testing "a sort that no aggregation matches stays inline"
+      (is (nil? (sorted-by [(distinct-of "month")] (distinct-of "day"))))
+      (is (nil? (sorted-by [(max-via "OWNER_ID")] (max-via "REVIEWER_ID")))))
+    (testing "a join named on one side only still matches, unless two aggregations fit"
+      (is (= 0 (sorted-by [(max-via "OWNER_ID")] (max-via nil))))
+      (is (= 0 (sorted-by [(max-via nil)] (max-via "OWNER_ID"))))
+      (is (nil? (sorted-by [(max-via "OWNER_ID") (max-via "REVIEWER_ID")] (max-via nil)))))
+    (testing "names and types do not count"
+      (is (= 0 (sorted-by [["sum" {"name" "revenue", "display-name" "Revenue"} (orders "TOTAL" {"base-type" "type/Float"})]]
+                          ["sum" {} (orders "TOTAL" {})]))))
+    (testing "of two equal aggregations either will do"
+      (is (some? (sorted-by [["count" {}] ["count" {"name" "again"}]] ["count" {}]))))))
+
 (deftest ^:parallel rewrite-order-by-reuses-existing-uuid-test
   (testing "if the matching aggregation already has a lib/uuid, reuse it"
     (let [existing-uuid "11111111-2222-3333-4444-555555555555"

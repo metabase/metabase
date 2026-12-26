@@ -1665,28 +1665,63 @@
 ;;; converts the query to legacy MBQL: the converted query fails to load, with
 ;;; `Invalid output: {:query {:order-by ...}}`.
 ;;;
-;;; This pass detects the pattern, structurally matches each `order-by` inner clause against
-;;; the stage's `aggregation` list (ignoring options-map differences), and:
+;;; This pass detects the pattern, matches each `order-by` inner clause against the stage's
+;;; `aggregation` list, and:
 ;;;   * stamps a UUID into the matching aggregation's options (if it doesn't already have one);
 ;;;   * replaces the inline `order-by` aggregation with `["aggregation" {} "<that-uuid>"]`.
+;;;
+;;; Options such as `temporal-unit` and `source-field` change what an aggregation computes, so they
+;;; count in the match. An inline aggregation without a clear match stays inline: a sort by another
+;;; aggregation would return the wrong rows without an error.
 ;;;
 ;;; This does NOT introduce general placeholder-UUID handling (Phase 2 step 10 - `@agg-N`
 ;;; references); we only resolve the very specific "order-by re-states the aggregation inline"
 ;;; mistake. If the LLM writes a `["aggregation" {} "..."]` ref directly, we leave it alone.
 ;;; ============================================================
 
-(defn- strip-clause-options
-  "Recursively remove the options map (slot at position 1) from every clause-like vector in
-  `form`. Used as a structural-equality key so we can match an inline `order-by` aggregation
-  against the stage's `aggregation` entry without being thrown off by `lib/uuid` differences
-  or unrelated option keys.
+(def ^:private bookkeeping-options
+  "Options that do not change what a clause computes."
+  #{"lib/uuid" "lib/source-uuid" "lib/source-name" "lib/expression-name" "ident" "name" "display-name"
+    "base-type" "effective-type" "semantic-type" "database-type"})
 
-  Uses the same `clause-like?` predicate as the options-insertion pass, so FK-paths and
-  non-clause vectors are left alone."
+(def ^:private join-options
+  "Options that name the join a `field` ref goes through. A later pass adds them where the LLM leaves them out."
+  #{"source-field" "source-field-name" "source-field-join-alias" "join-alias"})
+
+(defn- without-bookkeeping
+  "Remove the [[bookkeeping-options]] from every clause in `form`."
   [form]
-  (match/replace-all form
-    (:and [op #'map? & args] #'clause-like?)
-    (into [op] args)))
+  (perf/postwalk #(cond-> % (map? %) (as-> opts (apply dissoc opts bookkeeping-options))) form))
+
+(defn- same-except-missing-joins?
+  "Whether `x` and `y` are equal, where one of [[join-options]] that only one side has is not a difference."
+  [x y]
+  (cond
+    (and (map? x) (map? y))
+    (every? (fn [k]
+              (if (and (contains? x k) (contains? y k))
+                (same-except-missing-joins? (get x k) (get y k))
+                (contains? join-options k)))
+            (into (set (keys x)) (keys y)))
+
+    (and (sequential? x) (sequential? y))
+    (and (= (count x) (count y))
+         (every? true? (map same-except-missing-joins? x y)))
+
+    :else
+    (= x y)))
+
+(defn- matching-aggregation-index
+  "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear."
+  [aggs clause]
+  (let [target     (without-bookkeeping clause)
+        candidates (map-indexed (fn [i agg] [i (without-bookkeeping agg)]) aggs)
+        exact      (filter #(= target (second %)) candidates)
+        matches    (or (not-empty exact)
+                       (filter #(same-except-missing-joins? target (second %)) candidates))]
+    ;; Equal aggregations have equal values, so any of them will do.
+    (when (= 1 (count (distinct (map second matches))))
+      (ffirst matches))))
 
 (defn- ensure-aggregation-uuid
   "Return a tuple `[stamped-aggregation uuid]`. If the aggregation already has a `lib/uuid` in
@@ -1725,34 +1760,22 @@
         ord     (get stage "order-by")]
     (if-not (and (vector? aggs) (seq aggs) (every? clause-like? aggs) (vector? ord) (seq ord))
       stage
-      ;; Build a structural-key → index lookup over the aggregations once.
-      (let [agg-key->idx (into {}
-                               (map-indexed (fn [i a] [(strip-clause-options a) i]))
-                               aggs)
-            ;; Mutable-style accumulators: walk order-by, simultaneously collecting any
-            ;; aggregations that need a UUID stamped in.
-            *aggs* (atom aggs)
+      ;; Mutable-style accumulators: walk order-by, simultaneously collecting any
+      ;; aggregations that need a UUID stamped in.
+      (let [*aggs* (atom aggs)
             new-ord
             (mapv
              (fn [direction-clause]
                (if-not (order-by-direction-clause? direction-clause)
                  direction-clause
-                 (let [inner (nth direction-clause 2)]
-                   (cond
-                     ;; Already an aggregation ref - leave it alone.
-                     (aggregation-ref-clause? inner)
+                 (let [inner (nth direction-clause 2)
+                       idx   (when (and (vector? inner) (not (aggregation-ref-clause? inner)))
+                               (matching-aggregation-index aggs inner))]
+                   (if-not idx
                      direction-clause
-
-                     ;; Inline aggregation that matches one of the stage's aggregations.
-                     (and (vector? inner)
-                          (contains? agg-key->idx (strip-clause-options inner)))
-                     (let [idx (get agg-key->idx (strip-clause-options inner))
-                           [stamped uuid] (ensure-aggregation-uuid (nth @*aggs* idx))]
+                     (let [[stamped uuid] (ensure-aggregation-uuid (nth @*aggs* idx))]
                        (swap! *aggs* assoc idx stamped)
-                       (assoc direction-clause 2 ["aggregation" {} uuid]))
-
-                     :else
-                     direction-clause))))
+                       (assoc direction-clause 2 ["aggregation" {} uuid]))))))
              ord)]
         (assoc stage "aggregation" @*aggs* "order-by" new-ord)))))
 
