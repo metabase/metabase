@@ -77,10 +77,10 @@ export const QuestionActions = ({
         : skipToken,
     );
 
-  const otherModelNames = useMemo(
+  const otherCardNames = useMemo(
     () =>
       (cardsBasedOnUploadTable ?? [])
-        .filter((card) => card.type === "model" && card.id !== question.id())
+        .filter((card) => card.type !== "metric" && card.id !== question.id())
         .map((card) => card.name)
         .join(", "),
     [cardsBasedOnUploadTable, question],
@@ -91,7 +91,7 @@ export const QuestionActions = ({
   ) => {
     setUploadMode(newUploadMode);
 
-    if (otherModelNames.length > 0) {
+    if (otherCardNames.length > 0) {
       setIsUploadWarningModalOpen(true);
     } else {
       fileInputRef.current?.click();
@@ -158,8 +158,8 @@ export const QuestionActions = ({
                   className={ViewTitleHeaderS.ViewHeaderIconButton}
                   icon="upload"
                   data-testid="qb-header-append-button"
-                  tooltipLabel={t`Upload data to this model`}
-                  aria-label={t`Upload data to this model`}
+                  tooltipLabel={t`Upload data`}
+                  aria-label={t`Upload data`}
                 />
               </Menu.Target>
               <Menu.Dropdown>
@@ -168,7 +168,7 @@ export const QuestionActions = ({
                   disabled={isLoadingCards}
                   onClick={() => handleUploadClick(UploadMode.append)}
                 >
-                  {t`Append data to this model`}
+                  {t`Append data`}
                 </Menu.Item>
 
                 <Menu.Item
@@ -176,18 +176,18 @@ export const QuestionActions = ({
                   disabled={isLoadingCards}
                   onClick={() => handleUploadClick(UploadMode.replace)}
                 >
-                  {t`Replace all data in this model`}
+                  {t`Replace all data`}
                 </Menu.Item>
               </Menu.Dropdown>
             </Menu>
           </Box>
           <ConfirmModal
             opened={isUploadWarningModalOpen}
-            title={t`Upload data to this model?`}
+            title={t`Upload data?`}
             message={c(
-              "{0} is a comma-separated list of model names sharing the same uploaded table",
+              "{0} is a comma-separated list of question and model names sharing the same uploaded table",
             )
-              .t`This model shares its underlying uploaded table with ${otherModelNames}. This CSV upload will also change the data for those models, along with any other questions or models based on them.`}
+              .t`This shares its underlying uploaded table with ${otherCardNames}. This CSV upload will also change the data for those, along with any other questions or models based on them.`}
             confirmButtonText={t`Upload anyway`}
             onConfirm={handleUploadWarningConfirm}
             onClose={() => setIsUploadWarningModalOpen(false)}
