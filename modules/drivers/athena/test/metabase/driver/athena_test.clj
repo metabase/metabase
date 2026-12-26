@@ -118,7 +118,16 @@
                          (reset! called [:all])
                          (empty-metadata-result-set)))]
         (is (= #{} (#'athena/fast-active-tables :athena metadata {:catalog catalog})))
-        (is (= expected @called))))))
+        (is (= expected @called)))))
+  (testing "when dbname is blank and sync_database is blank, schema listing still runs"
+    (let [called   (atom nil)
+          metadata (reify DatabaseMetaData
+                     (getSchemas [_ catalog-arg pattern]
+                       (reset! called [:catalog catalog-arg pattern])
+                       (empty-metadata-result-set)))]
+      (is (= #{} (#'athena/fast-active-tables :athena metadata {:catalog "AwsDataCatalog"
+                                                                :sync_database ""})))
+      (is (= [:catalog "AwsDataCatalog" "%"] @called)))))
 
 (defn- schemas-result-set
   "A `.getSchemas` result with one row for each `[schema catalog]` pair."
@@ -184,6 +193,60 @@
                  {:name "sightings" :schema "songbirds" :description nil}}
                (#'athena/fast-active-tables :athena metadata {:catalog "AwsDataCatalog"})))))))
 
+(deftest ^:parallel fast-active-tables-sync-database-keeps-schemas-test
+  (testing "when sync_database is set and dbname is blank, read that database and keep schema names"
+    (let [schemas-called (atom false)
+          tables-called  (atom nil)
+          metadata       (reify DatabaseMetaData
+                           (getSchemas [_ _catalog _pattern]
+                             (reset! schemas-called true)
+                             (empty-metadata-result-set))
+                           (getSchemas [_]
+                             (reset! schemas-called true)
+                             (empty-metadata-result-set)))]
+      (mt/with-dynamic-fn-redefs [athena/get-tables
+                                  (fn [_metadata schema catalog]
+                                    (reset! tables-called [schema catalog])
+                                    [{:table_name "orders" :remarks "Order table"}
+                                     {:table_name "users" :remarks ""}])]
+        (is (= #{{:name "orders" :schema "database_name" :description "Order table"}
+                 {:name "users" :schema "database_name" :description nil}}
+               (#'athena/fast-active-tables :athena metadata {:catalog       "AwsDataCatalog"
+                                                              :sync_database "database_name"})))
+        (is (false? @schemas-called))
+        (is (= ["database_name" "AwsDataCatalog"] @tables-called)))))
+  (testing "Specific database takes precedence over sync_database"
+    (mt/with-dynamic-fn-redefs [athena/get-tables
+                                (fn [_metadata schema _catalog]
+                                  [{:table_name (str schema "_table") :remarks nil}])]
+      (is (= #{{:name "raptors_table" :schema nil :description nil}}
+             (#'athena/fast-active-tables :athena
+                                          (reify DatabaseMetaData)
+                                          {:catalog       "AwsDataCatalog"
+                                           :dbname        "raptors"
+                                           :sync_database "songbirds"}))))))
+
+(deftest ^:parallel fast-active-tables-sync-database-failing-catalog-throws-test
+  (let [details          {:catalog "AwsDataCatalog" :sync_database "raptors"}
+        failing-metadata (reify DatabaseMetaData
+                           (getSchemas [_ _catalog _pattern]
+                             (throw (SQLException. "MetadataException"))))]
+    (testing "when the configured database has tables, a failing schema listing does not matter"
+      (mt/with-dynamic-fn-redefs [athena/get-tables (constantly [{:table_name "sightings" :remarks nil}])]
+        (is (= #{{:name "sightings" :schema "raptors" :description nil}}
+               (#'athena/fast-active-tables :athena failing-metadata details)))))
+    (mt/with-dynamic-fn-redefs [athena/get-tables (constantly [])]
+      (testing "a failing catalog throws, so that sync does not deactivate every table"
+        (is (thrown-with-msg? SQLException #"MetadataException"
+                              (#'athena/fast-active-tables :athena failing-metadata details)))))))
+
+(deftest ^:parallel sync-database-is-not-a-jdbc-property-test
+  (let [spec (sql-jdbc.conn/connection-details->spec :athena {:region        "us-west-2"
+                                                             :access_key    "abc123"
+                                                             :sync_database "database_name"})]
+    (is (not (contains? spec :sync_database)))
+    (is (not (contains? spec :database)))))
+
 (deftest ^:parallel describe-database-catalog-test
   (doseq [[catalog dbname connection-catalog expected-catalog]
           [[nil "database_name" "AwsDataCatalog" "AwsDataCatalog"]
@@ -206,7 +269,22 @@
           (is (= {:tables #{}}
                  (driver/describe-database* ::metadata-test {:connection conn})))
           (is (= expected-catalog (:catalog @called)))
-          (is (= dbname (:dbname @called))))))))
+          (is (= dbname (:dbname @called)))))))
+  (testing "blank catalog is filled from the connection when only sync_database is set"
+    (let [called (atom nil)
+          conn   (reify Connection
+                   (getMetaData [_] nil)
+                   (getCatalog [_] "AwsDataCatalog"))]
+      (mt/with-dynamic-fn-redefs [driver.conn/effective-details
+                                  (constantly {:catalog nil :sync_database "database_name"})
+                                  athena/fast-active-tables
+                                  (fn [_driver _metadata details]
+                                    (reset! called details)
+                                    #{})]
+        (is (= {:tables #{}}
+               (driver/describe-database* ::metadata-test {:connection conn})))
+        (is (= "AwsDataCatalog" (:catalog @called)))
+        (is (= "database_name" (:sync_database @called)))))))
 
 (deftest ^:parallel describe-table-catalog-test
   (doseq [[catalog dbname connection-catalog expected]
@@ -894,6 +972,7 @@
   (doseq [[schemas-supported? details] [[true? {}]
                                         [true? {:dbname nil}]
                                         [true? {:dbname ""}]
+                                        [true? {:sync_database "db_name"}]
                                         [false? {:dbname "db_name"}]]]
     (is (schemas-supported? (driver/database-supports? :athena :schemas {:lib/type :metadata/database
                                                                          :id       1

@@ -45,6 +45,10 @@ driver:
       display-name: Specific database
       helper-text: Specify a single database to enable features like DB routing
       required: false
+    - name: sync_database
+      display-name: Sync only this database
+      helper-text: Sync tables from this Glue database and keep schema names. Use this when saved questions already refer to schema.table. Specific database takes precedence if both are set.
+      required: false
     - advanced-options-start
     - merge:
         - additional-options
