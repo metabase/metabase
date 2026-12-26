@@ -8,11 +8,13 @@ export type AutocompleteRequest = {
 };
 
 export type TableAutocompleteSuggestion = {
+  type: "table";
   name: string;
   quoted_name: string | null;
 };
 
 export type FieldAutocompleteSuggestion = {
+  type: "field";
   name: string;
   quoted_name: string | null;
   table_name: string;

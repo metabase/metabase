@@ -60,7 +60,7 @@ export function setupDatabaseAutocompleteSuggestionsEndpoint({
   suggestions: AutocompleteSuggestion[];
 }) {
   fetchMock.get(
-    `path:/api/database/${databaseId}/autocomplete_suggestions`,
+    `path:/api/database/${databaseId}/autocomplete-suggestions`,
     suggestions,
   );
 }

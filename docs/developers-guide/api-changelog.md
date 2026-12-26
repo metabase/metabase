@@ -226,8 +226,12 @@ nav: false
   question's id. Clients that pass the returned id to endpoints that accept only models, such as
   `POST /api/model-index`, must first turn the question into a model with `PUT /api/card/:id` and `"type": "model"`.
 
-- `GET /api/database/:id/autocomplete_suggestions` now returns objects instead of `[name, detail]` arrays. A table has a
-  `name` and a `quoted_name`, which is the name in the quotes that the database uses, or `null` if the database doesn't
+- `GET /api/database/:id/card_autocomplete_suggestions` has been renamed to
+  `GET /api/database/:id/card-autocomplete-suggestions`.
+
+- `GET /api/database/:id/autocomplete_suggestions` has been renamed to `GET /api/database/:id/autocomplete-suggestions`,
+  and now returns objects instead of `[name, detail]` arrays. Each object has a `type`, which is `table` or `field`, a
+  `name`, and a `quoted_name`, which is the name in the quotes that the database uses, or `null` if the database doesn't
   use SQL. A field also has a `table_name` and a `database_type`, such as `INTEGER`. The base type and semantic type that
   were part of the `detail` are no longer returned.
 

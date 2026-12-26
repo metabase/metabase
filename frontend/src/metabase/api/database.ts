@@ -303,7 +303,7 @@ export const databaseApi = Api.injectEndpoints({
     >({
       query: ({ databaseId, ...params }) => ({
         method: "GET",
-        url: `/api/database/${databaseId}/autocomplete_suggestions`,
+        url: `/api/database/${databaseId}/autocomplete-suggestions`,
         params,
       }),
       providesTags: () => provideAutocompleteSuggestionListTags(),
@@ -314,7 +314,7 @@ export const databaseApi = Api.injectEndpoints({
     >({
       query: ({ databaseId, ...params }) => ({
         method: "GET",
-        url: `/api/database/${databaseId}/card_autocomplete_suggestions`,
+        url: `/api/database/${databaseId}/card-autocomplete-suggestions`,
         params,
       }),
       providesTags: () => provideCardAutocompleteSuggestionListTags(),

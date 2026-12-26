@@ -311,7 +311,7 @@ describe("CodemirrorEditor", () => {
   });
 
   it("completes columns of the cards referenced in the query", async () => {
-    fetchMock.get("path:/api/database/1/autocomplete_suggestions", []);
+    fetchMock.get("path:/api/database/1/autocomplete-suggestions", []);
     fetchMock.get("path:/api/database/1/card-column-autocomplete-suggestions", [
       {
         name: "A_UNIQUE_COLUMN_NAME",
@@ -332,7 +332,7 @@ describe("CodemirrorEditor", () => {
   });
 
   it("inserts the quoted name and keeps the rest of the line", async () => {
-    fetchMock.get("path:/api/database/1/autocomplete_suggestions", []);
+    fetchMock.get("path:/api/database/1/autocomplete-suggestions", []);
     fetchMock.get("path:/api/database/1/card-column-autocomplete-suggestions", [
       {
         name: "Cat__UNIQUE",
@@ -361,7 +361,7 @@ describe("CodemirrorEditor", () => {
       type: "question",
       collection_name: null,
     };
-    fetchMock.get("path:/api/database/1/card_autocomplete_suggestions", [
+    fetchMock.get("path:/api/database/1/card-autocomplete-suggestions", [
       suggestion,
     ]);
     setup({ text: "SELECT * FROM " });
@@ -380,6 +380,7 @@ describe("CodemirrorEditor", () => {
       databaseId: 1,
       suggestions: [
         {
+          type: "field",
           name: "SEATS",
           quoted_name: '"SEATS"',
           table_name: "ACCOUNTS",
@@ -405,18 +406,21 @@ describe("CodemirrorEditor", () => {
       databaseId: 1,
       suggestions: [
         {
+          type: "field",
           name: "ACCOUNT_ID",
           quoted_name: '"ACCOUNT_ID"',
           table_name: "FEEDBACK",
           database_type: "INTEGER",
         },
         {
+          type: "field",
           name: "ACCOUNT_ID",
           quoted_name: '"ACCOUNT_ID"',
           table_name: "INVOICES",
           database_type: "INTEGER",
         },
         {
+          type: "field",
           name: "ACCOUNT_ID",
           quoted_name: '"ACCOUNT_ID"',
           table_name: "ANALYTIC_EVENTS",
@@ -445,6 +449,7 @@ describe("CodemirrorEditor", () => {
       databaseId: 1,
       suggestions: [
         {
+          type: "field",
           name: "order_mode",
           quoted_name: '"order_mode"',
           table_name: "ORDERS",
@@ -468,20 +473,23 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        { name: "products", quoted_name: null },
+        { type: "table", name: "products", quoted_name: null },
         {
+          type: "field",
           name: "group_id",
           quoted_name: '"group_id"',
           table_name: "orders",
           database_type: "INTEGER",
         },
         {
+          type: "field",
           name: "price",
           quoted_name: '"price"',
           table_name: "products",
           database_type: "DOUBLE",
         },
         {
+          type: "field",
           name: "product_id",
           quoted_name: '"product_id"',
           table_name: "orders",
@@ -529,8 +537,8 @@ describe("CodemirrorEditor", () => {
 
   describe("keyboard shortcuts", () => {
     beforeEach(() => {
-      fetchMock.get("path:/api/database/1/autocomplete_suggestions", []);
-      fetchMock.get("path:/api/database/1/card_autocomplete_suggestions", []);
+      fetchMock.get("path:/api/database/1/autocomplete-suggestions", []);
+      fetchMock.get("path:/api/database/1/card-autocomplete-suggestions", []);
     });
 
     async function typeAtEnd(keys: string) {
@@ -601,11 +609,11 @@ describe("CodemirrorEditor", () => {
         engine: "mongo",
       });
       fetchMock.get(
-        `path:/api/database/${MONGO_DB_ID}/autocomplete_suggestions`,
+        `path:/api/database/${MONGO_DB_ID}/autocomplete-suggestions`,
         [],
       );
       fetchMock.get(
-        `path:/api/database/${MONGO_DB_ID}/card_autocomplete_suggestions`,
+        `path:/api/database/${MONGO_DB_ID}/card-autocomplete-suggestions`,
         [],
       );
       const mongoProvider = createMetadataProvider({

@@ -569,7 +569,7 @@
                remove_inactive
                skip_fields))
 
-;;; --------------------------------- GET /api/database/:id/autocomplete_suggestions ---------------------------------
+;;; --------------------------------- GET /api/database/:id/autocomplete-suggestions ---------------------------------
 
 (def ^:private autocomplete-limit
   "The most suggestions that an autocomplete endpoint returns."
@@ -582,16 +582,24 @@
 (mr/def ::table-autocomplete-suggestion
   [:map
    {:closed true}
+   [:type        [:= :table]]
    [:name        :string]
    [:quoted_name ::quoted-name]])
 
 (mr/def ::field-autocomplete-suggestion
   [:map
    {:closed true}
+   [:type          [:= :field]]
    [:name          :string]
    [:quoted_name   ::quoted-name]
    [:table_name    :string]
    [:database_type :string]])
+
+(mr/def ::autocomplete-suggestion
+  [:multi
+   {:dispatch :type}
+   [:table ::table-autocomplete-suggestion]
+   [:field ::field-autocomplete-suggestion]])
 
 (mr/def ::card-autocomplete-suggestion
   [:map
@@ -639,17 +647,17 @@
         take-tables (min tbl-count (- limit (/ fld-count 2)))
         take-fields (- limit take-tables)]
     (concat (for [{table-name :name} (take take-tables tables)]
-              {:name        table-name
+              {:type        :table
+               :name        table-name
                :quoted_name (quoted-name driver :table table-name)})
             (for [{field-name :name, :keys [table_name database_type]} (take take-fields fields)]
-              {:name          field-name
+              {:type          :field
+               :name          field-name
                :quoted_name   (quoted-name driver :field field-name)
                :table_name    table_name
                :database_type database_type}))))
 
-(mu/defn- autocomplete-suggestions :- [:sequential [:or
-                                                    ::table-autocomplete-suggestion
-                                                    ::field-autocomplete-suggestion]]
+(mu/defn- autocomplete-suggestions :- [:sequential ::autocomplete-suggestion]
   "`like-pattern` is a `LIKE` right-hand side (see [[funnysql.util/like-substring]] and [[funnysql.util/like-prefix]]) matched against
   lowercased table and field names."
   [db-id        :- ms/PositiveInt
@@ -658,22 +666,19 @@
         fields (readable-fields-only (autocomplete-fields db-id like-pattern autocomplete-limit))]
     (autocomplete-results (driver.u/database->driver db-id) tables fields autocomplete-limit)))
 
-;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
-;;
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :get "/:id/autocomplete_suggestions"
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :get "/:id/autocomplete-suggestions"
   "Return a list of autocomplete suggestions for a given `prefix`, or `substring`. Should only specify one, but
   `substring` will have priority if both are present.
 
   This is intended for use with the ACE Editor when the User is typing raw SQL. Suggestions include matching `Tables`
   and `Fields` in this `Database`.
 
-  Tables are returned with their `name` and `quoted_name`. Fields also have a `table_name` and `database_type`. The
-  `quoted_name` is safe to use in SQL. It is null if the `Database` doesn't use SQL."
+  Tables are returned with the `type` `table`, their `name` and their `quoted_name`. Fields are returned with the `type`
+  `field`, and also have a `table_name` and `database_type`. The `quoted_name` is safe to use in SQL. It is null if the `Database` doesn't use SQL."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [prefix substring]} :- [:map {:closed true}
@@ -696,13 +701,10 @@
     (catch Throwable e
       (log/warnf "Error with autocomplete: %s" (ex-message e)))))
 
-;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
-;;
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case
-                      :metabase/validate-defendpoint-query-params-use-kebab-case]}
-(api.macros/defendpoint :get "/:id/card_autocomplete_suggestions" :- [:sequential ::card-autocomplete-suggestion]
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
+(api.macros/defendpoint :get "/:id/card-autocomplete-suggestions" :- [:sequential ::card-autocomplete-suggestion]
   "Return a list of `Card` autocomplete suggestions for a given `query` in a given `Database`.
 
   This is intended for use with the ACE Editor when the User is typing in a template tag for a `Card`, e.g. {{#...}}."

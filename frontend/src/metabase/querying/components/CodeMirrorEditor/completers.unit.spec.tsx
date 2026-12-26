@@ -74,12 +74,14 @@ describe("useSchemaCompletion", () => {
   const DATABASE_ID = 1;
   const MOCK_RESULTS: AutocompleteSuggestion[] = [
     {
+      type: "field",
       name: "SEATS",
       quoted_name: '"SEATS"',
       table_name: "ACCOUNTS",
       database_type: "INTEGER",
     },
     {
+      type: "field",
       name: "SOURCE",
       quoted_name: '"SOURCE"',
       table_name: "PEOPLE",
@@ -102,7 +104,7 @@ describe("useSchemaCompletion", () => {
       }),
     });
 
-    const url = `path:/api/database/${databaseId}/autocomplete_suggestions`;
+    const url = `path:/api/database/${databaseId}/autocomplete-suggestions`;
     fetchMock.get(url, results);
 
     const complete = completer(
@@ -189,12 +191,14 @@ describe("useSchemaCompletion", () => {
       matchStyle: "prefix",
       results: [
         {
+          type: "field",
           name: "SOURCE",
           quoted_name: '"SOURCE"',
           table_name: "ACCOUNTS",
           database_type: "VARCHAR",
         },
         {
+          type: "field",
           name: "SOURCE",
           quoted_name: '"SOURCE"',
           table_name: "ANALYTICS",
@@ -302,7 +306,7 @@ describe("useSchemaCompletion", () => {
     "should insert the quoted name without touching the text around it: $doc",
     async ({ doc, from, to, apply }) => {
       const { complete } = setup({
-        results: [{ name: "Cat__ID", quoted_name: '"Cat__ID"' }],
+        results: [{ type: "table", name: "Cat__ID", quoted_name: '"Cat__ID"' }],
       });
       expect(await complete(doc)).toEqual({
         from,
@@ -315,7 +319,7 @@ describe("useSchemaCompletion", () => {
 
   it("should insert the plain name when the database has no quoted names", async () => {
     const { complete } = setup({
-      results: [{ name: "products", quoted_name: null }],
+      results: [{ type: "table", name: "products", quoted_name: null }],
     });
     expect(await complete("pro|")).toEqual({
       from: 0,
@@ -326,7 +330,7 @@ describe("useSchemaCompletion", () => {
 
   it("should describe tables", async () => {
     const { complete } = setup({
-      results: [{ name: "ACCOUNTS", quoted_name: '"ACCOUNTS"' }],
+      results: [{ type: "table", name: "ACCOUNTS", quoted_name: '"ACCOUNTS"' }],
     });
     expect(await complete("SELECT * FROM A|")).toMatchObject({
       options: [{ label: "ACCOUNTS", detail: "Table" }],
@@ -479,7 +483,7 @@ describe("useCardTagCompletion", () => {
     databaseId?: number;
     results?: CardAutocompleteSuggestion[];
   } = {}) {
-    const url = `path:/api/database/${databaseId}/card_autocomplete_suggestions`;
+    const url = `path:/api/database/${databaseId}/card-autocomplete-suggestions`;
     fetchMock.get(url, results);
 
     const complete = completer(() => useCardTagCompletion({ databaseId }));

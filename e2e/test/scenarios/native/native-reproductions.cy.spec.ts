@@ -158,7 +158,7 @@ describe("issue 34330", () => {
 
     cy.intercept({
       method: "GET",
-      pathname: `/api/database/${SAMPLE_DB_ID}/autocomplete_suggestions`,
+      pathname: `/api/database/${SAMPLE_DB_ID}/autocomplete-suggestions`,
     }).as("autocomplete");
 
     H.clearBrowserCache();

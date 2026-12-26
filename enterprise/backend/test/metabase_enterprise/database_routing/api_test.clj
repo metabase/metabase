@@ -222,10 +222,10 @@
       (mt/user-http-request :crowberto :get 404 (str "database/" destination-db-id "/usage_info")))
     (testing "GET /database/:id/metadata"
       (mt/user-http-request :crowberto :get 404 (str "database/" destination-db-id "/metadata")))
-    (testing "GET /database/:id/autocomplete_suggestions"
-      (mt/user-http-request :crowberto :get 404 (str "database/" destination-db-id "/autocomplete_suggestions")))
-    (testing "GET /database/:id/card_autocomplete_suggestions"
-      (mt/user-http-request :crowberto :get 404 (str "database/" destination-db-id "/card_autocomplete_suggestions?query=foobar")))
+    (testing "GET /database/:id/autocomplete-suggestions"
+      (mt/user-http-request :crowberto :get 404 (str "database/" destination-db-id "/autocomplete-suggestions")))
+    (testing "GET /database/:id/card-autocomplete-suggestions"
+      (mt/user-http-request :crowberto :get 404 (str "database/" destination-db-id "/card-autocomplete-suggestions?query=foobar")))
     (testing "GET /database/:id/card-column-autocomplete-suggestions"
       (mt/user-http-request :crowberto :get 404 (str "database/" destination-db-id "/card-column-autocomplete-suggestions?card-ids=1&substring=foo")))
     (testing "GET /database/:id/fields"

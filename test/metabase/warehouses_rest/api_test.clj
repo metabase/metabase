@@ -1494,9 +1494,9 @@
 (deftest ^:parallel autocomplete-suggestions-test
   (let [prefix-fn (fn [db-id prefix]
                     (mt/user-http-request :rasta :get 200
-                                          (format "database/%d/autocomplete_suggestions" db-id)
+                                          (format "database/%d/autocomplete-suggestions" db-id)
                                           :prefix prefix))]
-    (testing "GET /api/database/:id/autocomplete_suggestions"
+    (testing "GET /api/database/:id/autocomplete-suggestions"
       (doseq [[prefix expected] {"u"   [["USERS" "\"USERS\""]
                                         ["USER_ID" "\"USER_ID\"" "CHECKINS" "INTEGER"]
                                         ["USER_ID" "\"USER_ID\"" "ORDERS" "INTEGER"]]
@@ -1512,15 +1512,17 @@
                                  "cat" [["CATEGORIES" "\"CATEGORIES\""]
                                         ["CATEGORY" "\"CATEGORY\"" "PRODUCTS" "CHARACTER VARYING"]
                                         ["CATEGORY_ID" "\"CATEGORY_ID\"" "VENUES" "INTEGER"]]}]
-        (is (= (map #(zipmap [:name :quoted_name :table_name :database_type] %) expected)
+        (is (= (for [[_name _quoted-name table-name :as suggestion] expected]
+                 (assoc (zipmap [:name :quoted_name :table_name :database_type] suggestion)
+                        :type (if table-name "field" "table")))
                (prefix-fn (mt/id) prefix)))))))
 
 (deftest autocomplete-suggestions-honors-user-set-visibility-test
-  (testing "GET /api/database/:id/autocomplete_suggestions honors the user's visibility_type"
+  (testing "GET /api/database/:id/autocomplete-suggestions honors the user's visibility_type"
     (let [field-id   (mt/id :venues :price)
           venues-row (fn [] (first (filter #(= "VENUES" (:table_name %))
                                            (mt/user-http-request :rasta :get 200
-                                                                 (format "database/%d/autocomplete_suggestions" (mt/id))
+                                                                 (format "database/%d/autocomplete-suggestions" (mt/id))
                                                                  :prefix "price"))))]
       (mt/with-temp-vals-in-db :model/Field field-id (select-keys (t2/select-one :model/Field :id field-id)
                                                                   [:semantic_type :visibility_type])
@@ -1534,25 +1536,25 @@
               (field-user-settings/delete-field-user-settings! (field-user-settings/ids-of-fields [field-id])))))))))
 
 (deftest ^:parallel autocomplete-suggestions-test-2
-  (testing "GET /api/database/:id/autocomplete_suggestions"
+  (testing "GET /api/database/:id/autocomplete-suggestions"
     (testing " returns sane Cache-Control headers"
       (is (=? {"Cache-Control" "public, max-age=60"
                "Vary"          "Cookie"}
               (-> (client/client-full-response (test.users/username->token :rasta) :get 200
-                                               (format "database/%s/autocomplete_suggestions" (mt/id))
+                                               (format "database/%s/autocomplete-suggestions" (mt/id))
                                                :prefix "u")
                   :headers))))))
 
 (deftest autocomplete-suggestions-test-3
   (let [prefix-fn (fn [db-id prefix]
                     (mt/user-http-request :rasta :get 200
-                                          (format "database/%d/autocomplete_suggestions" db-id)
+                                          (format "database/%d/autocomplete-suggestions" db-id)
                                           :prefix prefix))
         substring-fn (fn [db-id search]
                        (mt/user-http-request :rasta :get 200
-                                             (format "database/%d/autocomplete_suggestions" db-id)
+                                             (format "database/%d/autocomplete-suggestions" db-id)
                                              :substring search))]
-    (testing "GET /api/database/:id/autocomplete_suggestions"
+    (testing "GET /api/database/:id/autocomplete-suggestions"
       (testing " handles large numbers of tables and fields sensibly with prefix"
         (mt/with-model-cleanup [:model/Field :model/Table :model/Database]
           (mt/with-temp [:model/Database tmp-db {:name "Temp Autocomplete Pagination DB" :engine "h2"}]
@@ -1575,14 +1577,14 @@
               (is (= 50 (count (substring-fn (u/the-id tmp-db) "a"))))
               ;; setting both uses search:
               (is (= 50 (count (mt/user-http-request :rasta :get 200
-                                                     (format "database/%d/autocomplete_suggestions" (u/the-id tmp-db))
+                                                     (format "database/%d/autocomplete-suggestions" (u/the-id tmp-db))
                                                      :prefix "a"
                                                      :substring "a")))))))))))
 
 (driver/register! ::not-sql, :abstract? true)
 
 (deftest autocomplete-suggestions-quoted-name-test
-  (testing "GET /api/database/:id/autocomplete_suggestions quotes names with the driver of the database"
+  (testing "GET /api/database/:id/autocomplete-suggestions quotes names with the driver of the database"
     (doseq [[driver quoted-table quoted-field] [[:h2       "\"My \"\"Table\"\"\"" "\"My Field\""]
                                                 [:postgres "\"My \"\"Table\"\"\"" "\"My Field\""]
                                                 [:mysql    "`My \"Table\"`"       "`My Field`"]
@@ -1591,17 +1593,18 @@
         (mt/with-temp [:model/Database {db-id :id}    {:engine driver}
                        :model/Table    {table-id :id} {:db_id db-id, :name "My \"Table\""}
                        :model/Field    _              {:table_id table-id, :name "My Field", :database_type "INTEGER"}]
-          (is (= [{:name "My \"Table\"", :quoted_name quoted-table}
-                  {:name          "My Field"
+          (is (= [{:type "table", :name "My \"Table\"", :quoted_name quoted-table}
+                  {:type          "field"
+                   :name          "My Field"
                    :quoted_name   quoted-field
                    :table_name    "My \"Table\""
                    :database_type "INTEGER"}]
                  (mt/user-http-request :crowberto :get 200
-                                       (format "database/%d/autocomplete_suggestions" db-id)
+                                       (format "database/%d/autocomplete-suggestions" db-id)
                                        :prefix "my"))))))))
 
 (deftest card-autocomplete-suggestions-test
-  (testing "GET /api/database/:id/card_autocomplete_suggestions"
+  (testing "GET /api/database/:id/card-autocomplete-suggestions"
     (mt/with-model-cleanup [:model/Collection]
       (let [[collection] (collection/create-collections! [{:name "Maz Analytics"}])]
         (mt/with-temp [:model/Card       card-1     (card-with-native-query "Maz Quote Views Per Month" :collection_id (:id collection))
@@ -1614,7 +1617,7 @@
               (mt/with-non-admin-groups-no-root-collection-perms
                 (is (= [(card->result card-1)]
                        (mt/user-http-request :rasta :get 200
-                                             (format "database/%d/card_autocomplete_suggestions" (mt/id))
+                                             (format "database/%d/card-autocomplete-suggestions" (mt/id))
                                              :query "maz"))))
               (testing "cards should match the query"
                 (doseq [[query expected-cards] [; in all these queries, card-2 should be first because it's a model,
@@ -1627,7 +1630,7 @@
                   (testing (format "query = %s" query)
                     (is (= (map card->result expected-cards)
                            (mt/user-http-request :rasta :get 200
-                                                 (format "database/%d/card_autocomplete_suggestions" (mt/id))
+                                                 (format "database/%d/card-autocomplete-suggestions" (mt/id))
                                                  :query query))))))))
           (testing "should reject requests for databases for which the user has no perms"
             (mt/with-temp [:model/Database {database-id :id} {}
@@ -1635,7 +1638,7 @@
               (mt/with-no-data-perms-for-all-users!
                 (is (= "You don't have permissions to do that."
                        (mt/user-http-request :rasta :get 403
-                                             (format "database/%d/card_autocomplete_suggestions" database-id)
+                                             (format "database/%d/card-autocomplete-suggestions" database-id)
                                              :query "maz")))))))))))
 
 (defn- card-column-suggestions
@@ -3196,20 +3199,20 @@
         (is (not-any? #(str/includes? (:message %) "undefined-setting") (messages)))))))
 
 (deftest autocomplete-suggestions-do-not-include-dashboard-cards
-  (testing "GET /api/database/:id/card_autocomplete_suggestions"
+  (testing "GET /api/database/:id/card-autocomplete-suggestions"
     (mt/with-temp
       [:model/Dashboard {dash-id :id} {}
        :model/Card {card-id :id} {:dashboard_id dash-id :name "flozzlebarger"}]
       (testing "dashboard cards are excluded"
         (is (= []
                (mt/user-http-request :rasta :get 200
-                                     (format "database/%d/card_autocomplete_suggestions" (mt/id))
+                                     (format "database/%d/card-autocomplete-suggestions" (mt/id))
                                      :query "flozzlebarger"))))
       (testing "dashboard cards can be included if you pass `include_dashboard_questions=true`"
         (is (= 1
                (count
                 (mt/user-http-request :rasta :get 200
-                                      (format "database/%d/card_autocomplete_suggestions" (mt/id))
+                                      (format "database/%d/card-autocomplete-suggestions" (mt/id))
                                       :query "flozzlebarger"
                                       :include_dashboard_questions "true")))))
       (testing "sanity check: removing the `dashboard_id` lets us get it"
@@ -3217,7 +3220,7 @@
         (is (= 1
                (count
                 (mt/user-http-request :rasta :get 200
-                                      (format "database/%d/card_autocomplete_suggestions" (mt/id))
+                                      (format "database/%d/card-autocomplete-suggestions" (mt/id))
                                       :query "flozzlebarger"))))))))
 
 (deftest healthcheck-works

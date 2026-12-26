@@ -33,7 +33,7 @@
                                 :metabase/namespace-name                                   3
                                 :metabase/validate-defendpoint-has-response-schema         332
                                 :metabase/validate-defendpoint-query-params-use-kebab-case 45
-                                :metabase/validate-defendpoint-route-uses-kebab-case       42
+                                :metabase/validate-defendpoint-route-uses-kebab-case       40
                                 :non-arg-vec-return-type-hint                              1
                                 :reduce-without-init                                       3
                                 :syntax                                                    1

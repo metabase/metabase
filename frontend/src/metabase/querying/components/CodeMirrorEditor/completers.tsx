@@ -25,10 +25,12 @@ import { getCardAutocompleteResultMeta, matchTagAtCursor } from "./util";
 const AUTOCOMPLETE_SUGGESTIONS_LIMIT = 50;
 
 function getSchemaSuggestionDetail(suggestion: AutocompleteSuggestion) {
-  if (!("table_name" in suggestion)) {
-    return t`Table`;
+  switch (suggestion.type) {
+    case "table":
+      return t`Table`;
+    case "field":
+      return `${suggestion.table_name} ${suggestion.database_type}`;
   }
-  return `${suggestion.table_name} ${suggestion.database_type}`;
 }
 
 // The text to insert for a name, without the quotes that are already around the
