@@ -767,6 +767,41 @@
                      :values_source_type nil}]
                    (t2/select-one-fn :parameters :model/Card :id param-card-id)))))))))
 
+(defn- values-source-type-after-source-update!
+  "The values source type of a parameter that takes its values from the display column that a remapping adds to a card on
+  `table-name`, after an update of that card."
+  [table-name]
+  (let [mp    (mt/metadata-provider)
+        query (lib/query mp (lib.metadata/table mp (mt/id table-name)))]
+    (mt/with-model-cleanup [:model/Card]
+      (mt/with-temp [:model/Card {source-id :id, metadata :result_metadata} (mt/card-with-source-metadata-for-query query)]
+        (let [column-name       (some #(when (:remapped_from %) (:name %)) metadata)
+              [{param-card :id}] (card/create-cards!
+                                  [{:name                   (mt/random-name)
+                                    :creator_id             (mt/user->id :rasta)
+                                    :database_id            (mt/id)
+                                    :display                :table
+                                    :visualization_settings {}
+                                    :dataset_query          query
+                                    :parameters             [{:name                 "Label"
+                                                              :slug                 "label"
+                                                              :id                   "label"
+                                                              :type                 :string/=
+                                                              :values_source_type   :card
+                                                              :values_source_config {:card_id     source-id
+                                                                                     :value_field [:field column-name {:base-type :type/Text}]}}]}])]
+          (is (some? column-name))
+          (card/update-cards! [(assoc (mt/card-with-source-metadata-for-query (lib/limit query 10)) :id source-id)])
+          (t2/select-one-fn (comp :values_source_type first :parameters) :model/Card :id param-card))))))
+
+(deftest reset-values-source-of-remapped-column-test
+  (testing "the labels of custom values are not in a query on the card, so a parameter can't take its values from them"
+    (mt/with-column-remappings [venues.category_id (values-of categories.name)]
+      (is (nil? (values-source-type-after-source-update! :venues)))))
+  (testing "the display column of a foreign key still gives values, through the foreign key"
+    (mt/with-column-remappings [orders.product_id products.title]
+      (is (= :card (values-source-type-after-source-update! :orders))))))
+
 (defn- content-dependencies [card]
   (into #{}
         (remove (comp #{:model/Database :model/Table :model/Field} first))

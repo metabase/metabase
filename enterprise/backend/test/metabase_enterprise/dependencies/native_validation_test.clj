@@ -476,6 +476,27 @@
                 driver
                 (mkquery "SELECT BAD FROM {{#100}}"))))))))
 
+(deftest ^:parallel card-with-remapped-column-test
+  (testing "A display column that is only in the card's own results is not valid in a query on the card"
+    (let [base-mp (deps.tu/mock-metadata-provider {:snippets []})
+          driver  (:engine (lib.metadata/database base-mp))
+          card    (deps.tu/mock-card base-mp
+                                     {:id      100
+                                      :query   (lib/query base-mp (lib.metadata/table base-mp (mt/id :orders)))
+                                      :details {:result-metadata [{:name "PRODUCT_ID" :base-type :type/Integer :remapped-to "TITLE"}
+                                                                  {:name "TITLE" :base-type :type/Text :remapped-from "PRODUCT_ID"}]}})
+          mp      (deps.tu/mock-metadata-provider {:cards [card] :snippets []})
+          errors  (fn [sql]
+                    (deps.native-validation/validate-native-query
+                     driver
+                     (fake-query mp sql (lib/extract-template-tags mp sql))))]
+      (is (= #{} (errors "SELECT PRODUCT_ID FROM {{#100}}")))
+      (is (= (normalize-error-names driver
+                                    #{(merge (lib/missing-column-error "TITLE")
+                                             {:source-entity-type :card
+                                              :source-entity-id   100})})
+             (errors "SELECT TITLE FROM {{#100}}"))))))
+
 (deftest ^:parallel placeholder-collision-test
   (testing "When SQL contains the placeholder prefix as a real table, validation runs without source attribution"
     (let [mp     (deps.tu/default-metadata-provider)

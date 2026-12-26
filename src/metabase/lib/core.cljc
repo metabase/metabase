@@ -1524,6 +1524,7 @@
  [metabase.lib.card
   ->card-metadata-columns
   card->underlying-query
+  custom-value-labels-column?
   model-preserved-keys]
  [lib.column-group
   columns-group-columns

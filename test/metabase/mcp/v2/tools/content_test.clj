@@ -227,6 +227,19 @@
                      (mapv :name (:result_metadata (content-one {:items items :include ["fields"]}))))
                   "and that call lists the columns the model returns"))))))))
 
+(deftest card-fields-mark-display-only-columns-test
+  (testing "the fields section keeps the columns that only the card's own results have, and marks them"
+    (mt/with-column-remappings [orders.product_id products.title]
+      (let [mp (mt/metadata-provider)]
+        (mt/with-temp [:model/Card {card-id :id} (mt/card-with-source-metadata-for-query
+                                                  (lib/query mp (lib.metadata/table mp (mt/id :orders))))]
+          (mt/with-test-user :crowberto
+            (is (= [["TITLE" "PRODUCT_ID"]]
+                   (->> (content-one {:items [{:type "question" :id card-id}] :include ["fields"]})
+                        :result_metadata
+                        (filter :display_only)
+                        (mapv (juxt :name :remapped_from)))))))))))
+
 (deftest get-content-dashboard-skeleton-test
   (testing "GHY-4140: a dashboard returns the editing skeleton, never the raw REST dashcards array"
     (mt/with-temp [:model/Dashboard     {dash-id :id} {:parameters [{:name "Category" :slug "category"
