@@ -484,17 +484,8 @@
                                (cond-> col
                                  (contains? restricted (:table_id col)) (dissoc :fingerprint)))))))
 
-(defn- mark-display-only
-  "Add `:display_only true` to the columns that only the card's own results have. A query that uses the card as its
-  source cannot reference them by name."
-  [columns]
-  (mapv (fn [col]
-          (cond-> col
-            (:remapped_from col) (assoc :display_only true)))
-        columns))
-
 (defn- fields-include [row]
-  {:result_metadata (mark-display-only (strip-restricted-fingerprints (:result_metadata row)))})
+  {:result_metadata (vec (strip-restricted-fingerprints (:result_metadata row)))})
 
 (defn- settings-include
   "The `visualization_settings` section: the card's stored settings, verbatim and in the shape
@@ -623,7 +614,7 @@
              [:fields {:optional true}
               [:maybe [:sequential [:string {:min 1 :description "Dot-paths picked from this type's detailed projection (see the catalog://metabase/fields resource), item-relative inside arrays; a named path with nothing stored comes back null. Mutually exclusive with response_format and include."}]]]]]]]
    [:include {:optional true}
-    [:maybe [:sequential [:enum {:description "Extra sections, each applied to every item whose type supports it and ignored for the rest — so a mixed-type batch can ask for several at once: definition (query-bearing types, returned as the stored query — numeric ids, the shape execute_query and question_write accept back verbatim), fields (question/model column metadata; a column with display_only true shows labels for the column in its remapped_from and is only in the card's own results, so a query with this card as its source-card can't reference it by name), visualization_settings (question/model stored chart settings, the shape question_write takes back; {} when nothing is stored), parameters (dashboard's full parameter array), layout (dashboard grid + tabs, document block outline), dimensions (metric/measure), comments (document comment threads, each anchored into the returned content_markdown by {start, end, text} character offsets — the exact slice of the block the thread is attached to; comments attach to whole blocks, a block nested inside a list/blockquote anchors to the span of the nearest enclosing block that has one, and an empty block gives start == end; threads whose block no longer exists come back under orphaned_comments so they can be re-anchored by editing the right block, and if the document read fell back to flattened text no thread carries an anchor). A section no item in the batch supports is an error."}
+    [:maybe [:sequential [:enum {:description "Extra sections, each applied to every item whose type supports it and ignored for the rest — so a mixed-type batch can ask for several at once: definition (query-bearing types, returned as the stored query — numeric ids, the shape execute_query and question_write accept back verbatim), fields (question/model column metadata; a column with remapped_from is a remapped column: it shows display values for the column that remapped_from names, and only the card's own results have it, so a query with this card as its source-card can't reference it by name), visualization_settings (question/model stored chart settings, the shape question_write takes back; {} when nothing is stored), parameters (dashboard's full parameter array), layout (dashboard grid + tabs, document block outline), dimensions (metric/measure), comments (document comment threads, each anchored into the returned content_markdown by {start, end, text} character offsets — the exact slice of the block the thread is attached to; comments attach to whole blocks, a block nested inside a list/blockquote anchors to the span of the nearest enclosing block that has one, and an empty block gives start == end; threads whose block no longer exists come back under orphaned_comments so they can be re-anchored by editing the right block, and if the document read fell back to flattened text no thread carries an anchor). A section no item in the batch supports is an error."}
                           "definition" "fields" "visualization_settings" "parameters" "layout" "dimensions" "comments"]]]]
    [:response_format {:optional true}
     [:maybe [:enum {:description "concise (default) returns each type's essential shape; detailed adds entity_id, creator, timestamps, and other secondary columns."}

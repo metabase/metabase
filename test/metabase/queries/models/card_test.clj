@@ -768,7 +768,7 @@
                    (t2/select-one-fn :parameters :model/Card :id param-card-id)))))))))
 
 (defn- values-source-type-after-source-update!
-  "The values source type of a parameter that takes its values from the display column that a remapping adds to a card on
+  "The values source type of a parameter that takes its values from the remapped column of a card on
   `table-name`, after an update of that card."
   [table-name]
   (let [mp    (mt/metadata-provider)
@@ -795,10 +795,10 @@
           (t2/select-one-fn (comp :values_source_type first :parameters) :model/Card :id param-card))))))
 
 (deftest reset-values-source-of-remapped-column-test
-  (testing "the labels of custom values are not in a query on the card, so a parameter can't take its values from them"
+  (testing "the column of an internal remapping is not in a query on the card, so a parameter can't take its values from it"
     (mt/with-column-remappings [venues.category_id (values-of categories.name)]
       (is (nil? (values-source-type-after-source-update! :venues)))))
-  (testing "the display column of a foreign key still gives values, through the foreign key"
+  (testing "the column of an external remapping still gives values, through the foreign key"
     (mt/with-column-remappings [orders.product_id products.title]
       (is (= :card (values-source-type-after-source-update! :orders))))))
 

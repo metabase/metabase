@@ -430,7 +430,7 @@
               source-fields (for [[field card-column] (map vector
                                                            (:result_metadata source)
                                                            (or card-columns (repeat nil)))
-                                  :when (not (some-> card-column lib/custom-value-labels-column?))]
+                                  :when (not (some-> card-column lib/internal-remap-column?))]
                               (as-> field field
                                 (update field :base_type keyword)
                                 (update field :semantic_type keyword)

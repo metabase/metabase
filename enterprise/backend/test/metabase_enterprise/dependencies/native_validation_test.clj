@@ -477,7 +477,7 @@
                 (mkquery "SELECT BAD FROM {{#100}}"))))))))
 
 (deftest ^:parallel card-with-remapped-column-test
-  (testing "A display column that is only in the card's own results is not valid in a query on the card"
+  (testing "A remapped column is only in the card's own results, so it is not valid in a query on the card"
     (let [base-mp (deps.tu/mock-metadata-provider {:snippets []})
           driver  (:engine (lib.metadata/database base-mp))
           card    (deps.tu/mock-card base-mp
