@@ -1524,8 +1524,8 @@
  [metabase.lib.card
   ->card-metadata-columns
   card->underlying-query
-  model-preserved-keys
-  remove-remapped-columns]
+  card-returned-columns
+  model-preserved-keys]
  [lib.column-group
   columns-group-columns
   group-columns]

@@ -74,8 +74,7 @@
                                       ;; permissions enforcement
                                       (assoc stage :qp/stage-is-from-source-card card-id))
                       ;; TODO (Cam 2026-02-25) Check if attaching the metadata is even necessary anymore
-                      card-metadata (lib/remove-remapped-columns
-                                     (lib.card/card-returned-columns metadata-providerable card))
+                      card-metadata (lib.card/card-returned-columns metadata-providerable card)
                       last-stage    (cond-> (last stages)
                                       (seq card-metadata) (assoc :lib/stage-metadata {:lib/type :metadata/results, :columns card-metadata})
                                       ;; This will be applied, if still appropriate, by
