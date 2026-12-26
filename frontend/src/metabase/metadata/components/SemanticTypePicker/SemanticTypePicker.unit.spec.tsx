@@ -73,46 +73,28 @@ interface SetupOpts {
   fields?: Field[];
   fieldId: FieldId | FieldReference;
   initialValue?: string | null;
-  inheritedValue?: string | null;
 }
 
 interface TestComponentProps {
   initialValue: string | null;
-  inheritedValue?: string | null;
   field: Field;
 }
 
-function TestComponent({
-  field,
-  initialValue,
-  inheritedValue,
-}: TestComponentProps) {
+function TestComponent({ field, initialValue }: TestComponentProps) {
   const [value, setValue] = useState<string | null>(initialValue);
 
-  return (
-    <SemanticTypePicker
-      field={field}
-      value={value}
-      inheritedValue={inheritedValue}
-      onChange={setValue}
-    />
-  );
+  return <SemanticTypePicker field={field} value={value} onChange={setValue} />;
 }
 
 const setup = ({
   fields = FIELDS,
   fieldId,
   initialValue = null,
-  inheritedValue,
 }: SetupOpts) => {
   const field = checkNotNull(fields.find((field) => field.id === fieldId));
 
   renderWithProviders(
-    <TestComponent
-      field={field}
-      initialValue={initialValue}
-      inheritedValue={inheritedValue}
-    />,
+    <TestComponent field={field} initialValue={initialValue} />,
   );
 };
 
@@ -308,25 +290,6 @@ describe("SemanticTypePicker", () => {
     expect(dropdown.getByRole("option", { name: /Category/ })).toHaveAttribute(
       "data-combobox-active",
     );
-  });
-
-  it("shows the inherited type as the placeholder once cleared", async () => {
-    setup({
-      fieldId: TEXT_FIELD.id,
-      initialValue: "type/Name",
-      inheritedValue: "type/Category",
-    });
-    const picker = screen.getByPlaceholderText("Category");
-    expect(picker).toHaveValue("Entity Name");
-
-    await userEvent.click(screen.getByLabelText("Clear"));
-    expect(picker).toHaveValue("");
-    expect(screen.queryByLabelText("Clear")).not.toBeInTheDocument();
-
-    await userEvent.click(picker);
-    expect(
-      within(screen.getByRole("listbox")).queryByText("No semantic type"),
-    ).not.toBeInTheDocument();
   });
 
   it("falls back to using field's base_type if effective_type is not available", async () => {

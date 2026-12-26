@@ -11,6 +11,8 @@ import { SchemaTableAndFieldDataSelector } from "metabase/querying/common/compon
 import { Input } from "metabase/ui";
 import type { FieldId } from "metabase-types/api";
 
+import MappedFieldPickerS from "./MappedFieldPicker.module.css";
+
 type MappedFieldPickerProps = {
   name: string;
   className?: string;
@@ -61,13 +63,26 @@ export function MappedFieldPicker({
 
     return (
       <SelectButton
-        classNames={{ input: className }}
+        classNames={{
+          input: cx(
+            MappedFieldPickerS.StyledSelectButton,
+            {
+              [MappedFieldPickerS.hasValue]: selectedField,
+            },
+            className,
+          ),
+          section: selectedField
+            ? MappedFieldPickerS.StyledSelectSectionOnBrand
+            : undefined,
+        }}
         hasValue={!!selectedField}
         tabIndex={tabIndex}
         ref={selectButtonRef}
         onClear={() => onChange(null)}
       >
-        {`${tableName ? `${tableName} → ` : ""}${label}`}
+        <span className={MappedFieldPickerS.StyledSelectButtonContent}>
+          {`${tableName ? `${tableName} → ` : ""}${label}`}
+        </span>
       </SelectButton>
     );
   }, [className, selectedField, onChange, tabIndex]);

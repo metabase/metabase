@@ -28,8 +28,6 @@ interface Props extends Omit<SelectProps, "data" | "value" | "onChange"> {
   idFields: Field[];
   value: FieldId | null;
   isLoading?: boolean;
-  /** The target that applies when `value` is null, shown as the placeholder. */
-  inheritedValue?: FieldId | null;
   onChange: (value: FieldId | null) => void;
 }
 
@@ -37,7 +35,6 @@ export const FkTargetPicker = ({
   field,
   idFields,
   value,
-  inheritedValue = null,
   comboboxProps,
   disabled,
   isLoading,
@@ -78,11 +75,11 @@ export const FkTargetPicker = ({
     return field.id;
   };
 
-  const inheritedOption =
-    inheritedValue === null ? undefined : optionsByFieldId[inheritedValue];
-
   const handleChange = (value: string | null) => {
-    onChange(value === null ? null : getFieldIdFromValue(value));
+    if (value != null) {
+      const fieldId = getFieldIdFromValue(value);
+      onChange(fieldId);
+    }
   };
 
   return (
@@ -125,8 +122,7 @@ export const FkTargetPicker = ({
       placeholder={
         isLoading
           ? t`Loading…`
-          : (inheritedOption?.label ??
-            getFkFieldPlaceholder(field, comparableIdFields))
+          : getFkFieldPlaceholder(field, comparableIdFields)
       }
       renderOption={(item) => {
         const field = getFieldFromValue(item.option.value);

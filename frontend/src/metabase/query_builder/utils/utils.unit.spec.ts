@@ -16,8 +16,6 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import {
-  getModelColumnChanges,
-  getModelColumnsToSave,
   getOverriddenProperties,
   getTableUrlForPristineQuestion,
   isNavigationAllowed,
@@ -758,140 +756,35 @@ describe("getTableUrlForPristineQuestion", () => {
 });
 
 describe("getOverriddenProperties", () => {
-  it("adds a changed property and removes a cleared one", () => {
+  it("adds the changed properties to those of the saved column", () => {
     expect(
-      getOverriddenProperties({
-        storedColumn: createMockColumn({
-          overridden_properties: ["display_name", "description"],
-        }),
-        changes: { semantic_type: "type/Score", description: "" },
-        isNative: false,
-      }),
-    ).toEqual(["display_name", "semantic_type"]);
+      getOverriddenProperties(
+        createMockColumn({ overridden_properties: ["description"] }),
+        { display_name: "Name", description: "" },
+        false,
+      ),
+    ).toEqual(["description", "display_name"]);
   });
 
-  it("is empty for a column that the model has not saved", () => {
+  it("starts with none for a column that the model has not saved", () => {
+    expect(getOverriddenProperties(undefined, undefined, false)).toEqual([]);
     expect(
-      getOverriddenProperties({ storedColumn: undefined, isNative: false }),
-    ).toEqual([]);
+      getOverriddenProperties(undefined, { display_name: "Name" }, false),
+    ).toEqual(["display_name"]);
   });
 
-  it("stays absent for a saved column without a list until a property is cleared", () => {
-    const storedColumn = createMockColumn();
-
+  it("doesn't add the list to a saved column without it", () => {
     expect(
-      getOverriddenProperties({
-        storedColumn,
-        changes: { display_name: "New name" },
-        isNative: false,
-      }),
+      getOverriddenProperties(
+        createMockColumn(),
+        { display_name: "Name" },
+        false,
+      ),
     ).toBeUndefined();
-    expect(
-      getOverriddenProperties({
-        storedColumn,
-        changes: { display_name: "" },
-        isNative: false,
-      }),
-    ).toEqual([
-      "description",
-      "semantic_type",
-      "fk_target_field_id",
-      "visibility_type",
-      "settings",
-    ]);
   });
 
-  it("removes settings only when no overridden setting is left", () => {
-    const changes = { settings: { currency: undefined } };
-
-    expect(
-      getOverriddenProperties({
-        storedColumn: createMockColumn({
-          settings: { currency: "EUR", number_style: "currency" },
-          overridden_properties: ["settings"],
-        }),
-        changes,
-        isNative: false,
-      }),
-    ).toEqual(["settings"]);
-    expect(
-      getOverriddenProperties({
-        storedColumn: createMockColumn({
-          settings: { currency: "EUR" },
-          overridden_properties: ["settings"],
-        }),
-        changes,
-        isNative: false,
-      }),
-    ).toEqual([]);
-  });
-});
-
-describe("getModelColumnChanges", () => {
-  const storedColumn = createMockColumn({
-    name: "TOTAL",
-    display_name: "Saved name",
-    description: "Not overridden",
-    overridden_properties: ["display_name"],
-  });
-
-  it("takes only the overridden properties from the saved column", () => {
-    expect(
-      getModelColumnChanges({
-        storedColumn,
-        changes: undefined,
-        isNative: false,
-        hasOriginalValues: true,
-      }),
-    ).toEqual({
-      display_name: "Saved name",
-      overridden_properties: ["display_name"],
-    });
-  });
-
-  it("leaves a cleared property to the result column when it has the original value", () => {
-    expect(
-      getModelColumnChanges({
-        storedColumn,
-        changes: { display_name: "" },
-        isNative: false,
-        hasOriginalValues: true,
-      }),
-    ).toEqual({ overridden_properties: [] });
-  });
-
-  it("resets a cleared property when the original value is not known", () => {
-    expect(
-      getModelColumnChanges({
-        storedColumn,
-        changes: { display_name: "", semantic_type: null },
-        isNative: false,
-        hasOriginalValues: false,
-      }),
-    ).toEqual({
-      display_name: "TOTAL",
-      semantic_type: null,
-      overridden_properties: [],
-    });
-  });
-});
-
-describe("getModelColumnsToSave", () => {
-  it("keeps the list of the saved column and gives an empty one to a new column", () => {
-    const [saved, legacy, added] = getModelColumnsToSave({
-      columns: ["A", "B", "C"].map((name) => createMockColumn({ name })),
-      storedColumns: [
-        createMockColumn({
-          name: "A",
-          overridden_properties: ["description"],
-        }),
-        createMockColumn({ name: "B" }),
-      ],
-      isNative: false,
-    });
-
-    expect(saved.overridden_properties).toEqual(["description"]);
-    expect(legacy.overridden_properties).toBeUndefined();
-    expect(added.overridden_properties).toEqual([]);
+  it("has the mapped database column only in native models", () => {
+    expect(getOverriddenProperties(undefined, { id: 1 }, true)).toEqual(["id"]);
+    expect(getOverriddenProperties(undefined, { id: 1 }, false)).toEqual([]);
   });
 });

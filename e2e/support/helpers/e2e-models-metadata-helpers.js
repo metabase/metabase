@@ -38,16 +38,9 @@ export function openColumnOptions(column) {
     .click();
 }
 
-/** An overridden property is the value of its input, and an original one the placeholder. */
-function shouldShowValue(value) {
-  return ($input) => {
-    expect($input.val() || $input.attr("placeholder")).to.equal(value);
-  };
-}
-
 export function renameColumn(oldName, newName) {
   cy.findByLabelText("Display name")
-    .should(shouldShowValue(oldName))
+    .should("have.value", oldName)
     .clear()
     .type(newName)
     .blur();
@@ -63,7 +56,7 @@ export function renameColumn(oldName, newName) {
 export function setColumnType(oldType, newType) {
   cy.findByTestId("sidebar-right")
     .findByLabelText("Column type")
-    .should(shouldShowValue(oldType))
+    .should("have.value", oldType)
     .click();
 
   popover().findByText(newType).click();

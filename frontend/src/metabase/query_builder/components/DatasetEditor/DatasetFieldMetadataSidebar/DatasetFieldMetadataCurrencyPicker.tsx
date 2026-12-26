@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useField } from "formik";
 
 import { CurrencyPicker } from "metabase/metadata/components";
@@ -11,13 +12,11 @@ type DatasetFieldMetadataCurrencyPickerProps = {
 export const DatasetFieldMetadataCurrencyPicker = ({
   onChange,
 }: DatasetFieldMetadataCurrencyPickerProps) => {
-  const [formField, _meta, { setValue }] = useField<
-    FieldFormattingSettings | undefined
-  >("settings");
+  const [formField, _meta, { setValue }] = useField("settings");
   const { value: settings } = formField;
   const currency = getFieldCurrency(settings);
 
-  const handleChange = (newCurrency: string | undefined) => {
+  const handleChange = (newCurrency: string) => {
     const newSettings = { ...settings, currency: newCurrency };
     setValue(newSettings);
     onChange(newSettings);
@@ -25,14 +24,12 @@ export const DatasetFieldMetadataCurrencyPicker = ({
 
   return (
     <CurrencyPicker
-      clearable={Boolean(settings?.currency)}
       value={currency}
       fw="bold"
       comboboxProps={{
         width: 300,
       }}
       onChange={handleChange}
-      onClear={() => handleChange(undefined)}
     />
   );
 };

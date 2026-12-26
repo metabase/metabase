@@ -50,23 +50,6 @@ describe("CurrencyPicker", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("reports a cleared value with onClear only", async () => {
-    const onChange = jest.fn();
-    const onClear = jest.fn();
-    renderWithProviders(
-      <CurrencyPicker
-        clearable
-        value="EUR"
-        onChange={onChange}
-        onClear={onClear}
-      />,
-    );
-
-    await userEvent.click(screen.getByLabelText("Clear"));
-    expect(onClear).toHaveBeenCalledTimes(1);
-    expect(onChange).not.toHaveBeenCalled();
-  });
-
   it("updates selected value when value prop changes", async () => {
     const { rerender, onChange } = setup();
 

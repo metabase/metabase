@@ -9,7 +9,6 @@ import type { DatasetColumn } from "metabase-types/api";
 interface Props {
   className?: string;
   field: DatasetColumn;
-  originalField: DatasetColumn | undefined;
   tabIndex: number | undefined;
   onChange: (value: string | null) => void;
   onKeyDown: KeyboardEventHandler<HTMLInputElement>;
@@ -18,7 +17,6 @@ interface Props {
 export const DatasetFieldMetadataSemanticTypePicker = ({
   className,
   field,
-  originalField,
   tabIndex,
   onChange,
   onKeyDown,
@@ -38,7 +36,6 @@ export const DatasetFieldMetadataSemanticTypePicker = ({
       }}
       field={field}
       fw="bold"
-      inheritedValue={originalField?.semantic_type ?? null}
       label={t`Column type`}
       tabIndex={tabIndex}
       value={formField.value}
