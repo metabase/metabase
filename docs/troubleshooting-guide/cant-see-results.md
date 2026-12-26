@@ -17,6 +17,9 @@ Access to a dashboard doesn't include access to all of its cards, because a dash
 
 If the person can see results, but some rows or columns are missing, see [Troubleshooting row and column security](./row-and-column-security.md) instead.
 
+
+## Check the groups the person is in
+
 Before you start, go to **Admin** > **People** and note which groups the person is in. Everyone is also in the All Users group. If a person's groups have different permissions, the person gets the most permissive access.
 
 On Pro and Enterprise plans, you can use the [dependency graph](../data-modeling/tools/graph.md) to see all of the questions, models, and tables that a question is built on, instead of opening them one by one in steps 2 and 3.
