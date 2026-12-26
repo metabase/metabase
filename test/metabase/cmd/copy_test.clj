@@ -8,13 +8,18 @@
    [honey.sql :as sql]
    [malli.error :as me]
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.core :as mdb]
    [metabase.app-db.data-source :as mdb.data-source]
-   [metabase.app-db.setup :as mdb.setup]
    [metabase.classloader.core :as classloader]
    [metabase.cmd.copy :as copy]
    [metabase.config.core :as config]
+   [metabase.test :as mt]
+   [metabase.test.data :as data]
    [metabase.util.malli.registry :as mr]
+   [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
 
 (deftest ^:parallel transform-testing-tables-are-ee-only-test
   (let [entities (set copy/entities)]
@@ -42,9 +47,13 @@
                 [{:id 1, :engine "h2", :details "{:db \"metabase.db\"}"}
                  {:id 2, :engine "postgres", :details "{:db \"metabase\"}"}])))))))
 
-(defn- h2-data-source []
-  (mdb.data-source/raw-connection-string->DataSource
-   (format "jdbc:h2:mem:%s;DB_CLOSE_DELAY=-1" (random-uuid))))
+(defn- h2-data-source! []
+  (let [ds (mdb.data-source/raw-connection-string->DataSource
+            (format "jdbc:h2:mem:%s;DB_CLOSE_DELAY=-1" (random-uuid)))]
+    (with-open [conn (.getConnection ^javax.sql.DataSource ds)]
+      (next.jdbc/execute! conn ["RUNSCRIPT FROM ?" (str @data/h2-app-db-script-empty)])
+      (mdb/recompile-h2-views! conn))
+    ds))
 
 (defn- shutdown! [data-source]
   (jdbc/execute! {:datasource data-source} ["SHUTDOWN"] {:transaction? false}))
@@ -63,10 +72,9 @@
 
 (deftest copy-metabot-permissions-test
   (testing "a dump made by an OSS build before metabot_permissions was copied restores like a fresh install (#78414)"
-    (let [source (h2-data-source)
-          target (h2-data-source)]
+    (let [source (h2-data-source!)
+          target (h2-data-source!)]
       (try
-        (mdb.setup/setup-db! :h2 source {:manage-encryption-state? false})
         (let [fresh (metabot-permissions-by-group-type source)]
           ;; such a dump holds the dumping build's seed rows under its own group ids, while the source's magic groups
           ;; sit elsewhere with none
@@ -87,10 +95,9 @@
 
 (deftest copy-login-history-with-orphaned-session-id-test
   (testing "copying a login history row whose session was deleted mid-dump clears the dangling session_id (UXW-5258)"
-    (let [source (h2-data-source)
-          target (h2-data-source)]
+    (let [source (h2-data-source!)
+          target (h2-data-source!)]
       (try
-        (mdb.setup/setup-db! :h2 source {:manage-encryption-state? false})
         (jdbc/execute! {:datasource source} ["SET REFERENTIAL_INTEGRITY FALSE"])
         (jdbc/execute! {:datasource source}
                        (sql/format {:insert-into (t2/table-name :model/User)
@@ -113,10 +120,9 @@
 
 (deftest copy-metabot-llm-call-clears-usage-log-id-test
   (testing "copying an LLM call row clears its usage_log_id, since AI usage logs are not copied"
-    (let [source (h2-data-source)
-          target (h2-data-source)]
+    (let [source (h2-data-source!)
+          target (h2-data-source!)]
       (try
-        (mdb.setup/setup-db! :h2 source {:manage-encryption-state? false})
         (jdbc/execute! {:datasource source} ["SET REFERENTIAL_INTEGRITY FALSE"])
         (jdbc/execute! {:datasource source}
                        (sql/format {:insert-into (t2/table-name :model/MetabotLlmCall)
@@ -136,10 +142,9 @@
   ;; Check that `copy/copy!` excludes :model/Session. For the rest of the models whose spec skips them, we just verify
   ;; they are not present in `copy/entities` (see `all-models-accounted-for-test`).
   (testing "copy! leaves the target's core_session table empty"
-    (let [source (h2-data-source)
-          target (h2-data-source)]
+    (let [source (h2-data-source!)
+          target (h2-data-source!)]
       (try
-        (mdb.setup/setup-db! :h2 source {:manage-encryption-state? false})
         (jdbc/execute! {:datasource source}
                        (sql/format {:insert-into (t2/table-name :model/User)
                                     :columns     [:id :email :first_name :last_name :password :password_salt :date_joined
@@ -214,22 +219,18 @@
 
 (deftest copied-tables-include-foreign-key-targets-test
   (testing "every foreign key from a copied table references another copied table"
-    (let [source (h2-data-source)]
-      (try
-        (mdb.setup/setup-db! :h2 source {:manage-encryption-state? false})
-        (let [copied   (into #{} (map (comp name t2/table-name)) copy/entities)
-              edges    (jdbc/query {:datasource source} [fk-graph-sql])
-              dangling (for [{:keys [child_table parent_table] :as edge} edges
-                             :when (and (copied child_table)
-                                        (not (copied parent_table))
-                                        (not (foreign-key-coverage-exceptions edge)))]
-                         edge)]
-          (testing "the metadata query includes app tables"
-            (is (some #(= "metabase_table" (:child_table %)) edges)))
-          (is (empty? dangling)
-              "Copied tables reference tables that are not copied"))
-        (finally
-          (shutdown! source))))))
+    (mt/with-empty-h2-app-db!
+      (let [copied   (into #{} (map (comp name t2/table-name)) copy/entities)
+            edges    (jdbc/query {:datasource (mdb/data-source)} [fk-graph-sql])
+            dangling (for [{:keys [child_table parent_table] :as edge} edges
+                           :when (and (copied child_table)
+                                      (not (copied parent_table))
+                                      (not (foreign-key-coverage-exceptions edge)))]
+                       edge)]
+        (testing "the metadata query includes app tables"
+          (is (some #(= "metabase_table" (:child_table %)) edges)))
+        (is (empty? dangling)
+            "Copied tables reference tables that are not copied")))))
 
 (def ^:private autoinc-id-tables-sql
   "Tables whose `id` column auto-increments, from the test's H2 database."
@@ -239,14 +240,10 @@
 
 (deftest autoinc-ids-cover-every-copied-table-test
   (testing "the copy specs say :sequence false for exactly the copied tables whose id does not auto-increment"
-    (let [source (h2-data-source)]
-      (try
-        (mdb.setup/setup-db! :h2 source {:manage-encryption-state? false})
-        (let [autoinc (into #{} (map :table_name) (jdbc/query {:datasource source} [autoinc-id-tables-sql]))]
-          (testing "the metadata query includes app tables"
-            (is (contains? autoinc "metabase_table")))
-          (is (= (into (sorted-set) (remove (comp autoinc name t2/table-name)) copy/entities)
-                 (into (sorted-set) (remove #'copy/autoinc-id?) copy/entities))
-              "the :sequence of a copy spec decides which tables get their id sequence reset after a load"))
-        (finally
-          (shutdown! source))))))
+    (mt/with-empty-h2-app-db!
+      (let [autoinc (into #{} (map :table_name) (jdbc/query {:datasource (mdb/data-source)} [autoinc-id-tables-sql]))]
+        (testing "the metadata query includes app tables"
+          (is (contains? autoinc "metabase_table")))
+        (is (= (into (sorted-set) (remove (comp autoinc name t2/table-name)) copy/entities)
+               (into (sorted-set) (remove #'copy/autoinc-id?) copy/entities))
+            "the :sequence of a copy spec decides which tables get their id sequence reset after a load")))))
