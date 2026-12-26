@@ -15,6 +15,7 @@
    [metabase.search.appdb.specialization.postgres :as specialization.postgres]
    [metabase.search.config :as search.config]
    [metabase.search.db :as search.db]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
    [metabase.search.hierarchy :as search.hierarchy]
@@ -62,7 +63,7 @@
           (search.lease/do-with-lease (search.lease/coordinates :search.engine/appdb) thunk {:wait? false})]
       (if acquired?
         result
-        (log/infof "Skipping appdb search %s; another node holds its lease" operation)))))
+        (log/infof "Skipping appdb search %s; a rebuild is already running" operation)))))
 
 (defn- parse-datetime [s]
   (when s (OffsetDateTime/parse s)))
@@ -346,10 +347,11 @@
         (u/prog1 (populate-index! rebuild true)
           (if in-place?
             (search.index/complete-rebuild! rebuild)
-            (do
-              (when-not (search.index/activate-table! rebuild)
-                (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild})))
-              (search.index/delete-obsolete-tables!))))))
+            (when-not (search.index/activate-table! rebuild)
+              (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild}))))
+          (search.deadline/committed!)
+          (when-not in-place?
+            (search.index/delete-obsolete-tables!)))))
     (catch Throwable e
       (if (search.lease/expected-abort? e)
         (log/infof "App-db reindex stopped safely: %s" (ex-message e))
