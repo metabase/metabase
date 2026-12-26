@@ -33,8 +33,6 @@ function getSchemaSuggestionDetail(suggestion: AutocompleteSuggestion) {
   }
 }
 
-// The text to insert for a name, without the quotes that are already around the
-// completed word in the query
 function getQuotedNameToInsert(
   context: CompletionContext,
   { from, to = context.pos }: { from: number; to?: number },
@@ -65,7 +63,6 @@ function matchAfter(context: CompletionContext, expr: RegExp) {
   const str = line.text.slice(context.pos - line.from);
   const match = str.match(expr);
   if (!match || match.index !== 0) {
-    // only text directly after the cursor belongs to the word that is completed
     return null;
   }
 
@@ -329,9 +326,6 @@ export function useReferencedCardCompletion({
         ),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
-            // If there are more suggestions than the limit, we want subsequent
-            // edits to fetch more completions because we can't assume that we've seen all
-            // suggestions
             return false;
           }
 

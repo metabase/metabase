@@ -760,7 +760,6 @@
            (mapcat #(card-column-suggestions driver metadata-provider %))
            (filter #(matches? (u/lower-case-en (:name %)) search))
            (take autocomplete-limit)
-           ;; inside the `try`, so that an error in a Card's query is caught
            vec))
     (catch Throwable e
       (log/warnf "Error with autocomplete: %s" (ex-message e))
