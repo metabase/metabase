@@ -45,6 +45,10 @@ const baseConfig = {
     "^jose$": "<rootDir>/node_modules/jose/dist/node/cjs/index.js",
     // remend only declares an `import` export condition, so jest's CJS resolver can't find it.
     "^remend$": "<rootDir>/node_modules/remend/dist/index.js",
+    // Deduplicate nested @floating-ui/dom copies (Mantine pulls 1.8.0 under
+    // .bun while root resolves 1.7.4) so jest-setup-env.js's mock covers all callers.
+    "^@floating-ui/dom$":
+      "<rootDir>/node_modules/@floating-ui/dom/dist/floating-ui.dom.umd.js",
     "^build-configs/(.*)$": "<rootDir>/frontend/build/$1",
     // matches the relative imports of the grid's own components too
     "(^|/)DataGrid\\.module\\.css$":
