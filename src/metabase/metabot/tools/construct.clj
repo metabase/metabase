@@ -1064,7 +1064,7 @@
 
       ;; the message of `::lib.schema.expression/expression.definition`'s aggregation check
       (= "non-aggregation expression" message)
-      (format "%s: aggregation and window functions such as `offset` cannot be custom columns - move them to `aggregation:` or `order-by:`" message))))
+      (format "%s: aggregation and window functions such as `offset` cannot be custom columns - move them to `aggregation:`" message))))
 
 (defn- problem-rank
   "Return where `error` sorts among the listed problems: 0 when [[not-runnable-problem]] states its cause,
@@ -1115,7 +1115,7 @@
                               (str/join "; "))
                      "the query does not match the query builder's schema")
            (not-any? not-runnable-problem errors)
-           (str ". This usually means a field reference is missing its type or names a column that does not exist, or an aggregation or window function such as `offset` is in `expressions:` instead of `aggregation:` or `order-by:`")))))))
+           (str ". This usually means a field reference is missing its type or names a column that does not exist, or an aggregation or window function such as `offset` is in `expressions:` instead of `aggregation:`")))))))
 
 (defn- first-stage-metric-ids
   "Return the IDs of the metrics that the first stage's aggregations reference."
@@ -1385,6 +1385,8 @@
             cleaned       (lib/remove-redundant-clauses pmbql-query)
             removed?      (not= cleaned pmbql-query)
             pmbql-query   cleaned
+            ;; After the removal, so that a sort the result does not need is removed rather than refused.
+            _sorts-ok     (repr.repair/assert-sorts-can-run! pmbql-query)
             exported-repr (repr.resolve/export-query mp pmbql-query permission-aware-content-store)
             _validated'   (try
                             (repr/validate-query exported-repr)
