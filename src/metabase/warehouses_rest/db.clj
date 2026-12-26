@@ -153,10 +153,20 @@
                          [(u/qualified-key (t2/table-name :model/Card) :id) :desc]] ; sort by most recently created after sorting by type
               :limit    50}))
 
+(mu/defn autocomplete-column-cards
+  "The Cards with `card-ids` in the Database with `database-id`, archived Cards included, in id order. They have only
+  their id, type, name, Database id, Collection id and result metadata."
+  [database-id :- ::lib.schema.id/database
+   card-ids    :- [:maybe [:sequential ::lib.schema.id/card]]]
+  (t2/select [:model/Card :id :type :database_id :name :collection_id :result_metadata]
+             :id          [:in card-ids]
+             :database_id database-id
+             {:order-by [[:id :asc]]}))
+
 (mu/defn autocomplete-fields
-  "Up to `limit` name, type, id, and Table of the active, non-sensitive Fields of active Tables of the Database with
-  `database-id` whose lower-cased name matches the SQL LIKE `like-pattern` (a Honey SQL LIKE right-hand side, see
-  `metabase.util.honey-sql-2/like-substring`/`like-prefix`), in field then table name order."
+  "The name, database type, id, Table id and Table name of up to `limit` active, non-sensitive Fields of active Tables
+  of the Database with `database-id` whose lower-cased name matches the SQL LIKE `like-pattern` (a Honey SQL LIKE
+  right-hand side, see `metabase.util.honey-sql-2/like-substring`/`like-prefix`), in field then table name order."
   [database-id  :- ::lib.schema.id/database
    like-pattern :- [:or :string vector?]
    limit        :- ms/PositiveInt]
@@ -164,7 +174,7 @@
   ;; adding a index on `lower(metabase_field.name)` for ordering (trgm index having on impact on queries with index).
   ;; Pgsql now has an index on that (see migration `v49.2023-01-24T12:00:00`) as other dbms do not support indexes on
   ;; expressions.
-  (t2/select [:model/Field :name :base_type :semantic_type :id :table_id [:table.name :table_name]]
+  (t2/select [:model/Field :name :database_type :id :table_id [:table.name :table_name]]
              (u/qualified-key (t2/table-name :model/Field) :active)          true
              (u/qualified-key (t2/table-name :model/Field) :visibility_type) [:not-in ["sensitive" "retired"]]
              :table.db_id                    database-id

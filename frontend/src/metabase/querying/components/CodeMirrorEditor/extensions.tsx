@@ -45,6 +45,7 @@ export function useExtensions({
   const snippetCompletion = useSnippetCompletion();
   const cardTagCompletion = useCardTagCompletion({ databaseId });
   const referencedCardCompletion = useReferencedCardCompletion({
+    databaseId,
     referencedCardIds,
   });
   const localsCompletion = useLocalsCompletion({ engine });

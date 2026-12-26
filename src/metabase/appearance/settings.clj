@@ -480,9 +480,9 @@ See [fonts](../configuring-metabase/fonts.md).")
 
 (defsetting native-query-autocomplete-match-style
   (deferred-tru
-   (str "Matching style for native query editor''s autocomplete. Can be \"substring\", \"prefix\", or \"off\". "
-        "Larger instances can have performance issues matching using substring, so can use prefix matching, "
-        " or turn autocompletions off."))
+   (str "How the native query editor matches the names of tables, fields and card columns when it autocompletes them. "
+        "Can be \"substring\", \"prefix\", or \"off\". Matching by substring can be slow on larger instances, "
+        "which can use \"prefix\" or \"off\" instead. Card names, snippets and keywords are always autocompleted."))
   :visibility :public
   :export?    true
   :type       :keyword

@@ -162,7 +162,6 @@
   "databaseApi:getDatabaseSettingsAvailable",
   "databaseApi:getDatabaseUsageInfo",
   "databaseApi:listAutocompleteSuggestions",
-  "databaseApi:listCardAutocompleteSuggestions",
   "databaseApi:listDatabaseIdFields",
   "databaseApi:listDatabaseSchemaTables",
   "databaseApi:listDatabases",

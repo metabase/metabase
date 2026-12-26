@@ -1,10 +1,14 @@
 jest.unmock("@uiw/react-codemirror");
 
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
-import { setupDatabaseAutocompleteSuggestionsEndpoint } from "__support__/server-mocks";
+import {
+  setupDatabaseAutocompleteSuggestionsEndpoint,
+  setupDatabaseCardAutocompleteSuggestionsEndpoint,
+  setupDatabaseCardColumnAutocompleteSuggestionsEndpoint,
+  setupNativeQuerySnippetEndpoints,
+} from "__support__/server-mocks";
 import {
   fireEvent,
   renderWithProviders,
@@ -16,14 +20,13 @@ import { waitForRequestsToSettle } from "__support__/utils";
 import * as Browser from "metabase/utils/browser";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
-import type {
-  CardAutocompleteSuggestion,
-  NativeQuerySnippet,
-} from "metabase-types/api";
+import type { NativeQuerySnippet } from "metabase-types/api";
 import {
-  createMockCard,
+  createMockCardAutocompleteSuggestion,
+  createMockCardColumnAutocompleteSuggestion,
   createMockDatabase,
-  createMockColumn,
+  createMockFieldAutocompleteSuggestion,
+  createMockTableAutocompleteSuggestion,
 } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
@@ -62,9 +65,7 @@ function setup({
   const onRunQuery = jest.fn();
   const onFormatQuery = jest.fn();
 
-  fetchMock.get("path:/api/native-query-snippet", {
-    body: snippets,
-  });
+  setupNativeQuerySnippetEndpoints({ snippets });
 
   const database = createSampleDatabase(engine ? { engine } : undefined);
   const metadata = createMockMetadata({
@@ -315,15 +316,20 @@ describe("CodemirrorEditor", () => {
   });
 
   it("completes columns of the cards referenced in the query", async () => {
-    fetchMock.get("path:/api/database/1/autocomplete_suggestions", []);
-    fetchMock.get(
-      "path:/api/card/42",
-      createMockCard({
-        id: 42,
-        name: "Referenced Question",
-        result_metadata: [createMockColumn({ name: "A_UNIQUE_COLUMN_NAME" })],
-      }),
-    );
+    setupDatabaseAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [],
+    });
+    setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [
+        createMockCardColumnAutocompleteSuggestion({
+          name: "A_UNIQUE_COLUMN_NAME",
+          card_name: "Referenced Question",
+          database_type: "int4",
+        }),
+      ],
+    });
     setup({ text: "SELECT * FROM {{#42-referenced-question}}" });
 
     await waitForRequestsToSettle();
@@ -335,16 +341,45 @@ describe("CodemirrorEditor", () => {
     ).toHaveTextContent("A_UNIQUE_COLUMN_NAME");
   });
 
+  it("keeps the rest of the line when completing a column", async () => {
+    setupDatabaseAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [],
+    });
+    setupDatabaseCardColumnAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [
+        createMockCardColumnAutocompleteSuggestion({
+          name: "Cat__UNIQUE",
+          card_name: "Referenced Question",
+          database_type: "int4",
+        }),
+      ],
+    });
+    const { onChange } = setup({ text: "SELECT  FROM {{#42-question}}" });
+
+    await waitForRequestsToSettle();
+    await userEvent.click(screen.getByRole("textbox"));
+    await userEvent.keyboard("{Control>}{Home}{/Control}{ArrowRight>7/}cat__u");
+    await userEvent.click(await screen.findByRole("option", { name: /NIQUE/ }));
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      "SELECT Cat__UNIQUE FROM {{#42-question}}",
+      expect.anything(),
+    );
+  });
+
   it("completes card names inside a card tag", async () => {
-    const suggestion: CardAutocompleteSuggestion = {
+    const suggestion = createMockCardAutocompleteSuggestion({
       id: 51,
       name: "A People Question",
       type: "question",
       collection_name: null,
-    };
-    fetchMock.get("path:/api/database/1/card_autocomplete_suggestions", [
-      suggestion,
-    ]);
+    });
+    setupDatabaseCardAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [suggestion],
+    });
     setup({ text: "SELECT * FROM " });
 
     await waitForRequestsToSettle();
@@ -356,10 +391,16 @@ describe("CodemirrorEditor", () => {
     ).toHaveTextContent("#51-a-people-question");
   });
 
-  it("lists tables, columns and keywords together in the completions", async () => {
+  it("lists columns and keywords together in the completions", async () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
-      suggestions: [["SEATS", "ACCOUNTS :type/Integer"]],
+      suggestions: [
+        createMockFieldAutocompleteSuggestion({
+          name: "SEATS",
+          table_name: "ACCOUNTS",
+          database_type: "INTEGER",
+        }),
+      ],
     });
     setup({ engine: "h2" });
 
@@ -369,7 +410,7 @@ describe("CodemirrorEditor", () => {
 
     await waitFor(async () => {
       const completions = await findCompletions();
-      expect(completions).toContain("SEATSACCOUNTS :type/Integer");
+      expect(completions).toContain("SEATSACCOUNTS INTEGER");
     });
     expect(await findCompletions()).toContain("SELECTkeyword");
   });
@@ -378,9 +419,21 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        ["ACCOUNT_ID", "FEEDBACK :type/Integer :type/FK"],
-        ["ACCOUNT_ID", "INVOICES :type/Integer :type/FK"],
-        ["ACCOUNT_ID", "ANALYTIC_EVENTS :type/Integer :type/FK"],
+        createMockFieldAutocompleteSuggestion({
+          name: "ACCOUNT_ID",
+          table_name: "FEEDBACK",
+          database_type: "INTEGER",
+        }),
+        createMockFieldAutocompleteSuggestion({
+          name: "ACCOUNT_ID",
+          table_name: "INVOICES",
+          database_type: "INTEGER",
+        }),
+        createMockFieldAutocompleteSuggestion({
+          name: "ACCOUNT_ID",
+          table_name: "ANALYTIC_EVENTS",
+          database_type: "INTEGER",
+        }),
       ],
     });
     setup();
@@ -391,9 +444,7 @@ describe("CodemirrorEditor", () => {
 
     await waitFor(async () => {
       const completions = await findCompletions();
-      expect(completions).toContain(
-        "ACCOUNT_IDFEEDBACK :type/Integer :type/FK",
-      );
+      expect(completions).toContain("ACCOUNT_IDFEEDBACK INTEGER");
     });
     const accountIds = (await findCompletions()).filter((completion) =>
       completion.startsWith("ACCOUNT_ID"),
@@ -404,7 +455,13 @@ describe("CodemirrorEditor", () => {
   it("lists local aliases of the query in the completions", async () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
-      suggestions: [["order_mode", "ORDERS :type/Text"]],
+      suggestions: [
+        createMockFieldAutocompleteSuggestion({
+          name: "order_mode",
+          table_name: "ORDERS",
+          database_type: "VARCHAR",
+        }),
+      ],
     });
     setup({
       engine: "h2",
@@ -422,10 +479,24 @@ describe("CodemirrorEditor", () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
-        ["products", "Table"],
-        ["group_id", "orders :type/Integer"],
-        ["price", "products :type/Float"],
-        ["product_id", "orders :type/Integer"],
+        createMockTableAutocompleteSuggestion({
+          name: "products",
+        }),
+        createMockFieldAutocompleteSuggestion({
+          name: "group_id",
+          table_name: "orders",
+          database_type: "INTEGER",
+        }),
+        createMockFieldAutocompleteSuggestion({
+          name: "price",
+          table_name: "products",
+          database_type: "DOUBLE",
+        }),
+        createMockFieldAutocompleteSuggestion({
+          name: "product_id",
+          table_name: "orders",
+          database_type: "INTEGER",
+        }),
       ],
     });
     setup({ engine: "mongo" });
@@ -445,8 +516,8 @@ describe("CodemirrorEditor", () => {
       const completions = await findCompletions();
       expect(completions).toEqual(
         expect.arrayContaining([
-          "priceproducts :type/Float",
-          "product_idorders :type/Integer",
+          "priceproducts DOUBLE",
+          "product_idorders INTEGER",
           "productsTable",
         ]),
       );
@@ -468,8 +539,14 @@ describe("CodemirrorEditor", () => {
 
   describe("keyboard shortcuts", () => {
     beforeEach(() => {
-      fetchMock.get("path:/api/database/1/autocomplete_suggestions", []);
-      fetchMock.get("path:/api/database/1/card_autocomplete_suggestions", []);
+      setupDatabaseAutocompleteSuggestionsEndpoint({
+        databaseId: 1,
+        suggestions: [],
+      });
+      setupDatabaseCardAutocompleteSuggestionsEndpoint({
+        databaseId: 1,
+        suggestions: [],
+      });
     });
 
     async function typeAtEnd(keys: string) {
@@ -539,14 +616,14 @@ describe("CodemirrorEditor", () => {
         id: MONGO_DB_ID,
         engine: "mongo",
       });
-      fetchMock.get(
-        `path:/api/database/${MONGO_DB_ID}/autocomplete_suggestions`,
-        [],
-      );
-      fetchMock.get(
-        `path:/api/database/${MONGO_DB_ID}/card_autocomplete_suggestions`,
-        [],
-      );
+      setupDatabaseAutocompleteSuggestionsEndpoint({
+        databaseId: MONGO_DB_ID,
+        suggestions: [],
+      });
+      setupDatabaseCardAutocompleteSuggestionsEndpoint({
+        databaseId: MONGO_DB_ID,
+        suggestions: [],
+      });
       const mongoProvider = createMetadataProvider({
         databaseId: MONGO_DB_ID,
         metadata: createMockMetadata({ databases: [mongoDatabase] }),

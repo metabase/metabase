@@ -329,8 +329,9 @@
                                     [:get (format "dashboard/%d" dashboard-id)]
                                     [:get (format "dashboard/%d/query_metadata" dashboard-id)]
                                     [:get "native-query-snippet"]
-                                    [:get (format "database/%d/autocomplete_suggestions?prefix=ven" (mt/id))]
-                                    [:get (format "database/%d/card_autocomplete_suggestions?query=ven" (mt/id))]
+                                    [:get (format "database/%d/autocomplete-suggestions?prefix=ven" (mt/id))]
+                                    [:get (format "database/%d/card-autocomplete-suggestions?query=ven" (mt/id))]
+                                    [:get (format "database/%d/card-column-autocomplete-suggestions?card-ids=%d&prefix=ven" (mt/id) card-id)]
                                     [:get "timeline"]]]
            (is (= "scope_not_permitted"
                   (:error (if body
