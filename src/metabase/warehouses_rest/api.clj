@@ -12,7 +12,6 @@
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
-   [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.funnysql.util :as funnysql.util]
@@ -572,26 +571,20 @@
 ;;; --------------------------------- GET /api/database/:id/autocomplete-suggestions ---------------------------------
 
 (def ^:private autocomplete-limit
-  "The most suggestions that an autocomplete endpoint returns."
+  "The most suggestions that the endpoints for tables and fields, and for card columns, return."
   50)
-
-(mr/def ::quoted-name
-  "A name that is safe to use in SQL, in the quotes that the driver of the Database uses. Nil if the driver isn't for SQL."
-  [:maybe :string])
 
 (mr/def ::table-autocomplete-suggestion
   [:map
    {:closed true}
-   [:type        [:= :table]]
-   [:name        :string]
-   [:quoted_name ::quoted-name]])
+   [:type [:= :table]]
+   [:name :string]])
 
 (mr/def ::field-autocomplete-suggestion
   [:map
    {:closed true}
    [:type          [:= :field]]
    [:name          :string]
-   [:quoted_name   ::quoted-name]
    [:table_name    :string]
    [:database_type :string]])
 
@@ -612,17 +605,9 @@
 (mr/def ::card-column-autocomplete-suggestion
   [:map
    {:closed true}
-   [:name          {:description "The name that the column has in SQL."} :string]
-   [:quoted_name   ::quoted-name]
+   [:name          {:description "The alias that the column has in the Card's query, without quotes."} :string]
    [:card_name     :string]
    [:database_type [:maybe :string]]])
-
-(mu/defn- quoted-name :- ::quoted-name
-  [driver          :- :keyword
-   identifier-type :- [:enum :table :field]
-   identifier      :- :string]
-  (when (isa? driver/hierarchy (driver/the-driver driver) :sql)
-    (sql.u/quote-name driver identifier-type identifier)))
 
 (defn- autocomplete-tables [db-id like-pattern limit]
   (warehouses-rest.db/autocomplete-tables db-id like-pattern limit))
@@ -641,19 +626,17 @@
 (defn- autocomplete-fields [db-id like-pattern limit]
   (warehouses-rest.db/autocomplete-fields db-id like-pattern limit))
 
-(defn- autocomplete-results [driver tables fields limit]
+(defn- autocomplete-results [tables fields limit]
   (let [tbl-count   (count tables)
         fld-count   (count fields)
         take-tables (min tbl-count (- limit (/ fld-count 2)))
         take-fields (- limit take-tables)]
     (concat (for [{table-name :name} (take take-tables tables)]
-              {:type        :table
-               :name        table-name
-               :quoted_name (quoted-name driver :table table-name)})
+              {:type :table
+               :name table-name})
             (for [{field-name :name, :keys [table_name database_type]} (take take-fields fields)]
               {:type          :field
                :name          field-name
-               :quoted_name   (quoted-name driver :field field-name)
                :table_name    table_name
                :database_type database_type}))))
 
@@ -664,21 +647,21 @@
    like-pattern :- [:or :string vector?]]
   (let [tables (mi/readable (autocomplete-tables db-id like-pattern autocomplete-limit))
         fields (readable-fields-only (autocomplete-fields db-id like-pattern autocomplete-limit))]
-    (autocomplete-results (driver.u/database->driver db-id) tables fields autocomplete-limit)))
+    (autocomplete-results tables fields autocomplete-limit)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/autocomplete-suggestions"
-  "Return a list of autocomplete suggestions for a given `prefix`, or `substring`. Should only specify one, but
-  `substring` will have priority if both are present.
+  "Return a list of autocomplete suggestions for a given `prefix` or `substring`. One of them is required. If both are
+  present, `substring` is used.
 
-  This is intended for use with the ACE Editor when the User is typing raw SQL. Suggestions include matching `Tables`
-  and `Fields` in this `Database`.
+  This is intended for use when the User is typing SQL. Suggestions include matching `Tables` and `Fields` in this
+  `Database`.
 
-  Tables are returned with the `type` `table`, their `name` and their `quoted_name`. Fields are returned with the `type`
-  `field`, and also have a `table_name` and `database_type`. The `quoted_name` is safe to use in SQL. It is null if the `Database` doesn't use SQL."
+  Tables are returned with the `type` `table` and their `name`. Fields are returned with the `type` `field`, their
+  `name`, `table_name` and `database_type`. Names are returned without quotes, and Tables without their schema."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [prefix substring]} :- [:map {:closed true}
@@ -686,7 +669,7 @@
                                   [:substring {:optional true} [:maybe ms/NonBlankString]]]]
   (api/read-check (warehouses/get-database id))
   (when (and (str/blank? prefix) (str/blank? substring))
-    (throw (ex-info (tru "Must include prefix or search") {:status-code 400})))
+    (throw (ex-info (tru "Must include prefix or substring") {:status-code 400})))
   (try
     {:status  200
      ;; Presumably user will repeat same prefixes many times writing the query,
@@ -707,7 +690,7 @@
 (api.macros/defendpoint :get "/:id/card-autocomplete-suggestions" :- [:sequential ::card-autocomplete-suggestion]
   "Return a list of `Card` autocomplete suggestions for a given `query` in a given `Database`.
 
-  This is intended for use with the ACE Editor when the User is typing in a template tag for a `Card`, e.g. {{#...}}."
+  This is intended for use when the User is typing a reference to a `Card` in SQL, e.g. {{#...}}."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [query include_dashboard_questions]} :- [:map {:closed true}
@@ -723,24 +706,29 @@
       [])))
 
 (defn- card-column-suggestions
-  "Suggestions for the columns that SQL can select from `{{#card-id}}`, by the names that they have in SQL."
-  [driver metadata-provider {card-id :id, card-name :name}]
-  (let [query (lib/query metadata-provider (lib.metadata/card metadata-provider card-id))]
-    (for [{:keys [database-type], column-name :lib/source-column-alias} (lib/returned-columns query)]
-      {:name          column-name
-       :quoted_name   (quoted-name driver :field column-name)
-       :card_name     card-name
-       :database_type database-type})))
+  "Suggestions for the columns that SQL can select from `{{#card-id}}`, by their aliases in the Card's query. A Card
+  without saved `:result-metadata` has none: Lib would infer its columns from tables and Cards that the User might not
+  have access to."
+  [metadata-provider {card-id :id, card-name :name}]
+  (let [card (lib.metadata/card metadata-provider card-id)]
+    (when (seq (:result-metadata card))
+      (for [{:keys [database-type], column-name :lib/source-column-alias}
+            (lib/returned-columns (lib/query metadata-provider card))]
+        {:name          column-name
+         :card_name     card-name
+         :database_type database-type}))))
 
 (api.macros/defendpoint :get "/:id/card-column-autocomplete-suggestions" :- [:sequential ::card-column-autocomplete-suggestion]
   "Return a list of autocomplete suggestions for the columns of the Cards with `card-ids` in this `Database`, for a given
-  `prefix` or `substring`. Should only specify one, but `substring` will have priority if both are present.
+  `prefix` or `substring`. One of them is required. If both are present, `substring` is used.
 
-  This is intended for use when the User is typing SQL that references Cards, e.g. {{#123}}. Cards that the User can't
-  read, or that belong to another Database, are left out.
+  This is intended for use when the User is typing SQL that references Cards, e.g. {{#123}}. Returns at most 50
+  suggestions, from the Cards in order of id. Archived Cards are included. Cards that the User can't read, that belong
+  to another Database, or that have no saved `result_metadata` are left out. If the columns of one of the Cards can't
+  be computed, the list is empty.
 
-  Columns are returned with the `name` that they have in SQL, their `database_type` and the `card_name` of their Card.
-  The `quoted_name` is safe to use in SQL. It is null if the `Database` doesn't use SQL."
+  Columns are returned with the `name` that is their alias in the Card's query, without quotes, their `database_type`
+  and the `card_name` of their Card."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    {:keys [card-ids prefix substring]} :- [:map {:closed true}
@@ -749,15 +737,14 @@
                                            [:substring {:optional true} [:maybe ms/NonBlankString]]]]
   (api/read-check (warehouses/get-database id))
   (when (and (str/blank? prefix) (str/blank? substring))
-    (throw (ex-info (tru "Must include prefix or search") {:status-code 400})))
+    (throw (ex-info (tru "Must include prefix or substring") {:status-code 400})))
   (try
-    (let [driver            (driver.u/database->driver id)
-          metadata-provider (lib-be/application-database-metadata-provider id)
+    (let [metadata-provider (lib-be/application-database-metadata-provider id)
           search            (u/lower-case-en (or substring prefix))
           matches?          (if substring str/includes? str/starts-with?)]
       (->> (warehouses-rest.db/autocomplete-column-cards id card-ids)
            mi/readable
-           (mapcat #(card-column-suggestions driver metadata-provider %))
+           (mapcat #(card-column-suggestions metadata-provider %))
            (filter #(matches? (u/lower-case-en (:name %)) search))
            (take autocomplete-limit)
            vec))

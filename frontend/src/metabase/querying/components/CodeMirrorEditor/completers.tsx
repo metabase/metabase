@@ -33,27 +33,6 @@ function getSchemaSuggestionDetail(suggestion: AutocompleteSuggestion) {
   }
 }
 
-function getQuotedNameToInsert(
-  context: CompletionContext,
-  { from, to = context.pos }: { from: number; to?: number },
-  quotedName: string | null,
-) {
-  if (quotedName == null) {
-    return undefined;
-  }
-
-  const { doc } = context.state;
-  const hasOpeningQuote =
-    from > 0 && doc.sliceString(from - 1, from) === quotedName.at(0);
-  const hasClosingQuote =
-    hasOpeningQuote && doc.sliceString(to, to + 1) === quotedName.at(-1);
-
-  return quotedName.slice(
-    hasOpeningQuote ? 1 : 0,
-    hasClosingQuote ? -1 : undefined,
-  );
-}
-
 type SchemaCompletionOptions = {
   databaseId?: DatabaseId | null;
 };
@@ -129,11 +108,6 @@ export function useSchemaCompletion({ databaseId }: SchemaCompletionOptions) {
         options: deduped.map((suggestion) => ({
           label: suggestion.name,
           detail: getSchemaSuggestionDetail(suggestion),
-          apply: getQuotedNameToInsert(
-            context,
-            { from: word.from, to: suffix?.to },
-            suggestion.quoted_name,
-          ),
         })),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
@@ -313,17 +287,10 @@ export function useReferencedCardCompletion({
       return {
         from: word.from,
         to: suffix?.to,
-        options: data.map(
-          ({ name, quoted_name, card_name, database_type }) => ({
-            label: name,
-            detail: [card_name, database_type].filter(isNotNull).join(" "),
-            apply: getQuotedNameToInsert(
-              context,
-              { from: word.from, to: suffix?.to },
-              quoted_name,
-            ),
-          }),
-        ),
+        options: data.map(({ name, card_name, database_type }) => ({
+          label: name,
+          detail: [card_name, database_type].filter(isNotNull).join(" "),
+        })),
         validFor(text: string) {
           if (data.length >= AUTOCOMPLETE_SUGGESTIONS_LIMIT) {
             return false;

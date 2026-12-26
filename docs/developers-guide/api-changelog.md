@@ -230,9 +230,8 @@ nav: false
   `GET /api/database/:id/card-autocomplete-suggestions`.
 
 - `GET /api/database/:id/autocomplete_suggestions` has been renamed to `GET /api/database/:id/autocomplete-suggestions`,
-  and now returns objects instead of `[name, detail]` arrays. Each object has a `type`, which is `table` or `field`, a
-  `name`, and a `quoted_name`, which is the name in the quotes that the database uses, or `null` if the database doesn't
-  use SQL. A field also has a `table_name` and a `database_type`, such as `INTEGER`. The base type and semantic type that
+  and now returns objects instead of `[name, detail]` arrays. Each object has a `name` and a `type`, which is `table` or
+  `field`. A field also has a `table_name` and a `database_type`, such as `INTEGER`. The base type and semantic type that
   were part of the `detail` are no longer returned.
 
 ## Metabase 0.66.4

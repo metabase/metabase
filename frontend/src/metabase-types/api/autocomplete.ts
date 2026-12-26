@@ -10,13 +10,11 @@ export type AutocompleteRequest = {
 export type TableAutocompleteSuggestion = {
   type: "table";
   name: string;
-  quoted_name: string | null;
 };
 
 export type FieldAutocompleteSuggestion = {
   type: "field";
   name: string;
-  quoted_name: string | null;
   table_name: string;
   database_type: string;
 };
@@ -46,7 +44,6 @@ export type CardColumnAutocompleteRequest = {
 
 export type CardColumnAutocompleteSuggestion = {
   name: string;
-  quoted_name: string | null;
   card_name: string;
   database_type: string | null;
 };

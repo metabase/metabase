@@ -5,25 +5,19 @@ import type {
   TableAutocompleteSuggestion,
 } from "metabase-types/api";
 
-export const createMockTableAutocompleteSuggestion = ({
-  name = "ORDERS",
-  quoted_name = `"${name}"`,
-  ...opts
-}: Partial<TableAutocompleteSuggestion> = {}): TableAutocompleteSuggestion => ({
+export const createMockTableAutocompleteSuggestion = (
+  opts?: Partial<TableAutocompleteSuggestion>,
+): TableAutocompleteSuggestion => ({
   type: "table",
-  name,
-  quoted_name,
+  name: "ORDERS",
   ...opts,
 });
 
-export const createMockFieldAutocompleteSuggestion = ({
-  name = "ID",
-  quoted_name = `"${name}"`,
-  ...opts
-}: Partial<FieldAutocompleteSuggestion> = {}): FieldAutocompleteSuggestion => ({
+export const createMockFieldAutocompleteSuggestion = (
+  opts?: Partial<FieldAutocompleteSuggestion>,
+): FieldAutocompleteSuggestion => ({
   type: "field",
-  name,
-  quoted_name,
+  name: "ID",
   table_name: "ORDERS",
   database_type: "INTEGER",
   ...opts,
@@ -39,13 +33,10 @@ export const createMockCardAutocompleteSuggestion = (
   ...opts,
 });
 
-export const createMockCardColumnAutocompleteSuggestion = ({
-  name = "ID",
-  quoted_name = `"${name}"`,
-  ...opts
-}: Partial<CardColumnAutocompleteSuggestion> = {}): CardColumnAutocompleteSuggestion => ({
-  name,
-  quoted_name,
+export const createMockCardColumnAutocompleteSuggestion = (
+  opts?: Partial<CardColumnAutocompleteSuggestion>,
+): CardColumnAutocompleteSuggestion => ({
+  name: "ID",
   card_name: "Question",
   database_type: "INTEGER",
   ...opts,

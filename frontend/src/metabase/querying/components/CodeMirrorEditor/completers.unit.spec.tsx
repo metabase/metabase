@@ -186,12 +186,10 @@ describe("useSchemaCompletion", () => {
         {
           label: "SEATS",
           detail: "ACCOUNTS INTEGER",
-          apply: '"SEATS"',
         },
         {
           label: "SOURCE",
           detail: "PEOPLE VARCHAR",
-          apply: '"SOURCE"',
         },
       ],
     });
@@ -223,7 +221,6 @@ describe("useSchemaCompletion", () => {
         {
           detail: "ACCOUNTS VARCHAR",
           label: "SOURCE",
-          apply: '"SOURCE"',
         },
       ],
     });
@@ -260,12 +257,10 @@ describe("useSchemaCompletion", () => {
           {
             label: "SEATS",
             detail: "ACCOUNTS INTEGER",
-            apply: '"SEATS"',
           },
           {
             label: "SOURCE",
             detail: "PEOPLE VARCHAR",
-            apply: '"SOURCE"',
           },
         ],
       });
@@ -291,12 +286,10 @@ describe("useSchemaCompletion", () => {
           {
             label: "SEATS",
             detail: "ACCOUNTS INTEGER",
-            apply: '"SEATS"',
           },
           {
             label: "SOURCE",
             detail: "PEOPLE VARCHAR",
-            apply: '"SOURCE"',
           },
         ],
       });
@@ -304,47 +297,15 @@ describe("useSchemaCompletion", () => {
   });
 
   it.each([
-    { doc: "SELECT Ca|", from: 7, to: undefined, apply: '"Cat__ID"' },
-    { doc: 'SELECT "Ca|', from: 8, to: undefined, apply: 'Cat__ID"' },
-    { doc: 'SELECT "Ca|"', from: 8, to: undefined, apply: "Cat__ID" },
-    { doc: 'SELECT "Ca|t__"', from: 8, to: 13, apply: "Cat__ID" },
-    { doc: 'SELECT Ca| FROM "T"', from: 7, to: undefined, apply: '"Cat__ID"' },
-    { doc: "SELECT Ca|t FROM t", from: 7, to: 10, apply: '"Cat__ID"' },
+    { query: "SELECT SE| FROM accounts", to: undefined },
+    { query: "SELECT SE|A FROM accounts", to: 10 },
   ])(
-    "should insert the quoted name without touching the text around it: $doc",
-    async ({ doc, from, to, apply }) => {
-      const { complete } = setup({
-        results: [
-          createMockTableAutocompleteSuggestion({
-            name: "Cat__ID",
-            quoted_name: '"Cat__ID"',
-          }),
-        ],
-      });
-      expect(await complete(doc)).toEqual({
-        from,
-        to,
-        validFor: expect.any(Function),
-        options: [{ label: "Cat__ID", detail: "Table", apply }],
-      });
+    "should replace only the word at the cursor: $query",
+    async ({ query, to }) => {
+      const { complete } = setup({});
+      expect(await complete(query)).toMatchObject({ from: 7, to });
     },
   );
-
-  it("should insert the plain name when the database has no quoted names", async () => {
-    const { complete } = setup({
-      results: [
-        createMockTableAutocompleteSuggestion({
-          name: "products",
-          quoted_name: null,
-        }),
-      ],
-    });
-    expect(await complete("pro|")).toEqual({
-      from: 0,
-      validFor: expect.any(Function),
-      options: [{ label: "products", detail: "Table" }],
-    });
-  });
 
   it("should describe tables", async () => {
     const { complete } = setup({
@@ -729,9 +690,8 @@ describe("useReferencedCardCompletion", () => {
         {
           label: "Foobar",
           detail: "Referenced Question varchar",
-          apply: '"Foobar"',
         },
-        { label: "Bar", detail: "Referenced Question varchar", apply: '"Bar"' },
+        { label: "Bar", detail: "Referenced Question varchar" },
       ],
     });
   });
@@ -747,9 +707,8 @@ describe("useReferencedCardCompletion", () => {
         {
           label: "Foobar",
           detail: "Referenced Question varchar",
-          apply: '"Foobar"',
         },
-        { label: "Bar", detail: "Referenced Question varchar", apply: '"Bar"' },
+        { label: "Bar", detail: "Referenced Question varchar" },
       ],
     });
   });

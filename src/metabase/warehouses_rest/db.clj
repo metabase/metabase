@@ -154,8 +154,8 @@
               :limit    50}))
 
 (mu/defn autocomplete-column-cards
-  "The Cards with `card-ids` in the Database with `database-id`, in id order, with the columns needed to check
-  permissions and label their columns."
+  "The id, type, name, Database id and Collection id of the Cards with `card-ids` in the Database with `database-id`,
+  archived Cards included, in id order."
   [database-id :- ::lib.schema.id/database
    card-ids    :- [:maybe [:sequential ::lib.schema.id/card]]]
   (when (seq card-ids)
@@ -165,9 +165,9 @@
                {:order-by [[:id :asc]]})))
 
 (mu/defn autocomplete-fields
-  "Up to `limit` name, type, id, and Table of the active, non-sensitive Fields of active Tables of the Database with
-  `database-id` whose lower-cased name matches the SQL LIKE `like-pattern` (a Honey SQL LIKE right-hand side, see
-  `metabase.util.honey-sql-2/like-substring`/`like-prefix`), in field then table name order."
+  "The name, database type, id, Table id and Table name of up to `limit` active, non-sensitive Fields of active Tables
+  of the Database with `database-id` whose lower-cased name matches the SQL LIKE `like-pattern` (a Honey SQL LIKE
+  right-hand side, see `metabase.util.honey-sql-2/like-substring`/`like-prefix`), in field then table name order."
   [database-id  :- ::lib.schema.id/database
    like-pattern :- [:or :string vector?]
    limit        :- ms/PositiveInt]

@@ -341,7 +341,7 @@ describe("CodemirrorEditor", () => {
     ).toHaveTextContent("A_UNIQUE_COLUMN_NAME");
   });
 
-  it("inserts the quoted name and keeps the rest of the line", async () => {
+  it("keeps the rest of the line when completing a column", async () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [],
@@ -351,7 +351,6 @@ describe("CodemirrorEditor", () => {
       suggestions: [
         createMockCardColumnAutocompleteSuggestion({
           name: "Cat__UNIQUE",
-          quoted_name: '"Cat__UNIQUE"',
           card_name: "Referenced Question",
           database_type: "int4",
         }),
@@ -365,7 +364,7 @@ describe("CodemirrorEditor", () => {
     await userEvent.click(await screen.findByRole("option", { name: /NIQUE/ }));
 
     expect(onChange).toHaveBeenLastCalledWith(
-      'SELECT "Cat__UNIQUE" FROM {{#42-question}}',
+      "SELECT Cat__UNIQUE FROM {{#42-question}}",
       expect.anything(),
     );
   });
@@ -392,7 +391,7 @@ describe("CodemirrorEditor", () => {
     ).toHaveTextContent("#51-a-people-question");
   });
 
-  it("lists tables, columns and keywords together in the completions", async () => {
+  it("lists columns and keywords together in the completions", async () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,
       suggestions: [
@@ -482,7 +481,6 @@ describe("CodemirrorEditor", () => {
       suggestions: [
         createMockTableAutocompleteSuggestion({
           name: "products",
-          quoted_name: null,
         }),
         createMockFieldAutocompleteSuggestion({
           name: "group_id",
