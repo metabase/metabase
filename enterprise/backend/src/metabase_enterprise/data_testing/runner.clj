@@ -15,8 +15,7 @@
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output; refuse a database that
                                 uses database routing
       → user (app-db)           : refuse a user whose connection to the database is impersonated
-      → write login (app-db)    : for an action test, refuse a database with no writable connection of its own,
-                                  unless it has a workspace schema
+      → write login (app-db)    : for an action test, refuse a database with no writable connection of its own
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → statements (pure)       : refuse SQL that holds a statement the parser keeps as text, and, unless the
@@ -25,8 +24,7 @@
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
                                   read a real table
-      → default login (warehouse): for an action test, refuse a database whose default login may change a table,
-                                  unless it has a workspace schema
+      → default login (warehouse): for an action test, refuse a database whose default login may change a table
       → run (executor)          : one connection — create the temp tables, run the subject into its
                                   output table or, when it modifies tables, run its write statement; check; drop on exit
 
@@ -503,13 +501,11 @@
   #{:action})
 
 (mu/defn- check-database-connections :- :boolean
-  "For a `subject-type` in [[connection-checked-subject-types]] and a `database` without a workspace schema, throw as
-  [[check-own-write-connection]] does. Return whether both hold: the caller must then also check the default login's
-  table privileges."
+  "For a `subject-type` in [[connection-checked-subject-types]], throw as [[check-own-write-connection]] does for
+  `database`. Return whether it is one: the caller must then also check the default login's table privileges."
   [subject-type :- ::data-testing.subject/subject-type
    database     :- ::lib.schema.metadata/database]
-  (let [checked? (and (contains? connection-checked-subject-types subject-type)
-                      (not (data-testing.subject/workspace-database? (:id database))))]
+  (let [checked? (contains? connection-checked-subject-types subject-type)]
     (when checked?
       (check-own-write-connection database))
     checked?))

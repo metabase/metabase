@@ -544,8 +544,7 @@
                               :standard-deviation-aggregations      true
                               :test/create-table-without-data       false
                               :test/jvm-timezone-setting            false
-                              :transforms/python                    true
-                              :workspace                            false}]
+                              :transforms/python                    true}]
   (defmethod driver/database-supports? [:mongo feature] [_driver _feature _db] supported?))
 
 (defn- dbms-version [database]

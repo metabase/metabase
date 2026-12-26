@@ -23,7 +23,7 @@
 (def modules-triggering-cloud-drivers
   "Modules not only trigger driver tests, but run cloud drivers as well. Can be duplicative to driver triggers."
   '#{query-processor transforms
-     enterprise/transforms enterprise/transforms.python enterprise/workspaces})
+     enterprise/transforms enterprise/transforms.python enterprise/table-remapping})
 
 ;;; TODO (Cam 2025-11-07) changes to test files should only cause us to run tests for that module as well, not
 ;;; everything that depends on that module directly or indirectly in `src`
@@ -142,15 +142,12 @@
      embedding
      enterprise/transforms
      events
-     explorations
      formatter
      funnysql
      geojson
      indexed-entities
      interestingness
      lib.types
-     measures
-     metabot
      notification
      permissions
      premium-features
@@ -159,7 +156,6 @@
      queue-listener
      remote-sync
      request
-     sample-data
      search
      segments
      server
@@ -179,7 +175,6 @@
      util
      warehouses.schema
      warehouses.secrets
-     workspaces
      xrays})
 
 (def driver-test-opt-ins

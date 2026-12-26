@@ -437,10 +437,7 @@ describe("file-paths.yaml", () => {
     ["modules/drivers/oracle/deps.edn", ["driver_all_versions"]],
     ["modules/drivers/hive-like/deps.edn", ["driver_all_versions"]],
     ["test/metabase/driver/h2_test.clj", ["driver_all_versions"]],
-    [
-      "test/metabase/driver/postgres/workspace_test.clj",
-      ["driver_all_versions"],
-    ],
+    ["test/metabase/driver/postgres/index_test.clj", ["driver_all_versions"]],
     ["test/metabase/test/data/mysql.clj", ["driver_all_versions"]],
     ["deps.edn", ["backend_deps", "driver_all_versions"]],
     ["modules/drivers/deps.edn", ["backend_deps", "driver_all_versions"]],

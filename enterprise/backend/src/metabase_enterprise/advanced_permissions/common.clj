@@ -2,7 +2,6 @@
   (:require
    [metabase-enterprise.advanced-permissions.db :as advanced-permissions.db]
    [metabase.api.common :as api]
-   [metabase.audit-app.core :as audit]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]))
@@ -48,8 +47,6 @@
             :can_access_monitoring   (contains? application :monitoring)
             :can_access_data_model   can-access-data-model
             :can_access_db_details   (perms/user-has-highest-permission-anywhere? (perms/user-info user-id) :perms/manage-database)
-            :can_access_workspaces   (or api/*is-superuser?* (and api/*is-data-analyst?*
-                                                                  (perms/user-has-highest-permission-anywhere? (perms/user-info api/*current-user-id*) :perms/view-data :exclude-db-ids [audit/audit-db-id])))
             :is_data_analyst         api/*is-data-analyst?*
             :is_group_manager        api/*is-group-manager?*)))
 

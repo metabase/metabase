@@ -6,8 +6,6 @@
    [medley.core :as m]
    [metabase-enterprise.data-testing.suite :as data-testing.suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
-   [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.actions.models :as actions.models]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -384,61 +382,6 @@
                (mt/with-temp [:model/ActionTest {test-id :id} (reading "elsewhere.categories")]
                  (is (=? refusal (mt/user-http-request :crowberto :post 400 (str "ee/action-test/" test-id "/run")))))))))))
 
-(defn- do-in-workspace-mode!
-  "Call `thunk` with this instance in workspace mode, the test database in the workspace, and the real categories table
-  remapped to a workspace copy, `ws_action_test.categories`, which does not exist: a query that reached it would fail."
-  [thunk]
-  (let [{:keys [schema name]} (data-testing.test-util/table-ref :categories)]
-    (ws.tu/with-workspace-db!
-      (mt/id) "ws_action_test"
-      (fn []
-        (t2/insert! :model/TableRemapping {:database_id     (mt/id)
-                                           :from_db         ""
-                                           :from_schema     schema
-                                           :from_table_name name
-                                           :to_db           ""
-                                           :to_schema       "ws_action_test"
-                                           :to_table_name   name})
-        (thunk)))))
-
-(defn- schema-qualified-action
-  "The default query action, with its SQL naming the categories table with its schema, which the workspace remapping
-  always rewrites."
-  []
-  (data-testing.test-util/query-action-with-sql
-   (data-testing.test-util/renames-category-sql (data-testing.test-util/qualified :categories) "\n" "")))
-
-(deftest ^:synchronized action-tests-run-on-a-workspace-instance-test
-  (testing "On a workspace instance, which refuses to run an action, an action test runs on the same terms as anywhere else"
-    (mt/with-premium-features #{:transforms-testing}
-      (mt/test-driver :postgres
-        (do-with-action-and-no-writable-connection!
-         nil
-         schema-qualified-action
-         (fn [action-id]
-           (do-in-workspace-mode!
-            (fn []
-              (testing "premise: the database has no writable connection, which refuses an action test anywhere else"
-                (is (nil? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
-              (testing "premise: the instance is in workspace mode, so running the action itself is refused"
-                (is (ws/workspace-mode?))
-                (is (= "Actions is not supported on a workspace instance."
-                       (mt/user-http-request :crowberto :post 400 (str "action/" action-id "/execute")
-                                             {:parameters parameters}))))
-              (let [created (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
-                (try
-                  (testing "saving the test is not refused"
-                    (is (pos-int? (:id created))))
-                  (testing "the run passes: the action's SQL ran on the temp table, not on the real table or its workspace copy"
-                    (is (=? {:status "passed" :expectations [{:status "passed"}]}
-                            (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" (:id created) "/run")))))
-                  (finally
-                    (t2/delete! :model/DataTestRun :test_type "action" :test_id (:id created))
-                    (t2/delete! :model/ActionTest :id (:id created)))))))
-           ;; in workspace mode, a query of the table reads its copy
-           (testing "the real table is not written"
-             (is (= [] (data-testing.test-util/renamed-categories "Wood Shop"))))))))))
-
 (defn- do-with-saved-test-and-no-permissions!
   "Call `f` with the ids of a new collection, of an action in it that [[do-with-action!]] makes with `action-fn`, and of
   a saved test of that action, while non-admins have no collection and no data permissions. Deletes the runs of the
@@ -687,8 +630,7 @@
 ;;;
 ;;; A data test runs on the database's default connection, and an action runs on its writable connection when one is
 ;;; configured. With none configured the action falls back to the default connection, so the login a test runs on is
-;;; one that must be able to write. A test of an action is refused there. A database with a workspace schema is not
-;;; refused: see [[action-tests-run-on-a-workspace-instance-test]].
+;;; one that must be able to write. A test of an action is refused there.
 
 (deftest an-action-test-runs-where-the-action-has-a-writable-connection-test
   (testing "control: with a writable connection configured, a test is saved and its run passes"

@@ -17,7 +17,7 @@
 (def ^:private skipped-settings
   "Settings an import never sets. A real export never contains the SMTP settings, and setting the server from an
   archive would send the stored password to it."
-  (into #{:workspaces-enabled}
+  (into #{}
         (mapcat keys)
         [channel.settings/smtp-setting-keys channel.settings/smtp-override-setting-keys]))
 

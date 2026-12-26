@@ -1,13 +1,12 @@
 (ns metabase-enterprise.data-testing.writable-connection-test
   "How the configuration of a database's connections affects data tests. An action test is refused on a database with
   no writable connection of its own or with a default login that may change a table; a test of any other type is not,
-  and no query of the default login's table privileges is sent for it. A database with a workspace schema is exempt.
+  and no query of the default login's table privileges is sent for it.
   Database routing refuses every test."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.test :as met]
-   [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.driver :as driver]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -376,49 +375,6 @@
                                            (assoc body :expectations [{:type "empty" :name "broken"
                                                                        :sql  "SELECT * FROM categories WHERE"}]))))
              (is (= 0 @reads)))))))))
-
-(deftest ^:synchronized only-a-database-with-a-workspace-schema-is-exempt-test
-  (testing "on a workspace instance, an action test on a database without a workspace schema is refused like any other"
-    (do-with-action!
-     (fn [_action-id body]
-       (mt/with-premium-features (conj features :writable-connection)
-         (mt/with-temp [:model/Database   {other-db :id} {:engine :postgres :details (:details (mt/db))}
-                        :model/ActionTest {test-id :id}  (assoc body :name "Saved earlier")]
-           (let [read-answer #(select-keys (mt/user-http-request :crowberto :get 200 (str "ee/action-test/" test-id))
-                                           [:can_run :database_refusal])]
-             (testing "premise: the test database has no writable connection"
-               (is (nil? (write-data-details))))
-             (ws.tu/with-workspace-db!
-               other-db "ws_other"
-               (fn []
-                 (is (=? {:error-code "action-test.shared-write-login"}
-                         (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))
-                 (is (=? {:can_run false :database_refusal {:error_code "action-test.shared-write-login"}}
-                         (read-answer)))))
-             (testing "control: with a workspace schema of its own, the test database is exempt"
-               (ws.tu/with-workspace-db!
-                 (mt/id) "ws_data_test"
-                 (fn []
-                   (is (= {:can_run true :database_refusal nil} (read-answer)))
-                   (mt/with-model-cleanup [:model/ActionTest]
-                     (mt/user-http-request :crowberto :post 200 "ee/action-test" body))))))))))))
-
-(deftest ^:synchronized a-database-with-a-workspace-schema-is-refused-when-it-uses-routing-test
-  (testing "the workspace exemption from an action test's connection refusals does not cover database routing"
-    (do-with-action!
-     (fn [_action-id body]
-       (mt/with-premium-features (conj features :writable-connection :database-routing)
-         (testing "premise: the database has no writable connection"
-           (is (nil? (write-data-details))))
-         (ws.tu/with-workspace-db!
-           (mt/id) "ws_data_test"
-           (fn []
-             (testing "control: with the workspace schema and no routing, the test is saved"
-               (mt/with-model-cleanup [:model/ActionTest]
-                 (mt/user-http-request :crowberto :post 200 "ee/action-test" body)))
-             (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
-               (is (=? {:error-code "action-test.routing-database"}
-                       (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))))))))))
 
 (deftest ^:synchronized a-suite-run-reads-no-privileges-for-card-tests-test
   (testing "a suite of card tests passes without a writable connection, and sends no privilege query"

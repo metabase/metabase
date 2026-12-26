@@ -30,7 +30,6 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2]))
 
 (def ^:private RequestParameters
@@ -318,7 +317,6 @@
   ([action              :- ::actions.schema/action.executable
     request-parameters  :- RequestParameters
     opts                :- [:maybe ExecuteActionOpts]]
-   (workspaces/check-not-in-workspace-mode! "Actions")
    (let [request-parameters (with-default-values action request-parameters)]
      (case (:type action)
        :implicit
