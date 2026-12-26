@@ -878,6 +878,8 @@ categories:
             url: "troubleshooting-guide/data-permissions"
           - name: "Row and column security"
             url: "troubleshooting-guide/row-and-column-security"
+          - name: "Can't see a question's results"
+            url: "troubleshooting-guide/cant-see-results"
       - name: "Databases"
         pages:
           - name: "Can't connect to a database"
