@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [honey.sql :as sql]
+   [metabase-enterprise.http-request.identity :as http-request.identity]
    [metabase-enterprise.sso.api.interface :as sso.i]
    [metabase-enterprise.sso.integrations.token-utils :as token-utils]
    [metabase-enterprise.sso.providers.jwt :as providers.jwt]
@@ -379,6 +380,20 @@
                            :last_name  "User"
                            :iat        (- (buddy-util/now) (u/minutes->seconds 5))}
                           default-jwt-secret)))))))
+
+(deftest identity-token-refused-test
+  (testing "the identity header of an HTTP action, signed with the same secret, doesn't log its user in"
+    (with-jwt-default-setup!
+      (let [identity (http-request.identity/sign-identity {:user       {:id     (mt/user->id :rasta)
+                                                                        :email  "rasta@metabase.com"
+                                                                        :groups []}
+                                                           :method     :post
+                                                           :url        "https://crm.example.com/deals"
+                                                           :request-id (str (random-uuid))})]
+        (is (= "This JWT is a user's identity for an HTTP action, not a login."
+               (client/client :get 401 "/auth/sso" {:request-options {:redirect-strategy :none}}
+                              :return_to default-redirect-uri
+                              :jwt (:token identity))))))))
 
 (deftest create-new-account-test
   (testing "A new account will be created for a JWT user we haven't seen before"
