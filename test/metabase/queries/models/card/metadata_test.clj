@@ -1,13 +1,16 @@
 (ns metabase.queries.models.card.metadata-test
   (:require
    [clojure.test :refer :all]
+   [metabase.api.common :as api]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.metadata :as qp.metadata]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (deftest ^:parallel populate-result-metadata-normalize-output-test
@@ -196,3 +199,87 @@
                                                     :result_metadata [{:name "NAME" :display_name "Venue Name" :base_type :type/Text}]}]
             (is (= [["NAME" "Venue Name" :type/Text]]
                    (mapv (juxt :name :display_name :base_type) (stored card-id))))))))))
+
+(deftest async-metadata-of-card-created-in-transaction-test
+  (testing "Result metadata that is not ready until a surrounding transaction has committed is still saved"
+    ;; The metadata is computed on another thread, on the caller's transaction. The test holds it until the
+    ;; transaction has committed and closed that connection, so it must be computed again on a connection of its own.
+    (let [orig (mt/original-fn #'qp.metadata/result-metadata*)
+          gate (promise)]
+      (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [query user-id]
+                                                                 @gate
+                                                                 (orig query user-id))]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (mt/with-model-cleanup [:model/Card]
+            (try
+              (let [row     (card/new-card-row {:name                   (mt/random-name)
+                                                :display                :table
+                                                :dataset_query          (lib/native-query (mt/metadata-provider)
+                                                                                          "SELECT 1 AS x, 2 AS y")
+                                                :visualization_settings {}}
+                                               (mt/user->id :crowberto))
+                    ;; an endpoint has loaded the user for its permission checks before it opens the transaction
+                    _       @api/*current-user*
+                    created (t2/with-transaction [_conn]
+                              (first (card/create-cards! [row])))
+                    stored  #(t2/select-one-fn :result_metadata :model/Card :id (:id created))]
+                (is (empty? (:result_metadata created)))
+                (deliver gate true)
+                (is (= ["X" "Y"]
+                       (map :name (u/poll {:thunk stored, :done? seq, :timeout-ms 10000, :interval-ms 50})))))
+              (finally
+                (deliver gate true)))))))))
+
+(deftest cancelled-metadata-computation-is-not-retried-test
+  (testing "Cancelling the metadata computation after its transaction has ended does not start another one"
+    (let [calls   (atom 0)
+          started (promise)
+          retried (promise)]
+      (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [_query _user-id]
+                                                                 (when (= 2 (swap! calls inc))
+                                                                   (deliver retried true))
+                                                                 (deliver started true)
+                                                                 ;; block until interrupted
+                                                                 @(promise))]
+        (let [metadata (t2/with-transaction [_conn]
+                         (#'card.metadata/legacy-result-metadata-future
+                          (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")))]
+          (is (true? (deref started 10000 false)))
+          (future-cancel metadata)
+          (is (= ::not-retried (deref retried 1000 ::not-retried))))))))
+
+(deftest swallowed-closed-connection-is-retried-test
+  (testing "An empty result from a computation whose inherited connection closed under it is computed again"
+    (let [orig  (mt/original-fn #'qp.metadata/result-metadata*)
+          calls (atom 0)
+          gate  (promise)]
+      (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [query user-id]
+                                                                 (if (= 1 (swap! calls inc))
+                                                                   (do @gate [])
+                                                                   (orig query user-id)))]
+        (try
+          (let [metadata (t2/with-transaction [_conn]
+                           (#'card.metadata/legacy-result-metadata-future
+                            (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")))]
+            (deliver gate true)
+            (is (= ["X"] (map :name (deref metadata 10000 ::timed-out)))))
+          (finally
+            (deliver gate true)))))))
+
+(deftest failure-after-transaction-ended-is-not-retried-test
+  (testing "A computation that fails for its own reason after its transaction has ended is not run again"
+    (let [calls (atom 0)
+          gate  (promise)]
+      (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [_query _user-id]
+                                                                 (swap! calls inc)
+                                                                 @gate
+                                                                 (throw (ex-info "Warehouse error" {})))]
+        (try
+          (let [metadata (t2/with-transaction [_conn]
+                           (#'card.metadata/legacy-result-metadata-future
+                            (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")))]
+            (deliver gate true)
+            (is (= ::card.metadata/recompute-failed (deref metadata 10000 ::timed-out)))
+            (is (= 1 @calls)))
+          (finally
+            (deliver gate true)))))))
