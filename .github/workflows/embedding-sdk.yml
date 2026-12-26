@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ""
+      wait-for-uberjar:
+        description: Wait on a single slim runner for commit N's EE uberjar before launching commit-N SDK suites.
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-sdk
@@ -113,20 +118,114 @@ jobs:
         if: ${{ steps.docs-generation.outcome == 'failure' }}
         run: exit 1
 
-  # See `Component e2e tests` in `enterprise/frontend/src/embedding-sdk-package/dev.md`
-  embedding-sdk-component-tests:
-    name: "SDK component tests"
+  # Wait on one slim runner so commit-N SDK jobs never boot full ubuntu-latest runners while uberjar is building.
+  wait-for-uberjar:
+    name: "Wait for EE uberjar"
+    needs: [gate]
+    if: >-
+      ${{ inputs.wait-for-uberjar
+      && (contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_components')
+      || contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_host_sample_apps')) }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    timeout-minutes: 25
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for commit N EE uberjar artifact
+        uses: actions/github-script@v9
+        env:
+          ARTIFACT_NAME: metabase-ee-${{ github.event.pull_request.head.sha || github.sha }}-uberjar
+        with:
+          script: | # js
+            const name = process.env.ARTIFACT_NAME;
+            const deadline = Date.now() + 20 * 60 * 1000;
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            const attempt = Number(process.env.GITHUB_RUN_ATTEMPT || '1');
+            let polls = 0;
+
+            while (true) {
+              try {
+                const { data } = await github.rest.actions.listArtifactsForRepo({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name,
+                  per_page: 10,
+                });
+                const artifact = data.artifacts.find((a) => !a.expired);
+                if (artifact) {
+                  core.info(`Artifact ${name} (id=${artifact.id}) is ready.`);
+                  return;
+                }
+              } catch (err) {
+                core.warning(`Artifact lookup failed: ${err.message}`);
+              }
+
+              if (polls > 0 && polls % 3 === 0) {
+                try {
+                  const jobs = await github.paginate(
+                    github.rest.actions.listJobsForWorkflowRunAttempt,
+                    {
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      run_id: context.runId,
+                      attempt_number: attempt,
+                      per_page: 100,
+                    },
+                  );
+                  for (const target of ['uberjar / setup', 'uberjar / build (ee)']) {
+                    const job = jobs.find((j) => j.name.includes(target));
+                    if (job && job.status === 'completed' && job.conclusion !== 'success') {
+                      core.setFailed(`${target} finished with conclusion=${job.conclusion}`);
+                      return;
+                    }
+                  }
+                } catch (err) {
+                  core.info(`Uberjar status probe skipped: ${err.message}`);
+                }
+              }
+
+              if (Date.now() >= deadline) {
+                core.setFailed(`Timed out waiting 1200s for artifact ${name}`);
+                return;
+              }
+              polls++;
+              await sleep(10000);
+            }
+
+  # Backward compatibility tests commit N's SDK against commit N-1's uberjar, so it runs immediately without waiting.
+  embedding-sdk-component-tests-backward-compatibility:
+    name: "SDK component tests (Backward compatibility)"
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_components') }}
     uses: ./.github/workflows/embedding-sdk-component-tests.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      suite: backward-compatibility
+    secrets: inherit
+
+  # See `Component e2e tests` in `enterprise/frontend/src/embedding-sdk-package/dev.md`
+  embedding-sdk-component-tests:
+    name: "SDK component tests"
+    needs: [gate, runners, wait-for-uberjar]
+    if: >-
+      ${{ !cancelled()
+      && needs.wait-for-uberjar.result != 'failure'
+      && needs.wait-for-uberjar.result != 'cancelled'
+      && contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_components') }}
+    uses: ./.github/workflows/embedding-sdk-component-tests.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
+      suite: react
     secrets: inherit
 
   not-required-embedding-sdk-apps-compatibility-tests:
     name: "SDK e2e tests for compatibility with (host/sample) apps"
-    needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_host_sample_apps') }}
+    needs: [gate, runners, wait-for-uberjar]
+    if: >-
+      ${{ !cancelled()
+      && needs.wait-for-uberjar.result != 'failure'
+      && needs.wait-for-uberjar.result != 'cancelled'
+      && contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_host_sample_apps') }}
     uses: ./.github/workflows/embedding-sdk-host-sample-apps-tests.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
@@ -135,10 +234,12 @@ jobs:
   embedding-sdk-tests-result:
     needs:
       - gate
+      - wait-for-uberjar
       - embedding-sdk-cli-snippets-type-check
       - embedding-sdk-docs-snippets-type-check
       - embedding-sdk-api-documentation-generation-validation
       - embedding-sdk-component-tests
+      - embedding-sdk-component-tests-backward-compatibility
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5

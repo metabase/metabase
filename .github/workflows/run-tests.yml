@@ -77,7 +77,20 @@ jobs:
     uses: ./.github/workflows/uberjar.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      # `uberjar-smoke-test` checks startup in parallel so E2E and SDK do not wait ~50s for healthcheck.
+      smoke-test: false
     secrets: inherit
+
+  uberjar-smoke-test:
+    needs: [uberjar, runners]
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/uberjar-smoke-test.yml
+    with:
+      editions: ${{ needs.uberjar.outputs.build_editions }}
+      java-version: ${{ needs.uberjar.outputs.java_version }}
+      runner: ${{ fromJSON(needs.runners.outputs.map)['uberjar-smoke-test - smoke-test'] }}
 
   containerize:
     needs: [uberjar, runners]
@@ -152,16 +165,14 @@ jobs:
     with:
       runner: ${{ fromJSON(needs.runners.outputs.map)['static-viz - build'] }}
 
-  # Same rule as e2e-tests: a `skipped` build still enters the suite, whose own gate decides. A failed
-  # one keeps the suite out, so its required check stays pending instead of failing on a missing artifact.
+  # Start backend and app-db immediately alongside static-viz instead of waiting ~3m before checkout/setup.
+  # Shards that need static-viz wait for the artifact in download-static-viz, while jobs that disable it skip waiting.
   backend-tests:
-    needs: [gate, static-viz, runners]
+    needs: [gate, runners]
     if: |
       !cancelled() &&
       needs.gate.result == 'success' &&
-      needs.gate.outputs.verdict != 'force-skip' &&
-      needs.static-viz.result != 'failure' &&
-      needs.static-viz.result != 'cancelled'
+      needs.gate.outputs.verdict != 'force-skip'
     uses: ./.github/workflows/backend.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
@@ -177,14 +188,11 @@ jobs:
     secrets: inherit
 
   app-db-tests:
-    needs: [gate, static-viz, runners]
-    # Same rule as backend-tests.
+    needs: [gate, runners]
     if: |
       !cancelled() &&
       needs.gate.result == 'success' &&
-      needs.gate.outputs.verdict != 'force-skip' &&
-      needs.static-viz.result != 'failure' &&
-      needs.static-viz.result != 'cancelled'
+      needs.gate.outputs.verdict != 'force-skip'
     uses: ./.github/workflows/app-db.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
@@ -223,8 +231,22 @@ jobs:
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
+  # Build the E2E matrix in parallel with uberjar so E2E shards start as soon as the JAR uploads.
+  e2e-matrix-builder:
+    needs: [gate, create-test-plan, runners]
+    if: >-
+      ${{ !cancelled() && needs.gate.result == 'success'
+      && needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'stack-skip'
+      && contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
+    uses: ./.github/workflows/e2e-matrix-builder.yml
+    with:
+      chunks: 50
+      test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
+      shard-runner: ${{ fromJSON(needs.runners.outputs.map)['e2e-test - e2e-tests'] }}
+
   e2e-tests:
-    needs: [gate, uberjar, e2e-cljs, create-test-plan, runners]
+    needs: [gate, uberjar, e2e-cljs, create-test-plan, e2e-matrix-builder, runners]
     # Skip e2e tests when the uberjar build failed or was cancelled — the
     # downstream tests can't fetch a missing artifact, and we don't want to
     # mask the uberjar failure with a wave of misleading e2e errors. We still
@@ -238,13 +260,18 @@ jobs:
       needs.gate.result == 'success' &&
       needs.gate.outputs.verdict != 'force-skip' &&
       needs.uberjar.result != 'failure' &&
-      needs.uberjar.result != 'cancelled'
+      needs.uberjar.result != 'cancelled' &&
+      needs.e2e-matrix-builder.result != 'failure' &&
+      needs.e2e-matrix-builder.result != 'cancelled'
     uses: ./.github/workflows/e2e-tests.yml
     secrets: inherit
     with:
       runner-map: ${{ needs.runners.outputs.map }}
-      # No artifact means the suite runs in full.
-      test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
+      # No artifact means the suite runs in full. Keep empty output when e2e-matrix-builder cleared it.
+      test-plan-artifact-id: ${{ needs.e2e-matrix-builder.result != 'success' && needs.create-test-plan.outputs.artifact-id || needs.e2e-matrix-builder.outputs.test-plan-artifact-id }}
+      prebuilt-matrix: ${{ needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.matrix || '' }}
+      prebuilt-regular-chunks: ${{ needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.regularChunks || '' }}
+      prebuilt-has-tests: ${{ needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.hasTests || '' }}
 
   embedding-sdk-package:
     needs: [gate, runners]
@@ -254,22 +281,20 @@ jobs:
       runner: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-package-build - build-sdk-package'] }}
     secrets: inherit
 
+  # Start SDK tests as soon as embedding-sdk-package finishes (+1:44) instead of waiting ~9m for commit N's uberjar.
+  # Backward compatibility and type/docs checks run immediately while commit-N suites wait on a single slim gate job.
   sdk-tests:
-    needs: [gate, uberjar, embedding-sdk-package, runners]
-    # Same rule as e2e-tests: a `skipped` artifact build still enters the suite, whose own gate then
-    # skips every job and reports the required result check. A genuine failure keeps this job out, so
-    # the check stays pending instead of being buried under missing-artifact errors. A failed gate
-    # skips both builds for a reason the suite's own gate cannot see, so it has to keep this out too.
+    needs: [gate, embedding-sdk-package, runners]
     if: |
       !cancelled() &&
       needs.gate.result == 'success' &&
-      needs.uberjar.result != 'failure' &&
-      needs.uberjar.result != 'cancelled' &&
+      needs.gate.outputs.verdict != 'force-skip' &&
       needs.embedding-sdk-package.result != 'failure' &&
       needs.embedding-sdk-package.result != 'cancelled'
     uses: ./.github/workflows/embedding-sdk.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      wait-for-uberjar: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
     secrets: inherit
 
   build-scripts-tests:
