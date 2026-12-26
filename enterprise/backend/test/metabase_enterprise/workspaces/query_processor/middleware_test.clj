@@ -601,6 +601,24 @@
         (is (not (re-find #"`ds`\.`orders`" rewritten))
             "the canonical dataset.table is gone")))))
 
+(deftest phase-2-quoted-reference-in-another-case-test
+  (testing "a warehouse that may ignore case in a quoted name reads the copy for a quoted reference in any case"
+    (doseq [[driver sql copy] [[:sqlserver "SELECT * FROM [Dbo].[Orders]" "[ws_dbo].[dbo__orders]"]
+                               [:redshift "SELECT * FROM \"Dbo\".\"Orders\"" "\"ws_dbo\".\"dbo__orders\""]]
+            :when (workspaces.tu/driver-loadable? driver)]
+      (testing driver
+        (is (= (str "SELECT * FROM " copy)
+               (rewrite-via-phase-2-with-driver driver
+                                                {{:db "" :schema "dbo" :table "orders"}
+                                                 {:db "" :schema "ws_dbo" :table "dbo__orders"}}
+                                                sql))))))
+  (testing "Postgres reads a quoted name as written, so a quoted reference in another case is another table"
+    (is (= "SELECT * FROM \"Dbo\".\"Orders\""
+           (rewrite-via-phase-2-with-driver :postgres
+                                            {{:db "" :schema "dbo" :table "orders"}
+                                             {:db "" :schema "ws_dbo" :table "dbo__orders"}}
+                                            "SELECT * FROM \"Dbo\".\"Orders\"")))))
+
 (deftest phase-2-sqlserver-two-part-reference-test
   (when (workspaces.tu/driver-loadable? :sqlserver)
     (testing "SQL Server: a two-part `dbo.orders` reference is rewritten when the remapping carries the catalog"
