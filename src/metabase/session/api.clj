@@ -183,15 +183,15 @@
     (request/set-session-cookies request response session (t/zoned-date-time (t/zone-id "GMT")))))
 
 (defenterprise verify-second-factor!
-  "Verify a second-factor code (TOTP, recovery, or emailed one-time code) for user-id, atomically
-  consuming it plus the challenge jti.
+  "Verify a second-factor code (TOTP, recovery, or emailed one-time code) for the user of `token`, a proven
+  \"mfa-challenge\" [[session.challenge/LoginToken]], atomically consuming the code plus the token's jti.
 
   Returns the AuthIdentity of the 2nd factor method verified, else nil.
 
   OSS fallback returns nil — OSS can never have issued a challenge token (the MFA gate lives in
   EE), so this is unreachable in practice."
   metabase-enterprise.mfa.core
-  [_user-id _code _jti]
+  [_token _code]
   nil)
 
 (defenterprise start-enrollment!
@@ -209,21 +209,22 @@
   nil)
 
 (defenterprise confirm-enrollment!
-  "Complete enrollment of a new authenticator for a currently pending enrollment. Requires the `user-id` and `code`,
-  plus the single-use `jti` from a [[metabase.session.challenge/issue-enrollment-token]].
+  "Complete enrollment of a new authenticator for a currently pending enrollment. Requires the `code` and
+  `token`, a proven \"mfa-enrollment\" [[session.challenge/LoginToken]].
 
   OSS always returns nil, signaling that enrollment has failed."
   metabase-enterprise.mfa.core
-  [_user-id _code _jti]
+  [_token _code]
   nil)
 
 (defenterprise send-mfa-email-otp!
-  "Generate + email a one-time fallback code for user-id's confirmed enrollment; rejects a jti that
-  already minted a session.
+  "Generate + email a one-time fallback code for the confirmed enrollment of the user of `token`, a proven
+  \"mfa-challenge\" [[session.challenge/LoginToken]]; rejects a token recorded as used in the user's current enrollment,
+  and an account that is no longer active.
 
   OSS fallback throws (unreachable, as above)."
   metabase-enterprise.mfa.core
-  [_user-id _jti]
+  [_token]
   (throw (ex-info (tru "Multi-factor authentication is not available.") {:status-code 400})))
 
 (defn- do-http-401-on-error [f]
@@ -248,8 +249,8 @@
       - Response contains the plaintext `secret` and an `otpauth_uri` for the QR code, just like authenticated
         enrollment in [[metabase-enterprise.mfa.management]].
   - Include an opaque JWT `enrollment_token`, which securely identifies the bearer to later requests as the user who
-    just correctly entered their password. The JWT can only be used for enrollment of a new MFA setup, and can only
-    be (successfully) used once.
+    just correctly entered their password. The JWT can only be used for enrollment of a new MFA setup, and is
+    refused while the user has a confirmed enrollment.
 
   These tokens and the current OTP should be turned in to `/api/session/mfa/enroll` to complete enrollment and log in."
   [{{user-id :id} :user
@@ -591,6 +592,30 @@
   ;; if we pass the [[ms/ValidPassword]] test we're g2g
   {:valid true})
 
+(defn- finish-mfa-login!
+  "Runs `attempt!`, the second-factor step for the user of `token`, and creates their session. Returns the result of
+  `attempt!` and the response that sets the session cookies. `identity-id-key` is the key of the second factor's
+  AuthIdentity id in that result. If the result is nil, publishes `failure-event` and throws a 401."
+  [token attempt! identity-id-key failure-event request]
+  (let [user-id      (::session.challenge/user-id token)
+        first-factor (auth-identity/provider-string->keyword (::session.challenge/provider token))
+        ;; Throttle only failed attempts — counting successes would lock out a legitimately busy user.
+        ;; The inner fn throws on failure so call-with-failure-throttling records the attempt.
+        result       (call-with-failure-throttling
+                      [[(verify-throttlers :ip-address) (request/ip-address request)]
+                       [(verify-throttlers :user-id) user-id]]
+                      (fn []
+                        (or (attempt!)
+                            (do (events/publish-event! failure-event {:object (session.db/user user-id)})
+                                (throw (ex-info (tru "Invalid authentication code.") {:status-code 401}))))))
+        user         (session.db/user-login-status user-id)]
+    ;; the account can be deactivated (or deleted) after the attempt. Same 401 as a bad token — no oracle.
+    (when-not (:is_active user)
+      (throw (session.challenge/expired-exception)))
+    [result (session-response (auth-identity/create-session-with-auth-tracking!
+                               user (request/device-info request) first-factor (identity-id-key result))
+                              request)]))
+
 ;; No response schema: the success path returns a full ring response (session cookies must be set),
 ;; which the response-schema machinery would validate as the body. Same constraint as
 ;; `POST /api/session`. Body shape: `{:id <session-key>}`.
@@ -609,48 +634,27 @@
                                                       [:code            ms/NonBlankString]
                                                       [:remember        {:optional true} :boolean]]
    request]
-  (let [claims (or (session.challenge/verify-challenge-token challenge-token)
-                   (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                                   {:status-code 401})))
-        {:keys [jti]} claims
-        _ (when-not jti
-            (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                            {:status-code 401})))
-        user-id      (:user-id claims)
-        first-factor (auth-identity/provider-string->keyword (:provider claims))
-        ;; Throttle only failed attempts — counting successes would lock out a legitimately busy user.
-        ;; The inner fn throws on failure so call-with-failure-throttling records the attempt.
-        mfa-auth-identity (call-with-failure-throttling
-                           [[(verify-throttlers :ip-address) (request/ip-address request)]
-                            [(verify-throttlers :user-id) user-id]]
-                           (fn []
-                             (or
-                              (verify-second-factor! user-id code jti)
-                              (do
-                                (events/publish-event! :event/mfa-verification-failed
-                                                       {:object (session.db/user user-id)})
-                                (throw (ex-info (tru "Invalid authentication code.") {:status-code 401}))))))
-        user (session.db/user-login-status user-id)]
-    ;; the account can be deactivated (or deleted) between the password step and here; a
-    ;; challenge token must not outlive the account. Same 401 as a bad token — no oracle.
-    (when-not (:is_active user)
-      (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                      {:status-code 401})))
-    (session-response (auth-identity/create-session-with-auth-tracking! user (request/device-info request) first-factor (:id mfa-auth-identity))
-                      request)))
+  (let [token        (session.challenge/verify-token challenge-token "mfa-challenge")
+        [_ response] (finish-mfa-login! token #(verify-second-factor! token code) :id
+                                        :event/mfa-verification-failed request)]
+    response))
 
 ;; The response here is a combo of a plain login (with two cookies and the `:id` in the body) and successful MFA
 ;; enrollment, which sends a seq of 10 `:recovery_codes` for display to the user.
 (api.macros/defendpoint :post "/mfa/enroll" :- [:map {:closed true}
                                                 [:status [:= 200]]
+                                                [:headers {:optional true} [:map-of :string :string]]
                                                 [:cookies
                                                  [:map-of
-                                                  [:enum "metabase.SESSION" "metabase.TIMEOUT"]
+                                                  [:enum
+                                                   "metabase.SESSION" "metabase.EMBEDDED_SESSION" "metabase.TIMEOUT"]
                                                   [:map {:closed true}
                                                    [:value                      ms/NonBlankString]
                                                    [:path                       ms/NonBlankString]
-                                                   [:max-age                    :int]
+                                                   [:max-age   {:optional true} :int]
+                                                   [:expires   {:optional true} ms/NonBlankString]
                                                    [:same-site {:optional true} [:enum :strict :lax :none]]
+                                                   [:secure    {:optional true} :boolean]
                                                    [:http-only {:optional true} :boolean]]]]
                                                 [:body
                                                  [:map {:closed true}
@@ -660,11 +664,11 @@
   MFA enrolled logs in for the first time after the instance starts *requiring* MFA.
 
   After confirming their email and password, the user will see an MFA enrollment screen, served by `POST /session`
-  after it accepts the password. That body includes a single-use, signed JWT similar to the one used by an MFA
+  after it accepts the password. That body includes a signed JWT similar to the one used by an MFA
   challenge (see `POST /mfa/verify` above) as well as the details needed to show the QR code for enrolling MFA.
 
-  This request must include the JWT (`enrollment_token`) and the OTP itself (`code`). If enrollment succeeds, both
-  the pending enrollment and the JWT's `jti` are consumed, preventing reuse of either.
+  This request must include the JWT (`enrollment_token`) and the OTP itself (`code`). If enrollment succeeds,
+  the pending enrollment is confirmed, and a repeat of the request is refused.
 
   A successful response **sets the session cookie, logging the user in!** Its body contains the recovery codes
   in the same form as enrollment when already authenticated."
@@ -679,36 +683,11 @@
                                 [:code             ms/NonBlankString]
                                 [:remember         {:optional true} :boolean]]
    request]
-  (let [claims         (or (session.challenge/verify-enrollment-token enrollment-token)
-                           (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                                           {:status-code 401})))
-        {:keys [jti]}  claims
-        _              (when-not jti
-                         (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                                         {:status-code 401})))
-        user-id        (:user-id claims)
-        first-factor   (auth-identity/provider-string->keyword (:provider claims))
-        ;; Throttle only failed attempts — counting successes would lock out a legitimately busy user.
-        ;; The inner fn throws on failure so call-with-failure-throttling records the attempt.
-        {:keys [recovery-codes
-                mfa-auth-identity-id]} (call-with-failure-throttling
-                                        [[(verify-throttlers :ip-address) (request/ip-address request)]
-                                         [(verify-throttlers :user-id) user-id]]
-                                        (fn []
-                                          (or
-                                           (confirm-enrollment! user-id code jti)
-                                           (do (events/publish-event! :event/mfa-required-enrollment-failed
-                                                                      {:object (session.db/user user-id)})
-                                               (throw (ex-info (tru "Invalid authentication code.") {:status-code 401}))))))
-        user           (session.db/user-login-status user-id)]
-    ;; the account can be deactivated (or deleted) between the password step and here; an
-    ;; enrollment token must not outlive the account. Same 401 as a bad token — no oracle.
-    (when-not (:is_active user)
-      (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                      {:status-code 401})))
-    (-> (auth-identity/create-session-with-auth-tracking! user (request/device-info request) first-factor mfa-auth-identity-id)
-        (session-response request)
-        (assoc-in [:body :recovery_codes] recovery-codes))))
+  (let [token (session.challenge/verify-token enrollment-token "mfa-enrollment")
+        [{:keys [recovery-codes]} response]
+        (finish-mfa-login! token #(confirm-enrollment! token code) :mfa-auth-identity-id
+                           :event/mfa-required-enrollment-failed request)]
+    (assoc-in response [:body :recovery_codes] recovery-codes)))
 
 (api.macros/defendpoint :post "/mfa/send-email-otp" :- [:map [:success [:= true]]]
   "Email a one-time code as a fallback second factor (for a user who lost their authenticator but
@@ -719,14 +698,8 @@
    _query-params
    {challenge-token :challenge_token} :- [:map {:closed true} [:challenge_token ms/NonBlankString]]
    request]
-  (let [claims (or (session.challenge/verify-challenge-token challenge-token)
-                   (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                                   {:status-code 401})))
-        {:keys [jti]} claims
-        _ (when-not jti
-            (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                            {:status-code 401})))
-        user-id (:user-id claims)
+  (let [token   (session.challenge/verify-token challenge-token "mfa-challenge")
+        user-id (::session.challenge/user-id token)
         ip      (request/ip-address request)]
     ;; sending is expensive and spammable — every send counts, not failure-only
     (when-not throttling-disabled?
@@ -734,7 +707,7 @@
       (throttle/check (email-otp-send-throttlers :user-id) user-id))
     (when-not (channel.settings/email-configured?)
       (throw (ex-info (tru "Email is not configured on this instance.") {:status-code 400})))
-    (send-mfa-email-otp! user-id jti))
+    (send-mfa-email-otp! token))
   {:success true})
 
 (defn- +log-all-request-failures [handler]

@@ -27,10 +27,17 @@
 (def ^:private sally-email "sally.brown@metabase.com")
 (def ^:private sally-directory-password "1234")
 
+(defmacro ^:private with-ldap-server!
+  "Runs `body` with the LDAP server, then deletes the user that Sally's first login creates."
+  [& body]
+  `(ldap.test/with-ldap-server!
+     (mt/with-model-cleanup [:model/User]
+       ~@body)))
+
 (deftest ldap-login-is-challenged-test
   (mt/with-premium-features #{:multi-factor-auth}
     (mt/with-temporary-setting-values [mfa-enforcement :optional]
-      (ldap.test/with-ldap-server!
+      (with-ldap-server!
         ;; provision Sally by logging in once, then enroll her
         (let [_       (mt/client :post 200 "session" {:username sally-email
                                                       :password sally-directory-password})
@@ -62,7 +69,7 @@
   ;; the guard only if it lives in the helper, not the schema).
   (mt/with-premium-features #{:multi-factor-auth}
     (mt/with-temporary-setting-values [mfa-enforcement :optional]
-      (ldap.test/with-ldap-server!
+      (with-ldap-server!
         (let [{session-key :id} (mt/client :post 200 "session" {:username sally-email
                                                                 :password sally-directory-password})
               user-id           (t2/select-one-fn :id :model/User :email sally-email)]
@@ -81,7 +88,7 @@
   ;; path that needs no directory, admin/remove, keeps working.
   (mt/with-premium-features #{:multi-factor-auth}
     (mt/with-temporary-setting-values [mfa-enforcement :optional]
-      (ldap.test/with-ldap-server!
+      (with-ldap-server!
         (let [{session-key :id} (mt/client :post 200 "session" {:username sally-email
                                                                 :password sally-directory-password})
               user-id           (t2/select-one-fn :id :model/User :email sally-email)
@@ -107,7 +114,7 @@
 (deftest ldap-only-user-enrolls-with-directory-password-test
   (mt/with-premium-features #{:multi-factor-auth}
     (mt/with-temporary-setting-values [mfa-enforcement :optional]
-      (ldap.test/with-ldap-server!
+      (with-ldap-server!
         (let [{session-key :id} (mt/client :post 200 "session" {:username sally-email
                                                                 :password sally-directory-password})
               user-id           (t2/select-one-fn :id :model/User :email sally-email)]

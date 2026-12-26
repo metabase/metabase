@@ -2982,6 +2982,7 @@
   {:team "Security"
    :module-exports #{session.login-history}
    :api  #{metabase.session.api
+           metabase.session.challenge
            metabase.session.core
            metabase.session.init
            metabase.session.models.session
@@ -4732,6 +4733,7 @@
            mfa
            premium-features
            request
+           session
            settings
            sso
            sso.auth-identity

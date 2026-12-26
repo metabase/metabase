@@ -76,10 +76,7 @@
   login), generates the recovery-code set, and returns the plaintext recovery codes. Nil on
   failure or when there is no pending enrollment.
 
-  Accepts an optional `jti`. Ignored if nil, but if present the `jti` will be atomically checked and
-  consumed in the same transaction **if** the enrollment is successful. That prevents using a single
-  password entry for multiple enrollments. Failed enrollment does not consume the `jti`, which allows
-  e.g. a typo'd OTP to be retried."
+  Accepts an optional `jti`, and returns nil if the enrollment has it recorded as used. Never records it."
   ([user-id code] (confirm-enrollment! user-id code nil))
   ([user-id code jti]
    (t2/with-transaction [_conn]
