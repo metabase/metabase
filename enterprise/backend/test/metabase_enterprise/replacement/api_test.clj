@@ -605,6 +605,26 @@
            "Dependency Tracking"
            (mt/user-http-request :crowberto method 402 url)))))))
 
+(deftest replace-model-with-transform-with-table-remapping-test
+  (testing "POST /replace-model-with-transform — refused while table remapping is on, before the transform is created"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-additional-premium-features #{:dependencies :transform-table-remapping}
+        (mt/with-temporary-setting-values [transform-table-remapping-enabled true]
+          (let [mp    (mt/metadata-provider)
+                query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+            (mt/with-temp [:model/Card {model-id :id} {:database_id   (mt/id)
+                                                       :dataset_query query
+                                                       :type          :model}]
+              (is (= "Models can't be converted to transforms while table remapping is on."
+                     (mt/user-http-request :crowberto :post 400 "ee/replacement/replace-model-with-transform"
+                                           {:card_id          model-id
+                                            :transform_name   "Refused Transform"
+                                            :transform_target {:type     "table"
+                                                               :schema   "PUBLIC"
+                                                               :name     "refused"
+                                                               :database (mt/id)}})))
+              (is (not (t2/exists? :model/Transform :name "Refused Transform"))))))))))
+
 (deftest replace-model-with-transform-in-worktree-test
   (testing "POST /replace-model-with-transform — refused in a worktree, before the transform is created"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]

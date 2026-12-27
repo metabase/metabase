@@ -104,14 +104,12 @@
   "Execute a Python transform by calling the python runner.
 
   Blocks until the transform returns."
-  [transform {:keys [run-method on-start user-id parent-run]}]
+  [transform {:keys [run-method on-start parent-run] :as opts}]
   (try
     (let [message-log                                                (base/empty-message-log)
-          {:keys [target owner_user_id creator_id] transform-id :id} transform
+          {:keys [target] transform-id :id}                          transform
           {driver :engine :as db}                                    (driver.u/lib-database (transforms-base.i/target-db-id transform))
-          run-user-id                                                (if (and (= run-method :manual) user-id)
-                                                                       user-id
-                                                                       (or owner_user_id creator_id))
+          run-user-id                                                (transforms.u/run-user-id transform opts)
           {run-id :id}                                               (transforms.u/try-start-unless-already-running transform-id run-method run-user-id
                                                                                                                     :parent-run parent-run)]
       (when on-start (on-start run-id))

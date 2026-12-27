@@ -3412,6 +3412,7 @@
            task
            task.history
            tracing
+           transform-table-remapping
            transforms.base
            transforms.feature-gating
            transforms.indexes
@@ -3458,6 +3459,7 @@
            premium-features
            query-processor
            sync
+           transform-table-remapping
            transforms.indexes
            util
            warehouses
@@ -4527,6 +4529,7 @@
            queries
            replacement
            task
+           transform-table-remapping
            transforms
            transforms.schema
            util

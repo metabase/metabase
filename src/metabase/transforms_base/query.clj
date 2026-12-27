@@ -9,6 +9,7 @@
    [metabase.indexes.schema :as indexes.schema]
    [metabase.lib.schema.common :as schema.common]
    [metabase.query-processor.compile :as qp.compile]
+   [metabase.transform-table-remapping.core :as transform-table-remapping]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -104,8 +105,7 @@
     (let [db (get-in source [:query :database])
           {driver :engine :as database} (driver.u/lib-database db)
           _ (transforms-base.u/throw-if-db-routing-enabled! transform database)
-          ;; Full incremental runs (no watermark — either the first ever, or one that follows a
-          ;; checkpoint-config reset) drop and recreate the table rather than appending.
+          ;; Full incremental runs (see `full-incremental-run?`) drop and recreate the table rather than appending.
           effective-transform-type (if (transforms-base.u/full-incremental-run? transform)
                                      :table
                                      (keyword (:type target)))
@@ -117,6 +117,7 @@
           ;; tables. No-op when no workspace is active. See
           ;; `metabase.transforms-base.workspace-hooks`.
           compiled-query (-> (transforms-base.u/compile-source transform source-range-params)
+                             (update :query #(transform-table-remapping/remap-sql db %))
                              (update :query
                                      #(transforms-base.workspace-hooks/rewrite-native-sql-for-workspace
                                        driver db %)))

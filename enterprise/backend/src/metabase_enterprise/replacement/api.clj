@@ -12,6 +12,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.app-db.core :as mdb]
+   [metabase.transform-table-remapping.core :as transform-table-remapping]
    [metabase.transforms.core :as transforms]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util.i18n :refer [tru]]
@@ -114,6 +115,9 @@
                    :tag_ids       transform_tag_ids}
         _         (api/create-check :model/Transform body)
         _         (mdb/check-default-worktree (tru "Converting a model to a transform is only possible in the default worktree."))
+        ;; the run would write a replacement table, and the usages of the model need the target table itself
+        _         (api/check-400 (not (transform-table-remapping/enabled?))
+                                 (tru "Models can''t be converted to transforms while table remapping is on."))
         transform (transforms/create-transform! body)
         job-row   (replacement-run/create-run!
                    :card card_id

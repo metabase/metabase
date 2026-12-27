@@ -21,6 +21,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.setup :as qp.setup]
+   [metabase.request.core :as request]
    [metabase.tracing.core :as tracing]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -179,6 +180,26 @@
   (api/check-403 (source-query-permissions-ok? (get-in transform [:source :query])))
   nil)
 
+(mu/defn run-user-id :- [:maybe ::lib.schema.id/user]
+  "The user that a run of `transform` executes as: the requester of a manual run, and otherwise the owner, or the
+  creator when there is no owner."
+  [{:keys [owner_user_id creator_id]} :- ::transforms-base.schema/transform
+   {:keys [run-method user-id]}       :- [:maybe ::transforms.schema/execute-options]]
+  (if (and (= run-method :manual) user-id)
+    user-id
+    (or owner_user_id creator_id)))
+
+(mu/defn check-run-permissions! :- :nil
+  "Throw a 403 unless the user that a run of `transform` executes as may run its source query, and throw when there is
+  no such user. A Python transform has no source query."
+  [{:keys [id] :as transform} :- ::transforms-base.schema/transform
+   opts                       :- [:maybe ::transforms.schema/execute-options]]
+  (when (transforms-base.u/query-transform? transform)
+    (request/with-current-user (or (run-user-id transform opts)
+                                   (throw (ex-info "Transform has no owner or creator to run as" {:transform-id id})))
+      (check-source-query-permissions! transform)))
+  nil)
+
 (mu/defn prefetch-source-models :- ::source-models
   "Bulk-load the source databases and tables referenced by `transforms` into a
   `{:model/Database {id db} :model/Table {id table}}` map"
@@ -257,8 +278,8 @@
 (mu/defn run-cancelable-transform! :- ::transforms-base.schema/execute-base-result
   "Execute a transform with cancellation support and proper error handling.
 
-  Computes `source-range-params` once upfront, saves them to the run record, and passes them
-  to `run-transform!` which receives `cancel-chan` and `source-range-params` as arguments.
+  Computes `source-range-params` once upfront and passes them to `run-transform!`, which receives `cancel-chan` and
+  `source-range-params` as arguments. Saves them to the run record, unless the run writes to a replacement table.
 
   Options:
   - `:ex-message-fn` change how caught exceptions are presented to the user in run logs, by default the same as clojure.core/ex-message"
@@ -291,7 +312,9 @@
                                                           {:lib/type :metadata/database :id db-id})
                                       (not full-incremental?))]
           (transforms-base.u/create-target-schema! driver db-id conn-spec output-schema)
-          (transforms-base.u/save-run-checkpoint-range! run-id source-range-params)
+          ;; checkpoints describe the original table, not its replacement
+          (when-not (:remapped-target? transform)
+            (transforms-base.u/save-run-checkpoint-range! run-id source-range-params))
           (when-let [{:keys [rows-available] :as srp} source-range-params]
             (tracing/add-span-attrs! :tasks
                                      (cond-> (transforms-base.u/checkpoint-span-attrs srp)
@@ -328,7 +351,8 @@
                     (table-index/mark-unverified-running-indexes-failed!
                      running-indexes
                      "Index status could not be verified after the transform completed.")))))
-            (transforms-base.u/save-watermark! (:id transform) source-range-params)
+            (when-not (:remapped-target? transform)
+              (transforms-base.u/save-watermark! (:id transform) source-range-params))
             (when-not full-create?
               (transforms-base.u/record-workspace-target-remapping! transform))
             ;; Deregister before the terminal write: once the row is inactive, the next heartbeat would otherwise

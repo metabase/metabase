@@ -12,6 +12,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.preprocess :as qp.preprocess]
+   [metabase.transform-table-remapping.core :as transform-table-remapping]
    [metabase.transforms-base.db :as transforms-base.db]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.schema :as transforms-base.schema]
@@ -147,6 +148,28 @@
                                 [target_table_id id])))
                       transforms)})
 
+(mu/defn- remapped-output-tables :- [:map-of ::lib.schema.id/table ::lib.schema.id/transform]
+  "A map from the id of a Table to the id of the transform that writes it, for the targets in `target-refs` and the
+  replacements of those. Finds the Tables by name, because a run that writes to a replacement doesn't store a
+  `target_table_id`. Empty when table remapping is off."
+  [{:keys [by-triple]} :- ::target-refs]
+  (if-not (transform-table-remapping/enabled?)
+    {}
+    (let [replacements (transform-table-remapping/replacements
+                        (into [] (comp (keep first) (distinct)) (keys by-triple)))
+          triple->id   (into by-triple
+                             (keep (fn [[triple {:keys [schema], table-name :name}]]
+                                     (when-let [id (by-triple triple)]
+                                       [[(first triple) schema table-name] id])))
+                             replacements)
+          triples      (into [] (filter first) (keys triple->id))]
+      (into {}
+            (keep (fn [{:keys [id db_id schema], table-name :name}]
+                    (when-let [transform-id (triple->id [db_id schema table-name])]
+                      [id transform-id])))
+            (when (seq triples)
+              (transforms-base.db/active-tables-named triples))))))
+
 (mu/defn- resolve-dependency :- [:maybe ::lib.schema.id/transform]
   "Resolve a single dependency to a transform id, or nil if not resolvable.
   Used to map table/transform/table-ref dependencies to actual transform ids."
@@ -213,8 +236,9 @@
   [start-ids      :- [:or [:sequential ::lib.schema.id/transform] [:set ::lib.schema.id/transform]]
    all-transforms :- [:sequential ::transforms-base.schema/transform-row]]
   (let [id->xf        (assoc-sources-of-uncached all-transforms)
-        output-tables (output-table-map (map #(select-keys % [:id :target_table_id]) all-transforms))
         target-refs   (target-ref-map all-transforms)
+        output-tables (merge (remapped-output-tables target-refs)
+                             (output-table-map (map #(select-keys % [:id :target_table_id]) all-transforms)))
         all-ids       (into #{} (map :id) all-transforms)]
     (loop [visited   {}
            not-found #{}
@@ -328,9 +352,10 @@
                                (map (juxt :id identity))
                                transforms)
         db-transforms    (filter #(= (:source_database_id %) db-id) transforms)
-        output-tables    (output-table-map (map #(select-keys % [:id :target_table_id]) db-transforms))
         transform-ids    (into #{} (map :id) db-transforms)
         target-refs      (target-ref-map transforms)
+        output-tables    (merge (remapped-output-tables target-refs)
+                                (output-table-map (map #(select-keys % [:id :target_table_id]) db-transforms)))
         node->children   #(->> % transforms-by-id safe-table-dependencies
                                (keep (fn [dep] (resolve-dependency dep output-tables transform-ids target-refs))))
         id->name         (comp :name transforms-by-id)

@@ -196,8 +196,8 @@
   [driver {db-id :id :as db}
    {:keys [target] :as transform}
    metadata temp-file]
-  ;; Full incremental run (no watermark — first ever or after a checkpoint-config reset): behave
-  ;; like non-incremental and drop-and-recreate rather than appending.
+  ;; Full incremental run (see `full-incremental-run?`): behave like non-incremental and drop-and-recreate rather than
+  ;; appending.
   (if (transforms-base.u/full-incremental-run? transform)
     ((get-method transfer-file-to-db :table) driver db transform metadata temp-file)
     ;; Normal incremental: append (or merge) if table exists, create if it doesn't

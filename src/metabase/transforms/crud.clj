@@ -125,7 +125,7 @@
   (into #{} (filter #(contains? body %)) [:source :target]))
 
 (mu/defn check-target-table-free :- :nil
-  "Throws a 409 when the table `definition` would write to already exists in the target database."
+  "Throws a 409 when the target table of `definition` already exists, or the current worktree has a replacement for it."
   [definition :- ::transforms.schema/transform.definition]
   (api/check (not (transforms-base.u/planned-target-table-exists? definition))
              409
