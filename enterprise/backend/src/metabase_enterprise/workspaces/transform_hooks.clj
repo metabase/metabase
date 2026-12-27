@@ -1,6 +1,7 @@
 (ns metabase-enterprise.workspaces.transform-hooks
   "Enterprise hooks that integrate the transform execution path with workspace isolation."
   (:require
+   [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
@@ -95,5 +96,5 @@
     (let [remappings (ws.remapping/remappings-for-db db-id)]
       (if (empty? remappings)
         sql
-        (ws.table-remapping/rewrite-sql driver sql (ws.table-remapping/table-replacements
-                                                    driver (ws.db/database db-id) remappings))))))
+        (table-remapping.sql/rewrite-sql driver sql (table-remapping.sql/table-replacements
+                                                     driver (ws.db/database db-id) remappings))))))

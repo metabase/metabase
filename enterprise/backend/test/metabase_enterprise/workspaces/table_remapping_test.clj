@@ -8,6 +8,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
@@ -1170,10 +1171,10 @@
   "The `[schema table]` of each table that `sql` reads once it is rewritten with the remappings of the Database with
   `db-id`."
   [driver db-id sql]
-  (->> (ws.table-remapping/table-replacements driver
-                                              (t2/select-one :model/Database :id db-id)
-                                              (ws.table-remapping/all-mappings-for-db db-id))
-       (ws.table-remapping/rewrite-sql driver sql)
+  (->> (table-remapping.sql/table-replacements driver
+                                               (t2/select-one :model/Database :id db-id)
+                                               (ws.table-remapping/all-mappings-for-db db-id))
+       (table-remapping.sql/rewrite-sql driver sql)
        (sql-tools/referenced-tables-raw driver)
        (mapv (juxt :schema :table))))
 
@@ -1228,7 +1229,7 @@
   (let [remappings (into {} (for [[schema table] copies]
                               [{:db "" :schema schema :table table}
                                {:db "" :schema "ws" :table (str schema "__" table)}]))]
-    (ws.table-remapping/rewrite-sql engine sql (ws.table-remapping/table-replacements engine database remappings))))
+    (table-remapping.sql/rewrite-sql engine sql (table-remapping.sql/table-replacements engine database remappings))))
 
 (deftest names-of-copied-tables-that-differ-only-in-case-are-refused-test
   (mt/with-temp [:model/Database database {:engine :postgres :default_schema "public"}]
@@ -1317,9 +1318,9 @@
               (is (driver.conn/with-transform-connection (refused? database))))))
         (testing "a name that differs only in case from a copied table of the default schema is refused"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
-                                (ws.table-remapping/rewrite-sql
+                                (table-remapping.sql/rewrite-sql
                                  :clickhouse "SELECT * FROM orders"
-                                 (ws.table-remapping/table-replacements
+                                 (table-remapping.sql/table-replacements
                                   :clickhouse database
                                   {{:db "" :schema "appdata" :table "Orders"} {:db "" :schema "ws" :table "a"}
                                    {:db "" :schema "sales" :table "orders"}   {:db "" :schema "ws" :table "b"}})))))))))
