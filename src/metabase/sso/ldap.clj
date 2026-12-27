@@ -52,11 +52,12 @@
       tls? (assoc :trust-store (sso.settings/ldap-trust-store)))))
 
 (defn- settings->ldap-options []
-  (details->ldap-options {:host      (sso.settings/ldap-host)
-                          :port      (sso.settings/ldap-port)
-                          :bind-dn   (sso.settings/ldap-bind-dn)
-                          :password  (sso.settings/ldap-password)
-                          :security  (sso.settings/ldap-security)}))
+  (setting/with-grouped-read
+    (details->ldap-options {:host      (sso.settings/ldap-host)
+                            :port      (sso.settings/ldap-port)
+                            :bind-dn   (sso.settings/ldap-bind-dn)
+                            :password  (sso.settings/ldap-password)
+                            :security  (sso.settings/ldap-security)})))
 
 (defn- jvm-trust-manager
   "The JVM's default trust manager, configured by the `javax.net.ssl.trustStore*` system properties."
@@ -108,28 +109,22 @@
     (ldap/connect options)))
 
 (defn- get-connection
-  "Connects to LDAP with the currently set settings and returns the connection."
-  ^LDAPConnectionPool
-  []
-  (let [options (settings->ldap-options)]
-    (log/debug "Opening LDAP connection")
-    (try
-      (connect options)
-      (catch LDAPException e
-        (log/errorf "Failed to obtain LDAP connection: %s" (.getMessage e))
-        (throw e)))))
+  "Connects to LDAP with `options`, by default those of the current settings, and returns the connection."
+  (^LDAPConnectionPool []
+   (get-connection (settings->ldap-options)))
+  (^LDAPConnectionPool [options]
+   (log/debug "Opening LDAP connection")
+   (try
+     (connect options)
+     (catch LDAPException e
+       (log/errorf "Failed to obtain LDAP connection: %s" (.getMessage e))
+       (throw e)))))
 
 (defn do-with-ldap-connection
-  "Impl for [[with-ldap-connection]] macro."
-  [f]
-  (with-open [conn (get-connection)]
+  "Calls `f` with a connection made with `options`, then closes it."
+  [options f]
+  (with-open [conn (get-connection options)]
     (f conn)))
-
-(defmacro with-ldap-connection
-  "Execute `body` with `connection-binding` bound to a LDAP connection."
-  [[connection-binding] & body]
-  `(do-with-ldap-connection (fn [~(vary-meta connection-binding assoc :tag `LDAPConnectionPool)]
-                              ~@body)))
 
 ;; TODO -- the usage of `:ERROR` and `:STATUS` like this is weird. Just do something like {::error nil} for success and
 ;; {::error exception} for an error
@@ -175,15 +170,17 @@
 (defn test-current-ldap-details
   "Tests the connection to an LDAP server using the currently set settings."
   []
-  (let [settings (into {} (for [[k v] mb-settings->ldap-details]
-                            [v (setting/get k)]))]
+  (let [settings (setting/with-grouped-read
+                   (into {} (for [[k v] mb-settings->ldap-details]
+                              [v (setting/get k)])))]
     (test-ldap-connection settings)))
 
 (defn verify-password
-  "Verifies if the supplied password is valid for the `user-info` (from `find-user`) or DN."
+  "Verifies if the supplied password is valid for the `user-info` (from `find-user`) or DN.
+  A `user-info` is checked on the server that `find-user` found it on, also when the settings have changed since."
   ([user-info password]
-   (with-ldap-connection [conn]
-     (verify-password conn user-info password)))
+   (let [connection-options (or (::connection-options (meta user-info)) settings->ldap-options)]
+     (do-with-ldap-connection (connection-options) #(verify-password % user-info password))))
 
   ([conn user-info password]
    (let [dn (if (string? user-info) user-info (:dn user-info))]
@@ -194,26 +191,36 @@
 (defn ldap-settings
   "A map of all ldap settings"
   []
-  {:first-name-attribute (sso.settings/ldap-attribute-firstname)
-   :last-name-attribute  (sso.settings/ldap-attribute-lastname)
-   :email-attribute      (sso.settings/ldap-attribute-email)
-   :sync-groups?         (sso.settings/ldap-group-sync)
-   :user-base            (sso.settings/ldap-user-base)
-   :user-filter          (sso.settings/ldap-user-filter)
-   :group-base           (sso.settings/ldap-group-base)
-   :group-mappings       (sso.settings/ldap-group-mappings)})
+  (setting/with-grouped-read
+    {:first-name-attribute (sso.settings/ldap-attribute-firstname)
+     :last-name-attribute  (sso.settings/ldap-attribute-lastname)
+     :email-attribute      (sso.settings/ldap-attribute-email)
+     :sync-groups?         (sso.settings/ldap-group-sync)
+     :user-base            (sso.settings/ldap-user-base)
+     :user-filter          (sso.settings/ldap-user-filter)
+     :group-base           (sso.settings/ldap-group-base)
+     :group-mappings       (sso.settings/ldap-group-mappings)}))
 
 (mu/defn find-user :- [:maybe default-impl/UserInfo]
   "Get user information for the supplied username."
   ([username :- ms/NonBlankString]
-   (with-ldap-connection [conn]
-     (find-user conn username)))
+   ;; the server and where to search on it have to come from the same configuration
+   (let [[options settings] (setting/with-grouped-read
+                              [(settings->ldap-options) (ldap-settings)])]
+     ;; in a function, so that printing the metadata doesn't show the bind password
+     (some-> (do-with-ldap-connection options #(find-user % username settings))
+             (vary-meta assoc ::connection-options (constantly options)))))
 
   ([ldap-connection :- (ms/InstanceOfClass LDAPConnectionPool)
     username        :- ms/NonBlankString]
+   (find-user ldap-connection username (ldap-settings)))
+
+  ([ldap-connection :- (ms/InstanceOfClass LDAPConnectionPool)
+    username        :- ms/NonBlankString
+    settings        :- default-impl/LDAPSettings]
    (dh/with-timeout {:timeout-ms (int (* 1000 (sso.settings/ldap-timeout-seconds)))
                      :interrupt? true}
-     (default-impl/find-user ldap-connection username (ldap-settings)))))
+     (default-impl/find-user ldap-connection username settings))))
 
 (defn humanize-error-messages
   "Convert raw error message responses from our LDAP tests into our normal api error response structure."

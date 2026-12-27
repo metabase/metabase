@@ -1,11 +1,15 @@
 (ns metabase.sso.ldap-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.settings.core :as setting]
+   [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.sso.ldap :as ldap]
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.sso.ldap.default-implementation :as default-impl]
    [metabase.sso.settings :as sso.settings]
-   [metabase.test :as mt])
+   [metabase.test :as mt]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs])
   (:import
    (com.unboundid.ldap.sdk DN LDAPConnectionPool)))
 
@@ -54,6 +58,65 @@
     (testing "password containing dollar signs succeeds (#15145)"
       (is (true?
            (ldap/verify-password "cn=Fred Taylor,ou=People,dc=metabase,dc=com", "pa$$word"))))))
+
+(deftest verify-password-uses-the-server-that-found-the-user-test
+  (testing "a save between finding a user and checking their password doesn't send the password to another server"
+    (mt/with-premium-features #{}
+      (ldap.test/with-ldap-server!
+        (let [user (ldap/find-user "jsmith1")]
+          (mt/with-temporary-setting-values [ldap-port 1]
+            (is (true? (ldap/verify-password user "strongpassword")))
+            (is (false? (ldap/verify-password user "wrong")))
+            (is (thrown? Exception (ldap/verify-password (:dn user) "strongpassword"))
+                "control: a bare DN is checked with the current settings"))
+          (testing "the options stay out of the printed metadata"
+            (is (not (str/includes? (binding [*print-meta* true] (pr-str user))
+                                    (sso.settings/ldap-password))))))))))
+
+(defn- on-other-thread
+  "Calls `thunk` on a thread that inherits no bindings, so it is outside this thread's grouped read."
+  [thunk]
+  (let [result (promise)]
+    (.start (Thread. #(deliver result (try (thunk) (catch Throwable e e)))))
+    (deref result 10000 ::timeout)))
+
+(deftest find-user-uses-one-configuration-test
+  (testing "the server a login connects to and where it searches, when a save lands between reading the two"
+    (mt/with-premium-features #{}
+      (mt/discard-setting-changes [ldap-host ldap-user-base]
+        (setting/set-many! {:ldap-host "old" :ldap-user-base "old"})
+        (let [user-base (dynamic-redefs/original-fn #'sso.settings/ldap-user-base)
+              used      (atom {})]
+          (mt/with-dynamic-fn-redefs
+            [ldap/do-with-ldap-connection (fn [options f]
+                                            (swap! used assoc :host (get-in options [:host :address]))
+                                            (f nil))
+             ldap/find-user               (let [find-user (dynamic-redefs/original-fn #'ldap/find-user)]
+                                            (fn
+                                              ([username] (find-user username))
+                                              ([_conn _username settings]
+                                               (swap! used assoc :user-base (:user-base settings))
+                                               nil)))
+             sso.settings/ldap-user-base  (fn []
+                                            (on-other-thread
+                                             #(setting/set-many! {:ldap-host "new" :ldap-user-base "new"}))
+                                            (user-base))]
+            (ldap/find-user "someone")
+            (is (= {:host "old" :user-base "old"} @used))
+            (is (= "new" (setting/get :ldap-user-base)) "the save landed")))))))
+
+(deftest group-mappings-are-current-test
+  (testing "a login uses the group mappings that are stored, also when another instance saved only them"
+    (mt/with-premium-features #{}
+      (mt/discard-setting-changes [ldap-group-mappings]
+        (sso.settings/ldap-group-mappings! {"cn=accounting,dc=metabase,dc=com" [1]})
+        (setting/restore-cache!)
+        (let [cache  (:cache (setting.cache/current-state))
+              before @cache]
+          (sso.settings/ldap-group-mappings! {"cn=accounting,dc=metabase,dc=com" [2]})
+          ;; what another instance's cache still holds: that save stored no marker, so nothing tells it to reload
+          (reset! cache before)
+          (is (= [[2]] (vals (:group-mappings (ldap/ldap-settings))))))))))
 
 (deftest find-test
   ;; there are EE-specific versions of this test in [[metabase-enterprise.sso.integrations.ldap-test]]
