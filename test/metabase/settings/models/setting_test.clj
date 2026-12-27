@@ -507,16 +507,30 @@
 (deftest init-failure-leaves-no-value-in-the-cache-test
   (testing "When the write of an initial value rolls back, the cache doesn't keep the value"
     (setting/set! :test-setting-init-masked nil)
-    (try
-      (mt/with-dynamic-fn-redefs [setting.cache/update-settings-last-updated! (fn [] (throw (ex-info "marker" {})))]
-        (is (thrown-with-msg? Exception #"marker"
-                              (t2/with-transaction [_conn]
-                                (setting/get-value-of-type :string :test-setting-init-masked)))))
-      (is (= (t2/select-one-fn :value :model/Setting :key "test-setting-init-masked")
-             (get (do (setting.cache/restore-cache-if-needed! :force-check? true) (setting.cache/cache))
-                  "test-setting-init-masked")))
-      (finally
-        (setting/set! :test-setting-init-masked nil)))))
+    (setting.cache/restore-cache!)
+    (let [read-unmasked  #(setting/get-value-of-type :string :test-setting-init-masked)
+          stored         #(t2/select-one-fn :value :model/Setting :key "test-setting-init-masked")
+          ;; the cache as it is, without a check that would reload it
+          cached         #(get (setting.cache/cache) "test-setting-init-masked")
+          roll-back!     (fn [] (throw (ex-info "roll back" {})))]
+      (try
+        (doseq [[message thunk]
+                {"with the transaction of its caller"
+                 #(t2/with-transaction [_conn]
+                    (is (= "ours" (read-unmasked)))
+                    (roll-back!))
+
+                 "with its own transaction"
+                 #(mt/with-dynamic-fn-redefs [cluster-lock/do-with-cluster-lock (fn [_opts thunk]
+                                                                                  (t2/with-transaction [_conn]
+                                                                                    (thunk)
+                                                                                    (roll-back!)))]
+                    (read-unmasked))}]
+          (testing message
+            (is (thrown-with-msg? Exception #"roll back" (thunk)))
+            (is (= [nil nil] [(stored) (cached)]))))
+        (finally
+          (setting/set! :test-setting-init-masked nil))))))
 
 (deftest init-with-audited-value-test
   (doseq [setting-k [:test-setting-init-audit-getter :test-setting-init-audit-raw-value]]

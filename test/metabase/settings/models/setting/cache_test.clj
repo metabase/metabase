@@ -273,7 +273,7 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"roll back"
                             (t2/with-transaction [_conn]
                               (setting-test/test-setting-1! "rolled back")
-                              (testing "inside the transaction, the write's reload of the cache sees the write"
+                              (testing "inside the transaction, reads see the write"
                                 (is (= "rolled back" (setting-test/test-setting-1))))
                               (throw (ex-info "roll back" {})))))
       (is (= "committed" (force-check-and-read-test-setting-1!))))))
@@ -476,10 +476,10 @@
           (.join 10000)))
       (is (= "after" (setting-test/test-setting-1))))))
 
-(deftest another-threads-check-keeps-an-uncommitted-write-test
-  (testing "while a write is uncommitted, another thread's check does not revert the shared cache to the committed values"
-    ;; A revert fires the `:on-change` handlers of the reverted settings, and again when the next check restores the
-    ;; write: for `report-timezone`, each one closes every database's connection pool.
+(deftest another-threads-check-leaves-the-committed-values-test
+  (testing "while a write is uncommitted, the shared cache holds the committed value, and another thread's check keeps it"
+    ;; A change to it would fire the `:on-change` handlers, and again if the write rolled back: for `report-timezone`,
+    ;; each one closes every database's connection pool.
     (mt/discard-setting-changes [test-setting-1]
       (setting-test/test-setting-1! "before")
       (t2/with-transaction [_conn]
@@ -490,4 +490,4 @@
             .start
             (.join 10000))
           (is (not= ::not-run @reloaded?) "premise: the other thread's check ran")
-          (is (= "after" (get (setting.cache/cache) "test-setting-1"))))))))
+          (is (= "before" (get (setting.cache/cache) "test-setting-1"))))))))
