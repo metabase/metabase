@@ -9,14 +9,26 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
-import { Card, Icon, Stack, TextInput, TreeTableSkeleton } from "metabase/ui";
+import {
+  Button,
+  Card,
+  Flex,
+  Icon,
+  Stack,
+  TextInput,
+  TreeTableSkeleton,
+} from "metabase/ui";
 import { useListTableRemappingsQuery } from "metabase-enterprise/api";
 import type { TableRemapping } from "metabase-types/api";
 
-import { canAccessTableRemappings } from "../../selectors";
+import {
+  canAccessTableRemappings,
+  canCreateTableRemappings,
+} from "../../selectors";
 
 import { DefaultWorktreeEmptyState } from "./DefaultWorktreeEmptyState";
 import { DeleteTableRemappingModal } from "./DeleteTableRemappingModal";
+import { NewTableRemappingModal } from "./NewTableRemappingModal";
 import { TableRemappingTable } from "./TableRemappingTable";
 
 export function TableRemappingListPage() {
@@ -44,8 +56,10 @@ function DefaultWorktreePage() {
 
 function TableRemappingList() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [isNewModalOpened, setIsNewModalOpened] = useState(false);
   const [remappingToDelete, setRemappingToDelete] =
     useState<TableRemapping | null>(null);
+  const canCreate = useSelector(canCreateTableRemappings);
   const {
     data: remappings = [],
     isLoading: isLoadingRemappings,
@@ -59,6 +73,8 @@ function TableRemappingList() {
   const isLoading = isLoadingRemappings || isLoadingDatabases;
   const error = remappingsError ?? databasesError;
 
+  const openNewModal = () => setIsNewModalOpened(true);
+
   if (error != null) {
     return <LoadingAndErrorWrapper loading={false} error={error} />;
   }
@@ -67,13 +83,23 @@ function TableRemappingList() {
     <PageContainer data-testid="table-remapping-list" gap={0}>
       <TransformsHeader />
       <Stack style={{ overflow: "hidden" }}>
-        <TextInput
-          placeholder={t`Search...`}
-          leftSection={<Icon name="search" />}
-          bdrs="sm"
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-        />
+        <Flex gap="sm">
+          <TextInput
+            placeholder={t`Search...`}
+            leftSection={<Icon name="search" />}
+            bdrs="sm"
+            flex={1}
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+          {canCreate && (
+            <Button
+              leftSection={<Icon name="add" />}
+              disabled={isLoading}
+              onClick={openNewModal}
+            >{t`New`}</Button>
+          )}
+        </Flex>
         <Card withBorder p={0}>
           {isLoading ? (
             <TreeTableSkeleton
@@ -84,6 +110,8 @@ function TableRemappingList() {
               icon="table2"
               title={t`No table remappings yet`}
               description={t`Use one table in place of another`}
+              actionLabel={canCreate ? t`New remapping` : undefined}
+              onActionClick={openNewModal}
             />
           ) : (
             <TableRemappingTable
@@ -95,6 +123,12 @@ function TableRemappingList() {
           )}
         </Card>
       </Stack>
+      {isNewModalOpened && (
+        <NewTableRemappingModal
+          databases={databases}
+          onClose={() => setIsNewModalOpened(false)}
+        />
+      )}
       {remappingToDelete != null && (
         <DeleteTableRemappingModal
           remapping={remappingToDelete}

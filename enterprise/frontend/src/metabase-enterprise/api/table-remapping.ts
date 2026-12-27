@@ -1,4 +1,8 @@
-import type { TableRemapping, TableRemappingId } from "metabase-types/api";
+import type {
+  CreateTableRemappingRequest,
+  TableRemapping,
+  TableRemappingId,
+} from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
 import { invalidateTags, listTag } from "./tags";
@@ -12,6 +16,18 @@ export const tableRemappingApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: () => [listTag("table-remapping")],
     }),
+    createTableRemapping: builder.mutation<
+      TableRemapping,
+      CreateTableRemappingRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/table-remapping",
+        body,
+      }),
+      invalidatesTags: (_remapping, error) =>
+        invalidateTags(error, [listTag("table-remapping")]),
+    }),
     deleteTableRemapping: builder.mutation<void, TableRemappingId>({
       query: (id) => ({
         method: "DELETE",
@@ -23,5 +39,8 @@ export const tableRemappingApi = EnterpriseApi.injectEndpoints({
   }),
 });
 
-export const { useListTableRemappingsQuery, useDeleteTableRemappingMutation } =
-  tableRemappingApi;
+export const {
+  useListTableRemappingsQuery,
+  useCreateTableRemappingMutation,
+  useDeleteTableRemappingMutation,
+} = tableRemappingApi;

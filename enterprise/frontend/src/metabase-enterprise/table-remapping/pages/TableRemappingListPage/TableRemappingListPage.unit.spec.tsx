@@ -2,10 +2,13 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupCreateTableRemappingEndpoint,
+  setupCreateTableRemappingEndpointError,
   setupDatabasesEndpoints,
   setupDeleteTableRemappingEndpoint,
   setupListTableRemappingsEndpoint,
   setupListTableRemappingsEndpointError,
+  setupSchemaTablesNotFoundEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -22,6 +25,7 @@ import type { TableRemapping } from "metabase-types/api";
 import {
   createMockDatabase,
   createMockRemoteSyncWorktree,
+  createMockTable,
   createMockTableRemapping,
   createMockTableRemappingCreator,
   createMockUser,
@@ -34,6 +38,10 @@ const POSTGRES = createMockDatabase({
   name: "Warehouse",
   engine: "postgres",
   features: ["schemas"],
+  tables: [
+    createMockTable({ id: 1, db_id: 1, schema: "public", name: "orders" }),
+    createMockTable({ id: 2, db_id: 1, schema: "staging", name: "people" }),
+  ],
 });
 
 const MYSQL = createMockDatabase({
@@ -41,6 +49,15 @@ const MYSQL = createMockDatabase({
   name: "Shop",
   engine: "mysql",
   features: [],
+  tables: [createMockTable({ id: 3, db_id: 2, schema: "", name: "carts" })],
+});
+
+const MONGO = createMockDatabase({
+  id: 3,
+  name: "Documents",
+  engine: "mongo",
+  features: [],
+  tables: [],
 });
 
 const ORDERS_REMAPPING = createMockTableRemapping({
@@ -68,6 +85,7 @@ type SetupOpts = {
   isDefaultWorktree?: boolean;
   isSyncEnabled?: boolean;
   hasError?: boolean;
+  createError?: string;
 };
 
 function setup({
@@ -76,13 +94,19 @@ function setup({
   isDefaultWorktree = false,
   isSyncEnabled = true,
   hasError = false,
+  createError,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1200, height: 600 });
-  setupDatabasesEndpoints([POSTGRES, MYSQL]);
+  setupDatabasesEndpoints([POSTGRES, MYSQL, MONGO]);
   if (hasError) {
     setupListTableRemappingsEndpointError();
   } else {
     setupListTableRemappingsEndpoint(remappings);
+  }
+  if (createError != null) {
+    setupCreateTableRemappingEndpointError(createError);
+  } else {
+    setupCreateTableRemappingEndpoint(createMockTableRemapping());
   }
   remappings.forEach(({ id }) => setupDeleteTableRemappingEndpoint(id));
 
@@ -117,6 +141,40 @@ async function findRow(name: string) {
     throw new Error(`No row with ${name}`);
   }
   return row;
+}
+
+async function openNewModal() {
+  await userEvent.click(
+    await screen.findByRole("button", { name: "New remapping" }),
+  );
+  return screen.findByRole("dialog");
+}
+
+async function pickOption(label: string, option: string) {
+  await userEvent.click(await screen.findByLabelText(label));
+  await userEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+async function typeOption(label: string, option: string) {
+  await userEvent.type(await screen.findByLabelText(label), option);
+  await userEvent.click(
+    await screen.findByRole("option", { name: `Use ${option}` }),
+  );
+}
+
+async function getCreateRequestBody(): Promise<unknown> {
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.calls("path:/api/ee/table-remapping", {
+        method: "POST",
+      }),
+    ).toHaveLength(1);
+  });
+  const call = fetchMock.callHistory.lastCall("path:/api/ee/table-remapping", {
+    method: "POST",
+  });
+  const body: unknown = await call?.request?.json();
+  return body;
 }
 
 describe("TableRemappingListPage", () => {
@@ -196,6 +254,115 @@ describe("TableRemappingListPage", () => {
 
     expect(
       await screen.findByText("We're a little lost..."),
+    ).toBeInTheDocument();
+  });
+
+  it("creates a remapping in a database with schemas", async () => {
+    setup();
+    setupSchemaTablesNotFoundEndpoint(POSTGRES.id, "scratch");
+    const modal = await openNewModal();
+
+    await pickOption("Database", "Warehouse");
+    await pickOption("Original schema", "public");
+    await pickOption("Original table", "orders");
+    await typeOption("Replacement schema", "scratch");
+    await typeOption("Replacement table", "orders_copy");
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Create remapping" }),
+    );
+
+    expect(await getCreateRequestBody()).toEqual({
+      database_id: 1,
+      from_schema: "public",
+      from_table_name: "orders",
+      to_schema: "scratch",
+      to_table_name: "orders_copy",
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
+  it("sends null schemas for a database without schemas", async () => {
+    setup();
+    const modal = await openNewModal();
+
+    await pickOption("Database", "Shop");
+    await pickOption("Original table", "carts");
+    expect(screen.queryByLabelText("Original schema")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Replacement schema"),
+    ).not.toBeInTheDocument();
+    await typeOption("Replacement table", "carts_copy");
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Create remapping" }),
+    );
+
+    expect(await getCreateRequestBody()).toEqual({
+      database_id: 2,
+      from_schema: null,
+      from_table_name: "carts",
+      to_schema: null,
+      to_table_name: "carts_copy",
+    });
+  });
+
+  it("offers the known tables as replacements", async () => {
+    setup();
+    const modal = await openNewModal();
+
+    await pickOption("Database", "Warehouse");
+    await pickOption("Original schema", "public");
+    await pickOption("Original table", "orders");
+    await pickOption("Replacement schema", "staging");
+    await pickOption("Replacement table", "people");
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Create remapping" }),
+    );
+
+    expect(await getCreateRequestBody()).toMatchObject({
+      to_schema: "staging",
+      to_table_name: "people",
+    });
+  });
+
+  it("offers only SQL databases", async () => {
+    setup();
+    await openNewModal();
+
+    await userEvent.click(screen.getByLabelText("Database"));
+    expect(
+      await screen.findByRole("option", { name: "Shop" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "Documents" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clears the tables when the database changes", async () => {
+    setup();
+    await openNewModal();
+    await pickOption("Database", "Warehouse");
+    await pickOption("Original schema", "public");
+    await pickOption("Original table", "orders");
+
+    await pickOption("Database", "Shop");
+
+    expect(screen.getByLabelText("Original table")).toHaveValue("");
+  });
+
+  it("shows why a remapping was refused", async () => {
+    setup({ createError: "public.orders already has a remapping." });
+    const modal = await openNewModal();
+    await pickOption("Database", "Shop");
+    await pickOption("Original table", "carts");
+    await typeOption("Replacement table", "carts_copy");
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Create remapping" }),
+    );
+
+    expect(
+      await screen.findByText("public.orders already has a remapping."),
     ).toBeInTheDocument();
   });
 

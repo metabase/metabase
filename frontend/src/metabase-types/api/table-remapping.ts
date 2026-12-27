@@ -25,3 +25,12 @@ export type TableRemapping = {
   // hydrated
   creator?: TableRemappingCreator | null;
 };
+
+export type CreateTableRemappingRequest = Pick<
+  TableRemapping,
+  | "database_id"
+  | "from_schema"
+  | "from_table_name"
+  | "to_schema"
+  | "to_table_name"
+>;
