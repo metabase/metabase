@@ -1,9 +1,11 @@
 import { t } from "ttag";
 
+import { SetByEnvVar } from "metabase/common/components/SetByEnvVar";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
+import { useAdminSetting } from "metabase/settings";
 import { Card, Center, Flex, Stack, Switch, Text, Title } from "metabase/ui";
 
 import { useDataStudioSettings } from "../../hooks/use-data-studio-settings";
@@ -40,6 +42,10 @@ function Setting({ setting }: { setting: DataStudioSetting }) {
     setting.key,
     setting.value,
   );
+  const { settingDetails } = useAdminSetting(setting.key);
+  const envName = settingDetails?.is_env_setting
+    ? settingDetails.env_name
+    : undefined;
 
   const descriptionLines = setting.description.split("\n");
 
@@ -54,7 +60,7 @@ function Setting({ setting }: { setting: DataStudioSetting }) {
             <Switch
               checked={value}
               onChange={(e) => handleChange(e.target.checked)}
-              disabled={isUpdating}
+              disabled={isUpdating || envName != null}
               aria-label={setting.name}
             />
           )}
@@ -65,6 +71,7 @@ function Setting({ setting }: { setting: DataStudioSetting }) {
               {line}
             </Text>
           ))}
+          {envName != null && <SetByEnvVar varName={envName} />}
         </Stack>
       </Stack>
     </Card>

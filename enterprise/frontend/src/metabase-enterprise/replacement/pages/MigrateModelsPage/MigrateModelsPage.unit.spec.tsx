@@ -94,11 +94,13 @@ const PAGE_URL = Urls.transformMigrateModels();
 type SetupOpts = {
   initialRoute?: string;
   isDefaultWorktree?: boolean;
+  isRemappingEnabled?: boolean;
 };
 
 function setup({
   initialRoute = PAGE_URL,
   isDefaultWorktree = true,
+  isRemappingEnabled = false,
 }: SetupOpts = {}) {
   setupCardsByTypeEndpoint("model", [
     SAMPLE_DB_MODEL,
@@ -124,6 +126,7 @@ function setup({
     }),
     settings: mockSettings({
       "token-features": createMockTokenFeatures({ dependencies: true }),
+      "transform-table-remapping-enabled": isRemappingEnabled,
     }),
   });
   setupEnterprisePlugins();
@@ -216,6 +219,21 @@ describe("MigrateModelsPage", () => {
 
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Models can't be converted to transforms in a worktree.",
+    );
+    expect(convertButton).toBeDisabled();
+  });
+
+  it("disables the conversion while table remapping is on", async () => {
+    setup({ isRemappingEnabled: true });
+
+    const sidebar = await selectModel("Target model");
+    const convertButton = await within(sidebar).findByRole("button", {
+      name: /Convert to a transform/,
+    });
+    await userEvent.hover(convertButton);
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Models can't be converted to transforms while table remapping is on.",
     );
     expect(convertButton).toBeDisabled();
   });

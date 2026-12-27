@@ -106,6 +106,11 @@ export const settingsApi = Api.injectEndpoints({
 
           // Enabling tenants creates the "all-external-users" permission group
           ...(key === "use-tenants" ? [listTag("permissions-group")] : []),
+
+          // It changes which transforms can run
+          ...(key === "transform-table-remapping-enabled"
+            ? [tag("transform")]
+            : []),
         ]);
       },
     }),

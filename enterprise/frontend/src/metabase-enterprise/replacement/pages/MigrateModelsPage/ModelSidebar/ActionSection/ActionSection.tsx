@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
+import { getIsTransformTableRemappingEnabled } from "metabase/transforms/selectors";
 import { validateDatabase } from "metabase/transforms/utils";
 import { Button, Icon, Tooltip } from "metabase/ui";
 import type { Card, Database } from "metabase-types/api";
@@ -19,18 +20,26 @@ type ActionSectionProps = {
 export function ActionSection({ card, database }: ActionSectionProps) {
   const [opened, setOpened] = useState(false);
   const isDefaultWorktree = useSelector(getIsDefaultWorktree);
+  const isRemappingEnabled = useSelector(getIsTransformTableRemappingEnabled);
   const transformValidation = validateDatabase(database);
-  const disabledReason = isDefaultWorktree
-    ? transformValidation.message
-    : t`Models can't be converted to transforms in a worktree.`;
+  const disabledReason = getDisabledReason();
+
+  function getDisabledReason() {
+    if (!isDefaultWorktree) {
+      return t`Models can't be converted to transforms in a worktree.`;
+    }
+    if (isRemappingEnabled) {
+      return t`Models can't be converted to transforms while table remapping is on.`;
+    }
+    return transformValidation.message;
+  }
 
   return (
     <>
       <SourceReplacementButton>
         {({ tooltip, isDisabled }) => {
           const buttonTooltip = disabledReason ?? tooltip;
-          const isButtonDisabled =
-            isDisabled || !isDefaultWorktree || !transformValidation.isValid;
+          const isButtonDisabled = isDisabled || disabledReason != null;
 
           return (
             <Tooltip label={buttonTooltip} disabled={!buttonTooltip}>

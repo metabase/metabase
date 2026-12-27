@@ -38,6 +38,10 @@ export const canReadPythonLibraries = hasTransformsPermission;
 
 export const canCreatePythonLibraries = canCreateTransforms;
 
+/** Whether transforms write to replacement tables, and queries read those. */
+export const getIsTransformTableRemappingEnabled = (state: State): boolean =>
+  Boolean(getSetting(state, "transform-table-remapping-enabled"));
+
 export const getShouldShowTransformsUpsell = createSelector(
   (state: State) => getSetting(state, "is-hosted?"),
   (state: State) => getTokenFeature(state, "transforms-basic"),
