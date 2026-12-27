@@ -112,6 +112,7 @@ export function invalidateEnterpriseRemoteSyncContentTags(): TagDescription<Ente
   return [
     ...invalidateRemoteSyncContentTags(),
     tag("transform-job"),
+    tag("transform-table-remapping"),
     tag("python-transform-library"),
   ];
 }

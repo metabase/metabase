@@ -1,6 +1,10 @@
 import userEvent from "@testing-library/user-event";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
+import {
+  setupDatabasesEndpoints,
+  setupListTransformTableRemappingsEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
@@ -32,6 +36,8 @@ function setup({
       }),
     }),
   });
+  setupDatabasesEndpoints([]);
+  setupListTransformTableRemappingsEndpoint([]);
   setupEnterprisePlugins();
 
   renderWithProviders(

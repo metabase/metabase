@@ -86,6 +86,7 @@ export const transformJobApi = Api.injectEndpoints({
           idTag("transform-job", id),
           listTag("transform-job"),
           listTag("transform-run"),
+          listTag("transform-table-remapping"),
           tag("transform"),
           tag("table"),
         ]),

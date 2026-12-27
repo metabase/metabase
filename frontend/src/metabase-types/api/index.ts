@@ -87,6 +87,7 @@ export * from "./test-suite";
 export * from "./timeline";
 export * from "./test-fixture";
 export * from "./transform";
+export * from "./transform-table-remapping";
 export * from "./user";
 export * from "./util";
 export * from "./visualization";

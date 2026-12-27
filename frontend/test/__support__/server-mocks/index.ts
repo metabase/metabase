@@ -80,6 +80,7 @@ export * from "./timeline";
 export * from "./test-suite";
 export * from "./test-fixture";
 export * from "./transform";
+export * from "./transform-table-remapping";
 export * from "./transform-test";
 export * from "./user";
 export * from "./user-key-value";

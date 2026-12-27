@@ -94,6 +94,7 @@ export const transformApi = Api.injectEndpoints({
           tag("table"),
           listTag("transform-run"),
           listTag("table-index"),
+          listTag("transform-table-remapping"),
         ]),
       onQueryStarted: async (id, { dispatch, queryFulfilled }) => {
         const patchResult = dispatch(
