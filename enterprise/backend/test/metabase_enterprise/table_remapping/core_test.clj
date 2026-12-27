@@ -35,13 +35,22 @@
      :to_schema       to-schema
      :to_table_name   to-name}))
 
-(defn- venues-query []
+(defn- table-query [table]
   (let [mp (mt/metadata-provider)]
-    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+    (lib/query mp (lib.metadata/table mp (mt/id table)))))
+
+(defn- venues-query []
+  (table-query :venues))
 
 (defn- native-count-query [table]
   (lib/native-query (mt/metadata-provider)
                     (format "SELECT count(*) FROM %s" (t2/select-one-fn :name :model/Table :id (mt/id table)))))
+
+(defn- qualified-native-count-query
+  "Like [[native-count-query]], in SQL that every driver can run: some need the schema of the table, or quotes."
+  [table]
+  (lib/native-query (mt/metadata-provider)
+                    (:query (qp.compile/compile (lib/aggregate (table-query table) (lib/count))))))
 
 (defn- row-count [query]
   (mt/formatted-rows [int] (qp/process-query query)))
@@ -50,12 +59,12 @@
   (mt/test-drivers (into #{} (filter #(isa? driver/hierarchy % :sql)) (mt/normal-drivers))
     (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
       (testing "native and MBQL queries read the replacement"
-        (is (= [[75]] (row-count (native-count-query :venues))))
+        (is (= [[75]] (row-count (qualified-native-count-query :venues))))
         (is (= [[75]] (row-count (lib/aggregate (venues-query) (lib/count))))))
       (testing "other tables are read as they are"
-        (is (= [[15]] (row-count (native-count-query :users))))))
+        (is (= [[15]] (row-count (qualified-native-count-query :users))))))
     (testing "the original is read again without the remapping"
-      (is (= [[100]] (row-count (native-count-query :venues)))))))
+      (is (= [[100]] (row-count (qualified-native-count-query :venues)))))))
 
 (deftest ^:synchronized feature-is-required-test
   (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
