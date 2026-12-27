@@ -1,0 +1,97 @@
+databaseChangeLog:
+  - changeSet:
+      id: y319ga
+      author: ranquild
+      comment: Rename table_remapping to workspace_table_remapping
+      changes:
+        - renameTable:
+            oldTableName: table_remapping
+            newTableName: workspace_table_remapping
+
+  - changeSet:
+      id: cl5qnu
+      author: ranquild
+      comment: Rename the id sequence of workspace_table_remapping to the name the copy command resets
+      dbms: postgresql
+      changes:
+        - renameSequence:
+            oldSequenceName: table_remapping_id_seq
+            newSequenceName: workspace_table_remapping_id_seq
+
+  - changeSet:
+      id: w4kd8r
+      author: ranquild
+      comment: Rename the constraints of workspace_table_remapping
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT table_remapping_pkey TO workspace_table_remapping_pkey;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT idx_unique_table_remapping_source TO idx_unique_workspace_table_remapping_source;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT idx_unique_table_remapping_target TO idx_unique_workspace_table_remapping_target;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT fk_table_remapping_database_id TO fk_workspace_table_remapping_database_id;
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT workspace_table_remapping_pkey TO table_remapping_pkey;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT idx_unique_workspace_table_remapping_source TO idx_unique_table_remapping_source;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT idx_unique_workspace_table_remapping_target TO idx_unique_table_remapping_target;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT fk_workspace_table_remapping_database_id TO fk_table_remapping_database_id;
+
+  - changeSet:
+      id: t7hm2c
+      author: ranquild
+      comment: Rename the constraints of workspace_table_remapping
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT pk_table_remapping TO pk_workspace_table_remapping;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT idx_unique_table_remapping_source TO idx_unique_workspace_table_remapping_source;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT idx_unique_table_remapping_target TO idx_unique_workspace_table_remapping_target;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT fk_table_remapping_database_id TO fk_workspace_table_remapping_database_id;
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT pk_workspace_table_remapping TO pk_table_remapping;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT idx_unique_workspace_table_remapping_source TO idx_unique_table_remapping_source;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT idx_unique_workspace_table_remapping_target TO idx_unique_table_remapping_target;
+              ALTER TABLE workspace_table_remapping RENAME CONSTRAINT fk_workspace_table_remapping_database_id TO fk_table_remapping_database_id;
+
+  - changeSet:
+      id: p9vz3e
+      author: ranquild
+      comment: Rename the unique indexes of workspace_table_remapping
+      dbms: "mysql,mariadb"
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE workspace_table_remapping
+              RENAME INDEX idx_unique_table_remapping_source TO idx_unique_workspace_table_remapping_source,
+              RENAME INDEX idx_unique_table_remapping_target TO idx_unique_workspace_table_remapping_target
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE workspace_table_remapping
+              RENAME INDEX idx_unique_workspace_table_remapping_source TO idx_unique_table_remapping_source,
+              RENAME INDEX idx_unique_workspace_table_remapping_target TO idx_unique_table_remapping_target
+
+  - changeSet:
+      id: g5nx6j
+      author: ranquild
+      comment: Rename the foreign key of workspace_table_remapping, which MySQL can only drop and add
+      dbms: "mysql,mariadb"
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE workspace_table_remapping
+              DROP FOREIGN KEY fk_table_remapping_database_id,
+              ADD CONSTRAINT fk_workspace_table_remapping_database_id
+              FOREIGN KEY (database_id) REFERENCES metabase_database (id) ON DELETE CASCADE
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE workspace_table_remapping
+              DROP FOREIGN KEY fk_workspace_table_remapping_database_id,
+              ADD CONSTRAINT fk_table_remapping_database_id
+              FOREIGN KEY (database_id) REFERENCES metabase_database (id) ON DELETE CASCADE

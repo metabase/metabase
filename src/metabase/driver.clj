@@ -557,7 +557,7 @@
     `project.dataset.table`).
 
   Used by workspace table remapping to decide:
-  - which columns to populate when storing a `:model/TableRemapping` row
+  - which columns to populate when storing a `:model/WorkspaceTableRemapping` row
   - which AST positions to match against during query rewriting
 
   Defaults to `[:schema]` (Postgres-style)."

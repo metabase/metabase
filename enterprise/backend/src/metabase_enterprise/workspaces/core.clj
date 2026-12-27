@@ -255,7 +255,7 @@
   nil)
 
 (defn clear-instance-workspace!
-  "Turn `workspaces-enabled` off and delete every `:model/TableRemapping` row.
+  "Turn `workspaces-enabled` off and delete every `:model/WorkspaceTableRemapping` row.
    Leaves each database's `database-workspace-schema` in place; it has no effect
    while the instance is not a workspace. Throws a 400 when `MB_WORKSPACES_ENABLED=true`,
    since that value wins over the stored one."
@@ -295,9 +295,9 @@
   nil)
 
 (defn name-remapping-source-databases!
-  "Startup step for TableRemappings stored without the name of their source database, which an earlier version did on a
-  Database that names it `:dbname` in its details, such as a MySQL one made in the admin form. Store the name, so that
-  the remapping stands for that table only, and so that another run of the transform finds it.
+  "Startup step for WorkspaceTableRemappings stored without the name of their source database, which an earlier version
+  did on a Database that names it `:dbname` in its details, such as a MySQL one made in the admin form. Store the name,
+  so that the remapping stands for that table only, and so that another run of the transform finds it.
 
   A Database for which this fails, such as one whose driver is not installed or whose details cannot be read, keeps
   its remappings as they are: that is logged, and does not stop the startup."
@@ -350,7 +350,7 @@
                (expand-output-namespace database)))))
 
 (defn list-remappings
-  "Return all TableRemapping rows, ordered by id."
+  "Return all WorkspaceTableRemapping rows, ordered by id."
   []
   (ws.db/table-remappings))
 
@@ -934,8 +934,8 @@
 
 (defn remove-workspace-database!
   "Tear down the warehouse isolation of the Database `database-id` in the Workspace `workspace-id` (blocking), then
-  delete its WorkspaceDatabase row and the `TableRemapping` rows into its output namespace. The warehouse objects
-  and the rows of the workspace's other databases are not changed. Works on a row in any status, as
+  delete its WorkspaceDatabase row and the `WorkspaceTableRemapping` rows into its output namespace. The warehouse
+  objects and the rows of the workspace's other databases are not changed. Works on a row in any status, as
   [[delete-workspace!]] does: it retries the teardown of a `:teardown_failed` or `:unprovisioned` row, and deletes a
   `:never_started` row with no warehouse call. Returns nil.
 
@@ -1140,7 +1140,7 @@
   any of them fail, the workspace is kept alongside the failed rows and one
   exception combining all the failures is thrown, so the delete can be retried.
   Progress is persisted per row, so an instance crash midway loses nothing.
-  App-DB `TableRemapping` rows are always cleared, so query routing is never
+  App-DB `WorkspaceTableRemapping` rows are always cleared, so query routing is never
   left dangling. Refuses with a 409 (`workspace_busy`) while a create or
   deprovision is still running on any of its databases; a `:provisioning` or
   `:deprovisioning` row left behind by a crashed instance is torn down once

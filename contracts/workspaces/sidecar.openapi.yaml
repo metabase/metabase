@@ -13,7 +13,7 @@ info:
     - Workspace mode: the state of an instance whose `workspaces-enabled` setting is on. "Workspace" alone
       always means the parent's row, never this mode.
     - Workspace copy: the table in the output namespace that a transform writes in place of its production table.
-    - Remap row: a `TableRemapping` row. It sends reads of one production table to its workspace copy.
+    - Remap row: a `WorkspaceTableRemapping` row. It sends reads of one production table to its workspace copy.
 
     Supported deployment (decisions 0027, 0031, 0035). A sidecar is one node on one build with its own app DB. The
     supported flow is a new Metabase that is put into workspace mode once. A sidecar is replaced, not upgraded:

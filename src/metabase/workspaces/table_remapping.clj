@@ -5,7 +5,7 @@
 
 (defenterprise workspace-remap-schema+name
   "In workspace mode, a Table at the canonical identity `from-spec` may be backed
-  by a physically-different warehouse table recorded in `table_remapping`. Returns
+  by a physically-different warehouse table recorded in `workspace_table_remapping`. Returns
   a `{:db :schema :name}` map for the workspace destination when a remapping
   exists so sync asks the driver about the isolated warehouse location; returns
   nil otherwise (OSS fallback) so the driver is queried at the logical identity.
@@ -29,14 +29,14 @@
   (constantly nil))
 
 (defenterprise table-remappings-exist?
-  "Whether the Database with `db-id` has any TableRemapping. OSS fallback is false."
+  "Whether the Database with `db-id` has any WorkspaceTableRemapping. OSS fallback is false."
   metabase-enterprise.workspaces.table-remapping
   [_db-id]
   false)
 
 (defenterprise filter-workspace-side-tables
   "Drop tuples from a `describe-database` result whose `(schema, name)` matches
-  the to-side of any active TableRemapping for `db-id`. The workspace's physical
+  the to-side of any active WorkspaceTableRemapping for `db-id`. The workspace's physical
   isolation tables are surfaced by the warehouse driver but must not become
   `:model/Table` rows in app-db -- they back canonical Tables via remap, not
   their own identity. OSS fallback is identity (no filtering). See DEV-1898."
@@ -115,7 +115,7 @@
 (defenterprise canonical-schema+name
   "Inverse of `workspace-remap-schema+name`. Given an isolation-side
   `to-spec` (`{:db :schema :name}` for the workspace destination), return a
-  `{:db :schema :name}` map for the canonical table if a `TableRemapping` row
+  `{:db :schema :name}` map for the canonical table if a `WorkspaceTableRemapping` row
   records that pair as the workspace destination of a canonical table; return
   nil otherwise.
 
@@ -133,7 +133,7 @@
   `:schema nil`.
 
   Caveats (tracked separately):
-  - Trusts the active `TableRemapping` row set. If a `WorkspaceDatabase`
+  - Trusts the active `WorkspaceTableRemapping` row set. If a `WorkspaceDatabase`
     deprovision leaves stale rows behind, this hook will still translate
     against them. See the deprovision-clears-remappings cleanup in
     `workspaces-v2.md` worklog.

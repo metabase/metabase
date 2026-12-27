@@ -2,7 +2,7 @@
   "Internal API for table-to-table remapping. Used by workspace isolation to redirect
    queries from production tables to workspace tables.
 
-   A remapping is a single row in the app-db `table_remapping` table, consulted by the
+   A remapping is a single row in the app-db `workspace_table_remapping` table, consulted by the
    query processor middleware at query time.
 
    ## Public writers
@@ -18,7 +18,7 @@
 
    ## Three-level identifiers
 
-   `:model/TableRemapping` rows have three identifier columns per side: `db`, `schema`,
+   `:model/WorkspaceTableRemapping` rows have three identifier columns per side: `db`, `schema`,
    `table_name`. Slot names are SQLGlot **AST positions**, not warehouse vocabulary:
    `:db` ↔ `Table.catalog`, `:schema` ↔ `Table.db`, `:table` ↔ `Table.name`. A driver
    populates a slot iff its [[metabase.driver/qualified-name-components]] includes it.
@@ -458,7 +458,7 @@
 
 (defenterprise workspace-remap-schema+name
   "Enterprise impl of the sync hook. Returns `{:db :schema :name}` for the
-   isolated warehouse table when a `TableRemapping` row exists — sync asks the
+   isolated warehouse table when a `WorkspaceTableRemapping` row exists — sync asks the
    driver there, while app-db rows keep their logical identity. Deliberately
    ungated on premium features: if rows exist they must be respected, regardless
    of current token state."
@@ -493,7 +493,7 @@
 
 (defenterprise filter-workspace-side-tables
   "Enterprise impl of the table-list filter. Drops tuples whose `(schema, name)`
-   matches the to-side of any active `TableRemapping` row for `db-id`. Workspace
+   matches the to-side of any active `WorkspaceTableRemapping` row for `db-id`. Workspace
    isolation tables show up in `describe-database` because the connection has
    GRANT on the isolation schema, but they must not become `:model/Table` rows —
    canonical Tables back them via remap. Like the read-side hook, deliberately
@@ -637,7 +637,7 @@
 (defenterprise canonical-schema+name
   "Enterprise impl: invert an active workspace remapping. Given a workspace-side
    `to-spec` (`{:db :schema :name}`), return a `{:db :schema :name}` map for the
-   canonical table if a TableRemapping row records that pair as the destination
+   canonical table if a WorkspaceTableRemapping row records that pair as the destination
    of a canonical table; nil otherwise. Mirror of `workspace-remap-schema+name`
    for write-side paths that already have the rewritten target on hand and need
    the canonical slot before touching `:model/Table` rows.
@@ -670,7 +670,7 @@
 ;;; The convenience layer over [[metabase-enterprise.workspaces.remapping.core]]. Accepts
 ;;; `::table-spec` maps, normalizes `nil`/missing slots to the `""` sentinel, hands them
 ;;; to the active store. The store handles persistence (Toucan2 against
-;;; `:model/TableRemapping` in production, atom in tests).
+;;; `:model/WorkspaceTableRemapping` in production, atom in tests).
 ;;;
 ;;; Public callers should reach for these wrappers, NOT the raw store -- the wrappers
 ;;; enforce the `::table-spec` contract and the sentinel normalization at the boundary.
@@ -800,7 +800,7 @@
      `qualified-name-components`.
    - To-side: workspace output namespace comes from `ws/db-workspace-namespace`,
      a `{:db ?, :schema ?}` map sourced from `config.yml`. The `:db` and
-     `:schema` slots both flow into the `TableRemapping` row's `to_db` /
+     `:schema` slots both flow into the `WorkspaceTableRemapping` row's `to_db` /
      `to_schema` columns - so cross-DB SQL Server / BigQuery workspaces are
      now expressible end-to-end.
 

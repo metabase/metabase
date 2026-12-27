@@ -1,6 +1,6 @@
 (ns metabase-enterprise.workspaces.remapping-cleanup-test
   "Tests for [[metabase-enterprise.workspaces.remapping-cleanup]] — the iso-scoped
-   `TableRemapping` deletion path invoked from `provisioning/deprovision-workspace-database!`."
+   `WorkspaceTableRemapping` deletion path invoked from `provisioning/deprovision-workspace-database!`."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
@@ -101,23 +101,23 @@
          (is (= 1 n) "only ws_a's row deleted"))
 
        (is (= [{:to_schema "ws_b"}]
-              (->> (t2/select :model/TableRemapping :database_id (mt/id))
+              (->> (t2/select :model/WorkspaceTableRemapping :database_id (mt/id))
                    (map #(select-keys % [:to_schema]))))
            "ws_b's row survives")))))
 
 (deftest deprovision-clears-rows-even-when-destroy-throws-test
   (testing "When the driver's `destroy!` step throws (e.g. BQ dataset gone but SA delete fails),
-            `deprovision-workspace-database!` must still clear the workspace's `TableRemapping`
+            `deprovision-workspace-database!` must still clear the workspace's `WorkspaceTableRemapping`
             rows. Without that, future queries against canonical tables on this DB rewrite to
             an iso namespace that no longer exists on the warehouse and 500 in the QP. The
             warehouse-side leak (orphan SA / dataset) is acceptable -- app-DB state must match
             the deprovision intent so the workspace stops routing queries."
     ;; Disable the rollback-only tx wrap that `metabase.test.redefs` adds around `with-temp`.
     ;; `deprovision-workspace-database!` rebinds `*current-connectable*` to nil for the
-    ;; `TableRemapping` cleanup so the DELETE survives a `with-cluster-lock` rollback when
+    ;; `WorkspaceTableRemapping` cleanup so the DELETE survives a `with-cluster-lock` rollback when
     ;; `destroy!` throws. Under the rollback-only wrap, that fresh connection can't see
     ;; the fixture rows -- they live only inside the wrap's open transaction. Real
-    ;; production callers persist `TableRemapping` rows before deprovision runs.
+    ;; production callers persist `WorkspaceTableRemapping` rows before deprovision runs.
     (binding [tu.thread-local/*thread-local* false]
       (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :details {}}
                      :model/Workspace {ws-id :id} {:name       "tear-down"

@@ -285,7 +285,7 @@
     :canonical-sql  "SELECT `metabase-prod.core.orders`.`id` FROM `metabase-prod.core.orders`"}])
 
 (deftest per-driver-fixture-rewriter-chain-test
-  (testing "Each per-driver fixture YAML loads, sets up a TableRemapping, and the rewriter swaps slots correctly"
+  (testing "Each per-driver fixture YAML loads, sets up a WorkspaceTableRemapping, and the rewriter swaps slots correctly"
     (doseq [{:keys [fixture-driver driver engine details source-table canonical-sql]} fixture-rewriter-test-cases
             :when (workspaces.tu/driver-loadable? driver)]
       (testing (str fixture-driver " fixture -> rewriter chain")

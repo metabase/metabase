@@ -6667,3 +6667,55 @@
         (is (= (select-keys row [:engine :version :lang_code])
                (some-> (t2/select-one :search_index_lease)
                        (select-keys [:engine :version :lang_code]))))))))
+
+(defn- table-remapping-names
+  "The names of the constraints of `table`, and of its id sequence on Postgres."
+  [table]
+  (let [schema [(case (mdb/db-type) :mysql :database :current_schema)]
+        names  (fn [query] (into #{} (map (comp u/lower-case-en :name)) (t2/query query)))]
+    (into (names {:select [[:constraint_name :name]]
+                  :from   [:information_schema.table_constraints]
+                  :where  [:and [:= :table_schema schema] [:= [:lower :table_name] table] [:<> :constraint_type "CHECK"]]})
+          (when (= :postgres (mdb/db-type))
+            (names {:select [[:sequencename :name]]
+                    :from   [:pg_sequences]
+                    :where  [:and [:= :schemaname schema] [:= :sequencename (str table "_id_seq")]]})))))
+
+(deftest rename-workspace-table-remapping-test
+  (impl/test-migrations ["y319ga"] [migrate!]
+    (let [insert-db! #(t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                                   :engine     "h2"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+          row        {:database_id     (insert-db!)
+                      :from_schema     "public"
+                      :from_table_name "orders"
+                      :to_schema       "dev"
+                      :to_table_name   "orders"}
+          boundary   (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+          old-id     (t2/insert-returning-pk! :table_remapping row)
+          old-names  (table-remapping-names "table_remapping")
+          new-names  (into #{} (map #(str/replace % "table_remapping" "workspace_table_remapping")) old-names)
+          check      (fn [table table-names]
+                       (is (=? row (t2/select-one table :id old-id)))
+                       (is (= table-names (table-remapping-names (name table))))
+                       (testing "deleting a database deletes its rows"
+                         (let [db-id (insert-db!)
+                               id    (t2/insert-returning-pk! table (assoc row :database_id db-id))]
+                           (is (< old-id id))
+                           (t2/delete! :metabase_database :id db-id)
+                           (is (nil? (t2/select-one table :id id))))))]
+      (testing "the migration renames the table and everything that belongs to it"
+        (migrate!)
+        (check :workspace_table_remapping new-names))
+      (testing "rollback gives the old names back"
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (check :table_remapping old-names))
+      (testing "the migration runs again after the rollback"
+        (migrate!)
+        (check :workspace_table_remapping new-names)))))
