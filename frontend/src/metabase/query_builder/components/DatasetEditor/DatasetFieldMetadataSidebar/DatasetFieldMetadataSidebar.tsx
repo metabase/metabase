@@ -94,7 +94,7 @@ const getVisibilityTypeOptions = () =>
     }),
   );
 
-const VIEW_AS_FIELDS = ["view_as", "link_text", "link_url"];
+const VIEW_AS_FIELDS = ["view_as", "image_size", "link_text", "link_url"];
 
 const MAX_INDEXED_RECORDS = 25000;
 

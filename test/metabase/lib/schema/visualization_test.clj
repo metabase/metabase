@@ -142,6 +142,14 @@
                                                                   "duration_style"     "long"
                                                                   "duration_precision" "hours"}}})))))
 
+(deftest ^:parallel normalize-image-size-setting-test
+  (testing "the image size setting is kept, and unknown values of it are dropped"
+    (is (= {:column_settings {"[\"name\",\"A\"]" {:view_as "image" :image_size "large"}
+                              "[\"name\",\"B\"]" {:view_as "image"}}}
+           (lib/normalize ::lib.schema.visualization/visualization-settings
+                          {"column_settings" {"[\"name\",\"A\"]" {"view_as" "image" "image_size" "large"}
+                                              "[\"name\",\"B\"]" {"view_as" "image" "image_size" "huge"}}})))))
+
 (deftest ^:parallel normalize-keeps-entry-order-test
   (testing "normalizing keeps the order of the entries, which the frontend reads the visualizer columns in"
     (let [normalized (lib/normalize ::lib.schema.visualization/visualization-settings

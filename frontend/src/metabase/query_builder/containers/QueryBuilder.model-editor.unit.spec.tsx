@@ -1140,6 +1140,61 @@ describe("QueryBuilder - model editor", () => {
       await openEditor("Edit metadata");
       await waitForHeaderCell("Vendor");
     });
+
+    it("shows the image size with the display setting of an image column, not with its formatting", async () => {
+      const cols = createProductsTableDatasetColumns().map((column) =>
+        column.name === "VENDOR"
+          ? {
+              ...column,
+              semantic_type: "type/ImageURL",
+              settings: { view_as: "image" },
+            }
+          : column,
+      );
+      const model = createMockCard({
+        id: 34,
+        name: "Products with images",
+        type: "model",
+        display: "table",
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [{ source: { type: "table", id: PRODUCTS_ID }, limit: 5 }],
+          }),
+        ),
+        result_metadata: cols,
+      });
+      const rows = [
+        [
+          1,
+          "1018947080336",
+          "Rustic Paper Wallet",
+          "Gizmo",
+          "https://example.com/vendor.png",
+          29.46,
+          4.6,
+          "2023-07-19T19:44:56.582Z",
+        ],
+      ];
+      setupModelServer({
+        card: model,
+        runQuery: () => createMockDataset({ data: { cols, rows } }),
+      });
+      await setup({ card: model, initialRoute: `/model/${model.id}` });
+
+      await openEditor("Edit metadata");
+      await clickHeader("Vendor");
+      await assertColumnSelected(4, "Vendor");
+
+      await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
+      expect(
+        within(screen.getByRole("tabpanel")).getByText("Image size"),
+      ).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("tab", { name: "Formatting" }));
+      expect(
+        within(screen.getByRole("tabpanel")).queryByText("Image size"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("new model", () => {
