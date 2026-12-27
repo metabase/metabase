@@ -7,7 +7,7 @@ summary: Metabase doesn't store your data. Learn how Metabase queries data in yo
 
 {% include youtube.html id='E2oxohYITPc' %}
 
-![Metabase sends queries to your database and gets back results. Metadata and cached results go to the application database, which powers the query builder. Models and transforms write tables back to your database.](./images/db-diagram.png)
+![The query builder uses metadata from the application database to generate SQL. Metabase sends the query to your database and gets back results. Transforms create tables in your database. Metadata and cached results from your database are stored in the application database.](./images/db-diagram.png)
 
 ## Metabase doesn't store your data
 
