@@ -123,7 +123,7 @@
   ;; MySQL's "schema" doesn't exist; its "database" is what other engines call a schema and
   ;; what JDBC calls a catalog. We populate the `:db` AST slot (= SQLGlot `Table.catalog`)
   ;; with the connection's bound DB so workspace remap can record both canonical and iso
-  ;; DB names on `TableRemapping` rows and the QP can rewrite identifiers across DBs.
+  ;; DB names on `WorkspaceTableRemapping` rows and the QP can rewrite identifiers across DBs.
   ;; Production SELECTs continue to emit unqualified `t` because the SQL compiler reads
   ;; the per-driver `quote-name` rules, not this multimethod.
   [:db])

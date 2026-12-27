@@ -1154,12 +1154,12 @@
 ;;; -------------------------------------------- Remappings ----------------------------------------------------
 
 (deftest list-remappings-test
-  (mt/with-model-cleanup [:model/TableRemapping]
-    (t2/insert! :model/TableRemapping {:database_id     (mt/id)
-                                       :from_schema     "public"
-                                       :from_table_name "orders"
-                                       :to_schema       "mb_iso"
-                                       :to_table_name   "orders"})
+  (mt/with-model-cleanup [:model/WorkspaceTableRemapping]
+    (t2/insert! :model/WorkspaceTableRemapping {:database_id     (mt/id)
+                                                :from_schema     "public"
+                                                :from_table_name "orders"
+                                                :to_schema       "mb_iso"
+                                                :to_table_name   "orders"})
     (let [remappings (ws/list-remappings)]
       (is (some #(= "orders" (:from_table_name %)) remappings)))))
 

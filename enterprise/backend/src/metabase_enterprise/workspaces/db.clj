@@ -300,44 +300,44 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/WorkspaceDatabase :database_id [:in %] :status :unprovisioned) database-ids))
 
-;;; ---------------------------------------------- TableRemapping ----------------------------------------------
+;;; ---------------------------------------------- WorkspaceTableRemapping ----------------------------------------------
 
 (mu/defn table-remappings
-  "Every TableRemapping, ordered by id."
+  "Every WorkspaceTableRemapping, ordered by id."
   []
-  (t2/select :model/TableRemapping {:order-by [[:id :asc]]}))
+  (t2/select :model/WorkspaceTableRemapping {:order-by [[:id :asc]]}))
 
 (mu/defn table-remapping-database-ids :- [:set ::lib.schema.id/database]
-  "The ids of the Databases that have a TableRemapping."
+  "The ids of the Databases that have a WorkspaceTableRemapping."
   []
   ;; `select-fn-set` returns nil, not #{}, when there are no rows
-  (set (t2/select-fn-set :database_id :model/TableRemapping)))
+  (set (t2/select-fn-set :database_id :model/WorkspaceTableRemapping)))
 
 (mu/defn table-remappings-exist?
-  "Whether the Database with `database-id` has a TableRemapping."
+  "Whether the Database with `database-id` has a WorkspaceTableRemapping."
   [database-id :- ::lib.schema.id/database]
-  (t2/exists? :model/TableRemapping :database_id database-id))
+  (t2/exists? :model/WorkspaceTableRemapping :database_id database-id))
 
 (mu/defn table-remappings-of-database
-  "The TableRemappings of the Database with `database-id`."
+  "The WorkspaceTableRemappings of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (t2/select :model/TableRemapping :database_id database-id))
+  (t2/select :model/WorkspaceTableRemapping :database_id database-id))
 
 (mu/defn table-remapping
-  "The TableRemapping of the Database with `database-id` whose source is `from-spec`, or nil."
+  "The WorkspaceTableRemapping of the Database with `database-id` whose source is `from-spec`, or nil."
   [database-id :- ::lib.schema.id/database
    from-spec   :- ::table-spec]
-  (t2/select-one :model/TableRemapping
+  (t2/select-one :model/WorkspaceTableRemapping
                  :database_id     database-id
                  :from_db         (:db from-spec)
                  :from_schema     (:schema from-spec)
                  :from_table_name (:table from-spec)))
 
 (mu/defn upsert-table-remapping!
-  "Make the TableRemapping from `from-spec` point at `to-spec`: insert it, or update one that points elsewhere, such as
-  a row left from an earlier workspace schema. Leaves a row that already points at `to-spec` untouched. Keyed on the
-  unique constraint `(database_id, from_db, from_schema, from_table_name)`: [[app-db/update-or-insert!]] retries the
-  lookup when a concurrent insert wins the race."
+  "Make the WorkspaceTableRemapping from `from-spec` point at `to-spec`: insert it, or update one that points
+  elsewhere, such as a row left from an earlier workspace schema. Leaves a row that already points at `to-spec`
+  untouched. Keyed on the unique constraint `(database_id, from_db, from_schema, from_table_name)`:
+  [[app-db/update-or-insert!]] retries the lookup when a concurrent insert wins the race."
   [database-id :- ::lib.schema.id/database
    from-spec   :- ::table-spec
    to-spec     :- ::table-spec]
@@ -345,7 +345,7 @@
                     :to_schema     (:schema to-spec)
                     :to_table_name (:table to-spec)}]
     (app-db/update-or-insert!
-     :model/TableRemapping
+     :model/WorkspaceTableRemapping
      {:database_id     database-id
       :from_db         (:db from-spec)
       :from_schema     (:schema from-spec)
@@ -355,47 +355,47 @@
          to-columns)))))
 
 (mu/defn set-source-database-of-table-remappings!
-  "Set `from_db` to `source-database` on the TableRemappings of the Database with `database-id` that have none. Returns
-  the number of rows updated."
+  "Set `from_db` to `source-database` on the WorkspaceTableRemappings of the Database with `database-id` that have
+  none. Returns the number of rows updated."
   [database-id     :- ::lib.schema.id/database
    source-database :- :string]
-  (t2/update! :model/TableRemapping {:database_id database-id :from_db ""} {:from_db source-database}))
+  (t2/update! :model/WorkspaceTableRemapping {:database_id database-id :from_db ""} {:from_db source-database}))
 
 (mu/defn delete-table-remapping!
-  "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`. Returns the number of
-  rows deleted."
+  "Delete the WorkspaceTableRemapping of the Database with `database-id` whose source is `from-spec`. Returns the
+  number of rows deleted."
   [database-id :- ::lib.schema.id/database
    from-spec   :- ::table-spec]
-  (t2/delete! :model/TableRemapping
+  (t2/delete! :model/WorkspaceTableRemapping
               :database_id     database-id
               :from_db         (:db from-spec)
               :from_schema     (:schema from-spec)
               :from_table_name (:table from-spec)))
 
 (mu/defn delete-table-remappings-by-id!
-  "Delete the TableRemappings with `ids`. Returns the number of rows deleted."
+  "Delete the WorkspaceTableRemappings with `ids`. Returns the number of rows deleted."
   [ids :- [:sequential ms/PositiveInt]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableRemapping :id [:in %]) ids))
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/WorkspaceTableRemapping :id [:in %]) ids))
 
 (mu/defn delete-table-remappings-of-database!
-  "Delete the TableRemappings of the Database with `database-id`. Returns the number of rows deleted."
+  "Delete the WorkspaceTableRemappings of the Database with `database-id`. Returns the number of rows deleted."
   [database-id :- ::lib.schema.id/database]
-  (t2/delete! :model/TableRemapping :database_id database-id))
+  (t2/delete! :model/WorkspaceTableRemapping :database_id database-id))
 
 (mu/defn delete-table-remappings-of-databases!
-  "Delete the TableRemappings of the Databases with `database-ids`, returning the number of rows deleted."
+  "Delete the WorkspaceTableRemappings of the Databases with `database-ids`, returning the number of rows deleted."
   [database-ids :- [:sequential {:min 1} ::lib.schema.id/database]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableRemapping :database_id [:in %]) database-ids))
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/WorkspaceTableRemapping :database_id [:in %]) database-ids))
 
 (mu/defn delete-table-remappings-into!
-  "Delete the TableRemappings of the Database with `database-id` whose target is in the `(to-db, to-schema)`
+  "Delete the WorkspaceTableRemappings of the Database with `database-id` whose target is in the `(to-db, to-schema)`
   namespace. Returns the number of rows deleted."
   [database-id :- ::lib.schema.id/database
    to-db       :- :string
    to-schema   :- :string]
-  (t2/delete! :model/TableRemapping :database_id database-id :to_db to-db :to_schema to-schema))
+  (t2/delete! :model/WorkspaceTableRemapping :database_id database-id :to_db to-db :to_schema to-schema))
 
 (mu/defn delete-all-table-remappings!
-  "Delete every TableRemapping."
+  "Delete every WorkspaceTableRemapping."
   []
-  (t2/delete! :model/TableRemapping))
+  (t2/delete! :model/WorkspaceTableRemapping))

@@ -4,7 +4,7 @@
 
    Each test creates a fresh workspace schema in the warehouse, populates it with
    a table whose rows differ from the canonical-side table, registers a
-   `:model/TableRemapping` pointing canonical -> workspace, and runs an MBQL
+   `:model/WorkspaceTableRemapping` pointing canonical -> workspace, and runs an MBQL
    query against the canonical table id. Phase 1 mutates table metadata so the
    compiled SQL targets the workspace schema; the warehouse executes; the
    assertion compares row content (workspace-side, not canonical-side).
@@ -157,7 +157,7 @@
     body-fn))
 
 (defn- with-remapping!
-  "Insert a TableRemapping row pointing canonical -> workspace, run `body-fn`,
+  "Insert a WorkspaceTableRemapping row pointing canonical -> workspace, run `body-fn`,
    delete the row on the way out.
 
    Nil schema (MySQL/ClickHouse) is normalized to the empty-string sentinel so the
@@ -165,7 +165,7 @@
    before handing the key to SQLGlot."
   [from-schema from-name to-schema to-name body-fn]
   (let [{remap-id :id} (t2/insert-returning-instance!
-                        :model/TableRemapping
+                        :model/WorkspaceTableRemapping
                         {:database_id     (mt/id)
                          :from_schema     (or from-schema "")
                          :from_table_name from-name
@@ -174,7 +174,7 @@
     (try
       (body-fn)
       (finally
-        (t2/delete! :model/TableRemapping :id remap-id)))))
+        (t2/delete! :model/WorkspaceTableRemapping :id remap-id)))))
 
 (defn- canonical-row-count
   "Row count of the canonical orders table — used as the disambiguator. The
@@ -192,7 +192,7 @@
 
 (defn- count-via-qp
   "Run `SELECT COUNT(*) FROM orders` through the QP via the canonical orders
-   table id. If a TableRemapping is in effect, the rewriter should redirect
+   table id. If a WorkspaceTableRemapping is in effect, the rewriter should redirect
    this to the workspace schema."
   []
   (-> (mt/process-query

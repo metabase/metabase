@@ -323,7 +323,7 @@
 
 ;;; -------------------------- Pre-sync ordering: to-side has no :model/Table yet ----------------------------------
 ;;;
-;;; When a TableRemapping row points to a (to_schema, to_table_name) that has not yet been synced into the app DB,
+;;; When a WorkspaceTableRemapping row points to a (to_schema, to_table_name) that has not yet been synced into the app DB,
 ;;; both phases must still operate correctly. They consume schema/table strings from the remapping store; nothing
 ;;; should require a hydrated `:model/Table` on the to-side.
 

@@ -6667,3 +6667,33 @@
         (is (= (select-keys row [:engine :version :lang_code])
                (some-> (t2/select-one :search_index_lease)
                        (select-keys [:engine :version :lang_code]))))))))
+
+(deftest rename-workspace-table-remapping-test
+  (impl/test-migrations ["y319ga"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                                :engine     "h2"
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
+                                                                :details    "{}"})
+          row      {:database_id     db-id
+                    :from_schema     "public"
+                    :from_table_name "orders"
+                    :to_schema       "dev"
+                    :to_table_name   "orders"}
+          boundary (with-open [conn (.getConnection (mdb/data-source))]
+                     (liquibase/with-liquibase [liquibase conn]
+                       (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+          old-id   (t2/insert-returning-pk! :table_remapping row)]
+      (migrate!)
+      (testing "the rows move with the table, and new ones get new ids"
+        (is (=? row (t2/select-one :workspace_table_remapping :id old-id)))
+        (is (< old-id (t2/insert-returning-pk! :workspace_table_remapping
+                                               (assoc row :from_table_name "people" :to_table_name "people")))))
+      (with-open [conn (.getConnection (mdb/data-source))]
+        (liquibase/with-liquibase [liquibase conn]
+          (rollback/rollback-to-deployment! conn liquibase boundary)))
+      (testing "rollback gives the table its name back"
+        (is (=? row (t2/select-one :table_remapping :id old-id)))
+        (is (< old-id (t2/insert-returning-pk! :table_remapping
+                                               (assoc row :from_table_name "reviews" :to_table_name "reviews")))))
+      (t2/delete! :metabase_database :id db-id))))

@@ -23,7 +23,7 @@
   {:databases (vec (for [[database-id schema] (sort databases)]
                      {:database_id database-id :schema schema}))})
 
-(def ^:private TableRemapping
+(def ^:private WorkspaceTableRemapping
   [:map
    [:id              ms/PositiveInt]
    [:database_id     ::lib.schema.id/database]
@@ -57,7 +57,7 @@
 (api.macros/defendpoint :post "/current" :- WorkspaceInstance
   "Make this instance a workspace: turn `workspaces-enabled` on and set each listed
   database's `database-workspace-schema`, clearing it on every other database. A database
-  whose schema changes or is cleared loses its `TableRemapping` rows. Returns 400 for an
+  whose schema changes or is cleared loses its `WorkspaceTableRemapping` rows. Returns 400 for an
   unknown database id, when this instance manages workspaces, while
   `MB_WORKSPACES_ENABLED=false`, or when the request would change or clear a database's
   schema while `MB_WORKSPACES_ENABLED` is set. A request that names the schema each
@@ -72,7 +72,7 @@
   (present-workspace-instance (ws/instance-workspace)))
 
 (api.macros/defendpoint :delete "/current" :- :nil
-  "Turn `workspaces-enabled` off and delete every `TableRemapping` row: reads of a remapped
+  "Turn `workspaces-enabled` off and delete every `WorkspaceTableRemapping` row: reads of a remapped
   table follow its row whether or not the instance is a workspace. After this returns,
   `GET /current` returns `{:data nil}`. Returns 400 while `MB_WORKSPACES_ENABLED=true`."
   []
@@ -80,7 +80,7 @@
   (ws/clear-instance-workspace!)
   nil)
 
-(api.macros/defendpoint :get "/table-remappings" :- [:sequential TableRemapping]
+(api.macros/defendpoint :get "/table-remappings" :- [:sequential WorkspaceTableRemapping]
   "Return all table remappings, ordered by id."
   []
   (api/check-superuser)

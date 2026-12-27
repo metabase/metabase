@@ -63,7 +63,7 @@
       target)))
 
 (defenterprise record-workspace-target-remapping!
-  "Enterprise impl: record the `TableRemapping` from the canonical transform `target` to its
+  "Enterprise impl: record the `WorkspaceTableRemapping` from the canonical transform `target` to its
    workspace copy via [[ws.table-remapping/add-transform-target-mapping!]] (idempotent, so a row
    from an earlier successful run stays as it was). A run calls this only once its write has
    returned, so a run that fails before writing leaves the canonical table's remapping state
@@ -86,7 +86,7 @@
    Short-circuits when no remappings are active for `db-id`.
 
    Deliberately ungated on premium features. See [[workspace-transform-target]] for the
-   rationale -- if a workspace child has `TableRemapping` rows, isolation must engage
+   rationale -- if a workspace child has `WorkspaceTableRemapping` rows, isolation must engage
    regardless of token state."
   :feature :none
   [driver db-id sql]
