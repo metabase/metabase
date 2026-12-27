@@ -858,15 +858,15 @@
                                   {:role :user :content step-limit-instruction})]
             (ait/with-llm-call {:ai/iteration iteration
                                 :ai/model     (:model profile)}
-              (reduce (fn [_ _part]
-                        (when (reduced? (vswap! result-box rf held-back-part))
-                          (reduced nil)))
-                      nil
-                      (eduction (call-usage-xf usage-atom (:model profile))
-                                (u/tee-xf parts-atom)
-                                (call-llm memory profile tools system-msg iteration
-                                          (assoc tracking-opts :iteration iteration)
-                                          link-registry-atom input-parts "none")))
+              ;; Returning `reduced` ends the call.
+              (run! (fn [_part]
+                      (when (reduced? (vswap! result-box rf held-back-part))
+                        (reduced nil)))
+                    (eduction (call-usage-xf usage-atom (:model profile))
+                              (u/tee-xf parts-atom)
+                              (call-llm memory profile tools system-msg iteration
+                                        (assoc tracking-opts :iteration iteration)
+                                        link-registry-atom input-parts "none")))
               (record-response! iteration @parts-atom))
             (swap! memory-atom memory/set-link-registry @link-registry-atom)
             [@result-box @parts-atom])
