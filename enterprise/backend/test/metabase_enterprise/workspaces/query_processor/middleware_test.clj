@@ -1,9 +1,9 @@
 (ns metabase-enterprise.workspaces.query-processor.middleware-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.transform-table-remapping.sql :as transform-table-remapping.sql]
    [metabase-enterprise.workspaces.query-processor.middleware :as ws.middleware]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
-   [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
@@ -301,7 +301,7 @@
   (testing "builds replacement map with raw identifiers (SQLGlot handles quoting per dialect)"
     (let [remappings {{:db "" :schema "public" :table "orders"} {:db "" :schema "mb_iso" :table "orders"}
                       {:db "" :schema "public" :table "users"}  {:db "" :schema "mb_iso" :table "users"}}
-          result (#'ws.table-remapping/build-table-replacements remappings)]
+          result (#'transform-table-remapping.sql/build-table-replacements remappings)]
       (is (= 2 (count result)))
       ;; Empty-string sentinels are pruned before being handed to SQLGlot.
       (is (= {:schema "mb_iso" :table "orders"}
@@ -312,12 +312,12 @@
     ;; 3-slot specs translate to SQLGlot's `:schema`+`:table` shape: the key matches the
     ;; reference in any catalog, and the replacement leaves the catalog as written.
     (let [remappings {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
-          result (#'ws.table-remapping/build-table-replacements remappings)]
+          result (#'transform-table-remapping.sql/build-table-replacements remappings)]
       (is (= {:schema "ws_ds" :table "orders"}
              (get result {:schema "ds" :table "orders"})))))
   (testing "schema-less drivers (MySQL-style) prune both :db and :schema"
     (let [remappings {{:db "" :schema "" :table "orders"} {:db "" :schema "ws_db" :table "orders"}}
-          result (#'ws.table-remapping/build-table-replacements remappings)]
+          result (#'transform-table-remapping.sql/build-table-replacements remappings)]
       (is (= {:schema "ws_db" :table "orders"}
              (get result {:table "orders"}))))))
 
