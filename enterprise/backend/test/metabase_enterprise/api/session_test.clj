@@ -118,6 +118,7 @@
             :sso_saml                       true
             :support-users                  true
             :table_data_editing             false
+            :table-remapping                false
             :transforms-basic               true
             :transforms-python              true
             :transforms-testing             true

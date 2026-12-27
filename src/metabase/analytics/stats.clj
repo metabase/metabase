@@ -1037,6 +1037,9 @@
    {:name      :table-data-editing
     :available (premium-features/table-data-editing?)
     :enabled   (premium-features/table-data-editing?)}
+   {:name      :table-remapping
+    :available (premium-features/enable-table-remapping?)
+    :enabled   (premium-features/enable-table-remapping?)}
    {:name      :transforms-basic
     :available (premium-features/enable-basic-transforms?)
     :enabled   (premium-features/enable-basic-transforms?)}

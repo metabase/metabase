@@ -3235,6 +3235,11 @@
            metabase.system.init}
    :uses #{appearance premium-features settings util}}
 
+  table-remapping
+  {:team "Data Apps"
+   :api  #{metabase.table-remapping.core}
+   :uses #{premium-features}}
+
   task
   {:team "UX West"
    :module-exports #{task.history task.secure-delegate}
@@ -4435,6 +4440,7 @@
            query-processor
            settings
            sync
+           table-remapping
            util
            warehouses
            workspaces}
@@ -5175,13 +5181,14 @@
 
   enterprise/table-remapping
   {:team "Data Apps"
-   :api  #{metabase-enterprise.table-remapping.init metabase-enterprise.table-remapping.sql}
+   :api  #{metabase-enterprise.table-remapping.api metabase-enterprise.table-remapping.init metabase-enterprise.table-remapping.sql}
    :uses #{api
            app-db
            database-routing
            driver
            lib.schema
            models
+           premium-features
            query-processor
            sql-tools
            util}

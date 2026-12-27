@@ -1,6 +1,7 @@
 (ns ^{:instrument/args true} metabase-enterprise.table-remapping.db
   "App DB queries of the table remapping module."
   (:require
+   [metabase-enterprise.table-remapping.schema :as table-remapping.schema]
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util :as u]
@@ -10,10 +11,26 @@
 
 ;;; ------------------------------------------------- TableRemapping -------------------------------------------------
 
+(mu/defn table-remapping :- [:maybe (ms/InstanceOf :model/TableRemapping)]
+  "The TableRemapping with `id`, or nil."
+  [id :- ::table-remapping.schema/id]
+  (t2/select-one :model/TableRemapping :id id))
+
+(mu/defn table-remappings :- [:sequential (ms/InstanceOf :model/TableRemapping)]
+  "Every TableRemapping."
+  []
+  (t2/select :model/TableRemapping {:order-by [[:id :asc]]}))
+
 (mu/defn table-remappings-of-databases :- [:sequential (ms/InstanceOf :model/TableRemapping)]
   "The TableRemappings of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (app-db/select-batched #(t2/select :model/TableRemapping :database_id [:in %]) database-ids))
+
+(mu/defn remapped-in-any-worktree? :- :boolean
+  "Whether the Database with `database-id` has a TableRemapping in any worktree."
+  [database-id :- ::lib.schema.id/database]
+  (app-db/with-all-worktrees-scope
+    (t2/exists? :model/TableRemapping :database_id database-id)))
 
 ;;; ------------------------------------------------- Other models ---------------------------------------------------
 
