@@ -200,13 +200,14 @@
   (str/starts-with? (str model) "anthropic/"))
 
 (defn- model-supports-temperature?
-  "Whether an OpenRouter model id accepts an explicit `temperature`. Two families reject it: OpenAI's
-  GPT-5, GPT-6 and o-series, and current-generation Claude ([[claude/model-current-gen?]] once the `anthropic/`
-  prefix is off)."
+  "Whether an OpenRouter model id accepts an explicit `temperature`. Three families reject it: OpenAI's
+  GPT-5, GPT-6 and o-series, Mistral 5 (https://github.com/langchain-ai/langchain/issues/42541), and
+  current-generation Claude ([[claude/model-current-gen?]] once the `anthropic/` prefix is off)."
   [model]
   (let [model (str model)]
     (not (or (re-find #"^openai/gpt-[56]" model)
              (re-find #"^openai/o\d" model)
+             (re-find #"^mistralai/mistral-5" model)
              (and (anthropic-model? model)
                   (claude/model-current-gen? (subs model (count "anthropic/"))))))))
 
