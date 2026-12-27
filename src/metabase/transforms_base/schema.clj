@@ -79,7 +79,7 @@
    [:type [:or :string :keyword]]
    [:database {:optional true} [:maybe :int]]
    ;; the catalog-level qualifier a workspace remap writes to on drivers whose isolation namespace is a separate
-   ;; database (MySQL) or the leftmost of three parts (SQL Server, BigQuery); see `metabase.transforms.execute/resolve-target`
+   ;; database (MySQL) or the leftmost of three parts (SQL Server, BigQuery); see `metabase.transforms.execute/resolve-target!`
    [:db {:optional true} [:maybe :string]]
    [:schema {:optional true} [:maybe :string]]
    [:name :string]
@@ -150,6 +150,8 @@
    ;; the target before the workspace rewrite, set by `resolve-workspace-target` only when `:target` was
    ;; rewritten to a workspace copy; the run records its WorkspaceTableRemapping once its write returns
    [:workspace-canonical-target {:optional true} ::transform-target]
+   ;; set by `metabase.transforms.execute` when `:target` is a replacement table, not the transform's own target
+   [:remapped-target? {:optional true} [:= true]]
    [:entity_id             {:optional true} [:maybe ms/NanoIdString]]
    [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]

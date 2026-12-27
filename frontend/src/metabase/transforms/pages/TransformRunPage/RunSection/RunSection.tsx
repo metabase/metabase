@@ -308,7 +308,7 @@ type RunDisabledReasonOpts = {
 
 function getRunDisabledReason({ worktree }: RunDisabledReasonOpts) {
   if (worktree != null && !worktree.is_default) {
-    return t`Transforms can't be run in a worktree.`;
+    return t`A transform can only run in a worktree when its target table has a remapping.`;
   }
 }
 

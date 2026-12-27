@@ -103,7 +103,7 @@ function NewTableRemappingForm({
         <Text>
           {isDefaultWorktree
             ? t`Everyone’s queries, except those in other worktrees, will read the replacement table instead of the original one. Transforms aren’t affected.`
-            : t`Queries in this worktree will read the replacement table instead of the original one. Transforms aren’t affected.`}
+            : t`Queries and transforms in this worktree will use the replacement table instead of the original one.`}
         </Text>
         <FormSelect
           name="databaseId"

@@ -6,6 +6,7 @@
    [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
    [metabase.driver.sql :as driver.sql]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
 
@@ -49,3 +50,11 @@
   [database-id]
   (not-empty (mapv (juxt :from_schema :from_table_name :to_schema :to_table_name)
                    (table-remapping.db/table-names database-id))))
+
+(defenterprise replacements
+  "The replacement of each remapped table of the Databases with `database-ids`."
+  :feature :table-remapping
+  [database-ids]
+  (u/index-by (juxt :database_id :from_schema :from_table_name)
+              (fn [remapping] {:schema (:to_schema remapping), :name (:to_table_name remapping)})
+              (table-remapping.db/table-remappings-of-databases database-ids)))

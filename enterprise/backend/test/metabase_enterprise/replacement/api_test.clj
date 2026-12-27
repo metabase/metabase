@@ -7,10 +7,12 @@
    [metabase-enterprise.replacement.models.replacement-run :as replacement-run]
    [metabase-enterprise.replacement.protocols :as replacement.protocols]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.test :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.transforms.core :as transforms]
    [metabase.transforms.test-util :refer [with-transform-cleanup!]]
@@ -602,3 +604,24 @@
           (mt/assert-has-premium-feature-error
            "Dependency Tracking"
            (mt/user-http-request :crowberto method 402 url)))))))
+
+(deftest replace-model-with-transform-in-worktree-test
+  (testing "POST /replace-model-with-transform — refused in a worktree, before the transform is created"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:dependencies}
+          (let [mp (mt/metadata-provider)]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Card {model-id :id} {:database_id   (mt/id)
+                                                         :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                         :type          :model}]
+                (is (= "A model can only be replaced with a transform in the default worktree."
+                       (mt/user-http-request :crowberto :post 400 "ee/replacement/replace-model-with-transform"
+                                             (worktree.tu/worktree-request-options worktree-id)
+                                             {:card_id          model-id
+                                              :transform_name   "Refused Transform"
+                                              :transform_target {:type     "table"
+                                                                 :schema   "PUBLIC"
+                                                                 :name     "refused"
+                                                                 :database (mt/id)}})))
+                (is (not (t2/exists? :model/Transform :name "Refused Transform")))))))))))

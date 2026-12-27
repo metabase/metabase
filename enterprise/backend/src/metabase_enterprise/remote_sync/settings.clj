@@ -11,7 +11,7 @@
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase.app-db.core :as mdb]
    [metabase.collections.core :as collections]
-   [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [toucan2.core :as t2]))
@@ -322,3 +322,27 @@
         (when-let [dependencies (seq (remote-sync.dependencies/unsynced-dependencies))]
           (throw (ex-info (tru "Synced content uses content that isn''t synced.")
                           {:status-code 400 :unsynced-dependencies dependencies})))))))
+
+;;; --------------------------------------------- Transforms in worktrees ---------------------------------------------
+
+(defsetting database-transform-remapping-enabled
+  (deferred-tru "Whether running a transform in a worktree creates a table remapping for its target table when it has none. The replacement table is in the schema `database-transform-remapping-schema`.")
+  :type            :boolean
+  :default         false
+  :feature         :remote-sync
+  :driver-feature  :schemas
+  :enabled-for-db? (fn [_database] (premium-features/has-feature? :table-remapping))
+  :visibility      :authenticated
+  :export?         false
+  :database-local  :only)
+
+(defsetting database-transform-remapping-schema
+  (deferred-tru "The schema of the replacement tables in the remappings that `database-transform-remapping-enabled` creates. Changing it does not affect existing table remappings.")
+  :type            :string
+  :encryption      :no
+  :feature         :remote-sync
+  :driver-feature  :schemas
+  :enabled-for-db? (fn [_database] (premium-features/has-feature? :table-remapping))
+  :visibility      :authenticated
+  :export?         false
+  :database-local  :only)

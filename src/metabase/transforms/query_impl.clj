@@ -23,7 +23,7 @@
    (run-mbql-transform! transform nil))
   ([{:keys [id source target owner_user_id creator_id] :as transform} :- ::transforms-base.schema/transform
     {:keys [run-method on-start user-id parent-run]} :- [:maybe ::transforms.schema/execute-options]]
-   ;; `:target` is already workspace-rewritten — `resolve-target` runs in
+   ;; `:target` is already workspace-rewritten — `resolve-target!` runs in
    ;; `metabase.transforms.execute/execute!` before dispatch.
    (try
      (let [db          (driver.u/lib-database (get-in source [:query :database]))
@@ -42,7 +42,7 @@
            {run-id :id} (transforms.u/try-start-unless-already-running id run-method run-user-id
                                                                        :parent-run parent-run)]
        (when on-start (on-start run-id))
-       (driver.conn/with-write-connection
+       (driver.conn/with-transform-write-connection
          (log/info "Executing transform" id "with target" (pr-str target)
                    "using" (driver.conn/connection-telemetry-info))
          (let [target-type (keyword (:type target))]

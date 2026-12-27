@@ -328,8 +328,9 @@
         (is (= :written (driver.conn/with-write-connection :written)))
         (is (= :written (driver.conn/with-transform-connection :written))))
       (mdb/with-worktree-scope worktree-id
-        (testing "worktree is refused write and transform connections"
+        (testing "worktree is refused write connections"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                                (driver.conn/with-write-connection :written)))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                                (driver.conn/with-transform-connection :written))))))))
+                                (driver.conn/with-write-connection :written))))
+        (testing "transform runs have connections of their own"
+          (is (= :written (driver.conn/with-transform-write-connection :written)))
+          (is (= :written (driver.conn/with-transform-connection :written))))))))

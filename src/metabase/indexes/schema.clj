@@ -15,10 +15,13 @@
 
 (set! *warn-on-reflection* true)
 
+(def max-index-name-bytes
+  "The longest index name: the Postgres identifier limit, the tightest engine we support."
+  63)
+
 (mr/def ::index-name
-  "Free-form user input, inlined (quoted and escaped) into DDL. 63 is the Postgres identifier limit, the tightest
-  engine we support."
-  [:string {:min 1 :max 63}])
+  "Free-form user input, inlined (quoted and escaped) into DDL."
+  [:string {:min 1 :max max-index-name-bytes}])
 
 (mr/def ::column-name
   ;; looser than ::index-name: column names must match real warehouse columns, and some engines allow up to 255

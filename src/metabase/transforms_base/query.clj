@@ -9,6 +9,7 @@
    [metabase.indexes.schema :as indexes.schema]
    [metabase.lib.schema.common :as schema.common]
    [metabase.query-processor.compile :as qp.compile]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -117,6 +118,9 @@
           ;; tables. No-op when no workspace is active. See
           ;; `metabase.transforms-base.workspace-hooks`.
           compiled-query (-> (transforms-base.u/compile-source transform source-range-params)
+                             (update :query #(if (transforms-base.u/skip-table-remapping?)
+                                               %
+                                               (table-remapping/remap-sql db %)))
                              (update :query
                                      #(transforms-base.workspace-hooks/rewrite-native-sql-for-workspace
                                        driver db %)))

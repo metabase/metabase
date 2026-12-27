@@ -22,3 +22,10 @@
   metabase-enterprise.table-remapping.core
   [_database-id]
   nil)
+
+(defenterprise replacements
+  "The remapped tables of the Databases with `database-ids`, as a map of `[database-id schema table-name]` to the
+  `{:schema ... :name ...}` of the replacement, each schema nil in a database without schemas. OSS has no remappings."
+  metabase-enterprise.table-remapping.core
+  [_database-ids]
+  {})

@@ -11,8 +11,10 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.app-db.core :as mdb]
    [metabase.transforms.core :as transforms]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util.i18n :refer [tru]]
    [ring.util.response :as response]))
 
 (set! *warn-on-reflection* true)
@@ -111,6 +113,7 @@
                    :collection_id target_collection_id
                    :tag_ids       transform_tag_ids}
         _         (api/create-check :model/Transform body)
+        _         (mdb/check-default-worktree (tru "A model can only be replaced with a transform in the default worktree."))
         transform (transforms/create-transform! body)
         job-row   (replacement-run/create-run!
                    :card card_id

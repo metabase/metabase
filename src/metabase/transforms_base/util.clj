@@ -7,9 +7,11 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.impl :as driver.impl]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.indexes.models.table-index :as table-index]
@@ -275,6 +277,12 @@
 
 ;;; ------------------------------------------------- Query Helpers -------------------------------------------------
 
+(mu/defn skip-table-remapping? :- :boolean
+  "The `:skip-table-remapping?` middleware option for the queries of a transform: false in a worktree other than the
+  default one, where transforms read replacement tables."
+  []
+  (not (mdb/non-default-worktree?)))
+
 (mu/defn massage-sql-query :- :metabase.lib.schema/query
   "Adjusts mbql query for use in a transform."
   [query :- :metabase.lib.schema/query]
@@ -514,7 +522,7 @@
                   filtered-query    (if lo (lib/filter base-query (lib/> column lo)) base-query)
                   query             (-> (lib/aggregate (lib/append-stage filtered-query) (lib/max column))
                                         (lib/aggregate (lib/count))
-                                        (assoc-in [:middleware :skip-table-remapping?] true))
+                                        (assoc-in [:middleware :skip-table-remapping?] (skip-table-remapping?)))
                   query-result      (qp/process-query query)
                   [mv cv]           (first (get-in query-result [:data :rows]))
                   cv                (some-> cv long)]
@@ -647,7 +655,7 @@
    to-side of an active WorkspaceTableRemapping for `db-id`), return `target` with
    `:schema` and `:name` swapped back to canonical. Else return `target`
    unchanged. The transform pipeline mutates `:target.schema` to the workspace
-   output schema in `metabase.transforms.execute/resolve-target` so writes
+   output schema in `metabase.transforms.execute/resolve-target!` so writes
    land in isolation; `:model/Table` rows must stay at the canonical schema,
    so we invert here.
 
@@ -909,6 +917,22 @@
    (str "Couldn't read the table's indexes to verify this one: " (reconcile/driver-error-message driver t)))
   nil)
 
+(mu/defn- physical-index-name :- [:maybe ::indexes.schema/index-name]
+  "The warehouse name of the index of `transform` called `index-name`. An index of a replacement table gets the
+  worktree in its name, because tables of several worktrees share a schema and some databases allow each name once per
+  schema."
+  [{:keys [remapped-target?]} :- ::transforms-base.schema/transform
+   index-name                 :- [:maybe ::indexes.schema/index-name]]
+  (if (and remapped-target? index-name)
+    (driver.impl/truncate-alias (str "wt" (mdb/worktree-id) "_" index-name) indexes.schema/max-index-name-bytes)
+    index-name))
+
+(mu/defn physical-index :- ::indexes.schema/index-structured
+  "The declared index `structured` of `transform`, with the name that it has in the warehouse."
+  [transform  :- ::transforms-base.schema/transform
+   structured :- ::indexes.schema/index-structured]
+  (u/update-if-exists structured :name #(physical-index-name transform %)))
+
 (mu/defn verify-managed-indexes! :- :nil
   "Reconcile each index request against what's physically in the warehouse and set its `:status`.
   Only runs on full-create runs (same guard as [[apply-target-indexes!]])."
@@ -927,7 +951,9 @@
                                             (mark-indexes-unverifiable! (:engine database) managed schema table-name e)
                                             nil))]
             (apply-index-outcomes!
-             (reconcile/classify-index-outcomes managed (reconcile/warehouse-key-set warehouse-indexes)))))))))
+             (reconcile/classify-index-outcomes
+              (map (fn [request] (update request :index_name #(physical-index-name transform %))) managed)
+              (reconcile/warehouse-key-set warehouse-indexes)))))))))
 
 (defn- canonical-sync-target
   "The target [[complete-execution!]] syncs. For a workspace-rewritten transform that is the canonical target the run
@@ -947,7 +973,7 @@
 
    Performs:
    - Sync target table to AppDB
-   - Set `target_table_id` on the transform
+   - Set `target_table_id` on the transform, unless the run wrote to a replacement of the target
    - Publish Metabase events (unless `:publish-events?` is false)
 
    This is called after the core execution completes. Callers that use
@@ -956,16 +982,17 @@
    `apply-target-indexes!`, so a failure there still fails the run.)"
   [transform :- ::transforms-base.schema/transform
    opts      :- [:maybe ::transforms-base.schema/execute-base-options]]
-  (let [{:keys [target]} transform
+  (let [{:keys [target remapped-target?]} transform
         {:keys [publish-events?]
          :or   {publish-events? true}} opts
         db-id (transforms-base.i/target-db-id transform)
         database (driver.u/lib-database db-id)
         ;; Sync the canonical target the run recorded at its start, not the workspace copy mapped back through the
         ;; remap row: a schema change may have deleted that row since the run recorded it.
-        table (sync-target! (canonical-sync-target db-id transform) database)]
-    ;; Sync target table and set target_table_id on transform
-    (when table
+        ;; Tables belong to the main app, whichever worktree the run is in.
+        table (mdb/with-default-worktree-scope
+                (sync-target! (canonical-sync-target db-id transform) database))]
+    (when (and table (not remapped-target?))
       (update-transform! (:id transform) {:target_table_id (:id table)}))
     ;; ANALYZE the target before the run is observable, so dependents don't plan on stale stats.
     ;; Best-effort: a stats failure shouldn't fail an otherwise-successful run.
@@ -998,8 +1025,10 @@
 
 (mu/defn target-column-names :- [:maybe [:sequential :string]]
   "Physical column names of a transform's synced target table, ordered by position, or nil."
-  [transform :- ::transforms-base.schema/transform]
-  (when-let [table (output-table transform)]
+  [{:keys [target remapped-target?] :as transform} :- ::transforms-base.schema/transform]
+  (when-let [table (if remapped-target?
+                     (target-table (transforms-base.i/target-db-id transform) target)
+                     (output-table transform))]
     (not-empty (transforms-base.db/active-field-names-for-table (:id table)))))
 
 (mu/defn validate-merge-unique-key! :- [:maybe [:sequential :string]]

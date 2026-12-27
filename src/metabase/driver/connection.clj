@@ -90,8 +90,8 @@
   :default)
 
 (defn- check-default-worktree
-  "Throws a 400 when this thread works in a remote sync worktree other than the default one, which writes to no
-  database."
+  "Throws a 400 when this thread works in a remote sync worktree other than the default one, where only transform runs
+  write to a database."
   []
   (mdb/check-default-worktree (tru "Databases can only be written to in the default worktree.")))
 
@@ -131,10 +131,21 @@
   [& body]
   `(do-with-admin-connection (fn [] ~@body)))
 
+(defn do-with-transform-write-connection
+  "Functional core of [[with-transform-write-connection]]."
+  [thunk]
+  (binding [*connection-type* :write-data]
+    (thunk)))
+
+(defmacro with-transform-write-connection
+  "Like [[with-write-connection]], but allowed in any worktree. In one other than the default one, `body` must write
+  only to replacement tables."
+  [& body]
+  `(do-with-transform-write-connection (fn [] ~@body)))
+
 (defn do-with-transform-connection
   "Functional core of [[with-transform-connection]]."
   [thunk]
-  (check-default-worktree)
   (binding [*connection-type* :transform]
     (thunk)))
 
@@ -144,7 +155,9 @@
    Connection details resolve the same as `:write-data` (transforms write, so
    `:write-data-details` are taken into account when configured), but queries are routed
    through a separate connection pool keyed on `:transform` so the pool can carry its own
-   c3p0 properties. See [[*connection-type*]] for the rationale."
+   c3p0 properties. See [[*connection-type*]] for the rationale.
+
+   Allowed in any worktree, like [[with-transform-write-connection]]."
   [& body]
   `(do-with-transform-connection (fn [] ~@body)))
 

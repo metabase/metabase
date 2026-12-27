@@ -373,3 +373,13 @@ export function setupListSyncableDatabaseSchemasEndpoint(
     schemaNames,
   );
 }
+
+export function setupListSyncableDatabaseSchemasEndpointError(
+  databaseId: DatabaseId,
+  message: string,
+) {
+  fetchMock.get(`path:/api/database/${databaseId}/syncable_schemas`, {
+    status: 500,
+    body: { message },
+  });
+}

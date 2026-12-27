@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase.analytics.prometheus :as prometheus]
    [metabase.analytics.prometheus-test :as prometheus-test]
+   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
@@ -176,3 +177,18 @@
           (is (= :cancel! (a/poll! cancel-chan)))
           (finally
             (canceling/chan-end-run! run-id)))))))
+
+(deftest cancel-request-in-worktree-test
+  (when config/ee-available?
+    (testing "a cancelation request made in a worktree reaches the run"
+      (worktree.tu/with-worktree [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Transform    {transform-id :id} {}
+                         :model/TransformRun {run-id :id}       (assoc run-defaults :transform_id transform-id)]
+            (let [cancel-chan (a/promise-chan)]
+              (canceling/chan-start-run! run-id cancel-chan)
+              (trc/mark-cancel-started-run! run-id)
+              (mdb/with-default-worktree-scope
+                (@#'canceling/cancel-requested-runs!))
+              (is (= :cancel! (a/poll! cancel-chan)))
+              (is (= :canceled (t2/select-one-fn :status :model/TransformRun :id run-id))))))))))

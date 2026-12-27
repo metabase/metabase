@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.stats]
    [metabase-enterprise.remote-sync.task.auto-import]
    [metabase-enterprise.remote-sync.task.table-cleanup]
+   [metabase-enterprise.remote-sync.transform-remapping]
    [metabase.collections.core :as collections]
    [metabase.settings.core :as setting]
    [metabase.startup.core :as startup]

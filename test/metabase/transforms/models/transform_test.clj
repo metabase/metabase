@@ -752,7 +752,7 @@
         (hydrate (transforms 1))
         (is (= (hydrate (transforms 2)) (hydrate (transforms 6))))))))
 
-(deftest transforms-run-only-in-default-worktree-test
+(deftest transforms-do-not-run-in-worktree-without-remapping-test
   (when config/ee-available?
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}
@@ -763,11 +763,7 @@
           (mdb/with-worktree-scope worktree-id
             (testing "transform is queried and not run"
               (is (mi/can-query? (t2/hydrate transform :can_query)))
-              (is (false? (:can_run (t2/hydrate transform :can_run)))))
-            (testing "run that reaches executor is refused"
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                    #"Databases can only be written to in the default worktree"
-                                    (transforms.core/execute! transform {:run-method :manual}))))))))))
+              (is (false? (:can_run (t2/hydrate transform :can_run)))))))))))
 
 (mt/when-ee-evailable
  (deftest can-run-hydration-skips-database-permission-prefetch-test

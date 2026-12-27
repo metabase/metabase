@@ -245,3 +245,8 @@
   [user-id     :- ms/PositiveInt
    worktree-id :- ms/PositiveInt]
   (t2/insert! :model/RemoteSyncWorktreeUser {:user_id user-id :worktree_id worktree-id}))
+
+(mu/defn databases :- [:sequential (ms/InstanceOf :model/Database)]
+  "The Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched #(t2/select :model/Database :id [:in %]) database-ids))

@@ -24,6 +24,7 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.staleness.core :as staleness]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.ordering :as transforms-base.ordering]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -286,6 +287,20 @@
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
+(mu/defn- runnable-target-pred :- [:=> [:cat ::instance] :boolean]
+  "A predicate of whether a run in the current worktree can write the target of a transform, one of `transforms`. In
+  the default worktree it always can. In any other, the target must have a remapping, or a Database that creates one."
+  [transforms :- [:sequential ::instance]]
+  (if-not (mdb/non-default-worktree?)
+    (constantly true)
+    (let [database-ids     (into [] (comp (keep transforms-base.i/target-db-id) (distinct)) transforms)
+          replacements     (table-remapping/replacements database-ids)
+          remappable-db-id (remote-sync/transform-remapping-database-ids database-ids)]
+      (fn [{{:keys [schema], table-name :name} :target :as transform}]
+        (let [database-id (transforms-base.i/target-db-id transform)]
+          (or (contains? replacements [database-id schema table-name])
+              (contains? remappable-db-id database-id)))))))
+
 (mu/defn- hydrate-permission
   "Attach a permission under `k` to each of `transforms` by calling `pred` with `models-cache` and `db-perms`, both
   prefetched once for the whole list, so checking N transforms doesn't issue a query per transform."
@@ -304,12 +319,22 @@
   {:can_read    (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_write   transform-deletable?
    :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
-   :can_run     (fn [transform models-cache _db-perms]
-                  (and (not (mdb/non-default-worktree?))
-                       (transform-readable? transform models-cache)))})
+   :can_run     (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))})
 
 (mr/def ::permission-key
   (into [:enum] (keys permission-preds)))
+
+(mu/defn- permission-pred :- ifn?
+  "The predicate of [[permission-preds]] for `k`, which for `:can_run` also requires a [[runnable-target-pred]]."
+  [k          :- ::permission-key
+   transforms :- [:sequential [:maybe ::instance]]]
+  (let [pred (permission-preds k)]
+    (if (= k :can_run)
+      (let [runnable-target? (runnable-target-pred (into [] (remove nil?) transforms))]
+        (fn [transform models-cache db-perms]
+          (and (runnable-target? transform)
+               (pred transform models-cache db-perms))))
+      pred)))
 
 (mu/defn assoc-permissions :- [:sequential [:maybe :map]]
   "Attach each of the permissions `ks` (`:can_read`, `:can_write`, `:can_query`, `:can_run`) to each of `transforms`.
@@ -322,7 +347,7 @@
                    {:transforms {} :create-queries {}}
                    (prefetch-database-permissions (into [] (remove nil?) transforms)))]
     (reduce (fn [acc k]
-              (cond->> (hydrate-permission k acc models-cache db-perms (permission-preds k))
+              (cond->> (hydrate-permission k acc models-cache db-perms (permission-pred k transforms))
                 (= k :can_read) (mapv #(when % (vary-meta % assoc k (boolean (get % k)))))))
             (vec transforms)
             ks)))
@@ -349,8 +374,8 @@
   (hydrate-permissions transforms [:can_query]))
 
 (methodical/defmethod t2/batched-hydrate [:model/Transform :can_run]
-  "Whether the current user may run each of `transforms`: they can query it, and the request is in the default remote
-  sync worktree, the only one where transforms run."
+  "Whether the current user may run each of `transforms`: they can query it, and its target is one that a run in the
+  remote sync worktree of the request can write."
   [_model _k transforms]
   (hydrate-permissions transforms [:can_run]))
 

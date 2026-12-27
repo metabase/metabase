@@ -3409,6 +3409,7 @@
            serialization
            settings
            staleness
+           table-remapping
            task
            task.history
            tracing
@@ -3458,6 +3459,7 @@
            premium-features
            query-processor
            sync
+           table-remapping
            transforms.indexes
            util
            warehouses
@@ -4907,6 +4909,7 @@
            dashboards
            data-apps
            documents
+           driver
            events
            global-system
            glossary
@@ -4921,6 +4924,7 @@
            serialization
            settings
            startup
+           table-remapping
            task
            timeline
            transforms.schema
@@ -4929,6 +4933,7 @@
            enterprise/custom-viz-plugin
            enterprise/data-testing
            enterprise/dependencies
+           enterprise/table-remapping
            enterprise/transforms.python}
    :model-imports #{:model/Action
                     :model/Card
@@ -4936,6 +4941,7 @@
                     :model/CustomVizPlugin
                     :model/Dashboard
                     :model/DataApp
+                    :model/Database
                     :model/Document
                     :model/FieldUserSettings
                     :model/Glossary
@@ -5184,6 +5190,7 @@
   {:team "Data Apps"
    :api  #{metabase-enterprise.table-remapping.api
            metabase-enterprise.table-remapping.init
+           metabase-enterprise.table-remapping.models.table-remapping
            metabase-enterprise.table-remapping.sql}
    :uses #{api
            app-db

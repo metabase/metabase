@@ -129,7 +129,8 @@
                     cancel-chan
                     (assoc #'qp.pipeline/*canceled-chan* (a/go (a/<! cancel-chan))))
     (^:once fn* []
-      (qp/process-query (assoc-in query [:middleware :skip-table-remapping?] true) rff))))
+      (qp/process-query (assoc-in query [:middleware :skip-table-remapping?] (transforms-base.u/skip-table-remapping?))
+                        rff))))
 
 (defn- throw-if-cancelled [cancel-chan]
   (when (a/poll! cancel-chan)

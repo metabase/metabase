@@ -6,6 +6,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { SettingsNavItem } from "./components/SettingsNavItem";
 import { SettingsPage } from "./components/SettingsPage";
 import { SetupMenuItem } from "./components/SetupMenuItem";
+import { WorktreeDatabaseSection } from "./components/WorktreeDatabaseSection";
 import { WorktreesNavItem } from "./components/WorktreesNavItem";
 import { getDataStudioRoutes } from "./routes";
 
@@ -19,5 +20,6 @@ export function initializePlugin() {
     PLUGIN_REMOTE_SYNC.WorktreesNavItem = WorktreesNavItem;
     PLUGIN_REMOTE_SYNC.getDataStudioRoutes = getDataStudioRoutes;
     PLUGIN_REMOTE_SYNC.AppBarControls = AppBarControls;
+    PLUGIN_REMOTE_SYNC.WorktreeDatabaseSection = WorktreeDatabaseSection;
   }
 }

@@ -121,7 +121,7 @@ describe("RunSection run button", () => {
     expect(screen.queryByTestId("run-options-button")).not.toBeInTheDocument();
   });
 
-  it("explains that transforms can't be run in worktree", async () => {
+  it("explains why transform can't be run in worktree", async () => {
     setup({
       currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
       withRemoteSyncPlugin: true,
@@ -136,7 +136,7 @@ describe("RunSection run button", () => {
 
     expect(
       await screen.findByRole("tooltip", {
-        name: "Transforms can't be run in a worktree.",
+        name: "A transform can only run in a worktree when its target table has a remapping.",
       }),
     ).toBeInTheDocument();
   });

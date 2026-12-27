@@ -129,6 +129,7 @@ export {
   PLUGIN_REMOTE_SYNC,
   type RemoteSyncSettingsModalProps,
   type RemoteSyncSetupMenuItemProps,
+  type RemoteSyncWorktreeDatabaseSectionProps,
   type RemoteSyncWorktreesNavItemProps,
 } from "./oss/remote-sync";
 export {
