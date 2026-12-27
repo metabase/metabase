@@ -733,14 +733,14 @@
      :order-by [[:keyword_rank :asc]]
      :limit (semantic-settings/semantic-search-results-limit)}))
 
+;; The Arctic model's `query: ` prefix moves a query farther from every document.
+;; With it, a cutoff of 0.7 drops relevant hits.
 (def ^:private ^:const max-cosine-distance
-  "Cut-off used to filter semantic search results.
-  Queries embedded with the Arctic model's `query: ` prefix sit farther from every document than unprefixed ones, so a
-  cutoff of 0.7 drops relevant hits."
+  "The distance past which the `:cutoff` rule drops a vector hit."
   0.8)
 
 (def ^:private ^:const weak-match-distance
-  "The distance past which a hit is weak, under a `:vector-selection` that keeps hits past [[max-cosine-distance]]."
+  "The distance past which the `:floor` rule treats a vector hit as weak."
   0.7)
 
 (defn- distance-cutoff
@@ -752,7 +752,7 @@
     max-cosine-distance))
 
 (defn- strong-distance
-  "The greatest distance at which a vector hit for `search-context` is a strong match."
+  "The distance past which a vector hit for `search-context` is weak."
   [search-context]
   (or (distance-cutoff search-context) weak-match-distance))
 
@@ -995,7 +995,7 @@
       (= :floor (:vector-selection search-context))
       (update :order-by #(into [[[:case
                                   [:or [:not= :search_index.keyword_rank nil]
-                                   [:<= :search_index.semantic_distance (strong-distance search-context)]]
+                                   [:<= :search_index.semantic_distance weak-match-distance]]
                                   0
                                   :else 1]
                                  :asc]]
@@ -1476,7 +1476,7 @@
                                                    {:builder-fn jdbc.rs/as-unqualified-lower-maps})
                                 :distance)
                   filters   (search-filters search-context)
-                  max-strong (strong-distance search-context)
+                  max-dist  (strong-distance search-context)
                   ;; Keep the exact rank for cutoff analysis. The configured vector arm can use a different pool.
                   precedes  [:< [:composite [:raw distance-sql] :model :model_id]
                              [:composite distance model (str id)]]
@@ -1486,7 +1486,7 @@
                                              (sql-format-quoted
                                               (cond-> {:select [[[:filter :%count.* {:where precedes}] :closer]
                                                                 [[:filter :%count.* {:where [:<= [:raw distance-sql]
-                                                                                             max-strong]}]
+                                                                                             max-dist]}]
                                                                  :within]]
                                                        :from   [table]}
                                                 filters (assoc :where filters)))
@@ -1498,7 +1498,7 @@
                                             :vector-results-limit (semantic-settings/semantic-search-results-limit)
                                             :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))
                   cutoff    (distance-cutoff search-context)]
-              (if (and distance (> distance max-strong))
+              (if (and distance (> distance max-dist))
                 (let [details (cond-> details cutoff (assoc :max-cosine-distance cutoff))]
                   (cond
                     (keyword-match? db index search-context model id)

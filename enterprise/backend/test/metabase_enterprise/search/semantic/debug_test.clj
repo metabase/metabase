@@ -34,6 +34,14 @@
             (is (=? {:type :needs-ranked-search, :details {:distance #(> % 0.7), :vector-k 10}}
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz" :vector-selection :floor)
                                    "card" card-id))))
+          (testing "a hit between the weak-match distance and the cutoff is weak only under the floor"
+            (semantic.tu/with-mock-embeddings {"canine" [1.437 0.125 3.581 1.389]}
+              (are [expected rule] (=? {:type expected, :details {:distance #(< 0.7 % 0.8)}}
+                                       (diagnose-row! (assoc all :search-string "canine" :vector-selection rule)
+                                                      "card" card-id))
+                :candidate           nil
+                :candidate           :cutoff
+                :needs-ranked-search :floor)))
           (testing "excluded by a structural filter, attributed to the specific filter"
             (is (=? {:type :filtered :details {:excluded-by :models}}
                     (diagnose-row! {:models        ["dashboard"]

@@ -162,6 +162,7 @@
       (with-open [index (semantic.tu/open-temp-index! :hnsw? false)]
         (let [keyword-id 99999
               close-id   99998
+              between-id 99997
               template   (first (semantic.tu/mock-documents))
               doc        (fn [id title]
                            (assoc template
@@ -182,17 +183,20 @@
                                             {:builder-fn jdbc.rs/as-unqualified-lower-maps})))]
           ;; Equal scores put the keyword-only hit after the full vector pool at the combined cap.
           ;; A close vector hit must also rank ahead of weak hits with the same score.
+          ;; "In between" is at distance 0.75, so it is within the cutoff but weak under the floor.
+          ;; Its ID sorts before the strong ones, so only its weakness can put it after them.
           (semantic.tu/with-mock-embeddings {"Unrelated"     [0.0 1.0 0.0 0.0]
+                                             "In between"    [0.25 0.9682 0.0 0.0]
                                              "Quixotic"      [-1.0 0.0 0.0 0.0]
                                              "Close meaning" embedding}
             (semantic.tu/upsert-index!
-             (into [(doc keyword-id "Quixotic") (doc close-id "Close meaning")]
+             (into [(doc keyword-id "Quixotic") (doc close-id "Close meaning") (doc between-id "In between")]
                    (map #(doc % "Unrelated"))
                    (range 1 1212))))
           (let [strong-ids  #{(str keyword-id) (str close-id)}
                 floor       (scored :floor)
                 keyword-hit (u/seek #(= (str keyword-id) (:model_id %)) floor)]
-            (is (= strong-ids (set (map :model_id (scored :cutoff)))))
+            (is (= (conj strong-ids (str between-id)) (set (map :model_id (scored :cutoff)))))
             (is (= 1000 (count floor)))
             (is (= strong-ids (set (map :model_id (take 2 floor)))))
             (is (= {:keyword_rank 1, :semantic_rank nil}

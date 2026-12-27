@@ -128,8 +128,9 @@
 (defsetting metabot-search-vector-selection
   "Which vector hits Metabot's and MCP's searches keep from semantic search.
   The `cutoff` rule drops the hits past the distance cutoff.
-  The `floor` rule keeps the hits within it and tops them up to `metabot-search-vector-k` with the nearest hits past it.
-  Vector-only hits past the cutoff are weak. Keyword hits stay strong and can receive a vector score past the cutoff.
+  The `floor` rule keeps every strong hit and tops them up to `metabot-search-vector-k` with the nearest weak ones.
+  A vector-only hit is weak past a distance of its own, shorter than the cutoff.
+  Keyword hits stay strong at any distance.
   A keyword hit among the nearest vector hits counts toward `metabot-search-vector-k`.
   The `cutoff` rule is kept as a way back, and for evals to compare against."
   :type       :keyword
