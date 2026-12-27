@@ -57,3 +57,17 @@
                 (-> (auto-parse-filter-values query)
                     lib/filters
                     first)))))))
+
+(deftest ^:parallel parse-large-decimals-test
+  (testing "Should parse large decimal strings produced by number-filter-clause into exact BigDecimals (#88888)"
+    (let [big-dec "12345678901234567890.1234567890"
+          clause  (lib/number-filter-clause := (meta/field-metadata :venues :price) [big-dec])
+          query   (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                      (lib/filter clause))]
+      (is (=? [:=
+               {}
+               [:field {} (meta/id :venues :price)]
+               [:value {:base-type :type/Decimal, :effective-type :type/Decimal} (bigdec big-dec)]]
+              (-> (auto-parse-filter-values query)
+                  lib/filters
+                  first))))))

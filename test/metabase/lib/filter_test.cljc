@@ -555,6 +555,18 @@
       {:clause [:between id neg-clause 0], :name (str "ID is between " neg-value " and 0")}
       {:clause [:between id neg-clause pos-clause], :name (str "ID is between " neg-value " and " pos-value)}])))
 
+(deftest ^:parallel decimal-frontend-filter-display-names-test
+  (let [total      (meta/field-metadata :orders :total)
+        pos-value  "12345678901234567890.1234567890"
+        neg-value  "-12345678901234567890.1234567890"
+        pos-clause (lib.expression/value {:base-type :type/Decimal} pos-value)
+        neg-clause (lib.expression/value {:base-type :type/Decimal} neg-value)]
+    (check-display-names
+     [{:clause [:= total pos-clause], :name (str "Total is equal to " pos-value)}
+      {:clause [:!= total pos-clause], :name (str "Total is not equal to " pos-value)}
+      {:clause [:> total pos-clause], :name (str "Total is greater than " pos-value)}
+      {:clause [:between total neg-clause pos-clause], :name (str "Total is between " neg-value " and " pos-value)}])))
+
 (deftest ^:parallel relative-datetime-frontend-filter-display-names-test
   (let [created-at (meta/field-metadata :products :created-at)]
     (check-display-names

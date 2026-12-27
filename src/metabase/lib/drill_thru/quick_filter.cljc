@@ -61,10 +61,14 @@
    [metabase.util.number :as u.number]
    [metabase.util.performance :refer [select-keys mapv #?(:clj for)]]))
 
-(defn- maybe-bigint->value-clause
+(defn- maybe-large-number->value-clause
   [value]
-  (if-let [number (when (string? value) (u.number/parse-bigint value))]
-    (lib.expression/value number)
+  (if (string? value)
+    (if-let [number (u.number/parse-bigint value)]
+      (lib.expression/value number)
+      (if (u.number/decimal-string? value)
+        (lib.expression/value {:base-type :type/Decimal} value)
+        value))
     value))
 
 (defn- operator [op & args]
@@ -87,15 +91,16 @@
 
       (or (lib.types.isa/numeric? column)
           (lib.types.isa/temporal? column))
-      (for [[op label] [[:<  "<"]
-                        [:>  ">"]
-                        [:=  "="]
-                        [:!= "≠"]]
-            :when (or (not (#{:< :>} op))
-                      (lib.schema.expression/comparable-expressions? field-ref value))]
-        {:name   label
-         :filter (operator op field-ref (cond-> value
-                                          (lib.types.isa/numeric? column) maybe-bigint->value-clause))})
+      (let [value (cond-> value
+                    (lib.types.isa/numeric? column) maybe-large-number->value-clause)]
+        (for [[op label] [[:<  "<"]
+                          [:>  ">"]
+                          [:=  "="]
+                          [:!= "≠"]]
+              :when (or (not (#{:< :>} op))
+                        (lib.schema.expression/comparable-expressions? field-ref value))]
+          {:name   label
+           :filter (operator op field-ref value)}))
 
       (and (lib.types.isa/string? column)
            (or (lib.types.isa/comment? column)
