@@ -405,3 +405,14 @@
                  (.tryLock restore-lock))
         (when (= :reloaded (check-and-release! state nil (mdb/transaction-binding)))
           true)))))
+
+(defn reloaded-values
+  "The stored values in the cache for the application DB this thread sees, by setting name, when they are exactly what
+  one reload read. Nil when they may not be: commits can publish in another order than they committed, so between
+  a write and the next reload the cache can hold a combination that the application DB never did. It has no marker then."
+  []
+  (let [state (current-state)]
+    (restore-cache-if-needed! :state state)
+    (let [values (cache state)]
+      (when (contains? values settings-last-updated-key)
+        values))))

@@ -24,6 +24,7 @@
    [metabase.settings.app-db-copy :as settings.app-db-copy]
    [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
+   [metabase.settings.models.setting.snapshot :as setting.snapshot]
    [metabase.settings.schema :as settings.schema]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -615,13 +616,23 @@
           (settings.db/setting-value setting-name-str)
           (core/get cache setting-name-str))))))
 
-(defn- db-or-cache-value*
+(defn- stored-value
   "Look up a single setting key as this thread's transaction sees it, or in the app DB or its cache. Returns the raw
   (possibly empty) string, or nil."
   ^String [setting-name-str]
   (if-some [values (when-not config/*disable-setting-cache* (setting.cache/transaction-view))]
     (core/get values setting-name-str)
     (app-db-or-cache-value setting-name-str)))
+
+(defn- db-or-cache-value*
+  "Look up a single setting key in the grouped read's snapshot, or with [[stored-value]] outside one."
+  ^String [setting-name-str]
+  (let [{:keys [values from-db?] :as snapshot} (setting.snapshot/current-snapshot)]
+    ;; A setting that opts out of the cache can be out of date in a snapshot taken from the cache: a save of it alone
+    ;; doesn't make other instances reload theirs.
+    (if (and snapshot (or from-db? (not config/*disable-setting-cache*)))
+      (core/get values setting-name-str)
+      (stored-value setting-name-str))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *deprecated-db-key-warned*
@@ -1056,6 +1067,10 @@
         (setting.cache/restore-cache!)
         (let [writes (write-rows! setting new-value (setting.cache/cache))]
           (try
+            ;; Without its marker, the cache isn't used for a grouped read. It may lack what others committed since the
+            ;; reload above, and mix that with this change, until the next reload.
+            (when cached?
+              (setting.cache/update-cache! setting.cache/settings-last-updated-key nil))
             (doseq [[k v] writes]
               (setting.cache/update-cache! k v))
             (finally
@@ -1088,6 +1103,8 @@
           (set-user-local-value! setting-name new-value)
           (do
             (check-site-wide-value-allowed setting)
+            (when (setting.snapshot/current-snapshot)
+              (throw (ex-info "Settings can't be written during a grouped read" {:setting (:name setting)})))
             (write-raw-to-app-db! setting new-value)))
         ;; Now return the `new-value`.
         new-value))))
@@ -1778,6 +1795,25 @@
         (metabase.settings.models.setting/set! k v)
         (log/infof "Skipping unregistered setting: %s" (name k)))))
   settings)
+
+(defn- take-snapshot
+  "The stored values of one moment, for a grouped read. See [[setting.snapshot/current-snapshot]]."
+  []
+  (or (when-not config/*disable-setting-cache*
+        (if-some [values (setting.cache/transaction-view)]
+          {:values values, :from-db? false}
+          (when-some [values (setting.cache/reloaded-values)]
+            {:values values, :from-db? false})))
+      {:values (settings.db/setting-values-by-key), :from-db? true}))
+
+(defn do-with-grouped-read
+  "Calls `thunk` with every Setting read, by any getter, coming from the values stored at one moment. It sees this
+  thread's uncommitted writes, initializes no Setting, and refuses writes. A nested call keeps the outer snapshot.
+  A Setting that opts out of the cache is read from the app DB, so it can be newer than the others."
+  [thunk]
+  (if (setting.snapshot/current-snapshot)
+    (thunk)
+    (setting.snapshot/do-with-snapshot (take-snapshot) #(binding [*disable-init* true] (thunk)))))
 
 (defn user-facing-value
   "Get the value of a Setting that should be displayed to a User (i.e. via `/api/setting/` endpoints): for Settings set

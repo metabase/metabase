@@ -161,6 +161,14 @@
              metabase.settings.models.setting/*database-local-values* (or (:settings ~new-db) {})]
      ~@body))
 
+(defmacro with-grouped-read
+  "Execute `body` with every Setting it reads coming from the values stored at one moment, so a save that lands part way
+  through can't mix two configurations. Keep `body` to reading settings: writes throw, and a future that `body` starts
+  keeps the same values for as long as it runs. A Setting with `:cache? false` is always read afresh, so don't rely on
+  it matching the others."
+  [& body]
+  `(metabase.settings.models.setting/do-with-grouped-read (fn [] ~@body)))
+
 (defn user-local-values
   "User-local Settings values (as a map of Setting name -> already-deserialized value). This comes from the
   value of `User.settings` in the application DB. When bound, any Setting that *can* be User-local will have a value
