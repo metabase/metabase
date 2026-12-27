@@ -8,7 +8,6 @@ import {
   useListDatabaseSchemasQuery,
   useListSyncableDatabaseSchemasQuery,
 } from "metabase/api";
-import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
 import { hasFeature } from "metabase/databases";
 import { getEngineNativeType } from "metabase/databases/utils/engine";
 import {
@@ -18,7 +17,6 @@ import {
   FormSelect,
   FormSubmitButton,
 } from "metabase/forms";
-import { useSelector } from "metabase/redux";
 import { Button, FocusTrap, Modal, Stack, Text } from "metabase/ui";
 import { useCreateTableRemappingMutation } from "metabase-enterprise/api";
 import type { Database } from "metabase-types/api";
@@ -80,7 +78,6 @@ function NewTableRemappingForm({
   databases,
   onClose,
 }: NewTableRemappingFormProps) {
-  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
   const { values, setValues, setFieldValue } =
     useFormikContext<NewTableRemappingValues>();
   const database = findDatabase(databases, values.databaseId);
@@ -101,9 +98,7 @@ function NewTableRemappingForm({
     <Form>
       <Stack gap="lg">
         <Text>
-          {isDefaultWorktree
-            ? t`Everyone’s queries, except those in other worktrees, will read the replacement table instead of the original one. Transforms aren’t affected.`
-            : t`Queries and transforms in this worktree will use the replacement table instead of the original one.`}
+          {t`Queries and transforms in this worktree will use the replacement table instead of the original one.`}
         </Text>
         <FormSelect
           name="databaseId"

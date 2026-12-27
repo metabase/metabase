@@ -10,6 +10,7 @@ import {
   setupListTableRemappingsEndpointError,
   setupSchemaTablesNotFoundEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
@@ -23,6 +24,7 @@ import * as Urls from "metabase/urls";
 import type { TableRemapping } from "metabase-types/api";
 import {
   createMockDatabase,
+  createMockRemoteSyncWorktree,
   createMockTable,
   createMockTableRemapping,
   createMockTableRemappingCreator,
@@ -80,6 +82,8 @@ const CARTS_REMAPPING = createMockTableRemapping({
 type SetupOpts = {
   remappings?: TableRemapping[];
   isAdmin?: boolean;
+  isDefaultWorktree?: boolean;
+  isSyncEnabled?: boolean;
   hasError?: boolean;
   createError?: string;
 };
@@ -87,6 +91,8 @@ type SetupOpts = {
 function setup({
   remappings = [],
   isAdmin = true,
+  isDefaultWorktree = false,
+  isSyncEnabled = true,
   hasError = false,
   createError,
 }: SetupOpts = {}) {
@@ -113,7 +119,16 @@ function setup({
       withRouter: true,
       initialRoute: Urls.tableRemappingList(),
       storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: isAdmin }),
+        currentUser: createMockUser({
+          is_superuser: isAdmin,
+          worktree: createMockRemoteSyncWorktree({
+            is_default: isDefaultWorktree,
+          }),
+        }),
+        settings: mockSettings({
+          "git-sync-enabled": isSyncEnabled,
+          "git-sync-branch": "main",
+        }),
       }),
     },
   );
@@ -201,6 +216,31 @@ describe("TableRemappingListPage", () => {
     expect(
       await screen.findByText("No table remappings yet"),
     ).toBeInTheDocument();
+  });
+
+  it("explains in the default worktree that tables can only be remapped in others", async () => {
+    setup({ isDefaultWorktree: true });
+
+    expect(
+      await screen.findByText("Tables can only be remapped in a worktree"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Go to worktrees" }),
+    ).toHaveAttribute("href", Urls.dataStudioWorktrees());
+    expect(
+      screen.queryByRole("button", { name: /New/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not link to the worktrees when Git sync is off", async () => {
+    setup({ isDefaultWorktree: true, isSyncEnabled: false });
+
+    expect(
+      await screen.findByText("Tables can only be remapped in a worktree"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Go to worktrees" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows an error when the remappings do not load", async () => {

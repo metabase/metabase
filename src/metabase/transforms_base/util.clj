@@ -277,12 +277,6 @@
 
 ;;; ------------------------------------------------- Query Helpers -------------------------------------------------
 
-(mu/defn skip-table-remapping? :- :boolean
-  "The `:skip-table-remapping?` middleware option for the queries of a transform: false in a worktree other than the
-  default one, where transforms read replacement tables."
-  []
-  (not (mdb/non-default-worktree?)))
-
 (mu/defn massage-sql-query :- :metabase.lib.schema/query
   "Adjusts mbql query for use in a transform."
   [query :- :metabase.lib.schema/query]
@@ -521,8 +515,7 @@
                   base-query        (lib/query metadata-provider table-metadata)
                   filtered-query    (if lo (lib/filter base-query (lib/> column lo)) base-query)
                   query             (-> (lib/aggregate (lib/append-stage filtered-query) (lib/max column))
-                                        (lib/aggregate (lib/count))
-                                        (assoc-in [:middleware :skip-table-remapping?] (skip-table-remapping?)))
+                                        (lib/aggregate (lib/count)))
                   query-result      (qp/process-query query)
                   [mv cv]           (first (get-in query-result [:data :rows]))
                   cv                (some-> cv long)]

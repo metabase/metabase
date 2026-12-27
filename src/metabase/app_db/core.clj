@@ -67,6 +67,7 @@
  [mdb.worktree
   all-worktrees-scope
   check-default-worktree
+  check-non-default-worktree
   default-worktree-id
   default-worktree-scope
   do-with-worktree-scope

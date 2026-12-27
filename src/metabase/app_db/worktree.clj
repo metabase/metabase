@@ -54,6 +54,13 @@
   (when (non-default-worktree?)
     (throw (ex-info message {:status-code 400}))))
 
+(defn check-non-default-worktree
+  "Throws a 400 with `message` unless this thread works in one worktree other than the default one, for a write that the
+  default worktree can't make."
+  [message]
+  (when-not (non-default-worktree?)
+    (throw (ex-info message {:status-code 400}))))
+
 (def all-worktrees-scope
   "The [[::scope]] of every worktree at once."
   {:type :all})

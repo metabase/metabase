@@ -33,10 +33,11 @@
              :database_id database-id
              {:order-by [[:id :asc]]}))
 
-(mu/defn remapped-database? :- :boolean
-  "Whether the Database with `database-id` has a TableRemapping."
+(mu/defn remapped-in-any-worktree? :- :boolean
+  "Whether the Database with `database-id` has a TableRemapping in any worktree."
   [database-id :- ::lib.schema.id/database]
-  (t2/exists? :model/TableRemapping :database_id database-id))
+  (app-db/with-all-worktrees-scope
+    (t2/exists? :model/TableRemapping :database_id database-id)))
 
 ;;; ------------------------------------------------- Other models ---------------------------------------------------
 

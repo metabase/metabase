@@ -93,8 +93,7 @@
     {:optional true
      :description
      "Whether to read the tables the query names and not their replacements, see [[metabase.table-remapping.core]]. Set
-  by callers that need the table itself: sync, field values, actions, and transforms in the default worktree; default
-  `false`."}
+  by callers whose results are shared by every worktree: sync, field values and filter values; default `false`."}
     [:maybe :boolean]]
    [:csv-include-bom?
     {:optional true
