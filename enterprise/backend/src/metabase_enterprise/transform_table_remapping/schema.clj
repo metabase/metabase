@@ -10,6 +10,15 @@
   "The ID of a TransformTableRemapping."
   ms/PositiveInt)
 
+(mr/def ::creator
+  "The user who created a TransformTableRemapping."
+  [:map {:closed true}
+   [:id          ::lib.schema.id/user]
+   [:email       :string]
+   [:first_name  [:maybe :string]]
+   [:last_name   [:maybe :string]]
+   [:common_name :string]])
+
 (mr/def ::schema-name
   "The schema of a table."
   [:and ms/NonBlankString [:string {:max 254}]])
@@ -19,7 +28,7 @@
   [:and ms/NonBlankString [:string {:max 254}]])
 
 (def ^:private properties
-  "The schema of each property of a TransformTableRemapping."
+  "The schema of each property of a TransformTableRemapping, with the key that hydration adds."
   {:id              ::id
    :database_id     ::lib.schema.id/database
    :from_schema     ::schema-name
@@ -28,7 +37,16 @@
    :to_table_name   ::table-name
    :creator_id      ::models.schema/creator-id
    :created_at      ms/TemporalInstant
-   :updated_at      ms/TemporalInstant})
+   :updated_at      ms/TemporalInstant
+   :creator         ::creator})
+
+(mr/def ::transform-table-remapping
+  "A TransformTableRemapping: the columns of `:transform_table_remapping` except `worktree_id`, and the hydrated
+  `:creator`, which is nil when the creator is not known."
+  (mu/map-of
+   properties
+   {:required [:id :database_id :from_schema :from_table_name :to_schema :to_table_name :created_at :updated_at]
+    :optional [:creator_id :creator]}))
 
 (mr/def ::transform-table-remapping.create
   "What a caller gives to create a TransformTableRemapping. `:from_schema` can be nil, and the create function then

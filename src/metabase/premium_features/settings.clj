@@ -298,6 +298,10 @@
   "Should we allow users to edit the data within tables?"
   :table-data-editing)
 
+(define-premium-feature ^{:added "0.67.0"} enable-transform-table-remapping?
+  "Should we let transforms write to a replacement of their target table, which queries then read in its place?"
+  :transform-table-remapping)
+
 (define-premium-feature ^{:added "0.57.0"} enable-remote-sync?
   "Does this instance support remote syncing collections."
   :remote-sync)
@@ -466,6 +470,7 @@
    :support-users                  (enable-support-users?)
    :table_data_editing             (table-data-editing?)
    :tenants                        (enable-tenants?)
+   :transform-table-remapping      (enable-transform-table-remapping?)
    :transforms-basic               (enable-basic-transforms?)
    :transforms-python              (enable-python-transforms?)
    :transforms-testing             (enable-transform-testing?)

@@ -10,6 +10,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.settings.core :as setting]
    [metabase.sync.core :as sync]
+   [metabase.transform-table-remapping.core :as transform-table-remapping]
    [metabase.util :as u]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouses.core :as warehouses]
@@ -133,6 +134,10 @@
     (api/check-400 (not (:admin_details db)) "Cannot enable database routing for a database with an admin connection configured")
     (api/check-400 (not (database-routing.db/transform-exists-for-source-database? id)) "Cannot enable database routing for a database with transforms")
     (api/check-400 (not (workspaces/workspace-database-exists? id)) "Cannot enable database routing for a database used by a workspace")
+    ;; a request without a user attribute only turns routing off, or changes the anonymous access
+    (api/check-400 (not (and user_attribute (transform-table-remapping/remapped-in-any-worktree? id)))
+                   (str "Cannot enable database routing for a database with table remappings. "
+                        "Delete them in every worktree first."))
     (setting/with-database db
       (api/check-400 (not (setting/get :persist-models-enabled)) "Cannot enable database routing for a database with model persistence enabled")
       (api/check-400 (not (setting/get :database-enable-actions)) "Cannot enable database routing for a database with actions enabled")

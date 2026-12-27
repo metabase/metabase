@@ -4,6 +4,7 @@
    [clojure.test :refer [deftest is testing use-fixtures]]
    [medley.core :as m]
    [metabase-enterprise.test :as met]
+   [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
    [metabase.lib-be.core :as lib-be]
@@ -14,6 +15,7 @@
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -142,6 +144,26 @@
       (is (= "Cannot enable database routing for a database with workspaces enabled"
              (mt/user-http-request :crowberto :put 400 (str "ee/database-routing/router-database/" db-id)
                                    {:user_attribute "db_name"})))))
+  (testing "a remapping of any worktree counts, without the feature too, when the request works in the default one"
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id} {}]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/TransformTableRemapping _ {:database_id     db-id
+                                                           :from_schema     "PUBLIC"
+                                                           :from_table_name "ORDERS"
+                                                           :to_schema       "STAGING"
+                                                           :to_table_name   "ORDERS"}]
+            (mdb/with-default-worktree-scope
+              (is (= (str "Cannot enable database routing for a database with table remappings. "
+                          "Delete them in every worktree first.")
+                     (mt/user-http-request :crowberto :put 400
+                                           (str "ee/database-routing/router-database/" db-id)
+                                           {:user_attribute "db_name"})))
+              (testing "routing can still be turned off"
+                (mt/with-temp [:model/DatabaseRouter _ {:database_id db-id :user_attribute "db_name"}]
+                  (mt/user-http-request :crowberto :put 200 (str "ee/database-routing/router-database/" db-id)
+                                        {:user_attribute nil})
+                  (is (not (t2/exists? :model/DatabaseRouter :database_id db-id)))))))))))
   (mt/with-temp [:model/Database {db-id :id} {:uploads_enabled true}]
     (is (= "Cannot enable database routing for a database with uploads enabled"
            (mt/user-http-request :crowberto :put 400 (str "ee/database-routing/router-database/" db-id)

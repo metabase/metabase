@@ -95,6 +95,7 @@
   enable-sso-oidc?
   enable-sso-saml?
   enable-support-users?
+  enable-transform-table-remapping?
   enable-basic-transforms?
   enable-python-transforms?
   enable-transform-testing?

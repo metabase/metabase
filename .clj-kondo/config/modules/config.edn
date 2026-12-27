@@ -3359,6 +3359,11 @@
            util
            util.config}}
 
+  transform-table-remapping
+  {:team "Data Apps"
+   :api  #{metabase.transform-table-remapping.core}
+   :uses #{premium-features}}
+
   transforms
   {:team "Gadget"
    :module-exports #{transforms.base
@@ -4435,6 +4440,7 @@
            query-processor
            settings
            sync
+           transform-table-remapping
            util
            warehouses
            workspaces}
@@ -5197,13 +5203,14 @@
 
   enterprise/transform-table-remapping
   {:team "Data Apps"
-   :api  #{metabase-enterprise.transform-table-remapping.init metabase-enterprise.transform-table-remapping.sql}
+   :api  #{metabase-enterprise.transform-table-remapping.api metabase-enterprise.transform-table-remapping.init metabase-enterprise.transform-table-remapping.sql}
    :uses #{api
            app-db
            database-routing
            driver
            lib.schema
            models
+           premium-features
            query-processor
            sql-tools
            util}
