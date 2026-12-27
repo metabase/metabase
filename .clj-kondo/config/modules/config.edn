@@ -5175,9 +5175,17 @@
 
   enterprise/table-remapping
   {:team "Data Apps"
-   :api  #{metabase-enterprise.table-remapping.sql}
-   :uses #{app-db driver lib.schema query-processor sql-tools util}
-   :model-imports #{:model/Table}}
+   :api  #{metabase-enterprise.table-remapping.init metabase-enterprise.table-remapping.sql}
+   :uses #{api
+           app-db
+           database-routing
+           driver
+           lib.schema
+           models
+           query-processor
+           sql-tools
+           util}
+   :model-imports #{:model/Database :model/Table}}
 
   enterprise/tenants
   {:team "Embedding"

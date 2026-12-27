@@ -481,6 +481,7 @@
     :model/StoredResultUse
     :model/SupportAccessGrantLog
     :model/TableIndex
+    :model/TableRemapping
     :model/TableUserSettings
     :model/TaskHistory
     :model/TaskRun

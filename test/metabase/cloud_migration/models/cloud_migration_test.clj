@@ -346,6 +346,7 @@
            :model/MetabotInstanceLimit
            :model/Sandbox
            :model/SegmentTest
+           :model/TableRemapping
            :model/Tenant
            :model/TestFixture
            :model/TestSuite

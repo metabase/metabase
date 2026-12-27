@@ -6697,3 +6697,37 @@
         (is (< old-id (t2/insert-returning-pk! :table_remapping
                                                (assoc row :from_table_name "reviews" :to_table_name "reviews")))))
       (t2/delete! :metabase_database :id db-id))))
+
+(deftest table-remapping-test
+  (impl/test-migrations ["k63exl" "xbt49o"] [migrate!]
+    (let [db-id   (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                               :engine     "h2"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]
+                                                               :details    "{}"})
+          user-id (t2/insert-returning-pk! :core_user {:email       (mt/random-email)
+                                                       :first_name  "Remapping"
+                                                       :last_name   "Creator"
+                                                       :password    (str (random-uuid))
+                                                       :date_joined [:now]
+                                                       :entity_id   (u/generate-nano-id)})
+          row     {:database_id     db-id
+                   :from_schema     "public"
+                   :from_table_name "orders"
+                   :to_schema       "dev"
+                   :to_table_name   "orders"}]
+      (migrate!)
+      (let [new-id (t2/insert-returning-pk! :table_remapping (assoc row :creator_id user-id))]
+        (testing "a table has one remapping in each worktree"
+          (is (thrown? Exception (t2/insert! :table_remapping (assoc row :to_table_name "orders_2"))))
+          (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch     "feature"
+                                                                            :is_default false
+                                                                            :created_at [:now]
+                                                                            :updated_at [:now]})]
+            (is (= 1 (t2/insert! :table_remapping (assoc row :worktree_id worktree-id))))
+            (t2/delete! :remote_sync_worktree :id worktree-id)
+            (is (= [new-id] (t2/select-pks-vec :table_remapping)))))
+        (testing "a remapping outlives its creator"
+          (t2/delete! :core_user :id user-id)
+          (is (=? {:creator_id nil, :worktree_id 1} (t2/select-one :table_remapping :id new-id)))))
+      (t2/delete! :metabase_database :id db-id))))
