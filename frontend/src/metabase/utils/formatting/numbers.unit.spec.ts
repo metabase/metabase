@@ -203,6 +203,28 @@ describe("formatNumber", () => {
   });
 
   describe("in compact mode", () => {
+    it("reuses compact formatters across values with the same precision", () => {
+      const options = { compact: true, decimals: 1 };
+      const currency = {
+        ...options,
+        number_style: "currency",
+        currency: "USD",
+      };
+      expect(formatNumber(1234, currency)).toBe("$1.2k");
+      expect(formatNumber(1234, { ...options, decimals: 0 })).toBe("1k");
+
+      const numberFormat = jest.spyOn(Intl, "NumberFormat");
+      try {
+        for (let i = 1; i <= 200; i++) {
+          expect(formatNumber(i * 1000, options)).toBe(`${i}.0k`);
+        }
+        expect(formatNumber(1_500_000, currency)).toBe("$1.5M");
+        expect(numberFormat).not.toHaveBeenCalled();
+      } finally {
+        numberFormat.mockRestore();
+      }
+    });
+
     it("should format 0 as 0", () => {
       expect(formatNumber(0, { compact: true })).toEqual("0");
     });
