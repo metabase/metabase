@@ -19,6 +19,7 @@ import {
   PLUGIN_DATABASE_REPLICATION,
   PLUGIN_DB_ROUTING,
   PLUGIN_TABLE_EDITING,
+  PLUGIN_TRANSFORM_TABLE_REMAPPING,
   PLUGIN_WORKSPACES,
   PLUGIN_WRITABLE_CONNECTION,
 } from "metabase/plugins";
@@ -145,6 +146,12 @@ function DatabaseEditAppInner({
                       />
 
                       <PLUGIN_WORKSPACES.WorkspaceDatabaseSection
+                        database={database}
+                        settingsAvailable={settingsAvailable?.settings}
+                        updateDatabase={updateDatabase}
+                      />
+
+                      <PLUGIN_TRANSFORM_TABLE_REMAPPING.DatabaseSection
                         database={database}
                         settingsAvailable={settingsAvailable?.settings}
                         updateDatabase={updateDatabase}

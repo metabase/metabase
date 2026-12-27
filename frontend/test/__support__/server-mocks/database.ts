@@ -366,10 +366,20 @@ export function setupDatabaseDismissSpinnerEndpoint(db: Database) {
 
 export function setupListSyncableDatabaseSchemasEndpoint(
   databaseId: DatabaseId,
-  schemaNames: SchemaName[],
+  schemaNames: SchemaName[] | Promise<SchemaName[]>,
 ) {
   fetchMock.get(
     `path:/api/database/${databaseId}/syncable_schemas`,
     schemaNames,
   );
+}
+
+export function setupListSyncableDatabaseSchemasEndpointError(
+  databaseId: DatabaseId,
+  message: string,
+) {
+  fetchMock.get(`path:/api/database/${databaseId}/syncable_schemas`, {
+    status: 500,
+    body: { message },
+  });
 }

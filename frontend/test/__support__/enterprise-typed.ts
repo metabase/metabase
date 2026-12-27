@@ -32,6 +32,7 @@ export const ENTERPRISE_PLUGIN_NAME_MAPPING = {
   shared: "metabase-enterprise/shared",
   transforms: "metabase-enterprise/transforms",
   "transforms-python": "metabase-enterprise/transforms-python",
+  "transform-table-remapping": "metabase-enterprise/transform-table-remapping",
   "data-testing": "metabase-enterprise/data-testing",
   remote_sync: "metabase-enterprise/remote_sync",
   public: "metabase-enterprise/public",
