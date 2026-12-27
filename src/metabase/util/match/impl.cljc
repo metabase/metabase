@@ -11,19 +11,14 @@
     m
     (update-in m ks f)))
 
-(defn sequential!
-  "Return nil if `obj` is not a sequential collection (vector, list, seq), otherwise return `obj` unchanged.
-  A sequential value that isn't a collection, such as an eduction, gives nil."
+(defmacro sequential!
+  "Return nil if `obj` is not a sequential collection (vector, list, seq), otherwise return `obj` unchanged. A macro for
+  performance reasons."
   [obj]
-  (when (and (coll? obj) (sequential? obj)) obj))
-
-(defn walkable?
-  "Return true if a match walk looks inside `x`: a collection or an eduction."
-  ;; Inlined in Clojure, since it runs on every value a walk visits. An eduction is the one sequential value in core
-  ;; that isn't a collection, and a check for its class is cheaper on a keyword or a string than `sequential?`.
-  #?(:clj {:inline (fn [x] `(let [x# ~x] (or (coll? x#) (instance? clojure.core.Eduction x#))))})
-  [x]
-  (or (coll? x) (instance? #?(:clj clojure.core.Eduction :cljs Eduction) x)))
+  (if (symbol? obj)
+    #?(:clj `(when (instance? clojure.lang.Sequential ~obj) ~obj)
+       :cljs `(if (sequential? ~obj) ~obj))
+    `(let [obj# ~obj] (sequential! obj#))))
 
 (defn drop-rest
   "Return the elements of a sequential `coll` after the first `n`, for the `& rest` part of a vector pattern. Vectors
@@ -38,15 +33,15 @@
   [obj]
   (when (map? obj) obj))
 
-(defn count=
-  "Return true if collection `coll` has precisely `cnt` elements in it."
+(defmacro count=
+  "Return true if collection `coll` has precisely `cnt` elements in it. A macro for performance reasons."
   [coll cnt]
-  (= (count coll) cnt))
+  `(= (clojure.lang.RT/count ~coll) ~cnt))
 
-(defn count>=
-  "Return true if collection `coll` has `cnt` elements or more."
+(defmacro count>=
+  "Return true if collection `coll` has `cnt` elements or more.  A macro for performance reasons."
   [coll cnt]
-  (>= (count coll) cnt))
+  `(>= (clojure.lang.RT/count ~coll) ~cnt))
 
 (defn wrap-nil
   "If `value` is nil, return `::wrapped-nil`, otherwise return `value`."
@@ -73,21 +68,26 @@
       (when-some [match (match-fn v (maybe-add-to-parents clause-parents k))]
         (reduced match)))))
 
-(defn match-one-in-collection
+(defmacro match-one-in-collection
   "Internal impl for `match-one`. If `form` is a collection or an eduction, call `match-fn` to recursively look for
   matches in it.
   `clause-parents` is a sequence of keywords naming the parent top-level keys and clauses of the match."
   [match-fn form clause-parents]
-  {:pre [(fn? match-fn)]}
-  (cond
-    ;; This check comes first because most values in a query are keywords, strings and numbers.
-    (not (walkable? form))
-    nil
+  (if (symbol? form)
+    ;; This check comes first and inlined outside because most values in a query are scalars. Not invoking the
+    ;; function on them saves quite a bit of time on dispach.
+    `(when (instance? clojure.lang.IPersistentCollection ~form)
+       (match-one-in-collection* ~match-fn ~form ~clause-parents))
+    `(let [form# ~form] (match-one-in-collection form#))))
 
-    (map? form)
+(defn match-one-in-collection*
+  "See [[match-one-in-collection]]."
+  [match-fn form clause-parents]
+  (cond
+    (instance? clojure.lang.IPersistentMap form)
     (perf/kv-reduce (match-kv-fn match-fn clause-parents) nil form)
 
-    (sequential? form)
+    (instance? clojure.lang.Sequential form)
     (let [fst     (first form)
           parents (maybe-add-to-parents clause-parents (when (keyword? fst) fst))]
       (reduce (fn [_ v]

@@ -70,34 +70,6 @@
     :else
     (throw (ex-info "Invalid pattern" {:pattern pattern}))))
 
-(defn- colls-only-pattern?
-  "Return true if `pattern` can only match a map or a sequential collection."
-  [pattern]
-  (let [{:keys [clauses] :as parsed} (parse-pattern pattern)]
-    ;; Only the length check of a vector pattern and the key checks of a map pattern reject other values, so `[]`,
-    ;; `[& rest]` and `{}` match anything and don't count.
-    (case (:type parsed)
-      :vector (boolean (seq (:parts parsed)))
-      :map    (boolean (seq (:map parsed)))
-      :and    (boolean (some colls-only-pattern? clauses))
-      :or     (every? colls-only-pattern? clauses)
-      false)))
-
-(defn- colls-only-clauses?
-  "Return true if no pattern in `pairs` can match anything but a collection."
-  [pairs]
-  (every? (comp colls-only-pattern? first) pairs))
-
-(defn- skip-non-colls
-  "Wrap `step`, the code a walk runs on each value `&match`, so it returns `skipped` for a value that
-  [[metabase.util.match.impl/walkable?]] rejects, when `colls-only?` is true."
-  [colls-only? step skipped]
-  ;; When no pattern can match anything but a collection, map keys and the keywords, strings and numbers in clauses
-  ;; can't match, so the walk skips them without calling the match function.
-  (if colls-only?
-    `(if (metabase.util.match.impl/walkable? ~'&match) ~step ~skipped)
-    step))
-
 (declare process-clauses)
 
 (defn- strip-meta [expr]
@@ -138,7 +110,7 @@
                            (process-pattern v (list `get s k) bindings conditions false))))
                    (:map parsed)))
       :or (let [or-clauses (:clauses parsed)
-                new-body (process-clauses (mapv vector (:clauses parsed) (repeat (count or-clauses) @return)) value nil)]
+                new-body (process-clauses (mapv vector (:clauses parsed) (repeat (count or-clauses) @return)) value)]
             (vreset! return (with-meta new-body {:nil-wrapped true})))
       :and (let [and-clauses (:clauses parsed)]
              (run! (fn [and-clause] (process-pattern and-clause value bindings conditions return)) and-clauses))
@@ -183,12 +155,11 @@
                                                        ;; Ensure that variable for common condition is already bound.
                                                        (seq-contains? (map first common-bindings)
                                                                       (:depends-on (meta condition)))))
-                                  (first conditions))
-        clear-bindings-meta #(strip-meta (mapv (fn [[s v]] [s (strip-meta v)]) %))]
-    {:common-bindings (clear-bindings-meta common-bindings)
-     :common-conditions (mapv strip-meta common-conditions)
+                                  (first conditions))]
+    {:common-bindings common-bindings
+     :common-conditions common-conditions
      :all-bindings (mapv (fn [bindings]
-                           (clear-bindings-meta (remove #(seq-contains? common-bindings %) bindings)))
+                           (remove #(seq-contains? common-bindings %) bindings))
                          bindings)
      :all-conditions (->> conditions
                           (mapv (fn [conditions]
@@ -216,41 +187,46 @@
     `(metabase.util.match.impl/wrap-nil ~expr)))
 
 (defn- expand-or-some [args]
-  (case (count args)
-    0 nil
-    1 (first args)
-    `(let [a# ~(first args)] (if (some? a#) a# ~(expand-or-some (rest args))))))
+  (cond (empty? args) nil
+        (or (= (count args) 1) (= (rest args) [nil])) (first args)
+        :else `(let [a# ~(first args)]
+                 (if (nil? a#) ~(expand-or-some (rest args)) a#))))
+
+(defn- expand-let [bindings body-1]
+  (if (empty? bindings) body-1 `(let ~(vec bindings) ~body-1)))
 
 (defn- emit-clause [{:keys [common-bindings common-conditions all-bindings all-conditions]}
-                    returns value-sym value-binding]
-  (let [same-return? (and (apply = returns)
+                    returns value-sym]
+  (let [vector-check-bind? #(and (= (first %) value-sym) (:vector-check (meta %)))
+        same-return? (and (apply = returns)
                           ;; Only allow extracting same result if there are no individual bindings in branches.
                           (every? empty? all-bindings))
-        ;; If all clauses check for a sequential collection, hoist the check into the let binding.
-        common-vector-check? (some #(and (= % value-sym) (:vector-check (meta %))) common-bindings)
-        common-bindings (remove #(and (= % value-sym) (:vector-check (meta %))) common-bindings)
-        value-binding (if common-vector-check?
-                        `(metabase.util.match.impl/sequential! ~(or value-binding value-sym))
-                        value-binding)]
-    `(let [~@(when (and (some? value-binding) (not= value-sym value-binding))
-               [value-sym value-binding])
-           ~@(mapcat identity common-bindings)]
-       ~(expand-conditions
-         `and common-conditions
-         (if (and same-return? (> (count returns) 1))
-           `(when (or ~@(mapv (fn [bindings conditions]
-                                (expand-bindings bindings (expand-conditions `and conditions true true)))
-                              all-bindings all-conditions))
-              ~(maybe-wrap-nil (first returns)))
-           (expand-or-some
-            (mapv (fn [bindings conditions return-expr]
-                    (expand-bindings bindings (expand-conditions `and conditions (maybe-wrap-nil return-expr))))
-                  all-bindings all-conditions returns)))))))
+        ;; If all clauses check for a sequential collection, hoist the check outside.
+        common-vector-check? (some vector-check-bind? common-bindings)
+        common-bindings (remove vector-check-bind? common-bindings)
+        body (expand-let
+              (mapcat identity common-bindings)
+              (expand-conditions
+               `and (mapv strip-meta common-conditions)
+               (if (and same-return? (> (count returns) 1))
+                 `(when (or ~@(mapv (fn [bindings conditions]
+                                      (expand-bindings bindings (expand-conditions
+                                                                 `and (mapv strip-meta common-conditions) true true)))
+                                    all-bindings all-conditions))
+                    ~(maybe-wrap-nil (first returns)))
+                 (expand-or-some
+                  (mapv (fn [bindings conditions return-expr]
+                          (expand-bindings bindings (expand-conditions `and conditions (maybe-wrap-nil return-expr))))
+                        all-bindings all-conditions returns)))))]
+    (if common-vector-check?
+      `(when #?(:clj (instance? clojure.lang.Sequential ~value-sym)
+                :cljs (sequential ~value-sym)) ~body)
+      body)))
 
-(defn- process-clauses [clauses value-sym value-binding]
+(defn- process-clauses [clauses value-sym]
   (let [processed (mapv #(process-clause % value-sym) clauses)
         collected (collect-common (map :bindings processed) (map :conditions processed))]
-    (emit-clause collected (mapv :return processed) value-sym value-binding)))
+    (emit-clause collected (mapv :return processed) value-sym)))
 
 (defn- contains-symbol? [form sym]
   (let [found (volatile! false)]
@@ -277,26 +253,23 @@
                           [pairs nil])
         ;; match-one is always recursive unless there is a default clause
         recursive? (not has-default?)
-        colls-only? (and recursive? (colls-only-clauses? pairs))
         ;; Search for &recur and &parents usage in clauses.
         contains-&recur? (contains-symbol? pairs '&recur)
         contains-&parents? (contains-symbol? pairs '&parents)
         pairs (rewrite-&recur pairs)
-        ;; Wrap explicit nil values.
-        value (if (nil? value) `(identity nil) value)
-        value-binding (when-not (or recursive? contains-&recur?) value)
-        body `(metabase.util.match.impl/unwrap-nil
-               ~(expand-or-some
-                 (cond-> [(process-clauses pairs '&match value-binding)]
-                   (some? default) (conj default)
-                   recursive? (conj `(metabase.util.match.impl/match-one-in-collection ~'&recur ~'&match ~'&parents)))))]
-    (if (or recursive? contains-&recur?)
-      `((fn ~'&recur [~'&match ~'&parents]
-          ~(skip-non-colls colls-only? body nil))
-        ~value
-        ;; Only set &parents to [] if user code uses &parents, otherwise keep it `nil` to avoid unnecessary updates.
-        ~(when contains-&parents? []))
-      body)))
+        body (expand-or-some (conj [(process-clauses pairs '&match)]
+                                   (if recursive?
+                                     '(metabase.util.match.impl/match-one-in-collection &recur &match &parents)
+                                     default)))]
+    `(metabase.util.match.impl/unwrap-nil
+      ~(if (or recursive? contains-&recur?)
+         `((fn ~'&recur [~'&match ~'&parents]
+             ~body)
+           ~value
+           ;; Only set &parents to [] if user code uses &parents, otherwise keep it `nil` to avoid unnecessary updates.
+           ~(when contains-&parents? []))
+         `(let [~'&match ~value]
+            ~body)))))
 
 (defmacro match-one
   "Pattern matching macro, simplified version of [[clojure.core.match]].
@@ -323,10 +296,10 @@
   - vector - binds positional values inside a sequential collection (vector, list or seq) against other patterns. Can
              have & to bind remaining elements: a vector for vectors, and the remaining seq for lists and seqs.
              Matching a list or a seq is slower than a vector, because `nth` and `count` walk it.
-  - map - binds associative values inside a map against other patterns. Special symbols can be used as patterns:
-          `&truthy` - matches if the map contains any truthy value for the key
-          `_` - matches if the map contains any value (including `nil`) for the key, but not if key is missing
-          In all other cases, the pattern will attempt to match only if the map contains the key.
+  - map - binds associative values inside a map against other patterns. The pattern matches if the map contains all
+          the keys listed in the pattern and their values match. Special symbols can be used as patterns:
+          `&truthy` - matches if the map contains any truthy value for the key, without binding it.
+          `_` - matches if the map contains any value (including `nil`) for the key.
   - (:or clause1 clause2 ...) - special syntax for grouping several alternative conditions that share the same
                                 return expression.
   - (:and pattern1 pattern2 ...) - special syntax for providing multiple restictions on the same match. E.g., you can
@@ -371,12 +344,12 @@
 
     ;; returns [:div :a :href]
     (match-one [:div [:a {:href \"hello\"}]]
-      string? &parents)
+      #'string? &parents)
 
     ;; find innermost :div
     (match-one [:div [:div [:div \"hello\"]]]
-      [:div (nested :guard vector?)] (&recur nested)
-      [:div & _]                     &match)
+      [:div #'vector?] (&recur nested)
+      [:div & _]       &match)
     ; -> [:div \"hello\"]"
   [value & clauses]
   (match-one* value clauses))
@@ -399,36 +372,33 @@
         contains-&recur? (contains-symbol? pairs '&recur)
         contains-&parents? (contains-symbol? pairs '&parents)
         pairs (rewrite-&recur pairs)
-        ;; Wrap explicit nil values.
-        value (if (nil? value) `(identity nil) value)
-        value-binding (when-not (or recursive? contains-&recur?) value)
         acc (gensym "acc_")
+        ;; Default makes little sense for match-many and especially for match-all, but we still support it.
         result-expr (expand-or-some
-                     (cond-> [(process-clauses pairs '&match value-binding)]
-                       (some? default) (conj default)))
-        step (if all?
-               `(do (when-some [result# ~result-expr]
-                      ;; See note below. For [[match-all]] it makes less sense because we always continue the
-                      ;; recursion anyway, but we still don't want to collect nils.
-                      (some->> (metabase.util.match.impl/unwrap-nil result#) (vswap! ~acc conj)))
-                    (metabase.util.match.impl/match-one-in-collection ~'&recur ~'&match ~'&parents))
-               `(if-some [result# ~result-expr]
-                  ;; Important: a clause may return `nil` to stop further recursive search, yet we don't want that
-                  ;; nil to wind up in results.
-                  (do (some->> (metabase.util.match.impl/unwrap-nil result#) (vswap! ~acc conj))
-                      nil)
-                  (metabase.util.match.impl/match-one-in-collection ~'&recur ~'&match ~'&parents)))]
+                     (cond-> [(process-clauses pairs '&match)]
+                       (some? default) (conj default)))]
     `(let [~acc (volatile! [])]
        ((fn ~'&recur [~'&match ~'&parents]
           ;; When all? is true, always recur down regardless if the current level matched. Otherwise, stop at the
           ;; first matched level.
-          ~(skip-non-colls colls-only? step nil))
+          ~(if all?
+             `(do (when-some [result# ~result-expr]
+                    ;; See note below. For [[match-all]] it makes less sense because we always continue the
+                    ;; recursion anyway, but we still don't want to collect nils.
+                    (some->> (metabase.util.match.impl/unwrap-nil result#) (vswap! ~acc conj)))
+                  (metabase.util.match.impl/match-one-in-collection ~'&recur ~'&match ~'&parents))
+             `(if-some [result# ~result-expr]
+                ;; Important: a clause may return `nil` to stop further recursive search, yet we don't want that
+                ;; nil to wind up in results.
+                (do (some->> (metabase.util.match.impl/unwrap-nil result#) (vswap! ~acc conj))
+                    nil)
+                (metabase.util.match.impl/match-one-in-collection ~'&recur ~'&match ~'&parents))))
         ~value
         ~(when contains-&parents? []))
        (perf/not-empty @~acc))))
 
 (defmacro match-many
-  "Pattern matching macro, returns multiple things that match one of the `clauses` inside `value. See `match-one` for
+  "Pattern matching macro, returns multiple things that match one of the `clauses` inside `value`. See `match-one` for
   pattern and return expression syntax.
 
   There are several important characteristics that make `match-many` behavior semantically different from `match-one`:
