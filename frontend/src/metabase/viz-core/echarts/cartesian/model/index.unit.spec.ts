@@ -3,6 +3,7 @@ import {
   createMockCard,
   createMockColumn,
   createMockDatasetData,
+  createMockInsight,
   createMockVisualizationSettings,
 } from "metabase-types/api/mocks";
 
@@ -284,5 +285,78 @@ describe("goal formatting on a normalized stacked chart", () => {
     );
 
     expect(model.leftAxisModel?.formatGoal(50)).toBe("50%");
+  });
+});
+
+describe("trend lines", () => {
+  it("fits and evaluates client-aggregated trend lines in matching time coordinates for non-UTC hourly series (metabase#89153)", () => {
+    const hourCol = createMockColumn({
+      name: "CREATED_AT",
+      base_type: "type/DateTimeWithLocalTZ",
+      effective_type: "type/DateTimeWithLocalTZ",
+      unit: "hour",
+    });
+    const categoryCol = createMockColumn({
+      name: "CATEGORY",
+      base_type: "type/Text",
+    });
+    const countCol = createMockColumn({
+      name: "count",
+      base_type: "type/Integer",
+      semantic_type: "type/Quantity",
+    });
+
+    const h1 = "2024-01-01T00:00:00+05:30";
+    const h2 = "2024-01-01T01:00:00+05:30";
+    const h3 = "2024-01-01T02:00:00+05:30";
+
+    const model = getCartesianChartModel(
+      [
+        {
+          card: createMockCard({ id: 1, display: "line" }),
+          data: createMockDatasetData({
+            results_timezone: "Asia/Kolkata",
+            cols: [hourCol, categoryCol, countCol],
+            rows: [
+              [h1, "A", 10],
+              [h1, "B", 10],
+              [h2, "A", 20],
+              [h2, "B", 20],
+              [h3, "A", 30],
+              [h3, "B", 30],
+            ],
+            insights: [
+              createMockInsight({ col: "count", slope: 1, offset: 0 }),
+            ],
+          }),
+        },
+      ],
+      createMockVisualizationSettings({
+        "graph.dimensions": ["CREATED_AT"],
+        "graph.metrics": ["count"],
+        "graph.x_axis.scale": "timeseries",
+        "graph.y_axis.scale": "linear",
+        "graph.y_axis.auto_range": true,
+        "graph.show_trendline": true,
+        column: (column: DatasetColumn) => ({ column }),
+        series: () => ({ display: "line" }),
+      }),
+      [],
+      {
+        getColor: (name) => name,
+        measureText: () => 10,
+        measureTextHeight: () => 10,
+        fontFamily: "",
+        theme: DEFAULT_VISUALIZATION_THEME,
+      },
+    );
+
+    const trendValues = model.trendLinesModel?.dataset.map(
+      (datum) => datum["1:count_trend"],
+    );
+
+    expect(trendValues?.[0]).toBeCloseTo(20, 3);
+    expect(trendValues?.[1]).toBeCloseTo(40, 3);
+    expect(trendValues?.[2]).toBeCloseTo(60, 3);
   });
 });

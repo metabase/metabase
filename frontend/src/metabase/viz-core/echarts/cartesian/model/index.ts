@@ -248,6 +248,8 @@ export const getCartesianChartModel = (
     settings,
     stackModels,
     renderingContext,
+    cardsColumns,
+    dataset,
   );
 
   return {
