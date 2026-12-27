@@ -4,15 +4,16 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.metadata :as qp.metadata]
    [metabase.query-processor.middleware.cache :as cache]
-   [metabase.query-processor.middleware.persistence :as persistence]
    [metabase.query-processor.test :as qp]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.test :as mt]
    [metabase.warehouse-schema.metadata-from-qp :as metadata-from-qp]
    [metabase.warehouse-schema.models.field-values :as field-values]
@@ -21,8 +22,10 @@
 (set! *warn-on-reflection* true)
 
 (use-fixtures :each (fn [thunk]
-                      (mt/with-additional-premium-features #{:table-remapping}
-                        (thunk))))
+                      (worktree.tu/with-worktree [worktree-id]
+                        (mt/with-additional-premium-features #{:table-remapping}
+                          (mdb/with-worktree-scope worktree-id
+                            (thunk))))))
 
 (defn- remapping
   "A row that remaps the test Table `from` to the test Table `to`."
@@ -68,24 +71,15 @@
 
 (deftest ^:synchronized feature-is-required-test
   (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
-    (mt/with-premium-features #{}
+    (mt/with-premium-features #{:remote-sync}
       (is (= [[100]] (row-count (native-count-query :venues)))))))
-
-(deftest ^:synchronized callers-can-read-the-original-test
-  (testing "the table editing page asks for the rows of the table that it edits"
-    (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
-      (are [rows middleware] (=? {:data {:rows rows}}
-                                 (mt/user-http-request :crowberto :post 202 "dataset"
-                                                       (assoc (native-count-query :venues) :middleware middleware)))
-        [[75]]  {}
-        [[100]] {:skip-table-remapping? true}))))
 
 (deftest ^:synchronized written-sql-is-kept-test
   (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
     (let [query (lib/aggregate (venues-query) (lib/count))]
       (is (str/includes? (get-in (mt/with-test-user :crowberto (qp/process-query query)) [:data :native_form :query])
                          "VENUES"))
-      (testing "transforms run what the compiler returns, so they read the original"
+      (testing "the compiler returns the SQL as written"
         (is (str/includes? (:query (qp.compile/compile query)) "VENUES"))))))
 
 (deftest ^:synchronized result-metadata-describes-replacement-test
@@ -106,15 +100,24 @@
                           (qp/process-query (lib/native-query (mt/metadata-provider) "SELECT FROM WHERE (("))))))
 
 (deftest ^:synchronized worktrees-have-their-own-remappings-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mdb/with-worktree-scope worktree-id
-      (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
-        (is (= [[75]] (row-count (native-count-query :venues))))
-        (mdb/with-default-worktree-scope
-          (is (= [[100]] (row-count (native-count-query :venues)))))))
-    (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
-      (mdb/with-worktree-scope worktree-id
+  (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)
+                 :model/RemoteSyncWorktree {other-worktree-id :id} {:branch "other-branch"}]
+    (is (= [[75]] (row-count (native-count-query :venues))))
+    (testing "other worktrees and the default one read the original"
+      (mdb/with-worktree-scope other-worktree-id
+        (is (= [[100]] (row-count (native-count-query :venues)))))
+      (mdb/with-default-worktree-scope
         (is (= [[100]] (row-count (native-count-query :venues))))))))
+
+(deftest ^:synchronized default-worktree-looks-up-no-remappings-test
+  (let [database-id (mt/id)
+        lookups     (fn []
+                      (events.tu/statement-count!
+                       #(do (table-remapping/remap-sql database-id "SELECT 1")
+                            (table-remapping/remapped-database? database-id)
+                            (table-remapping/cache-key database-id))))]
+    (is (pos? (lookups)))
+    (is (zero? (mdb/with-default-worktree-scope (lookups))))))
 
 (deftest ^:synchronized table-metadata-comes-from-original-test
   (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
@@ -143,10 +146,3 @@
         (t2/update! :model/TableRemapping :id id {:to_table_name "USERS"})
         (is (distinct? original remapped (cache-hash)))))
     (is (= original (cache-hash)))))
-
-(deftest ^:synchronized persisted-models-are-not-read-test
-  (let [query (assoc (venues-query) :persisted-info/native "SELECT 1")]
-    (is (= query (persistence/substitute-persisted-query query)))
-    (mt/with-temp [:model/TableRemapping _ (remapping :venues :categories)]
-      (is (= (assoc (venues-query) :qp/skip-persisted-cache true)
-             (persistence/substitute-persisted-query query))))))

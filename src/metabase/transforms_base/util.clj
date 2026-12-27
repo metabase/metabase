@@ -513,8 +513,7 @@
                   base-query        (lib/query metadata-provider table-metadata)
                   filtered-query    (if lo (lib/filter base-query (lib/> column lo)) base-query)
                   query             (-> (lib/aggregate (lib/append-stage filtered-query) (lib/max column))
-                                        (lib/aggregate (lib/count))
-                                        (assoc-in [:middleware :skip-table-remapping?] true))
+                                        (lib/aggregate (lib/count)))
                   query-result      (qp/process-query query)
                   [mv cv]           (first (get-in query-result [:data :rows]))
                   cv                (some-> cv long)]

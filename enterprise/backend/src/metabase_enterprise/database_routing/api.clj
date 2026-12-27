@@ -134,7 +134,7 @@
     (api/check-400 (not (:admin_details db)) "Cannot enable database routing for a database with an admin connection configured")
     (api/check-400 (not (database-routing.db/transform-exists-for-source-database? id)) "Cannot enable database routing for a database with transforms")
     (api/check-400 (not (workspaces/workspace-database-exists? id)) "Cannot enable database routing for a database used by a workspace")
-    (api/check-400 (not (table-remapping/remapped-database? id)) "Cannot enable database routing for a database with table remappings")
+    (api/check-400 (not (table-remapping/remapped-in-any-worktree? id)) "Cannot enable database routing for a database with table remappings")
     (setting/with-database db
       (api/check-400 (not (setting/get :persist-models-enabled)) "Cannot enable database routing for a database with model persistence enabled")
       (api/check-400 (not (setting/get :database-enable-actions)) "Cannot enable database routing for a database with actions enabled")

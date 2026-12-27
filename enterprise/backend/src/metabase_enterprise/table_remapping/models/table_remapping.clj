@@ -1,5 +1,6 @@
 (ns metabase-enterprise.table-remapping.models.table-remapping
-  "A table remapping: queries in a worktree read a replacement table in place of the original one."
+  "A table remapping: queries in a worktree read a replacement table in place of the original one. The default worktree
+  has none, so production content always reads the original tables."
   (:require
    [metabase-enterprise.table-remapping.db :as table-remapping.db]
    [metabase-enterprise.table-remapping.schema :as table-remapping.schema]
@@ -36,6 +37,7 @@
 
 (t2/define-before-insert :model/TableRemapping
   [remapping]
+  (app-db/check-non-default-worktree (tru "Tables can only be remapped in a worktree."))
   (-> remapping
       (update :from_schema str)
       (update :to_schema str)))

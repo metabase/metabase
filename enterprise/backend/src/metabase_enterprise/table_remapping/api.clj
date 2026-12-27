@@ -25,7 +25,8 @@
   (hydrate-remappings (table-remapping.db/table-remappings)))
 
 (api.macros/defendpoint :post "/" :- ::table-remapping.schema/table-remapping
-  "Create a table remapping. Its schemas are null for a database without schemas."
+  "Create a table remapping in the worktree of the request, which can't be the default one. Its schemas are null for a
+  database without schemas."
   [_route
    _query
    body :- [:map {:closed true}

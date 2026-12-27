@@ -6,6 +6,7 @@ import { EntityEmptyState } from "metabase/common/components/EntityEmptyState";
 import { NotFound } from "metabase/common/components/ErrorPages";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
 import {
@@ -25,6 +26,7 @@ import {
   canCreateTableRemappings,
 } from "../../selectors";
 
+import { DefaultWorktreeEmptyState } from "./DefaultWorktreeEmptyState";
 import { DeleteTableRemappingModal } from "./DeleteTableRemappingModal";
 import { NewTableRemappingModal } from "./NewTableRemappingModal";
 import { TableRemappingTable } from "./TableRemappingTable";
@@ -32,7 +34,24 @@ import { TableRemappingTable } from "./TableRemappingTable";
 export function TableRemappingListPage() {
   const canAccess = useSelector(canAccessTableRemappings);
 
-  return canAccess ? <TableRemappingList /> : <NotFound />;
+  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
+
+  if (!canAccess) {
+    return <NotFound />;
+  }
+
+  return isDefaultWorktree ? <DefaultWorktreePage /> : <TableRemappingList />;
+}
+
+function DefaultWorktreePage() {
+  return (
+    <PageContainer data-testid="table-remapping-list" gap={0}>
+      <TransformsHeader />
+      <Card withBorder p={0}>
+        <DefaultWorktreeEmptyState />
+      </Card>
+    </PageContainer>
+  );
 }
 
 function TableRemappingList() {

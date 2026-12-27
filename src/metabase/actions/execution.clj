@@ -369,12 +369,11 @@
               :action-id   (:id action)}
         result (model-persistence/with-persisted-substituion-disabled
                  (qp/process-query
-                  (-> (if-let [model-id (:model_id action)]
-                        (qp.card/query-for-card (actions.db/card model-id) prefetch-parameters nil nil)
-                        (pk-row-query arg-map pk-field-id))
-                      ;; the action writes to the table itself, so its form starts from the row there
-                      (assoc-in [:middleware :skip-table-remapping?] true)
-                      (qp/userland-query info))))
+                  (qp/userland-query
+                   (if-let [model-id (:model_id action)]
+                     (qp.card/query-for-card (actions.db/card model-id) prefetch-parameters nil nil)
+                     (pk-row-query arg-map pk-field-id))
+                   info)))
         exposed-param-ids (visible-parameter-ids action)]
     (m/filter-keys
      #(contains? exposed-param-ids %)
