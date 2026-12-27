@@ -75,7 +75,7 @@
       (with-settings! [worktree-id (remapping-settings)]
         (mt/with-temp [:model/Transform main (transform target "SELECT 1 AS n")]
           (run-transform! main))
-        (let [replacement (str "wt" worktree-id "__" (test-schema) "__" table-name)]
+        (let [replacement (#'transform-remapping/replacement-name driver/*driver* "test-branch" (test-schema) table-name)]
           (mdb/with-worktree-scope worktree-id
             (mt/with-temp [:model/Transform upstream   (transform target "SELECT 2 AS n")
                            :model/Transform downstream (transform downstream-target
@@ -311,16 +311,26 @@
 
 (deftest replacement-name-test
   (mt/test-drivers #{:h2 :postgres}
-    (let [replacement-name #(mdb/with-worktree-scope 3
-                              (#'transform-remapping/replacement-name driver/*driver* %1 %2 %3))]
-      (is (= "wt3__sales__orders" (replacement-name "sales" "orders" #{})))
-      (testing "a taken name gets a hash"
-        (is (re-matches #"wt3__a__b__c_[0-9a-f]+" (replacement-name "a" "b__c" #{"wt3__a__b__c"}))))
-      (testing "long names stay within the limit and apart"
-        (let [limit (driver/table-name-length-limit driver/*driver*)
-              names (for [end ["x" "y"]]
-                      (replacement-name "sales" (str (str/join (repeat limit "é")) end) #{}))]
-          (is (every? #(<= (count (.getBytes ^String % "UTF-8")) limit) names))
+    (let [replacement-name (partial #'transform-remapping/replacement-name driver/*driver*)
+          limit            (driver/table-name-length-limit driver/*driver*)
+          fits?            #(<= (count (.getBytes ^String % "UTF-8")) limit)]
+      (is (re-matches #"fix_order_totals_sales_orders_[0-9a-f]{8}"
+                      (replacement-name "Fix/order-totals" "sales" "orders")))
+      (testing "names that are the same without the hash stay apart"
+        (is (distinct? (replacement-name "a-b" "sales" "orders")
+                       (replacement-name "a_b" "sales" "orders")
+                       (replacement-name "a" "b_sales" "orders"))))
+      (testing "a long branch is shortened, and the table stays readable"
+        (let [names (for [end ["x" "y"]]
+                      (replacement-name (str (str/join (repeat limit "b")) end) "sales" "orders"))]
+          (is (every? fits? names))
+          (is (every? #(re-matches #"b+_sales_orders_[0-9a-f]{8}" %) names))
+          (is (apply distinct? names))))
+      (testing "long tables stay within the limit and apart"
+        (let [names (for [end ["x" "y"]]
+                      (replacement-name "dev" "sales" (str (str/join (repeat limit "é")) end)))]
+          (is (every? fits? names))
+          (is (every? #(str/starts-with? % "dev_sales_") names))
           (is (apply distinct? names)))))))
 
 (deftest settings-need-both-features-and-schemas-test

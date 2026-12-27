@@ -32,20 +32,28 @@
   [database-ids]
   (into #{} (comp (filter remapping-schema) (map :id)) (remote-sync.db/databases database-ids)))
 
+(def ^:private min-branch-bytes
+  "How much of the branch stays in a replacement name that is too long, however long the table name is."
+  10)
+
 (mu/defn- replacement-name :- :string
-  "The name of the replacement table: wt<worktree id>__<schema>__<table>. A name that is too long for `driver`, or
-  `taken?`, ends with a hash of `schema` and `table-name`, and is shortened to fit."
+  "The name of the replacement table: <branch>_<schema>_<table>_<hash>. It has the branch and not the worktree ID,
+  because instances that share a schema, as in CI, have the same IDs. The hash keeps names apart that are otherwise the
+  same, such as those of the branches `a-b` and `a_b`. When the name is too long for `driver`, the branch is shortened."
   [driver     :- :keyword
+   branch     :- :string
    schema     :- [:maybe :string]
-   table-name :- :string
-   taken?     :- ifn?]
-  (let [full-name (str "wt" (mdb/worktree-id) "__" schema "__" table-name)
-        max-bytes (or (driver/table-name-length-limit driver) Integer/MAX_VALUE)
-        suffix    (str "_" (Integer/toHexString (hash [schema table-name])))]
-    (if (and (<= (u/string-byte-count full-name) max-bytes)
-             (not (taken? full-name)))
-      full-name
-      (str (u/truncate-string-to-byte-count full-name (- max-bytes (count suffix))) suffix))))
+   table-name :- :string]
+  (let [hash-part    (format "_%08x" (hash [branch schema table-name]))
+        table-part   (str "_" schema "_" table-name)
+        max-bytes    (- (or (driver/table-name-length-limit driver) Integer/MAX_VALUE) (count hash-part))
+        branch-bytes (max min-branch-bytes (- max-bytes (u/string-byte-count table-part)))]
+    (-> (u/lower-case-en branch)
+        (str/replace #"[^\p{L}\p{N}]+" "_")
+        (u/truncate-string-to-byte-count branch-bytes)
+        (str table-part)
+        (u/truncate-string-to-byte-count max-bytes)
+        (str hash-part))))
 
 (defenterprise create-transform-remapping!
   "Remap a table to one in the `database-transform-remapping-schema` of its Database."
@@ -55,14 +63,13 @@
     (when-let [to-schema (some-> database remapping-schema)]
       ;; two transforms with the same target can run at once
       (cluster-lock/with-cluster-lock ::create-transform-remapping
-        (let [replacements (table-remapping.core/replacements [database-id])
-              taken        (into #{} (map (juxt :schema :name)) (vals replacements))]
-          (or (replacements [database-id schema table-name])
-              (let [to-name (replacement-name driver schema table-name #(contains? taken [to-schema %]))]
-                (table-remapping/create-table-remappings! [{:database_id     database-id
-                                                            :from_schema     schema
-                                                            :from_table_name table-name
-                                                            :to_schema       to-schema
-                                                            :to_table_name   to-name
-                                                            :creator_id      api/*current-user-id*}])
-                {:schema to-schema, :name to-name})))))))
+        (or ((table-remapping.core/replacements [database-id]) [database-id schema table-name])
+            (let [branch  (remote-sync.db/worktree-branch (mdb/worktree-id))
+                  to-name (replacement-name driver branch schema table-name)]
+              (table-remapping/create-table-remappings! [{:database_id     database-id
+                                                          :from_schema     schema
+                                                          :from_table_name table-name
+                                                          :to_schema       to-schema
+                                                          :to_table_name   to-name
+                                                          :creator_id      api/*current-user-id*}])
+              {:schema to-schema, :name to-name}))))))

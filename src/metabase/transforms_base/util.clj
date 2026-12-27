@@ -918,13 +918,14 @@
   nil)
 
 (mu/defn- physical-index-name :- [:maybe ::indexes.schema/index-name]
-  "The warehouse name of the index of `transform` called `index-name`. An index of a replacement table gets the
-  worktree in its name, because tables of several worktrees share a schema and some databases allow each name once per
+  "The warehouse name of the index of `transform` called `index-name`. An index of a replacement table gets a hash of
+  the table in its name, because tables of several worktrees share a schema and some databases allow each name once per
   schema."
-  [{:keys [remapped-target?]} :- ::transforms-base.schema/transform
-   index-name                 :- [:maybe ::indexes.schema/index-name]]
+  [{:keys [remapped-target? target]} :- ::transforms-base.schema/transform
+   index-name                        :- [:maybe ::indexes.schema/index-name]]
   (if (and remapped-target? index-name)
-    (driver.impl/truncate-alias (str "wt" (mdb/worktree-id) "_" index-name) indexes.schema/max-index-name-bytes)
+    (driver.impl/truncate-alias (str index-name "_" (Integer/toHexString (hash [(:schema target) (:name target)])))
+                                indexes.schema/max-index-name-bytes)
     index-name))
 
 (mu/defn physical-index :- ::indexes.schema/index-structured
