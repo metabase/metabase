@@ -147,9 +147,10 @@
             hsql           (build-union driver table fields)
             [sql & params] (sql.qp/format-honeysql driver hsql)
             result         (qp/process-query
-                            {:database db-id
-                             :type     :native
-                             :native   {:query sql, :params (vec params)}})
+                            {:database   db-id
+                             :type       :native
+                             :native     {:query sql, :params (vec params)}
+                             :middleware {:skip-transform-table-remapping? true}})
             rows           (-> result :data :rows)]
         (reduce (fn [acc [arm-idx value-str]]
                   ;; Arms are tagged by ordinal rather than by name: the name is warehouse-controlled and has no

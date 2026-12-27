@@ -409,7 +409,9 @@
           ;; 2026-11-20 50 after merging master's 48 into Dynamic goals (+1 visualization-settings, +1 dynamic-goals)
           ;; 2026-12-27 Bumped to 51 for enterprise/transform-table-remapping, which has the SQL rewriter that
           ;;            workspaces had
-          max-allowed-count 51]
+          ;; 2026-12-27 Bumped to 52 for transform-table-remapping, which can rewrite the SQL of a query just before
+          ;;            the driver runs it
+          max-allowed-count 52]
       (is (<= (count modules-triggering-drivers) max-allowed-count)
           (format "Too many modules trigger driver tests! Expected <= %d, got %d.
                    Modules triggering driver tests: %s

@@ -105,7 +105,7 @@
                                        (for [field pk-fields]
                                          (lib/= (lib.metadata/field mp (:id field))
                                                 (get row-pk (:name field)))))))))]
-        (->> query
+        (->> (assoc-in query [:middleware :skip-transform-table-remapping?] true)
              qp/userland-query-with-default-constraints
              qp/process-query
              :data

@@ -91,7 +91,8 @@
           (as-> $query (reduce lib/order-by $query order-by)))
         (lib/with-table-sample table-sample)
         (assoc :middleware {:format-rows?           false
-                            :skip-results-metadata? true})
+                            :skip-results-metadata? true
+                            :skip-transform-table-remapping?  true})
         (assoc-in [:info :context] :table-rows-sample)
         schema.metadata-queries/add-required-filters-if-needed)))
 

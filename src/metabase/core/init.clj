@@ -89,6 +89,7 @@
    [metabase.tiles.init]
    [metabase.timeline.init]
    [metabase.tracing.init]
+   [metabase.transform-table-remapping.init]
    [metabase.transforms-base.init]
    [metabase.transforms.init]
    [metabase.types.init]

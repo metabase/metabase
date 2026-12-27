@@ -89,6 +89,13 @@
   normally splices in. Set by callers that want the query's own columns and nothing else -- calculating a Card's
   result metadata, or fetching field values for a filter widget; default `false`."}
     [:maybe :boolean]]
+   [:skip-transform-table-remapping?
+    {:optional true
+     :description
+     "Whether to read the tables the query names and not their replacements, see
+  [[metabase.transform-table-remapping.core]]. Set by callers that need the original table: sync, field values, the
+  filter values of a field, actions and table editing; default `false`."}
+    [:maybe :boolean]]
    [:csv-include-bom?
     {:optional true
      :description

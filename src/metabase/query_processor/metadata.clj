@@ -17,6 +17,7 @@
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.util :as qp.util]
+   [metabase.transform-table-remapping.core :as transform-table-remapping]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -70,13 +71,16 @@
 (mu/defn- metadata-from-driver :- [:sequential :map]
   "Get metadata from the driver's implementation of [[metabase.driver/query-result-metadata]]. For JDBC-based drivers
   this returns metadata without actually running queries; the default implementation will run the query with `LIMIT 1`
-  to get results."
+  to get results. A query on a Database with remapped tables is always run, with any driver."
   [query           :- ::qp.schema/any-query
    current-user-id :- [:maybe ::lib.schema.id/user]]
   (let [query  (cond-> query
                  current-user-id (assoc-in [:info :executed-by] current-user-id))
         driver (driver.u/database->driver (:database query))]
-    (driver/query-result-metadata driver query)))
+    (if (transform-table-remapping/remapped-database? (:database query))
+      ;; tables are replaced only when a query runs, so describe the query by running it
+      ((get-method driver/query-result-metadata :default) driver query)
+      (driver/query-result-metadata driver query))))
 
 (mu/defn- add-extra-column-metadata :- :map
   [col           :- [:or ::lib.schema.metadata/column :metabase.legacy-mbql.schema/legacy-column-metadata]
@@ -117,8 +121,8 @@
   usually calculate result metadata based on what's returned by the final stage of the query. For native queries we
   call [[metabase.driver/native-query-result-metadata]], which defaults to actually running the query with a the
   equivalent of `LIMIT 1`, but some drivers such as `:sql-jdbc` offer optimized implementations that don't actually need
-  to run the query. In this case, `current-user-id` is used so we can associate that information with the query that is
-  run.
+  to run the query. A query on a Database with remapped tables is always run. When a query is run, `current-user-id` is
+  used so we can associate that information with it.
 
   Returns columns as Lib-style `kebab-case` column metadata; for legacy metadata you can use [[legacy-result-metadata]]
   instead."

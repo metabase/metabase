@@ -2,10 +2,39 @@
   "Table remapping: transforms write to a replacement of their target table, and queries read the replacement in place
   of the table they name."
   (:require
-   [metabase.premium-features.core :refer [defenterprise]]))
+   [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.transform-table-remapping.settings :as transform-table-remapping.settings]
+   [metabase.util.malli :as mu]))
+
+(mu/defn enabled? :- :boolean
+  "Whether table remapping is on, by the `transform-table-remapping-enabled` setting."
+  []
+  (transform-table-remapping.settings/transform-table-remapping-enabled))
+
+(defenterprise remap-sql
+  "`sql`, to run on the Database with `database-id`, with the remapped tables that it names replaced. Returns `sql` as
+  given when it is not a string or holds no name of a remapped table. Throws when it may name a remapped table and
+  can't be parsed, or when a table without a schema may be a remapped one. A table that the parser doesn't see, as in
+  `EXPLAIN`, keeps its name. OSS has no remappings."
+  metabase-enterprise.transform-table-remapping.core
+  [_database-id sql]
+  sql)
+
+(defenterprise remapped-database?
+  "Whether queries on the Database with `database-id` read a replacement for any of its tables. OSS has no remappings."
+  metabase-enterprise.transform-table-remapping.core
+  [_database-id]
+  false)
 
 (defenterprise remapped-in-any-worktree?
   "Whether any worktree remaps a table of the Database with `database-id`. OSS has no remappings."
   metabase-enterprise.transform-table-remapping.core
   [_database-id]
   false)
+
+(defenterprise cache-key
+  "The replacements that queries on the Database with `database-id` read, as JSON-encodable data, or nil when there are
+  none. OSS has no remappings."
+  metabase-enterprise.transform-table-remapping.core
+  [_database-id]
+  nil)

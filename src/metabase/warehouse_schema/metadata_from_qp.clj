@@ -40,6 +40,7 @@
          query       (-> (lib/query mp (lib.metadata/table mp table-id))
                          query-xform
                          (assoc-in [:middleware :disable-remaps?] true)
+                         (assoc-in [:middleware :skip-transform-table-remapping?] true)
                          schema.metadata-queries/add-required-filters-if-needed)]
      (binding [qp.i/*disable-qp-logging* true]
        (qp/process-query query rff)))))

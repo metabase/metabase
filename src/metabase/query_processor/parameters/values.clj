@@ -30,6 +30,7 @@
    ;; per-run cache of referenced card compiles, the same legacy usage as the impersonation lookups
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.util.persisted-cache :as qp.persistence]
+   [metabase.transform-table-remapping.core :as transform-table-remapping]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -225,14 +226,16 @@
   "Whether the current user may read directly from a persisted Model cache table. The cache holds the Model's full,
   unfiltered results as seen through the Database's own connection, so it must never be substituted for a user whose
   queries would otherwise be rewritten by sandboxing or connection impersonation, or routed to a Destination Database.
+  Nor is it used when queries on the Database read replacement tables, since the cache is built from the original ones.
   Substituting the cache here skips [[qp.compile/compile]] (and thus preprocessing) for the referenced Model entirely,
   so we cannot rely on the [[metabase.query-processor.middleware.persistence/substitute-persisted-query]] middleware
   to disable it for us."
   [database-id]
-  (not (and api/*current-user-id*
-            (or (perms/sandboxed-user-for-db? database-id)
-                (perms/impersonation-enforced-for-db? database-id)
-                (perms/routing-token-for-db database-id)))))
+  (not (or (and api/*current-user-id*
+                (or (perms/sandboxed-user-for-db? database-id)
+                    (perms/impersonation-enforced-for-db? database-id)
+                    (perms/routing-token-for-db database-id)))
+           (transform-table-remapping/remapped-database? database-id))))
 
 (defn- param-error-type
   "Return the error `:type` for the failure `e` while Metabase resolves a parameter.

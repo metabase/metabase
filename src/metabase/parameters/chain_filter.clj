@@ -665,7 +665,9 @@
   [field-id    :- ::lib.schema.id/field
    constraints :- [:maybe ::constraints]
    options     :- [:maybe ::options]]
-  (let [mbql-query (chain-filter-mbql-query field-id constraints options)]
+  (let [mbql-query (-> (chain-filter-mbql-query field-id constraints options)
+                       ;; the values can be stored as FieldValues, which come from the original table
+                       (assoc-in [:middleware :skip-transform-table-remapping?] true))]
     (try
       (let [query-limit (lib/current-limit mbql-query)
             ;; FIXME: this can OOM for text column if each value are too large. See #46411
@@ -906,7 +908,9 @@
   A column with no rows (or none the caller can see) answers with nils and a zero count, not an error."
   [field-id    :- ::lib.schema.id/field
    constraints :- [:maybe ::constraints]]
-  (let [mbql-query (chain-filter-range-mbql-query field-id constraints)]
+  (let [mbql-query (-> (chain-filter-range-mbql-query field-id constraints)
+                       ;; the range has to be that of the original table, which the listed values come from
+                       (assoc-in [:middleware :skip-transform-table-remapping?] true))]
     (try
       (let [[lo hi n] (first (:rows (:data (qp/process-query mbql-query))))]
         {:min lo :max hi :distinct-count (or n 0)})

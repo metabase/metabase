@@ -2590,6 +2590,7 @@
            sync.analyze
            system
            tracing
+           transform-table-remapping
            users
            util
            util.config
@@ -3361,8 +3362,8 @@
 
   transform-table-remapping
   {:team "Data Apps"
-   :api  #{metabase.transform-table-remapping.core}
-   :uses #{premium-features}}
+   :api  #{metabase.transform-table-remapping.core metabase.transform-table-remapping.init}
+   :uses #{premium-features settings util}}
 
   transforms
   {:team "Gadget"
@@ -5213,6 +5214,7 @@
            premium-features
            query-processor
            sql-tools
+           transform-table-remapping
            util}
    :model-imports #{:model/Database :model/Table}}
 

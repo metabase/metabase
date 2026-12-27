@@ -55,3 +55,9 @@
    (assoc properties :from_schema [:maybe ::schema-name])
    {:required [:database_id :from_schema :from_table_name :to_schema :to_table_name]
     :optional [:creator_id]}))
+
+(mr/def ::table-names
+  "The columns of a TransformTableRemapping that name its original and replacement tables."
+  (mu/map-of
+   properties
+   {:required [:from_schema :from_table_name :to_schema :to_table_name]}))
