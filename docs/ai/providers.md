@@ -128,6 +128,8 @@ Credentials:
 - **API key** (required). [Where do I find this?](https://openrouter.ai/keys) You can also set it with the environment variable `MB_LLM_OPENROUTER_API_KEY`.
 - **API base URL** (advanced). Defaults to `https://openrouter.ai/api`. You can also set it with the environment variable `MB_LLM_OPENROUTER_API_BASE_URL`.
 
+OpenRouter can send requests for the same model to different endpoints. For some models, such as Mistral 5 Flash, one of those endpoints keeps your prompts and may use them for training. Prompts can include your questions, table metadata, and query results. OpenRouter only uses these endpoints if your account allows providers that train on your data. To keep your prompts away from them, turn that off in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy). See [AI privacy](./privacy.md).
+
 ## Mistral
 
 - Provider key: `mistral`
