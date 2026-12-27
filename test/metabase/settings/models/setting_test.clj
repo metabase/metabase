@@ -6,6 +6,7 @@
    [environ.core :as env]
    [malli.core :as mc]
    [medley.core :as m]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.setting :as mdb.setting]
@@ -21,6 +22,7 @@
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.log :as log]
+   [metabase.util.string :as u.str]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
@@ -300,6 +302,85 @@
       (is (false? (test-setting-init-false)))
       (finally
         (setting/set! :test-setting-init-false nil)))))
+
+(defsetting test-setting-init-elsewhere
+  "Test setting - this only shows up in dev (initialized by another instance)"
+  :visibility :internal
+  :encryption :no
+  :init       (constantly "ours"))
+
+(deftest init-keeps-a-value-another-instance-stored-test
+  (testing "An :init setting that another instance initialized after this one loaded its cache keeps that value"
+    (setting/set! :test-setting-init-elsewhere nil)
+    (try
+      ;; another instance writes the row; this instance's cache doesn't see it until its next poll
+      (t2/insert! :model/Setting {:key "test-setting-init-elsewhere", :value "theirs"})
+      (is (nil? (get (setting.cache/cache) "test-setting-init-elsewhere")))
+      (is (= "theirs" (test-setting-init-elsewhere)))
+      (is (= "theirs" (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere")))
+      (finally
+        (setting/set! :test-setting-init-elsewhere nil)))))
+
+(def ^:private init-masked-calls (atom 0))
+
+(defsetting test-setting-init-masked
+  "Test setting - this only shows up in dev (an initialized secret whose getter masks it)"
+  :visibility :internal
+  :encryption :no
+  :init       (fn [] (swap! init-masked-calls inc) "ours")
+  :getter     (fn [] (some-> (setting/get-value-of-type :string :test-setting-init-masked) (u.str/mask 1))))
+
+(deftest init-returns-the-raw-value-another-instance-stored-test
+  (testing "The first read past a masking getter returns the stored value, not the masked one"
+    (setting/set! :test-setting-init-masked nil)
+    (try
+      (t2/insert! :model/Setting {:key "test-setting-init-masked", :value "their-secret"})
+      (let [unmasked #(setting/get-value-of-type :string :test-setting-init-masked)]
+        (is (= ["their-secret" "their-secret"] [(unmasked) (unmasked)])))
+      (is (not= "their-secret" (test-setting-init-masked)))
+      (finally
+        (setting/set! :test-setting-init-masked nil)))))
+
+(deftest init-waits-for-the-lock-test
+  (testing "An initializer waits for another instance that is initializing, and takes the value it stored"
+    (setting/set! :test-setting-init-masked nil)
+    (reset! init-masked-calls 0)
+    (try
+      (let [started (promise)
+            reader  (atom nil)]
+        ;; this thread stands for the other instance: it holds the lock while it stores its value
+        (cluster-lock/with-cluster-lock ::setting/init-setting
+          ;; a plain thread, which inherits no transaction
+          (reset! reader (let [result (promise)]
+                           (.start (Thread. ^Runnable (fn []
+                                                        (deliver started true)
+                                                        (deliver result
+                                                                 (try
+                                                                   (setting/get-value-of-type :string :test-setting-init-masked)
+                                                                   (catch Throwable e e))))))
+                           result))
+          (deref started 5000 ::timeout)
+          (is (= ::waiting (deref @reader 300 ::waiting)) "the reader waits while the lock is held")
+          (t2/insert! :model/Setting {:key "test-setting-init-masked", :value "theirs"}))
+        (is (= "theirs" (deref @reader 10000 ::timeout))))
+      (is (zero? @init-masked-calls) "its own initializer never ran")
+      (is (= "theirs" (t2/select-one-fn :value :model/Setting :key "test-setting-init-masked")))
+      (finally
+        (setting/set! :test-setting-init-masked nil)))))
+
+(deftest init-failure-leaves-no-value-in-the-cache-test
+  (testing "When the write of an initial value rolls back, the cache doesn't keep the value"
+    (setting/set! :test-setting-init-masked nil)
+    (try
+      (mt/with-dynamic-fn-redefs [setting.cache/update-settings-last-updated! (fn [] (throw (ex-info "marker" {})))]
+        (is (thrown-with-msg? Exception #"marker"
+                              (t2/with-transaction [_conn]
+                                (setting/get-value-of-type :string :test-setting-init-masked)))))
+      (is (= (t2/select-one-fn :value :model/Setting :key "test-setting-init-masked")
+             (get (do (setting.cache/restore-cache-if-needed! :force-check? true) (setting.cache/cache))
+                  "test-setting-init-masked")))
+      (finally
+        (setting/set! :test-setting-init-masked nil)))))
 
 (deftest init-with-audited-value-test
   (doseq [setting-k [:test-setting-init-audit-getter :test-setting-init-audit-raw-value]]

@@ -10,6 +10,7 @@
    [malli.core :as mc]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.app-db.setting :as mdb.setting]
@@ -638,8 +639,15 @@
 
 (defonce ^:private ^ReentrantLock init-lock (ReentrantLock.))
 
-(defn- init! [setting-definition-or-name]
-  (let [{:keys [init] :as setting} (resolve-setting setting-definition-or-name)]
+(declare get-raw-value)
+
+(defn- init!
+  "Initialize a setting that read no value, returning its raw value, as [[get-raw-value]] does."
+  [setting-definition-or-name]
+  (let [{:keys [init] :as setting} (resolve-setting setting-definition-or-name)
+        ;; the raw value, not the getter's: a custom getter may mask it, and the caller may be reading past the mask
+        read-stored                #(binding [*disable-init* true]
+                                      (get-raw-value setting))]
     (when init
       (when (not (app-db/db-is-set-up?))
         (throw (ex-info "Cannot initialize setting before the db is set up" {:setting setting})))
@@ -648,11 +656,28 @@
         (throw (ex-info "Unable to get initialization lock" {:setting setting-definition-or-name}))
         (try
           (u/or-with some?
-            ;; perhaps another process initialized this setting while we were waiting for the lock
-            (read-setting setting)
-            (when init
-              (when-some [init-value (init)]
-                (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true))))
+            ;; another thread may have initialized it while this one waited for the lock
+            (read-stored)
+            ;; another instance may have initialized it since this one loaded its cache, or be doing so now, and the
+            ;; write below would overwrite its value: under a lock every instance takes, read the app DB itself, and
+            ;; make a value only when it holds none.
+            ;; On MariaDB Galera the lock doesn't reach other nodes and the losing write fails as a deadlock, so retry
+            ;; it: the retry reads the app DB again, and finds the winner's value.
+            (try
+              (cluster-lock/with-cluster-lock {:lock ::init-setting, :retry-transient? true}
+                (if-some [stored (binding [config/*disable-setting-cache* true]
+                                   (read-stored))]
+                  (do
+                    ;; so later reads find it without coming back here
+                    (setting.cache/restore-cache!)
+                    stored)
+                  (when-some [init-value (init)]
+                    (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true))))
+              (catch Throwable e
+                ;; undo a write that rolled back in the cache too, and again if an outer transaction rolls back
+                (setting.cache/restore-cache!)
+                (setting.cache/reload-after-rollback!)
+                (throw e))))
           (finally
             (.unlock init-lock)))))))
 
