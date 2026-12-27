@@ -429,6 +429,7 @@
   "tableEditingApi:describeActionForm",
   "tableEditingApi:insertTableRows",
   "tableEditingApi:updateTableRows",
+  "tableRemappingApi:createTableRemapping",
   "taskApi:getTask",
   "taskApi:getTaskRun",
   "taskApi:getTasksInfo",

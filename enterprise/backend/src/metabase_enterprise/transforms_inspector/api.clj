@@ -139,6 +139,8 @@
               (let [result (qp/process-query
                             (-> query
                                 (update-in [:middleware :js-int-to-string?] (fnil identity true))
+                                ;; a transform reads and writes the tables it names
+                                (assoc-in [:middleware :skip-table-remapping?] true)
                                 (assoc :constraints (qp.constraints/default-query-constraints))
                                 (update :info merge info)
                                 qp/userland-query)

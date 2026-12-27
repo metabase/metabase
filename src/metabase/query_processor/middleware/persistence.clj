@@ -2,19 +2,23 @@
   (:require
    [metabase.api.common :as api]
    [metabase.permissions.core :as perms]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.util.match :as match]))
 
 (defn substitute-persisted-query
   "Removes persisted information if user is sandboxed, uses connection impersonation, or is routed to a Destination
-  Database. `:persisted-info/native` is set in [[metabase.query-processor.middleware.fetch-source-query]].
+  Database, or if the query's Database has table remappings, since a persisted model is built from the original tables.
+  `:persisted-info/native` is set in [[metabase.query-processor.middleware.fetch-source-query]].
 
   It may be be possible to use the persistence cache with sandboxing and/or impersonation at a later date with further
   work, but for now we skip the cache in these cases."
   [query]
-  (if (and api/*current-user-id*
-           (or (match/match-one query {:query-permissions/sandboxed-table &truthy} true)
-               (perms/impersonation-enforced-for-db? (:database query))
-               (:destination-database/id query)))
+  (if (or (and api/*current-user-id*
+               (or (match/match-one query {:query-permissions/sandboxed-table &truthy} true)
+                   (perms/impersonation-enforced-for-db? (:database query))
+                   (:destination-database/id query)))
+          (and (match/match-one query {:persisted-info/native &truthy} true)
+               (table-remapping/remapped-database? (:database query))))
     (match/replace query
       {:persisted-info/native &truthy}
       ;; Signal to the SQL QP's independent persisted-cache lookup that it should not use the cache for this

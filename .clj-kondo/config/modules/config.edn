@@ -2589,6 +2589,7 @@
            settings
            sync.analyze
            system
+           table-remapping
            tracing
            users
            util
@@ -3234,6 +3235,11 @@
    :api  #{metabase.system.core
            metabase.system.init}
    :uses #{appearance premium-features settings util}}
+
+  table-remapping
+  {:team "Data Apps"
+   :api  #{metabase.table-remapping.core}
+   :uses #{premium-features}}
 
   task
   {:team "UX West"
@@ -4435,6 +4441,7 @@
            query-processor
            settings
            sync
+           table-remapping
            util
            warehouses
            workspaces}
@@ -5173,6 +5180,23 @@
            util}
    :model-imports #{:model/AuthIdentity :model/Session :model/User}}
 
+  enterprise/table-remapping
+  {:team "Data Apps"
+   :api  #{metabase-enterprise.table-remapping.api
+           metabase-enterprise.table-remapping.init
+           metabase-enterprise.table-remapping.sql}
+   :uses #{api
+           app-db
+           database-routing
+           driver
+           lib.schema
+           models
+           premium-features
+           query-processor
+           sql-tools
+           util}
+   :model-imports #{:model/Database :model/Table}}
+
   enterprise/tenants
   {:team "Embedding"
    :codeowners true
@@ -5302,12 +5326,12 @@
            request
            sample-data
            settings
-           sql-tools
            transforms
            util
            warehouses
            warehouses.secrets
-           workspaces}
+           workspaces
+           enterprise/table-remapping}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
                     :model/Table

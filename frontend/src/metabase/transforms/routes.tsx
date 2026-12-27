@@ -2,6 +2,7 @@ import {
   PLUGIN_DATA_TESTING,
   PLUGIN_DEPENDENCIES,
   PLUGIN_REPLACEMENT,
+  PLUGIN_TABLE_REMAPPING,
   PLUGIN_TRANSFORMS_PYTHON,
 } from "metabase/plugins";
 import { Route } from "metabase/router";
@@ -167,6 +168,7 @@ export function getDataStudioTransformRoutes() {
       )}
       {PLUGIN_TRANSFORMS_PYTHON.getPythonTransformsRoutes()}
       {PLUGIN_REPLACEMENT.getTransformToolsRoutes()}
+      {PLUGIN_TABLE_REMAPPING.getTransformRoutes()}
     </Route>
   );
 }

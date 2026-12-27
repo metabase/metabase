@@ -142,6 +142,16 @@
       (is (= "Cannot enable database routing for a database with workspaces enabled"
              (mt/user-http-request :crowberto :put 400 (str "ee/database-routing/router-database/" db-id)
                                    {:user_attribute "db_name"})))))
+  (mt/with-additional-premium-features #{:table-remapping}
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/TableRemapping _ {:database_id     db-id
+                                            :from_schema     "PUBLIC"
+                                            :from_table_name "ORDERS"
+                                            :to_schema       "STAGING"
+                                            :to_table_name   "ORDERS"}]
+      (is (= "Cannot enable database routing for a database with table remappings"
+             (mt/user-http-request :crowberto :put 400 (str "ee/database-routing/router-database/" db-id)
+                                   {:user_attribute "db_name"})))))
   (mt/with-temp [:model/Database {db-id :id} {:uploads_enabled true}]
     (is (= "Cannot enable database routing for a database with uploads enabled"
            (mt/user-http-request :crowberto :put 400 (str "ee/database-routing/router-database/" db-id)

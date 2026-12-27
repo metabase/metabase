@@ -1,5 +1,5 @@
 (ns metabase-enterprise.workspaces.remapping-cleanup
-  "Lifecycle hook: clear `TableRemapping` rows when a `WorkspaceDatabase` is
+  "Lifecycle hook: clear `WorkspaceTableRemapping` rows when a `WorkspaceDatabase` is
    deprovisioned.
 
    Lives as a leaf to break a `provisioning` -> `table-remapping` -> `core` ->
@@ -13,7 +13,7 @@
    [metabase.driver.sql :as driver.sql]))
 
 (defn- iso-db-slot
-  "Value of the `:db` AST slot a `TableRemapping.to_db` carries for `database`'s
+  "Value of the `:db` AST slot a `WorkspaceTableRemapping.to_db` carries for `database`'s
    engine. Empty string for drivers that don't populate the `:db` slot
    (Postgres, Redshift, H2, ClickHouse) — the storage sentinel. For drivers
    that do (MySQL, SQL Server, BigQuery), consults
@@ -22,7 +22,7 @@
   (or (driver.sql/db-slot-value (:engine database) database) ""))
 
 (defn clear-mappings-for-iso!
-  "Delete every `TableRemapping` row on `database`'s id whose `to_*` slots match
+  "Delete every `WorkspaceTableRemapping` row on `database`'s id whose `to_*` slots match
    the iso namespace `(iso-db, iso-schema)` for this workspace_database row.
 
    Idempotent — 0 rows deleted is a valid outcome when nothing was registered

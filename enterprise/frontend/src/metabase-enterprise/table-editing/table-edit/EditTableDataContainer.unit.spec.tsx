@@ -667,6 +667,8 @@ describe("EditTableDataContainer", () => {
       );
       expect(lastQuery.stages[0].filters).toHaveLength(1);
       expect(lastQuery.stages[0]["order-by"]).toHaveLength(1);
+      // the rows of the table itself, which edits go to, also when it is remapped
+      expect(lastQuery.middleware).toEqual({ "skip-table-remapping?": true });
 
       const reloadRoute = `${router?.location.pathname}${router?.location.search}`;
       unmount();

@@ -354,7 +354,8 @@
            :model/TestSuiteRun
            :model/TransformTest
            :model/Workspace
-           :model/WorkspaceDatabase])))
+           :model/WorkspaceDatabase
+           :model/WorkspaceTableRemapping])))
 
 (def ^:private read-only-mode-blocked-columns
   "The set of columns explicitly blocked for a model when in read-only-mode.

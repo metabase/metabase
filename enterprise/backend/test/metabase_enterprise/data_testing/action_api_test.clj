@@ -392,13 +392,13 @@
     (ws.tu/with-workspace-db!
       (mt/id) "ws_action_test"
       (fn []
-        (t2/insert! :model/TableRemapping {:database_id     (mt/id)
-                                           :from_db         ""
-                                           :from_schema     schema
-                                           :from_table_name name
-                                           :to_db           ""
-                                           :to_schema       "ws_action_test"
-                                           :to_table_name   name})
+        (t2/insert! :model/WorkspaceTableRemapping {:database_id     (mt/id)
+                                                    :from_db         ""
+                                                    :from_schema     schema
+                                                    :from_table_name name
+                                                    :to_db           ""
+                                                    :to_schema       "ws_action_test"
+                                                    :to_table_name   name})
         (thunk)))))
 
 (defn- schema-qualified-action

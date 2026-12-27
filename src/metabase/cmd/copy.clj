@@ -188,6 +188,7 @@
       :model/TestSuiteRun
       :model/Workspace
       :model/WorkspaceDatabase
+      :model/WorkspaceTableRemapping
       :model/TableRemapping])))
 
 (defn- objects->columns+values

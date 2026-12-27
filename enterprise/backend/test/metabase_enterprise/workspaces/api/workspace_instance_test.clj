@@ -99,9 +99,9 @@
 (deftest post-current-refuses-schema-change-under-env-var-test
   (testing "while MB_WORKSPACES_ENABLED is set, POST /ee/workspace-instance/current refuses to change a schema"
     (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :settings {:database-workspace-schema "ws"}}]
-      (mt/with-model-cleanup [:model/TableRemapping]
-        (t2/insert! :model/TableRemapping {:database_id db-id :from_schema "public" :from_table_name "orders"
-                                           :to_schema "ws" :to_table_name "orders"})
+      (mt/with-model-cleanup [:model/WorkspaceTableRemapping]
+        (t2/insert! :model/WorkspaceTableRemapping {:database_id db-id :from_schema "public" :from_table_name "orders"
+                                                    :to_schema "ws" :to_table_name "orders"})
         (let [post!  (fn [status databases]
                        (mt/user-http-request :crowberto :post status "ee/workspace-instance/current"
                                              {:databases databases}))
@@ -111,7 +111,7 @@
                                 :when    schema]
                             {:database_id (:id database) :schema schema}))
               stored #(t2/select-one-fn :settings :model/Database :id db-id)
-              rows   #(t2/count :model/TableRemapping :database_id db-id)]
+              rows   #(t2/count :model/WorkspaceTableRemapping :database_id db-id)]
           (mt/with-temp-env-var-value! [:mb-workspaces-enabled "true"]
             (doseq [[what databases] {"a different schema"            (conj others {:database_id db-id :schema "prod"})
                                       "a database left out (cleared)" others}]
@@ -150,45 +150,45 @@
     (is (nil? (ws/instance-workspace)))))
 
 (deftest delete-current-drops-table-remappings-test
-  (testing "DELETE /ee/workspace-instance/current drops any TableRemapping rows"
-    (mt/with-model-cleanup [:model/TableRemapping]
+  (testing "DELETE /ee/workspace-instance/current drops any WorkspaceTableRemapping rows"
+    (mt/with-model-cleanup [:model/WorkspaceTableRemapping]
       (ws/set-instance-workspace! {})
-      (t2/insert! :model/TableRemapping {:database_id     (mt/id)
-                                         :from_schema     "public"
-                                         :from_table_name "orders"
-                                         :to_schema       "mb_iso"
-                                         :to_table_name   "orders"})
-      (is (t2/exists? :model/TableRemapping :database_id (mt/id)))
+      (t2/insert! :model/WorkspaceTableRemapping {:database_id     (mt/id)
+                                                  :from_schema     "public"
+                                                  :from_table_name "orders"
+                                                  :to_schema       "mb_iso"
+                                                  :to_table_name   "orders"})
+      (is (t2/exists? :model/WorkspaceTableRemapping :database_id (mt/id)))
       (mt/user-http-request :crowberto :delete 204 "ee/workspace-instance/current")
-      (is (not (t2/exists? :model/TableRemapping :database_id (mt/id)))))))
+      (is (not (t2/exists? :model/WorkspaceTableRemapping :database_id (mt/id)))))))
 
 (deftest delete-current-drops-table-remappings-when-flag-already-off-test
-  (testing "DELETE /ee/workspace-instance/current drops TableRemapping rows when workspaces-enabled is already off"
-    (mt/with-model-cleanup [:model/TableRemapping]
-      (let [remapping-id (t2/insert-returning-pk! :model/TableRemapping {:database_id     (mt/id)
-                                                                         :from_schema     "public"
-                                                                         :from_table_name "orders"
-                                                                         :to_schema       "mb_iso"
-                                                                         :to_table_name   "orders"})]
+  (testing "DELETE /ee/workspace-instance/current drops WorkspaceTableRemapping rows when workspaces-enabled is already off"
+    (mt/with-model-cleanup [:model/WorkspaceTableRemapping]
+      (let [remapping-id (t2/insert-returning-pk! :model/WorkspaceTableRemapping {:database_id     (mt/id)
+                                                                                  :from_schema     "public"
+                                                                                  :from_table_name "orders"
+                                                                                  :to_schema       "mb_iso"
+                                                                                  :to_table_name   "orders"})]
         (is (false? (ws.settings/workspaces-enabled)))
         (mt/user-http-request :crowberto :delete 204 "ee/workspace-instance/current")
         (is (false? (ws.settings/workspaces-enabled)))
-        (is (not (t2/exists? :model/TableRemapping :id remapping-id)))))))
+        (is (not (t2/exists? :model/WorkspaceTableRemapping :id remapping-id)))))))
 
 (deftest post-current-repeat-with-padded-schema-keeps-table-remappings-test
   (testing "A repeat POST /ee/workspace-instance/current with a padded schema stores it trimmed and keeps the remap rows"
     (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {}}
-      (mt/with-model-cleanup [:model/TableRemapping]
+      (mt/with-model-cleanup [:model/WorkspaceTableRemapping]
         (let [body {:databases [{:database_id (mt/id) :schema " ws "}]}]
           (mt/user-http-request :crowberto :post 200 "ee/workspace-instance/current" body)
           (is (= "ws" (:database-workspace-schema (t2/select-one-fn :settings :model/Database :id (mt/id)))))
-          (t2/insert! :model/TableRemapping {:database_id     (mt/id)
-                                             :from_schema     "public"
-                                             :from_table_name "orders"
-                                             :to_schema       "ws"
-                                             :to_table_name   "orders"})
+          (t2/insert! :model/WorkspaceTableRemapping {:database_id     (mt/id)
+                                                      :from_schema     "public"
+                                                      :from_table_name "orders"
+                                                      :to_schema       "ws"
+                                                      :to_table_name   "orders"})
           (mt/user-http-request :crowberto :post 200 "ee/workspace-instance/current" body)
-          (is (t2/exists? :model/TableRemapping :database_id (mt/id))))))))
+          (is (t2/exists? :model/WorkspaceTableRemapping :database_id (mt/id))))))))
 
 (deftest table-remappings-superuser-only-test
   (testing "GET /ee/workspace-instance/table-remappings requires data analyst or superuser"
@@ -197,12 +197,12 @@
 
 (deftest table-remappings-smoke-test
   (testing "GET /ee/workspace-instance/table-remappings returns all rows"
-    (mt/with-model-cleanup [:model/TableRemapping]
-      (t2/insert! :model/TableRemapping {:database_id     (mt/id)
-                                         :from_schema     "public"
-                                         :from_table_name "orders"
-                                         :to_schema       "mb_iso"
-                                         :to_table_name   "orders"})
+    (mt/with-model-cleanup [:model/WorkspaceTableRemapping]
+      (t2/insert! :model/WorkspaceTableRemapping {:database_id     (mt/id)
+                                                  :from_schema     "public"
+                                                  :from_table_name "orders"
+                                                  :to_schema       "mb_iso"
+                                                  :to_table_name   "orders"})
       (let [result (mt/user-http-request :crowberto :get 200 "ee/workspace-instance/table-remappings")]
         (is (some #(= "orders" (:from_table_name %)) result))))))
 

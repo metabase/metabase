@@ -298,6 +298,10 @@
   "Should we allow users to edit the data within tables?"
   :table-data-editing)
 
+(define-premium-feature ^{:added "0.67.0"} enable-table-remapping?
+  "Should we allow admins to make queries read one table in place of another?"
+  :table-remapping)
+
 (define-premium-feature ^{:added "0.57.0"} enable-remote-sync?
   "Does this instance support remote syncing collections."
   :remote-sync)
@@ -465,6 +469,7 @@
    :sso_oidc                       (enable-sso-oidc?)
    :support-users                  (enable-support-users?)
    :table_data_editing             (table-data-editing?)
+   :table-remapping                (enable-table-remapping?)
    :tenants                        (enable-tenants?)
    :transforms-basic               (enable-basic-transforms?)
    :transforms-python              (enable-python-transforms?)

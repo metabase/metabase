@@ -513,7 +513,8 @@
                   base-query        (lib/query metadata-provider table-metadata)
                   filtered-query    (if lo (lib/filter base-query (lib/> column lo)) base-query)
                   query             (-> (lib/aggregate (lib/append-stage filtered-query) (lib/max column))
-                                        (lib/aggregate (lib/count)))
+                                        (lib/aggregate (lib/count))
+                                        (assoc-in [:middleware :skip-table-remapping?] true))
                   query-result      (qp/process-query query)
                   [mv cv]           (first (get-in query-result [:data :rows]))
                   cv                (some-> cv long)]
@@ -632,7 +633,7 @@
     transform))
 
 (mu/defn record-workspace-target-remapping! :- :nil
-  "Record the workspace `TableRemapping` for a transform whose target [[resolve-workspace-target]]
+  "Record the workspace `WorkspaceTableRemapping` for a transform whose target [[resolve-workspace-target]]
   rewrote to a workspace copy. The post-run sync in [[complete-execution!]] syncs the canonical table, and
   reads the workspace copy's metadata through it. A no-op for a transform that wasn't rewritten."
   [transform :- ::transforms-base.schema/transform]
@@ -643,7 +644,7 @@
 
 (defn- canonicalize-target
   "If `target` is workspace-rewritten (i.e. its `(schema, name)` matches the
-   to-side of an active TableRemapping for `db-id`), return `target` with
+   to-side of an active WorkspaceTableRemapping for `db-id`), return `target` with
    `:schema` and `:name` swapped back to canonical. Else return `target`
    unchanged. The transform pipeline mutates `:target.schema` to the workspace
    output schema in `metabase.transforms.execute/resolve-target` so writes
@@ -715,7 +716,7 @@
 (defn- isolated-drop-target
   "Resolve `target` to the physical warehouse table to drop.
 
-  A `table_remapping` row for the target decides the table whenever one exists, in workspace mode
+  A `workspace_table_remapping` row for the target decides the table whenever one exists, in workspace mode
   or outside it: the drop names the copy the row records, the table reads of the target go to. The
   hook is then not called.
 
@@ -743,7 +744,7 @@
   deactivate its app-db Table row.
 
   [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
-  `table_remapping` row for the target decides it whenever one exists, in workspace mode or
+  `workspace_table_remapping` row for the target decides it whenever one exists, in workspace mode or
   outside it. With no row, the drop names the workspace copy for a database with a workspace
   schema, and throws a 409 when another target's row already holds that copy name. For a database
   with no workspace schema (outside workspace mode, or not in the workspace config), it names the
@@ -752,7 +753,7 @@
 
   The app-db Table row to deactivate is the canonical `:target`, since that is what sync
   surfaces. It is deactivated when the drop names the canonical table, and when a
-  `table_remapping` row records the copy the row stands in for. With no such row (every run
+  `workspace_table_remapping` row records the copy the row stands in for. With no such row (every run
   failed), for a database with a workspace schema, the Table row is the live canonical warehouse
   table, which the drop did not touch, so it stays active."
   [{:keys [id target], :as transform} :- ::transforms-base.schema/transform]

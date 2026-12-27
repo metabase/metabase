@@ -36,6 +36,7 @@ export * from "./segment-test";
 export * from "./session-management";
 export * from "./support-access-grants";
 export * from "./table";
+export * from "./table-remapping";
 export * from "./tags";
 export * from "./tenants";
 export * from "./test-suite";

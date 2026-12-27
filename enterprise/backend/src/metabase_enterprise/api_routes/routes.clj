@@ -53,6 +53,7 @@
    [metabase-enterprise.session-management.api]
    [metabase-enterprise.stale.api]
    [metabase-enterprise.support-access-grants.api]
+   [metabase-enterprise.table-remapping.api]
    [metabase-enterprise.tenants.api]
    [metabase-enterprise.transforms-python.api]
    [metabase-enterprise.transforms.api]
@@ -87,6 +88,7 @@
    :serialization              (deferred-tru "Serialization")
    :session-management         (deferred-tru "Session management")
    :table-data-editing         (deferred-tru "Table Data Editing")
+   :table-remapping            (deferred-tru "Table Remapping")
    :tenants                    (deferred-tru "Tenants")
    :upload-management          (deferred-tru "Upload Management")
    :database-routing           (deferred-tru "Database Routing")
@@ -180,6 +182,7 @@
    "/session-management"           (premium-handler metabase-enterprise.session-management.api/routes :session-management)
    "/stale"                        (premium-handler metabase-enterprise.stale.api/routes :collection-cleanup)
    "/support-access-grant" (premium-handler metabase-enterprise.support-access-grants.api/routes :support-users)
+   "/table-remapping"              (premium-handler metabase-enterprise.table-remapping.api/routes :table-remapping)
    "/tenant"                       (premium-handler metabase-enterprise.tenants.api/routes :tenants)
    "/upload-management"            (premium-handler metabase-enterprise.upload-management.api/routes :upload-management)
    "/workspace-instance"           (premium-handler metabase-enterprise.workspaces.api/instance-routes :workspaces)

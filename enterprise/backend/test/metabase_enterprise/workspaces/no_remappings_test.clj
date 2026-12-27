@@ -138,7 +138,7 @@
             (try
               (is (false? (ws.remapping/enabled-for-db? (mt/id))))
               ;; a plain HoneySQL insert skips the model hooks, so this process's cache isn't invalidated
-              (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
+              (t2/query-one {:insert-into (t2/table-name :model/WorkspaceTableRemapping)
                              :values      [{:database_id     (mt/id)
                                             :from_db         ""
                                             :from_schema     "PUBLIC"
@@ -168,7 +168,7 @@
             (is (true? (ws.remapping/enabled-for-db? (mt/id))))
             (rolled-back! #(do (ws.table-remapping/clear-mappings-for-db! (mt/id))
                                (is (false? (ws.remapping/enabled-for-db? (mt/id))) "the transaction sees its delete")))
-            (is (t2/exists? :model/TableRemapping :database_id (mt/id)))
+            (is (t2/exists? :model/WorkspaceTableRemapping :database_id (mt/id)))
             (is (true? (ws.remapping/enabled-for-db? (mt/id)))))
           (testing "an insert read back in its own transaction and then rolled back leaves no remap"
             (ws.table-remapping/clear-mappings-for-db! (mt/id))
@@ -265,7 +265,7 @@
             db-id "ws_kept"
             (fn []
               ;; a plain HoneySQL insert skips the model hooks, as another node's insert does
-              (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
+              (t2/query-one {:insert-into (t2/table-name :model/WorkspaceTableRemapping)
                              :values      [{:database_id     db-id
                                             :from_db         ""
                                             :from_schema     "PUBLIC"
@@ -281,7 +281,7 @@
               (write-workspaces-enabled-as-another-node! "false")
               (setting/restore-cache!)
               (is (not (ws/workspace-mode?)) "premise: workspace mode ended")
-              (is (t2/exists? :model/TableRemapping :database_id db-id) "premise: the row was kept")
+              (is (t2/exists? :model/WorkspaceTableRemapping :database_id db-id) "premise: the row was kept")
               (is (true? (ws.remapping/enabled-for-db? db-id)))
               (is (= {:db "" :schema "ws_kept" :table "PUBLIC__VENUES"}
                      (ws.remapping/get-mapping db-id {:db "" :schema "PUBLIC" :table "VENUES"})))
@@ -299,7 +299,7 @@
         (is (not (ws/workspace-mode?)) "premise: outside workspace mode")
         (is (false? (ws.remapping/enabled-for-db? db-id)) "premise: this node fills its cache")
         ;; a plain HoneySQL insert skips the model hooks, as another node's insert does
-        (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
+        (t2/query-one {:insert-into (t2/table-name :model/WorkspaceTableRemapping)
                        :values      [{:database_id     db-id
                                       :from_db         ""
                                       :from_schema     "PUBLIC"
@@ -317,7 +317,7 @@
 (defn- insert-remapping-row!
   "Insert a remap row of the test database as a plain HoneySQL statement, so no model hook runs."
   [table to-schema]
-  (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
+  (t2/query-one {:insert-into (t2/table-name :model/WorkspaceTableRemapping)
                  :values      [{:database_id     (mt/id)
                                 :from_db         ""
                                 :from_schema     "PUBLIC"
@@ -357,6 +357,6 @@
           (ws.settings/workspaces-enabled! true)
           (insert-remapping-row! "VENUES" "ws_lagging")
           (ws.settings/workspaces-enabled! false)
-          (is (not (t2/exists? :model/TableRemapping :database_id (mt/id))))
+          (is (not (t2/exists? :model/WorkspaceTableRemapping :database_id (mt/id))))
           (finally
             (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))

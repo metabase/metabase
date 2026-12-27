@@ -75,7 +75,9 @@
     :model/TaskHistory
     :model/TaskRun
     ;; It records the search indexes of each worktree, whose tables hold that worktree's content.
-    :model/SearchIndexMetadata})
+    :model/SearchIndexMetadata
+    ;; They choose the tables that queries read in each worktree.
+    :model/TableRemapping})
 
 (def ^:private unscoped-tables
   "The models of other tables, without `worktree_id` or the hook; leave instance-wide data unscoped."
@@ -146,12 +148,12 @@
     :model/SqlParsingShadowDifference
     :model/SsoRelayState
     :model/SupportAccessGrantLog
-    :model/TableRemapping
     :model/TransformJob
     :model/TransformJobRun
     :model/UserKeyValue
     :model/Workspace
-    :model/WorkspaceDatabase})
+    :model/WorkspaceDatabase
+    :model/WorkspaceTableRemapping})
 
 (def ^:private worktree-reference-tables
   "The models of other tables, with `worktree_id` but without the hook, since the column names a worktree rather than

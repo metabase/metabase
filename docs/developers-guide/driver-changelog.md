@@ -505,7 +505,7 @@ nav: false
   `:table-qualification-style/{table,schema-table,db-table,db-schema-table}` describing the per-driver
   SQL identifier shape. Used by workspace table remapping
   (`metabase-enterprise.workspaces.core/engine-namespace-positions`) to decide tuple shape when
-  storing `:model/TableRemapping` rows and matching AST positions during query rewriting. Defaults
+  storing `:model/WorkspaceTableRemapping` rows and matching AST positions during query rewriting. Defaults
   to `:table-qualification-style/schema-table` -- the common case, so Postgres/Redshift/H2/ClickHouse
   need no override. Drivers that emit `db.table` (MySQL) override to
   `:table-qualification-style/db-table`; drivers that emit `db.schema.table` (SQL Server, BigQuery)

@@ -78,7 +78,11 @@ export const useAdHocTableQuery = ({
 
   const tableQuery = useMemo(() => {
     if (tableQuestion) {
-      return Lib.toJsQuery(tableQuestion.query());
+      return {
+        ...Lib.toJsQuery(tableQuestion.query()),
+        // edits go to the table itself, so its own rows have to be shown
+        middleware: { "skip-table-remapping?": true },
+      };
     }
   }, [tableQuestion]);
 

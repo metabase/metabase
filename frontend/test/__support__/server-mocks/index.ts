@@ -79,6 +79,7 @@ export * from "./tenant";
 export * from "./timeline";
 export * from "./test-suite";
 export * from "./test-fixture";
+export * from "./table-remapping";
 export * from "./transform";
 export * from "./transform-test";
 export * from "./user";

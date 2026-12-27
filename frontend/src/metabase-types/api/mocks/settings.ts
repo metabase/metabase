@@ -154,6 +154,7 @@ export const createMockTokenFeatures = (
   database_routing: false,
   development_mode: false,
   table_data_editing: false,
+  "table-remapping": false,
   semantic_search: false,
   remote_sync: false,
   "data-apps": false,
