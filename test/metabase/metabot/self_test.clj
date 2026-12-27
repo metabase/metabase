@@ -30,7 +30,10 @@
    [metabase.util.log.capture :as log.capture]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [ring.adapter.jetty :as jetty]))
+   [ring.adapter.jetty :as jetty])
+  (:import
+   (java.io PipedInputStream PipedOutputStream)
+   (java.util.zip GZIPInputStream GZIPOutputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -367,6 +370,22 @@
                           []
                           (self.core/sse-reducible istream))]
       (is (= ["msg-0" "msg-1" "msg-2"] result)))))
+
+(deftest sse-reducible-gzip-test
+  (testing "a gzipped stream returns an event as it arrives, not once the reader's buffer is full"
+    (let [out  (PipedOutputStream.)
+          in   (PipedInputStream. out)
+          ;; left open, as closing it writes a trailer to the pipe that the reader has closed
+          gzip (GZIPOutputStream. out true)]
+      (.write gzip (.getBytes "data: {\"n\": 1}\n\n" "UTF-8"))
+      (.flush gzip)
+      (let [event (future (reduce (fn [_ event] (reduced event))
+                                  nil
+                                  (self.core/sse-reducible (GZIPInputStream. in))))]
+        (try
+          (is (= {:n 1} (deref event 5000 ::timeout)))
+          (finally
+            (future-cancel event)))))))
 
 (deftest sse-reducible-stops-response-test
   (let [cnt     (atom 30)
@@ -950,10 +969,13 @@
 (defn- sse-events
   "Run `parts` through [[self.core/parts->aisdk-sse-xf]] and decode each
   `data: {json}` line back to a map, asserting every event validates against
-  the wire schema. The `[DONE]` terminator is checked then excluded."
+  the wire schema. Keepalive comments are dropped. The `[DONE]` terminator is checked then excluded."
   ([parts] (sse-events nil parts))
   ([opts parts]
-   (let [lines (into [] (self.core/parts->aisdk-sse-xf opts) parts)]
+   (let [lines (into []
+                     (comp (self.core/parts->aisdk-sse-xf opts)
+                           (remove #{": keepalive\n"}))
+                     parts)]
      (is (every? #(str/starts-with? % "data: ") lines))
      (is (= "data: [DONE]\n" (last lines)))
      (let [events (mapv #(json/decode+kw (subs (str/trimr %) 6)) (butlast lines))]
@@ -1071,7 +1093,7 @@
                  (sse-events [{:type :reasoning :id "r1" :text "hmm"}
                               {:type :text :id "t1" :text "answer"}
                               {:type :reasoning :id "r2" :text "more"}])))))
-  (testing "empty-text parts (metadata carriers) emit nothing"
+  (testing "empty-text parts (metadata carriers) emit no events"
     (is (= ["finish"]
            (mapv :type
                  (sse-events [{:type :reasoning :id "r1" :text ""
@@ -1081,6 +1103,12 @@
                  (sse-events [{:type :reasoning :id "r1" :text "hi"}
                               {:type :reasoning :id "r1" :text ""
                                :provider-metadata {:anthropic {:signature "sig"}}}])))))
+  (testing "an empty part sends an SSE comment, so a proxy sees traffic while the model thinks"
+    (is (= [": keepalive\n" ": keepalive\n"]
+           (->> [{:type :reasoning :id "r1" :text ""}
+                 {:type :reasoning :id "r1" :text "" :provider-metadata {:anthropic {:signature "sig"}}}]
+                (into [] (self.core/parts->aisdk-sse-xf))
+                (filterv #(str/starts-with? % ":"))))))
   (testing "a whitespace-only part (paragraph separator) flows as a delta"
     (is (= [["reasoning-delta" "part one"]
             ["reasoning-delta" "\n\n"]
