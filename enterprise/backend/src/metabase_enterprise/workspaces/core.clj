@@ -206,35 +206,27 @@
    cleared because it is not in `schemas`, loses its remap rows and the checkpoints of the
    incremental transforms that write to it. The writes run in one
    transaction, and the flag is written last. If the flag write throws, no schema is
-   stored. Other nodes see the flag only after the commit, so they see every schema no
-   later than the flag. On this node, other threads see the flag before the commit.
-   When the transaction rolls back, reloads this process's settings cache, so that
-   [[workspace-mode?]] matches the stored flag.
+   stored. Other threads and nodes see the flag only after the commit, so they see every
+   schema no later than the flag.
    Throws a 400 for an unknown database id, when this instance manages workspaces, or
    while `MB_WORKSPACES_ENABLED=false`.
    Trims each schema, so a repeat call with `\" ws \"` matches the stored `\"ws\"`
    and keeps the remap rows."
   [schemas :- [:map-of ::lib.schema.id/database ms/NonBlankString]]
-  (try
-    (t2/with-transaction [_conn]
-      (let [schemas   (update-vals schemas str/trim)
-            databases (ws.db/all-databases)]
-        (when-let [unknown (seq (remove (set (map :id databases)) (keys schemas)))]
-          (throw (ex-info (str "Unknown database ids: " (pr-str (vec unknown)))
-                          {:status-code 400 :database_ids (vec unknown)})))
-        (let [changed (filterv #(not= (get schemas (:id %)) (database-workspace-schema %)) databases)]
-          (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed) {:databases changed})
-          ;; Rows pointing at the old schema would keep redirecting reads there.
-          (when (seq changed)
-            (table-remapping/delete-table-remappings-of-databases! (mapv :id changed))
-            ;; Their targets are gone, so a run from the checkpoint would write only the rows after it.
-            (transforms/forget-checkpoints! (mapv :id changed))))
-        (ws.settings/workspaces-enabled! true)))
-    (catch Throwable e
-      ;; The setter puts the flag in this process's settings cache before the commit, and a rollback does not
-      ;; undo that. Reload the cache from the app DB.
-      (setting/restore-cache!)
-      (throw e)))
+  (t2/with-transaction [_conn]
+    (let [schemas   (update-vals schemas str/trim)
+          databases (ws.db/all-databases)]
+      (when-let [unknown (seq (remove (set (map :id databases)) (keys schemas)))]
+        (throw (ex-info (str "Unknown database ids: " (pr-str (vec unknown)))
+                        {:status-code 400 :database_ids (vec unknown)})))
+      (let [changed (filterv #(not= (get schemas (:id %)) (database-workspace-schema %)) databases)]
+        (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed) {:databases changed})
+        ;; Rows pointing at the old schema would keep redirecting reads there.
+        (when (seq changed)
+          (table-remapping/delete-table-remappings-of-databases! (mapv :id changed))
+          ;; Their targets are gone, so a run from the checkpoint would write only the rows after it.
+          (transforms/forget-checkpoints! (mapv :id changed))))
+      (ws.settings/workspaces-enabled! true)))
   nil)
 
 (defn delete-stale-table-remappings!
