@@ -602,20 +602,24 @@
     ;; Don't care much about optimizing seq and generic coll cases. When efficiency is required, use vectors.
     (seq? form) (outer (add-original-meta (or (seq (mapv inner form)) ()) form))
 
-    ;; Rebuild a set only once an element changes, so an untouched set comes back identical. The `n` elements before
-    ;; the first change came back as themselves, so the new set starts from those.
+    ;; Rebuild a set only once an element changes, so an untouched set comes back identical.
     (set? form)
-    (let [first-change (reduce (fn [n x]
-                                 (let [x' (inner x)]
-                                   (if (identical? x' x) (inc n) (reduced [n x']))))
-                               0 form)]
-      (outer (if (vector? first-change)
-               (let [[n x'] first-change]
-                 (-> (into (empty form) (take n) form)
-                     (conj x')
-                     (into (comp (drop (inc n)) (map inner)) form)
-                     (add-original-meta form)))
-               form)))
+    ;; If `inner` produces a non-identical value, the first reduction returns that value and the number of elements
+    ;; before it which weren't modified.
+    (outer (if-some [[x' n] (reduce (fn [_ x i]
+                                      (let [x' (inner x)]
+                                        (when-not (identical? x' x)
+                                          (reduced [x' i]))))
+                                    nil form (range (count form)))]
+             ;; On the second pass, add unmodified elements as is, then the first modified element we remembered, then
+             ;; process the rest of the set.
+             (-> (reduce (fn [acc x i]
+                           (conj acc (cond (< i n) x
+                                           (= i n) x'
+                                           :else (inner x))))
+                         (empty form) form (range (count form)))
+                 (add-original-meta form))
+             form))
 
     :else (outer (add-original-meta (into (empty form) (map inner) form) form))))
 
