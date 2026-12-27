@@ -22,7 +22,7 @@
    [metabase.util.o11y :refer [with-span]]
    [metabase.util.quoting :as quoting])
   (:import
-   (java.io BufferedReader Closeable InputStream)
+   (java.io BufferedReader Closeable FilterInputStream InputStream)
    (java.util.concurrent CompletableFuture Executors ExecutorService)
    (java.util.function BiFunction Supplier)))
 
@@ -321,11 +321,13 @@
   - Closes the input stream on completion or early termination
 
   Also implements Closeable for explicit cleanup if needed."
-  [^Closeable input]
+  [^InputStream input]
   (reify
     clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (with-open [r (io/reader input)]
+      ;; Java's gzip stream always reports that more data is available, so the reader would block until its buffer
+      ;; is full. With 0, it returns each event as it arrives.
+      (with-open [r (io/reader (proxy [FilterInputStream] [input] (available [] 0)))]
         (loop [acc init]
           (if (reduced? acc)
             @acc
@@ -573,6 +575,10 @@
   "AI SDK stream terminator line."
   "data: [DONE]\n")
 
+(def ^:private keepalive-sse-line
+  "SSE comment line, sent for each empty reasoning part. Clients ignore it, but a proxy sees traffic."
+  ": keepalive\n")
+
 (defn format-sse-event
   "Format a payload map as an SSE event line: data: {JSON}\\n. The streaming
   writer appends another newline, forming the blank-line event boundary."
@@ -696,7 +702,7 @@
 (defn parts->aisdk-sse-xf
   "Transducer that converts internal parts to AI SDK SSE events: strings ready
   to be written to the output stream, one `data: {json}\\n` per event, ending
-  with `data: [DONE]\\n`.
+  with `data: [DONE]\\n`. An empty reasoning part gives an SSE comment line instead.
 
   The agent loop emits `:start` per LLM call (iteration), but the protocol
   expects a single `start` for the whole message, so subsequent `:start` parts
@@ -716,7 +722,7 @@
     :start (1st)      -> start + start-step
     :start (Nth)      -> finish-step + start-step
     :text             -> [text-end]? [text-start]? text-delta
-    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> nothing)
+    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> keepalive comment)
     :tool-input-start -> tool-input-start
     :tool-input       -> tool-input-available
     :tool-output      -> tool-output-available | tool-output-error
@@ -811,11 +817,12 @@
                         (rf (format-sse-event {:type "text-start" :id id}))
                         (rf (format-sse-event {:type "text-delta" :id id :delta (:text part)}))))))
 
-              ;; empty-text parts (signature/metadata carriers, redacted blocks) open
-              ;; no reasoning block; whitespace-only deltas (paragraph separators) flow
+              ;; Empty parts (thinking whose text is withheld, signature/metadata carriers, redacted blocks) open no
+              ;; reasoning block. They send a keepalive, because Claude Opus and Sonnet 5.6 stream only these until
+              ;; their thinking ends. Whitespace-only deltas (paragraph separators) flow.
               :reasoning
               (if (empty? (:text part))
-                result
+                (rf result keepalive-sse-line)
                 (let [id (or (:id part) (mkid))]
                   (if (= id @current-reasoning-id)
                     (rf result (format-sse-event {:type "reasoning-delta" :id @reasoning-wire-id :delta (:text part)}))
