@@ -1,0 +1,63 @@
+(ns metabase-enterprise.sso.grouped-credentials-test
+  "Code that reads the parts of one credential from several Settings reads them all at one moment."
+  (:require
+   [clojure.test :refer :all]
+   [metabase-enterprise.sso.integrations.saml :as integrations.saml]
+   [metabase-enterprise.sso.providers.saml :as providers.saml]
+   [metabase-enterprise.sso.settings :as ee.sso.settings]
+   [metabase.settings.core :as setting]
+   [metabase.sso.providers.slack-connect :as slack-connect]
+   [metabase.sso.settings :as sso.settings]
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]))
+
+(set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
+
+(def ^:private features #{:sso-saml})
+
+(defn- save-on-another-thread!
+  "Saves `settings` on a thread that inherits nothing, so neither a transaction nor a grouped read of this one."
+  [settings]
+  (let [result (promise)]
+    (.start (Thread. #(deliver result (try
+                                        (mt/with-premium-features features
+                                          (setting/set-many! settings))
+                                        (catch Throwable e e)))))
+    (is (map? (deref result 10000 ::timeout)))))
+
+(defmacro ^:private with-save-before
+  "Stores `before`, then runs `body` with the getter `getter` saving `after` from another thread just before it reads.
+  `body` has to call another getter first. Checks that the save landed."
+  [getter before after & body]
+  `(let [getter# (dynamic-redefs/original-fn (var ~getter))
+         after#  ~after]
+     (setting/set-many! ~before)
+     (let [result# (mt/with-dynamic-fn-redefs [~getter (fn []
+                                                         (save-on-another-thread! after#)
+                                                         (getter#))]
+                     ~@body)]
+       (doseq [[k# v#] after#]
+         (is (= v# (setting/get-value-of-type :string k#)) "the save landed"))
+       result#)))
+
+(deftest saml-keystore-test
+  (mt/with-premium-features features
+    (doseq [read-keystore [#'providers.saml/sp-cert-keystore-details #'integrations.saml/sp-cert-keystore-details]]
+      (testing read-keystore
+        (mt/discard-setting-changes [saml-keystore-path saml-keystore-password saml-keystore-alias]
+          (is (= {:filename "old" :password "old" :alias "old"}
+                 (with-save-before ee.sso.settings/saml-keystore-password
+                   {:saml-keystore-path "old" :saml-keystore-password "old" :saml-keystore-alias "old"}
+                   {:saml-keystore-path "new" :saml-keystore-password "new" :saml-keystore-alias "new"}
+                   (read-keystore)))))))))
+
+(deftest slack-connect-test
+  (mt/discard-setting-changes [slack-connect-client-id slack-connect-client-secret]
+    (is (=? {:client-id "old" :client-secret "old"}
+            (with-save-before sso.settings/unobfuscated-slack-connect-client-secret
+              {:slack-connect-client-id "old" :slack-connect-client-secret "old"}
+              {:slack-connect-client-id "new" :slack-connect-client-secret "new"}
+              (#'slack-connect/build-slack-oidc-config {}))))))

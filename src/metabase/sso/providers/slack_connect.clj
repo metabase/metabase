@@ -5,6 +5,7 @@
    [metabase.auth-identity.core :as auth-identity]
    [metabase.auth-identity.models.auth-identity :as models.auth-identity]
    [metabase.server.settings :as server.settings]
+   [metabase.settings.core :as setting]
    [metabase.sso.db :as sso.db]
    [metabase.sso.settings :as sso-settings]
    [metabase.util.i18n :refer [tru]]
@@ -61,13 +62,14 @@
   "Build OIDC configuration map for parent provider.
    Uses Slack settings and hardcoded Slack-specific values."
   [request]
-  (when (and (sso-settings/slack-connect-client-id)
-             (sso-settings/slack-connect-client-secret))
-    {:client-id (sso-settings/slack-connect-client-id)
-     :client-secret (sso-settings/unobfuscated-slack-connect-client-secret)
-     :issuer-uri slack-issuer-uri
-     :scopes ["openid" "profile" "email"]
-     :redirect-uri (get request :redirect-uri)}))
+  (setting/with-grouped-read
+    (when (and (sso-settings/slack-connect-client-id)
+               (sso-settings/slack-connect-client-secret))
+      {:client-id (sso-settings/slack-connect-client-id)
+       :client-secret (sso-settings/unobfuscated-slack-connect-client-secret)
+       :issuer-uri slack-issuer-uri
+       :scopes ["openid" "profile" "email"]
+       :redirect-uri (get request :redirect-uri)})))
 
 ;;; -------------------------------------------------- Utilities --------------------------------------------------
 
