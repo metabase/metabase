@@ -29,9 +29,10 @@
   "Mistral models offered in the Metabot model picker, keyed by model id.
   `list-models` returns the intersection of this map with the `/models` catalog.
 
-  `:thinking-only?` marks a model that rejects `reasoning_effort \"none\"` (see [[thinking-only-model?]])."
+  `:thinking-only?` marks a model that rejects `reasoning_effort \"none\"` (see [[thinking-only-model?]]).
+  `:temperature? false` marks a model that rejects a `temperature`; absent means it accepts one."
   {;; https://docs.mistral.ai/models/mistral-5-flash
-   "mistral-5-flash"    {:display-name "Mistral 5 Flash"    :context-window 1048576 :thinking-only? true}
+   "mistral-5-flash"    {:display-name "Mistral 5 Flash"    :context-window 1048576 :thinking-only? true :temperature? false}
    ;; https://docs.mistral.ai/models/mistral-large-4-0
    "mistral-large-4-0"  {:display-name "Mistral Large 4"    :context-window 1048576 :thinking-only? true}
    "mistral-medium-3-5" {:display-name "Mistral Medium 3.5" :context-window 262144}})
@@ -66,6 +67,14 @@
   (https://openrouter.ai/api/v1/models)."
   [model]
   (boolean (get-in supported-models [(str model) :thinking-only?])))
+
+(defn- supports-temperature?
+  "Whether `model` accepts a `temperature`: true unless its [[supported-models]] row says otherwise.
+
+  Mistral 5 Flash answers any value but 1.0 with a 400 (error 3051): \"temperature is controlled by reasoning_effort
+  for this model; omit it or use 1.0.\" (https://github.com/langchain-ai/langchain/issues/42541)."
+  [model]
+  (get-in supported-models [(str model) :temperature?] true))
 
 (defn- whitelisted-id
   "The [[supported-models]] id that a `/models` catalog entry resolves to, or nil when unsupported.
@@ -131,6 +140,7 @@
     (see [[think-message]]).
   - A [[thinking-only-model?]] gets \"low\" where the others get \"none\", and a `max_tokens` floor on forced tool
     calls (see [[forced-tool-call-token-floor]]).
+  - `:temperature` is dropped for a model that rejects it (see [[supports-temperature?]]).
 
   A caller that names no `:max-tokens` gets [[core/chat-max-output-tokens]]."
   [{:keys [model prompt-cache-key reasoning? schema tool_choice max-tokens] :as opts
@@ -153,7 +163,8 @@
          (assoc opts :model model :max-tokens (or max-tokens core/chat-max-output-tokens))
          (when thinking? {:reasoning-part->message think-message}))
         (dissoc :stream_options)
-        (cond-> prompt-cache-key             (assoc :prompt_cache_key prompt-cache-key)
+        (cond-> (not (supports-temperature? model)) (dissoc :temperature)
+                prompt-cache-key             (assoc :prompt_cache_key prompt-cache-key)
                 whitelisted?                 (assoc :reasoning_effort (cond
                                                                         thinking?      "high"
                                                                         thinking-only? "low"

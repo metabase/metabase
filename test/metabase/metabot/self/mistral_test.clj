@@ -82,6 +82,18 @@
                                            :temperature 0.2
                                            :max-tokens  128})))))
 
+(deftest ^:parallel request-body-fixed-temperature-test
+  (let [temperature-for #(:temperature (mistral/mistral-request-body
+                                        (merge {:model       %1
+                                                :input       [{:role :user :content "hi"}]
+                                                :temperature 0.3}
+                                               %2)))]
+    (testing "Mistral 5 Flash rejects a temperature, on chat and on structured output"
+      (is (nil? (temperature-for "mistral-5-flash" {})))
+      (is (nil? (temperature-for "mistral-5-flash" {:schema {:type "object"}}))))
+    (testing "Mistral Large 4 always reasons too, but accepts one"
+      (is (= 0.3 (temperature-for "mistral-large-4-0" {}))))))
+
 (deftest ^:parallel reasoning-model?-test
   (testing "exactly the whitelist streams renderable thinking; aliases are not resolved"
     (is (true?  (mistral/reasoning-model? "mistral-5-flash")))
@@ -126,7 +138,10 @@
         (are [opts expected] (= expected (:max_tokens (body-for opts)))
           {:schema {:type "object"} :max-tokens 512}  2048
           {:schema {:type "object"} :max-tokens 4096} 4096
-          {:max-tokens 512}                           512))))
+          {:max-tokens 512}                           512))
+      (testing "tool_choice \"required\" keeps high effort and raises a small cap"
+        (is (=? {:tool_choice "required" :reasoning_effort "high" :max_tokens 2048}
+                (body-for {:tools [(metabot.tu/get-time-tool)] :tool_choice "required" :max-tokens 512}))))))
   (testing "a model that accepts none keeps a small cap on a forced tool call"
     (is (=? {:reasoning_effort "none" :max_tokens 512}
             (mistral/mistral-request-body {:model      "mistral-medium-3-5"
