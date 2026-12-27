@@ -26,6 +26,13 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (app-db/select-batched #(t2/select :model/TableRemapping :database_id [:in %]) database-ids))
 
+(mu/defn table-names :- [:sequential ::table-remapping.schema/table-names]
+  "The table names of every TableRemapping of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select [:model/TableRemapping :from_schema :from_table_name :to_schema :to_table_name]
+             :database_id database-id
+             {:order-by [[:id :asc]]}))
+
 (mu/defn remapped-in-any-worktree? :- :boolean
   "Whether the Database with `database-id` has a TableRemapping in any worktree."
   [database-id :- ::lib.schema.id/database]
@@ -33,6 +40,11 @@
     (t2/exists? :model/TableRemapping :database_id database-id)))
 
 ;;; ------------------------------------------------- Other models ---------------------------------------------------
+
+(mu/defn database :- [:maybe (ms/InstanceOf :model/Database)]
+  "The Database with `database-id`, or nil."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select-one :model/Database :id database-id))
 
 (mu/defn databases :- [:map-of ::lib.schema.id/database (ms/InstanceOf :model/Database)]
   "The Databases with `database-ids`, by ID."
