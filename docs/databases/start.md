@@ -11,6 +11,10 @@ redirect_from:
 
 Connect to and manage your databases.
 
+## [How Metabase works with your database](./metabase-and-your-db.md)
+
+Metabase doesn't store your data. Learn how Metabase queries your database, and what it does store.
+
 ## [Database users, roles, and privileges](./users-roles-privileges.md)
 
 Bundling your privileges into roles based on use cases makes it easier to manage privileges in the future.

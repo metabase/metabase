@@ -436,6 +436,8 @@ categories:
         pages:
           - name: "Connecting a database"
             url: "databases/connecting"
+          - name: "How Metabase works with your database"
+            url: "databases/metabase-and-your-db"
           - name: "Databases"
             pages:
               - name: "Database feature support"
@@ -711,6 +713,14 @@ categories:
             url: "monitor/usage-analytics-reference"
           - name: "Panopticon"
             url: "https://en.wikipedia.org/wiki/Panopticon"
+      - name: "Guides"
+        pages:
+          - name: "Metabase in production"
+            url: "administration/guides/metabase-in-production"
+          - name: "Metabase at scale"
+            url: "administration/guides/metabase-at-scale"
+          - name: "Metabase for data engineers"
+            url: "administration/guides/data-engineering"
 
   - name: "Developers"
     url: "build/start"

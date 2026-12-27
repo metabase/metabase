@@ -262,6 +262,7 @@ Metabase's reference documentation.
   - [Activate Pro/Enterprise features](./installation-and-operation/activating-the-enterprise-edition.md)
 - [Connect data](./databases/start.md)
   - [Connecting a database](./databases/connecting.md)
+  - [How Metabase works with your database](./databases/metabase-and-your-db.md)
   - Databases
     - [Database feature support](./databases/feature-support.md)
     - [Athena](./databases/connections/athena.md)
@@ -394,6 +395,10 @@ Metabase's reference documentation.
   - [Observability with Prometheus](./monitor/observability-with-prometheus.md)
   - [Usage analytics](./monitor/usage-analytics.md)
   - [Usage analytics reference](./monitor/usage-analytics-reference.md)
+- Guides
+  - [Metabase in production](./administration/guides/metabase-in-production.md)
+  - [Metabase at scale](./administration/guides/metabase-at-scale.md)
+  - [Metabase for data engineers](./administration/guides/data-engineering.md)
 
 ### [Developers](./build/start.md)
 
