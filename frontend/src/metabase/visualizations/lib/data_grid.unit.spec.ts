@@ -230,6 +230,13 @@ describe("data_grid", () => {
         [null, 0, null, 1],
         [null, 2, 3, 4],
       ]);
+
+      const flipped = pivot(data, 1, 0, 2);
+      expect(flipped.rows.map((row) => [...row])).toEqual([
+        ["x", 1, 4],
+        ["y", null, 5],
+        ["z", 3, 6],
+      ]);
     });
   });
 
