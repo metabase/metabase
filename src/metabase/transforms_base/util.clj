@@ -748,8 +748,8 @@
       (assoc target :schema (or (:schema copy) (:db copy)) :name (:name copy)))))
 
 (mu/defn delete-target-table! :- :nil
-  "Drop a transform's target table on the write connection, which only the default remote sync worktree has, and
-  deactivate its app-db Table row. A replacement of the target table stays.
+  "Drop a transform's target table and deactivate its app-db Table row. A replacement of the target table stays.
+  Throws a 400 in a remote sync worktree other than the default one.
 
   [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
   `workspace_table_remapping` row for the target decides it whenever one exists, in workspace mode or

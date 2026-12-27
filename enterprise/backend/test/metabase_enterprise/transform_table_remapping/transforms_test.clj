@@ -14,9 +14,11 @@
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.transform-table-remapping.core :as transform-table-remapping.core]
+   [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.ordering :as transforms-base.ordering]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.core :as transforms.core]
+   [metabase.transforms.interface :as transforms.i]
    [metabase.transforms.test-util :as transforms.tu]
    [toucan2.core :as t2]))
 
@@ -96,6 +98,13 @@
                    replacement))
             (is (= replacement (replacement!)))
             (is (= 1 (count (remappings)))))))
+      (testing "a run that works in every worktree gets a replacement of its own, not that of a worktree"
+        (worktree.tu/with-worktree [worktree-id]
+          (with-remapping! (remapping-settings)
+            (let [of-worktree (mdb/with-worktree-scope worktree-id (replacement!))
+                  of-main     (mdb/with-all-worktrees-scope (replacement!))]
+              (is (not= of-worktree of-main))
+              (is (= of-main (mdb/with-default-worktree-scope (replacement!))))))))
       (testing "none is created when the database has remapping off"
         (with-remapping! {}
           (is (nil? (replacement!)))
@@ -134,6 +143,56 @@
           (testing "the runs didn't write the original, which is read again without remapping"
             (without-remapping
              (is (= [[1]] (rows target))))))))))
+
+(deftest worktrees-always-use-remapping-test
+  (mt/test-driver :postgres
+    (transforms.tu/with-transform-cleanup! [{table-name :name :as target} (target-of "remap_wt")]
+      (worktree.tu/with-worktree [worktree-id]
+        (with-remapping! (remapping-settings)
+          (without-remapping
+           (mt/with-temp [:model/Transform main (transform target "SELECT 1 AS n")]
+             (run-transform! main))
+           (mdb/with-worktree-scope worktree-id
+             (mt/with-temp [:model/Transform {transform-id :id :as stored} (transform target "SELECT 2 AS n")]
+               (is (true? (:can_run (t2/hydrate stored :can_run))))
+               (run-transform! stored)
+               (is (= [[2]] (rows target)))
+               (testing "the replacement is named after the branch"
+                 (is (= [(#'transform-table-remapping.transforms/replacement-name
+                          "test-branch" (test-schema) table-name)]
+                        (map :to_table_name (remappings)))))
+               (testing "the transform doesn't get the table of the main app"
+                 (is (nil? (t2/select-one-fn :target_table_id :model/Transform :id transform-id))))
+               (testing "a run that still has its original target fails"
+                 (is (thrown-with-msg? clojure.lang.ExceptionInfo #"can only write to replacement tables"
+                                       (transforms.i/execute! stored {:run-method :manual}))))
+               (testing "without the feature the run is refused, and doesn't write the original"
+                 (mt/with-premium-features #{:remote-sync :transforms-basic}
+                   (is (false? (:can_run (t2/hydrate stored :can_run))))
+                   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"isn't set up" (run-transform! stored)))))))
+           (is (= [[1]] (rows target)))
+           (is (empty? (remappings)))))))))
+
+(deftest python-transform-in-worktree-test
+  (testing "a Python transform gets the replacement as its target in a worktree"
+    (mt/test-driver :postgres
+      (worktree.tu/with-worktree [worktree-id]
+        (with-remapping! (remapping-settings)
+          (mt/with-additional-premium-features #{:transforms-python}
+            (without-remapping
+             (mdb/with-worktree-scope worktree-id
+               (mt/with-temp [:model/Transform stored {:source {:type            :python
+                                                                :source-database (mt/id)
+                                                                :source-tables   []
+                                                                :body            "def transform():\n    pass"}
+                                                       :target (target-of "remap_wt_python")}]
+                 (let [target (atom nil)]
+                   (with-redefs [transforms-base.i/execute-base! (fn [transform _options]
+                                                                   (reset! target (:target transform))
+                                                                   (throw (ex-info "stopped" {})))]
+                     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stopped" (run-transform! stored))))
+                   (is (= (map (juxt :to_schema :to_table_name) (remappings))
+                          [((juxt :schema :name) @target)]))))))))))))
 
 (deftest ^:mb/transforms-python-test python-transform-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql, :+features [:transforms/python :schemas]})
@@ -213,14 +272,20 @@
   (testing "a run can be canceled after remapping was turned on without the settings of the database"
     (mt/test-driver :h2
       (with-remapping! {}
-        (mt/with-temp [:model/Transform    {transform-id :id :as stored} (transform (target-of "remap_cancel") "SELECT 1")
-                       :model/TransformRun {run-id :id}                  {:transform_id transform-id
-                                                                          :status       :started
-                                                                          :is_active    true
-                                                                          :run_method   :manual}]
+        (mt/with-temp [:model/Transform       {transform-id :id :as stored} (transform (target-of "remap_cancel") "SELECT 1")
+                       :model/TransformRun    {run-id :id}                  {:transform_id transform-id
+                                                                             :status       :started
+                                                                             :is_active    true
+                                                                             :run_method   :manual}
+                       :model/TransformDagRun {dag-run-id :id}              {:source_transform_id transform-id
+                                                                             :direction           :downstream
+                                                                             :status              :started
+                                                                             :is_active           true}]
           (is (false? (:can_run (t2/hydrate stored :can_run))))
           (mt/user-http-request :crowberto :post 204 (str "transform/" transform-id "/cancel"))
-          (is (= :canceling (t2/select-one-fn :status :model/TransformRun :id run-id))))))))
+          (is (= :canceling (t2/select-one-fn :status :model/TransformRun :id run-id)))
+          (mt/user-http-request :crowberto :post 204 (str "transform-dag-run/" dag-run-id "/cancel"))
+          (is (= :canceled (t2/select-one-fn :status :model/TransformDagRun :id dag-run-id))))))))
 
 (deftest target-with-replacement-is-taken-test
   (testing "a second transform can't take a target that has a replacement, though the original doesn't exist"

@@ -45,7 +45,7 @@ export function DeleteTransformTableRemappingModal({
       <FormProvider initialValues={{}} onSubmit={handleSubmit}>
         <Form>
           <Text>
-            {jt`Queries will read ${originalTable}, and fail if it doesn’t exist. ${replacementTable} isn’t deleted. While table remapping is on, the next run of the transform creates the remapping again.`}
+            {jt`Queries will read ${originalTable}, and fail if it doesn’t exist. ${replacementTable} isn’t deleted. The next run of the transform can create the remapping again.`}
           </Text>
           <Modal.Footer>
             <FormErrorMessage flex={1} />

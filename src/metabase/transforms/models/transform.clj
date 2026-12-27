@@ -305,9 +305,7 @@
   {:can_read    (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_write   transform-deletable?
    :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
-   :can_run     (fn [transform models-cache _db-perms]
-                  (and (not (mdb/non-default-worktree?))
-                       (transform-readable? transform models-cache)))})
+   :can_run     (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))})
 
 (mr/def ::permission-key
   (into [:enum] (keys permission-preds)))
@@ -364,9 +362,8 @@
   (hydrate-permissions transforms [:can_query]))
 
 (methodical/defmethod t2/batched-hydrate [:model/Transform :can_run]
-  "Whether the current user may run each of `transforms`: they can query it, the request is in the default
-  remote sync worktree, the only one where transforms run, and table remapping is off or set up for the target
-  Database."
+  "Whether the current user may run each of `transforms`: they can query it, and table remapping is off or set up for
+  the target Database."
   [_model _k transforms]
   (hydrate-permissions transforms [:can_run]))
 

@@ -16,7 +16,7 @@ import {
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { Link } from "metabase/common/components/Link";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
-import { useMetadataToasts } from "metabase/common/hooks";
+import { useHasTokenFeature, useMetadataToasts } from "metabase/common/hooks";
 import { hasFeature } from "metabase/databases";
 import { useSelector } from "metabase/redux";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
@@ -304,6 +304,7 @@ function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
 
 function useRunDisabledReason({ source, target, can_run }: Transform) {
   const isRemappingEnabled = useSelector(getIsTransformTableRemappingEnabled);
+  const hasRemappingFeature = useHasTokenFeature("transform-table-remapping");
   const isDisabledByRemapping = can_run === false && isRemappingEnabled;
   // a query writes to its own database, which `target` can fail to name
   const databaseId =
@@ -314,14 +315,18 @@ function useRunDisabledReason({ source, target, can_run }: Transform) {
       : skipToken,
   );
 
+  if (isDisabledByRemapping && !hasRemappingFeature) {
+    // without the feature, remapping is on in worktrees only
+    return t`Transforms can't be run in a worktree.`;
+  }
   if (!isDisabledByRemapping || database == null) {
     return null;
   }
   if (!hasFeature(database, "schemas")) {
-    return t`Transforms can't write to this database while table remapping is on, because the database doesn't support schemas.`;
+    return t`Transforms can write only to replacement tables here, and this database can't have them, because it doesn't support schemas.`;
   }
   if (!database.settings?.["database-transform-table-remapping-enabled"]) {
-    return t`Table remapping is turned off for the target database. An admin can turn it on in the settings of the database.`;
+    return t`Table remapping isn't set up for the target database. An admin can turn it on in the settings of the database.`;
   }
   if (!database.settings["database-transform-table-remapping-schema"]?.trim()) {
     return t`No schema for replacement tables is chosen for the target database. An admin can choose one in the settings of the database.`;

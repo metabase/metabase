@@ -1,8 +1,12 @@
 (ns ^:mb/driver-tests metabase.driver.bigquery-cloud-sdk.common-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver.bigquery-cloud-sdk.common :as bigquery.common]
-   [metabase.test :as mt])
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.test :as mt]
+   [toucan2.core :as t2])
   (:import
    (com.google.auth.oauth2 AccessToken #_ExternalAccountCredentials GoogleCredentials)))
 
@@ -85,3 +89,14 @@
       (is (= "data" (bigquery.common/get-billing-project-id {:project-id "data"}))))
     (testing "blank values count as unset"
       (is (= "data" (bigquery.common/get-billing-project-id {:project-id "data", :billing-project-id ""}))))))
+
+(deftest populate-project-id-from-credentials-in-worktree-test
+  (when config/ee-available?
+    (testing "a worktree can find the project of a Database that has details of its own for writes"
+      (mt/with-temp [:model/Database {database-id :id} {:engine             :bigquery-cloud-sdk
+                                                        :details            {:billing-project-id "billing"}
+                                                        :write_data_details {:billing-project-id "billing"}}]
+        (worktree.tu/with-worktree [worktree-id]
+          (mdb/with-worktree-scope worktree-id
+            (is (= "billing" (bigquery.common/populate-project-id-from-credentials!
+                              (t2/select-one :model/Database :id database-id))))))))))

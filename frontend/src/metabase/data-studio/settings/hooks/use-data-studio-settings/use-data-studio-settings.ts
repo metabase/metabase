@@ -36,7 +36,7 @@ Disabling this feature will hide all transform features, prevent transform editi
       value: isTransformTableRemappingEnabled ?? false,
       name: t`Transform table remapping`,
       description: t`Only for development instances and CI. On any other instance, leave this off and run transforms in a worktree, where table remapping is always on.
-While this is on, each transform that runs writes to a replacement for its target table, and everyone's queries that read the target table read the replacement. A transform can run only if table remapping is turned on, and a schema for replacement tables is chosen, in the settings of its target database.`,
+While this setting is on, each transform that runs writes to a replacement for its target table, and everyone's queries that read the target table read the replacement. A transform can run only if table remapping is turned on, and a schema for replacement tables is chosen, in the settings of its target database.`,
     });
   }
 

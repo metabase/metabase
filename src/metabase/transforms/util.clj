@@ -8,6 +8,7 @@
    [clojure.core.async :as a]
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc :as sql-jdbc]
@@ -32,6 +33,7 @@
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.settings :as transforms.settings]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -280,6 +282,7 @@
 
   Computes `source-range-params` once upfront and passes them to `run-transform!`, which receives `cancel-chan` and
   `source-range-params` as arguments. Saves them to the run record, unless the run writes to a replacement table.
+  Outside the default worktree, fails the run unless it writes to a replacement table.
 
   Options:
   - `:ex-message-fn` change how caught exceptions are presented to the user in run logs, by default the same as clojure.core/ex-message"
@@ -300,6 +303,8 @@
         transform-timeout-ms (u/minutes->ms transform-timeout)]
     (canceling/with-cancelation [run-id cancel-chan transform-timeout]
       (try
+        (when-not (:remapped-target? transform)
+          (mdb/check-default-worktree (tru "In a worktree, transforms can only write to replacement tables.")))
         (let [source-range-params (transforms-base.u/get-source-range-params transform)
               full-incremental?   (transforms-base.u/full-incremental-run? transform)
               full-create?        (transforms-base.u/full-create-run? transform)

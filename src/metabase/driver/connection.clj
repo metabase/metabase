@@ -85,29 +85,31 @@
      whose c3p0 leak-detector tolerates transform-length runtimes. Set by
      [[with-transform-connection]] from the transform runner.
 
-   Bind via [[with-write-connection]], [[with-admin-connection]], or [[with-transform-connection]],
-   not directly."
+   Bind via [[with-write-connection]], [[with-transform-write-connection]], [[with-admin-connection]], or
+   [[with-transform-connection]], not directly."
   :default)
 
-(defn- check-default-worktree
-  "Throws a 400 when this thread works in a remote sync worktree other than the default one, which writes to no
-  database."
-  []
-  (mdb/check-default-worktree (tru "Databases can only be written to in the default worktree.")))
+(defn do-with-transform-write-connection
+  "Functional core of [[with-transform-write-connection]]."
+  [thunk]
+  (binding [*connection-type* :write-data]
+    (thunk)))
 
 (defn do-with-write-connection
   "Functional core of [[with-write-connection]]. Public so the macro can delegate here instead of
    expanding `binding` at call sites — that keeps `*connection-type*` referenced only within this namespace."
   [thunk]
-  (check-default-worktree)
-  (binding [*connection-type* :write-data]
-    (thunk)))
+  (mdb/check-default-worktree
+   (tru "In a worktree, only transforms can write to databases. To make this change, switch to the default worktree."))
+  (do-with-transform-write-connection thunk))
 
 (defmacro with-write-connection
   "Establishes a write-connection context for body.
 
    [[effective-details]] calls within this scope resolve to take `:write-data-details`
-   into account (if configured) instead of only primary `:details`."
+   into account (if configured) instead of only primary `:details`.
+
+   Throws a 400 in a remote sync worktree other than the default one."
   [& body]
   `(do-with-write-connection (fn [] ~@body)))
 
@@ -131,10 +133,15 @@
   [& body]
   `(do-with-admin-connection (fn [] ~@body)))
 
+(defmacro with-transform-write-connection
+  "Like [[with-write-connection]], but doesn't throw in a worktree. In a worktree other than the default one, `body`
+  must write only to replacement tables, which the caller checks."
+  [& body]
+  `(do-with-transform-write-connection (fn [] ~@body)))
+
 (defn do-with-transform-connection
   "Functional core of [[with-transform-connection]]."
   [thunk]
-  (check-default-worktree)
   (binding [*connection-type* :transform]
     (thunk)))
 
@@ -144,7 +151,9 @@
    Connection details resolve the same as `:write-data` (transforms write, so
    `:write-data-details` are taken into account when configured), but queries are routed
    through a separate connection pool keyed on `:transform` so the pool can carry its own
-   c3p0 properties. See [[*connection-type*]] for the rationale."
+   c3p0 properties. See [[*connection-type*]] for the rationale.
+
+   Allowed in any worktree, under the same condition on `body` as [[with-transform-write-connection]]."
   [& body]
   `(do-with-transform-connection (fn [] ~@body)))
 

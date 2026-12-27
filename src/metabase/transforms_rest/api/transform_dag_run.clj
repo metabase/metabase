@@ -22,13 +22,12 @@
   [:upstream :downstream])
 
 (mu/defn- check-seed-transform :- :nil
-  "Check access to a DAG run by applying `check!` (`api/read-check`/`api/write-check`) to its seed
-  transform. When the seed was deleted (`source_transform_id` nulled out by the FK) there is no
-  transform left to check against, so fall back to requiring the data-analyst role."
-  [check!                                    :- [:=> [:cat [:= :model/Transform] ms/PositiveInt] ::transforms.schema/transform]
-   {:keys [source_transform_id] :as _dag-run} :- ::transforms.schema/transform-dag-run]
+  "Check access to a DAG run by a read check of its seed transform. When the seed was deleted
+  (`source_transform_id` nulled out by the FK) there is no transform left to check against, so fall back to requiring
+  the data-analyst role."
+  [{:keys [source_transform_id] :as _dag-run} :- ::transforms.schema/transform-dag-run]
   (if source_transform_id
-    (check! :model/Transform source_transform_id)
+    (api/read-check :model/Transform source_transform_id)
     (api/check-data-studio-access))
   nil)
 
@@ -36,24 +35,17 @@
   "Get the transform runs that made up a specific DAG run."
   [{:keys [run-id]} :- [:map {:closed true} [:run-id ms/PositiveInt]]]
   (let [dag-run (api/check-404 (transforms-rest.db/dag-run run-id))]
-    (check-seed-transform api/read-check dag-run)
+    (check-seed-transform dag-run)
     (->> (t2/hydrate (transforms.core/transform-runs-for-dag-run run-id)
                      [:transform :collection :transform_tag_ids])
          (map transforms-base.u/present-run))))
-
-(mu/defn- check-seed-can-run :- ::transforms.schema/transform
-  "Returns the Transform with `id`. Throws unless the current user can read it and its `:can_run` is true."
-  [model :- [:= :model/Transform]
-   id    :- ms/PositiveInt]
-  (let [transform (api/read-check model id)]
-    (api/check-403 (:can_run (t2/hydrate transform :can_run)))
-    transform))
 
 (api.macros/defendpoint :post "/:run-id/cancel" :- :nil
   "Cancel an in-progress manual DAG run and request cancellation of its still-running transforms."
   [{:keys [run-id]} :- [:map {:closed true} [:run-id ms/PositiveInt]]]
   (let [dag-run (api/check-404 (transforms-rest.db/dag-run run-id))]
-    (check-seed-transform check-seed-can-run dag-run)
+    ;; not `:can_run`, which is also false when the settings of table remapping stop new runs
+    (check-seed-transform dag-run)
     (api/check-400 (transforms.core/cancel-dag-run! run-id))
     nil))
 

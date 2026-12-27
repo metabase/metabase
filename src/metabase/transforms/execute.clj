@@ -25,7 +25,7 @@
     (let [replacement (or (transform-table-remapping/transform-target-replacement!
                            (transforms-base.i/target-db-id transform) schema table-name)
                           (throw (ex-info
-                                  (tru "This transform can''t run: table remapping is on, but it isn''t set up for the target database. The database must support schemas, have table remapping turned on, and have a schema for replacement tables.")
+                                  (tru "This transform can''t run, because table remapping isn''t set up for the target database. The database must support schemas. An admin can turn on table remapping and choose a schema for replacement tables in the settings of the database.")
                                   {:status-code 400})))]
       (-> transform
           (update :target merge replacement)

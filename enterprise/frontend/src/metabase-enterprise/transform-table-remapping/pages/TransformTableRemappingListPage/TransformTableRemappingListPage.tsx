@@ -93,7 +93,7 @@ function TransformTableRemappingListContent(
     <EntityEmptyState
       icon="table2"
       title={t`No table remappings yet`}
-      description={t`When you run a transform in a worktree, it writes to a replacement for its target table, and queries in the worktree read the replacement. The database of the transform must have table remapping turned on in its settings.`}
+      description={t`When you run a transform in a worktree, it writes to a replacement for its target table, and queries in the worktree read the replacement. This page shows the remappings of the worktree that you are in. In its settings, the database of the transform must have table remapping turned on, and a schema for replacement tables.`}
     />
   );
 }

@@ -70,7 +70,7 @@ every worktree.
 Every Quartz job (`task/defjob`) names its `:worktree-scope`: `:main` runs it in the default worktree, the main app,
 and `:each` runs it once in each worktree, the default one first, for a sweep of rows every worktree keeps for itself
 (log cleanups, run timeouts and reapers, dependency analysis). No job runs in the worktree that scheduled it, so a
-feature a worktree can't run on its own schedule, such as alerts, subscriptions, model indexes or transforms, is
+feature a worktree can't run on its own schedule, such as alerts, subscriptions, model indexes or transform jobs, is
 refused there, or ignored, as model persistence is.
 
 Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never

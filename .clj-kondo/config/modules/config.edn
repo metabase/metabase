@@ -3363,7 +3363,10 @@
   transform-table-remapping
   {:team "Data Apps"
    :api  #{metabase.transform-table-remapping.core metabase.transform-table-remapping.init}
-   :uses #{premium-features settings util}}
+   :uses #{app-db
+           premium-features
+           settings
+           util}}
 
   transforms
   {:team "Gadget"

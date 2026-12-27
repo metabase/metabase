@@ -328,8 +328,16 @@
         (is (= :written (driver.conn/with-write-connection :written)))
         (is (= :written (driver.conn/with-transform-connection :written))))
       (mdb/with-worktree-scope worktree-id
-        (testing "worktree is refused write and transform connections"
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                                (driver.conn/with-write-connection :written)))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                                (driver.conn/with-transform-connection :written))))))))
+        (testing "worktree is refused write connections"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only transforms can write to databases"
+                                (driver.conn/with-write-connection :written))))
+        (testing "worktree is allowed the connections of transform runs"
+          (mt/with-premium-features #{:writable-connection}
+            (let [database {:lib/type           :metadata/database
+                            :id                 1
+                            :details            {:host "read-host"}
+                            :write-data-details {:host "write-host"}}]
+              (is (=? {:host "write-host"}
+                      (driver.conn/with-transform-write-connection (driver.conn/effective-details database))))
+              (is (=? {:host "write-host"}
+                      (driver.conn/with-transform-connection (driver.conn/effective-details database)))))))))))

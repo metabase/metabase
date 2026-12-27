@@ -258,7 +258,7 @@ describe("TransformTableRemappingListPage", () => {
     setup({ remappings: [ORDERS_REMAPPING] });
     const modal = await openDeleteModal(await findRow("public.orders"));
     expect(modal).toHaveTextContent(
-      "Queries will read public.orders, and fail if it doesn’t exist. staging.orders_copy isn’t deleted. While table remapping is on, the next run of the transform creates the remapping again.",
+      "Queries will read public.orders, and fail if it doesn’t exist. staging.orders_copy isn’t deleted. The next run of the transform can create the remapping again.",
     );
     updateRemappings([]);
     await userEvent.click(

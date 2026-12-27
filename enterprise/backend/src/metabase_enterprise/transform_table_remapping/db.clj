@@ -11,6 +11,13 @@
 
 ;;; --------------------------------------------- TransformTableRemapping ---------------------------------------------
 
+;; While only the default worktree exists, a request works in every worktree. A worktree created during a long transform
+;; run would otherwise add its remappings to those of the main app.
+(defmacro ^:private with-own-worktree-scope
+  "Runs `body` in the worktree this thread works in, or in the default one when it works in every worktree."
+  [& body]
+  `(app-db/with-worktree-scope (or (app-db/worktree-id) app-db/default-worktree-id) ~@body))
+
 (mu/defn transform-table-remapping :- [:maybe (ms/InstanceOf :model/TransformTableRemapping)]
   "The TransformTableRemapping with `id`, or nil."
   [id :- ::transform-table-remapping.schema/id]
@@ -19,19 +26,22 @@
 (mu/defn transform-table-remappings :- [:sequential (ms/InstanceOf :model/TransformTableRemapping)]
   "The TransformTableRemappings of the current worktree, by ID."
   []
-  (t2/select :model/TransformTableRemapping {:order-by [[:id :asc]]}))
+  (with-own-worktree-scope
+    (t2/select :model/TransformTableRemapping {:order-by [[:id :asc]]})))
 
 (mu/defn transform-table-remappings-of-databases :- [:sequential (ms/InstanceOf :model/TransformTableRemapping)]
-  "The TransformTableRemappings of the Databases with `database-ids`."
+  "The TransformTableRemappings of the Databases with `database-ids` in the current worktree."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  (app-db/select-batched #(t2/select :model/TransformTableRemapping :database_id [:in %]) database-ids))
+  (with-own-worktree-scope
+    (app-db/select-batched #(t2/select :model/TransformTableRemapping :database_id [:in %]) database-ids)))
 
 (mu/defn table-names :- [:sequential ::transform-table-remapping.schema/table-names]
   "The table names of the TransformTableRemappings of the Database with `database-id` in the current worktree, by ID."
   [database-id :- ::lib.schema.id/database]
-  (t2/select [:model/TransformTableRemapping :from_schema :from_table_name :to_schema :to_table_name]
-             :database_id database-id
-             {:order-by [[:id :asc]]}))
+  (with-own-worktree-scope
+    (t2/select [:model/TransformTableRemapping :from_schema :from_table_name :to_schema :to_table_name]
+               :database_id database-id
+               {:order-by [[:id :asc]]})))
 
 (mu/defn remapped-in-any-worktree? :- :boolean
   "Whether the Database with `database-id` has a TransformTableRemapping in any worktree."

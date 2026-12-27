@@ -132,6 +132,14 @@
       (mdb/with-worktree-scope worktree-id
         (is (= [[100]] (row-count (native-count-query :venues))))))))
 
+(deftest thread-in-every-worktree-reads-the-main-remappings-test
+  (worktree.tu/with-worktree [worktree-id]
+    (mdb/with-worktree-scope worktree-id
+      (mt/with-temp [:model/TransformTableRemapping _ (remapping :venues :categories)]
+        (is (= [[75]] (row-count (native-count-query :venues))))
+        (mdb/with-all-worktrees-scope
+          (is (= [[100]] (row-count (native-count-query :venues)))))))))
+
 (deftest remapping-is-off-by-setting-test
   (mt/with-temp [:model/TransformTableRemapping _ (remapping :venues :categories)]
     (let [database-id (mt/id)

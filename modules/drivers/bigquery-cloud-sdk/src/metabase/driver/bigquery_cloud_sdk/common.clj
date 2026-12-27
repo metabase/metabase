@@ -178,7 +178,7 @@
   (let [details       (driver.conn/default-details database)
         creds-proj-id (get-billing-project-id details)]
     (when (driver.conn/details-for-exact-type database :write-data)
-      (let [write-proj-id (driver.conn/with-write-connection
+      (let [write-proj-id (driver.conn/with-transform-write-connection ; writes nothing, and queries in any worktree get here
                             (get-billing-project-id (driver.conn/effective-details database)))]
         (when (not= creds-proj-id write-proj-id)
           (log/warnf (str "Database %d: read and write connections run query jobs in different GCP projects "

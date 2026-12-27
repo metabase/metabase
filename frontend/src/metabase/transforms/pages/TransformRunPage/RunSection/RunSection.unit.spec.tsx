@@ -28,6 +28,8 @@ import type {
 } from "metabase-types/api";
 import {
   createMockDatabase,
+  createMockRemoteSyncWorktree,
+  createMockTokenFeatures,
   createMockTransform,
   createMockTransformJob,
   createMockTransformRun,
@@ -68,6 +70,7 @@ type SetupOpts = {
   jobs?: TransformJob[];
   noTitle?: boolean;
   isRemappingEnabled?: boolean;
+  hasRemappingFeature?: boolean;
   databaseSettings?: DatabaseSettings;
   databaseFeatures?: DatabaseFeature[];
 };
@@ -80,6 +83,7 @@ function setup({
   jobs = [],
   noTitle,
   isRemappingEnabled = false,
+  hasRemappingFeature = true,
   databaseSettings = {},
   databaseFeatures = ["schemas"],
 }: SetupOpts = {}) {
@@ -87,6 +91,9 @@ function setup({
     currentUser,
     settings: mockSettings({
       "transform-table-remapping-enabled": isRemappingEnabled,
+      "token-features": createMockTokenFeatures({
+        "transform-table-remapping": hasRemappingFeature,
+      }),
     }),
   });
   setupDatabaseEndpoints(
@@ -147,7 +154,7 @@ describe("RunSection run button", () => {
       description: "remapping is off for the database",
       settings: {},
       reason:
-        "Table remapping is turned off for the target database. An admin can turn it on in the settings of the database.",
+        "Table remapping isn't set up for the target database. An admin can turn it on in the settings of the database.",
     },
     {
       description: "remapping was turned off for the database again",
@@ -156,14 +163,14 @@ describe("RunSection run button", () => {
         "database-transform-table-remapping-schema": "mb_dev",
       },
       reason:
-        "Table remapping is turned off for the target database. An admin can turn it on in the settings of the database.",
+        "Table remapping isn't set up for the target database. An admin can turn it on in the settings of the database.",
     },
     {
       description: "the database does not support schemas",
       settings: {},
       features: [],
       reason:
-        "Transforms can't write to this database while table remapping is on, because the database doesn't support schemas.",
+        "Transforms can write only to replacement tables here, and this database can't have them, because it doesn't support schemas.",
     },
     {
       description: "the database has no schema for remapping",
@@ -186,6 +193,40 @@ describe("RunSection run button", () => {
 
     expect(
       await screen.findByRole("tooltip", { name: testCase.reason }),
+    ).toBeInTheDocument();
+  });
+
+  it("explains a disabled run in a worktree, where remapping is always on", async () => {
+    setup({
+      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      transform: DISABLED_TRANSFORM,
+    });
+
+    await waitFor(() => {
+      expect(fetchMock.callHistory.called("path:/api/database/1")).toBe(true);
+    });
+    await userEvent.hover(screen.getByTestId("run-button"));
+
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Table remapping isn't set up for the target database. An admin can turn it on in the settings of the database.",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("explains a disabled run in a worktree without the table remapping feature", async () => {
+    setup({
+      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      transform: DISABLED_TRANSFORM,
+      hasRemappingFeature: false,
+    });
+
+    await userEvent.hover(screen.getByTestId("run-button"));
+
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Transforms can't be run in a worktree.",
+      }),
     ).toBeInTheDocument();
   });
 

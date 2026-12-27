@@ -2,14 +2,18 @@
   "Table remapping: transforms write to a replacement of their target table, and queries read the replacement in place
   of the table they name."
   (:require
+   [metabase.app-db.core :as app-db]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.transform-table-remapping.settings :as transform-table-remapping.settings]
    [metabase.util.malli :as mu]))
 
 (mu/defn enabled? :- :boolean
-  "Whether table remapping is on, by the `transform-table-remapping-enabled` setting."
+  "Whether transforms of the current worktree may write only to replacement tables: always in a worktree other than the
+  default one, and by the `transform-table-remapping-enabled` setting in the default one. Also true in a worktree
+  without the `:transform-table-remapping` feature, where no table has a replacement and transforms can't run."
   []
-  (transform-table-remapping.settings/transform-table-remapping-enabled))
+  (or (app-db/non-default-worktree?)
+      (transform-table-remapping.settings/transform-table-remapping-enabled)))
 
 (defenterprise remap-sql
   "`sql`, to run on the Database with `database-id`, with the remapped tables that it names replaced. Returns `sql` as

@@ -57,7 +57,7 @@ Every module above has its own `db.clj`.
 
 ## Invariants and landmines
 
-- Every warehouse write path wraps its work in `metabase.driver.connection/with-write-connection`, so the write honors `:write-data-details`. A new write path that skips it writes through the read connection.
+- Every warehouse write path wraps its work in `metabase.driver.connection/with-write-connection`, or in `with-transform-write-connection` for a transform run, which worktrees allow too, so the write honors `:write-data-details`. A new write path that skips it writes through the read connection.
 - Query transforms run through `driver/run-transform!`. The `[:sql :table]` method picks a strategy from driver features: create-or-replace, atomic rename swap, create-drop-rename, or drop-then-create with no atomicity. Behavior differs per database, so name the driver when you reason about it.
 - A full incremental run (no watermark yet, or after a checkpoint reset) runs as a `:table` transform. It drops and recreates the target instead of appending. Merge targets upsert by unique key through a temp table (delete matches, then insert).
 - Transforms refuse to run on databases with DB routing enabled (`transforms-base.util/throw-if-db-routing-enabled!`).

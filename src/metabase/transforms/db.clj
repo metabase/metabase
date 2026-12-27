@@ -361,6 +361,11 @@
   [run-id :- ms/PositiveInt]
   (t2/select-one :model/TransformRun :id run-id))
 
+(mu/defn stored-run-ids :- [:maybe [:set ms/PositiveInt]]
+  "Those of `run-ids` that have a TransformRun, as a set, or nil when none has."
+  [run-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched-set #(t2/select-pks-set :model/TransformRun :id [:in %]) run-ids))
+
 (mu/defn runs
   "The TransformRuns with `run-ids`."
   [run-ids :- [:sequential ms/PositiveInt]]
