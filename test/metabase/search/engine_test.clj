@@ -156,10 +156,13 @@
       (global-system.tu/with-root @#'search/engine-refresh nil
         (with-blocked-refresh [started release]
           (try
-            (let [job (#'search/request-engine-refresh!)]
+            (let [job     (#'search/request-engine-refresh!)
+                  job-box @@#'search/engine-refresh]
               (is (true? (deref started 5000 :timeout)))
               (let [next-job (restart!)]
                 (is (future-cancelled? job))
+                (testing "a cancelled job that ignores the interrupt can't publish, since its box is retired"
+                  (is (not (identical? job-box @@#'search/engine-refresh))))
                 (deliver release :done)
                 (is (= :done (some-> next-job (deref 5000 :timeout))))))
             (finally
