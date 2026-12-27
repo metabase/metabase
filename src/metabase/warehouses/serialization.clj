@@ -30,7 +30,9 @@
   "Database-local settings that hold names in this instance's warehouse, not content: an export leaves them out, and an
   import keeps the values of the database it updates. A copied workspace schema would point the target's transforms
   at another schema while its remap rows still point at the old one."
-  [:database-workspace-schema])
+  [:database-workspace-schema
+   :database-transform-table-remapping-enabled
+   :database-transform-table-remapping-schema])
 
 (defn- export-settings
   "Exports the `:settings` of Databases without [[instance-local-settings]]."

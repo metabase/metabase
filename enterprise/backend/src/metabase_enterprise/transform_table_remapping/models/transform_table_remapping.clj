@@ -79,12 +79,13 @@
   - its original and its replacement are different tables
   - its original has no other remapping
   - its original is the replacement of no table
-  - its replacement is the original of no remapping"
+  - its replacement is the original of no remapping
+  - its replacement is the replacement of no other table"
   [rows :- [:sequential ::transform-table-remapping.schema/transform-table-remapping.create]]
   (let [stored    (transform-table-remapping.db/transform-table-remappings-of-databases
                    (into [] (map :database_id) rows))
         originals (frequencies (map from-table (concat stored rows)))
-        replaced  (into #{} (map to-table) (concat stored rows))]
+        replaced  (frequencies (map to-table (concat stored rows)))]
     (doseq [row  rows
             :let [from (from-table row)
                   to   (to-table row)]]
@@ -95,7 +96,9 @@
                                "Choose another table.")
                           (table-label from)))
       (api/check-400 (not (originals to))
-                     (tru "{0} has a remapping, so it can''t replace another table." (table-label to))))))
+                     (tru "{0} has a remapping, so it can''t replace another table." (table-label to)))
+      (api/check-400 (= 1 (replaced to))
+                     (tru "{0} is the replacement of another table already." (table-label to))))))
 
 (mu/defn- check-new-remappings
   "Throws a 400 when one of the new TransformTableRemapping `rows` breaks a rule of [[check-databases]] or
@@ -106,10 +109,11 @@
 
 (mu/defn create-transform-table-remappings! :- [:sequential (ms/InstanceOf :model/TransformTableRemapping)]
   "Inserts the TransformTableRemapping `rows` and returns the inserted instances, in one transaction. Throws a 400 when
-  a Database doesn't support remapping, an original already has a remapping, or remappings would form a chain.
+  a Database doesn't support remapping, an original already has a remapping, or remappings would form a chain or share a
+  replacement.
 
-  Two calls at once don't see each other's rows, so together they can form a chain. A caller that can run at the same
-  time as another one has to hold a lock."
+  Two calls at once don't see each other's rows, so together they can form a chain or share a replacement. A caller that
+  can run at the same time as another one has to hold a lock."
   [rows :- [:sequential ::transform-table-remapping.schema/transform-table-remapping.create]]
   (app-db/create-batched! :model/TransformTableRemapping rows {:before-create check-new-remappings}))
 

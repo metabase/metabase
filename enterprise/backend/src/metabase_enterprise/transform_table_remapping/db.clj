@@ -51,6 +51,11 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (u/index-by :id (app-db/select-batched #(t2/select :model/Database :id [:in %]) database-ids)))
 
+(mu/defn worktree-branch :- [:maybe :string]
+  "The branch of the worktree with `worktree-id`, or nil."
+  [worktree-id :- ms/PositiveInt]
+  (t2/select-one-fn :branch :model/RemoteSyncWorktree :id worktree-id))
+
 (mu/defn active-table-names-in-schema :- [:set :string]
   "The set of those of `candidate-names` that name an active Table of the Database with `database-id` in `schema`."
   [database-id     :- ::lib.schema.id/database

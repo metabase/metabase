@@ -27,6 +27,11 @@
   "The name of a table."
   [:and ms/NonBlankString [:string {:max 254}]])
 
+(mr/def ::replacement-table-name
+  "The name of a replacement table. It goes into the SQL of queries, so only characters that every SQL parser and
+  database read in the same way are allowed: ASCII letters, digits and underscores."
+  [:and ::table-name [:re #"^[A-Za-z0-9_]+$"]])
+
 (def ^:private properties
   "The schema of each property of a TransformTableRemapping, with the key that hydration adds."
   {:id              ::id
@@ -34,7 +39,7 @@
    :from_schema     ::schema-name
    :from_table_name ::table-name
    :to_schema       ::schema-name
-   :to_table_name   ::table-name
+   :to_table_name   ::replacement-table-name
    :creator_id      ::models.schema/creator-id
    :created_at      ms/TemporalInstant
    :updated_at      ms/TemporalInstant

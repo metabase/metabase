@@ -38,3 +38,25 @@
   metabase-enterprise.transform-table-remapping.core
   [_database-id]
   nil)
+
+(defenterprise replacements
+  "The tables of the Databases with `database-ids` that the current worktree remaps, as a map of
+  `[database-id schema table-name]` to the `{:schema ... :name ...}` of the replacement. Empty while table remapping is
+  off. OSS has no remappings."
+  metabase-enterprise.transform-table-remapping.core
+  [_database-ids]
+  {})
+
+(defenterprise transform-table-remapping-database-ids
+  "Those of `database-ids` whose settings let transforms write to replacement tables. OSS has none."
+  metabase-enterprise.transform-table-remapping.transforms
+  [_database-ids]
+  #{})
+
+(defenterprise transform-target-replacement!
+  "The replacement of the table `table-name` in `schema` of the Database with `database-id`, as
+  `{:schema ... :name ...}`. Creates the remapping when there is none. Returns nil when the settings of the Database
+  don't allow one. Only for callers that have checked [[enabled?]]. OSS returns nil."
+  metabase-enterprise.transform-table-remapping.transforms
+  [_database-id _schema _table-name]
+  nil)

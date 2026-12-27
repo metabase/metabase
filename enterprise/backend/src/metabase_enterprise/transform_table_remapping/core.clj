@@ -72,3 +72,14 @@
   [database-id]
   (not-empty (mapv (juxt :from_schema :from_table_name :to_schema :to_table_name)
                    (table-names database-id))))
+
+(defenterprise replacements
+  "The replacement of each table of the Databases with `database-ids` that the current worktree remaps. Empty while
+  table remapping is off."
+  :feature :transform-table-remapping
+  [database-ids]
+  (if (transform-table-remapping/enabled?)
+    (u/index-by (juxt :database_id :from_schema :from_table_name)
+                (fn [remapping] {:schema (:to_schema remapping), :name (:to_table_name remapping)})
+                (transform-table-remapping.db/transform-table-remappings-of-databases database-ids))
+    {}))

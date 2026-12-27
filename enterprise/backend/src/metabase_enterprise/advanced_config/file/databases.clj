@@ -53,8 +53,9 @@
           (remove nil?)
           (every? valid-regex-patterns?)))
    ;; A schema name is a string; a number or boolean from YAML is not one.
-   (fn workspace-schema-is-a-string? [settings]
-     ((some-fn nil? string?) (:database-workspace-schema settings)))))
+   (fn schema-settings-are-strings? [settings]
+     (every? (some-fn nil? string?)
+             ((juxt :database-workspace-schema :database-transform-table-remapping-schema) settings)))))
 
 (s/def ::config-file-spec
   (s/keys :req-un [:metabase-enterprise.advanced-config.file.databases.config-file-spec/engine

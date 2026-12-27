@@ -4946,7 +4946,7 @@
                     :model/Timeline
                     :model/Transform
                     :model/User}
-   :model-exports #{:model/RemoteSyncTask}}
+   :model-exports #{:model/RemoteSyncTask :model/RemoteSyncWorktree}}
 
   enterprise/search
   {:team "Metabot"
@@ -5209,14 +5209,16 @@
            app-db
            database-routing
            driver
+           lib
            lib.schema
            models
            premium-features
            query-processor
+           settings
            sql-tools
            transform-table-remapping
            util}
-   :model-imports #{:model/Database :model/Table}}
+   :model-imports #{:model/Database :model/RemoteSyncWorktree :model/Table}}
 
   enterprise/transforms
   {:team "Gadget"

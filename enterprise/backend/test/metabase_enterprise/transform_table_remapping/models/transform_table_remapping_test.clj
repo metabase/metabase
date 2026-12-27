@@ -43,6 +43,9 @@
           "PUBLIC.VENUES has a remapping, so it can't replace another table."
           {:from_table_name "USERS" :to_table_name "VENUES"}
 
+          "PUBLIC.CATEGORIES is the replacement of another table already."
+          {:from_table_name "USERS"}
+
           "USERS has no schema, and table remapping needs one. Choose a schema for it."
           {:from_table_name "USERS" :from_schema nil}
 
@@ -51,6 +54,11 @@
 
           "Tables can only be remapped in a SQL database."
           {:database_id mongo-id})
+        (testing "with a replacement name that has other characters than ASCII letters, digits and underscores"
+          (doseq [table-name ["my table" "a\"b" "größe" "a.b"]]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input"
+                                  (transform-table-remapping/create-transform-table-remappings!
+                                   [(row :from_table_name "USERS" :to_table_name table-name)])))))
         (testing "in a database with routing"
           (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db"}]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"doesn't work with database routing"

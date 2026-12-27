@@ -61,6 +61,21 @@
                  :type                    :external}
                 (t2/select-one :model/Dimension :entity_id eid)))))))
 
+(deftest import-database-keeps-table-remapping-settings-test
+  (testing "an export leaves out the table remapping settings, and an import keeps those of the Database it updates"
+    (let [settings {:database-transform-table-remapping-enabled false
+                    :database-transform-table-remapping-schema  "dev"}]
+      (mt/with-temp [:model/Database {id :id :as database} {:engine   :postgres
+                                                            :details  {:host "localhost" :dbname "birds"}
+                                                            :settings (assoc settings :database-enable-actions true)}]
+        (let [exported (first (into [] (serialization/export :model/Database [database])))]
+          (is (= {:database-enable-actions true} (:settings exported)))
+          (serialization/load :model/Database [(update exported :settings assoc
+                                                       :database-transform-table-remapping-enabled true
+                                                       :database-transform-table-remapping-schema  "other")])
+          (is (= (assoc settings :database-enable-actions true)
+                 (t2/select-one-fn :settings :model/Database :id id))))))))
+
 (deftest import-databases-query-count-test
   (testing "importing a change to many Databases takes as many queries as to few, and keeps their workspace schema"
     (mt/with-model-cleanup [:model/Database]

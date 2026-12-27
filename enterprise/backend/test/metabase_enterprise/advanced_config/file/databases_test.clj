@@ -72,6 +72,23 @@
         (finally
           (t2/delete! :model/Database :name test-db-name))))))
 
+(deftest init-from-config-file-table-remapping-schema-test
+  (testing "the schema for replacement tables must be a string"
+    (mt/with-temp [:model/Database {db-id :id db-name :name} {:engine :h2 :details (:details (mt/db))}]
+      (let [initialize! (fn [schema]
+                          (advanced-config.file/initialize!
+                           {:version 1
+                            :config  {:databases [{:name     db-name
+                                                   :engine   "h2"
+                                                   :details  (:details (mt/db))
+                                                   :settings {:database-transform-table-remapping-schema schema}}]}}))
+            stored      #(:database-transform-table-remapping-schema
+                          (t2/select-one-fn :settings :model/Database :id db-id))]
+        (is (thrown? ExceptionInfo (initialize! 2024)))
+        (is (nil? (stored)))
+        (is (= :ok (initialize! "dev")))
+        (is (= "dev" (stored)))))))
+
 (deftest init-from-config-file-unreachable-database-test
   (testing "A Database Metabase cannot connect to does not stop initialization from the config file (#79399)"
     (mt/with-temporary-setting-values [config-from-file-sync-databases false]
