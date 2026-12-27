@@ -152,6 +152,9 @@
    [:workspace-canonical-target {:optional true} ::transform-target]
    ;; set by `metabase.transforms.execute` when `:target` is a replacement table, not the transform's own target
    [:remapped-target? {:optional true} [:= true]]
+   ;; set with `:remapped-target?` when the stored checkpoint describes the transform's own target, so that the run
+   ;; must not change it
+   [:ignore-checkpoint? {:optional true} [:= true]]
    [:entity_id             {:optional true} [:maybe ms/NanoIdString]]
    [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]

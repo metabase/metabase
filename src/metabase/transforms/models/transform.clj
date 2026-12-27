@@ -379,6 +379,15 @@
   [_model _k transforms]
   (hydrate-permissions transforms [:can_run]))
 
+(methodical/defmethod t2/batched-hydrate [:model/Transform :target_replacement]
+  "The table that a run of each of `transforms` writes to in place of its target, nil when that has no remapping."
+  [_model _k transforms]
+  (let [database-ids (into [] (comp (keep transforms-base.i/target-db-id) (distinct)) transforms)
+        replacements (table-remapping/replacements database-ids)]
+    (for [{{:keys [schema], table-name :name} :target :as transform} transforms]
+      (assoc transform :target_replacement
+             (get replacements [(transforms-base.i/target-db-id transform) schema table-name])))))
+
 (methodical/defmethod t2/batched-hydrate [:model/TransformRun :transform]
   "Add transform to a TransformRun. For orphaned runs (where transform was deleted),
    returns a map with :name from the denormalized transform_name and :deleted true."

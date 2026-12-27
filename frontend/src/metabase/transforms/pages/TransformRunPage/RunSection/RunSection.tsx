@@ -1,7 +1,7 @@
 import { useDisclosure } from "@mantine/hooks";
 import { useCallback, useEffect, useState } from "react";
 import { usePrevious } from "react-use";
-import { t } from "ttag";
+import { jt, t } from "ttag";
 
 import {
   skipToken,
@@ -40,6 +40,7 @@ import type {
   TransformDagDirection,
   TransformDagRunId,
   TransformTagId,
+  TransformTargetReplacement,
 } from "metabase-types/api";
 
 import {
@@ -113,6 +114,7 @@ export function RunSection({ transform, readOnly, noTitle }: RunSectionProps) {
           <RunStatusSection transform={transform} isScheduled={isScheduled} />
           <RunButtonSection transform={transform} onScheduled={schedule} />
         </Group>
+        <TargetReplacementSection transform={transform} />
         <RunOutputSection transform={transform} />
       </Stack>
       <Divider />
@@ -142,6 +144,36 @@ export function RunSection({ transform, readOnly, noTitle }: RunSectionProps) {
       {content}
     </TitleSection>
   );
+}
+
+type TargetReplacementSectionProps = {
+  transform: Transform;
+};
+
+function TargetReplacementSection({
+  transform: { target, target_replacement },
+}: TargetReplacementSectionProps) {
+  if (target_replacement == null) {
+    return null;
+  }
+
+  const replacementName = (
+    <strong key="replacement">{getQualifiedName(target_replacement)}</strong>
+  );
+  const targetName = <strong key="target">{getQualifiedName(target)}</strong>;
+
+  return (
+    <Group px="xl" pb="xl" gap="sm" wrap="nowrap" data-testid="run-replacement">
+      <Icon c="text-secondary" name="info" />
+      <Box>
+        {jt`Runs write to ${replacementName} instead of ${targetName}, because the table has a remapping.`}
+      </Box>
+    </Group>
+  );
+}
+
+function getQualifiedName({ schema, name }: TransformTargetReplacement) {
+  return schema ? `${schema}.${name}` : name;
 }
 
 type RunStatusSectionProps = {

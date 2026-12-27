@@ -291,7 +291,8 @@
                                                           {:lib/type :metadata/database :id db-id})
                                       (not full-incremental?))]
           (transforms-base.u/create-target-schema! driver db-id conn-spec output-schema)
-          (transforms-base.u/save-run-checkpoint-range! run-id source-range-params)
+          (when-not (:ignore-checkpoint? transform)
+            (transforms-base.u/save-run-checkpoint-range! run-id source-range-params))
           (when-let [{:keys [rows-available] :as srp} source-range-params]
             (tracing/add-span-attrs! :tasks
                                      (cond-> (transforms-base.u/checkpoint-span-attrs srp)
@@ -328,7 +329,8 @@
                     (table-index/mark-unverified-running-indexes-failed!
                      running-indexes
                      "Index status could not be verified after the transform completed.")))))
-            (transforms-base.u/save-watermark! (:id transform) source-range-params)
+            (when-not (:ignore-checkpoint? transform)
+              (transforms-base.u/save-watermark! (:id transform) source-range-params))
             (when-not full-create?
               (transforms-base.u/record-workspace-target-remapping! transform))
             ;; Deregister before the terminal write: once the row is inactive, the next heartbeat would otherwise

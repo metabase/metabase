@@ -108,6 +108,10 @@
    [:can_read {:optional true} :boolean]
    [:can_write {:optional true} :boolean]
    [:can_run {:optional true} :boolean]
+   ;; The table that a run writes in place of `target`, when that has a table remapping. Set only by GET /:id.
+   [:target_replacement {:optional true} [:maybe [:map {:closed true}
+                                                  [:schema [:maybe :string]]
+                                                  [:name :string]]]]
    ;; Index methods requestable on the target table (driver capability); nil when unsupported. Set only by GET /:id.
    ;; Referenced by registry keyword (not a require) to avoid a transforms-rest -> driver module dependency; the schema
    ;; is registered by `metabase.driver`, which is loaded well before any response is coerced.

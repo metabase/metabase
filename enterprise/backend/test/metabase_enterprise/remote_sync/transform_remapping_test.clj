@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.remote-sync.transform-remapping :as transform-remapping]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
@@ -182,6 +183,102 @@
               (t2/delete! :model/TableRemapping :database_id (mt/id))
               (run-transform! stored)
               (is (= 100 (count (rows target)))))))))))
+
+(defn- main-app-remapping [table-name]
+  {:database_id     (mt/id)
+   :from_schema     (test-schema)
+   :from_table_name table-name
+   :to_schema       (test-schema)
+   :to_table_name   (str table-name "_b")})
+
+(deftest main-app-run-writes-to-replacement-test
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql, :+features [:transforms/table]})
+    (transforms.tu/with-transform-cleanup! [{table-name :name :as target} (target-of "main_orig")
+                                            downstream-target             (target-of "main_down")]
+      (with-settings! [_worktree-id (if (driver/database-supports? driver/*driver* :schemas (mt/db))
+                                      (remapping-settings)
+                                      {})]
+        (mt/with-temp [:model/Transform {upstream-id :id :as upstream} (transform target "SELECT 1 AS n")]
+          (run-transform! upstream)
+          (testing "the settings create no remapping for a run in the main app"
+            (is (empty? (remappings)))
+            (is (= [[1]] (rows target))))
+          (let [table-id (t2/select-one-fn :target_table_id :model/Transform :id upstream-id)]
+            (t2/update! :model/Transform :id upstream-id {:source (:source (transform target "SELECT 2 AS n"))})
+            (mt/with-temp [:model/TableRemapping {remapping-id :id} (main-app-remapping table-name)
+                           :model/Transform      downstream         (transform downstream-target
+                                                                               (str "SELECT n + 10 AS n FROM "
+                                                                                    (table-sql target)))]
+              (is (= {:schema (test-schema), :name (str table-name "_b")}
+                     (:target_replacement (mt/user-http-request :crowberto :get 200 (str "transform/" upstream-id)))))
+              (run-transform! upstream)
+              (run-transform! downstream)
+              (testing "queries and transforms read what the run wrote"
+                (is (= [[2]] (rows target)))
+                (is (= [[12]] (rows downstream-target))))
+              (testing "the transform keeps the Table of its target"
+                (is (= table-id (t2/select-one-fn :target_table_id :model/Transform :id upstream-id))))
+              (t2/delete! :model/TableRemapping :id remapping-id)
+              (testing "the run didn't write the original"
+                (is (= [[1]] (rows target)))
+                (is (nil? (:target_replacement
+                           (mt/user-http-request :crowberto :get 200 (str "transform/" upstream-id)))))))))))))
+
+(deftest main-app-incremental-transform-keeps-checkpoint-test
+  (testing "the checkpoint describes the original, so a run that writes to the replacement must not move it"
+    (mt/test-drivers (mt/normal-driver-select {:+parent :sql, :+features [:transforms/table]})
+      (transforms.tu/with-transform-cleanup! [{table-name :name :as target}
+                                              (assoc (target-of "main_incr")
+                                                     :type "table-incremental"
+                                                     :target-incremental-strategy {:type "append"})]
+        (with-settings! [_worktree-id {}]
+          (let [up-to (fn [max-id]
+                        {:type  :query
+                         :query (let [mp (mt/metadata-provider)
+                                      id (lib.metadata/field mp (mt/id :venues :id))]
+                                  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                      (lib/with-fields [id])
+                                      (lib/filter (lib/<= id max-id))))
+                         :source-incremental-strategy {:type                       "checkpoint"
+                                                       :checkpoint-filter-field-id (mt/id :venues :id)}})]
+            (mt/with-temp [:model/Transform {id :id :as incremental} {:source (up-to 100), :target target}]
+              (run-transform! incremental)
+              (is (= 100 (count (rows target))))
+              ;; the runs of a test share a transaction, and so a start time, which decides what the last run is
+              (t2/update! :model/TransformRun :transform_id id {:start_time (t/minus (t/offset-date-time) (t/hours 1))})
+              ;; as if rows had been added since: the original lacks the rows after 90
+              (t2/update! :model/Transform :id id {:last_checkpoint_value "90"})
+              (mt/with-temp [:model/TableRemapping {remapping-id :id} (main-app-remapping table-name)]
+                (testing "every run rebuilds the replacement in full"
+                  (dotimes [_ 2]
+                    (run-transform! incremental)
+                    (is (= 100 (count (rows target))))))
+                (is (= "90" (t2/select-one-fn :last_checkpoint_value :model/Transform :id id)))
+                (testing "the API, which prefers the checkpoint of the last run, shows it too"
+                  (is (= "90" (:last_checkpoint_value
+                               (mt/user-http-request :crowberto :get 200 (str "transform/" id))))))
+                (t2/delete! :model/TableRemapping :id remapping-id))
+              (testing "without the remapping, the next run appends the rows that the original lacks"
+                (run-transform! incremental)
+                (is (= 110 (count (rows target))))))))))))
+
+(deftest main-app-dependencies-test
+  (testing "a transform that reads the replacement by name depends on the transform that writes to it"
+    (mt/test-driver :h2
+      (with-settings! [_worktree-id {}]
+        (mt/with-temp [:model/Table replacement {:db_id (mt/id), :schema (test-schema), :name "main_orig_b"}
+                       :model/Field _           {:table_id (:id replacement), :name "n", :base_type :type/Integer}
+                       :model/TableRemapping _  (main-app-remapping "main_orig")
+                       :model/Transform {upstream-id :id}   (transform (target-of "main_orig") "SELECT 1 AS n")
+                       :model/Transform {downstream-id :id}
+                       {:source {:type  :query
+                                 :query (let [mp (mt/metadata-provider)]
+                                          (lib/query mp (lib.metadata/table mp (:id replacement))))}
+                        :target (target-of (mt/random-name))}]
+          (is (=? {downstream-id #{upstream-id}}
+                  (:dependencies (transforms.core/transform-ordering
+                                  [downstream-id]
+                                  (t2/select :model/Transform))))))))))
 
 (deftest failed-first-run-forgets-checkpoint-test
   (mt/test-driver :h2

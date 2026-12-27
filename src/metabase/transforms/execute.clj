@@ -15,31 +15,44 @@
 
 (set! *warn-on-reflection* true)
 
-(mu/defn- resolve-worktree-target! :- ::transforms-base.schema/transform
-  "`transform` with the table that a run in the current worktree writes to as its `:target`. The default worktree
-  leaves it unchanged. In any other, the target becomes its replacement table. If it has no remapping, creates one
-  and clears the stored checkpoint. Throws a 400 when the settings of the Database allow no remapping."
+(mu/defn- create-worktree-replacement! :- [:map {:closed true} [:schema [:maybe :string]] [:name :string]]
+  "Create a remapping of the target of `transform`, which has none, in the current worktree, and clear the stored
+  checkpoint, because it describes another table. Returns the replacement table. Throws a 400 when the settings of the
+  Database allow no remapping."
   [{{:keys [schema], table-name :name} :target, :keys [id], :as transform} :- ::transforms.schema/transform]
-  (if-not (mdb/non-default-worktree?)
-    transform
-    (let [database-id (transforms-base.i/target-db-id transform)
-          existing    (get (table-remapping/replacements [database-id]) [database-id schema table-name])
-          replacement (or existing
-                          (remote-sync/create-transform-remapping! database-id schema table-name)
-                          (throw (ex-info
-                                  (tru "A transform can only run in a worktree when its target table has a remapping.")
-                                  {:status-code 400})))
-          ;; the stored checkpoint describes another table, so the replacement needs every row
-          stale?      (and (not existing) (some? (:last_checkpoint_value transform)))]
-      (when stale?
-        (transforms-base.u/save-watermark! id nil))
-      (cond-> (-> transform
-                  (update :target merge replacement)
-                  (assoc :remapped-target? true))
-        stale? (assoc :last_checkpoint_value nil)))))
+  (let [replacement (or (remote-sync/create-transform-remapping! (transforms-base.i/target-db-id transform)
+                                                                 schema table-name)
+                        (throw (ex-info
+                                (tru "A transform can only run in a worktree when its target table has a remapping.")
+                                {:status-code 400})))]
+    (when (:last_checkpoint_value transform)
+      (transforms-base.u/save-watermark! id nil))
+    replacement))
+
+(mu/defn- resolve-remapped-target! :- ::transforms-base.schema/transform
+  "`transform` with the replacement of its target table, if it has one, as its `:target`.
+
+  In the default worktree a target without a remapping stays as it is. The stored checkpoint describes that target, so
+  a run that writes to the replacement neither uses nor changes it, and rebuilds the replacement in full.
+
+  In any other worktree the target always becomes a replacement, see [[create-worktree-replacement!]]. The checkpoint
+  describes the replacement there."
+  [{{:keys [schema], table-name :name} :target, :as transform} :- ::transforms.schema/transform]
+  (let [database-id (transforms-base.i/target-db-id transform)
+        existing    (when database-id
+                      (get (table-remapping/replacements [database-id]) [database-id schema table-name]))
+        worktree?   (mdb/non-default-worktree?)
+        replacement (or existing
+                        (when worktree?
+                          (create-worktree-replacement! transform)))]
+    (cond-> transform
+      replacement                                      (-> (update :target merge replacement)
+                                                           (assoc :remapped-target? true))
+      (and replacement (not worktree?))                (assoc :ignore-checkpoint? true)
+      (and replacement (not (and worktree? existing))) (assoc :last_checkpoint_value nil))))
 
 (mu/defn- resolve-target! :- ::transforms-base.schema/transform
-  "Apply [[resolve-worktree-target!]], then the workspace target-rewrite hook, before dispatch. On a workspaced child
+  "Apply [[resolve-remapped-target!]], then the workspace target-rewrite hook, before dispatch. On a workspaced child
   instance for `(:database target)`, the hook rewrites `:db`, `:schema` and `:name` to the
   workspace copy, and the canonical target is stashed as `:workspace-canonical-target`.
   The WorkspaceTableRemapping is not recorded here: the run records it only once its write has
@@ -60,7 +73,7 @@
   `:full-incremental-run?` so that (DB-backed) decision is made once and stays stable for the whole run."
   [transform :- ::transforms.schema/transform]
   (let [requests (table-index/select-applicable-for-transform (:id transform))
-        resolved (transforms-base.u/resolve-workspace-target (resolve-worktree-target! transform))]
+        resolved (transforms-base.u/resolve-workspace-target (resolve-remapped-target! transform))]
     (-> resolved
         (assoc-in [:target :indexes] (mapv #(transforms-base.u/physical-index resolved (:structured %)) requests))
         (assoc-in [:target :index-request-ids] (into [] (keep :id) requests))

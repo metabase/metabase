@@ -178,6 +178,7 @@
    :last_run              ::transform-run
    :collection            :metabase.collections.schema/collection-or-root
    :owner                 ::transform.owner
+   :target_replacement    [:map {:closed true} [:schema [:maybe :string]] [:name :string]]
    :can_read              :boolean
    :can_write             :boolean
    :can_query             :boolean
@@ -198,7 +199,7 @@
     :optional         [:name :description :source :target :entity_id :created_at :updated_at :source_type :creator_id
                        :source_database_id :collection_id :owner_user_id :owner_email :target_db_id
                        :last_checkpoint_value :target_table_id :table_dependencies :run_trigger :creator :table
-                       :last_run :collection :owner :tag_ids :requestable_indexes]
+                       :last_run :collection :owner :tag_ids :requestable_indexes :target_replacement]
     :optional-not-nil [:can_read :can_write :can_query :can_run :source_readable]}))
 
 (mr/def ::run-trigger

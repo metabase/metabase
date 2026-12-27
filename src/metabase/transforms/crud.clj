@@ -171,7 +171,7 @@
   (let [{:keys [target] :as transform} (api/read-check :model/Transform id)
         target-table (transforms-base.u/target-table (transforms-base.i/target-db-id transform) target :active true)]
     (-> transform
-        (t2/hydrate :last_run :transform_tag_ids :creator :owner :can_read :can_write :can_run)
+        (t2/hydrate :last_run :transform_tag_ids :creator :owner :can_read :can_write :can_run :target_replacement)
         (assoc :table (some-> target-table (t2/hydrate :can_write)))
         transforms.u/add-source-readable)))
 

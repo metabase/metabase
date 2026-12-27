@@ -102,7 +102,7 @@ function NewTableRemappingForm({
       <Stack gap="lg">
         <Text>
           {isDefaultWorktree
-            ? t`Everyone’s queries, except those in other worktrees, will read the replacement table instead of the original one. Transforms aren’t affected.`
+            ? t`Everyone’s queries and transforms, except those in other worktrees, will use the replacement table instead of the original one. A transform that writes to the original will overwrite the replacement.`
             : t`Queries and transforms in this worktree will use the replacement table instead of the original one.`}
         </Text>
         <FormSelect

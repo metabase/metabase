@@ -29,6 +29,7 @@ import {
   createMockTransformJob,
   createMockTransformRun,
   createMockTransformRunForJobRun,
+  createMockTransformTarget,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -174,6 +175,28 @@ describe("RunSection run button", () => {
 });
 
 describe("RunSection DAG run flow", () => {
+  it("names the table that a run writes when the target has a remapping", () => {
+    setup({
+      transform: createMockTransform({
+        target: createMockTransformTarget({ schema: "public", name: "orders" }),
+        target_replacement: { schema: "staging", name: "orders_b" },
+      }),
+    });
+
+    expect(screen.getByTestId("run-replacement")).toHaveTextContent(
+      "Runs write to staging.orders_b instead of public.orders, because the table has a remapping.",
+    );
+  });
+
+  it("does not mention a replacement when the target has no remapping", () => {
+    setup({ transform: createMockTransform({ target_replacement: null }) });
+
+    expect(
+      screen.getByText("Run it on a schedule with tags"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("run-replacement")).not.toBeInTheDocument();
+  });
+
   it("offers upstream and downstream run options", async () => {
     setup();
     await userEvent.click(screen.getByTestId("run-options-button"));

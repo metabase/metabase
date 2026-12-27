@@ -71,6 +71,12 @@ export type Transform = {
   last_run?: TransformRun | null;
   creator?: UserInfo;
   requestable_indexes?: RequestableIndexes | null;
+  target_replacement?: TransformTargetReplacement | null;
+};
+
+export type TransformTargetReplacement = {
+  schema: string | null;
+  name: string;
 };
 
 export type SuggestedTransform = Partial<Pick<Transform, "id">> &
