@@ -2,6 +2,7 @@ import {
   isTransformsJobsRoute,
   isTransformsMainRoute,
   isTransformsRunsRoute,
+  isTransformsTableRemappingsRoute,
 } from "./utils";
 
 describe("TransformsHeader/utils", () => {
@@ -15,9 +16,21 @@ describe("TransformsHeader/utils", () => {
       ${"/data-studio/transforms/jobs/123"}        | ${false}
       ${"/data-studio/transforms/runs"}            | ${false}
       ${"/data-studio/transforms/runs/individual"} | ${false}
+      ${"/data-studio/transforms/table-remapping"} | ${false}
       ${"/data-studio/library"}                    | ${false}
     `("returns $expected for $pathname", ({ pathname, expected }) => {
       expect(isTransformsMainRoute(pathname)).toBe(expected);
+    });
+  });
+
+  describe("isTransformsTableRemappingsRoute", () => {
+    it.each`
+      pathname                                     | expected
+      ${"/data-studio/transforms/table-remapping"} | ${true}
+      ${"/data-studio/transforms"}                 | ${false}
+      ${"/data-studio/transforms/runs"}            | ${false}
+    `("returns $expected for $pathname", ({ pathname, expected }) => {
+      expect(isTransformsTableRemappingsRoute(pathname)).toBe(expected);
     });
   });
 

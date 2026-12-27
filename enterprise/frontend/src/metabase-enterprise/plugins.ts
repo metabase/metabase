@@ -51,6 +51,7 @@ import { initializePlugin as initializeSmtpOverride } from "./smtp-override";
 import { initializePlugin as initializeSnippets } from "./snippets";
 import { initializePlugin as initializeSupport } from "./support";
 import { initializePlugin as initializeTableEditing } from "./table-editing";
+import { initializePlugin as initializeTableRemapping } from "./table-remapping";
 import { initializePlugin as initializeTenants } from "./tenants";
 import { initializePlugin as initializeTransforms } from "./transforms";
 import { initializePlugin as initializeTransformsInspector } from "./transforms-inspector";
@@ -109,6 +110,7 @@ export function initializePlugins() {
   initializeSnippets();
   initializeSupport();
   initializeTableEditing();
+  initializeTableRemapping();
   initializeTenants?.();
   initializeTools();
   initializeTransforms();
