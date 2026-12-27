@@ -91,11 +91,15 @@ Here are some strategies to get the most out of your Metabase application:
 
 If people are running a lot of queries that return a lot of records, it won't matter that Metabase is fast: the users will get their data only as fast as your data warehouse can return the requested records. And sometimes people go overboard with dashboards: when a dashboard with (for example) 50 questions loads, it sends 50 simultaneous requests asking for data. Depending on the size of that database, it can be quite some time before those records return.
 
+![Example dashboard with filter widgets using data from the Sample Database included with Metabase.](./images/example-dashboard.png)
+
 But that's not the whole story. Metabase doesn't slow down simply because you put more questions in your dashboard. If your questions don't pull a lot of data, or your data warehouse can return results in under a second, 50 questions will load quickly.
 
 In general, however, encourage people to keep their dashboards focused. Dashboards are meant to tell a story about your data, and you can tell a good story with just a handful of questions (or even a single question). Take advantage of Metabase's data exploration tools to learn about your data (such as the ability to preview records in tables) so you can dial in on only the records you need to answer your questions.
 
 So make sure each question is necessary to complete the dashboard, and be especially mindful when querying data across time or space, as you can filter out a lot of unnecessary data by restricting your question to a shorter timespan or a smaller area.
+
+![Example question using a pin map to visualize latitude and longitude. Geospatial data can add up quickly, slowing query times, so filter by location or time where you can.](./images/example-question-with-map.png)
 
 ### Use a managed relational database to store your Metabase application data
 
@@ -130,6 +134,8 @@ You can increase the maximum number of connections to each database by changing 
 By default, Metabase performs a lightweight sync every hour. The sync does not copy any of your data. Metabase merely checks to make sure the list of tables, columns, and rows it maintains in its application database is up to date with the tables, columns, and rows in your databases.
 
 You can [set the timing and frequency of these synchronizations][controlling-sync-scan]. For large databases, you might consider limiting the number of times Metabase performs the sync, and restricting those synchronizations to off-peak hours, especially if you aren't frequently adding new tables to your database.
+
+![You can change when Metabase syncs with your databases, which can improve performance when you have large databases.](./images/sync-settings.png)
 
 ### Upgrade to the latest version of Metabase
 

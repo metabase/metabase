@@ -1,13 +1,13 @@
 ---
 title: How Metabase works with your database
-summary: Metabase doesn't store your data. Learn how Metabase queries data in your database, uses metadata to make some magic happen, and gives you options to cache queries and persist models to speed things up.
+summary: Metabase doesn't store your data. Learn how Metabase queries data in your database, uses metadata to make some magic happen, and gives you options to cache results and create tables with transforms to speed things up.
 ---
 
 # How Metabase works with your database
 
 {% include youtube.html id='E2oxohYITPc' %}
 
-![Metabase and your database](./images/db-diagram.png)
+![Metabase sends queries and transforms to your database, and gets back results and metadata. Metabase stores metadata and cached results in its application database.](./images/db-diagram.png)
 
 ## Metabase doesn't store your data
 
@@ -75,7 +75,25 @@ You can tell Metabase to [cache results](../configuring-metabase/caching.md) in 
 
 Metabase will cache _results only_. So for example, if you query computes the number of items sold last month, Metabase will cache only _that number_, and not data about the items. Your data is still in your database.
 
+## Writing data back to your database with transforms
+
+If people keep asking questions that need the same joins, cleanup, or aggregations, you can use [transforms](../data-modeling/transforms/transforms-overview.md) to do that work ahead of time. A transform is a query or a Python script whose results Metabase saves as a table in your database.
+
+When you run a transform that's based on a query:
+
+- Metabase sends the query to your database.
+- Your database runs the query and writes the results to a new table. Your data doesn't leave your database.
+- Metabase syncs the new table, so people can use the table to ask questions, just like any other table.
+
+Python transforms are different: the script runs in a [separate environment](../data-modeling/transforms/python.md#how-python-transforms-work), outside of your database, and then Metabase writes the results back to your database.
+
+The table only changes when the transform runs, so you can [schedule transforms](../data-modeling/transforms/jobs-and-runs.md) to keep the results fresh. By default, each run replaces the whole table, but you can also set up [incremental transforms](../data-modeling/transforms/transforms-overview.md#incremental-transforms) that only process new data.
+
+Because transforms create tables, the database user that Metabase connects with needs [permission to write to your database](./users-roles-privileges.md). Only [some databases](../data-modeling/transforms/transforms-overview.md#databases-that-support-transforms) support transforms.
+
 ## Persisting models back to your database
+
+> Model persistence will be deprecated in a future release. Use [transforms](#writing-data-back-to-your-database-with-transforms) instead.
 
 Metabase has [models](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/models) - derived datasets that you build inside Metabase to make it easier for people to ask questions. To build a model, you write a query (either in SQL or using the query builder), and then people can use that model as a data source as if it were a table.
 
@@ -89,4 +107,4 @@ This can get expensive and time-consuming for large models, so for some database
 - [Syncing and scanning databases](./sync-scan.md)
 - [Configuring Metabase application database](../installation-and-operation/configuring-application-database.md)
 - [Caching query results](../configuring-metabase/caching.md)
-- [Model persistence](../data-modeling/models/model-persistence.md)
+- [Transforms](../data-modeling/transforms/transforms-overview.md)
