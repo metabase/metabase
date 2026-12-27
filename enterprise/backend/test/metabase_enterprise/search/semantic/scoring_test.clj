@@ -99,7 +99,7 @@
     ;; Bind embeddings around indexing *and* querying: cosine distance scores the stored doc embedding against the
     ;; query embedding, so the docs must be indexed with these vectors, not the default fallback.
     ;; Cosine distance ignores magnitude, so these order purely by direction relative to the query: "near" shares the
-    ;; query's direction (distance 0 -> score 1), "mid" diverges a little, "far" the most. All stay under the 0.7
+    ;; query's direction (distance 0 -> score 1), "mid" diverges a little, "far" the most. All stay under the 0.8
     ;; cutoff so every doc survives semantic retrieval.
     (semantic.tu/with-mock-embeddings {"animal"      [1.0 0.0 0.0 0.0]
                                        "animal near" [1.0 0.0 0.0 0.0]

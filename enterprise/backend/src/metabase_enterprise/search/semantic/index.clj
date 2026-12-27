@@ -735,7 +735,12 @@
 
 (def ^:private ^:const max-cosine-distance
   "Cut-off used to filter semantic search results.
-  Under a `:vector-selection` that keeps hits past it, it marks them weak instead."
+  Queries embedded with the Arctic model's `query: ` prefix sit farther from every document than unprefixed ones, so a
+  cutoff of 0.7 drops relevant hits."
+  0.8)
+
+(def ^:private ^:const weak-match-distance
+  "The distance past which a hit is weak, under a `:vector-selection` that keeps hits past [[max-cosine-distance]]."
   0.7)
 
 (defn- distance-cutoff
@@ -745,6 +750,11 @@
   [search-context]
   (when (contains? #{nil :cutoff} (:vector-selection search-context))
     max-cosine-distance))
+
+(defn- strong-distance
+  "The greatest distance at which a vector hit for `search-context` is a strong match."
+  [search-context]
+  (or (distance-cutoff search-context) weak-match-distance))
 
 (defn- where-and
   "The conjunction of the non-nil `clauses`, or nil when there are none."
@@ -985,7 +995,7 @@
       (= :floor (:vector-selection search-context))
       (update :order-by #(into [[[:case
                                   [:or [:not= :search_index.keyword_rank nil]
-                                   [:<= :search_index.semantic_distance max-cosine-distance]]
+                                   [:<= :search_index.semantic_distance (strong-distance search-context)]]
                                   0
                                   :else 1]
                                  :asc]]
@@ -1098,7 +1108,7 @@
 
 (defn- select-vector-hits
   "Keep the vector hits of `docs` that the `:vector-selection` of `search-context` asks for, in their order.
-  Mark the kept hits past [[max-cosine-distance]] with `:weak_match`.
+  Mark the kept hits past [[strong-distance]] with `:weak_match`.
   Every keyword hit is kept and stays strong. Under `:floor`, a keyword hit among the nearest `:vector-k` vector hits
   takes one of the `:vector-k` places.
   `docs` have passed the semantic engine's read and collection checks, so `:floor` tops up with hits the user can read.
@@ -1107,9 +1117,10 @@
   [search-context docs]
   (let [rule        (or (:vector-selection search-context) :cutoff)
         k           (vector-k search-context)
+        max-strong  (strong-distance search-context)
         doc-key     (juxt :model :id)
         vector-only (filter #(and (::distance %) (not (::keyword-match? %))) docs)
-        strong?     #(<= (::distance %) max-cosine-distance)
+        strong?     #(<= (::distance %) max-strong)
         weak-keys   (into #{} (comp (remove strong?) (map doc-key)) vector-only)
         by-distance (sort-by ::distance (filter ::distance docs))
         kept-keys   (case rule
@@ -1465,6 +1476,7 @@
                                                    {:builder-fn jdbc.rs/as-unqualified-lower-maps})
                                 :distance)
                   filters   (search-filters search-context)
+                  max-strong (strong-distance search-context)
                   ;; Keep the exact rank for cutoff analysis. The configured vector arm can use a different pool.
                   precedes  [:< [:composite [:raw distance-sql] :model :model_id]
                              [:composite distance model (str id)]]
@@ -1474,7 +1486,7 @@
                                              (sql-format-quoted
                                               (cond-> {:select [[[:filter :%count.* {:where precedes}] :closer]
                                                                 [[:filter :%count.* {:where [:<= [:raw distance-sql]
-                                                                                             max-cosine-distance]}]
+                                                                                             max-strong]}]
                                                                  :within]]
                                                        :from   [table]}
                                                 filters (assoc :where filters)))
@@ -1486,7 +1498,7 @@
                                             :vector-results-limit (semantic-settings/semantic-search-results-limit)
                                             :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))
                   cutoff    (distance-cutoff search-context)]
-              (if (and distance (> distance (or cutoff max-cosine-distance)))
+              (if (and distance (> distance max-strong))
                 (let [details (cond-> details cutoff (assoc :max-cosine-distance cutoff))]
                   (cond
                     (keyword-match? db index search-context model id)

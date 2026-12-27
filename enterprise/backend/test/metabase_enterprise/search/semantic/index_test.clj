@@ -94,15 +94,15 @@
 (deftest ^:parallel select-vector-hits-test
   (let [doc     (fn [id distance keyword-match?]
                   {:id id ::semantic.index/distance distance ::semantic.index/keyword-match? keyword-match?})
-        ;; ids 1 and 2 are within the cutoff, 3 and 6 past it, 4 is past it but the keyword arm matched it too,
-        ;; and 5 only the keyword arm found
+        ;; ids 1 and 2 are strong under every rule, 3 is within the cutoff but weak under :floor, 6 is past the cutoff,
+        ;; 4 is past it but the keyword arm matched it too, and 5 only the keyword arm found
         docs    [(doc 1 0.2 false) (doc 2 0.65 false) (doc 3 0.75 false)
                  (doc 4 0.9 true) (doc 5 nil true) (doc 6 0.95 false)]
         select  (fn [ctx] (mapv (juxt :id :weak_match) (#'semantic.index/select-vector-hits ctx docs)))]
     (testing ":cutoff keeps every hit, and marks the ones past the cutoff weak"
-      (is (= [[1 nil] [2 nil] [3 true] [4 nil] [5 nil] [6 true]]
+      (is (= [[1 nil] [2 nil] [3 nil] [4 nil] [5 nil] [6 true]]
              (select {:vector-selection :cutoff}))))
-    (testing ":floor keeps every hit within the cutoff, and tops them up to k with the nearest past it"
+    (testing ":floor keeps every strong hit, and tops them up to k with the nearest weak ones"
       (is (= [[1 nil] [2 nil] [4 nil] [5 nil]]
              (select {:vector-selection :floor :vector-k 1})))
       (is (= [[1 nil] [2 nil] [3 true] [4 nil] [5 nil]]
