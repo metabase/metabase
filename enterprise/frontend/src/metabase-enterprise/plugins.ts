@@ -52,6 +52,7 @@ import { initializePlugin as initializeSnippets } from "./snippets";
 import { initializePlugin as initializeSupport } from "./support";
 import { initializePlugin as initializeTableEditing } from "./table-editing";
 import { initializePlugin as initializeTenants } from "./tenants";
+import { initializePlugin as initializeTransformTableRemapping } from "./transform-table-remapping";
 import { initializePlugin as initializeTransforms } from "./transforms";
 import { initializePlugin as initializeTransformsInspector } from "./transforms-inspector";
 import { initializePlugin as initializeTransformsPython } from "./transforms-python";
@@ -109,6 +110,7 @@ export function initializePlugins() {
   initializeSnippets();
   initializeSupport();
   initializeTableEditing();
+  initializeTransformTableRemapping();
   initializeTenants?.();
   initializeTools();
   initializeTransforms();

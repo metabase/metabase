@@ -390,6 +390,7 @@ export const tokenFeatures = [
   "dependencies",
   "schema-viewer",
   "semantic_search",
+  "transform-table-remapping",
   "transforms-python",
   "transforms-basic",
   "transforms-testing",
@@ -805,6 +806,7 @@ export interface EnterpriseSettings extends Settings {
   "git-sync-mark-official"?: boolean | null;
   "git-sync-transforms"?: boolean | null;
   "git-sync-auto-import-rate"?: number | null;
+  "transform-table-remapping-enabled"?: boolean;
   "login-page-illustration"?: IllustrationSettingValue;
   "login-page-illustration-custom"?: string;
   "landing-page-illustration"?: IllustrationSettingValue;

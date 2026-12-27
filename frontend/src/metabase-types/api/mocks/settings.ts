@@ -157,6 +157,7 @@ export const createMockTokenFeatures = (
   semantic_search: false,
   remote_sync: false,
   "data-apps": false,
+  "transform-table-remapping": false,
   "transforms-basic": false,
   "transforms-python": false,
   "transforms-testing": false,
