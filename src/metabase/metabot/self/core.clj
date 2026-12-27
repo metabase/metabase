@@ -707,7 +707,7 @@
   "data: [DONE]\n")
 
 (def ^:private keepalive-sse-line
-  "SSE comment line. Clients ignore it, but its bytes stop a proxy from closing an idle connection."
+  "SSE comment line, sent for each empty reasoning part. Clients ignore it, but a proxy sees traffic."
   ": keepalive\n")
 
 (defn format-sse-event
@@ -847,7 +847,7 @@
 (defn parts->aisdk-sse-xf
   "Transducer that converts internal parts to AI SDK SSE events: strings ready
   to be written to the output stream, one `data: {json}\\n` per event, ending
-  with `data: [DONE]\\n`.
+  with `data: [DONE]\\n`. An empty reasoning part gives an SSE comment line instead.
 
   The agent loop emits `:start` per LLM call (iteration), but the protocol
   expects a single `start` for the whole message, so subsequent `:start` parts
@@ -968,8 +968,9 @@
                         (rf (format-sse-event {:type "text-start" :id id}))
                         (rf (format-sse-event {:type "text-delta" :id id :delta (:text part)}))))))
 
-              ;; Empty parts open no reasoning block. They send a keepalive, because Claude Opus and Sonnet 5.6 stream
-              ;; only these until their thinking ends. Whitespace-only deltas (paragraph separators) flow.
+              ;; Empty parts (thinking whose text is withheld, signature/metadata carriers, redacted blocks) open no
+              ;; reasoning block. They send a keepalive, because Claude Opus and Sonnet 5.6 stream only these until
+              ;; their thinking ends. Whitespace-only deltas (paragraph separators) flow.
               :reasoning
               (if (empty? (:text part))
                 (rf result keepalive-sse-line)
