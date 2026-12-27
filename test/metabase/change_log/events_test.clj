@@ -497,6 +497,7 @@
     :model/TransformJobTransformTag
     :model/TransformRun
     :model/TransformRunCancelation
+    :model/TransformTableRemapping
     :model/TransformTag
     :model/TransformTest
     :model/TransformTransformTag

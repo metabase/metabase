@@ -178,6 +178,7 @@
     :model/TransformJobTransformTag          metabase.transforms.models.transform-job-transform-tag
     :model/TransformRun                      metabase.transforms.models.transform-run
     :model/TransformRunCancelation           metabase.transforms.models.transform-run-cancelation
+    :model/TransformTableRemapping           metabase-enterprise.transform-table-remapping.models.transform-table-remapping
     :model/TransformTag                      metabase.transforms.models.transform-tag
     :model/TransformTest                     metabase-enterprise.data-testing.models
     :model/TransformTransformTag             metabase.transforms.models.transform-transform-tag

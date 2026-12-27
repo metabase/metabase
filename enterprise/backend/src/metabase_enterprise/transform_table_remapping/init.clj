@@ -1,0 +1,3 @@
+(ns metabase-enterprise.transform-table-remapping.init
+  (:require
+   [metabase-enterprise.transform-table-remapping.models.transform-table-remapping]))
