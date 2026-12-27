@@ -29,6 +29,7 @@ import {
   createMockCard,
   createMockCollection,
   createMockDatabase,
+  createMockRemoteSyncWorktree,
   createMockTable,
   createMockTokenFeatures,
   createMockUser,
@@ -92,9 +93,13 @@ const PAGE_URL = Urls.transformMigrateModels();
 
 type SetupOpts = {
   initialRoute?: string;
+  isDefaultWorktree?: boolean;
 };
 
-function setup({ initialRoute = PAGE_URL }: SetupOpts = {}) {
+function setup({
+  initialRoute = PAGE_URL,
+  isDefaultWorktree = true,
+}: SetupOpts = {}) {
   setupCardsByTypeEndpoint("model", [
     SAMPLE_DB_MODEL,
     TARGET_MODEL,
@@ -113,7 +118,10 @@ function setup({ initialRoute = PAGE_URL }: SetupOpts = {}) {
   setupReplaceModelWithTransformEndpoint();
 
   const state = createMockState({
-    currentUser: createMockUser({ is_superuser: true }),
+    currentUser: createMockUser({
+      is_superuser: true,
+      worktree: createMockRemoteSyncWorktree({ is_default: isDefaultWorktree }),
+    }),
     settings: mockSettings({
       "token-features": createMockTokenFeatures({ dependencies: true }),
     }),
@@ -196,6 +204,21 @@ describe("MigrateModelsPage", () => {
       expect(await screen.findByRole("tooltip")).toHaveTextContent(message);
     },
   );
+
+  it("disables the conversion in a worktree", async () => {
+    setup({ isDefaultWorktree: false });
+
+    const sidebar = await selectModel("Target model");
+    const convertButton = await within(sidebar).findByRole("button", {
+      name: /Convert to a transform/,
+    });
+    await userEvent.hover(convertButton);
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Models can't be converted to transforms in a worktree.",
+    );
+    expect(convertButton).toBeDisabled();
+  });
 
   it("converts a model to a transform with the table name the user typed", async () => {
     setup();
