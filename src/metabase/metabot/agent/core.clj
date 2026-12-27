@@ -892,18 +892,6 @@
        (not (cut-short? parts))
        (not (errored? parts))))
 
-(defn- result-after-parts
-  "`result` after reducing `parts` into it with `rf`, still wrapped in `reduced` when the consumer stops.
-  A `result` that is already `reduced` is returned as it is."
-  [rf result parts]
-  (if (reduced? result)
-    result
-    (reduce (fn [acc part]
-              (let [acc (rf acc part)]
-                (cond-> acc (reduced? acc) reduced)))
-            result
-            parts)))
-
 (defn- loop-step
   "Execute one iteration of the agent loop. Returns next loop state.
 
@@ -981,8 +969,9 @@
                   (let [[result' reply-parts] (step-limit-reply loop-state result' input-parts input-steps)
                         reply?                (text-reply? reply-parts)]
                     (ended-loop-state loop-state
-                                      (result-after-parts rf result' (cond->> reply-parts
-                                                                       (not reply?) (filter #(= :usage (:type %)))))
+                                      (u/reduce-preserving-reduced
+                                       rf result' (cond->> reply-parts
+                                                    (not reply?) (filter #(= :usage (:type %)))))
                                       reason
                                       (when-not reply? (step-limit-message))))
                   (ended-loop-state loop-state result' reason nil))))))))))
