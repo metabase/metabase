@@ -31,7 +31,7 @@ To make it easy for people to query your data, Metabase [syncs metadata](../../d
 
 Metabase will also pick up the comments you add to tables and columns in your `CREATE TABLE` statements. It'll show these comments in the data reference, as well as the query builder and table view (hover over a column to see its description).
 
-You can change sync and scan processes from hourly to daily. You can also [turn off syncing and scanning for specific tables](../../databases/sync-scan.md#disabling-syncing-and-scanning-for-specific-tables).
+You can [choose when syncs and scans happen](../../databases/sync-scan.md#choose-when-syncs-and-scans-happen). You can also [turn off syncing and scanning for specific tables](../../databases/sync-scan.md#disabling-syncing-and-scanning-for-specific-tables).
 
 You can also turn off getting filter values and fingerprinting, but you should understand the implications:
 
@@ -60,11 +60,12 @@ If the query ends with `LIMIT 1000`, then you're seeing the `get-filter-values` 
 
 As databases grow in size, some metadata queries might be very costly to run. For example, if your database has 500 million rows, you might not want Metabase running queries to fingerprint data or get field values at random times. We recommend taking the following precautions when your data grows considerably (both when tables get big in terms of rows or when your database has more than 100 tables):
 
-- Go to your database settings under **Admin settings** > **Databases**.
-- Enable **Choose when sync and scan happens**.
-- Set the sync and scan cadence to weekly.
-- Set **Scan for filter values** to "Never, I'll do it manually if I need to" or to "When a filter is added".
-- Keep fingerprinting disabled.
+1. Go to _Admin > Databases_ and select your database.
+2. Click **Edit connection details**, then **Show advanced options**.
+3. Turn on **Choose when syncs and scans happen**.
+4. Set **Database syncing** to daily, at a time when few people are using your database.
+5. Set **Scanning for Filter Values** to **Never, I'll do this manually if I need to** or **Only when adding a new filter widget**.
+6. Keep **Periodically refingerprint tables** turned off.
 
 The "100 tables" number we mention above is heavily dependent on how fast your queries can run. If you have 100 tables of 5 rows each with 10 columns, that's not the same as 100 tables of 500 columns each with 10 million rows, so take this recommendation with a grain of salt.
 
@@ -74,19 +75,17 @@ Metabase has a special endpoint designed specifically for data pipelines and/or 
 
 If your data is big enough, or if you need to tell Metabase at any moment to go over a specific table or schema (maybe the hourly job isn't enough or very costly), consider using the notify endpoint and leaving the sync job to run only once a day.
 
-The endpoint comes in two flavors, which need the Metabase database internal ID passed in the URL:
+To use the endpoint, set the [`MB_API_KEY`](../../configuring-metabase/environment-variables.md#mb_api_key) environment variable to a string of your choice, and send that string in the `X-Metabase-Apikey` header of each request. This key is separate from Metabase's [API keys](../../authentication/api-keys.md).
 
-- `/api/notify/db/<id>`: endpoint will rescan known tables
+The endpoint comes in two flavors. Both are `POST` requests that take the database's Metabase ID in the URL.
 
-This endpoint needs the following parameters passed in the body of the HTTP call:
+`/api/notify/db/{id}` syncs the whole database, or a single table that Metabase already knows about. All of the parameters in the request body are optional:
 
-- `scan`: 'full' or 'schema', means that you want Metabase to go over all the schemas or a specific one
-- `table_name` or `table_id`: you want Metabase to go over a specific table, not all. Useful for atomic syncs.
-- `synchronous`: if you want Metabase to start the process right away, or schedule it for the next few minutes (when the internal task runner starts polling for available jobs). Useful if people need to see updated changes as soon as possible.
+- `scan`: Use `"schema"` to sync only the metadata, like tables and columns. Use `"full"` (the default) to also run fingerprinting and get filter values.
+- `table_id` or `table_name`: The table to sync. Leave out both to sync the whole database.
+- `synchronous?`: Set to `true` to have the request wait until the sync finishes. By default, Metabase starts the sync in the background and responds right away. The question mark is part of the parameter's name.
 
-- `/api/notify/db/<id>/new-table`: endpoint will search for a new table in the database and scan it.
-
-This endpoint requires the new table name and a schema name. These parameters should be in the body of the HTTP call.
+`/api/notify/db/{id}/new-table` finds a new table in your database and syncs it. This endpoint requires `schema_name` and `table_name` in the request body, and returns an error if Metabase already has the table.
 
 ## Metadata storage
 
