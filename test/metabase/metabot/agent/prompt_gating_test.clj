@@ -364,7 +364,13 @@
   (testing "with SQL execution, SQL written only to read values is still built hidden and run by its ID"
     (let [rendered (render-internal-template all-yes-perms (conj active-sql-tool-names "run_query" "create_chart"))]
       (is (re-find #"pass it to `run_query` as `query`" rendered))
-      (is (re-find #"When you write SQL only to read its values, pass `show_chart: false`" rendered))))
+      (is (re-find #"When you write SQL only to read its values, pass `show_chart: false`" rendered))
+      (testing "and the SQL section does not send a new notebook query to the builder"
+        (is (re-find #"Prefer a notebook query, which the user can explore" rendered))
+        (is (not (re-find #"notebook query built with `construct_notebook_query`" rendered))))
+      (testing "a query that the user already sees as a chart can still be read by its ID"
+        (is (re-find #"For a new question, don't build a query there and then run it" rendered))
+        (is (not (re-find #"Never build a query there" rendered))))))
   (testing "without the notebook builder, no text names a `query` for run_query"
     (let [rendered (render-internal-template no-nql-perms (conj active-sql-tool-names "run_query"))]
       (is (re-find #"run_query" rendered))
