@@ -4,6 +4,7 @@ export {
   getTreeIndexAt,
   normalizeDocument,
   placePill,
+  previewExternalEditorChange,
   readTokens,
   readTrees,
   tokensToContent,

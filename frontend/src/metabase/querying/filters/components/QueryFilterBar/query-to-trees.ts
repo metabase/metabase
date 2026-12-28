@@ -8,14 +8,18 @@ export const replaceFilters = (
   stageIndex: number,
   newFilters: Lib.Filterable[],
 ): Lib.Query => {
+  // Lib merges an emptied first stage into the next one, which moves the later stages.
+  // A temporary limit keeps the stage in place while it has no filters.
+  const stageLimit = Lib.currentLimit(query, stageIndex);
   const queryWithoutStageFilters = Lib.filters(query, stageIndex).reduce(
     (query, filter) => Lib.removeClause(query, stageIndex, filter),
-    query,
+    Lib.limit(query, stageIndex, stageLimit ?? 1),
   );
-  return newFilters.reduce(
+  const nextQuery = newFilters.reduce(
     (query, filter) => Lib.filter(query, stageIndex, filter),
     queryWithoutStageFilters,
   );
+  return Lib.limit(nextQuery, stageIndex, stageLimit);
 };
 
 // Lib has no way to turn a Filterable into a FilterClause other than adding it to a query and reading it back

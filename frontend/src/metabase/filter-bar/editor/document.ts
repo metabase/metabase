@@ -26,6 +26,7 @@ import {
   normalizeTokens,
   tokensToTrees,
 } from "../model";
+import type { FilterTree } from "../types";
 
 import {
   connectorContent,
@@ -247,4 +248,23 @@ export const getExternalEditorRange = (state: EditorState): Range | null => {
   return node && token?.filter === target.filter
     ? { from: target.pos, to: target.pos + node.nodeSize }
     : null;
+};
+
+/**
+ * The tree that placing `token` from the open external editor gives. Null when the place
+ * of the filter is gone, or when the Bar has an error that it can't fix.
+ */
+export const previewExternalEditorChange = <F>(
+  state: EditorState,
+  token: PillToken<F>,
+  targetTree: number,
+): FilterTree<F> | null => {
+  const range = getExternalEditorRange(state);
+  if (!range) {
+    return null;
+  }
+  const { tr } = state;
+  insertPill(tr, range, token, targetTree);
+  const result = tokensToTrees(normalizeTokens(documentToTokens<F>(tr.doc)));
+  return result.type === "ok" ? (result.trees.at(targetTree) ?? null) : null;
 };

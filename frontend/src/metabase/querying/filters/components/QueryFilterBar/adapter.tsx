@@ -21,6 +21,10 @@ import {
 } from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
+import {
+  CustomExpression,
+  type CustomExpressionHost,
+} from "./CustomExpression";
 import { buildBooleanFilterClause, readBooleanParts } from "./booleans";
 import {
   CUSTOM_EXPRESSION_EDITOR_KEY,
@@ -234,13 +238,21 @@ const renderExternalEditor = (
     .otherwise(() => null);
 };
 
+type QueryAdapterOptions = QueryAdapterCallbacks & {
+  customExpressionHost?: CustomExpressionHost;
+};
+
 export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
-  { onCustomExpressionCreate }: QueryAdapterCallbacks = {},
+  { onCustomExpressionCreate, customExpressionHost }: QueryAdapterOptions = {},
 ): FilterBarAdapter<Lib.FilterClause> => ({
   PopoverContext: StatsContextProvider,
+  inlineEditor: customExpressionHost && {
+    editor: CUSTOM_EXPRESSION_EDITOR_KEY,
+    beforeOpen: customExpressionHost.beforeOpen,
+  },
   tree: (treeIndex) => {
     const stageIndex = stageIndexes[treeIndex];
     return {
@@ -251,10 +263,21 @@ export const createQueryAdapter = (
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: (parts) => formatValues(parts, dateFormatting),
       renderExternalEditor: (props) =>
-        renderExternalEditor(query, stageIndex, {
-          ...props,
-          onCustomExpressionCreate,
-        }),
+        customExpressionHost &&
+        props.editor === CUSTOM_EXPRESSION_EDITOR_KEY ? (
+          <CustomExpression
+            {...props}
+            query={query}
+            stageIndex={stageIndex}
+            renderEditor={customExpressionHost.renderEditor}
+            onCreate={onCustomExpressionCreate}
+          />
+        ) : (
+          renderExternalEditor(query, stageIndex, {
+            ...props,
+            onCustomExpressionCreate,
+          })
+        ),
       renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
     };
   },

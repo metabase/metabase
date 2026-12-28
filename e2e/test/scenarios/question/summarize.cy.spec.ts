@@ -119,11 +119,9 @@ describe("scenarios > question > offset", () => {
       cy.findAllByTestId("action-buttons").last().icon("filter").click();
       H.popover().findByText("Custom expression").click();
 
-      H.enterCustomColumnDetails({
+      H.applyNotebookExpression({
         formula: `[${OFFSET_SUM_TOTAL_AGGREGATION_NAME}] > 1000`,
       });
-      H.expressionEditorWidget().button("Done").click();
-      H.blurFilterBar();
 
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByTestId("action-buttons").last().icon("sort").click();
