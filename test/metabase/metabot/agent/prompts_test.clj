@@ -282,6 +282,7 @@
               (is (str/includes? content "Never guess an id"))
               (is (str/includes? content "`get_field_values`"))
               (is (str/includes? content "If the user names a saved question"))
+              (is (str/includes? content "add the column to the `breakout`"))
               (is (str/includes? content "Never group or filter by another"))
               (is (str/includes? content "keep your source and join")))))))))
 

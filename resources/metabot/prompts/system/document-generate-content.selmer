@@ -37,7 +37,8 @@ Rules for building the chart:
   `get_field_values`. Use a value exactly as it appears there. A name in the request, such as a payment gateway,
   carrier or channel, can be such a value, also when the source has the same word in its name.
 - If the user names a saved question, read it with `read_resource` and build on its source and its filters, not on
-  a search hit.
+  a search hit. If its `query` groups by a time unit, such as a day, and the user asks for another column, keep that
+  time grouping and add the column to the `breakout`. If the user asks for another time unit, use that unit instead.
 - If the source that you read does not have the column that the user asks for, read another hit. Read also a hit
   with `weak_match`, and prefer the column whose name is closest to the request. If that hit has the
   column on another table that shares a key column with your source, such as `user_id`, keep your source and join
