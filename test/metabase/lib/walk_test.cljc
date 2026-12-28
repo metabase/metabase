@@ -5,8 +5,12 @@
    [clojure.test :refer [are deftest is testing use-fixtures]]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
+   [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
+   [metabase.lib.walk.util :as lib.walk.util]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]))
@@ -508,3 +512,29 @@
                                         (fn [_ path]
                                           (when (= path [:stages 0 :joins 0])
                                             (reduced :found)))))))))
+
+(deftest ^:parallel splice-queries-test
+  (let [spliced  (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "b"])
+        checkins (lib/query meta/metadata-provider (meta/table-metadata :checkins))
+        splice   (fn [query]
+                   (lib.walk/splice-queries
+                    query
+                    (fn [_query _path stage]
+                      (when (= (:source-table stage) (meta/id :checkins))
+                        (update (lib.util/fresh-uuids-preserving-refs spliced)
+                                :stages conj (dissoc stage :source-table))))))]
+    (doseq [[label query cte-names]
+            [["a stage of the query"           checkins                                             ["a" "b"]]
+             ["the body of a CTE"              (lib/wrap-as-cte checkins "c")                       ["c" "a" "b"]]
+             ["a CTE named like a spliced CTE" (lib/wrap-as-cte checkins "a")                       ["a" "a" "b"]]
+             ["a joined query"                 (lib/join (lib.tu/venues-query)
+                                                         (lib/join-clause checkins [(lib/= 1 1)]))  ["a" "b"]]
+             ["the branches of a query"        (lib/union-all [checkins checkins])                  ["a" "b" "a" "b"]]]]
+      (testing (str "the CTEs of a spliced query move to the root when it replaces " label)
+        (let [result (splice query)]
+          (is (mr/validate ::lib.schema/query result))
+          (is (= cte-names (mapv :cte-name (lib/ctes result))))
+          (is (not (contains? (lib.walk.util/all-source-table-ids result) (meta/id :checkins)))))))
+    (testing "a query in which no stage is replaced does not change"
+      (let [query (lib.tu/venues-query)]
+        (is (= query (splice query)))))))

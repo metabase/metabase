@@ -1,5 +1,5 @@
 (ns metabase.query-processor.middleware.fetch-source-query
-  (:refer-clojure :exclude [some get-in empty?])
+  (:refer-clojure :exclude [some empty?])
   (:require
    [metabase.driver :as driver]
    [metabase.driver.ddl.interface :as ddl.i]
@@ -20,7 +20,7 @@
    [metabase.util.i18n :refer [trs tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [some get-in empty?]]
+   [metabase.util.performance :refer [some empty?]]
    [weavejester.dependency :as dep]))
 
 ;;; TODO -- consider whether [[normalize-card-query]] should be moved into [[metabase.lib.card]], seems like it would
@@ -61,18 +61,20 @@
                  card-id
                  (ddl.i/schema-name {:id (:database-id card)} (system/site-uuid))
                  (:table-name persisted-info)))
-    (letfn [(clear-qp-owned-keys [query]
+    (letfn [(update-qp-owned-keys [query]
               (lib.walk/walk query
-                             (fn [_query _path-type _path stage-or-join]
-                               (apply dissoc stage-or-join qp-owned-stage-keys))))
+                             (fn [_query path-type path stage-or-join]
+                               (cond-> (apply dissoc stage-or-join qp-owned-stage-keys)
+                                 ;; This is for detecting circular refs below, and is later used as part of
+                                 ;; permissions enforcement. The stages of a join are not marked, since they stay in a
+                                 ;; stage that is.
+                                 (and (= path-type :lib.walk/stage)
+                                      (not-any? #{:joins} path))
+                                 (assoc :qp/stage-is-from-source-card card-id)))))
             (update-stages [stages]
               (if (empty? stages)
                 stages
                 (let [stages        (fix-mongodb-first-stage stages)
-                      stages        (for [stage stages]
-                                      ;; This is for detecting circular refs below, and is later used as part of
-                                      ;; permissions enforcement
-                                      (assoc stage :qp/stage-is-from-source-card card-id))
                       ;; TODO (Cam 2026-02-25) Check if attaching the metadata is even necessary anymore
                       card-metadata (into []
                                           (remove :remapped-from)
@@ -94,8 +96,8 @@
                           ;; Now that cards' queries can come out of the AppDB already in MBQL 5, complete with
                           ;; `:lib/uuid`s, a card getting joined twice creates duplicate UUID errors! This safely
                           ;; re-rolls all the `:lib/uuid`s on the card's query so they won't collide.
-                          lib.util/fresh-uuids-preserving-aggregation-refs
-                          clear-qp-owned-keys)
+                          lib.util/fresh-uuids-preserving-refs
+                          update-qp-owned-keys)
                 ;; Stage-tagging is pipeline-only; set-operation outer queries have no `:stages`, and updating
                 ;; unconditionally would set `:stages nil` while `:set-operation` is also present, breaking the
                 ;; schema.
@@ -122,7 +124,8 @@
                          :card-database-id   (:database-id card)}))))
     (normalize-card-query metadata-providerable card)))
 
-(mu/defn- resolve-source-cards-in-stage :- [:maybe ::lib.schema/stages]
+(mu/defn- resolve-source-cards-in-stage :- [:maybe ::lib.walk/spliced-query]
+  "The query to replace `stage` with if it has a `:source-card`: that of the Card, with `stage` as an additional stage."
   [query     :- ::lib.schema/query
    stage     :- ::lib.schema/stage
    dep-graph :- (lib.schema.common/instance-of-class clojure.lang.Volatile)]
@@ -143,7 +146,7 @@
         ;; This will throw if there's a cycle
         (dep/topo-sort <>)))
     (let [card          (card query (:source-card stage))
-          card-stages   (get-in card [:dataset-query :stages])
+          card-query    (:dataset-query card)
           model?        (= (:type card) :model)
           native-model? (when model?
                           (-> (lib.card/card->underlying-query query card)
@@ -159,7 +162,8 @@
                                    :source-query/model? model?)
                             (cond-> model? (assoc :source-query/native-model? native-model?))
                             (dissoc :source-card))]
-      (into (vec card-stages) [stage']))))
+      {:stages (conj (vec (:stages card-query)) stage')
+       :ctes   (:ctes card-query)})))
 
 (def ^:private max-recursion-depth 50)
 
@@ -168,7 +172,7 @@
   ;; dependencies if they occur
   (assert (<= recursion-depth max-recursion-depth)
           (format "Source Cards not fully resolved after %d iterations." max-recursion-depth))
-  (let [updated-query                              (lib.walk/walk-stages
+  (let [updated-query                              (lib.walk/splice-queries
                                                     original-query
                                                     (fn [query _path stage]
                                                       (resolve-source-cards-in-stage query stage dep-graph)))
@@ -186,7 +190,8 @@
       (recur updated-query (inc recursion-depth) dep-graph))))
 
 (mu/defn resolve-source-cards :- ::lib.schema/query
-  "If a stage has a `:source-card`, fetch the Card and prepend its underlying stages to the pipeline."
+  "If a stage has a `:source-card`, fetch the Card and prepend its underlying stages to the pipeline. The CTEs of the
+  Card's query are added to those of `query`."
   [query :- ::lib.schema/query]
   (let [query (dissoc query :source-card-id :qp/source-card-id)] ; `:source-card-id` was the old key
     (resolve-source-cards* query 0 (volatile! (dep/graph)))))
