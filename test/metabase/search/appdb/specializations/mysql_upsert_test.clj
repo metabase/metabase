@@ -52,3 +52,18 @@
       (binding [search.ingestion/*fail-on-error* true]
         (is (thrown-with-msg? Exception #"deadlock"
                               (mysql-batch-upsert! [{:model "card", :model_id "1"}])))))))
+
+(deftest write-order-test
+  (testing "documents are written in the same order whatever order they arrive in, across batches too"
+    (let [entries (for [model ["card" "dashboard"], id ["1" "10" "2"]]
+                    {:model model, :model_id id})
+          written (atom [])]
+      ;; A budget of 20 bytes splits these entries into several batches.
+      (mt/with-dynamic-fn-redefs [search.db/mysql-max-allowed-packet (constantly 80)
+                                  search.db/mysql-batch-upsert!      (fn [_conn _table batch]
+                                                                       (swap! written conj batch))]
+        (doseq [arrival [entries (reverse entries)]]
+          (reset! written [])
+          (mysql-batch-upsert! arrival)
+          (is (< 1 (count @written)))
+          (is (= entries (apply concat @written))))))))

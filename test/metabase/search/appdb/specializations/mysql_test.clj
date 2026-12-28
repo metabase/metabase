@@ -305,14 +305,16 @@
   (map (fn [id] {:model "card", :id id, :name (str title " " id)}) ids))
 
 (deftest upserted-documents-stay-searchable-test
-  (doseq [[batch ids] {"new documents before existing ones" [1 3 2 4 5]
-                       "existing documents before new ones" [2 4 5 1 3]
-                       "only existing documents"            [2 4 5]}]
+  ;; A batch is written in order of document id.
+  (doseq [[batch existing-ids] {"new documents before existing ones" [4 5]
+                                "existing documents before new ones" [1 2]
+                                "new documents between existing ones" [2 4]
+                                "only existing documents"            [1 2 3 4 5]}]
     (testing batch
       (search.index/with-temp-index-table
-        (index-documents! (card-documents "Before" [2 4 5]))
-        (index-documents! (card-documents "After" ids))
-        (is (= (set ids) (searchable-ids "After")))
+        (index-documents! (card-documents "Before" existing-ids))
+        (index-documents! (card-documents "After" [1 2 3 4 5]))
+        (is (= #{1 2 3 4 5} (searchable-ids "After")))
         (is (= #{} (searchable-ids "Before"))))))
   (testing "existing documents whose text did not change"
     (search.index/with-temp-index-table
@@ -327,12 +329,13 @@
   (t2/with-connection [^Connection conn]
     (let [^Options options (.get (doto (.getDeclaredField MariaDbConnection "options")
                                    (.setAccessible true))
-                                 (.unwrap conn MariaDbConnection))]
+                                 (.unwrap conn MariaDbConnection))
+          rewrite? (.-rewriteBatchedStatements options)]
       (try
         (set! (.-rewriteBatchedStatements options) true)
         (thunk conn)
         (finally
-          (set! (.-rewriteBatchedStatements options) false))))))
+          (set! (.-rewriteBatchedStatements options) rewrite?))))))
 
 (deftest upserted-documents-stay-searchable-with-rewritten-batches-test
   (search.index/with-temp-index-table
