@@ -1697,10 +1697,14 @@
 
 (defn- without-bookkeeping
   "Remove the [[bookkeeping-options]] and the options without a value from every clause in `form`.
+  A `temporal-unit` of \"default\" counts as having no value.
   A `value` clause keeps its [[literal-type-options]]."
   [form]
   (let [strip (fn [opts ignored]
-                (into {} (remove (fn [[k v]] (or (nil? v) (contains? ignored k)))) opts))]
+                (into {} (remove (fn [[k v]]
+                                   (or (nil? v)
+                                       (contains? ignored k)
+                                       (= ["temporal-unit" "default"] [k v])))) opts))]
     (cond
       (map? form)
       (strip form bookkeeping-options)
@@ -1751,18 +1755,20 @@
             [agg-op agg-opts & agg-args]    agg-form
             ignored                         (cond-> join-options
                                               (and omit-unit? (not (contains? sort-opts "temporal-unit")))
-                                              (conj "temporal-unit"))
-            ;; a unit of "default" is the same as none
-            comparable                      (fn [opts]
-                                              (cond-> (apply dissoc opts ignored)
-                                                (= "default" (get opts "temporal-unit")) (dissoc "temporal-unit")))]
+                                              (conj "temporal-unit"))]
         (and (= sort-op agg-op)
-             (= (comparable sort-opts) (comparable agg-opts))
+             (= (apply dissoc sort-opts ignored) (apply dissoc agg-opts ignored))
              (joins-fit? sort-form agg-form)
              (all-repeat? sort-args agg-args)))
 
       :else
       (all-repeat? sort-form agg-form))))
+
+(defn- names-default-unit?
+  "Whether some clause in `form` has a `temporal-unit` of \"default\", which asks for no unit."
+  [form]
+  (boolean (some #(and (map? %) (= "default" (get % "temporal-unit")))
+                 (tree-seq vector? identity form))))
 
 (defn- mixes-field-id-kinds?
   "Whether some `field` refs in `forms` use a numeric id and others a portable path, which cannot be compared here."
@@ -1781,13 +1787,15 @@
   (let [target     (without-bookkeeping clause)
         candidates (map-indexed (fn [i agg] [i (without-bookkeeping agg)]) aggs)
         fitting    (fn [fits?] (not-empty (filter #(fits? target (second %)) candidates)))
+        rivals     (filter #(and (vector? %) (vector? target) (= (first target) (first %))) (map second candidates))
         matches    (or (fitting =)
-                       (fitting (partial repeats-aggregation? joins-fit? false))
-                       ;; An aggregation that differs only in its join may turn out to be the one repeated, so the
-                       ;; clause may mean what it says about the unit.
-                       (when-not (or (mixes-field-id-kinds? (cons target (map second candidates)))
-                                     (fitting (partial repeats-aggregation? (constantly true) false)))
-                         (fitting (partial repeats-aggregation? joins-fit? true))))]
+                       (when-not (mixes-field-id-kinds? (cons target rivals))
+                         (or (fitting (partial repeats-aggregation? joins-fit? false))
+                             ;; An aggregation that differs only in its join may turn out to be the one repeated, so
+                             ;; the clause may mean what it says about the unit.
+                             (when-not (or (names-default-unit? clause)
+                                           (fitting (partial repeats-aggregation? (constantly true) false)))
+                               (fitting (partial repeats-aggregation? joins-fit? true))))))]
     ;; Equal aggregations have equal values, so any of them will do.
     (when (= 1 (count (distinct (map second matches))))
       (ffirst matches))))

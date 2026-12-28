@@ -2048,6 +2048,19 @@
                             [(distinct-of products (via "PRODUCT_ID"))] (distinct-of products {}))))
         (is (= 0 (sorted-by mp-dated-products-two-fks nil
                             [(distinct-of products via-month)] (distinct-of products {})))))
+      (testing "a unit of \"default\" is the same as none"
+        (is (= 0 (sorted-by mp-dated-products-two-fks nil
+                            [(distinct-of products (via "PRODUCT_ID"))
+                             (distinct-of products (assoc (via "PRODUCT_ID") "temporal-unit" "default"))]
+                            (distinct-of products {}))))
+        (is (= :inline (sorted-by mp-dated-products nil
+                                  [(distinct-of products via-month)]
+                                  (distinct-of products {"temporal-unit" "default"})))))
+      (testing "a numeric field id in another kind of aggregation does not matter"
+        (binding [repr.resolve/*numeric-ids-allowed?* true]
+          (is (= 0 (sorted-by mp-dated-products-two-fks nil
+                              [(distinct-of products via-month) ["sum" {} ["field" {} 100]]]
+                              (distinct-of products {}))))))
       (testing "the agent must choose when two aggregations fit"
         (is (= :ambiguous-fk
                (try
