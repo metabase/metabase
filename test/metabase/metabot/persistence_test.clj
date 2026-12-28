@@ -2201,6 +2201,10 @@
     (testing "a run of a new query keeps its ID while off, and replays its rows while on"
       (is (= {:on [rows], :off [kept]}
              (replays (run {:query query} rows {:query-id "q-1", :query query, :returned 1})))))
+    (testing "a run that showed a chart keeps the chart's ID too"
+      (is (= [(str "Query q-1 was run and shown to the user as chart c-1. Its results are hidden: query execution is"
+                   " turned off.")]
+             (:off (replays (run {:query query} rows {:query-id "q-1", :chart-id "c-1", :query query, :returned 1}))))))
     (testing "a kept failure of a new query keeps its ID while off, with no failure text"
       (is (= {:on [failed], :off [kept]}
              (replays (run {:query query} failed {:query-id "q-1", :query query})))))

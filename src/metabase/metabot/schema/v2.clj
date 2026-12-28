@@ -117,6 +117,7 @@
    [:query-content {:optional true} [:maybe :string]]
    [:query         {:optional true} [:maybe :metabase.metabot.schema/query]]
    [:database      {:optional true} [:maybe :int]]
+   [:chart-id      {:optional true} [:maybe :string]]
    [:chart-type    {:optional true} [:maybe [:or :string :keyword]]]])
 
 (mr/def ::migrated-v1-tool-output

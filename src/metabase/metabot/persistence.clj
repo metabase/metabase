@@ -43,8 +43,9 @@
 (def persisted-structured-output-keys
   "Subset of `:structured-output` that must survive persistence so
   `metabase-enterprise.metabot-analytics.queries` can surface generated
-  queries on the admin detail page."
-  [:query-id :query-content :query :database :chart-type])
+  queries on the admin detail page, and so that [[tool-part->llm-messages]] can name the query and the chart of a
+  `run_query` call whose results are hidden."
+  [:query-id :query-content :query :database :chart-id :chart-type])
 
 (defn- trim-structured-output [structured]
   (when (map? structured)
@@ -599,12 +600,14 @@
        (metabot.tools/query-result-tool? (schema.v2/tool-part-name part))))
 
 (defn- hidden-new-query-run
-  "The note replayed for a hidden `run_query` call that built a new query, so the model keeps the query's ID."
+  "The note replayed for a hidden `run_query` call that built a new query, so the model keeps the query's ID, and the
+  ID of the chart that the call showed."
   [output]
-  (str (if-let [query-id (get-in output [:structured_output :query-id])]
-         (str "Query " query-id)
-         "A query")
-       " was run. Its results are hidden: query execution is turned off."))
+  (let [{:keys [query-id chart-id]} (:structured_output output)]
+    (str (if query-id (str "Query " query-id) "A query")
+         " was run"
+         (when chart-id (str " and shown to the user as chart " chart-id))
+         ". Its results are hidden: query execution is turned off.")))
 
 (defn tool-part->llm-messages
   "A stored v2 tool part → LLM history pair: the assistant tool call plus its
