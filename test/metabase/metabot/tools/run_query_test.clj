@@ -1745,6 +1745,12 @@
   (testing "`chart` with a `query_id` names create_chart, and runs nothing"
     (is (=? {:error {:class :recoverable, :code ::run-query/chart-needs-new-query}}
             (fresh-run! {:query_id "q1", :chart line-chart}))))
+  (testing "`chart` without a query asks for the whole query, and not only for one of the two sources"
+    (doseq [args [{:chart line-chart} {:chart line-chart, :query nil, :query_id nil, :row_limit 5}]]
+      (is (= (refusal ::run-query/chart-needs-new-query
+                      "`chart` shows a new `query`, and this call has no `query`."
+                      "Call `run_query` again with the whole notebook `query` and the `chart` in the same call.")
+             (fresh-run! args)))))
   (testing "a chart type that can't show the columns is refused before the query runs"
     (let [runs (atom 0)]
       (mt/with-dynamic-fn-redefs [query-execution/execute-page! (fn [& _] (swap! runs inc))]

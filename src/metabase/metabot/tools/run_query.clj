@@ -143,12 +143,17 @@
    :recovery []})
 
 (tools/defrecoverable chart-needs-new-query!
-  "The call asks for a chart of a query that the model already has."
-  {:payload [:map {:closed true}]}
-  [_]
-  {:message  "`chart` shows only a new `query`, not one that `query_id` names."
-   :recovery [{:uses #{"create_chart"}
-               :text "To show the user a query that you already have, call `create_chart` with its `query_id`."}]})
+  "The call asks for a chart without a new query: it names a query that the model already has, or no query."
+  {:payload [:map {:closed true} [:query-id? :boolean]]}
+  [{:keys [query-id?]}]
+  (if query-id?
+    {:message  "`chart` shows only a new `query`, not one that `query_id` names."
+     :recovery [{:uses #{"create_chart"}
+                 :text "To show the user a query that you already have, call `create_chart` with its `query_id`."}]}
+    {:message  "`chart` shows a new `query`, and this call has no `query`."
+     :recovery [{:uses #{"run_query"}
+                 :text (str "Call `run_query` again with the whole notebook `query` and the `chart` in the same"
+                            " call.")}]}))
 
 (tools/defrecoverable new-query-not-offered!
   "The call passes a new notebook query in a turn that does not offer the notebook query builder."
@@ -977,8 +982,8 @@
   [{:keys [query query_id chart] :as args} allow-non-sql? tool-names]
   (cond
     (and (some? query) (some? query_id)) (two-query-sources! {})
-    (and (some? query_id) (some? chart)) (chart-needs-new-query! {})
     (some? query)                        (run-new-query args allow-non-sql? tool-names)
+    (some? chart)                        (chart-needs-new-query! {:query-id? (some? query_id)})
     (some? query_id)                     (run-query args allow-non-sql?)
     :else                                (query-source-missing! {})))
 
