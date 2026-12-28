@@ -18,6 +18,7 @@
    [metabase.segments.schema :as segments.schema]
    [metabase.timeline.schema :as timeline.schema]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
@@ -242,3 +243,27 @@
   [:map {:closed true}
    [:branch     {:optional true} ms/NonBlankString]
    [:creator_id {:optional true} [:maybe ms/PositiveInt]]])
+
+(def ^:private table-remapping-properties
+  "The schema of each property of a RemoteSyncTableRemapping."
+  {:id            ms/PositiveInt
+   :from_table_id ::lib.schema.id/table
+   :to_table_id   ::lib.schema.id/table
+   :creator_id    ::lib.schema.id/user
+   :created_at    ms/TemporalInstant
+   :updated_at    ms/TemporalInstant})
+
+(mr/def ::table-remapping.create
+  "One row of what `create-remote-sync-table-remappings!` takes."
+  (mu/map-of
+   table-remapping-properties
+   {:required [:from_table_id :to_table_id]
+    :optional [:creator_id]}))
+
+(mr/def ::table-remapping
+  "A RemoteSyncTableRemapping of the current worktree, which has the Table `:to_table_id` in place of the Table
+  `:from_table_id`."
+  (mu/map-of
+   table-remapping-properties
+   {:required [:id :from_table_id :to_table_id :created_at :updated_at]
+    :optional [:creator_id]}))

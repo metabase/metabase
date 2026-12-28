@@ -245,3 +245,11 @@
   [user-id     :- ms/PositiveInt
    worktree-id :- ms/PositiveInt]
   (t2/insert! :model/RemoteSyncWorktreeUser {:user_id user-id :worktree_id worktree-id}))
+
+(mu/defn table-remapping-exists? :- :boolean
+  "Whether one of the Tables with `table-ids` is the original or the replacement of a RemoteSyncTableRemapping of the
+  current worktree."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (boolean (some #(t2/exists? :model/RemoteSyncTableRemapping
+                              {:where [:or [:in :from_table_id %] [:in :to_table_id %]]})
+                 (mdb/select-partitions table-ids))))
