@@ -2,6 +2,8 @@
   "Tests for the test utils!"
   (:require
    [clojure.test :refer :all]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.search.appdb.index :as search.index]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.data :as data]
@@ -50,8 +52,10 @@
       ;; no test has used `test-data` in a new app DB
       (mt/with-empty-h2-app-db!
         (binding [data.impl/*skip-dataset-prewarm?* false]
-          (mt/with-model-cleanup [model]
-            (mt/id)))
+          ;; the cleanup reindexes, which must not track the indexes of this app DB for later tests
+          (mc/with-bindings {(search.index/indexes-handle) {}}
+            (mt/with-model-cleanup [model]
+              (mt/id))))
         (is (t2/exists? :model/Database :id (mt/id)))
         (is (t2/exists? :model/Field :id (mt/id :venues :price)))))))
 
