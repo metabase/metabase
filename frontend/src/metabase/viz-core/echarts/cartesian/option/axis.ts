@@ -68,7 +68,14 @@ export const getYAxisRange = (
 ) => {
   const isAutoRangeEnabled = settings["graph.y_axis.auto_range"];
   if (isAutoRangeEnabled) {
-    return axisModel.isNormalized ? NORMALIZED_RANGE : {};
+    if (!axisModel.isNormalized) {
+      return {};
+    }
+    // With negative values the bars go below zero, so let ECharts pick a
+    // round minimum for them.
+    return axisModel.extent[0] < 0
+      ? { min: undefined, max: NORMALIZED_RANGE.max }
+      : NORMALIZED_RANGE;
   }
 
   const { customMin, customMax } = getScaledMinAndMax(

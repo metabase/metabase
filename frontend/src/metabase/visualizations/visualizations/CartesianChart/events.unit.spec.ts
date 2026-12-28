@@ -864,6 +864,55 @@ describe("getTooltipModel", () => {
       "Gadget",
     ]);
   });
+
+  // https://github.com/metabase/metabase/issues/90891
+  it("shows each value's share of the sum of absolute values in a normalized stack", () => {
+    const dataset: Datum[] = [
+      {
+        [X_AXIS_DATA_KEY]: "Mixed",
+        [INDEX_KEY]: 0,
+        Sales: 50,
+        Fees: 50,
+        Refunds: -30,
+      },
+    ];
+    const chartModel = createMockCartesianChartModel({
+      seriesModels: ["Sales", "Fees", "Refunds"].map((name) =>
+        createMockSeriesModel({ dataKey: name, name }),
+      ),
+      stackModels: [
+        {
+          display: "bar",
+          axis: "left",
+          seriesKeys: ["Sales", "Fees", "Refunds"],
+        },
+      ],
+      dataset,
+      transformedDataset: dataset,
+    });
+
+    const tooltipModel = getTooltipModel(
+      chartModel,
+      createMockVisualizationSettings({
+        "graph.tooltip_type": "series_comparison",
+        "stackable.stack_type": "normalized",
+      }),
+      0,
+      "bar",
+      "Sales",
+    );
+
+    const percentByName = Object.fromEntries(
+      (tooltipModel?.rows ?? []).map((row) => [row.name, row.values[1]]),
+    );
+    expect(percentByName).toEqual({
+      Sales: expect.stringMatching(/^38\.46\s?%$/),
+      Fees: expect.stringMatching(/^38\.46\s?%$/),
+      Refunds: expect.stringMatching(/^-23\.08\s?%$/),
+      "Total positive": undefined,
+      "Total negative": undefined,
+    });
+  });
 });
 
 describe("row chart folded Other row", () => {

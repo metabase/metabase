@@ -387,6 +387,52 @@ describe("dataset transform functions", () => {
       ]);
     });
 
+    // https://github.com/metabase/metabase/issues/90891
+    it("should normalize stacks with negative values by the sum of the absolute values", () => {
+      const dataset = [
+        { [X_AXIS_DATA_KEY]: "Mixed", series1: 50, series2: 50, series3: -30 },
+        {
+          [X_AXIS_DATA_KEY]: "Mostly negative",
+          series1: 10,
+          series2: 50,
+          series3: -100,
+        },
+        {
+          [X_AXIS_DATA_KEY]: "Sums to zero",
+          series1: 50,
+          series2: 50,
+          series3: -100,
+        },
+      ];
+      const stackSeriesModels = ["series1", "series2", "series3"].map(
+        (dataKey) => createMockSeriesModel({ dataKey }),
+      );
+
+      const result = applyVisualizationSettingsDataTransformations(
+        dataset,
+        [
+          {
+            seriesKeys: ["series1", "series2", "series3"],
+            display: "bar",
+            axis: "left",
+          },
+        ],
+        xAxisModel,
+        stackSeriesModels,
+        [],
+        yAxisScaleTransforms,
+        createMockComputedVisualizationSettings({
+          "stackable.stack_type": "normalized",
+        }),
+      );
+
+      expect(result).toMatchObject([
+        { series1: 50 / 130, series2: 50 / 130, series3: -30 / 130 },
+        { series1: 10 / 160, series2: 50 / 160, series3: -100 / 160 },
+        { series1: 50 / 200, series2: 50 / 200, series3: -100 / 200 },
+      ]);
+    });
+
     it("should not use line series to create stacked bar total labels (UXW-3433)", () => {
       const dataset = [
         {
