@@ -22,9 +22,9 @@
 (defn before-load
   "The load `items` of `model`, each `{:entity entity :row row :local local}`: the entity, the row it deserializes to,
   and the row of the store it updates, or nil when it is new. Returns the items to load, so a model can leave items
-  out, adjust their `:row` against their `:local` row, adjust the `:entity` whose after-insert columns it imports, or
-  throw to refuse them, much like a t2 `before-update`, by the `:before-load` of the spec of `model`. By default, the
-  items."
+  out, give an item the `:local` row that it updates, adjust their `:row` against their `:local` row, adjust the
+  `:entity` whose after-insert columns it imports, or throw to refuse them, much like a t2 `before-update`, by the
+  `:before-load` of the spec of `model`. By default, the items."
   [model items]
   (serialization.spec/before-load model items))
 
@@ -46,7 +46,7 @@
   {:create-missing? true})
 
 (defn- rows-by-refs
-  "The row of `model` in `store` each of `entities` updates, found by its ref, or nil."
+  "The row of `model` in `store` that the ref of each of `entities` finds, or nil."
   [store model entities]
   (let [refs  (mapv #(serialization.entity/entity-ref model %) entities)
         found (protocol/select-by-refs store model (into #{} (remove nil?) refs) nil)]
@@ -182,8 +182,8 @@
 
 (defn load
   "Loads `entities` of `model` into `store`, the app DB by default, with `opts`, creating the rows they refer to by
-  default, in one batch: each updates the row of the store its ref finds, or is inserted. Returns the loaded
-  instances."
+  default, in one batch: each updates the row of the store that its ref finds, or the one that [[before-load]] gives
+  it, or is inserted. Returns the loaded instances."
   ([model entities]
    (load model protocol.app-db/store entities import-opts))
   ([model store entities opts]
@@ -198,7 +198,7 @@
   (serialization.entity/deserialize-entities model protocol.app-db/store (vec entities) import-opts))
 
 (defn local-rows
-  "The row of the app DB each of `entities` of `model` updates, found by its ref without creating anything, or nil."
+  "The row of the app DB that the ref of each of `entities` of `model` finds, without creating anything, or nil."
   [model entities]
   (rows-by-refs protocol.app-db/store model (vec entities)))
 

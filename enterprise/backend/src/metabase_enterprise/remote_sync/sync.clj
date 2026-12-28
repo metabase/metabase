@@ -76,12 +76,26 @@
     (when (seq changes)
       (protocol/commit! repo branch tip changes message))))
 
+(defn- moved-pks
+  "The primary keys of the rows of `model` that the documents `ours` with the keys `ks` are exported from and that now
+  export to another key. A load moves the row of an entity that it finds by its entity id to the key of that entity, as
+  it does with a Dimension whose Field changes."
+  [model ours ks]
+  (if (= [:entity_id] (serialization/identity-columns model))
+    #{}
+    (let [pk-of  (comp second :row ours)
+          stored (set (serialization/row-keys model (remote-sync.db/rows-by-pks model (mapv pk-of ks))))]
+      (into #{} (comp (remove stored) (map pk-of)) ks))))
+
 (defn- delete-rows!
   "Deletes the rows the loaded documents `ours` with the keys `ks` are exported from, each after the rows that depend on
-  it."
+  it. Keeps the rows that a load has moved to another key, and marks their RemoteSyncObjects stale."
   [ours ks]
-  (doseq [{:keys [model keys]} (reverse (serialization/load-order ks #(mapv (comp content/entity ours) %)))]
-    (serialization/delete! model (mapv (comp second :row ours) keys))))
+  (doseq [{:keys [model keys]} (reverse (serialization/load-order ks #(mapv (comp content/entity ours) %)))
+          :let                 [moved (moved-pks model ours keys)]]
+    (serialization/delete! model (into [] (comp (map (comp second :row ours)) (remove moved)) keys))
+    (when (seq moved)
+      (deps.remote-sync-object/mark-stale! {model moved}))))
 
 (defn- apply!
   "Makes the app DB, whose documents are `ours`, hold the `merged` documents, documents of `repo`, loading the documents

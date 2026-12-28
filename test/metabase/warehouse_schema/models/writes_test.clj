@@ -227,7 +227,22 @@
           (is (not (t2/exists? :model/Dimension :field_id source-id)))
           (let [[dimension] (dimension/create-dimensions! [{:field_id source-id :type :external :name "D" :human_readable_field_id same-id}])]
             (is (refused? #(dimension/update-dimensions! [{:id (:id dimension) :human_readable_field_id other-id}])))
-            (is (= same-id (t2/select-one-fn :human_readable_field_id :model/Dimension :id (:id dimension))))))))))
+            (is (= same-id (t2/select-one-fn :human_readable_field_id :model/Dimension :id (:id dimension))))
+            (testing "a move to a Field outside the Database of the human-readable Field"
+              (is (refused? #(dimension/update-dimensions! [{:id (:id dimension) :field_id other-id}])))
+              (is (= source-id (t2/select-one-fn :field_id :model/Dimension :id (:id dimension)))))))))))
+
+(deftest move-dimension-test
+  (testing "an update moves a Dimension to another Field and keeps its type, name, human-readable Field and entity id"
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/Table    {table-id :id} {:db_id db-id}]
+      (let [[from-id to-id shown-id] (mapv :id (field/create-fields! (field-rows table-id 3)))
+            new-dimension            {:field_id from-id :type :external :name "D" :human_readable_field_id shown-id}
+            [{:keys [id] entity-id :entity_id}] (dimension/create-dimensions! [new-dimension])]
+        (dimension/update-dimensions! [{:id id :field_id to-id}])
+        (is (=? {:field_id to-id :type :external :name "D" :human_readable_field_id shown-id :entity_id entity-id}
+                (t2/select-one :model/Dimension :id id)))
+        (is (not (t2/exists? :model/Dimension :field_id from-id)))))))
 
 (defn- user-settings-fields!
   "Inserts into the Table with `table-id` the Fields the upsert tests write: one without settings, one with settings,

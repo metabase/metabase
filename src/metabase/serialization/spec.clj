@@ -16,8 +16,9 @@
   - `:defaults`, the default `true` or `false` of boolean columns. An export leaves out the columns that are nil or at
     their default, and an import sets each column the spec copies or exports that an entity lacks to its default, or
     to nil.
-  - `:identity`, the columns whose values make the ref of a row, which finds the row an imported row updates,
-    `[:entity_id]` by default (see [[metabase.serialization.protocol/select-by-refs]]).
+  - `:identity`, the columns whose values make the ref of a row, `[:entity_id]` by default. The ref finds the row
+    that an imported row updates, unless `:before-load` gives it another (see
+    [[metabase.serialization.protocol/select-by-refs]]).
   - `:built-in-refs`, the set of the refs of the rows that every instance has, none by default.
   - `:children`, the map from a key to a child model whose rows the rows of this model own, which they export nested
     under that key and load with, deleting the children a loaded entity no longer holds. After an import writes the

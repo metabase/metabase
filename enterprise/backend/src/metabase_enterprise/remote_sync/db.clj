@@ -23,6 +23,12 @@
   [worktree-id :- ms/PositiveInt]
   (t2/select-one :model/RemoteSyncWorktree :id worktree-id))
 
+(mu/defn rows-by-pks
+  "The rows of `model` with the primary keys `pks`."
+  [model :- :keyword
+   pks   :- [:sequential [:or :int :string]]]
+  (mdb/select-batched #(t2/select model (first (t2/primary-keys model)) [:in %]) pks))
+
 (mu/defn synced-rows
   "The rows of `model` remote sync syncs, with `opts`, with the columns its export takes, ordered by primary key."
   [model :- :keyword

@@ -61,6 +61,49 @@
                  :type                    :external}
                 (t2/select-one :model/Dimension :entity_id eid)))))))
 
+(deftest moved-dimension-load-test
+  (testing "an import moves a Dimension to the Field that has taken the name of its Field since the export"
+    (mt/with-temp [:model/Database  {db-id :id}        {}
+                   :model/Table     {old-table-id :id} {:db_id db-id :schema "PUBLIC" :name "BIRDS"}
+                   :model/Field     {old-id :id}       {:table_id old-table-id :name "SPECIES"}
+                   :model/Field     {old-shown-id :id} {:table_id old-table-id :name "COMMON_NAME"}
+                   :model/Dimension {:keys [id] :as dimension} {:field_id                old-id
+                                                                :type                    :external
+                                                                :name                    "Species"
+                                                                :human_readable_field_id old-shown-id}]
+      (let [exported (into [] (serialization/export :model/Dimension [(t2/select-one :model/Dimension :id id)]))]
+        (t2/update! :model/Table :id old-table-id {:name "BIRDS_OLD"})
+        (mt/with-temp [:model/Table {new-table-id :id} {:db_id db-id :schema "PUBLIC" :name "BIRDS"}
+                       :model/Field {new-id :id}       {:table_id new-table-id :name "SPECIES"}
+                       :model/Field {new-shown-id :id} {:table_id new-table-id :name "COMMON_NAME"}]
+          (serialization/load :model/Dimension exported)
+          (is (=? [{:id                      id
+                    :field_id                new-id
+                    :human_readable_field_id new-shown-id
+                    :name                    "Species"}]
+                  (t2/select :model/Dimension :entity_id (:entity_id dimension))))
+          (is (not (t2/exists? :model/Dimension :field_id old-id))))))))
+
+(deftest moved-dimension-of-another-item-test
+  (mt/with-temp [:model/Database  {db-id :id}    {}
+                 :model/Table     {table-id :id} {:db_id db-id :schema "PUBLIC" :name "BIRDS"}
+                 :model/Field     {from-id :id}  {:table_id table-id :name "WING"}
+                 :model/Field     {to-id :id}    {:table_id table-id :name "TAIL"}
+                 :model/Field     {other-id :id} {:table_id table-id :name "BEAK"}
+                 :model/Dimension {:keys [id]}   {:field_id from-id :type :internal :name "Moves"}]
+    (let [[exported] (into [] (serialization/export :model/Dimension [(t2/select-one :model/Dimension :id id)]))
+          at         #(assoc-in exported [:field_id 3] %)
+          field-ids  [from-id to-id other-id]
+          stored     #(t2/select-fn-vec (juxt :field_id :name) :model/Dimension :field_id [:in field-ids])]
+      (testing "an import never moves a Dimension that another of its Dimensions updates"
+        (is (thrown? Exception
+                     (serialization/load :model/Dimension [(at "TAIL")
+                                                           (assoc exported :entity_id (u/generate-nano-id) :name "New")])))
+        (is (= [[from-id "Moves"]] (stored))))
+      (testing "an import never moves one Dimension to two Fields"
+        (is (thrown? Exception (serialization/load :model/Dimension [(at "TAIL") (at "BEAK")])))
+        (is (= [[from-id "Moves"]] (stored)))))))
+
 (deftest import-databases-query-count-test
   (testing "importing a change to many Databases takes as many queries as to few, and keeps their workspace schema"
     (mt/with-model-cleanup [:model/Database]

@@ -509,6 +509,63 @@
                       (remote-sync.tu/wait-for-task! task_id))))
             (is (not (t2/exists? :model/Dimension :id (:id dimension))))))))))
 
+(deftest dimension-moved-remotely-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temp [:model/Collection        synced    {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Table             table     {:db_id (mt/id) :name "synced_table"}
+                       :model/Field             field     {:table_id (:id table) :name "wing_id" :base_type :type/Integer}
+                       :model/Field             other     {:table_id (:id table) :name "tail_id" :base_type :type/Integer}
+                       :model/TableUserSettings _         {:table_id (:id table) :is_published true :collection_id (:id synced)}
+                       :model/Dimension         dimension {:field_id (:id field) :name "Remapped id" :type :internal}]
+          (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
+          (testing "a pull moves a remapping whose file is moved remotely to another field"
+            (let [path (remote-sync.tu/entity-path! url "main" dimension)]
+              (remote-sync.tu/commit! url "main" {path                                  nil
+                                                  (str/replace path "wing_id" "tail_id")
+                                                  (str/replace (remote-sync.tu/read-file! url "main" path)
+                                                               "wing_id" "tail_id")}))
+            (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {})]
+              (is (=? {:status "successful" :outcome {:kind "pulled"}}
+                      (remote-sync.tu/wait-for-task! task_id))))
+            (is (=? [{:id (:id dimension) :field_id (:id other) :name "Remapped id"}]
+                    (t2/select :model/Dimension :entity_id (:entity_id dimension))))
+            (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))))))))
+
+(deftest dimension-of-renamed-database-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/Database]
+        (mt/with-temp [:model/Database          db        {:name "Aviary" :engine :h2}
+                       :model/Collection        synced    {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Table             table     {:db_id (:id db) :name "synced_table" :schema "PUBLIC"}
+                       :model/Field             field     {:table_id (:id table) :name "wing_id" :base_type :type/Integer}
+                       :model/TableUserSettings _         {:table_id (:id table) :is_published true :collection_id (:id synced)}
+                       :model/Dimension         dimension {:field_id (:id field) :name "Remapped id" :type :internal}]
+          (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
+          (testing "a pull of a database renamed remotely moves a remapping to the field of the new database"
+            (let [rename #(-> % (str/replace "aviary" "aviary_new") (str/replace "Aviary" "Aviary new"))]
+              (remote-sync.tu/commit! url "main"
+                                      (into {}
+                                            (mapcat (fn [path]
+                                                      (assoc {path nil}
+                                                             (rename path)
+                                                             (rename (remote-sync.tu/read-file! url "main" path)))))
+                                            (filter #(re-find #"\.yaml$" %) (remote-sync.tu/files! url "main")))))
+            (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {})]
+              (is (=? {:status "successful" :outcome {:kind "pulled"}}
+                      (remote-sync.tu/wait-for-task! task_id))))
+            (let [[moved :as dimensions] (t2/select :model/Dimension :entity_id (:entity_id dimension))]
+              (is (=? [{:id (:id dimension) :name "Remapped id"}] dimensions))
+              (is (= "Aviary new"
+                     (t2/select-one-fn :name :model/Database
+                                       :id (t2/select-one-fn :db_id :model/Table
+                                                             :id (t2/select-one-fn :table_id :model/Field
+                                                                                   :id (:field_id moved)))))))
+            (testing "and leaves nothing to push"
+              (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))))))))))
+
 (deftest dimension-of-unsynced-table-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]

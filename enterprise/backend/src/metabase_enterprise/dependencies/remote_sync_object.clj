@@ -226,6 +226,13 @@
                     :when               (:fk transform)]
                 [model column transform])))
 
+(mu/defn mark-stale! :- :nil
+  "Mark stale the RemoteSyncObjects of those of the rows `model->ids` that remote sync syncs now, so the job exports
+  them again."
+  [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
+  (models.remote-sync-object/mark-remote-sync-objects-stale! model->ids (synced-filter-opts))
+  nil)
+
 (mu/defn marked-events :- [:sequential :map]
   "Those of the row `events` that can change the YAML of a row remote sync syncs."
   [events :- [:sequential :map]]
