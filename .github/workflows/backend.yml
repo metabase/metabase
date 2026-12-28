@@ -449,25 +449,24 @@ jobs:
       - name: Check namespaces
         run: clojure -M:ee:drivers:load-namespaces
 
-  # Temporary: the first job that makes an image replaces this one.
-  crac-jdk-check:
+  # Uploads and caches nothing: an image holds the memory of a process, and artifacts are public.
+  crac-tests:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' && needs.gate.outputs.crac == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - crac-jdk-check'] }}
-    timeout-minutes: 10
-    name: Check the CRaC JDK
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - crac-tests'] }}
+    timeout-minutes: 40
+    name: CRaC tests
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
         with:
           crac-jdk: ${{ needs.gate.outputs.crac }}
-      - name: Check that the JVM supports CRaC with the Warp engine
-        run: |
-          "$JAVA_HOME/bin/java" -version
-          "$JAVA_HOME/bin/java" -XX:+PrintFlagsFinal -version 2>/dev/null \
-            | grep -E 'CRaCEngine +=.* warp '
-          clojure -M -e '(println (System/getProperty "java.vendor.version"))' | grep CRaC
+      - name: Make an image of Metabase and restore copies of it
+        run: .github/scripts/crac-tests.sh
+      - name: Show what the kernel said about memory
+        if: failure()
+        run: sudo dmesg | grep -iE 'out of memory|oom|killed process' || echo "Nothing"
 
   be-cljfmt:
     needs: *backend-gate-needs
@@ -512,7 +511,7 @@ jobs:
       - be-cljfmt
       - be-check
       - be-tests
-      - crac-jdk-check
+      - crac-tests
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5

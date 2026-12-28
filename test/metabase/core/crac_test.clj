@@ -17,6 +17,7 @@
    (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
    (java.io File)
    (java.net InetAddress InetSocketAddress ServerSocket)
+   (java.nio.file Files Path)
    (java.util.concurrent TimeUnit)))
 
 (set! *warn-on-reflection* true)
@@ -24,7 +25,8 @@
 (def ^:private crac-java-home (System/getenv "CRAC_JAVA_HOME"))
 
 (defn- run-here? []
-  (and (seq crac-java-home) (ptu/run-here?)))
+  (when (seq crac-java-home)
+    (is (ptu/run-here?) "CRAC_JAVA_HOME is set, so these tests must not be skipped")))
 
 (defn- start-original! ^Process [image plugins-dir env]
   (ptu/start-process! crac-java-home
@@ -52,18 +54,19 @@
   (deref finished 10000 nil)
   (str/join "\n" @log))
 
-(defn- log-measurements!
-  [image checkpoint-ms copies]
-  ;; at the level that the test log config lets through to the console
-  (let [megabytes (fn [n] (quot n (* 1024 1024)))]
-    (log/fatalf "Image: %d MB, made in %.0f ms"
-                (megabytes (transduce (map #(.length ^File %)) + (file-seq (io/file image))))
-                checkpoint-ms)
-    (doseq [{:keys [^Process process restore-ms]} copies
-            :let [smaps      (:out (sh/sh "cat" (format "/proc/%d/smaps_rollup" (.pid process))))
-                  [_ pss-kb] (re-find #"Pss:\s+(\d+) kB" smaps)]]
-      (log/fatalf "Copy: answered after %.0f ms, uses %d MB with its share of the memory that copies have in common"
-                  restore-ms (megabytes (* 1024 (parse-long pss-kb)))))))
+(defn- fail-with-output!
+  "Throw an exception with `message` and the output of a process, which is killed first if it is still running."
+  [message ^Process process talk]
+  (let [exit-code (wait-for-exit process 0)
+        threads   (when-not exit-code
+                    (:out (sh/sh "timeout" "20" (str (io/file crac-java-home "bin" "jstack")) (str (.pid process)))))]
+    (.waitFor (.destroyForcibly process))
+    (throw (ex-info (format "%s (%s). The end of its output:\n%s\n%s"
+                            message
+                            (if exit-code (str "exit code " exit-code) "it was still running")
+                            (output talk)
+                            (or threads ""))
+                    {:exit-code exit-code}))))
 
 (defn- do-with-webhook-server!
   "Call `f` with the URL of an HTTP server and an atom of the paths that requests to it had."
@@ -98,12 +101,16 @@
                                                               :channel_id   channel-id}]}})]
     (ptu/request port :post (format "notification/%d/send" (:id notification)) {:session session, :body {}})))
 
-(defn- wait-until-healthy! [^Process process port]
-  (when-not (u/poll {:thunk       #(or (not (.isAlive process)) (ptu/listening? port))
-                     :done?       true?
-                     :timeout-ms  60000
-                     :interval-ms 10})
-    (throw (ex-info "The copy does not answer" {:port port}))))
+(defn- wait-until-healthy! [{:keys [^Process process port number] :as copy}]
+  (u/poll {:thunk       #(or (not (.isAlive process)) (ptu/listening? port))
+           :done?       true?
+           :timeout-ms  60000
+           :interval-ms 10})
+  (when-not (and (.isAlive process) (ptu/listening? port))
+    (fail-with-output! (format "Copy %s was not restored" number) process copy)))
+
+(defn- kill! [{:keys [^Process process]}]
+  (.waitFor (.destroyForcibly process)))
 
 (defn- log-dir [image number]
   (str image "-logs-" number))
@@ -112,7 +119,8 @@
   (io/file (log-dir image number) "test-log.json"))
 
 (defn- restore-copies!
-  "Restore one copy per number in `numbers`, all at once, on app DBs named after them. Returns a map for each copy."
+  "Restore one copy per number in `numbers`, all at once, on app DBs named after them. Returns a map for each copy.
+  If one of them does not answer, kills them all and throws."
   [image numbers]
   (let [timer  (u/start-timer)
         copies (mapv (fn [number]
@@ -126,11 +134,15 @@
                          (merge {:number number, :port port, :metrics-port metrics-port, :process process}
                                 (ptu/talk-to! process))))
                      numbers)]
-    (mapv deref (mapv (fn [{:keys [process port] :as copy}]
-                        (future
-                          (wait-until-healthy! process port)
-                          (assoc copy :restore-ms (u/since-ms timer))))
-                      copies))))
+    (try
+      (mapv deref (mapv (fn [copy]
+                          (future
+                            (wait-until-healthy! copy)
+                            (assoc copy :restore-ms (u/since-ms timer))))
+                        copies))
+      (catch Throwable e
+        (run! kill! copies)
+        (throw e)))))
 
 (defn- add-replies
   "Add to `copy` its `:random` numbers, and the first two `:messages` that it handles, sorted."
@@ -173,6 +185,69 @@
                         :done?       seq
                         :timeout-ms  30000
                         :interval-ms 50})))))))
+
+(defn- report!
+  "Log a `line` of the measurements, and add it to the Markdown file that CRAC_MEASUREMENTS_FILE names, if it is set."
+  [line]
+  ;; at the level that the test log config lets through to the console
+  (log/fatal line)
+  (when-let [file (not-empty (System/getenv "CRAC_MEASUREMENTS_FILE"))]
+    (spit file (str line "\n") :append true)))
+
+(defn- megabytes [bytes]
+  (quot bytes (* 1024 1024)))
+
+(defn- free-disk-mb [dir]
+  (megabytes (.getUsableSpace (io/file dir))))
+
+(defn- proc-mb
+  "The value in MB of the line `field` of a file in /proc."
+  [file field]
+  (let [[_ kb] (re-find (re-pattern (str "(?m)^" field ":\\s+(\\d+) kB"))
+                        ;; `slurp` fails on files in /proc
+                        (Files/readString (Path/of file (into-array String []))))]
+    (quot (parse-long kb) 1024)))
+
+(defn- copy-mb
+  "The real memory of a copy, with its share of the memory that copies have in common."
+  [{:keys [^Process process]}]
+  (proc-mb (format "/proc/%d/smaps_rollup" (.pid process)) "Pss"))
+
+(defn- use-copy!
+  "Log in, query the warehouse, save a card, and search, as the first requests to a Metabase do."
+  [{:keys [port number]}]
+  (let [session      (ptu/log-in-session port)
+        warehouse-id (:id (first (:data (ptu/request port :get "database" {:session session}))))]
+    (dotimes [_ 20]
+      (ptu/query-warehouse port session warehouse-id "SELECT 1"))
+    (ptu/create-card! port session warehouse-id (str "Measured " number))
+    (ptu/search-names port session "Measured")))
+
+(defn- measure-copies!
+  "For 1 to 4 copies, restore that many at once, use them all at the same time, report what they took, and kill them."
+  [image create!]
+  (report! (str "| Copies | Answered after (ms) | MB per copy when it answered | MB per copy after requests "
+                "| Available memory before → after (MB) | Free disk (MB) |"))
+  (report! "|---|---|---|---|---|---|")
+  (doseq [copy-count [1 2 3 4]
+          :let       [numbers (mapv #(+ (* 10 copy-count) %) (range 1 (inc copy-count)))]]
+    (doseq [number numbers]
+      (create! (format "copy_%d TEMPLATE original" number)))
+    (let [available #(proc-mb "/proc/meminfo" "MemAvailable")
+          before    (available)
+          copies    (restore-copies! image numbers)]
+      (try
+        (let [idle-mb (mapv copy-mb copies)]
+          (run! deref (mapv #(future (use-copy! %)) copies))
+          (report! (format "| %d | %s | %s | %s | %d → %d | %d |"
+                           copy-count
+                           (str/join ", " (map #(format "%.0f" (:restore-ms %)) copies))
+                           (str/join ", " idle-mb)
+                           (str/join ", " (map copy-mb copies))
+                           before (available)
+                           (free-disk-mb image))))
+        (finally
+          (run! kill! copies))))))
 
 (defn- check-failed-restore! [image]
   (testing "a copy that cannot resume exits at once, and says why"
@@ -225,13 +300,22 @@
                                                                                          "SELECT 0")))
                         _                              (send-notification! port session card-id
                                                                            (str webhook-url "/original"))
+                        free-disk-before               (free-disk-mb dir)
                         timer                          (u/start-timer)]
                     (send! "")
-                    (is (= 137 (wait-for-exit original 120000))
-                        (output talk))
+                    (when-not (= 137 (wait-for-exit original 120000))
+                      (fail-with-output! "The checkpoint failed" original talk))
                     (is (nil? (unread-reply talk))
                         "the original must not handle its message, so that the copies have one to handle")
                     (let [checkpoint-ms (u/since-ms timer)]
+                      (report! (format "Checkpoint: %.0f ms. Image: %d MB. Free disk: %d MB before, %d MB after."
+                                       checkpoint-ms
+                                       (megabytes (transduce (map #(.length ^File %)) + (file-seq (io/file image))))
+                                       free-disk-before
+                                       (free-disk-mb dir)))
+                      (report! (format "Machine: %d CPUs, %d MB of memory.\n"
+                                       (.availableProcessors (Runtime/getRuntime))
+                                       (proc-mb "/proc/meminfo" "MemTotal")))
                       (run! create! ["copy_1 TEMPLATE original" "copy_2 TEMPLATE original"])
                       (let [copies  (restore-copies! image [1 2])
                             _       (swap! processes into (map :process) copies)
@@ -247,7 +331,6 @@
                                    (->> (slurp (log-file image number))
                                         (re-seq #"This is (copy \d)")
                                         (mapv second))))))
-                        (log-measurements! image checkpoint-ms copies)
                         (testing "a copy shuts down as any Metabase does"
                           (let [{:keys [^Process process number] :as copy} (first copies)]
                             (.destroy process)
@@ -264,7 +347,10 @@
                           (let [[copy] (restore-copies! image [4])]
                             (swap! processes conj (:process copy))
                             (check-copy! (add-replies copy) card-id webhook-url webhook-paths))))
-                      (check-failed-restore! image)))
+                      (check-failed-restore! image)
+                      (run! #(.waitFor (.destroyForcibly ^Process %)) @processes)
+                      (testing "1 to 4 copies answer requests at the same time"
+                        (measure-copies! image create!))))
                   (finally
                     (doseq [^Process process @processes]
                       (.waitFor (.destroyForcibly process))))))))))))))
