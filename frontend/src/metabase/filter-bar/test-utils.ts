@@ -58,6 +58,7 @@ const createTestContext = <F = string>(
   onSuggestionChange: () => {},
   onValuePickerChange: () => {},
   onPopoverKeyDown: () => false,
+  settle: () => {},
   ...context,
 });
 

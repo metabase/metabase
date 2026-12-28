@@ -470,7 +470,7 @@ describe("FilterBar", () => {
       expect(getPillTexts()).toEqual(["Active users"]);
     });
 
-    it("focuses the bar when a pill is removed", async () => {
+    it("keeps the bar unfocused when a pill is removed", async () => {
       await setup({
         value: [
           and(
@@ -484,10 +484,28 @@ describe("FilterBar", () => {
       await userEvent.click(screen.getAllByLabelText("Remove filter")[0]);
 
       expect(getPillTexts()).toEqual(["Active users"]);
+      expect(getEditor()).not.toHaveFocus();
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    });
+
+    it("keeps the bar focused when a pill is removed", async () => {
+      await setup({
+        value: [
+          and(
+            leaf(mockFilter("id", "=", "1")),
+            leaf(mockSegment("Active users")),
+          ),
+        ],
+      });
+      await focusBar();
+
+      await userEvent.click(screen.getAllByLabelText("Remove filter")[0]);
+
+      expect(getPillTexts()).toEqual(["Active users"]);
       await waitFor(() => expect(getEditor()).toHaveFocus());
     });
 
-    it("focuses the bar when a connector is removed", async () => {
+    it("keeps the bar unfocused when a connector is removed", async () => {
       await setup({
         value: [
           or(leaf(mockSegment("Active users")), leaf(mockSegment("Admins"))),
@@ -498,7 +516,37 @@ describe("FilterBar", () => {
       await userEvent.click(within(getEditor()).getByText("or"));
 
       expect(within(getEditor()).queryByText("or")).not.toBeInTheDocument();
+      expect(getEditor()).not.toHaveFocus();
+    });
+
+    it("keeps the bar focused when a connector is removed", async () => {
+      await setup({
+        value: [
+          or(leaf(mockSegment("Active users")), leaf(mockSegment("Admins"))),
+        ],
+      });
+      await focusBar();
+
+      await userEvent.click(within(getEditor()).getByText("or"));
+
+      expect(within(getEditor()).queryByText("or")).not.toBeInTheDocument();
       await waitFor(() => expect(getEditor()).toHaveFocus());
+    });
+
+    it("applies the rest when a pill of an or is removed while the bar is unfocused", async () => {
+      const { onChange } = await setup({
+        value: [
+          or(leaf(mockSegment("Active users")), leaf(mockSegment("Admins"))),
+        ],
+      });
+
+      await userEvent.click(screen.getAllByLabelText("Remove filter")[0]);
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith([leaf(mockSegment("Admins"))]);
+      expect(getPillTexts()).toEqual(["Admins"]);
+      expect(within(getEditor()).queryByText("or")).not.toBeInTheDocument();
+      expect(getEditor()).not.toHaveFocus();
     });
 
     it("does not focus the bar when a pill is pressed", async () => {

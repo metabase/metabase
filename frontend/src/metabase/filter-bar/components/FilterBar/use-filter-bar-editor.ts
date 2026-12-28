@@ -42,6 +42,20 @@ export const useFilterBarEditor = <F>({
   const valuePicker = useValuePicker(adapter, popoverKeyHandlerRef);
 
   const adapterRef = useLatest(adapter);
+
+  const settleDocument = (editor: Editor) => {
+    exitDraftAtCaret(editor, "commit");
+    normalize(editor);
+    settleErrors(editor);
+  };
+
+  const settleOnBlur = (editor: Editor) => {
+    if (!hasFocusedValuePicker(editor) && !externalEditor.isOpen) {
+      settleDocument(editor);
+    }
+  };
+  const settleOnBlurRef = useLatest(settleOnBlur);
+
   const editorContext = useMemo(
     (): EditorContext<F> => ({
       getAdapter: () => adapterRef.current,
@@ -51,19 +65,20 @@ export const useFilterBarEditor = <F>({
       onValuePickerChange: valuePicker.update,
       onPopoverKeyDown: (event) =>
         popoverKeyHandlerRef.current?.(event) ?? false,
+      settle: (editor) => settleOnBlurRef.current(editor),
     }),
-    [adapterRef, focusHotkey, externalEditor.open, valuePicker.update],
+    [
+      adapterRef,
+      focusHotkey,
+      externalEditor.open,
+      valuePicker.update,
+      settleOnBlurRef,
+    ],
   );
   const extensions = useMemo(
     () => createExtensions(editorContext),
     [editorContext],
   );
-
-  const settleDocument = (editor: Editor) => {
-    exitDraftAtCaret(editor, "commit");
-    normalize(editor);
-    settleErrors(editor);
-  };
 
   const editor = useEditor({
     extensions,
@@ -74,11 +89,7 @@ export const useFilterBarEditor = <F>({
       emit(editor);
       showError(editor);
     },
-    onBlur: ({ editor }) => {
-      if (!hasFocusedValuePicker(editor) && !externalEditor.isOpen) {
-        settleDocument(editor);
-      }
-    },
+    onBlur: ({ editor }) => settleOnBlur(editor),
   });
 
   useImperativeHandle(

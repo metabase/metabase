@@ -1,3 +1,5 @@
+import type { Editor } from "@tiptap/core";
+
 import type { FilterBarAdapter, KeyHandler } from "../types";
 
 import type { DraftSuggestion } from "./draft/plugins/suggestion";
@@ -13,4 +15,6 @@ export type EditorContext<F> = {
   onSuggestionChange: (suggestion: DraftSuggestion<F> | null) => void;
   onValuePickerChange: (info: ValuePickerInfo | null) => void;
   onPopoverKeyDown: KeyHandler;
+  /** Commits, cleans up and applies the document, as when the bar loses the focus */
+  settle: (editor: Editor) => void;
 };
