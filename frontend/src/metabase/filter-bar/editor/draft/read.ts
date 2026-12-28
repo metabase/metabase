@@ -5,6 +5,7 @@ import {
   findParentNodeClosestToPos,
 } from "@tiptap/core";
 import type { Node as PmNode, ResolvedPos } from "@tiptap/pm/model";
+import type { Selection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { getDraftPart, getEditedPill } from "../nodes/nodes";
@@ -55,6 +56,10 @@ export const findLooseTextAt = ({
   depth === 0 && nodeBefore?.isText
     ? { from: pos - nodeBefore.nodeSize, to: pos }
     : null;
+
+/** Whether the whole selection is within one draft input */
+export const isInDraftInput = ({ $from, $to }: Selection) =>
+  isDraftInputNode($from.parent) && $from.sameParent($to);
 
 export const findDraftStartingAt = (doc: PmNode, pos: number) => {
   const node = doc.nodeAt(pos);
