@@ -52,6 +52,7 @@
    [clojure.core.memoize :as memoize]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.search.semantic.embedding :as embedding]
    [metabase-enterprise.search.semantic.env :as semantic.env]
    [metabase-enterprise.search.semantic.index :as semantic.index]
    [metabase-enterprise.search.semantic.scoring :as semantic.scoring]
@@ -71,7 +72,7 @@
 
 (def ^:private cutoff
   "The production cosine-distance cutoff; the dataset's bands are designed around it."
-  @#'semantic.index/max-cosine-distance)
+  (embedding/max-cosine-distance semantic.tu/mock-embedding-model))
 
 (defn- recall-at
   "Fraction of the ideal top-`k` ids present in the returned top-`k`."
@@ -126,7 +127,7 @@
    {:band :mid        :n 74  :model "dashboard" :d0 0.400 :dstep 0.0008}
    {:band :pinned     :n 6   :model "dashboard" :d0 0.465 :dstep 0.002 :pinned true}
    {:band :rare       :n 12  :model "dashboard" :d0 0.550 :dstep 0.008 :verified true}
-   {:band :decoy      :n 20  :model "dashboard" :d0 0.850 :dstep 0.007}])
+   {:band :decoy      :n 20  :model "dashboard" :d0 0.750 :dstep 0.007}])
 
 (defn- vector-at-distance
   "A unit `dims`-d vector at exact cosine distance `d` (pgvector `<=>`) from the probe `[1 0 0 ...]`."

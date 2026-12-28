@@ -91,14 +91,27 @@
           (is (not (str/includes? (sql :floor) "\"distance\" <=")))
           (is (str/includes? (sql :floor) "\"archived\" = FALSE")))))))
 
+(def ^:private arctic-v2-model {:model-name "Snowflake/snowflake-arctic-embed-l-v2.0"})
+
+(deftest ^:parallel semantic-search-query-model-cutoff-test
+  (testing "the cutoff in SQL is the one of the index's embedding model"
+    (are [expected model] (contains? (set (sql/format (#'semantic.index/semantic-search-query
+                                                       {:table-name "idx_tbl", :embedding-model model}
+                                                       [0.1 0.2 0.3]
+                                                       {:search-string "pasta", :archived? false})))
+                                     expected)
+      0.8 arctic-v2-model
+      0.7 {:model-name "text-embedding-3-small"})))
+
 (deftest ^:parallel select-vector-hits-test
-  (let [doc     (fn [id distance keyword-match?]
+  (let [index   {:embedding-model arctic-v2-model}
+        doc     (fn [id distance keyword-match?]
                   {:id id ::semantic.index/distance distance ::semantic.index/keyword-match? keyword-match?})
         ;; ids 1 and 2 are strong under every rule, 3 is within the cutoff but weak under :floor, 6 is past the cutoff,
         ;; 4 is past it but the keyword arm matched it too, and 5 only the keyword arm found
         docs    [(doc 1 0.2 false) (doc 2 0.65 false) (doc 3 0.75 false)
                  (doc 4 0.9 true) (doc 5 nil true) (doc 6 0.95 false)]
-        select  (fn [ctx] (mapv (juxt :id :weak_match) (#'semantic.index/select-vector-hits ctx docs)))]
+        select  (fn [ctx] (mapv (juxt :id :weak_match) (#'semantic.index/select-vector-hits index ctx docs)))]
     (testing ":cutoff keeps every hit, and marks the ones past the cutoff weak"
       (is (= [[1 nil] [2 nil] [3 nil] [4 nil] [5 nil] [6 true]]
              (select {:vector-selection :cutoff}))))
@@ -111,20 +124,21 @@
       (let [matched [(doc 7 1.5 true) (doc 8 1.9 true)]]
         (is (= [[7 nil] [8 nil]]
                (mapv (juxt :id :weak_match)
-                     (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 1} matched))))))
+                     (#'semantic.index/select-vector-hits index {:vector-selection :floor :vector-k 1} matched))))))
     (testing "a keyword hit counts toward k when its vector distance puts it among the nearest k"
       (doseq [[distance expected] [[0.5 [[1 nil] [2 true]]]
                                    [0.75 [[1 nil] [2 true]]]
                                    [0.99 [[1 nil] [2 true] [3 true]]]]]
         (let [hits [(doc 1 distance true) (doc 2 0.8 false) (doc 3 0.9 false)]]
           (is (= expected (mapv (juxt :id :weak_match)
-                                (#'semantic.index/select-vector-hits {:vector-selection :floor, :vector-k 2} hits)))))))
+                                (#'semantic.index/select-vector-hits
+                                 index {:vector-selection :floor, :vector-k 2} hits)))))))
     (testing "a rule or count given as nil takes its default"
       (is (= (select {:vector-selection :cutoff}) (select {:vector-selection nil})))
       (is (= (select {:vector-selection :floor :vector-k 10}) (select {:vector-selection :floor :vector-k nil}))))
     (testing "the private keys are removed"
       (is (every? #(not-any? #{::semantic.index/distance ::semantic.index/keyword-match?} (keys %))
-                  (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 2} docs))))))
+                  (#'semantic.index/select-vector-hits index {:vector-selection :floor :vector-k 2} docs))))))
 
 (deftest ^:parallel hybrid-search-query-has-no-unordered-limit-test
   (testing "the join of the two arms is not limited, since it has no score to order by"
@@ -175,15 +189,18 @@
               ctx        {:search-string "quixotic"
                           :archived?     false
                           :vector-search {:strategy :brute-force}}
-              scored     (fn [rule]
+              scored     (fn [rule & {:as model}]
                            (let [query (#'semantic.index/scored-search-query
-                                        @index embedding (assoc ctx :vector-selection rule) {})]
+                                        (update @index :embedding-model merge model)
+                                        embedding
+                                        (assoc ctx :vector-selection rule)
+                                        {})]
                              (jdbc/execute! (semantic.env/get-pgvector-datasource!)
                                             (semantic.index/sql-format-quoted query)
                                             {:builder-fn jdbc.rs/as-unqualified-lower-maps})))]
           ;; Equal scores put the keyword-only hit after the full vector pool at the combined cap.
           ;; A close vector hit must also rank ahead of weak hits with the same score.
-          ;; "In between" is at distance 0.75, so it is within the cutoff but weak under the floor.
+          ;; "In between" is at distance 0.75, so it is within Arctic v2's cutoff but weak under the floor.
           ;; Its ID sorts before the strong ones, so only its weakness can put it after them.
           (semantic.tu/with-mock-embeddings {"Unrelated"     [0.0 1.0 0.0 0.0]
                                              "In between"    [0.25 0.9682 0.0 0.0]
@@ -196,7 +213,8 @@
           (let [strong-ids  #{(str keyword-id) (str close-id)}
                 floor       (scored :floor)
                 keyword-hit (u/seek #(= (str keyword-id) (:model_id %)) floor)]
-            (is (= (conj strong-ids (str between-id)) (set (map :model_id (scored :cutoff)))))
+            (is (= strong-ids (set (map :model_id (scored :cutoff)))))
+            (is (= (conj strong-ids (str between-id)) (set (map :model_id (scored :cutoff arctic-v2-model)))))
             (is (= 1000 (count floor)))
             (is (= strong-ids (set (map :model_id (take 2 floor)))))
             (is (= {:keyword_rank 1, :semantic_rank nil}
