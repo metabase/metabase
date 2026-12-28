@@ -178,11 +178,7 @@ describe("scenarios > embedding-sdk > interactive-question > creating a question
     mockAuthProviderAndJwtSignIn();
     cy.intercept("POST", "/api/card").as("createCard");
 
-    /**
-     * We have changed the default MB_SEARCH_ENGINE from "in-place" to "appdb", and it affects the results here.
-     * Previously, when the engine was "in-place", we'll get models from the "Usage Analytics" collection as well,
-     * so the number was different.
-     */
+    // The appdb search engine leaves out models from the "Usage Analytics" collection.
     const MODEL_COUNT = 1;
     const TABLE_COUNT = 4;
 
