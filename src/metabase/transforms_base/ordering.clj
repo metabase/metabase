@@ -111,6 +111,26 @@
     (stored-or-live-deps transform)
     (catch Throwable _ #{})))
 
+(mu/defn- with-target-table-ids :- [:sequential ::transforms-base.schema/transform-row]
+  "`transforms` with a `:target_table_id` for each that has none, but whose target names a Table, active or not. A
+  transform has none until a run of it succeeds, so a newly imported one has none."
+  [transforms :- [:sequential ::transforms-base.schema/transform-row]]
+  (let [table-ref (fn [{:keys [target], table-id :target_table_id, source-db-id :source_database_id}]
+                    (when-let [db-id (and (nil? table-id)
+                                          target
+                                          (or (:database target) source-db-id))]
+                      [db-id (:schema target) (:name target)]))
+        refs      (into [] (comp (keep table-ref) (distinct)) transforms)
+        ref->id   (into {}
+                        (map (juxt (juxt :db_id :schema :name) :id))
+                        (when (seq refs)
+                          (transforms-base.db/table-refs-matching refs)))]
+    (mapv (fn [transform]
+            (if-let [table-id (some-> (table-ref transform) ref->id)]
+              (assoc transform :target_table_id table-id)
+              transform))
+          transforms)))
+
 (def ^:private TransformIdAndTargetTable
   "The subset of a Transform row [[output-table-map]] reads: its id and its target Table id, if any."
   [:map {:closed true}
@@ -212,10 +232,11 @@
   (logging, metrics, error responses)."
   [start-ids      :- [:or [:sequential ::lib.schema.id/transform] [:set ::lib.schema.id/transform]]
    all-transforms :- [:sequential ::transforms-base.schema/transform-row]]
-  (let [id->xf        (assoc-sources-of-uncached all-transforms)
-        output-tables (output-table-map (map #(select-keys % [:id :target_table_id]) all-transforms))
-        target-refs   (target-ref-map all-transforms)
-        all-ids       (into #{} (map :id) all-transforms)]
+  (let [all-transforms (with-target-table-ids all-transforms)
+        id->xf         (assoc-sources-of-uncached all-transforms)
+        output-tables  (output-table-map (map #(select-keys % [:id :target_table_id]) all-transforms))
+        target-refs    (target-ref-map all-transforms)
+        all-ids        (into #{} (map :id) all-transforms)]
     (loop [visited   {}
            not-found #{}
            failed    #{}
@@ -346,7 +367,7 @@
   `{:cycle-str \"transform-1 => tranform-2\" :cycle [1 2]}`."
   [to-checks :- [:sequential ::transforms-base.schema/transform]]
   (when (seq to-checks)
-    (let [all-transforms (transforms-base.db/transforms-for-ordering)
+    (let [all-transforms (with-target-table-ids (transforms-base.db/transforms-for-ordering))
           target-ids     (live-target-table-ids to-checks)
           check          (fn check [[to-check & more]]
                            (lazy-seq

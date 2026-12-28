@@ -94,9 +94,9 @@
                                :order-by [[:id :asc]]}))
 
 (mu/defn transform-dependency-rows
-  "The ID, target, target Table ID, creation time, and table dependencies of every Transform."
+  "The ID, target, target Table ID, source Database ID, creation time, and table dependencies of every Transform."
   []
-  (t2/select [:model/Transform :id :target :target_table_id :created_at :table_dependencies]))
+  (t2/select [:model/Transform :id :target :target_table_id :source_database_id :created_at :table_dependencies]))
 
 (mu/defn transform-snapshot
   "The name, entity ID, and source type of the Transform with `transform-id`."

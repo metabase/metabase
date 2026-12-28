@@ -46,3 +46,9 @@
       (is (t/before? (t/minus (t/instant) (t/minutes 5))
                      (t/instant now)
                      (t/plus (t/instant) (t/minutes 5)))))))
+
+(deftest transform-dependency-rows-test
+  (testing "a row has the source Database: the ordering of transforms that never ran falls back to it"
+    (mt/with-temp [:model/Transform {transform-id :id} {:source_database_id (mt/id)}]
+      (is (=? {:id transform-id :source_database_id (mt/id)}
+              (some #(when (= transform-id (:id %)) %) (transforms.db/transform-dependency-rows)))))))
