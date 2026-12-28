@@ -21,15 +21,30 @@
         (mapcat keys)
         [channel.settings/smtp-setting-keys channel.settings/smtp-override-setting-keys]))
 
+(defn- skip-reason
+  "Why an import does not set the setting named `key`, or nil when it does. An import sets only what an export writes
+  (see [[setting/exportable-settings]]): an archive is edited by hand or comes from elsewhere, and an `:internal` or
+  unexported setting can point Metabase at a server it sends a credential to, such as `llm-proxy-base-url` and the
+  premium token. Skipped rather than refused, so that an archive from a release that still exported a setting imports.
+  A name that is no setting is left to [[setting/set-string!]] to refuse."
+  [key]
+  (when-let [{setting-name :name, :keys [visibility], :as definition}
+             (try (setting/resolve-setting key) (catch Exception _ nil))]
+    (cond
+      (skipped-settings (keyword setting-name)) "an import does not set it"
+      (= visibility :internal)                  "it is internal"
+      (not (:export? definition))               "it is not exported")))
+
 (defn- load-settings!
   "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
-  errors of those it could not set, which it skips, and never setting the [[skipped-settings]]."
+  errors of those it could not set, which it skips, and never setting one an export does not write (see
+  [[skip-reason]])."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (if (skipped-settings (u/->kebab-case-en (keyword key)))
-                    (log/warnf "Skipping Setting %s: an import does not set it" key)
+                  (if-let [reason (skip-reason key)]
+                    (log/warnf "Skipping Setting %s: %s" key reason)
                     (setting/set-string! (keyword key) (some-> value str)))
                   nil
                   (catch Exception e
