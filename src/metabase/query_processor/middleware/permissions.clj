@@ -65,7 +65,9 @@
   metabase-enterprise.audit-app.permissions
   [query]
   (throw (ex-info (tru "Querying this database requires the audit-app feature flag")
-                  {:type qp.error-type/disabled-feature, :query query})))
+                  {:type                 qp.error-type/disabled-feature
+                   :access-policy-error? true
+                   :query                query})))
 
 (mu/defn check-query-permissions*
   "Check that User with `user-id` has permissions to run `query`, or throw an exception."

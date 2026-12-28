@@ -132,17 +132,18 @@
 
     :query-not-permitted
     (message/msg [(str "Tell the user that they need access to that data. "
-                       "Do not retry with other columns of the same data. "
+                       "Do not retry with another query on the same data. "
                        "If the query joins other data, a query without it may still run.")])
 
     :query-access-rules-failed
-    (message/msg [(str "Tell the user to ask an admin to check their groups and user attributes. "
-                       "Do not retry with other columns of the same data. "
+    (message/msg [(str "Tell the user to ask an admin to check the access rules for this data: "
+                       "the user's groups and attributes, the setup of the rule, and the paid plan. "
+                       "Do not retry with another query on the same data. "
                        "If the query joins other data, a query without it may still run.")])
 
     :query-source-unavailable
     (message/msg [(str "Tell the user why the query cannot run. "
-                       "Do not retry with other columns of the same data. "
+                       "Do not retry with another query on the same data. "
                        "If the query joins other data, a query without it may still run.")])
 
     nil))

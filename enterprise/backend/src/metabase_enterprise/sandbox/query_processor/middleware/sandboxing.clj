@@ -37,7 +37,9 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.match :as match]))
+   [metabase.util.match :as match])
+  (:import
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -264,22 +266,38 @@
               ex-data)
         (u/full-exception-chain e)))
 
+(defn- database-error?
+  "Whether `e` or one of its causes comes from a database."
+  [e]
+  (some #(instance? SQLException %) (u/full-exception-chain e)))
+
+(defn- do-marking-access-policy-errors
+  "Call `thunk`, and add `:access-policy-error?` to the data of an exception that satisfies `policy-error?`."
+  [policy-error? thunk]
+  (try
+    (thunk)
+    (catch clojure.lang.ExceptionInfo e
+      (throw (if (policy-error? e)
+               (ex-info (ex-message e) (assoc (ex-data e) :access-policy-error? true) e)
+               e)))))
+
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
-  (try
-    (-> ((if card-id
-           card-sandbox->query
-           table-sandbox->query) metadata-providerable sandbox)
-        (ensure-native-queries-have-metadata card-id)
-        (assoc-in [:middleware :disable-remaps?] true)
-        preprocess-query)
-    (catch clojure.lang.ExceptionInfo e
-      ;; the parameters of a sandbox get their values from the user's attributes
-      (throw (if (parameter-error? e)
-               (ex-info (ex-message e) (assoc (ex-data e) :access-policy-error? true) e)
-               e)))))
+  (let [query (do-marking-access-policy-errors
+               (complement database-error?)
+               #((if card-id
+                   card-sandbox->query
+                   table-sandbox->query) metadata-providerable sandbox))
+        ;; this can run the sandbox's query, and not every driver reports a lost connection as an SQLException, so
+        ;; only an error in the parameters, which get their values from the user's attributes, counts here
+        query (do-marking-access-policy-errors
+               parameter-error?
+               #(ensure-native-queries-have-metadata query card-id))]
+    (do-marking-access-policy-errors
+     (complement database-error?)
+     #(preprocess-query (assoc-in query [:middleware :disable-remaps?] true)))))
 
 (defn- project-only-columns-from-original-table
   "A sandbox query is only allowed to return columns returned by the original table. If the sandbox query returns

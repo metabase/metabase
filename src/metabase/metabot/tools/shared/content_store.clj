@@ -220,7 +220,8 @@
       ;; preprocessing wraps a refusal from a middleware in a `:type :qp` error, and a refusal such as the
       ;; database-routing destination check carries only `:status-code 403`
       (if (permission-refusal? e)
-        false
+        (do (log/info e "The current user may not run a query that Metabot checked")
+            false)
         (throw e)))))
 
 (defn card-sources-accessible?

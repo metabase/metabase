@@ -154,6 +154,12 @@
       (common/throw-teaching-error (message/msg [(str "Query handle contents are invalid — run "
                                                       "the query again to get a fresh handle.")])))))
 
+(defn check-encoded-query-runnable!
+  "[[check-query-runnable!]] for the base64 `encoded-query` of a stored handle, whatever its shape (MBQL 5, native SQL
+   or the SDK's legacy `dataset_query`)."
+  [encoded-query]
+  (check-query-runnable! (decode-stored-query encoded-query)))
+
 (defn resolve-query-handle!
   "Resolve `handle` for `user-id` and re-run the fresh-query guards on the stored query, so a
    handle can never smuggle native SQL past the MBQL-scoped tools or grant access the caller has

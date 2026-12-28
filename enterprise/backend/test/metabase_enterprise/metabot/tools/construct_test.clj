@@ -5,6 +5,8 @@
    [metabase-enterprise.sandbox.test-util :as sandbox.tu]
    [metabase-enterprise.test :as met]
    [metabase.api.common :as api]
+   [metabase.audit-app.core :as audit]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.metadata-perms :as metabot.perms]
@@ -17,6 +19,7 @@
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.pipeline :as qp.pipeline]
+   [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.log.capture :as log.capture]
@@ -289,6 +292,120 @@
                         :attributes {"cat" "1", "other" "2"}}
         (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
         (check-access-rules-refusal! (count-query "VENUES") "`cat`" "{{cat}}")))))
+
+(deftest check-query-runnable-refuses-audit-queries-without-their-feature-test
+  (mt/with-premium-features #{}
+    (mt/with-test-user :crowberto
+      (with-redefs [audit/audit-db-id (mt/id)]
+        (let [mp (mt/metadata-provider)]
+          (is (=? {:agent-error? true, :error :query-access-rules-failed}
+                  (try (construct/check-query-runnable! (lib/query mp (lib.metadata/table mp (mt/id :venues))))
+                       (catch clojure.lang.ExceptionInfo e (ex-data e))))))))))
+
+(deftest construct-tools-refuse-unparseable-sandbox-date-test
+  (met/with-gtaps! {:gtaps      {:checkins {:query      (let [mp (mt/metadata-provider)]
+                                                          (lib/query mp (lib.metadata/table mp (mt/id :checkins))))
+                                            :remappings {:day ["variable" [:field (mt/id :checkins :date) nil]]}}}
+                    :attributes {"day" "secret"}}
+    (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+    (check-access-rules-refusal! (count-query "CHECKINS") "day" "secret")))
+
+(deftest construct-tools-refuse-sandbox-on-nested-question-test
+  (testing "a sandbox that needs nested queries is reported as an access rule, not as the user's saved question"
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+      (let [mp (mt/metadata-provider)]
+        (mt/with-temp [:model/Card {inner-id :id} {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
+                       :model/Card {outer-id :id} {:dataset_query (lib/query mp (lib.metadata/card mp inner-id))}]
+          (t2/update! :model/Sandbox :table_id (mt/id :venues) {:card_id outer-id})
+          (mt/with-temp-env-var-value! ["MB_ENABLE_NESTED_QUERIES" "false"]
+            (check-access-rules-refusal! (count-query "VENUES") "saved question")))))))
+
+(deftest construct-tools-allow-sandbox-database-failure-test
+  (testing "a database failure while a sandbox is applied is not reported as a broken access rule"
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+      (let [query      (count-query "VENUES")
+            preprocess (mt/original-fn #'qp.preprocess/preprocess)
+            depth      (atom 0)]
+        (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess (fn [query]
+                                                               ;; the second, nested call is the sandbox's own query
+                                                               (if (= 2 (swap! depth inc))
+                                                                 (throw (java.sql.SQLException. "connection lost"))
+                                                                 (preprocess query)))]
+          (is (map? (get-in (test-util/call-tool construct/construct-notebook-query-tool
+                                                 {:query query :reasoning "count venues"})
+                            [:structured-output :query])))
+          (is (<= 2 @depth) "precondition: the sandbox's query was preprocessed"))))))
+
+(defn- do-with-impersonation!
+  "Call `thunk` as rasta, with a connection impersonation on the test database that reads their `db_role` attribute."
+  [thunk]
+  (mt/with-premium-features #{:advanced-permissions}
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/ConnectionImpersonation _ {:db_id     (mt/id)
+                                                       :group_id  (:id (perms/all-users-group))
+                                                       :attribute "db_role"}]
+        (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
+        (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :query-builder-and-native)
+        (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:login_attributes {"db_role" "a_role"}}
+          (mt/with-test-user :rasta
+            (thunk)))))))
+
+(deftest construct-tools-refuse-impersonated-model-sql-test
+  (let [mp (mt/metadata-provider)]
+    (mt/with-temp [:model/Card {eid :entity_id} {:type          :model
+                                                 :dataset_query (lib/native-query mp "SELECT 1 AS N; SELECT 2 AS N")}]
+      (do-with-impersonation!
+       (fn []
+         (mt/with-dynamic-fn-redefs [driver.u/supports? (let [supports? (mt/original-fn #'driver.u/supports?)]
+                                                          (fn [driver feature database]
+                                                            (or (= feature :connection-impersonation)
+                                                                (supports? driver feature database))))]
+           (doseq [tool [construct/construct-notebook-query-tool
+                         slackbot-query/slackbot-construct-notebook-query-tool]]
+             (let [{:keys [code text]} (test-util/tool-failure
+                                        tool
+                                        {:query     {:lib/type "mbql/query"
+                                                     :stages   [{:lib/type    "mbql.stage/mbql"
+                                                                 :source-card eid
+                                                                 :aggregation [["count" {}]]}]}
+                                         :reasoning "count rows"})]
+               (is (= :metabase.metabot.tools.recoverable.pipeline/query-source-unavailable code))
+               (is (str/includes? (str text) "SQL of a saved question or model"))
+               (is (str/includes? (str text) "Do not retry"))
+               (is (not (str/includes? (str text) "SELECT 1")))))
+           (testing "SQL that the agent wrote is still its own to fix"
+             (is (=? {:error :query-preprocessing-failed}
+                     (try (construct/check-query-runnable! (lib/native-query mp "SELECT 1 AS N; SELECT 2 AS N"))
+                          (catch clojure.lang.ExceptionInfo e (ex-data e))))))))))))
+
+(deftest query-for-export-withholds-impersonated-nested-question-without-its-feature-test
+  (testing "a query on a saved question is withheld when its sources cannot be checked, not rendered as unchecked"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card {inner-id :id} {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
+                     :model/Card {outer-id :id} {:dataset_query (lib/query mp (lib.metadata/card mp inner-id))}]
+        (do-with-impersonation!
+         (fn []
+           (let [query (lib/query mp (lib.metadata/card mp outer-id))]
+             (is (some? (shared.content-store/query-for-export query false))
+                 "precondition: the query is exported while the feature is available")
+             (mt/with-premium-features #{}
+               (is (nil? (shared.content-store/query-for-export query false)))))))))))
+
+(deftest check-query-runnable-logs-the-reason-test
+  (testing "the agent gets a general sentence, and the server log gets the reason"
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                     :model/PermissionsGroupMembership _ {:group_id group-id, :user_id (mt/user->id :rasta)}
+                     :model/Sandbox                    _ {:group_id group-id, :table_id (mt/id :venues)}]
+        (let [mp    (mt/metadata-provider)
+              query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+          (log.capture/with-log-messages-for-level [messages [metabase.metabot.tools.construct :info]]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An access rule.*" (construct/check-query-runnable! query)))
+            (is (some #(some->> (:e %) u/full-exception-chain
+                                (some (fn [e] (str/includes? (str (ex-message e)) "more than one group table access policy"))))
+                      (messages)))))))))
 
 (deftest construct-tools-refuse-only-the-joined-table-test
   (testing "a sandbox that cannot be applied to a joined table does not stop a query on the source table alone"

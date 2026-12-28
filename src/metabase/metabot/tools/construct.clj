@@ -1439,10 +1439,15 @@
       ;; the check asserts only the paid features behind a configured access rule
       (= "error-premium-feature-not-available" (:status data))))
 
+(defn- own-sql?
+  "Whether `query` itself holds SQL, rather than only reading saved questions that do."
+  [query]
+  (lib/any-native-stage? (lib-be/normalize-query query)))
+
 (defn- check-failure->agent-error
-  "The agent error for the exception `e` that stopped the check of a built query, or nil when the agent should not be
-  told about it."
-  [e]
+  "The agent error for the exception `e` that stopped the check of `query`, or nil when the agent should not be told
+  about it."
+  [query e]
   (let [chain   (u/full-exception-chain e)
         message (preprocessing-rejection-message (ex-cause e))]
     (cond
@@ -1464,6 +1469,16 @@
 
       (some #(and (= :disabled-feature (:type %)) (:card-id %)) (map ex-data chain))
       (ex-info "Nested queries are disabled, so a query that reads a saved question or model cannot run."
+               {:agent-error? true
+                :error        :query-source-unavailable
+                :status-code  400}
+               e)
+
+      ;; the agent can fix SQL that it wrote, but not the SQL of a saved question
+      (and (some (comp :impersonation/result ex-data) chain)
+           (not (own-sql? query)))
+      (ex-info (str "The SQL of a saved question or model that this query reads is not allowed with connection "
+                    "impersonation, so the query cannot run.")
                {:agent-error? true
                 :error        :query-source-unavailable
                 :status-code  400}
@@ -1492,8 +1507,11 @@
                 (shared.content-store/run-permitted? query)
                 (some? (qp/preprocess query)))
               (catch Throwable e
-                (if-let [agent-error (check-failure->agent-error e)]
-                  (throw agent-error)
+                (if-let [agent-error (check-failure->agent-error query e)]
+                  (do
+                    ;; the agent error leaves out the details that an admin needs
+                    (log/info e "Refused a query that cannot run")
+                    (throw agent-error))
                   (do (log/warn e "Could not check the constructed Metabot query")
                       true))))
     (throw (ex-info "The user does not have access to all the data that this query reads, so it cannot run."
