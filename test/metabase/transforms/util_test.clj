@@ -27,6 +27,7 @@
    [metabase.transforms.instrumentation :as transforms.instrumentation]
    [metabase.transforms.models.transform :as transform]
    [metabase.transforms.models.transform-run :as transform-run]
+   [metabase.transforms.settings :as transforms.settings]
    [metabase.transforms.test-dataset :as transforms-dataset]
    [metabase.transforms.util :as transforms.u]
    [metabase.util :as u]
@@ -986,3 +987,11 @@
                                   (let [transforms (t2/select :model/Transform :id [:in ids] {:order-by [:id]})]
                                     (is (= [false false true false false true false false]
                                            (:source_readable (actual transforms))))))))))))))))))))))
+
+(deftest run-connection-has-the-timeout-of-transforms-test
+  (testing "every statement of a run, also the first one that opens the transform pool, has the timeout of transforms"
+    (mt/with-temporary-setting-values [jdbc-data-warehouse-unreturned-connection-timeout-seconds nil]
+      (transforms.u/with-run-connection
+        (is (= (* 60 (transforms.settings/transform-timeout))
+               (driver.settings/jdbc-data-warehouse-unreturned-connection-timeout-seconds)))
+        (is (= "the transform connection" (driver.conn/connection-telemetry-info)))))))
