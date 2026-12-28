@@ -469,14 +469,15 @@
           (is (some? (disconnected-count srv))))))))
 
 (deftest stream-gzip-close-drops-upstream-connection-test
-  (testing "a gzip body, which clj-http decompresses, also drops the connection when it closes"
+  (testing "a gzip body returns events before the reader's buffer is full, and drops the connection when it closes"
     (with-chunked-server! {:total 2000 :interval-ms 10 :gzip? true}
       (fn [srv]
         (let [{:keys [result thrown elapsed-ms]} (timed-reduce #(reduce (take-events 3) [] (openrouter-stream srv)))]
           (is (nil? thrown))
           (is (= 3 (count result)))
           (is (< elapsed-ms 2000))
-          (is (dropped-early? srv 100)))))))
+          ;; a reader that waits to fill its buffer takes more than 50 events before it returns the first
+          (is (dropped-early? srv 30)))))))
 
 (defn- read-one-buffer
   "A `:read-stream` like Bedrock's `runtime-events`: its reduction opens `body` with `with-open`, reads one buffer
