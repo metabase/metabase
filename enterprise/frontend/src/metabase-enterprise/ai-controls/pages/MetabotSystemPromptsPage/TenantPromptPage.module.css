@@ -1,0 +1,13 @@
+.backLink {
+  align-self: flex-start;
+  text-decoration: none;
+}
+
+.backLink:hover {
+  text-decoration: underline;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+}

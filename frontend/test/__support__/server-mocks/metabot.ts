@@ -672,8 +672,9 @@ export function setupUpdateAIControlsTenantLimitEndpoint() {
 
 const AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME = "ai-controls-tenant-settings";
 
+/** Replaces the route of an earlier call. A number is the status of a failure. */
 export function setupAIControlsTenantSettingsEndpoint(
-  response: MetabotTenantSettings[] = [],
+  response: MetabotTenantSettings[] | number = [],
 ) {
   fetchMock.removeRoute(AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME);
   fetchMock.get("path:/api/ee/ai-controls/tenant-settings", response, {

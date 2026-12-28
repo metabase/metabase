@@ -2,7 +2,10 @@ import { t } from "ttag";
 
 import { AdminNavItem } from "metabase/admin/components/AdminNav";
 import { UpsellGem } from "metabase/common/components/upsells/components";
+import { useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
+
+import { PATHS, adminAiPath, tenantPromptListPath } from "./paths";
 
 export function getAiControlsNavItems() {
   return <AiControlsNavItems />;
@@ -60,23 +63,50 @@ function AiControlsNavItems() {
         folderPattern="system-prompts"
         disabled={!isConfigured}
       >
-        <AdminNavItem
+        <SystemPromptNavItem
           label={t`AI chat`}
-          path="/admin/metabot/system-prompts/metabot-chat"
+          promptPath={adminAiPath(PATHS.chatPrompt)}
           disabled={!isConfigured}
         />
-        <AdminNavItem
+        <SystemPromptNavItem
           label={t`Natural language queries`}
-          path="/admin/metabot/system-prompts/natural-language-queries"
+          promptPath={adminAiPath(PATHS.naturalLanguagePrompt)}
           disabled={!isConfigured}
         />
-        <AdminNavItem
+        <SystemPromptNavItem
           label={t`SQL generation`}
-          path="/admin/metabot/system-prompts/sql-generation"
+          promptPath={adminAiPath(PATHS.sqlGenerationPrompt)}
           disabled={!isConfigured}
         />
       </AdminNavItem>
     </>
+  );
+}
+
+type SystemPromptNavItemProps = {
+  label: string;
+  promptPath: string;
+  disabled: boolean;
+};
+
+/** Stays active on the page of a tenant, and leads from there back to the list of tenants. */
+function SystemPromptNavItem({
+  label,
+  promptPath,
+  disabled,
+}: SystemPromptNavItemProps) {
+  const { pathname, search } = useLocation();
+  const isTenantPage = pathname.startsWith(`${promptPath}/`);
+
+  return (
+    <AdminNavItem
+      label={label}
+      path={
+        isTenantPage ? tenantPromptListPath(promptPath, search) : promptPath
+      }
+      active={isTenantPage || pathname === promptPath}
+      disabled={disabled}
+    />
   );
 }
 

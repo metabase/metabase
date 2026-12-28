@@ -14,3 +14,11 @@ export const setupTenantEntpoints = (tenants: Tenant[]) => {
     { name: "tenants" },
   );
 };
+
+/** Call before `setupTenantEntpoints`, whose list route also matches the path of a single tenant. */
+export const setupMissingTenantEndpoint = (id: Tenant["id"]) => {
+  fetchMock.get(`path:/api/ee/tenant/${id}`, {
+    status: 404,
+    body: "Not found.",
+  });
+};
