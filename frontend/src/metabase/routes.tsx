@@ -10,7 +10,10 @@ import { ResetPassword } from "metabase/auth/components/ResetPassword";
 import { SsoReload } from "metabase/auth/components/SsoReload";
 import { ArchiveCollectionModal } from "metabase/collections/components/ArchiveCollectionModal";
 import { MoveCollectionModal } from "metabase/collections/components/MoveCollectionModal";
-import { Unauthorized } from "metabase/common/components/ErrorPages";
+import {
+  Unauthorized,
+  UnavailableInWorktree,
+} from "metabase/common/components/ErrorPages";
 import {
   lazyModalRoute,
   modalRoute,
@@ -500,6 +503,7 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
       // MISC
       { path: "/unsubscribe", element: <UnsubscribePage /> },
       { path: "/unauthorized", element: <Unauthorized /> },
+      { path: "/unavailable-in-worktree", element: <UnavailableInWorktree /> },
       { path: "/*", element: <NotFoundFallbackPage /> },
     ],
   },

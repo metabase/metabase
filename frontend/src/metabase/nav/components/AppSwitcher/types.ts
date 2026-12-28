@@ -12,4 +12,5 @@ export type AppSwitcherApp = {
   name: string;
   url: string;
   icon: IconName;
+  disabledReason?: string;
 };

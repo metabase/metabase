@@ -60,4 +60,25 @@ describe("getAppSwitcherApps", () => {
       "monitor",
     ]);
   });
+
+  it("gives the admin application a reason to be disabled in a worktree", () => {
+    const apps = getAppSwitcherApps({
+      canAccessAdminSettings: true,
+      canAccessDataStudio: true,
+      canAccessMonitor: false,
+      canAccessEmbeddingHub: false,
+      isDefaultWorktree: false,
+    });
+
+    expect(
+      apps.map(({ id, disabledReason }) => ({
+        id,
+        isDisabled: disabledReason != null,
+      })),
+    ).toEqual([
+      { id: "main", isDisabled: false },
+      { id: "admin", isDisabled: true },
+      { id: "data-studio", isDisabled: false },
+    ]);
+  });
 });

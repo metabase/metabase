@@ -151,6 +151,22 @@ export const Unauthorized = () => (
   </Flex>
 );
 
+export const UnavailableInWorktree = () => (
+  <Flex
+    className={S.root}
+    direction="column"
+    w="100%"
+    h="100%"
+    justify="center"
+    align="center"
+  >
+    <EmptyState
+      title={t`This page isn’t available in a worktree.`}
+      illustrationElement={<Icon name="git_branch" size={100} />}
+    />
+  </Flex>
+);
+
 export const Archived = ({
   entityName,
   linkTo,

@@ -1,7 +1,7 @@
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { trackDataStudioOpened } from "metabase/common/data-studio/analytics";
 import { trackMonitorOpened } from "metabase/common/monitor/analytics";
-import { Box, Divider, Icon, Menu } from "metabase/ui";
+import { Box, Divider, Icon, Menu, Tooltip } from "metabase/ui";
 
 import { useAppSwitcherApps, useCurrentApp } from "../hooks";
 import type { AppSwitcherApp } from "../types";
@@ -43,6 +43,18 @@ function AppMenuItem({ app, isCurrent }: AppMenuItemProps) {
       trackMonitorOpened();
     }
   };
+
+  if (app.disabledReason != null) {
+    return (
+      <Tooltip label={app.disabledReason} position="left">
+        <Box>
+          <Menu.Item leftSection={<Icon name={app.icon} />} disabled>
+            {app.name}
+          </Menu.Item>
+        </Box>
+      </Tooltip>
+    );
+  }
 
   return (
     <Menu.Item

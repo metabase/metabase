@@ -28,6 +28,7 @@ import type { Settings, User } from "metabase-types/api";
 import {
   createMockCollection,
   createMockMetabaseInfo,
+  createMockRemoteSyncWorktree,
   createMockSettings,
   createMockTokenFeatures,
   createMockTokenStatus,
@@ -210,6 +211,28 @@ describe("AppSwitcher", () => {
       WITH_AREAS.forEach((title) => {
         expect(screen.getByText(title)).toBeInTheDocument();
       });
+    });
+
+    it("disables the admin link in a worktree and says why", async () => {
+      await setup({
+        user: createMockUser({
+          is_superuser: true,
+          worktree: createMockRemoteSyncWorktree(),
+        }),
+      });
+
+      const adminItem = screen.getByRole("menuitem", { name: /Admin/ });
+      expect(adminItem).toBeDisabled();
+      expect(adminItem).not.toHaveAttribute("href");
+      await userEvent.hover(adminItem);
+      expect(
+        await screen.findByText(
+          "Admin settings aren't available in a worktree. Leave the worktree first.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitem", { name: /Data studio/ }),
+      ).toBeEnabled();
     });
 
     it("hides the embedding hub from non-admins", async () => {

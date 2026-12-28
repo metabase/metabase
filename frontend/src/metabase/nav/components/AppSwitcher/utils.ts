@@ -33,6 +33,7 @@ type GetAppSwitcherAppsOpts = {
   canAccessDataStudio: boolean;
   canAccessMonitor: boolean;
   canAccessEmbeddingHub: boolean;
+  isDefaultWorktree?: boolean;
 };
 
 export function getAppSwitcherApps({
@@ -40,6 +41,7 @@ export function getAppSwitcherApps({
   canAccessDataStudio,
   canAccessMonitor,
   canAccessEmbeddingHub,
+  isDefaultWorktree = true,
 }: GetAppSwitcherAppsOpts): AppSwitcherApp[] {
   if (
     !canAccessAdminSettings &&
@@ -64,6 +66,9 @@ export function getAppSwitcherApps({
       url: Urls.admin(),
       icon: "io",
       isVisible: canAccessAdminSettings,
+      disabledReason: isDefaultWorktree
+        ? undefined
+        : t`Admin settings aren't available in a worktree. Leave the worktree first.`,
     },
     {
       id: "data-studio",
@@ -90,7 +95,7 @@ export function getAppSwitcherApps({
 
   return apps
     .filter((app) => app.isVisible)
-    .map(({ id, name, url, icon }) => ({ id, name, url, icon }));
+    .map(({ isVisible: _isVisible, ...app }) => app);
 }
 
 export function getUserInitials(user: User | null) {

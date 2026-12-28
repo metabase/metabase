@@ -10,7 +10,10 @@ import type { AdminPath } from "metabase/redux/store";
 import { Route } from "metabase/router";
 import { setBasename } from "metabase/utils/basename";
 import { replaceLocation } from "metabase/utils/dom";
-import { createMockUser } from "metabase-types/api/mocks";
+import {
+  createMockRemoteSyncWorktree,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import {
   CanAccessOnboarding,
@@ -132,7 +135,7 @@ describe("route-guards", () => {
       key: "databases",
     };
 
-    const setup = (paths: AdminPath[]) =>
+    const setup = (paths: AdminPath[], user = createMockUser()) =>
       renderWithProviders(
         <>
           <Route element={<CanAccessSettings />}>
@@ -142,7 +145,7 @@ describe("route-guards", () => {
         </>,
         {
           storeInitialState: createMockState({
-            currentUser: createMockUser({ is_superuser: false }),
+            currentUser: { ...user, is_superuser: false },
             settings: createMockSettingsState({ "has-user-setup": true }),
             admin: createMockAdminState({
               app: createMockAdminAppState({ paths }),
@@ -158,6 +161,29 @@ describe("route-guards", () => {
 
       expect(await screen.findByText("protected")).toBeInTheDocument();
       expect(router?.location.pathname).toBe("/admin/databases");
+    });
+
+    it("redirects a user in a worktree to /unavailable-in-worktree", async () => {
+      const { router } = setup(
+        [DATABASES_PATH],
+        createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      );
+
+      await waitFor(() => {
+        expect(router?.location.pathname).toBe("/unavailable-in-worktree");
+      });
+      expect(screen.queryByText("protected")).not.toBeInTheDocument();
+    });
+
+    it("lets the user through in the default worktree", async () => {
+      setup(
+        [DATABASES_PATH],
+        createMockUser({
+          worktree: createMockRemoteSyncWorktree({ is_default: true }),
+        }),
+      );
+
+      expect(await screen.findByText("protected")).toBeInTheDocument();
     });
 
     it("redirects a non-admin with no admin paths to /unauthorized", async () => {

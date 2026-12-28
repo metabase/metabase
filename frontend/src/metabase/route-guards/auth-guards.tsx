@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 
+import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
 import { getUser, getUserIsAdmin } from "metabase/current-user";
 import { type Location, Navigate, Outlet } from "metabase/router";
 import { getAdminPaths } from "metabase/selectors/admin";
@@ -77,6 +78,15 @@ const UserCanAccessSettings = createRedirectGuard(
   "/unauthorized",
 );
 
+/**
+ * Admin settings are shared by every remote sync worktree, and some of them,
+ * like data permissions, can't be shown right from inside a worktree.
+ */
+const UserIsInDefaultWorktree = createRedirectGuard(
+  getIsDefaultWorktree,
+  "/unavailable-in-worktree",
+);
+
 const UserCanAccessOnboarding = createRedirectGuard(
   (state) => getCanAccessOnboardingPage(state),
   "/",
@@ -112,7 +122,9 @@ export const CanAccessSettings = () => (
   <MetabaseIsSetup>
     <UserIsAuthenticated>
       <UserCanAccessSettings>
-        <Outlet />
+        <UserIsInDefaultWorktree>
+          <Outlet />
+        </UserIsInDefaultWorktree>
       </UserCanAccessSettings>
     </UserIsAuthenticated>
   </MetabaseIsSetup>
