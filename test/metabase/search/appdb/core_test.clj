@@ -10,6 +10,8 @@
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
+   [metabase.search.permissions :as search.permissions]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -85,3 +87,31 @@
           (mt/with-temporary-setting-values [site-locale "de"]
             (is (not= english-index (search.index/active-table)))
             (is (= [["card" "Häuser"]] (search.index/search "haus")))))))))
+
+(defn- timing-search-context []
+  (search.impl/search-context {:current-user-id             (mt/user->id :crowberto)
+                               :is-superuser?               true
+                               :is-impersonated-user?       false
+                               :is-sandboxed-user?          false
+                               :is-routed-user?             false
+                               :models                     #{"card"}
+                               :search-string              "ibis"
+                               :search-engine              "appdb"
+                               :calculate-available-models? true
+                               :limit                      2}))
+
+(deftest indexed-keyword-table-permission-grant-sets-test
+  (let [ctx        (assoc (timing-search-context) :is-superuser? false :is-data-analyst? false :models #{"table"})
+        column     [:cast :search_index.model_id :integer]
+        grant-set? (fn [ctx]
+                     (let [clause (search.permissions/permitted-tables-clause ctx column)]
+                       (boolean (some #(and (vector? %)
+                                            (= [:in :mt.id] (take 2 %))
+                                            (= [:dp.table_id] (:select (nth % 2 nil))))
+                                      (tree-seq coll? seq clause)))))]
+    (testing "PostgreSQL indexed keyword search uses grant sets"
+      (is (= (= :postgres (mdb/db-type)) (grant-set? ctx))))
+    (testing "other paths keep their existing permission clauses"
+      (is (false? (grant-set? (assoc ctx :search-string nil))))
+      (is (false? (grant-set? (assoc ctx :search-engine :search.engine/in-place))))
+      (is (false? (grant-set? (assoc ctx :is-superuser? true)))))))

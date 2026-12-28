@@ -1,8 +1,10 @@
 (ns metabase.search.permissions
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.data-apps.core :as data-apps]
    [metabase.permissions.core :as perms]
    [metabase.search.config :as search.config :refer [SearchContext]]
+   [metabase.search.hierarchy :as search.hierarchy]
    [metabase.util.malli :as mu]))
 
 (defn sandboxed-impersonated-or-routed-user?
@@ -49,7 +51,8 @@
 
 (mu/defn permitted-tables-clause
   "The WHERE clause keeping the Tables the user of `search-ctx` can query, by `table-id-col`."
-  [{:keys [current-user-id is-superuser? is-data-analyst?]} :- SearchContext table-id-col :- [:or :keyword vector?]]
+  [{:keys [current-user-id is-superuser? is-data-analyst? search-engine search-string]} :- SearchContext
+   table-id-col :- [:or :keyword vector?]]
   (perms/visible-tables-filter-clause
    table-id-col
    {:user-id          current-user-id
@@ -57,7 +60,14 @@
     :is-data-analyst? is-data-analyst?}
    {:perms/view-data      :unrestricted
     :perms/create-queries :query-builder}
-   {:active-only? true, :include-published-via-collection? true}))
+   {:active-only?                      true
+    :include-published-via-collection? true
+    ;; The set form has a much lower planner cost estimate, so PostgreSQL doesn't JIT-compile the query; with JIT off
+    ;; the two forms take about the same time. It is used only where it was measured, keyword searches; searches
+    ;; without text keep the EXISTS form until they are measured too.
+    :use-grant-sets?                   (and (isa? search.hierarchy/hierarchy search-engine :search.engine/appdb)
+                                            (some? search-string)
+                                            (= :postgres (mdb/db-type)))}))
 
 (mu/defn permitted-data-apps-clause
   "Build the WHERE clause that keeps the data apps the given user can read: none without the data apps feature."
