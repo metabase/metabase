@@ -153,6 +153,8 @@ If your dashboards share a database with your app, they compete with your app fo
 
 Create a read-only copy of your production database, and connect Metabase to the copy. That way, long-running dashboard queries don't take resources away from your app, and your app doesn't take resources away from your dashboards.
 
+A replica can lag behind your production database, so check that its data is fresh enough for your dashboards.
+
 Transforms need to write to the database, so if you want to use transforms with a read-only replica, see [Writable connection](../../databases/writable-connection.md).
 
 ### Consider a database optimized for analytics
