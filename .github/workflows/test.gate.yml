@@ -20,11 +20,9 @@ name: Test gate
 # commit its merge commit contains, so the whole stack decides what runs and not
 # just the top PR's own slice.
 #
-# The gate also decides whether test jobs may start copies of Metabase from a CRaC
-# image (`crac`). `vars.CI_CRAC_ENABLED` set to `true` turns that on for every pull
-# request. Every other event, so every run of master and release branches, has it
-# off. To turn it on for one pull request while the variable is off, add its head
-# branch to ON_FOR_BRANCHES in that branch.
+# `vars.CI_CRAC_ENABLED` turns the CRaC mode (`crac`) on for pull requests. While it
+# is off, a branch can turn the mode on for itself by adding its name to
+# ON_FOR_BRANCHES.
 on:
   workflow_call:
     inputs:
@@ -72,7 +70,7 @@ on:
       crac:
         description: >-
           'true' when a job that makes or restores a CRaC image should do so, and should install the
-          image JDK (the `image-jdk` input of prepare-backend and prepare-jdk).
+          CRaC JDK (the `crac-jdk` input of prepare-backend and prepare-jdk).
         value: ${{ jobs.should-run.outputs.crac }}
 
 jobs:

@@ -449,20 +449,19 @@ jobs:
       - name: Check namespaces
         run: clojure -M:ee:drivers:load-namespaces
 
-  # Shows that the image JDK installs on a real runner. No job makes an image yet: the first one
-  # that does replaces this job.
-  image-jdk-check:
+  # Temporary: the first job that makes an image replaces this one.
+  crac-jdk-check:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' && needs.gate.outputs.crac == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - image-jdk-check'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - crac-jdk-check'] }}
     timeout-minutes: 10
-    name: Check the image JDK
+    name: Check the CRaC JDK
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
         with:
-          image-jdk: ${{ needs.gate.outputs.crac }}
+          crac-jdk: ${{ needs.gate.outputs.crac }}
       - name: Check that the JVM supports CRaC with the Warp engine
         run: |
           "$JAVA_HOME/bin/java" -version
@@ -513,7 +512,7 @@ jobs:
       - be-cljfmt
       - be-check
       - be-tests
-      - image-jdk-check
+      - crac-jdk-check
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
