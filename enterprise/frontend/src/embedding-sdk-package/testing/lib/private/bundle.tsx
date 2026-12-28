@@ -10,6 +10,7 @@ import type {
   StaticQuestionComponents,
   StaticQuestionProps,
 } from "embedding-sdk-bundle/components/public/StaticQuestion/StaticQuestion";
+import type { ApplicationColors } from "embedding-sdk-bundle/store/selectors";
 import type { MetabaseEmbeddingSdkBundleExports } from "embedding-sdk-bundle/types/sdk-bundle";
 import type { LoginStatus } from "embedding-sdk-bundle/types/user";
 import type { MetabaseTestOptions } from "embedding-sdk-package/testing/components/MetabaseTestProvider";
@@ -22,6 +23,7 @@ type ChildrenProps = { children?: ReactNode };
 // eslint-disable-next-line metabase/no-literal-metabase-strings -- the default name a real instance reports
 const DEFAULT_APPLICATION_NAME = "Metabase";
 const NO_FONTS: string[] = [];
+const NO_COLORS: ApplicationColors = {};
 const NO_DATA_APP_QUERIES: MetabaseQueryMock[] = [];
 const NO_DATA_APP_ACTIONS: MetabaseActionMock[] = [];
 const SIGNED_IN_STATUS: LoginStatus = { status: "success" };
@@ -123,6 +125,7 @@ export function createMockSdkBundle({
     createDashboard: () => () => throwNoMock("createDashboard"),
     exportToPdf: () => () => throwNoMock("exportToPdf"),
     ...createActionHandlers(dataAppActions),
+    getApplicationColors: () => NO_COLORS,
     getApplicationName: () => applicationName,
     getAvailableFonts: () => availableFonts,
     getLoginStatus: () => loginStatus,

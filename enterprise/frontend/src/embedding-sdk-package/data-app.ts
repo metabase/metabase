@@ -28,6 +28,7 @@ export type {
   DateRangePopoverPosition,
   DateRangePopoverProps,
 } from "embedding-sdk-bundle/components/public/DateRangePopover/DateRangePopover";
+export { useApplicationColors } from "./hooks/public/use-application-colors";
 export {
   useDateFormatter,
   type DateFormatter,

@@ -14,6 +14,7 @@ import { queryDataset } from "embedding-sdk-bundle/lib/query-dataset";
 import { queryQuestion } from "embedding-sdk-bundle/lib/query-question";
 import { validateFunctionSchema } from "embedding-sdk-bundle/lib/validate-function-schema";
 import {
+  getApplicationColors,
   getAvailableFonts,
   getLoginStatus,
 } from "embedding-sdk-bundle/store/selectors";
@@ -62,6 +63,7 @@ export const sdkBundleExports: MetabaseEmbeddingSdkBundleExports = {
   getSdkStore,
   resolveDatasetQuery,
   createDashboard,
+  getApplicationColors,
   getApplicationName,
   getAvailableFonts,
   getLoginStatus,
