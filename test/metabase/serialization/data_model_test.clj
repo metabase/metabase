@@ -85,3 +85,21 @@
                                                (t2/select :model/Database :id [:in (map :id dbs)])))))))]
         (import-changed! 1)
         (is (= (import-changed! 4) (import-changed! 12)))))))
+
+(deftest import-database-without-exported-settings-test
+  (mt/with-model-cleanup [:model/Database]
+    (let [db       (first (t2/insert-returning-instances!
+                           :model/Database
+                           {:name        "serdes database without exported settings"
+                            :engine      :postgres
+                            :details     {:host "localhost" :dbname "db"}
+                            :description "original"
+                            :settings    {:database-workspace-schema "ws"}}))
+          exported (assoc (first (into [] (serialization/export :model/Database [db]))) :description "changed")]
+      (testing "a Database with only a workspace schema exports no settings"
+        (is (nil? (:settings exported))))
+      (testing "importing it keeps the workspace schema of the Database it updates"
+        (serialization/load :model/Database [exported])
+        (is (= {:description "changed"
+                :settings    {:database-workspace-schema "ws"}}
+               (t2/select-one [:model/Database :description :settings] :id (:id db))))))))

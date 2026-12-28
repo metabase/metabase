@@ -1796,9 +1796,9 @@
                      "Metabase: if its tables were created since the last sync, sync the database, then retry.")
                 (post :crowberto 400 {:database_id db-id :add ["nope"]}))))
        (testing "400 for an added workspace output schema, even one with an active Table row"
-         (mt/with-temp [:model/Table _ {:db_id db-id :schema "mb__isolation_other_1" :active true}]
-           (is (= "Workspace output schemas cannot be added: mb__isolation_other_1"
-                  (post :crowberto 400 {:database_id db-id :add ["mb__isolation_other_1"]})))))
+         (mt/with-temp [:model/Table _ {:db_id db-id :schema "mb__isolation__other_1" :active true}]
+           (is (= "Workspace output schemas cannot be added: mb__isolation__other_1"
+                  (post :crowberto 400 {:database_id db-id :add ["mb__isolation__other_1"]})))))
        (testing "400 for a schema both added and removed"
          (is (= "Schemas both added and removed: public"
                 (post :crowberto 400 {:database_id db-id :add ["public"] :remove ["public"]}))))

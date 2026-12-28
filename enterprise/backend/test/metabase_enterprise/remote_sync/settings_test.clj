@@ -1,8 +1,12 @@
 (ns metabase-enterprise.remote-sync.settings-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
+   [metabase.driver.util :as driver.u]
    [metabase.settings.core :as setting]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (deftest old-env-vars-set-git-sync-settings-test
   (testing "the git-sync-* settings take their values from the env vars of their old remote-sync-* names, and
@@ -63,3 +67,110 @@
       (mt/with-premium-features #{}
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"feature :remote-sync is not available"
                               (setting/set! :git-sync-mark-official true)))))))
+
+(deftest table-remapping-settings-requirements-test
+  (let [put!     (fn [status database-id]
+                   (mt/user-http-request :crowberto :put status (str "database/" database-id)
+                                         {:settings
+                                          {:database-transform-table-remapping-enabled true
+                                           :database-transform-table-remapping-schema  "mb__isolation__dev"}}))
+        stored   (fn [database-id]
+                   (select-keys (t2/select-one-fn :settings :model/Database :id database-id)
+                                [:database-transform-table-remapping-enabled
+                                 :database-transform-table-remapping-schema]))
+        enabled? (fn [database-id]
+                   (-> (mt/user-http-request :crowberto :get 200 (format "database/%d/settings-available" database-id))
+                       :settings :database-transform-table-remapping-enabled :enabled))]
+    (mt/with-temp [:model/Database {with-schemas :id}    {:engine :postgres}
+                   :model/Database {without-schemas :id} {:engine :mysql}]
+      (testing "with the remote-sync feature, a database with schemas takes the settings"
+        (mt/with-premium-features #{:remote-sync}
+          (is (true? (enabled? with-schemas)))
+          (put! 200 with-schemas)
+          (is (= {:database-transform-table-remapping-enabled true
+                  :database-transform-table-remapping-schema  "mb__isolation__dev"}
+                 (stored with-schemas)))))
+      (testing "a database without schemas refuses them"
+        (mt/with-premium-features #{:remote-sync}
+          (is (false? (enabled? without-schemas)))
+          (put! 400 without-schemas)
+          (is (= {} (stored without-schemas)))))
+      (testing "without the remote-sync feature, a database refuses them"
+        (mt/with-premium-features #{}
+          (t2/update! :model/Database :id with-schemas {:settings {}})
+          (is (not (enabled? with-schemas)))
+          (put! 400 with-schemas)
+          (is (= {} (stored with-schemas))))))))
+
+(deftest table-remapping-schema-name-test
+  (let [put!   (fn [status database-id schema]
+                 (mt/user-http-request :crowberto :put status (str "database/" database-id)
+                                       {:settings {:database-transform-table-remapping-schema schema}}))
+        schema (fn [database-id]
+                 (setting/with-database (t2/select-one :model/Database :id database-id)
+                   (remote-sync.settings/database-transform-table-remapping-schema)))]
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temp [:model/Database {database-id :id} {:engine :postgres}]
+        (testing "the default is the prefix that sync leaves out"
+          (is (= driver.u/isolation-schema-prefix (schema database-id)))
+          (is (str/ends-with? driver.u/isolation-schema-prefix "__")))
+        (testing "a name with the prefix is stored"
+          (put! 200 database-id "mb__isolation__dev_1")
+          (is (= "mb__isolation__dev_1" (schema database-id))))
+        (testing "another name is refused, and the stored one stays"
+          (doseq [bad ["public" "mb__isolation_dev" "mb__isolation__a-b" "mb__isolation__a.b" " mb__isolation__"]]
+            (testing bad
+              (put! 400 database-id bad)
+              (is (= "mb__isolation__dev_1" (schema database-id))))))
+        (testing "a name of 63 characters is stored, and a longer one is refused"
+          (let [longest (apply str driver.u/isolation-schema-prefix (repeat 48 "a"))]
+            (put! 200 database-id longest)
+            (put! 400 database-id (str longest "a"))
+            (is (= longest (schema database-id)))))
+        (testing "a stored name that breaks the rule fails the read"
+          (t2/update! :model/Database :id database-id
+                      {:settings {:database-transform-table-remapping-schema "public"}})
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must start with mb__isolation__"
+                                (schema database-id))))))))
+
+(defn- put-table-remapping-schema!
+  "Writes only the schema setting of table remapping to the Database, and returns the name it stores then."
+  [status database-id schema]
+  (mt/user-http-request :crowberto :put status (str "database/" database-id)
+                        {:settings {:database-transform-table-remapping-schema schema}})
+  (:database-transform-table-remapping-schema (t2/select-one-fn :settings :model/Database :id database-id)))
+
+(deftest table-remapping-schema-requires-remote-sync-feature-test
+  (mt/with-temp [:model/Database {database-id :id} {:engine :postgres}]
+    (testing "without the remote-sync feature, a write of the schema setting alone is refused"
+      (mt/with-premium-features #{}
+        (is (nil? (put-table-remapping-schema! 400 database-id "mb__isolation__dev")))))
+    (testing "with the feature, the same write is stored"
+      (mt/with-premium-features #{:remote-sync}
+        (is (= "mb__isolation__dev"
+               (put-table-remapping-schema! 200 database-id "mb__isolation__dev")))))))
+
+(deftest table-remapping-schema-requires-schemas-test
+  (mt/with-premium-features #{:remote-sync}
+    (mt/with-temp [:model/Database {without-schemas :id} {:engine :mysql}
+                   :model/Database {with-schemas :id}    {:engine :postgres}]
+      (testing "a database without schemas refuses a write of the schema setting alone"
+        (is (nil? (put-table-remapping-schema! 400 without-schemas "mb__isolation__dev"))))
+      (testing "a database with schemas stores the same write"
+        (is (= "mb__isolation__dev"
+               (put-table-remapping-schema! 200 with-schemas "mb__isolation__dev")))))))
+
+(deftest table-remapping-enabled-default-test
+  (testing "table remapping is off for a database that never stored the setting"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temp [:model/Database database {:engine :postgres}]
+        (is (false? (setting/with-database database
+                      (remote-sync.settings/database-transform-table-remapping-enabled))))))))
+
+(deftest table-remapping-schema-name-ascii-test
+  (mt/with-premium-features #{:remote-sync}
+    (doseq [[what schema] {"a name with a letter outside ASCII is refused" "mb__isolation__caf\u00e9"
+                           "a name with a space at its end is refused"     "mb__isolation__dev "}]
+      (mt/with-temp [:model/Database {database-id :id} {:engine :postgres}]
+        (testing what
+          (is (nil? (put-table-remapping-schema! 400 database-id schema))))))))

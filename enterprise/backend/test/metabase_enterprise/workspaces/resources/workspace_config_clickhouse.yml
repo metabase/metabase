@@ -14,7 +14,7 @@ config:
       host: localhost
       port: 8123
       dbname: prod_events
-      user: mb__isolation_44490_1933
+      user: mb__isolation__44490_1933
       password: not-a-real-password
   users:
   - first_name: Workspace

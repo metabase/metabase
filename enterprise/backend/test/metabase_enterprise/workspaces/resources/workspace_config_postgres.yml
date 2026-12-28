@@ -8,7 +8,7 @@ config:
       port: 5432
       timezone: America/Los_Angeles
       db: test-data
-      user: mb__isolation_44490_1933
+      user: mb__isolation__44490_1933
       password: $52-8Aqjd%4$=-5H#h!uS#66Pge=+B4u9SqYJ9+fr2ED*&XTh2tPtC2U9
       schema-filters-type: inclusion
       schema-filters-patterns: public
@@ -29,4 +29,4 @@ config:
         input_schemas:
         - public
         output:
-          schema: mb__isolation_44490_1933
+          schema: mb__isolation__44490_1933

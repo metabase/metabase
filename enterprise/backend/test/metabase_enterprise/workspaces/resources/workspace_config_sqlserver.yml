@@ -13,7 +13,7 @@ config:
       host: localhost
       port: 1433
       db: AnalyticsDB
-      user: mb__isolation_44490_1933
+      user: mb__isolation__44490_1933
       password: not-a-real-password
   users:
   - first_name: Workspace

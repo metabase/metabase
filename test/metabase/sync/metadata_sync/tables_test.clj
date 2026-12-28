@@ -68,7 +68,7 @@
   (mt/with-temp [:model/Database {db-id :id}    {}
                  :model/Table    {live :id}     {:db_id db-id :schema "public" :name "live"}
                  :model/Table    {inactive :id} {:db_id db-id :schema "public" :name "gone" :active false}
-                 :model/Table    {scratch :id}  {:db_id db-id :schema "mb__isolation_abc" :name "public__live"}
+                 :model/Table    {scratch :id}  {:db_id db-id :schema "mb__isolation__abc" :name "public__live"}
                  :model/Field    _              {:table_id live :name "kept" :base_type :type/Text}
                  :model/Field    _              {:table_id live :name "dropped" :base_type :type/Text :active false}
                  :model/Field    _              {:table_id live :name "old" :base_type :type/Text

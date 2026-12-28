@@ -102,7 +102,7 @@
       u/lower-case-en))
 
 (defn workspace-output-schema-name?
-  "Whether a warehouse may resolve `schema-name` to a workspace output schema (`mb__isolation_*`): see
+  "Whether a warehouse may resolve `schema-name` to a workspace output schema (`mb__isolation__*`): see
    [[schema-name-collation-key]]."
   [schema-name]
   (driver.u/workspace-isolated-schema? (schema-name-collation-key schema-name)))

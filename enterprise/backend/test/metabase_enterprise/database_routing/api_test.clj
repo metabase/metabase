@@ -167,8 +167,8 @@
                    :model/Workspace {ws-id :id} {:name "w" :creator_id (mt/user->id :crowberto)}
                    :model/WorkspaceDatabase _ {:workspace_id     ws-id
                                                :database_id      db-id
-                                               :database_details {:user "mb__isolation_w" :password "secret"}
-                                               :output_namespace "mb__isolation_w"
+                                               :database_details {:user "mb__isolation__w" :password "secret"}
+                                               :output_namespace "mb__isolation__w"
                                                :input_schemas    []
                                                :status           :provisioned}]
       (is (= "Cannot enable database routing for a database used by a workspace"

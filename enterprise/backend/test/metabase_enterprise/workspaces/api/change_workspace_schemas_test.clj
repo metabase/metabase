@@ -318,22 +318,22 @@
 
 (deftest output-schema-in-other-case-is-not-added-test
   (testing "an add of another workspace's output schema spelled in upper case is refused. SQL Server's default
-            collation compares names without case, so it would resolve GRANT ... ON SCHEMA::[MB__ISOLATION_...] to the
+            collation compares names without case, so it would resolve GRANT ... ON SCHEMA::[MB__ISOLATION__...] to the
             output schema; the notify endpoint records a Table row under the spelling it is given. The refusal is in
             core, so a Postgres database, whose driver every test run loads, checks it."
     (mt/with-premium-features #{:workspaces}
       (do-with-provisioned-row
-       :postgres ["public" "MB__ISOLATION_OTHER_1"] ["public"]
+       :postgres ["public" "MB__ISOLATION__OTHER_1"] ["public"]
        (fn [{:keys [db-id url]}]
          (let [calls (atom [])]
            (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
              (testing "control: the exact spelling is refused"
-               (t2/insert! :model/Table {:db_id db-id :schema "mb__isolation_other_1" :name "t_exact" :active true})
+               (t2/insert! :model/Table {:db_id db-id :schema "mb__isolation__other_1" :name "t_exact" :active true})
                (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
-                                                                         {:database_id db-id :add ["mb__isolation_other_1"]}))))
+                                                                         {:database_id db-id :add ["mb__isolation__other_1"]}))))
              (testing "claim: the upper-case spelling is refused too, and nothing is granted"
                (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
-                                                                         {:database_id db-id :add ["MB__ISOLATION_OTHER_1"]})))
+                                                                         {:database_id db-id :add ["MB__ISOLATION__OTHER_1"]})))
                (is (= [] @calls))))))))))
 
 (deftest output-schema-collation-fold-is-not-added-test
@@ -342,32 +342,32 @@
             The check does not depend on the engine."
     (mt/with-premium-features #{:workspaces}
       ;; U+FF4D is the full-width Latin small letter m; the rest of the name is ASCII
-      (let [fold-spelling (str (char 0xFF4D) "b__isolation_other_1")]
+      (let [fold-spelling (str (char 0xFF4D) "b__isolation__other_1")]
         (do-with-provisioned-row
          :postgres ["public" fold-spelling] ["public"]
          (fn [{:keys [db-id url]}]
            (let [calls (atom [])]
              (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
                (testing "control: the exact ASCII spelling is refused"
-                 (t2/insert! :model/Table {:db_id db-id :schema "mb__isolation_other_1" :name "t_exact" :active true})
+                 (t2/insert! :model/Table {:db_id db-id :schema "mb__isolation__other_1" :name "t_exact" :active true})
                  (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
-                                                                           {:database_id db-id :add ["mb__isolation_other_1"]}))))
+                                                                           {:database_id db-id :add ["mb__isolation__other_1"]}))))
                (testing "the full-width-m spelling, which SQL Server folds onto the output schema, is refused too"
                  (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
                                                                            {:database_id db-id :add [fold-spelling]})))
                  (is (= [] @calls)))))))))))
 
 (deftest create-leaves-out-workspace-output-schemas-test
-  (testing "a create neither grants nor lists a workspace output schema (`mb__isolation_*`) that has an active Table row"
+  (testing "a create neither grants nor lists a workspace output schema (`mb__isolation__*`) that has an active Table row"
     (mt/with-premium-features #{:workspaces}
       (do-with-created-workspace!
-       :postgres ["public" "mb__isolation_other_1"]
+       :postgres ["public" "mb__isolation__other_1"]
        (fn [{:keys [calls response]}]
          (testing "control: the create succeeds and grants the ordinary synced schema"
            (is (=? {:status 200} response))
            (is (contains? (granted-schemas @calls) "public")))
          (testing "claim: the output schema is neither granted nor listed"
-           (is (not (contains? (granted-schemas @calls) "mb__isolation_other_1")))
+           (is (not (contains? (granted-schemas @calls) "mb__isolation__other_1")))
            (is (= ["public"] (-> response :body :databases first :input_schemas)))))))))
 
 (deftest driver-excluded-schema-is-not-an-input-schema-test
@@ -426,16 +426,16 @@
             spelling to the output schema."
     (mt/with-premium-features #{:workspaces}
       (do-with-provisioned-row
-       :postgres ["public" "MB__ISOLATION_GAP_1"] ["public"]
+       :postgres ["public" "MB__ISOLATION__GAP_1"] ["public"]
        (fn [{:keys [db-id wsd-id url]}]
-         (t2/update! :model/WorkspaceDatabase {:id wsd-id} {:output_namespace "mb__isolation_gap_1"})
+         (t2/update! :model/WorkspaceDatabase {:id wsd-id} {:output_namespace "mb__isolation__gap_1"})
          (let [calls (atom [])]
            (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
              (testing "control: the output schema as stored is refused"
-               (is (=? {:status 400} (post url {:database_id db-id :remove ["mb__isolation_gap_1"]})))
+               (is (=? {:status 400} (post url {:database_id db-id :remove ["mb__isolation__gap_1"]})))
                (is (= [] @calls)))
              (testing "claim: the upper-case spelling, which has a Table row, is refused too"
-               (is (=? {:status 400} (post url {:database_id db-id :remove ["MB__ISOLATION_GAP_1"]})))
+               (is (=? {:status 400} (post url {:database_id db-id :remove ["MB__ISOLATION__GAP_1"]})))
                (is (= [] @calls))
                (is (= ["public"] (input-schemas-of-row wsd-id)))))))))))
 
@@ -525,7 +525,7 @@
 (deftest refusals-make-no-warehouse-call-test
   (mt/with-premium-features #{:workspaces}
     (do-with-provisioned-row
-     :postgres ["public" "raw" "mb__isolation_other_1"] ["public" "raw"]
+     :postgres ["public" "raw" "mb__isolation__other_1"] ["public" "raw"]
      (fn [{:keys [db-id wsd-id url]}]
        (let [calls     (atom [])
              as-status (fn [status] (fn [thunk]
@@ -536,7 +536,7 @@
          (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
            (doseq [[desc status body wrap]
                    [["a schema both added and removed" 400 {:add ["raw"] :remove ["raw"]} around]
-                    ["an add of a workspace output schema" 400 {:add ["mb__isolation_other_1"] :remove ["raw"]} around]
+                    ["an add of a workspace output schema" 400 {:add ["mb__isolation__other_1"] :remove ["raw"]} around]
                     ["an add of a schema without synced tables" 400 {:add ["nope"] :remove ["raw"]} around]
                     ["a remove of the workspace's output schema" 400 {:remove ["mb_iso_gap" "raw"]} around]
                     ["a remove of a schema neither listed nor synced" 400 {:remove ["nope" "raw"]} around]
@@ -808,14 +808,14 @@
 
 (deftest output-schema-with-an-ignorable-character-is-not-added-test
   (testing "SQL Server's default collation ignores some format characters, so it resolves
-            `mb__iso<U+200D>lation_x` (zero-width joiner), `mb__iso<U+2060>lation_x` (word joiner) and
-            `<U+FEFF>mb__isolation_x` (byte-order mark) to the output schema `mb__isolation_x`. An add of each
+            `mb__iso<U+200D>lation__x` (zero-width joiner), `mb__iso<U+2060>lation__x` (word joiner) and
+            `<U+FEFF>mb__isolation__x` (byte-order mark) to the output schema `mb__isolation__x`. An add of each
             is refused, also when a Table row exists under that spelling. The refusal is in core, so a Postgres
             database checks it."
     (mt/with-premium-features #{:workspaces}
-      (let [spellings [(str "mb__iso" (char 0x200D) "lation_other_1")
-                       (str "mb__iso" (char 0x2060) "lation_other_1")
-                       (str (char 0xFEFF) "mb__isolation_other_1")]]
+      (let [spellings [(str "mb__iso" (char 0x200D) "lation__other_1")
+                       (str "mb__iso" (char 0x2060) "lation__other_1")
+                       (str (char 0xFEFF) "mb__isolation__other_1")]]
         (do-with-provisioned-row
          :postgres (into ["public"] spellings) ["public"]
          (fn [{:keys [db-id wsd-id url]}]
@@ -823,7 +823,7 @@
              (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
                (testing "control: the upper-case spelling is refused"
                  (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
-                                                                           {:database_id db-id :add ["MB__ISOLATION_OTHER_1"]}))))
+                                                                           {:database_id db-id :add ["MB__ISOLATION__OTHER_1"]}))))
                (doseq [s spellings]
                  (testing (str "claim: " (pr-str s) " is refused, and nothing is granted")
                    (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url

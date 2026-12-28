@@ -1614,7 +1614,7 @@
    the LIKE clause -- `|` chosen over `\\` because Redshift's SQL parser treats
    a literal `'\\'` as an unterminated string. Without this escaping, iso-user
    names containing `_` (which they always do -- the generator produces
-   `mb__isolation_<id>` form) would match siblings via wildcard, and the
+   `mb__isolation__<id>` form) would match siblings via wildcard, and the
    destroy could revoke default-priv rows belonging to unrelated users."
   [^String s]
   (-> s

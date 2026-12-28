@@ -571,10 +571,10 @@
 
 (deftest ^:parallel destroy-maps-a-refused-drop-to-a-409-test
   (testing "a DROP OWNED or DROP USER this login may not run is a 409 saying what to grant"
-    (let [e (#'postgres/drop-user-error "mb__isolation_abcde_1"
+    (let [e (#'postgres/drop-user-error "mb__isolation__abcde_1"
                                         (java.sql.SQLException. "ERROR: permission denied to drop objects" "42501"))]
-      (is (= {:status-code 409, :user "mb__isolation_abcde_1"} (ex-data e)))
-      (is (str/includes? (ex-message e) "`GRANT \"mb__isolation_abcde_1\" TO <login>`")))))
+      (is (= {:status-code 409, :user "mb__isolation__abcde_1"} (ex-data e)))
+      (is (str/includes? (ex-message e) "`GRANT \"mb__isolation__abcde_1\" TO <login>`")))))
 
 (defn- public-create! [spec schema]
   (exec! spec [(format "GRANT CREATE ON SCHEMA %s TO PUBLIC" schema)]))

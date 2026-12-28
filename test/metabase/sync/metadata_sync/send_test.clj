@@ -110,7 +110,7 @@
 
 (deftest what-is-never-sent-test
   (mt/with-temp [:model/Database {db-id :id db-name :name} {:initial_sync_status "complete"}]
-    (add-tables! db-id (conj some-tables ["mb__isolation_abc" "PUBLIC__orders" ["id"]]))
+    (add-tables! db-id (conj some-tables ["mb__isolation__abc" "PUBLIC__orders" ["id"]]))
     (t2/update! :model/Table :db_id db-id :name "loose" {:active false})
     (testing "an inactive Table and a Table in a workspace's scratch schema are not sent"
       (is (= [["PUBLIC" "orders"] ["PUBLIC" "people"] ["SALES" "leads"]]

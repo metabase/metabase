@@ -77,7 +77,7 @@
   `exclusion-patterns` (either provided explicitly or taken from the driver's connection properties). Patterns are
   comma-separated, and can contain wildcard characters (`*`).
 
-  Workspace isolation schemas (`mb__isolation_*`) are excluded on **parent (stats) instances** -- they are
+  Workspace isolation schemas (`mb__isolation__*`) are excluded on **parent (stats) instances** -- they are
   local-side state created by workspace provisioning and must not bleed into stats's view of the warehouse.
   On **child (workspace-mode) instances** they are NOT excluded -- those are the schemas the local instance
   needs to sync (with table remapping) to surface its workspace's data. The gate is

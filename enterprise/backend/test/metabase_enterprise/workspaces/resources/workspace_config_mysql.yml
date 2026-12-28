@@ -15,7 +15,7 @@ config:
       host: localhost
       port: 3306
       db: prod_db
-      user: mb__isolation_44490_1933
+      user: mb__isolation__44490_1933
       password: not-a-real-password
   users:
   - first_name: Workspace

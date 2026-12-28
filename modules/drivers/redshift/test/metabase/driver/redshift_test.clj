@@ -1435,8 +1435,8 @@
 
 (def ^:private unit-workspace
   {:id               1
-   :schema           "mb__isolation_ws_1"
-   :database_details {:user "mb__isolation_user_1", :password "pa'ss"}})
+   :schema           "mb__isolation__ws_1"
+   :database_details {:user "mb__isolation__user_1", :password "pa'ss"}})
 
 (defn- executed [log]
   (keep (fn [[kind sql]] (when (= :execute kind) sql)) log))
@@ -1448,9 +1448,9 @@
                                #(driver/init-workspace-isolation! :redshift {:id 1} unit-workspace))]
       (is (nil? error))
       (is (= ["SET LOCAL search_path TO pg_catalog"
-              "CREATE SCHEMA \"mb__isolation_ws_1\""
-              "CREATE USER \"mb__isolation_user_1\" WITH PASSWORD 'pa''ss'"
-              "GRANT USAGE, CREATE ON SCHEMA \"mb__isolation_ws_1\" TO \"mb__isolation_user_1\""]
+              "CREATE SCHEMA \"mb__isolation__ws_1\""
+              "CREATE USER \"mb__isolation__user_1\" WITH PASSWORD 'pa''ss'"
+              "GRANT USAGE, CREATE ON SCHEMA \"mb__isolation__ws_1\" TO \"mb__isolation__user_1\""]
              (executed log))))))
 
 (deftest workspace-init-requires-superuser-test
@@ -1486,17 +1486,17 @@
   (doseq [[desc rows expected-data expected-message]
           [["an existing user"
             {"FROM pg_user WHERE" [{:?column? 1}]}
-            {:status-code 409, :workspace/cleanup? false, :user "mb__isolation_user_1"}
-            #"already has a user named \"mb__isolation_user_1\".*run `DROP USER \"mb__isolation_user_1\";`.*revoke those first"]
+            {:status-code 409, :workspace/cleanup? false, :user "mb__isolation__user_1"}
+            #"already has a user named \"mb__isolation__user_1\".*run `DROP USER \"mb__isolation__user_1\";`.*revoke those first"]
            ["an existing user and its schema, in the order the drops succeed"
             {"FROM pg_user WHERE" [{:?column? 1}], "FROM pg_namespace WHERE" [{:?column? 1}]}
-            {:status-code 409, :workspace/cleanup? false, :user "mb__isolation_user_1", :schema "mb__isolation_ws_1"}
-            (re-pattern (str "already has a schema named \"mb__isolation_ws_1\" and a user named \"mb__isolation_user_1\"\\. "
-                             ".*run `DROP SCHEMA \"mb__isolation_ws_1\" CASCADE;`, then `DROP USER \"mb__isolation_user_1\";`"))]
+            {:status-code 409, :workspace/cleanup? false, :user "mb__isolation__user_1", :schema "mb__isolation__ws_1"}
+            (re-pattern (str "already has a schema named \"mb__isolation__ws_1\" and a user named \"mb__isolation__user_1\"\\. "
+                             ".*run `DROP SCHEMA \"mb__isolation__ws_1\" CASCADE;`, then `DROP USER \"mb__isolation__user_1\";`"))]
            ["an existing schema"
             {"FROM pg_namespace WHERE" [{:?column? 1}]}
-            {:status-code 409, :workspace/cleanup? false, :schema "mb__isolation_ws_1"}
-            #"already has a schema named \"mb__isolation_ws_1\".*run `DROP SCHEMA \"mb__isolation_ws_1\" CASCADE;`"]
+            {:status-code 409, :workspace/cleanup? false, :schema "mb__isolation__ws_1"}
+            #"already has a schema named \"mb__isolation__ws_1\".*run `DROP SCHEMA \"mb__isolation__ws_1\" CASCADE;`"]
            ["a schema, any schema, that grants CREATE to PUBLIC"
             {"SELECT current_database()" [{:db "dev"}]
              "svv_schema_privileges"     [{:namespace_name "public"} {:namespace_name "other"}]}
@@ -1631,13 +1631,13 @@
                                #(driver/destroy-workspace-isolation! :redshift {:id 1} unit-workspace))
           positions           (map #(.indexOf ^java.util.List log %)
                                    [[:query "SELECT process FROM stv_sessions WHERE TRIM(user_name) = ?"
-                                     ["mb__isolation_user_1"]]
+                                     ["mb__isolation__user_1"]]
                                     [:query "SELECT pg_terminate_backend(?) AS ended" [41]]
                                     [:query "SELECT pg_terminate_backend(?) AS ended" [42]]
-                                    [:execute (str "ALTER DEFAULT PRIVILEGES IN SCHEMA \"mb__isolation_ws_1\" "
-                                                   "REVOKE ALL ON TABLES FROM \"mb__isolation_user_1\"")]
-                                    [:execute "DROP SCHEMA IF EXISTS \"mb__isolation_ws_1\" CASCADE"]
-                                    [:execute "DROP USER IF EXISTS \"mb__isolation_user_1\""]])]
+                                    [:execute (str "ALTER DEFAULT PRIVILEGES IN SCHEMA \"mb__isolation__ws_1\" "
+                                                   "REVOKE ALL ON TABLES FROM \"mb__isolation__user_1\"")]
+                                    [:execute "DROP SCHEMA IF EXISTS \"mb__isolation__ws_1\" CASCADE"]
+                                    [:execute "DROP USER IF EXISTS \"mb__isolation__user_1\""]])]
       (is (nil? error))
       (is (= [:execute "SET LOCAL search_path TO pg_catalog"] (first log)))
       (is (every? nat-int? positions))
@@ -1655,7 +1655,7 @@
       (is (not-any? (fn [[_ sql]] (str/includes? sql "pg_terminate_backend")) log)))))
 
 (def ^:private block-logins-statement
-  "ALTER USER \"mb__isolation_user_1\" CONNECTION LIMIT 0")
+  "ALTER USER \"mb__isolation__user_1\" CONNECTION LIMIT 0")
 
 (defn- fail-block-logins
   "Calls `(f)` with `jdbc/execute!` failing on the statement that blocks logins, as a login without the ALTER USER
@@ -1678,8 +1678,8 @@
             positions           (map #(.indexOf ^java.util.List log %)
                                      [[:execute block-logins-statement]
                                       [:query "SELECT pg_terminate_backend(?) AS ended" [41]]
-                                      [:execute "DROP SCHEMA IF EXISTS \"mb__isolation_ws_1\" CASCADE"]
-                                      [:execute "DROP USER IF EXISTS \"mb__isolation_user_1\""]])]
+                                      [:execute "DROP SCHEMA IF EXISTS \"mb__isolation__ws_1\" CASCADE"]
+                                      [:execute "DROP USER IF EXISTS \"mb__isolation__user_1\""]])]
         (is (nil? error))
         (is (every? nat-int? positions))
         (is (apply < positions))))
@@ -1695,8 +1695,8 @@
                                    #(fail-block-logins
                                      (fn [] (driver/destroy-workspace-isolation! :redshift {:id 1} unit-workspace))))]
           (is (nil? error))
-          (is (some #{[:execute "DROP USER IF EXISTS \"mb__isolation_user_1\""]} log))
-          (is (=? [{:level :warn, :message #"Could not keep workspace user mb__isolation_user_1 from logging in.*"}]
+          (is (some #{[:execute "DROP USER IF EXISTS \"mb__isolation__user_1\""]} log))
+          (is (=? [{:level :warn, :message #"Could not keep workspace user mb__isolation__user_1 from logging in.*"}]
                   (messages))))))
     (testing "when the drops fail too, their error is thrown with the failure to block logins as suppressed"
       (let [batch-error     (java.sql.BatchUpdateException. "Batch entry 0 was aborted" "2BP01" 0 (int-array 0))
@@ -1715,9 +1715,9 @@
                            #(driver/init-workspace-isolation! :redshift {:id 1} unit-workspace))]
       (is (= {:status-code 409, :workspace/cleanup? false}
              (select-keys (ex-data error) [:status-code :workspace/cleanup?])))))
-  (doseq [[what sqlstate message check-table] [["schema" "42P06" "ERROR: schema \"mb__isolation_ws_1\" already exists"
+  (doseq [[what sqlstate message check-table] [["schema" "42P06" "ERROR: schema \"mb__isolation__ws_1\" already exists"
                                                 "FROM pg_namespace WHERE"]
-                                               ["user" "42710" "ERROR: user \"mb__isolation_user_1\" already exists"
+                                               ["user" "42710" "ERROR: user \"mb__isolation__user_1\" already exists"
                                                 "FROM pg_user WHERE"]]]
     (testing (str "a " what " created after the check fails CREATE with " sqlstate ", and init refuses: provisioning must not tear down")
       (let [batch-error         (doto (java.sql.BatchUpdateException. "Batch entry 0 was aborted" ^String sqlstate 0 (int-array 0))
@@ -1729,7 +1729,7 @@
             check-error         (:error (run-with-fake-jdbc
                                          (answer-with {check-table [{:?column? 1}]})
                                          #(driver/init-workspace-isolation! :redshift {:id 1} unit-workspace)))]
-        (is (some #{"CREATE SCHEMA \"mb__isolation_ws_1\""} (executed log)))
+        (is (some #{"CREATE SCHEMA \"mb__isolation__ws_1\""} (executed log)))
         (is (=? {:status-code 409, :workspace/cleanup? false} (ex-data error)))
         (testing "with the message and data of the check's 409, which give the recovery steps"
           (is (= (ex-message check-error) (ex-message error)))
@@ -1782,6 +1782,6 @@
                                #(driver/init-workspace-isolation! :redshift {:id 1} unit-workspace)
                                {:real-transaction? true
                                 :commit-error      commit-error})]
-      (is (some #{"CREATE SCHEMA \"mb__isolation_ws_1\""} (executed log)))
+      (is (some #{"CREATE SCHEMA \"mb__isolation__ws_1\""} (executed log)))
       (is (= commit-error error))
       (is (not (contains? (ex-data error) :workspace/cleanup?))))))

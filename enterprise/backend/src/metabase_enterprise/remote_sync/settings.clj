@@ -11,6 +11,7 @@
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase.app-db.core :as mdb]
    [metabase.collections.core :as collections]
+   [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -42,6 +43,74 @@
   :getter (fn []
             (if (= :folder (setting/get-value-of-type :keyword :git-sync-mode)) :folder :git))
   :audit :never)
+
+(defsetting database-transform-table-remapping-enabled
+  (deferred-tru
+   (str "Whether transforms that write to this database can run in worktrees, where they write to replacement tables "
+        "in the schema `database-transform-table-remapping-schema`. "
+        "Turning this off doesn''t delete existing replacement tables, and worktrees still read them."))
+  :type           :boolean
+  :default        false
+  :feature        :remote-sync
+  :driver-feature :schemas
+  :visibility     :authenticated
+  :export?        false
+  :database-local :only)
+
+(def ^:private max-table-remapping-schema-length
+  "The most characters that the name of a schema for replacement tables can have. PostgreSQL shortens a longer name."
+  63)
+
+(defn- check-table-remapping-schema
+  "Throws a 400 unless `schema` can be a schema for replacement tables: [[driver.u/isolation-schema-prefix]], then ASCII
+  letters, digits and underscores, with at most [[max-table-remapping-schema-length]] characters in all. Returns
+  `schema`."
+  [schema]
+  (when-not (and (string? schema)
+                 (re-matches (re-pattern (str driver.u/isolation-schema-prefix "\\w*")) schema))
+    (throw (ex-info (tru "The schema for replacement tables must start with {0}, followed by {1}."
+                         driver.u/isolation-schema-prefix
+                         (tru "letters, digits, or underscores"))
+                    {:status-code 400, :schema schema})))
+  (when (> (count schema) max-table-remapping-schema-length)
+    (throw (ex-info (tru "The schema for replacement tables can have at most {0} characters."
+                         max-table-remapping-schema-length)
+                    {:status-code 400, :schema schema})))
+  schema)
+
+(defsetting database-transform-table-remapping-schema
+  (deferred-tru
+   (str "The schema for new replacement tables in this database. Its name starts with `mb__isolation__`, and can go "
+        "on with letters, digits, and underscores, up to 63 characters in all. Syncs leave out such a schema, so its "
+        "tables are not listed. "
+        "The first transform run in a worktree that needs the schema creates it. "
+        "Changing this setting doesn''t affect existing replacement tables, which keep their schema."))
+  :type            :string
+  :default         driver.u/isolation-schema-prefix
+  :encryption      :no
+  :feature         :remote-sync
+  :driver-feature  :schemas
+  ;; a Database's settings are written with the Database, not with the setter, so this checks such a write
+  :enabled-for-db? (fn [database]
+                     (let [schema (get-in database [:settings :database-transform-table-remapping-schema])]
+                       (setting/custom-disabled-reasons!
+                        [(when (some? schema)
+                           (try
+                             (check-table-remapping-schema schema)
+                             nil
+                             (catch clojure.lang.ExceptionInfo e
+                               {:key     :table-remapping-schema-invalid
+                                :type    :error
+                                :message (ex-message e)})))])))
+  :getter          (fn []
+                     (check-table-remapping-schema
+                      (setting/get-value-of-type :string :database-transform-table-remapping-schema)))
+  :setter          (fn [schema]
+                     (setting/set-value-of-type! :string :database-transform-table-remapping-schema
+                                                 (some-> schema check-table-remapping-schema)))
+  :visibility      :authenticated
+  :export?         false
+  :database-local  :only)
 
 (defn repository
   "The repository of the saved remote sync settings, of the kind that [[git-sync-mode]] names. Creating it reaches no

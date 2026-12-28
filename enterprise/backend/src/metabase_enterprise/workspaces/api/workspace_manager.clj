@@ -184,7 +184,7 @@
   The response is the workspace with the new `input_schemas`, and `GET /:id/config` reflects them.
 
   An added schema must have tables that Metabase has synced from the database, as at create, and must not be a
-  workspace output schema (`mb__isolation_*`). A schema created since the last sync needs a sync first
+  workspace output schema (`mb__isolation__*`). A schema created since the last sync needs a sync first
   (`POST /api/database/:id/sync_schema`), and an empty schema cannot be added. Each schema in `add` is granted, and
   each in `remove` revoked, also when `input_schemas` already says so, so a repeat does no harm. A repeat of a remove
   that was applied is a 400 once its schema has no synced tables.

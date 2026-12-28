@@ -309,7 +309,7 @@
                  {:workspace_id     ws-id
                   :database_id      db-id
                   :database_details {}
-                  :output_namespace "mb__isolation_slug_7"
+                  :output_namespace "mb__isolation__slug_7"
                   :input_schemas    input-schemas
                   :status           :provisioned}]
     (->> (config/build-workspace-config ws-id) :config :databases
@@ -326,14 +326,14 @@
       (testing (pr-str schema-name)
         (let [patterns (built-schema-filter-patterns [schema-name])]
           (is (pattern-matches? patterns schema-name))
-          (doseq [other (cons "mb__isolation_slug_7" near-misses)]
+          (doseq [other (cons "mb__isolation__slug_7" near-misses)]
             (is (not (pattern-matches? patterns other))
                 (str "should not match " (pr-str other))))))))
   (testing "joined into one filter, the filter matches every input schema and no near-miss"
     (let [patterns (built-schema-filter-patterns (vec (keys schema-name->near-misses)))]
       (doseq [schema-name (keys schema-name->near-misses)]
         (is (pattern-matches? patterns schema-name) (pr-str schema-name)))
-      (doseq [other (cons "mb__isolation_slug_7"
+      (doseq [other (cons "mb__isolation__slug_7"
                           (remove (set (keys schema-name->near-misses))
                                   (mapcat val schema-name->near-misses)))]
         (is (not (pattern-matches? patterns other)) (str "should not match " (pr-str other)))))))

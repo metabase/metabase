@@ -950,7 +950,7 @@
                          :model/WorkspaceDatabase _ {:workspace_id     ws-id
                                                      :database_id      (mt/id)
                                                      :database_details {}
-                                                     :output_namespace (str "mb__isolation_" run-id)
+                                                     :output_namespace (str "mb__isolation__" run-id)
                                                      :input_schemas    [plus-schema dot-schema]
                                                      :status           :provisioned}]
             (let [child-details (->> (ws.config/build-workspace-config ws-id) :config :databases

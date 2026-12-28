@@ -66,7 +66,7 @@
           (is (= 1 (count dbs)))
           (let [[_db-name wsd] (first dbs)]
             (is (= ["public"] (:input_schemas wsd)))
-            (is (= {:schema "mb__isolation_44490_1933"} (:output wsd)))))))))
+            (is (= {:schema "mb__isolation__44490_1933"} (:output wsd)))))))))
 
 (deftest non-blank-string-spec-test
   (testing "::non-blank-string rejects nil, non-strings, and whitespace-only strings,
@@ -88,7 +88,7 @@
           (is (= "New workspace" workspace-name))
           (is (= 1 database-count))
           (testing "the settings hold the translated config; :name and :input_schemas are dropped"
-            (is (= {:databases {db-id "mb__isolation_44490_1933"}}
+            (is (= {:databases {db-id "mb__isolation__44490_1933"}}
                    (ws/instance-workspace)))))))))
 
 (deftest re-apply-replaces-the-settings-test
@@ -122,7 +122,7 @@
       (mt/with-temp [:model/Database {db-id :id} {:name "ws-test-db" :engine :postgres}]
         (advanced-config.file.workspace/apply-workspace-section!
          (workspace-section "ws-test-db"))
-        (is (= {:schema "mb__isolation_44490_1933"} (ws/db-workspace-namespace db-id)))))))
+        (is (= {:schema "mb__isolation__44490_1933"} (ws/db-workspace-namespace db-id)))))))
 
 (deftest db-workspace-namespace-returns-nil-when-no-load-test
   (testing "without a config.yml load, db-workspace-namespace returns nil — manager-side rows are not consulted"
@@ -179,7 +179,7 @@
             :config {:workspace (workspace-section "ws-test-db")}})
           (is (true? (ws/workspace-mode?))
               "the workspace section should have been applied")
-          (is (= {:schema "mb__isolation_44490_1933"}
+          (is (= {:schema "mb__isolation__44490_1933"}
                  (ws/db-workspace-namespace db-id))))))))
 
 (deftest workspaces-gate-is-scoped-to-workspace-section-test
@@ -246,12 +246,12 @@
                 :engine         :postgres
                 :details        {}
                 :input_schemas  ["public"]
-                :output         {:schema "mb__isolation_44490_1933"}}
+                :output         {:schema "mb__isolation__44490_1933"}}
    :redshift   {:db-name        "test-data (redshift)"
                 :engine         :redshift
                 :details        {}
                 :input_schemas  ["public"]
-                :output         {:schema "mb__isolation_44490_1933"}}
+                :output         {:schema "mb__isolation__44490_1933"}}
    :mysql      {:db-name        "test-data (mysql)"
                 :engine         :mysql
                 :details        {:db "prod_db"}
