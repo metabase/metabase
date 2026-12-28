@@ -58,22 +58,22 @@
   [{:keys [model]} :- adapter/ResolvedRef]
   (reasoning-model? model))
 
-(defn- thinking-only-model?
+(mu/defn- thinking-only-model? :- :boolean
   "Whether `model` always reasons, and so rejects `reasoning_effort \"none\"`.
 
   Mistral documents this for Large 4, whose lowest effort is `low`
   (https://docs.mistral.ai/inference/conversations/reasoning).
   For 5 Flash, OpenRouter's catalog lists reasoning as mandatory, with efforts `low`, `high` and `max`
   (https://openrouter.ai/api/v1/models)."
-  [model]
+  [model :- [:maybe :string]]
   (boolean (get-in supported-models [(str model) :thinking-only?])))
 
-(defn- supports-temperature?
+(mu/defn- supports-temperature? :- :boolean
   "Whether `model` accepts a `temperature`: true unless its [[supported-models]] row says otherwise.
 
   Mistral 5 Flash answers any value but 1.0 with a 400 (error 3051): \"temperature is controlled by reasoning_effort
   for this model; omit it or use 1.0.\" (https://github.com/langchain-ai/langchain/issues/42541)."
-  [model]
+  [model :- [:maybe :string]]
   (get-in supported-models [(str model) :temperature?] true))
 
 (defn- whitelisted-id

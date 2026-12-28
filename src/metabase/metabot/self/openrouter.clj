@@ -86,9 +86,11 @@
    ;; Max output: 65,536 tokens (`max_completion_tokens`, https://openrouter.ai/api/v1/models).
    "google/gemini-3.8-flash"         {:display-name "Gemini 3.8 Flash"        :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
    ;; Classified 2026-12-23 from the catalog: reasoning is `mandatory`, with efforts low, high and max.
+   ;; Metabot eval runs and title calls through OpenRouter passed with no 400s (without `temperature`).
    "mistralai/mistral-5-flash"       {:display-name "Mistral 5 Flash"         :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
    ;; Classified 2026-12-23. The catalog lists effort `none`, but Mistral documents that the model always reasons and
-   ;; rejects `none` (https://docs.mistral.ai/inference/conversations/reasoning).
+   ;; rejects `none` (https://docs.mistral.ai/inference/conversations/reasoning). Metabot eval runs and title calls
+   ;; through OpenRouter passed with no 400s (without `temperature`).
    "mistralai/mistral-large-4-0"     {:display-name "Mistral Large 4"         :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
    "mistralai/mistral-medium-3-5"    {:display-name "Mistral Medium 3.5"      :context-window  262144 :reasoning :renderable}
    ;; probed 2026-09-08: OpenRouter honors `reasoning {:enabled false}` for kimi-k3 even though the
