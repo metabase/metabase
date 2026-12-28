@@ -13,15 +13,24 @@
    [metabase.search.scoring :as search.scoring]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.sql Connection)
+   (org.mariadb.jdbc MariaDbConnection)
+   (org.mariadb.jdbc.util Options)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db))
 (use-fixtures :each (fn [thunk] (when (= :mysql (mdb/db-type)) (thunk))))
 
-(defn- index-documents! [documents]
-  (specialization/batch-upsert! (search.index/active-table)
-                                (map (comp #'search.index/document->entry #'search.ingestion/->document)
-                                     documents)))
+(defn- index-documents!
+  ([documents] (index-documents! nil documents))
+  ([conn documents]
+   (specialization/batch-upsert! conn
+                                 (search.index/active-table)
+                                 (map (comp #'search.index/document->entry #'search.ingestion/->document)
+                                      documents))))
 
 (deftest mysql-index-lifecycle-test
   (is (search.engine/supported-engine? :search.engine/appdb))
@@ -286,6 +295,59 @@
   (search.index/with-temp-index-table
     (index-documents! [{:model "card", :id 1, :name "Unviewed"}])
     (is (empty? (search.db/view-count-percentile-rows (search.index/active-table) 0.99)))))
+
+(defn- searchable-ids [title]
+  (into (sorted-set)
+        (map (comp parse-long :model_id))
+        (t2/query (specialization/base-query (search.index/active-table) title {} [:model_id]))))
+
+(defn- card-documents [title ids]
+  (map (fn [id] {:model "card", :id id, :name (str title " " id)}) ids))
+
+(deftest upserted-documents-stay-searchable-test
+  (doseq [[batch ids] {"new documents before existing ones" [1 3 2 4 5]
+                       "existing documents before new ones" [2 4 5 1 3]
+                       "only existing documents"            [2 4 5]}]
+    (testing batch
+      (search.index/with-temp-index-table
+        (index-documents! (card-documents "Before" [2 4 5]))
+        (index-documents! (card-documents "After" ids))
+        (is (= (set ids) (searchable-ids "After")))
+        (is (= #{} (searchable-ids "Before"))))))
+  (testing "existing documents whose text did not change"
+    (search.index/with-temp-index-table
+      (index-documents! (card-documents "Same" [2 4 5]))
+      (index-documents! (card-documents "Same" [1 2 3 4 5]))
+      (is (= #{1 2 3 4 5} (searchable-ids "Same"))))))
+
+(defn- do-with-rewritten-batches
+  "Call `thunk` with an app DB connection whose driver merges the inserts of a JDBC batch where it can, as the option
+  `rewriteBatchedStatements` in the connection string would."
+  [thunk]
+  (t2/with-connection [^Connection conn]
+    (let [^Options options (.get (doto (.getDeclaredField MariaDbConnection "options")
+                                   (.setAccessible true))
+                                 (.unwrap conn MariaDbConnection))]
+      (try
+        (set! (.-rewriteBatchedStatements options) true)
+        (thunk conn)
+        (finally
+          (set! (.-rewriteBatchedStatements options) false))))))
+
+(deftest upserted-documents-stay-searchable-with-rewritten-batches-test
+  (search.index/with-temp-index-table
+    (index-documents! (card-documents "Before" [2 4 5]))
+    (do-with-rewritten-batches #(index-documents! % (card-documents "After" [1 2 3 4 5])))
+    (is (= #{1 2 3 4 5} (searchable-ids "After")))))
+
+(deftest upsert-clears-columns-other-documents-set-test
+  (search.index/with-temp-index-table
+    (let [table (search.index/active-table)
+          entry (fn [id] (#'search.index/document->entry
+                          (#'search.ingestion/->document {:model "card", :id id, :name "Orders"})))]
+      (specialization/batch-upsert! table [(assoc (entry 1) :view_count 7) (assoc (entry 2) :view_count 7)])
+      (specialization/batch-upsert! table [(assoc (entry 1) :view_count 8) (dissoc (entry 2) :view_count)])
+      (is (= [8 nil] (map #(:view_count (search.db/index-row table "card" %)) ["1" "2"]))))))
 
 (deftest empty-upsert-test
   (mt/with-dynamic-fn-redefs [t2/query (fn [& _] (throw (ex-info "Unexpected query" {})))]
