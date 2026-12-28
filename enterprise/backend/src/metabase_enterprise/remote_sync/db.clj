@@ -11,6 +11,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [toucan2.core :as t2]))
 
 (mu/defn checkout-worktree-id :- [:maybe ms/PositiveInt]
@@ -269,3 +270,20 @@
                  (t2/exists? :model/RemoteSyncTableRemapping
                              {:where (table-name-clause :to_schema :to_table_name table-names)}))))
          (mdb/select-partitions table-names))))
+
+(mu/defn table-remapping-of-original :- [:maybe (ms/InstanceOf :model/RemoteSyncTableRemapping)]
+  "The RemoteSyncTableRemapping of the current worktree whose original is the table `table-name`, or nil."
+  [table-name :- ::remote-sync.schema/table-name]
+  (t2/select-one :model/RemoteSyncTableRemapping
+                 {:where (table-name-clause :from_schema :from_table_name [table-name])}))
+
+(mu/defn stored-table :- [:maybe ::warehouse-schema.schema/table]
+  "The stored Table of the warehouse table `table-name`, active or not, or nil."
+  [{database-id :database_id, :keys [schema], table-name :name} :- ::remote-sync.schema/table-name]
+  (mdb/with-default-worktree-scope
+    (t2/select-one :model/Table :db_id database-id :schema schema :name table-name)))
+
+(mu/defn database :- (ms/InstanceOf :model/Database)
+  "The Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select-one :model/Database :id database-id))

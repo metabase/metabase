@@ -4,6 +4,7 @@
    [metabase.remote-sync.db :as remote-sync.db]
    [metabase.remote-sync.spec :as remote-sync.spec]
    [metabase.remote-sync.synced :as remote-sync.synced]
+   [metabase.remote-sync.table-remapping :as remote-sync.table-remapping]
    [metabase.remote-sync.worktrees :as remote-sync.worktrees]
    [metabase.util.namespaces :as shared.ns]))
 
@@ -26,6 +27,10 @@
   synced-name
   transforms-synced?
   transforms-writable?]
+ [remote-sync.table-remapping
+  ensure-replacement!
+  replaced-table?
+  replacement-table]
  [remote-sync.worktrees
   delete-checkouts!
   ensure-built-ins!
