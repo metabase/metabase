@@ -550,10 +550,14 @@
                            (into [] (self.core/lite-aisdk-xf))
                            first
                            :arguments))]
-      (is (= {:query {"stages" [{"breakout" [[1]]}]}, :chart {"title" "T"}}
-             (arguments "{\"query\": {\"stages\": [{\"breakout\": [[1]]]}," " \"chart\": {\"title\": \"T\"}}")))
-      (testing "but not to an input that was cut off, or that lacks more than one"
-        (doseq [raw ["{\"query\": {\"stages\": [1, 2" "{\"query\": [[1, 2}"]]
+      (is (= {:query {"stages" [{"aggregation" [["count" {}]]}]}, :chart {"title" "T"}}
+             (arguments "{\"query\": {\"stages\": [{\"aggregation\": [[\"count\", {}]]]},"
+                        " \"chart\": {\"title\": \"T\"}}")))
+      (testing "but not to an input that was cut off, that lacks more than one, or that can have two meanings"
+        (doseq [raw ["{\"query\": {\"stages\": [1, 2"
+                     "{\"query\": [[1, 2}"
+                     (str "{\"query\": {\"stages\": [{\"filters\": [[\"or\", {}, [\"a\", {}, 1], [\"b\", {}, 2],"
+                          " [\"c\", {}, 3]]}]}}")]]
           (is (= {::self.core/raw-arguments raw} (arguments raw))))))))
 
 (deftest lite-aisdk-xf-test

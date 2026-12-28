@@ -438,8 +438,9 @@
     (get stop-reasons raw "other")))
 
 (defn- decode-tool-input
-  "Decode `raw`, the JSON that a model wrote as a tool's arguments. JSON that lacks one closing bracket is decoded with
-  that bracket added (see [[json-repair/add-missing-bracket]]). Throws for any other malformed JSON."
+  "Decode `raw`, the JSON that a model wrote as a tool's arguments. When the JSON of a notebook `query` lacks one closing
+  bracket, and it is certain where that goes, it is decoded with the bracket added (see
+  [[json-repair/add-missing-bracket]]). Throws for any other malformed JSON."
   [raw]
   (try
     (json/decode raw)
@@ -457,8 +458,9 @@
   `{\"query\":{\"stages\":[]}}` becomes `{:query {\"stages\" []}}`: only the top-level names are keywordized. Blank
   input (a call to a tool with no arguments) parses to nil. Anything else comes back as a sentinel map that
   [[unparsed-arguments]] describes and [[reject-unparsed-arguments!]] turns into an error for the model:
-  `{::raw-arguments raw}` for malformed JSON, and `{::non-object-arguments decoded}` for valid JSON that isn't an
-  object, e.g. `[\"orders\"]`. The keys are namespaced so they don't clash with a tool's argument names."
+  `{::raw-arguments raw}` for malformed JSON that [[decode-tool-input]] does not repair, and
+  `{::non-object-arguments decoded}` for valid JSON that isn't an object, e.g. `[\"orders\"]`. The keys are
+  namespaced so they don't clash with a tool's argument names."
   [chunks]
   (let [raw (->> (map :inputTextDelta chunks)
                  (str/join ""))]

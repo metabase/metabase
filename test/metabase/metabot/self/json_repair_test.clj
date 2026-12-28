@@ -1,31 +1,76 @@
 (ns metabase.metabot.self.json-repair-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [are deftest is testing]]
    [metabase.metabot.self.json-repair :as json-repair]))
 
+(defn- call-text
+  "The JSON text of tool arguments with a query whose one stage holds the text `clauses`."
+  [clauses]
+  (str "{\"query\": {\"stages\": [{" clauses "}]}, \"row_limit\": 5}"))
+
+(def ^:private field-a "[\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"]]")
+(def ^:private field-b "[\"field\", {}, [\"DB\", \"S\", \"T\", \"B\"]]")
+(def ^:private filter-a (str "[\"=\", {}, " field-a ", 1]"))
+(def ^:private filter-b (str "[\"=\", {}, " field-b ", 2]"))
+
+(defn- without-bracket-at
+  "`text` without its closing bracket at the marker `^`, and `text` itself, both without the marker."
+  [text]
+  (let [i (str/index-of text "^")]
+    [(str (subs text 0 i) (subs text (+ i 2))) (str (subs text 0 i) (subs text (inc i)))]))
+
 (deftest ^:parallel add-missing-bracket-test
-  (testing "the one closing bracket that a wrong closing bracket shows is missing is added before it"
-    (are [text repaired] (= repaired (json-repair/add-missing-bracket text))
-      "{\"a\": [1, 2}"                          "{\"a\": [1, 2]}"
-      "[{\"a\": 1]"                             "[{\"a\": 1}]"
-      "{\"q\": {\"s\": [{\"b\": [[1]]]}, \"c\": 1}" "{\"q\": {\"s\": [{\"b\": [[1]]}]}, \"c\": 1}"))
+  (testing "the bracket is added when only one place for it leaves a query that can be right"
+    (are [marked] (let [[text repaired] (without-bracket-at marked)]
+                    (= repaired (json-repair/add-missing-bracket text)))
+      ;; the `]` of a list of clauses, before the end of the stage
+      (call-text (str "\"order-by\": [[\"desc\", {}, " field-a "]^]"))
+      (call-text (str "\"breakout\": [" field-a ", " field-b "^]"))
+      (call-text (str "\"filters\": [" filter-a "^]"))
+      (call-text "\"aggregation\": [[\"count\", {}]^]")
+      ;; before another key of the stage
+      (call-text (str "\"order-by\": [[\"asc\", {}, " field-a "]^], \"limit\": 5"))
+      ;; the `]` of a clause in the list
+      (call-text (str "\"order-by\": [[\"desc\", {}, " field-a "^], [\"asc\", {}, " field-b "]]"))
+      ;; the `}` of the stage
+      (str "{\"query\": {\"stages\": [{\"filters\": [" filter-a "]^}]}, \"chart\": {\"title\": \"T\"}}")))
   (testing "brackets and quotes inside strings do not count"
-    (is (= "{\"a\": [\"]}\\\"[\"]}"
-           (json-repair/add-missing-bracket "{\"a\": [\"]}\\\"[\"}")))))
+    (let [[text repaired] (without-bracket-at (call-text "\"filters\": [[\"=\", {}, [\"field\", {}, \"]}\\\"[\"], \"[\"]^]"))]
+      (is (= repaired (json-repair/add-missing-bracket text))))))
+
+(deftest ^:parallel add-missing-bracket-refuses-ambiguous-query-test
+  (testing "a query that can have more than one meaning is left alone"
+    (are [clauses] (nil? (json-repair/add-missing-bracket (call-text clauses)))
+      ;; (A or B) and A, or A or B or A
+      (str "\"filters\": [[\"or\", {}, " filter-a ", " filter-b ", " filter-a "]")
+      (str "\"filters\": [[\"not\", {}, " filter-a "]")
+      ;; two filters, or a filter in a filter
+      (str "\"filters\": [[\"=\", {}, " field-a ", 1, " filter-b "]")
+      (str "\"aggregation\": [[\"sum\", {}, " field-a "]")
+      ;; the conditions of a join are not checked, so any other place for the bracket counts
+      (str "\"joins\": [{\"conditions\": [[\"=\", {}, " field-a ", " field-b "]}]")))
+  (testing "options that can also be the last item of a field are not taken for a second item of the clause around it"
+    (is (nil? (json-repair/add-missing-bracket
+               (call-text (str "\"filters\": [[\"=\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], {\"temporal-unit\": \"day\"}], "
+                               field-b "]")))))))
 
 (deftest ^:parallel add-missing-bracket-leaves-other-text-test
   (are [text] (nil? (json-repair/add-missing-bracket text))
     ;; balanced
-    "{\"a\": [1, 2]}"
+    (call-text (str "\"filters\": [" filter-a "]"))
     ""
     ;; cut off, as by the output token limit
-    "{\"a\": [1, 2"
-    "{\"a\": [1, 2]"
-    "{\"a\": [1}, \"b\": \"unfinis"
-    "{\"a\": [1}, \"b\": {"
+    "{\"query\": {\"stages\": [{\"limit\": 1"
+    "{\"query\": {\"stages\": [{\"limit\": 1}]}"
+    "{\"query\": {\"stages\": [{\"limit\": 1]}, \"b\": \"unfinis"
+    "{\"query\": {\"stages\": [{\"limit\": 1]}, \"b\": {"
+    ;; the `}` of `query` is missing, and no wrong bracket shows it: `chart` can also belong in `query`
+    "{\"query\": {\"stages\": [{\"source-table\": 1}], \"chart\": {\"title\": \"T\"}}"
     ;; more than one bracket is missing
-    "{\"a\": [[1, 2}"
-    "{\"a\": [1}, \"b\": [2}}"
+    (call-text (str "\"filters\": [" (subs filter-a 0 (dec (count filter-a)))))
     ;; one bracket too many
-    "{\"a\": 1}}"
-    "{\"a\": [1]]}"))
+    (str (call-text "\"limit\": 1") "}")
+    ;; no notebook query
+    "{\"ops\": [{\"card_ids\": [1, 2}]}"
+    "{\"query\": \"orders\", \"ids\": [1, 2}"))
