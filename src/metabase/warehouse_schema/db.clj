@@ -725,6 +725,11 @@
   [field-ids :- [:set ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select :model/Dimension :field_id [:in %]) field-ids))
 
+(mu/defn dimensions-by-entity-ids
+  "The Dimensions with `entity-ids`."
+  [entity-ids :- [:set :string]]
+  (app-db/select-batched #(t2/select :model/Dimension :entity_id [:in %]) entity-ids))
+
 (mu/defn external-remap-target-table-ids :- [:map-of ::lib.schema.id/table [:set ::lib.schema.id/table]]
   "The ids of the other Tables that a query of each of the Tables with `table-ids` joins to show the values of an
   externally remapped active Field through its foreign key, by Table id, leaving out Tables without any."

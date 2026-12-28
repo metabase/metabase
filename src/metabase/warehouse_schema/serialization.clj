@@ -3,7 +3,8 @@
   (:require
    [clojure.string :as str]
    [metabase.serialization.core :as serialization]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [metabase.warehouse-schema.db :as warehouse-schema.db]))
 
 (set! *warn-on-reflection* true)
 
@@ -47,6 +48,21 @@
   "The storage path of each of the Dimension `entities`, the one of its Field with a `___dimension` suffix."
   [entities _ctx]
   (field-paths-with-suffix entities "___dimension"))
+
+(defn find-moved-dimensions
+  "The load `items` of Dimensions, where one whose Field has no Dimension updates the stored Dimension with its entity
+  id, which the import then moves to that Field. A stored Dimension that another item updates is left to that item."
+  [items]
+  (let [updated-ids (into #{} (keep (comp :id :local)) items)
+        entity-ids  (into #{} (comp (remove :local) (keep (comp :entity_id :row))) items)
+        moved       (into {}
+                          (comp (remove (comp updated-ids :id))
+                                (map (juxt :entity_id identity)))
+                          (when (seq entity-ids)
+                            (warehouse-schema.db/dimensions-by-entity-ids entity-ids)))]
+    (mapv (fn [{:keys [row local] :as item}]
+            (assoc item :local (or local (get moved (:entity_id row)))))
+          items)))
 
 (defn field-values-storage-paths
   "The storage path of each of the FieldValues `entities`, the one of its Field with a `___fieldvalues` suffix."

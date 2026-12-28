@@ -61,6 +61,31 @@
                  :type                    :external}
                 (t2/select-one :model/Dimension :entity_id eid)))))))
 
+(deftest moved-dimension-load-test
+  (testing "a Dimension whose Field's name belongs to another Field since its export moves to that Field"
+    (let [field-of (fn [table-id field-name]
+                     {:table_id table-id :name field-name :base_type :type/Integer :database_type "INTEGER"})]
+      (mt/with-temp [:model/Database  {db-id :id}        {}
+                     :model/Table     {old-table-id :id} {:db_id db-id :schema "PUBLIC" :name "ORDERS"}
+                     :model/Field     {old-id :id}       (field-of old-table-id "STATUS")
+                     :model/Field     {old-shown-id :id} (field-of old-table-id "LABEL")
+                     :model/Dimension {:keys [id] :as dimension} {:field_id                old-id
+                                                                  :type                    :external
+                                                                  :name                    "Status"
+                                                                  :human_readable_field_id old-shown-id}]
+        (let [exported (into [] (serialization/export :model/Dimension [(t2/select-one :model/Dimension :id id)]))]
+          (t2/update! :model/Table :id old-table-id {:name "ORDERS_OLD"})
+          (mt/with-temp [:model/Table {new-table-id :id} {:db_id db-id :schema "PUBLIC" :name "ORDERS"}
+                         :model/Field {new-id :id}       (field-of new-table-id "STATUS")
+                         :model/Field {new-shown-id :id} (field-of new-table-id "LABEL")]
+            (serialization/load :model/Dimension exported)
+            (is (=? [{:id                      id
+                      :field_id                new-id
+                      :human_readable_field_id new-shown-id
+                      :name                    "Status"}]
+                    (t2/select :model/Dimension :entity_id (:entity_id dimension))))
+            (is (not (t2/exists? :model/Dimension :field_id old-id)))))))))
+
 (deftest import-databases-query-count-test
   (testing "importing a change to many Databases takes as many queries as to few, and keeps their workspace schema"
     (mt/with-model-cleanup [:model/Database]

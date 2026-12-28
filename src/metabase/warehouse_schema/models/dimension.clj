@@ -52,12 +52,9 @@
 
 (t2/define-before-update :model/Dimension
   [dimension]
-  (let [changes (t2/changes dimension)]
-    (when (contains? changes :field_id)
-      (throw (ex-info (tru "You cannot move a Dimension to another Field.") {:status-code 400})))
-    (when (some #(contains? changes %) [:type :human_readable_field_id])
-      (check-external-needs-field dimension))
-    dimension))
+  (when (some #(contains? (t2/changes dimension) %) [:type :human_readable_field_id])
+    (check-external-needs-field dimension))
+  dimension)
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
@@ -96,15 +93,18 @@
   "Throw a 400 unless every one of `updates`, the id of one of the `id->stored` Dimensions and its changes, satisfies
   this rule, the Databases read in one query:
 
-  - a new human-readable Field, a Field that exists, is a Field of the Database of the Dimension's Field"
+  - the human-readable Field of a Dimension that changes it or moves to another Field exists and is a Field of the
+    Database of the Dimension's Field"
   [updates id->stored]
   (check-human-readable-fields
-   (for [{:keys [id human_readable_field_id]} updates
-         :let  [dimension (id->stored id)]
-         :when (and dimension
-                    human_readable_field_id
-                    (not= human_readable_field_id (:human_readable_field_id dimension)))]
-     (assoc dimension :human_readable_field_id human_readable_field_id))))
+   (for [{:keys [id] :as changes} updates
+         :let  [stored  (id->stored id)
+                columns [:field_id :human_readable_field_id]
+                updated (merge stored (select-keys changes columns))]
+         :when (and stored
+                    (:human_readable_field_id updated)
+                    (not= (select-keys updated columns) (select-keys stored columns)))]
+     updated)))
 
 (defn- publish-dimension-updates!
   "Publish the update event of `updates` over the `id->stored` Dimensions, when any of them exists."
@@ -114,7 +114,7 @@
 
 (mu/defn update-dimensions! :- :nil
   "Apply `updates`, each the `:id` of a Dimension and the columns to change, in one transaction, publishing their update
-  event, refusing a new human-readable Field outside the Database of the Dimension's Field."
+  event, refusing a human-readable Field outside the Database of the Dimension's Field when either Field changes."
   [updates :- [:sequential ::warehouse-schema.schema/dimension.update]]
   (mdb/update-batched! :model/Dimension updates
                        {:before-update check-dimension-updates
@@ -150,6 +150,7 @@
    :parent              {:model :model/Field :key :field_id :import-only? true}
    :transform           {:human_readable_field_id serialization/field-transform
                          :field_id                warehouse-schema.serialization/dimension-field-id-transform}
+   :before-load         warehouse-schema.serialization/find-moved-dimensions
    :storage-paths       warehouse-schema.serialization/dimension-storage-paths
    :import-dependencies warehouse-schema.serialization/dimension-import-dependencies
    :insert!             create-dimensions!
