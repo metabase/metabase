@@ -241,7 +241,7 @@ describe("MetricsViewerPage > required filter", () => {
     expect(queryPrompts()).toHaveLength(0);
   });
 
-  it("adds the default value to a newer Measure, and no segment", async () => {
+  it("adds the default value to a newer Measure (no segment) and locks the pill", async () => {
     setupPage();
     await findChart();
 
@@ -250,6 +250,9 @@ describe("MetricsViewerPage > required filter", () => {
       expect(filters).toEqual([DEFAULT_FILTER]);
     }
     expect(getFilterPills()).toHaveLength(1);
+    expect(
+      within(getFilterPills()[0]).queryByRole("button", { name: "Remove" }),
+    ).not.toBeInTheDocument();
     expect(queryPrompts()).toHaveLength(0);
   });
 
@@ -342,49 +345,6 @@ describe("MetricsViewerPage > required filter", () => {
     expect(getRequiredFilterPills()).toHaveLength(0);
   });
 
-  it("closes an open required-filter picker when navigating through browser history", async () => {
-    const page = setupPage({
-      rule: { ...RULE, required_filter_default: null },
-    });
-    await findPrompt();
-
-    await click(getRequiredFilterPills()[0]);
-    await pickPrevious30Days();
-    await findChart();
-
-    await navigate("back", page);
-    await findPrompt();
-    expect(getRequiredFilterPills()[0]).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-
-    await click(getRequiredFilterPills()[0]);
-    expect(getRequiredFilterPills()[0]).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-
-    await navigate("forward", page);
-    await findChart();
-    await navigate("back", page);
-    await findPrompt();
-    expect(getRequiredFilterPills()[0]).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-  });
-
-  it("locks the sole required filter pill so it cannot be removed", async () => {
-    setupPage();
-    await findChart();
-
-    expect(getFilterPills()).toHaveLength(1);
-    expect(
-      within(getFilterPills()[0]).queryByRole("button", { name: "Remove" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("allows removing a filter on an older exempt Measure", async () => {
     const table = createOrdersTable(RULE);
     setupTableQueryMetadataEndpoint(table);
@@ -473,7 +433,7 @@ describe("MetricsViewerPage > required filter", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("navigates back to the prompt and forward to the locked filter pill in browser history", async () => {
+  it("navigates back and forward in browser history and closes an open required-filter picker", async () => {
     const page = setupPage({
       rule: { ...RULE, required_filter_default: null },
     });
@@ -492,12 +452,29 @@ describe("MetricsViewerPage > required filter", () => {
     await navigate("back", page);
     expect(await findPrompt()).toBeInTheDocument();
     expect(getFilterPills()).toHaveLength(0);
+    expect(getRequiredFilterPills()[0]).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
     expect(page.router.location.hash).toBe(hashWithoutFilter);
+
+    await click(getRequiredFilterPills()[0]);
+    expect(getRequiredFilterPills()[0]).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
 
     await navigate("forward", page);
     await findChart();
     expect(getFilterPills()).toHaveLength(1);
     expect(page.router.location.hash).toBe(hashWithFilter);
+
+    await navigate("back", page);
+    await findPrompt();
+    expect(getRequiredFilterPills()[0]).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("keeps a changed default value, with no second filter after reload", async () => {

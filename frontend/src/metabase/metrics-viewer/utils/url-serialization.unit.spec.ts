@@ -1348,58 +1348,42 @@ describe("url-serialization > filters that a definition starts with", () => {
     value,
   ];
 
-  it("writes an empty list when the filters were removed", () => {
-    expect(serialize(filtered, unfiltered)).toEqual([
-      { type: "metric", id: 1, filters: [] },
-      expect.objectContaining({
-        tokens: [{ type: "metric", sourceId: "metric:1", filters: [] }],
-      }),
-    ]);
-  });
-
-  it("writes no list when the definition has no filter to remove", () => {
+  it("round-trips an explicit empty filter list only when starting filters were removed", () => {
     expect(serialize(unfiltered, unfiltered)).toEqual([
       { type: "metric", id: 1 },
       expect.objectContaining({
         tokens: [{ type: "metric", sourceId: "metric:1" }],
       }),
     ]);
-  });
 
-  it("keeps the empty list through the URL", () => {
-    const state = createPageState();
-    const serialized: SerializedMetricsViewerPageState = {
-      ...stateToSerializedState(state),
-      formulaEntities: serialize(filtered, unfiltered),
-    };
-
-    const decoded = decodeState(encodeStateOrThrow(serialized));
-
-    expect(decoded.formulaEntities).toMatchObject([
-      { filters: [] },
-      { tokens: [{ filters: [] }] },
+    const removedEntities = serialize(filtered, unfiltered);
+    expect(removedEntities).toEqual([
+      { type: "metric", id: 1, filters: [] },
+      expect.objectContaining({
+        tokens: [{ type: "metric", sourceId: "metric:1", filters: [] }],
+      }),
     ]);
+
+    const serialized: SerializedMetricsViewerPageState = {
+      ...stateToSerializedState(createPageState()),
+      formulaEntities: removedEntities,
+    };
+    const decoded = decodeState(encodeStateOrThrow(serialized));
     expect(deserializeFormulaEntities(decoded)).toMatchObject([
       { serializedDefinitionInfo: { filters: [] } },
       { tokens: [{ serializedDefinitionInfo: { filters: [] } }] },
     ]);
-  });
-
-  it("replaces the filters of the definition with the serialized ones", () => {
-    expect(
-      applied(filtered, { filters: [serializedFilter("Widget")] }),
-    ).toEqual([clause("Widget")]);
-  });
-
-  it("removes the filters of the definition for an empty list", () => {
     expect(applied(filtered, { filters: [] })).toBeUndefined();
   });
 
-  it("keeps the filters of the definition when none are serialized", () => {
+  it("replaces starting filters when serialized filters exist and keeps them when omitted", () => {
+    expect(
+      applied(filtered, { filters: [serializedFilter("Widget")] }),
+    ).toEqual([clause("Widget")]);
     expect(applied(filtered, {})).toEqual([clause("Gadget")]);
   });
 
-  it("keeps a segment filter of the definition", () => {
+  it("preserves segment filters when replacing non-segment filters", () => {
     const provider = LibMetric.metadataProvider(metadata);
     const measure = LibMetric.fromMeasureMetadata(
       provider,
