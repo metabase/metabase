@@ -27,6 +27,16 @@
           (testing "a query whose embedding is beyond the cosine cutoff is not-matching"
             (is (=? {:type :not-matching :details {:max-cosine-distance 0.7 :distance number?}}
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz") "card" card-id))))
+          (testing "the index's embedding model decides whether a hit at a distance between 0.7 and 0.8 is dropped"
+            (semantic.tu/with-mock-embeddings {"canine" [1.437 0.125 3.581 1.389]}
+              (are [expected model-name] (=? {:type expected, :details {:distance #(< 0.7 % 0.8)}}
+                                             (semantic.index/diagnose-row
+                                              (semantic.env/get-pgvector-datasource!)
+                                              (assoc semantic.tu/mock-index :embedding-model
+                                                     (semantic.tu/resolved-mock-embedding-model :model-name model-name))
+                                              (assoc all :search-string "canine") "card" card-id))
+                :not-matching "model"
+                :candidate    "Snowflake/snowflake-arctic-embed-l-v2.0")))
           (testing "excluded by a structural filter, attributed to the specific filter"
             (is (=? {:type :filtered :details {:excluded-by :models}}
                     (diagnose-row! {:models ["dashboard"] :search-string "puppy"} "card" card-id))))

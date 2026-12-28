@@ -735,27 +735,43 @@
 
 (register-built-in-providers!)
 
-;;;; Query prefixes for asymmetric retrieval models
+;;;; Query prefixes and distance cutoffs of embedding-model families
 
-(def ^:private model-family-query-prefixes
-  "Query prefixes for embedding-model families trained for asymmetric retrieval.
-  These models expect search queries — but not the indexed documents — to carry a fixed prefix.
+(def ^:private default-max-cosine-distance 0.7)
+
+(def ^:private model-families
+  "Embedding-model families trained for asymmetric retrieval.
+  These models expect search queries — but not the indexed documents — to carry the fixed `:query-prefix`.
+  A family's `:max-cosine-distance` replaces [[default-max-cosine-distance]].
   First match wins, so keep more specific patterns first."
   ;; Arctic Embed moved to the short "query: " prefix at v2.0. Everything earlier expects the original
   ;; longer instruction: v1 (xs, s, m, m-long, l) and v1.5 alike, including the bundled xs model.
   ;; Keep patterns narrow: a false positive is unfixable without a code change, since the
   ;; `ee-embedding-query-prefix` setting can only replace a matched prefix, never suppress it.
   ;; Hence the leading anchor, so an unrelated model that merely contains the family name is left alone.
-  [[#"(?i)(?:^|/)snowflake-arctic-embed-\w+-v[2-9]" "query: "]
-   [#"(?i)(?:^|/)snowflake-arctic-embed(?:-|$)"     "Represent this sentence for searching relevant passages: "]])
+  ;; With its prefix, v2.0 puts relevant documents farther from a query, and a cutoff of 0.7 drops many of them.
+  ;; Set a cutoff for another family only after measuring it.
+  [{:pattern             #"(?i)(?:^|/)snowflake-arctic-embed-\w+-v2(?!\d)"
+    :query-prefix        "query: "
+    :max-cosine-distance 0.8}
+   {:pattern      #"(?i)(?:^|/)snowflake-arctic-embed-\w+-v[2-9]"
+    :query-prefix "query: "}
+   {:pattern      #"(?i)(?:^|/)snowflake-arctic-embed(?:-|$)"
+    :query-prefix "Represent this sentence for searching relevant passages: "}])
+
+(defn- model-family
+  [model-name]
+  (when model-name
+    (some #(when (re-find (:pattern %) model-name) %) model-families)))
 
 (defn- default-query-prefix
   [model-name]
-  (when model-name
-    (some (fn [[pattern prefix]]
-            (when (re-find pattern model-name)
-              prefix))
-          model-family-query-prefixes)))
+  (:query-prefix (model-family model-name)))
+
+(defn max-cosine-distance
+  "The cosine distance from a query past which a document embedded by `embedding-model` counts as irrelevant."
+  [embedding-model]
+  (:max-cosine-distance (model-family (:model-name embedding-model)) default-max-cosine-distance))
 
 (defn prefix-search-query
   "Prepend the query prefix expected by `embedding-model` to `search-string`.
