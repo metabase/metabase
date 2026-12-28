@@ -444,7 +444,8 @@
   (try
     (json/decode raw)
     (catch Exception e
-      ;; Some models lose count of the brackets in a deeply nested argument, and asking them again costs a model call.
+      ;; For Qwen, which often leaves out one closing bracket in a deeply nested argument. Asking it again costs a model
+      ;; call, and it can make the same mistake again.
       (if-let [repaired (json-repair/add-missing-bracket raw)]
         (u/prog1 (json/decode repaired)
           (log/info "Added a missing closing bracket to tool arguments" {:raw-len (count raw)}))
