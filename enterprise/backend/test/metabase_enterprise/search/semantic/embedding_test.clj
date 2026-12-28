@@ -130,6 +130,16 @@
           (is (= (zipmap model-names (repeat "search_query: hello"))
                  (prefix-all model-names))))))))
 
+(deftest ^:parallel max-cosine-distance-test
+  (testing "only Arctic Embed v2 has a cutoff of its own"
+    (are [expected model-name] (= expected (embedding/max-cosine-distance {:model-name model-name}))
+      0.8 "Snowflake/snowflake-arctic-embed-l-v2.0"
+      0.8 "Snowflake/snowflake-arctic-embed-m-v2.0"
+      0.7 "Snowflake/snowflake-arctic-embed-m-v1.5"
+      0.7 "Snowflake/snowflake-arctic-embed-xs"
+      0.7 "text-embedding-3-small"
+      0.7 nil)))
+
 (deftest test-openai-provider-validation
   (testing "OpenAIProvider throws when the connection it names is not a usable OpenAI connection"
     (let [embedding-model {:provider "openai"
