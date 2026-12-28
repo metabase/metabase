@@ -29,6 +29,7 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
+import { parseValues } from "./parse-values";
 import { findPartStep, getInputs, isTextDraft, readDraft } from "./read";
 import type { ColumnPart, OperatorPart } from "./types";
 
@@ -220,6 +221,42 @@ describe("draft", () => {
         clipboardData: { getData: () => "ta" },
       });
       expect(findDraft(editor)).toEqual({ pos: 1, text: "sta" });
+    });
+
+    const pastePlainText = (editor: Editor, text: string) =>
+      fireEvent.paste(editor.view.dom, {
+        clipboardData: {
+          getData: (format: string) => (format === "text/plain" ? text : ""),
+        },
+      });
+
+    it("pastes lines into a draft input as comma-separated values", () => {
+      const { editor, read, inputs } = setupPillDraft(LIST, []);
+      pastePlainText(editor, "Widget\r\n Gizmo \n\nGadget\n");
+      expect(read().texts).toEqual(["Widget, Gizmo, Gadget"]);
+      expect(editor.state.selection.from).toBe(inputs()[0].to);
+    });
+
+    it("puts pasted lines in place of the selected text of an input", () => {
+      const { editor, read, inputs } = setupPillDraft(LIST, []);
+      type(editor, "abc");
+      const [input] = inputs();
+      editor.commands.setTextSelection({ from: input.from + 1, to: input.to });
+      pastePlainText(editor, "x\ny");
+      expect(read().texts).toEqual(["ax, y"]);
+    });
+
+    it("keeps a pasted line with a comma as one value", () => {
+      const { editor, read } = setupPillDraft(LIST, []);
+      pastePlainText(editor, "foo\nbar\nHope, Bob");
+      expect(read().texts).toEqual(['foo, bar, "Hope, Bob"']);
+      expect(parseValues(read().texts[0])).toEqual(["foo", "bar", "Hope, Bob"]);
+    });
+
+    it("pastes lines into the text of a draft with no parts yet", () => {
+      const { editor } = createWithDraft([A], 1, "s");
+      pastePlainText(editor, "a\nb");
+      expect(findDraft(editor)).toEqual({ pos: 1, text: "sa, b" });
     });
   });
 
