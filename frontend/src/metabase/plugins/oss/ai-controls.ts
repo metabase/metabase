@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 import { definePluginSlot } from "../slot";
 
@@ -7,6 +7,7 @@ export type AiControlsPlugin = {
   getAiControlsRoutes: () => ReactNode;
   getMcpToolsAccessRoutes: () => ReactNode;
   getAiControlsNavItems: () => ReactNode;
+  TenantModelsTab: ComponentType | null;
 };
 
 const getDefaultPluginAiControls = (): AiControlsPlugin => ({
@@ -14,6 +15,7 @@ const getDefaultPluginAiControls = (): AiControlsPlugin => ({
   getAiControlsRoutes: () => null,
   getMcpToolsAccessRoutes: () => null,
   getAiControlsNavItems: () => null,
+  TenantModelsTab: null,
 });
 
 export const PLUGIN_AI_CONTROLS = definePluginSlot(getDefaultPluginAiControls);
