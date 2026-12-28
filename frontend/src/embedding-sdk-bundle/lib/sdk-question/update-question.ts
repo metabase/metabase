@@ -7,6 +7,7 @@ import {
   computeQuestionPivotTable,
   getAdHocQuestionWithVizSettings,
 } from "metabase/query_builder";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import type { Dispatch, GetState } from "metabase/redux/store";
 import { createRawSeries } from "metabase/viz-core";
@@ -70,7 +71,17 @@ export const updateQuestionSdk =
       shouldStartAdHocQuestion,
     });
 
-    if (!isGuestEmbed && !nextQuestion.canAutoRun()) {
+    // With no earlier results, a just unblocked question would load forever.
+    const clearsRequiredFilterViolation =
+      getRequiredFilterState(previousQuestion, originalQuestion).violation !=
+        null &&
+      getRequiredFilterState(nextQuestion, originalQuestion).violation == null;
+
+    if (
+      !isGuestEmbed &&
+      !nextQuestion.canAutoRun() &&
+      !clearsRequiredFilterViolation
+    ) {
       shouldRunQueryOnQuestionChange = false;
     }
 
