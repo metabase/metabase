@@ -115,9 +115,9 @@
   (name (:name env-var)))
 
 (defn- format-export
-  "Whether the variable is exported in serialization settings."
+  "The name a serialization export gives the variable's setting, or nil when an export can't contain it."
   [env-var]
-  (when (true? (:export? env-var))
+  (when (setting/exportable? env-var)
     (str (md/link "Exported as" "../installation-and-operation/serialization.md")
          ": " (md/code (config-file-name env-var)) ".")))
 

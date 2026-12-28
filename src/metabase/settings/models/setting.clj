@@ -1483,8 +1483,9 @@
 
   ###### `:export?`
 
-  Whether this Setting is included when producing a serializing settings export, and whether an import sets it.
+  Whether this Setting is included in the `settings.yaml` of a serialization export, and whether an import sets it.
   See [[unexportable-reason]] for the other conditions.
+  It does not apply to Database-local values, which are exported with their Database.
 
   ###### `:getter`
 

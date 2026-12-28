@@ -3,6 +3,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
    [metabase-enterprise.serialization.v2.load :as serdes.load]
+   [metabase-enterprise.workspaces.settings]
+   [metabase.channel.settings :as channel.settings]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.test :as mt]))
 
@@ -41,6 +43,15 @@
               (is (= before (smtp-settings))))
             (testing "the other settings still import"
               (is (= "After" (setting/get :site-name))))))))))
+
+(deftest import-never-sets-protected-settings-test
+  ;; changing the mail server would send the stored password to it, and turning workspaces off can delete table remappings
+  (testing "an archive can't change the mail server or workspaces"
+    (doseq [setting-key (concat [:workspaces-enabled]
+                                (keys channel.settings/smtp-setting-keys)
+                                (keys channel.settings/smtp-override-setting-keys))]
+      (is (some? (setting/unexportable-reason setting-key))
+          (str setting-key " must not be marked :export? true")))))
 
 (deftest import-sets-only-exported-settings-test
   (mt/with-premium-features #{:metabase-ai-managed}
