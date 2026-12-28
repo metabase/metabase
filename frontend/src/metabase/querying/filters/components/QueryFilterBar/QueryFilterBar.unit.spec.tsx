@@ -34,7 +34,11 @@ import { selectMetadataProvider } from "metabase/metadata-store";
 import type { State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { DEFAULT_TEST_QUERY, columnFinder } from "metabase-lib/test-helpers";
+import {
+  DEFAULT_TEST_QUERY,
+  SAMPLE_PROVIDER,
+  columnFinder,
+} from "metabase-lib/test-helpers";
 import type {
   Database,
   Dataset,
@@ -426,6 +430,36 @@ describe("QueryFilterBar", () => {
     expect(getFilterNames(getNewQuery(), 1)).toEqual([
       "Count is greater than 5",
     ]);
+  });
+
+  it("adds a filter on a column of the next stage from its filter picker", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [
+            { type: "column", name: "LATITUDE", sourceFieldId: ORDERS.USER_ID },
+          ],
+        },
+      ],
+    });
+    const { getNewQuery } = await setup({ query });
+    await focusBar();
+
+    await typeText("latitude");
+    const [, nextStageOption] = screen.getAllByRole("option", {
+      name: /Latitude$/,
+    });
+    await userEvent.click(nextStageOption);
+    const picker = screen.getByTestId("coordinate-filter-picker");
+    await userEvent.type(within(picker).getByPlaceholderText("Min"), "10");
+    await userEvent.click(
+      within(picker).getByRole("button", { name: "Add filter" }),
+    );
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual([]);
+    expect(getFilterNames(getNewQuery(), 1)).toHaveLength(1);
   });
 
   it("opens the filter picker with the edited filter", async () => {
@@ -2154,5 +2188,48 @@ describe("QueryFilterBar", () => {
         },
       );
     });
+  });
+
+  it("replaces a filter of an OR group with a custom expression from its column list", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const query = createQuery();
+    const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+    const greaterThan = (table: string, column: string, value: number) =>
+      Lib.numberFilterClause({
+        operator: ">",
+        column: findColumn(table, column),
+        values: [value],
+      });
+    const queryWithFilters = [
+      greaterThan("ORDERS", "TOTAL", 5),
+      Lib.expressionClause("or", [
+        greaterThan("ORDERS", "TAX", 1),
+        greaterThan("ORDERS", "DISCOUNT", 2),
+      ]),
+    ].reduce((query, filter) => Lib.filter(query, 0, filter), query);
+    const { getNewQuery } = await setup({ query: queryWithFilters });
+
+    await userEvent.click(
+      within(screen.getAllByTestId("filter-pill")[2]).getByText("Discount"),
+    );
+    await userEvent.click(await screen.findByText("Custom expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).toHaveTextContent("[Discount] > 2"));
+    await userEvent.clear(input);
+    await userEvent.type(input, "[[Discount] > 3");
+    await userEvent.tab();
+    const button = screen.getByRole("button", { name: "Update" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual([
+      "Total is greater than 5",
+      "Tax is greater than 1 or Discount is greater than 3",
+    ]);
+    expect(trackSimpleEvent.mock.calls.map(([{ event }]) => event)).toEqual([
+      "filter_bar_filter_edited",
+    ]);
   });
 });
