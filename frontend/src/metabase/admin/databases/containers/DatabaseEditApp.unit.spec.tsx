@@ -76,9 +76,14 @@ const setup = ({
   setupListTransformsEndpoint([]);
   // The backend leaves a setting out when the token lacks its feature.
   fetchMock.get(`path:/api/database/${database.id}/settings-available`, {
-    settings: tokenFeatures.workspaces
-      ? { "database-enable-workspaces": { enabled: true } }
-      : {},
+    settings: {
+      ...(tokenFeatures.workspaces && {
+        "database-enable-workspaces": { enabled: true },
+      }),
+      ...(tokenFeatures.remote_sync && {
+        "database-transform-table-remapping-enabled": { enabled: true },
+      }),
+    },
   });
 
   const settings = mockSettings({
@@ -87,6 +92,7 @@ const setup = ({
   if (hasEnterprisePlugins) {
     setupEnterpriseOnlyPlugin("database_routing");
     setupEnterpriseOnlyPlugin("workspaces");
+    setupEnterpriseOnlyPlugin("remote_sync");
   }
 
   renderDatabaseEditApp(database.id, settings, isAdmin);
@@ -219,6 +225,21 @@ describe("DatabaseEditApp", () => {
         screen.queryByTestId("workspace-database-section"),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("shows the table remapping section when the token has remote sync", async () => {
+    setup({
+      database: createMockDatabase({
+        "can-manage": true,
+        features: ["transforms/table"],
+      }),
+      hasEnterprisePlugins: true,
+      tokenFeatures: { remote_sync: true },
+    });
+
+    expect(
+      await screen.findByTestId("table-remapping-database-section"),
+    ).toBeInTheDocument();
   });
 
   describe("database routing", () => {

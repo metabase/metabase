@@ -18,6 +18,7 @@ import { usePageTitle } from "metabase/hooks/use-page-title";
 import {
   PLUGIN_DATABASE_REPLICATION,
   PLUGIN_DB_ROUTING,
+  PLUGIN_REMOTE_SYNC,
   PLUGIN_TABLE_EDITING,
   PLUGIN_WORKSPACES,
   PLUGIN_WRITABLE_CONNECTION,
@@ -145,6 +146,13 @@ function DatabaseEditAppInner({
                       />
 
                       <PLUGIN_WORKSPACES.WorkspaceDatabaseSection
+                        database={database}
+                        settingsAvailable={settingsAvailable?.settings}
+                        updateDatabase={updateDatabase}
+                      />
+
+                      <PLUGIN_REMOTE_SYNC.DatabaseSection
+                        key={database.id}
                         database={database}
                         settingsAvailable={settingsAvailable?.settings}
                         updateDatabase={updateDatabase}

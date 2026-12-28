@@ -12,6 +12,8 @@ export type DatabaseSettings = {
   [key: string]: any;
   "database-enable-actions"?: boolean;
   "database-enable-workspaces"?: boolean;
+  "database-transform-table-remapping-enabled"?: boolean;
+  "database-transform-table-remapping-schema"?: string | null;
 };
 
 export type DatabaseFeature =

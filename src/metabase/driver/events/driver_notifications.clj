@@ -2,7 +2,6 @@
   "Notifies drivers, through `metabase.driver/notify-database-updated`, that the details of a Database changed or that
   it was deleted, which the SQL JDBC driver uses to close connection pools."
   (:require
-   [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -16,11 +15,15 @@
 
 (defn- connection-state
   "What of `database` the resources of its driver depend on, which leaves out the settings that do not change what
-  they serve (metabase#27877), the schema a workspace writes to being read at the use of the Database."
+  they serve (metabase#27877). The settings of workspaces and of table remapping are read at the use of the
+  Database."
   [database]
   (-> (perf/select-keys database [:engine :details :settings])
-      (cond-> (map? (:settings database)) (-> (m/dissoc-in [:settings :database-enable-actions])
-                                              (m/dissoc-in [:settings :database-workspace-schema])))
+      (cond-> (map? (:settings database)) (update :settings dissoc
+                                                  :database-enable-actions
+                                                  :database-workspace-schema
+                                                  :database-transform-table-remapping-enabled
+                                                  :database-transform-table-remapping-schema))
       (update :settings perf/not-empty)))
 
 (methodical/defmethod events/publish-event! ::event

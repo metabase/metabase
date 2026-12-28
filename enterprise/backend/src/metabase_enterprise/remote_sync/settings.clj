@@ -43,6 +43,26 @@
             (if (= :folder (setting/get-value-of-type :keyword :git-sync-mode)) :folder :git))
   :audit :never)
 
+(defsetting database-transform-table-remapping-enabled
+  (deferred-tru "Whether transforms that write to this database can run in worktrees, where they write to replacement tables. This also needs a schema in `database-transform-table-remapping-schema`. Turning this off doesn''t delete existing replacement tables, and worktrees still read them.")
+  :type           :boolean
+  :default        false
+  :feature        :remote-sync
+  :driver-feature :schemas
+  :visibility     :authenticated
+  :export?        false
+  :database-local :only)
+
+(defsetting database-transform-table-remapping-schema
+  (deferred-tru "The schema for new replacement tables in this database. The first transform run in a worktree that needs the schema creates it. Changing this setting doesn''t affect existing replacement tables, which keep their schema.")
+  :type           :string
+  :encryption     :no
+  :feature        :remote-sync
+  :driver-feature :schemas
+  :visibility     :authenticated
+  :export?        false
+  :database-local :only)
+
 (defn repository
   "The repository of the saved remote sync settings, of the kind that [[git-sync-mode]] names. Creating it reaches no
   remote and no folder. The caller must close it."
