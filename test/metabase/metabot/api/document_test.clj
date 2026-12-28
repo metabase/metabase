@@ -235,7 +235,7 @@
   (testing (str "the model finds a source with a search in the Metabot's collection, not with a list of every source "
                 "(BOT-2560)")
     (let [mp (mt/metadata-provider)]
-      (search.tu/with-legacy-search
+      (search.tu/with-appdb-search-if-available-without-fallback
         (mt/with-temp [:model/Collection {c-id :id} {:name "Document bot scope"}
                        :model/Collection {other-id :id} {:name "Document bot elsewhere"}
                        :model/Card model-a {:type          :model
@@ -251,6 +251,7 @@
                                             :name          "Orders elsewhere"
                                             :collection_id other-id
                                             :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :orders)))}]
+          (search.tu/sync-reindex!)
           (mt/with-temp-vals-in-db :model/Metabot (:id (metabot.config/resolve-metabot nil)) {:collection_id c-id}
             (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
                                                llm-metabot-provider test-provider]
