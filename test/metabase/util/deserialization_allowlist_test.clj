@@ -187,7 +187,7 @@
                         (if (dal/refusal? e) [:refused (dal/refused-class-name e)] :jvm-filter))))
           cases   (fn []
                     {:allowed    (read-it {:k [1 2]})
-                     :array-list (read-it {:k (doto (java.util.ArrayList.) (.add 1) (.add 2))})
+                     :array-list (read-it {:k (doto (java.util.ArrayList.) (.add 1))})
                      ;; above the filter's limit of 40, which leaves room for Clojure's arrays of 32
                      :long-array (read-it {:k (int-array 50)})
                      :unlisted   (read-it {:k (java.awt.Point. 1 2)})})]

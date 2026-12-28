@@ -1027,8 +1027,7 @@
     (mt/with-dynamic-fn-redefs [dal/jvm-serial-filter (constantly (java.io.ObjectInputFilter$Config/createFilter
                                                                    "!java.util.ArrayList"))]
       (is (= :maybe-readable
-             (:verdict (#'task.impl/read-trigger-job-data
-                        (serialize-job-data {"l" (doto (java.util.ArrayList.) (.add 1))}))))))))
+             (:verdict (#'task.impl/read-trigger-job-data (serialize-job-data {"l" (java.util.ArrayList.)}))))))))
 
 (defn- fake-trigger-rows
   "`mdb/reducible-quartz-trigger-job-data` rows for `specs`, each `[trigger-name group state job-data]`."
