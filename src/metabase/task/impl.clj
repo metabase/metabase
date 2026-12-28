@@ -37,7 +37,7 @@
   (:import
    (java.io InvalidClassException)
    (java.sql SQLException)
-   (java.util Map)
+   (java.util List Map)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
                JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
                TriggerListener)))
@@ -308,6 +308,30 @@
               (.addSuppressed e shutdown-error))))
         (throw e)))))
 
+(defn- copy-listeners!
+  "Add the job and trigger listeners of the scheduler `from` to `to`, replacing any of the same name."
+  [^Scheduler from ^Scheduler to]
+  (let [from (.getListenerManager from)
+        to   (.getListenerManager to)]
+    (doseq [^JobListener listener (.getJobListeners from)]
+      (.addJobListener to listener ^List (vec (.getJobListenerMatchers from (.getName listener)))))
+    (doseq [^TriggerListener listener (.getTriggerListeners from)]
+      (.addTriggerListener to listener ^List (vec (.getTriggerListenerMatchers from (.getName listener)))))))
+
+(defn- resume-scheduler
+  "A new scheduler in place of `stopped`, with its listeners, and running if `stopped` had been started.
+  Defines no task and repairs no job, since the app DB has what the stopped scheduler left in it."
+  ^Scheduler [^Scheduler stopped _settings]
+  (let [resumed (new-scheduler)]
+    (try
+      (copy-listeners! stopped resumed)
+      (when (.getRunningSince (.getMetaData stopped))
+        (qs/start resumed))
+      resumed
+      (catch Throwable e
+        (qs/shutdown resumed)
+        (throw e)))))
+
 (defonce ^:private ^{:doc "Held for the whole of [[init-scheduler!]]."} init-lock (Object.))
 
 (defn init-scheduler!
@@ -322,7 +346,10 @@
   ;; The lock also covers the steps after the start: the start publishes the scheduler, and a caller that found it
   ;; before they finish could start Quartz with jobs not yet cleaned up and tasks not yet defined.
   (locking init-lock
-    (let [[started-scheduler started?] (system/start! scheduler-component new-scheduler #(shut-down-scheduler! %))]
+    (let [[started-scheduler started?] (system/start! scheduler-component
+                                                       new-scheduler
+                                                       #(shut-down-scheduler! %)
+                                                       {:resume resume-scheduler})]
       (when started?
         (log/info "Task scheduler initialized into standby mode.")
         ;; TODO (Chris 2026-11-13) -- If a step below throws, the scheduler stays published and a later call skips
@@ -353,6 +380,16 @@
   Does nothing when there is no scheduler."
   []
   (some-> (scheduler) .standby))
+
+(defn await-running-jobs!
+  "Wait up to `timeout-ms` for the jobs already running on this node to finish, and return whether they did."
+  [timeout-ms]
+  (boolean (u/poll {:thunk       #(if-let [scheduler (scheduler)]
+                                    (empty? (.getCurrentlyExecutingJobs scheduler))
+                                    true)
+                    :done?       true?
+                    :timeout-ms  timeout-ms
+                    :interval-ms 50})))
 
 (defn stop-scheduler!
   "Stop our Quartzite scheduler without waiting for the jobs still running, which are logged.

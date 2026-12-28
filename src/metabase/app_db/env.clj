@@ -216,3 +216,21 @@
 (def ^javax.sql.DataSource data-source
   "A [[javax.sql.DataSource]] ultimately derived from the environment variables."
   (env->DataSource db-type env))
+
+(defn data-source-with
+  "Like [[data-source]], but with `overrides`, a map like [[env]], in place of some of the environment variables.
+  Throws if `overrides` has a key [[env]] does not, if they name another type of database, or if they would have no
+  effect because the environment has a connection string and they do not."
+  ^javax.sql.DataSource [overrides]
+  (when-let [unknown (seq (remove #(contains? env %) (keys overrides)))]
+    (throw (ex-info (str "Unknown application DB settings: " (pr-str (sort unknown))) {:unknown unknown})))
+  (when (and (seq overrides)
+             (:mb-db-connection-uri env)
+             (not (:mb-db-connection-uri overrides)))
+    (throw (ex-info "The application DB is configured with a connection string, so :mb-db-connection-uri is required"
+                    {:settings (keys overrides)})))
+  (let [env-vars (merge env overrides)]
+    (when-not (= db-type (env->db-type env-vars))
+      (throw (ex-info "The application DB cannot change to another type of database"
+                      {:from db-type, :to (env->db-type env-vars)})))
+    (env->DataSource db-type env-vars)))

@@ -81,6 +81,27 @@
   (testing "the halt's dependencies form a graph a halt accepts"
     (is (some? (#'global-system/dependency-graph @#'core/system-dependencies)))))
 
+(deftest suspend-order-test
+  (testing "a suspend stops the web server before all it uses, and the app DB after everything"
+    ;; the order in which a boot first starts them
+    (let [boot-order [:metabase.app-db.connection/application-db
+                      :metabase.server.instance/server
+                      :metabase.analytics.prometheus/system
+                      :metabase.task.impl/scheduler
+                      :metabase.driver.sql-jdbc.connection/pools
+                      :metabase.queue-listener.core/listeners]]
+      ;; private registry of the shared JVM's components
+      #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+      (with-redefs [global-system/start-order (atom boot-order)]
+        (is (= [:metabase.server.instance/server
+                :metabase.task.impl/scheduler
+                :metabase.queue-listener.core/listeners
+                :metabase.driver.sql-jdbc.connection/pools
+                :metabase.analytics.prometheus/system
+                :metabase.app-db.connection/application-db]
+               (#'global-system/stop-order (#'global-system/dependency-graph @#'core/system-dependencies)
+                                           (into {} (map (juxt identity #(hash-map :handle %))) boot-order))))))))
+
 (deftest reconcile-sample-database-keeps-deleted-database-deleted-test
   (testing "On an existing install with no sample database the bundled one is not added back"
     (mt/with-temp-empty-app-db [_conn :h2]

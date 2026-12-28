@@ -998,3 +998,201 @@
                {:stopped? (system/stop! handle), :stopped @stopped, :root @handle}))
         (finally
           (cleanup! [handle]))))))
+
+;;; -------------------------------------------- Suspend and resume --------------------------------------------
+
+(defn- do-with-empty-system!
+  "Call `thunk` with none of the components this JVM runs registered, so a suspend inside it leaves them running."
+  [thunk]
+  ;; the threads the tests start must see the empty registries too
+  #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+  (with-redefs [system/started-components (atom {})
+                system/start-order        (atom [])
+                system/stopping           (atom #{})
+                system/admissions         (atom @#'system/open)
+                system/suspended          (atom [])]
+    (thunk)))
+
+(defn- start-recorded!
+  "Start the component `handle`, adding `[:start k]` and `[:stop k]` to the atom `events` as it starts and stops."
+  ([events handle]
+   (start-recorded! events handle nil))
+  ([events handle opts]
+   (let [k (mc/component-key handle)]
+     (system/start! handle
+                    #(do (swap! events conj [:start k]) :running)
+                    (fn [_] (swap! events conj [:stop k]))
+                    opts))))
+
+(defn- exception
+  "The exception `thunk` throws, as its message, data and cause's message, or nil if it throws none."
+  [thunk]
+  (try
+    (thunk)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      {:message (ex-message e), :data (ex-data e), :cause (some-> (ex-cause e) ex-message)})))
+
+(deftest ^:synchronized suspend-and-resume-order-test
+  (testing "a suspend stops users before what they use, and a resume starts the same components in the reverse order"
+    (let [events  (atom [])
+          a       (system/mutable-component-handle ::suspend-a (constantly nil))
+          b       (system/mutable-component-handle ::suspend-b (constantly nil))
+          c       (system/mutable-component-handle ::suspend-c (constantly nil))
+          stopped (system/mutable-component-handle ::suspend-already-stopped (constantly nil))]
+      (do-with-empty-system!
+       (fn []
+         (try
+           (run! #(start-recorded! events %) [a b c stopped])
+           (system/stop! stopped)
+           (reset! events [])
+           (system/suspend! {::suspend-a #{::suspend-c}})
+           (is (= {:events [[:stop ::suspend-b] [:stop ::suspend-a] [:stop ::suspend-c]]
+                   :values [nil nil nil]}
+                  {:events @events, :values (mapv deref [a b c])}))
+           (reset! events [])
+           (system/resume!)
+           (is (= {:events [[:start ::suspend-c] [:start ::suspend-a] [:start ::suspend-b]]
+                   :values [:running :running :running nil]}
+                  {:events @events, :values (mapv deref [a b c stopped])}))
+           (testing "and the resumed components can be suspended again"
+             (reset! events [])
+             (system/suspend! {::suspend-a #{::suspend-c}})
+             (is (= [[:stop ::suspend-b] [:stop ::suspend-a] [:stop ::suspend-c]] @events)))
+           (finally
+             (system/reopen!)
+             (cleanup! [a b c stopped]))))))))
+
+(deftest ^:synchronized suspended-system-refuses-starts-test
+  (testing "a component cannot start while the system is suspended, and can once it has resumed"
+    (let [handle (system/mutable-component-handle ::start-while-suspended (constantly nil))
+          start! #(system/ensure-started! handle (constantly :started) (constantly nil))]
+      (do-with-empty-system!
+       (fn []
+         (try
+           (system/suspend!)
+           (is (= {:message (str "The system is suspended, so a component cannot start until `resume!` is called: "
+                                 ::start-while-suspended)
+                   :data    {:component ::start-while-suspended}
+                   :cause   nil}
+                  (exception start!)))
+           (system/resume!)
+           (is (= :started (start!)))
+           (finally
+             (system/reopen!)
+             (cleanup! [handle]))))))))
+
+(deftest ^:synchronized resume-settings-test
+  (testing "a component's resume function gets the value it was suspended with and the settings for its key"
+    (let [plain   (system/mutable-component-handle ::resumes-plainly (constantly nil))
+          handle  (system/mutable-component-handle ::resumes-with-settings (constantly nil))
+          resume! (fn [settings]
+                    (system/suspend!)
+                    (system/resume! settings)
+                    @handle)]
+      (do-with-empty-system!
+       (fn []
+         (try
+           (system/start! plain (constantly :plain) (constantly nil))
+           (system/start! handle (constantly {:port 1}) (constantly nil)
+                          {:resume (fn [suspended settings] {:was suspended, :settings settings})})
+           (is (= {:was {:port 1}, :settings {:port 2}}
+                  (resume! {::resumes-with-settings {:port 2}})))
+           (is (= {:was {:was {:port 1}, :settings {:port 2}}, :settings nil}
+                  (resume! {})))
+           (testing "settings no component would read are refused before anything starts"
+             (system/suspend!)
+             (is (=? {:message #"No suspended component takes these settings: .*"
+                      :data    {:components [::resumes-plainly ::unknown]}}
+                     (exception #(system/resume! {::resumes-plainly {}, ::unknown {}}))))
+             (is (nil? @plain))
+             (system/resume!)
+             (is (= :plain @plain)))
+           (finally
+             (system/reopen!)
+             (cleanup! [plain handle]))))))))
+
+(deftest ^:synchronized suspend-with-a-failing-stop-test
+  (testing "a stop that throws fails the suspend after every other stop has run, and a resume starts them all again"
+    (let [events (atom [])
+          a      (system/mutable-component-handle ::suspend-after-failure (constantly nil))
+          fails  (system/mutable-component-handle ::fails-to-suspend (constantly nil))]
+      (do-with-empty-system!
+       (fn []
+         (try
+           (start-recorded! events a)
+           (system/start! fails (constantly :running) (fn [_] (throw (ex-info "stop failed" {}))))
+           (reset! events [])
+           (is (=? {:message "Some components failed to stop"
+                    :data    {:failures [[::fails-to-suspend some?]]}
+                    :cause   "stop failed"}
+                   (exception system/suspend!)))
+           (is (= [[:stop ::suspend-after-failure]] @events))
+           (system/resume!)
+           (is (= [:running :running] [@a @fails]))
+           (finally
+             (system/reopen!)
+             (is (thrown? clojure.lang.ExceptionInfo (system/stop! fails)))
+             (cleanup! [a fails]))))))))
+
+(deftest ^:synchronized resume-with-a-failing-start-test
+  (testing "a start that throws ends the resume and leaves the system suspended, and the next resume goes on from it"
+    (let [events  (atom [])
+          works?  (atom true)
+          a       (system/mutable-component-handle ::resumes-first (constantly nil))
+          fails   (system/mutable-component-handle ::fails-to-resume (constantly nil))
+          c       (system/mutable-component-handle ::resumes-last (constantly nil))
+          other   (system/mutable-component-handle ::starts-after-a-failed-resume (constantly nil))
+          values  #(mapv deref [a fails c])]
+      (do-with-empty-system!
+       (fn []
+         (try
+           (start-recorded! events a)
+           (system/start! fails #(if @works? :running (throw (ex-info "start failed" {}))) (constantly nil))
+           (start-recorded! events c)
+           (system/suspend!)
+           (reset! works? false)
+           (is (= {:message (str "Failed to resume component: " ::fails-to-resume)
+                   :data    {:component ::fails-to-resume}
+                   :cause   "start failed"}
+                  (exception system/resume!)))
+           (is (= [:running nil nil] (values)))
+           (is (=? {:message #"The system is suspended.*"}
+                   (exception #(start-recorded! events other))))
+           (testing "a suspend then stops what did resume, and forgets nothing"
+             (system/suspend!)
+             (is (= [nil nil nil] (values))))
+           (reset! works? true)
+           (reset! events [])
+           (system/resume!)
+           (is (= {:values [:running :running :running]
+                   :events [[:start ::resumes-first] [:start ::resumes-last]]}
+                  {:values (values), :events @events}))
+           (finally
+             (system/reopen!)
+             (cleanup! [a fails c other]))))))))
+
+(deftest ^:synchronized suspend-and-halt-test
+  (let [suspend-only (system/mutable-component-handle ::suspend-only (constantly nil))
+        lazy         (system/mutable-component-handle ::lazy (constantly nil))
+        values       #(mapv deref [suspend-only lazy])]
+    (do-with-empty-system!
+     (fn []
+       (try
+         (system/start! suspend-only (constantly :running) (constantly nil) {:suspend-only? true})
+         (testing "a suspend stops a lazy component, and a resume leaves it for its next use to start"
+           (system/start! lazy (constantly :running) (constantly nil) {:lazy? true})
+           (system/suspend!)
+           (is (= [nil nil] (values)))
+           (system/resume!)
+           (is (= [:running nil] (values))))
+         (testing "only a suspended system resumes"
+           (is (= "The system is not suspended" (:message (exception system/resume!)))))
+         (testing "a halt leaves a suspend-only component running, and a halted system cannot be suspended"
+           (system/halt!)
+           (is (= [:running nil] (values)))
+           (is (= "The system has halted, so it cannot be suspended" (:message (exception system/suspend!))))
+           (is (= [:running nil] (values))))
+         (finally
+           (system/reopen!)
+           (cleanup! [suspend-only lazy])))))))

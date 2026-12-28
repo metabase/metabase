@@ -15,6 +15,7 @@
    [toucan2.jdbc.connection :as t2.jdbc.conn]
    [toucan2.pipeline :as t2.pipeline])
   (:import
+   (com.mchange.v2.c3p0 DataSources PoolBackedDataSource)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
 (set! *warn-on-reflection* true)
@@ -110,8 +111,36 @@
 ;; A plain def, not a defonce, so reloading the protocol or the handle type leaves a handle that still works. The root,
 ;; which owns the connection pool, is installed only the first time.
 (def ^:private application-db-component
-  (system/mutable-component-handle ::application-db
-                                   #(application-db mdb.env/db-type mdb.env/data-source :create-pool? true)))
+  (system/mutable-component-handle ::application-db (constantly nil)))
+
+(defn- close-application-db!
+  "Close the connection pools of `app-db`."
+  [{:keys [data-source quartz-data-source]}]
+  (doseq [pool [quartz-data-source data-source]
+          :when (instance? PoolBackedDataSource pool)]
+    (locking connection-pool-setup/c3p0-pool-monitor
+      (DataSources/destroy pool))))
+
+(defn- resume-application-db
+  "The application DB `app-db`, whose pools are closed, with new pools on the database that `settings` name.
+  The `settings` are as for [[mdb.env/data-source-with]].
+  It keeps its [[unique-identifier]] and so every cache, which means that the database must have the contents the
+  closed one had."
+  [app-db settings]
+  (let [db-type     (:db-type app-db)
+        data-source (mdb.env/data-source-with settings)]
+    ;; making a pool only logs a warning when it cannot connect
+    (with-open [_ (.getConnection data-source)])
+    (assoc app-db
+           :data-source        (connection-pool-setup/connection-pool-data-source db-type data-source)
+           :quartz-data-source (connection-pool-setup/quartz-connection-pool-data-source db-type data-source))))
+
+;; Started on load and before every other component, all of which may use it, so a suspend stops it after them.
+;; A shutdown leaves it open for whatever still runs until the process exits.
+(system/start! application-db-component
+               #(application-db mdb.env/db-type mdb.env/data-source :create-pool? true)
+               close-application-db!
+               {:resume resume-application-db, :suspend-only? true})
 
 (defn application-db-handle
   "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the application DB.
@@ -120,9 +149,10 @@
   application-db-component)
 
 (defn current-application-db
-  "The application DB currently visible to this thread."
+  "The application DB currently visible to this thread. Throws while the global system is suspended."
   ^ApplicationDB []
-  @(application-db-handle))
+  (or @(application-db-handle)
+      (throw (ex-info "The application DB is closed, because the system is suspended" {}))))
 
 (defn do-with-application-db
   "Impl for [[with-application-db]]."

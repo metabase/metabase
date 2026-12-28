@@ -28,10 +28,11 @@
   (:import
    (java.lang.annotation Annotation)
    (java.time Duration Instant)
-   (java.util Date)
+   (java.util Date Properties)
    (java.util.concurrent LinkedBlockingQueue TimeUnit)
-   (org.quartz CronTrigger InterruptableJob Job JobDetail JobExecutionContext JobKey
-               JobPersistenceException Scheduler SchedulerException Trigger TriggerKey)))
+   (org.quartz CronTrigger InterruptableJob Job JobDetail JobExecutionContext JobKey JobListener
+               JobPersistenceException Scheduler SchedulerException Trigger TriggerKey)
+   (org.quartz.impl StdSchedulerFactory)))
 
 (set! *warn-on-reflection* true)
 
@@ -1114,6 +1115,39 @@
                      {:after-init after-init, :after-stop (halts?)})))
             (finally
               (task/stop-scheduler!))))))))
+
+(defn- in-memory-scheduler
+  "A Quartz scheduler of its own, under the name `scheduler-name`, that keeps its jobs in memory."
+  ^Scheduler [scheduler-name]
+  (.getScheduler (StdSchedulerFactory. (doto (Properties.)
+                                         (.putAll {"org.quartz.scheduler.instanceName" scheduler-name
+                                                   "org.quartz.threadPool.threadCount" "1"
+                                                   "org.quartz.jobStore.class"         "org.quartz.simpl.RAMJobStore"})))))
+
+(deftest resume-scheduler-test
+  (doseq [started? [true false]]
+    (testing (format "a scheduler that was %s resumes as it was, with its listeners" (if started? "started" "in standby"))
+      (let [stopped  (in-memory-scheduler (str "stopped-" started?))
+            resumed  (in-memory-scheduler (str "resumed-" started?))
+            listener (reify JobListener
+                       (getName [_] "carried-over")
+                       (jobToBeExecuted [_ _])
+                       (jobExecutionVetoed [_ _])
+                       (jobWasExecuted [_ _ _]))]
+        (try
+          (.addJobListener (.getListenerManager stopped) listener)
+          (when started?
+            (.start stopped)
+            ;; as a suspend leaves it
+            (.standby stopped))
+          (.shutdown stopped)
+          (mt/with-dynamic-fn-redefs [task.impl/new-scheduler (constantly resumed)]
+            (is (identical? resumed (#'task.impl/resume-scheduler stopped nil))))
+          (is (= {:standby? (not started?), :listener listener}
+                 {:standby? (.isInStandbyMode resumed)
+                  :listener (.getJobListener (.getListenerManager resumed) "carried-over")}))
+          (finally
+            (.shutdown resumed)))))))
 
 (deftest with-root-restores-the-running-component-test
   (let [handle (system/mutable-component-handle ::test-scheduler (constantly nil))

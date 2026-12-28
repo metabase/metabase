@@ -159,7 +159,8 @@
         (throw e)))))
 
 (mu/defn start-web-server!
-  "Start the embedded Jetty web server. Returns `:started` if a new server was started; `nil` if there was already a
+  "Start the embedded Jetty web server, on `:port` of the settings if a [[system/resume!]] starts it again with one,
+  and otherwise as the environment configures it. Returns `:started` if a new server was started; `nil` if there was already a
   running server.
 
     (let [server-routes (metabase.server.core/make-routes
@@ -170,26 +171,27 @@
           handler       (metabase.server.core/make-handler server-routes #'metabase.mcp.http-handler/options)]
         (metabase.server.core/start-web-server! handler))"
   [handler :- ::api.macros/handler]
-  (let [[_server started?]
-        (system/start!
-         server-component
-         (fn []
-           ;; NOTE: we always start jetty w/ join=false so we can start the server first then do init in the
-           ;; background. Don't JOIN yet -- we're doing other init in the background; we can join later
-           (let [config     (jetty-config)
-                 new-server (create-server handler config)]
-             (log-config config)
-             (try
-               (.start new-server)
-               (catch Throwable e
-                 ;; not yet the instance, so nothing else would stop what part of it started
-                 (try
-                   (.stop new-server)
-                   (catch Throwable stop-e
-                     (.addSuppressed e stop-e)))
-                 (throw e)))
-             new-server))
-         stop-server!)]
+  (let [start (fn [settings]
+                ;; NOTE: we always start jetty w/ join=false so we can start the server first then do init in the
+                ;; background. Don't JOIN yet -- we're doing other init in the background; we can join later
+                (let [config     (merge (jetty-config) (select-keys settings [:port]))
+                      new-server (create-server handler config)]
+                  (log-config config)
+                  (try
+                    (.start new-server)
+                    (catch Throwable e
+                      ;; not yet the instance, so nothing else would stop what part of it started
+                      (try
+                        (.stop new-server)
+                        (catch Throwable stop-e
+                          (.addSuppressed e stop-e)))
+                      (throw e)))
+                  new-server))
+        [_server started?]
+        (system/start! server-component
+                       #(start nil)
+                       stop-server!
+                       {:resume (fn [_stopped-server settings] (start settings))})]
     (when started?
       :started)))
 

@@ -88,7 +88,9 @@
         start!      #(system/ensure-started!
                       coordination-pool
                       (fn [] {:app-db-id app-db-id, :pool (mdb/single-connection-pool-data-source db-type data-source)})
-                      close-coordination-pool!)
+                      close-coordination-pool!
+                      ;; the next use must read the app DB again, since a resume can move it to another database
+                      {:lazy? true})
         cached      (start!)]
     (if (= (:app-db-id cached) app-db-id)
       (:pool cached)

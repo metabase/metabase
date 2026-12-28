@@ -51,3 +51,24 @@
             (testing db-type
               (is (partial= {:mb-db-port 3307}
                             (#'mdb.env/env* db-type))))))))))
+
+(deftest data-source-with-test
+  (let [pg-env      {:mb-db-type :postgres, :mb-db-host "localhost", :mb-db-port 5432, :mb-db-dbname "original"
+                     :mb-db-user "cam", :mb-db-connection-uri nil}
+        data-source (fn [env overrides]
+                      ;; vars that hold what the environment said at load
+                      #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+                      (with-redefs [mdb.env/env     env
+                                    mdb.env/db-type :postgres]
+                        (mdb.env/data-source-with overrides)))
+        uri-env     (assoc pg-env :mb-db-connection-uri "postgres://localhost/original")]
+    (testing "overrides replace only the variables they name"
+      (is (= (#'mdb.env/env->DataSource :postgres (assoc pg-env :mb-db-dbname "copy"))
+             (data-source pg-env {:mb-db-dbname "copy"})))
+      (is (= (#'mdb.env/env->DataSource :postgres pg-env)
+             (data-source pg-env nil))))
+    (testing "overrides that would be ignored, or that change the type, are refused"
+      (are [env overrides message] (thrown-with-msg? clojure.lang.ExceptionInfo message (data-source env overrides))
+        pg-env  {:dbname "copy"}                      #"Unknown application DB settings"
+        uri-env {:mb-db-dbname "copy"}                #":mb-db-connection-uri is required"
+        pg-env  {:mb-db-connection-uri "h2:mem:copy"} #"cannot change to another type"))))

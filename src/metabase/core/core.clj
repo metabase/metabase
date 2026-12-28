@@ -108,14 +108,20 @@
 ;; The halt orders only what it stops. While a step in [[shutdown-steps]] stops a component before the halt, that list's
 ;; order decides for it, so these edges take effect as steps move into the halt.
 (def ^:private system-dependencies
-  "Component key -> the keys of the components it uses, each of which [[global-system/halt!]] stops after it."
-  {:metabase.server.instance/server #{:metabase.analytics.prometheus/system
+  "Component key -> the keys of the components it uses, each of which [[global-system/halt!]] and
+  [[global-system/suspend!]] stop after it."
+  {;; requests record analytics events, schedule jobs and queue search updates
+   :metabase.server.instance/server #{:metabase.analytics.metaplow/workers
+                                      :metabase.analytics.prometheus/system
                                       :metabase.driver.sql-jdbc.connection/pools
+                                      :metabase.queue-listener.core/listeners
+                                      :metabase.task.impl/scheduler
                                       :metabase.tracing.core/otel-sdk}
    :metabase.search.core/engine-refresh #{:metabase.analytics.prometheus/system}
-   ;; scheduled jobs run queries and record traces and metrics
+   ;; scheduled jobs run queries, feed the queue listeners, and record traces and metrics
    :metabase.task.impl/scheduler    #{:metabase.analytics.prometheus/system
                                       :metabase.driver.sql-jdbc.connection/pools
+                                      :metabase.queue-listener.core/listeners
                                       :metabase.tracing.core/otel-sdk}
    ;; the field-value listener runs warehouse queries, and the search listener records traces and metrics
    :metabase.queue-listener.core/listeners #{:metabase.analytics.prometheus/system
@@ -220,6 +226,42 @@
     (if (seq failures)
       (log/warnf "Metabase Shutdown COMPLETE, with %d failed steps" (count failures))
       (log/info "Metabase Shutdown COMPLETE"))))
+
+(def ^:private running-jobs-timeout-ms (u/minutes->ms 1))
+
+(defn suspend!
+  "Stop everything the global system runs, so that the process has no listening port and no app DB connection, until
+  [[resume!]].
+  Loaded code, caches and an in-memory app DB stay in the process.
+  Scheduled jobs already running get a minute to finish first, and requests get MB_JETTY_STOP_TIMEOUT.
+  Only code running in the process can call this, on purpose: no endpoint or setting does.
+  If it throws, call [[resume!]] to start everything again."
+  []
+  (log/info "Suspending Metabase ...")
+  ;; the scheduler's stop does not wait for running jobs, which would lose the app DB
+  (task/standby-scheduler!)
+  (when-not (task/await-running-jobs! running-jobs-timeout-ms)
+    (log/warn "Suspending while scheduled jobs are still running"))
+  (global-system/suspend! system-dependencies)
+  (log/info "Metabase is suspended"))
+
+(defn resume!
+  "Start again everything [[suspend!]] stopped, with the settings of this copy of the process. Options:
+
+  - `:web-server` is a map with the `:port` to listen on.
+  - `:app-db` is a map of `:mb-db-*` keys, such as `:mb-db-dbname`, that replace the environment variables of those
+    names. That app DB must be of the same type, and have the contents the suspended one had.
+
+  What an option leaves out comes from the environment, and not from an earlier resume.
+  If a start throws, Metabase is suspended again, and another call goes on from the component that failed."
+  [& [{:keys [web-server app-db] :as options}]]
+  (when-let [unknown (seq (remove #{:web-server :app-db} (keys options)))]
+    (throw (ex-info (str "Unknown resume options: " (pr-str unknown)) {:unknown unknown})))
+  (log/info "Resuming Metabase ...")
+  (global-system/resume! (cond-> {}
+                           web-server (assoc :metabase.server.instance/server web-server)
+                           app-db     (assoc :metabase.app-db.connection/application-db app-db)))
+  (log/info "Metabase has resumed"))
 
 (defenterprise ensure-audit-db-installed!
   "OSS implementation of `audit-db/ensure-db-installed!`, which is an enterprise feature, so does nothing in the OSS
