@@ -1284,6 +1284,11 @@
                           (deref (future (search.engine/model-set {:search-engine :search.engine/appdb}))
                                  5000 ::blocked))
                        "the available models come from the same table"))
+                 (mt/with-dynamic-fn-redefs [search.db/index-row (constantly nil)]
+                   (is (= {:type :missing-from-index :details {:active-table built}}
+                          (deref (future (search.engine/diagnose {:search-engine :search.engine/appdb} "card" 1))
+                                 5000 ::blocked))
+                       "the debug endpoint explains the same table"))
                  (finally
                    (deliver release true)
                    (deref builder 5000 nil)))))))))))

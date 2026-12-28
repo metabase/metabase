@@ -234,8 +234,8 @@
 (defn- appdb-diagnose
   [search-ctx model id]
   (let [active (if (and (mdb/non-default-worktree?) (shared-document? model id))
-                 (mdb/with-default-worktree-scope (search.index/active-table))
-                 (search.index/active-table))]
+                 (mdb/with-default-worktree-scope (search.index/queryable-table))
+                 (search.index/queryable-table))]
     (if (nil? active)
       {:type :missing-from-index :details {:reason :no-active-index}}
       (let [index-row (search.db/index-row active model (str id))]

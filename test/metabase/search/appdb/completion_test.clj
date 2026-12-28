@@ -61,9 +61,11 @@
     (fn [{:keys [coordinate] :as rebuild}]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no longer active"
                             (search.index/complete-rebuild! (assoc rebuild :table :another-table))))
+      (is (nil? (search.db/active-index-completion coordinate)))
+      (search.index/complete-rebuild! rebuild)
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no longer active"
                             (search.index/invalidate-completion! (assoc rebuild :table :another-table))))
-      (is (nil? (search.db/active-index-completion coordinate))))))
+      (is (some? (search.db/active-index-completion coordinate))))))
 
 (deftest completion-rolls-back-with-transaction-test
   (with-completion-index

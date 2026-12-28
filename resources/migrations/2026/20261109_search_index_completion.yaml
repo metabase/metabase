@@ -10,4 +10,4 @@ databaseChangeLog:
               - column:
                   name: completed_at
                   type: ${utc_timestamp_type}
-                  remarks: Database time of the last successful population of this index; null if unknown.
+                  remarks: Database time of the last successful population of this index; null if unknown, and always null for a worktree index.
