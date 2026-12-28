@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { t } from "ttag";
 
+import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
+import { useSelector } from "metabase/redux";
 import { validateDatabase } from "metabase/transforms/utils";
 import { Button, Icon, Tooltip } from "metabase/ui";
 import type { Card, Database } from "metabase-types/api";
@@ -16,14 +18,19 @@ type ActionSectionProps = {
 
 export function ActionSection({ card, database }: ActionSectionProps) {
   const [opened, setOpened] = useState(false);
+  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
   const transformValidation = validateDatabase(database);
+  const disabledReason = isDefaultWorktree
+    ? transformValidation.message
+    : t`Models can't be converted to transforms in a worktree.`;
 
   return (
     <>
       <SourceReplacementButton>
         {({ tooltip, isDisabled }) => {
-          const buttonTooltip = transformValidation.message ?? tooltip;
-          const isButtonDisabled = isDisabled || !transformValidation.isValid;
+          const buttonTooltip = disabledReason ?? tooltip;
+          const isButtonDisabled =
+            isDisabled || !isDefaultWorktree || !transformValidation.isValid;
 
           return (
             <Tooltip label={buttonTooltip} disabled={!buttonTooltip}>
