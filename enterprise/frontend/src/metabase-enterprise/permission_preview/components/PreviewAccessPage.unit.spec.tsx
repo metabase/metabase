@@ -819,7 +819,7 @@ describe("PreviewAccessPage", () => {
       );
     });
 
-    it("hides Explain access and disables its button until the preview starts again", async () => {
+    it("closes Explain access and disables its button until the preview starts again", async () => {
       jest.useFakeTimers({ advanceTimers: true });
       setupCollectionByIdEndpoint({
         collections: [createMockCollection({ id: 5 })],
@@ -850,12 +850,14 @@ describe("PreviewAccessPage", () => {
 
       await userEvent.click(previewAgain);
 
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Explain access" }),
+        ).toBeEnabled(),
+      );
       expect(
-        await screen.findByRole("heading", { name: "Explain access" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Explain access" }),
-      ).toBeEnabled();
+        screen.queryByRole("heading", { name: "Explain access" }),
+      ).not.toBeInTheDocument();
     });
 
     it("removes the frame, and previews the same person at the same question again", async () => {
