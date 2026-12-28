@@ -1215,6 +1215,9 @@
   (let [{:keys [period] :as columns} (lifecycle-columns activity analysis)
         query (-> activity
                   (lib/expression "__mb_next" (lifecycle-window (lib/lead period) columns))
+                  ;; Slow on MariaDB, which takes time quadratic in the number of rows for `max(...) OVER ()`. But
+                  ;; `first_value(...) OVER (ORDER BY period DESC)`, which is fast there, has to sort all the rows, and
+                  ;; that makes most other databases slower.
                   (lib/expression "__mb_last" (lib/window (lib/max period) {}))
                   lib/append-stage)
         {:keys [period amount], [next-period last-period] :more, :as columns} (lifecycle-columns query analysis)]

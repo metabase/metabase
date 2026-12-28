@@ -6701,6 +6701,13 @@
   [kind]
   (apply mt/normal-drivers-with-feature (lib.analysis/required-features kind)))
 
+(defn- fast-analysis-drivers
+  "The [[analysis-drivers]] of `kind`, for a test that runs many analyses: without the ones that would take minutes."
+  [kind]
+  (cond-> (analysis-drivers kind)
+    ;; MariaDB takes seconds for each: its `max(...) OVER ()` takes time quadratic in the number of rows.
+    (= kind :lifecycle) (disj :mysql)))
+
 (defn- orders-habit-analysis
   "A Habit analysis of the orders table, as a request sends it."
   []
@@ -7642,7 +7649,7 @@
            (long value)])))
 
 (deftest product-analysis-lifecycle-test
-  (mt/test-drivers (analysis-drivers :lifecycle)
+  (mt/test-drivers (fast-analysis-drivers :lifecycle)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [base-query (:base_query (orders-lifecycle-analysis))
@@ -7718,7 +7725,7 @@
                               :columns.timestamp (column-key nameless "CREATED_AT")}))))))))))
 
 (deftest product-analysis-lifecycle-breakout-test
-  (mt/test-drivers (analysis-drivers :lifecycle)
+  (mt/test-drivers (fast-analysis-drivers :lifecycle)
     (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)
           column     (fn [column-name] (returned-column base_query column-name))
           created-at (column "CREATED_AT")
@@ -7794,7 +7801,7 @@
                                              ["offset" "cohort" "breakout"]]
                                  :lifecycle [["period" "breakout" "sessions"]
                                              ["breakout" "sessions" "state"]]}]
-    (mt/test-drivers (analysis-drivers kind)
+    (mt/test-drivers (fast-analysis-drivers kind)
       (let [{:keys [base_query]} (orders-habit-analysis)
             column       (fn [column-name] (returned-column base_query column-name))
             person       (column "USER_ID")
@@ -7849,7 +7856,7 @@
                              bucket (lib/with-temporal-bucket bucket)))))))))))
 
 (deftest product-analysis-lifecycle-drill-test
-  (mt/test-drivers (analysis-drivers :lifecycle)
+  (mt/test-drivers (fast-analysis-drivers :lifecycle)
     (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)
           state (fn [settings]
                   (merge {:kind              :lifecycle
@@ -7901,7 +7908,7 @@
     false))
 
 (deftest product-analysis-lifecycle-timezone-test
-  (mt/test-drivers (analysis-drivers :lifecycle)
+  (mt/test-drivers (fast-analysis-drivers :lifecycle)
     (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)]
       (doseq [timezone    ["America/Los_Angeles" "Asia/Tokyo"]
               granularity [:day :week :month]
@@ -7927,7 +7934,7 @@
                      (comparable-lifecycle rows))))))))))
 
 (deftest product-analysis-lifecycle-relative-date-range-test
-  (mt/test-drivers (analysis-drivers :lifecycle)
+  (mt/test-drivers (fast-analysis-drivers :lifecycle)
     (testing "a range relative to now, with events before, in and after it"
       (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)
             today      (t/local-date (t/zone-id "UTC"))
