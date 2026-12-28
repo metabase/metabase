@@ -9,7 +9,8 @@
    [metabase.util :as u])
   (:import
    (java.util.concurrent CountDownLatch TimeUnit TimeoutException)
-   (org.eclipse.jetty.server Server)))
+   (org.eclipse.jetty.server Server)
+   (org.eclipse.jetty.util.component AbstractLifeCycle)))
 
 (set! *warn-on-reflection* true)
 
@@ -131,13 +132,12 @@
 
 (deftest stop-server-fails-only-for-failures-besides-the-timeout-test
   (testing "a stop timeout alone is logged, and one carrying another failure to stop is rethrown"
-    (let [;; a started server whose stop does the real work, then throws `e` as Jetty does when stopping fails
+    (let [;; a started server with a component that throws `e` when stopped; Jetty stops the rest, then rethrows it
           stop-throwing (fn [^Throwable e]
-                          (doto (proxy [Server] []
-                                  (doStop []
-                                    (let [^Server this this]
-                                      (proxy-super doStop))
-                                    (throw e)))
+                          (doto (Server.)
+                            (.addBean (proxy [AbstractLifeCycle] []
+                                        (doStop []
+                                          (throw e))))
                             (.start)))
           stop-result   (fn [e]
                           (try

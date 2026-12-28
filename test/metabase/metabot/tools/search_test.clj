@@ -2057,12 +2057,13 @@
          (do-with-search-stub!
           [:search.engine/appdb] {}
           (fn []
-            (let [flag-set? (promise)
-                  thread    (Thread. ^Runnable (bound-fn []
-                                                 (try
-                                                   (search/search {:filters-only? true})
-                                                   (catch InterruptedException _
-                                                     (deliver flag-set? (.isInterrupted (Thread/currentThread)))))))]
+            (let [flag-set?        (promise)
+                  ^Runnable search (bound-fn []
+                                     (try
+                                       (search/search {:filters-only? true})
+                                       (catch InterruptedException _
+                                         (deliver flag-set? (.isInterrupted (Thread/currentThread))))))
+                  thread           (Thread. search)]
               (.start thread)
               (is (u/poll {:thunk #(.getQueueLength permits), :done? #(= 1 %), :timeout-ms 5000}))
               (.interrupt thread)
