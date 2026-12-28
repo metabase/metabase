@@ -111,7 +111,7 @@
 (mr/def ::structured-output
   "The `persisted-structured-output-keys` subset of a tool's `:structured-output`/
   `:structured_output`, as stored on a v2 tool part's `:output`
-  (see `metabase.metabot.persistence/tool-result->storable-output`)."
+  (see `metabase.metabot.persistence/tool-result->storable-output`), or as the `:structuredOutput` of a failed one."
   [:map {:closed true}
    [:query-id      {:optional true} [:maybe :string]]
    [:query-content {:optional true} [:maybe :string]]
@@ -341,6 +341,9 @@
                           [:errorText :string]
                           [:errorClass {:optional true} ::error-class]
                           [:errorCode {:optional true} ::error-code]
+                          ;; Metabase extension, not in the AI SDK part: the query that a failed call kept, which a
+                          ;; `run_query` call does when its new query was built and then failed or timed out.
+                          [:structuredOutput {:optional true} ::structured-output]
                           [:callProviderMetadata {:optional true} ::provider-metadata]
                           [:approval {:optional true} [:map {:closed true}
                                                        [:id :string]

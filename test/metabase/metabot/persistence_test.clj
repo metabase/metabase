@@ -2197,7 +2197,10 @@
                               (tool-contents))})))
         run     (fn [arguments output structured]
                   [{:type :tool-input :id "c1" :function "run_query" :arguments arguments}
-                   {:type :tool-output :id "c1" :result {:output output, :structured-output structured}}])]
+                   {:type :tool-output :id "c1" :result {:output output, :structured-output structured}}])
+        fail    (fn [arguments structured]
+                  (assoc-in (run arguments failed structured) [1 :result :error]
+                            {:class :recoverable, :code :metabase.metabot.tools.sql.common/query-failed}))]
     (testing "a run of a new query keeps its ID while off, and replays its rows while on"
       (is (= {:on [rows], :off [kept]}
              (replays (run {:query query} rows {:query-id "q-1", :query query, :returned 1})))))
@@ -2205,9 +2208,12 @@
       (is (= [(str "Query q-1 was run and shown to the user as chart c-1. Its results are hidden: query execution is"
                    " turned off.")]
              (:off (replays (run {:query query} rows {:query-id "q-1", :chart-id "c-1", :query query, :returned 1}))))))
-    (testing "a kept failure of a new query keeps its ID while off, with no failure text"
-      (is (= {:on [failed], :off [kept]}
-             (replays (run {:query query} failed {:query-id "q-1", :query query})))))
+    (testing "a kept failure of a new query keeps its ID while off, and says that it failed, with no failure text"
+      (is (= {:on [failed], :off ["Query q-1 failed. Its error is hidden: query execution is turned off."]}
+             (replays (fail {:query query} {:query-id "q-1", :query query})))))
+    (testing "a failure that kept no query replays its text, as before"
+      (is (= {:on [failed], :off [failed]}
+             (replays (fail {:query_id "q-1"} nil)))))
     (testing "stored arguments as JSON text are read the same way"
       (is (= [kept] (:off (replays (run (json/encode {:query query}) rows {:query-id "q-1", :returned 1}))))))
     (testing "without a stored ID, the note names no query"

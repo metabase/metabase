@@ -68,6 +68,15 @@
                 :mbql        query
                 :database_id 1}]
               (analytics.queries/messages->generated-queries [{:id 11, :data [(run "call-9" {:query query})]}]))))
+    (testing "so is one whose run failed after the query was built"
+      (is (=? [{:tool "run_query", :query_id "qid-9", :query_type "notebook", :mbql query}]
+              (analytics.queries/messages->generated-queries
+               [{:id 11, :data [{:type             "tool-run_query"
+                                 :toolCallId       "call-9"
+                                 :state            "output-error"
+                                 :input            {:query query}
+                                 :errorText        "Query failed."
+                                 :structuredOutput {:query-id "qid-9", :query query}}]}]))))
     (testing "a run_query call by query_id is not"
       (is (= [] (analytics.queries/messages->generated-queries
                  [{:id 11, :data [(run "call-9" {:query_id "qid-9"})]}]))))

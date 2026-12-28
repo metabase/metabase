@@ -1764,7 +1764,7 @@
     (let [{:keys [output structured-output data-parts error]}
           (with-run-failure! {:error :query-failed, :query-error "Column \"NOPE\" not found", :caller-facing? true}
             #(fresh-run! {:query (orders-by-month-query), :chart line-chart}))]
-      (is (nil? error))
+      (is (= {:class :recoverable, :code ::sql.common/query-failed} error))
       (is (empty? data-parts))
       (is (=? {:query-id string?, :query map?} structured-output))
       (is (not (contains? structured-output :chart-id)))
@@ -1867,12 +1867,18 @@
           (with-run-failure! {:error :query-failed, :query-error "Column \"NOPE\" not found", :caller-facing? true}
             #(fresh-run! {:query (orders-count-query)}))
           query-id (:query-id structured-output)]
-      (is (nil? error))
+      (is (= {:class :recoverable, :code ::sql.common/query-failed} error))
       (is (=? {:query-id string?, :query map?} structured-output))
-      (is (not (contains? structured-output :returned)))
+      (testing "and keeps only the ID and the query"
+        (is (= #{:query-id :query} (set (keys structured-output)))))
       (is (str/starts-with? output "Query failed"))
       (is (str/includes? output "Column \\\"NOPE\\\" not found"))
-      (is (str/ends-with? output (str "\nThis query has the `query_id` `" query-id "`."))))))
+      (is (str/ends-with? output (str "\nThis query has the `query_id` `" query-id "`.")))))
+  (testing "a failure text at the length limit does not cut the ID off"
+    (let [{:keys [output structured-output]}
+          (with-run-failure! {:error :query-failed, :query-error (str/join (repeat 10000 "x")), :caller-facing? true}
+            #(fresh-run! {:query (orders-count-query)}))]
+      (is (str/ends-with? output (str "\nThis query has the `query_id` `" (:query-id structured-output) "`."))))))
 
 (deftest fresh-query-timeout-keeps-id-test
   (testing "a query stopped at its time limit keeps its new ID: the timeout first, then the ID"
@@ -1880,9 +1886,8 @@
           (with-built-query (venues-count)
             #(with-run-failure! {:error :query-timed-out, :timeout-ms 90000}
                (fn [] (fresh-run! {:query (orders-count-query)}))))]
-      (is (nil? error))
+      (is (= {:class :recoverable, :code ::run-query/query-timed-out} error))
       (is (=? {:query-id "q-new", :query map?} structured-output))
-      (is (not (contains? structured-output :returned)))
       (is (= (str "Query timed out: it did not finish within 90 seconds.\n"
                   "A narrower query may finish in time.\n"
                   "This query has the `query_id` `q-new`.")

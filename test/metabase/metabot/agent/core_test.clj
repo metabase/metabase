@@ -27,6 +27,7 @@
    [metabase.metabot.api :as metabot.api]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.persistence :as metabot.persistence]
+   [metabase.metabot.query-execution :as query-execution]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self :as self]
    [metabase.metabot.self.claude :as claude]
@@ -507,6 +508,28 @@
               (is (nil? (:error (tool-result later "again"))))
               (is (str/starts-with? (:output (tool-result later "again"))
                                     (str "<query_results query_id=\"" @query-id "\""))))))))))
+
+(deftest repeated-kept-failure-ends-turn-test
+  (testing "a new query that times out each time ends the turn after 3 steps, as a run by `query_id` does"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :crowberto)}]
+        (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
+                                           llm-metabot-provider             test-provider
+                                           metabot-query-execution-enabled? true]
+          (mt/with-dynamic-fn-redefs [query-execution/execute-page!
+                                      (fn [& _]
+                                        (throw (ex-info "timed out" {:error :query-timed-out, :timeout-ms 90000})))]
+            (let [run   (fn [_request]
+                          (mut/mock-llm-response [{:type      :tool-input
+                                                   :id        (str (random-uuid))
+                                                   :function  "run_query"
+                                                   :arguments {:query (orders-count-tool-query)}}]))
+                  parts (run-mocked-turn conversation-id {} (repeat 30 run))]
+              (is (= 3 (count (filter #(= :tool-output (:type %)) parts))))
+              (is (some #(str/starts-with? (str (:text %)) "I stopped because the same step failed repeatedly.")
+                        parts))
+              (testing "and the state holds the query of each failed run"
+                (is (= 3 (count (:queries (turn-state parts)))))))))))))
 
 (deftest document-sql-chart-tool-requires-native-permission-test
   (mt/with-no-data-perms-for-all-users!

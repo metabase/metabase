@@ -812,13 +812,16 @@
    After any other failure, such as a refusal or a canceled request, the query is not kept."
   #{::sql.common/query-failed ::query-timed-out})
 
-(defn- kept-failure-text
-  "The text the model reads for `e`, a failure of a new query's run, or nil when the failure does not keep the query.
-   It reads as the same failure would read from a thrown error, with the recovery steps of the tools in `tool-names`."
-  [e tool-names]
-  (let [{:keys [class code] :as error} (tools.error/classify e)]
-    (when (and (= :recoverable class) (contains? kept-failure-codes code))
-      (tools.error/recoverable-text error tool-names))))
+(defn- with-kept-query
+  "`e`, a failure of the run of the new query that [[build-query]] returned, with the query and its ID when the failure
+   keeps them. `chart?` is whether the call asked for a chart."
+  [e {:keys [query-id query]} chart?]
+  (if (contains? kept-failure-codes (:code (tools.error/classify e)))
+    (tools.error/with-kept-output e {:note              (te/lines
+                                                         (str "This query has the `query_id` `" query-id "`.")
+                                                         (when chart? "The user has not been shown a chart."))
+                                     :structured-output {:query-id query-id, :query query}})
+    e))
 
 (defn- chart-note
   "The line after a new query's rows that tells the model how to show the query if the user asked to see it, where
@@ -865,9 +868,9 @@
   "Build the notebook `query` and run it for one page of at most `row_limit` rows. With `chart`, also show the user
    the query as that chart. Returns the tool's result, whose `:structured-output` holds the new query's ID and query,
    so the agent keeps the query under that ID.
-   A query failure or a timeout returns its text, keeps the query too, and shows no chart. Every refusal throws and
-   keeps nothing."
-  [{:keys [query chart row_limit]} allow-non-sql? tool-names]
+   A query failure or a timeout throws and shows no chart, but it keeps the query under its ID. Every refusal throws
+   and keeps nothing."
+  [{:keys [query chart row_limit]} allow-non-sql?]
   (when-not (and allow-non-sql? (shared/tool-offered? "construct_notebook_query"))
     (new-query-not-offered! {}))
   ;; Checked before the build, so a refused call builds nothing.
@@ -882,12 +885,7 @@
           (with-chart result built chart built-chart)
           (update result :output te/lines (chart-note query-id))))
       (catch clojure.lang.ExceptionInfo e
-        (if-let [text (kept-failure-text e tool-names)]
-          {:output            (te/lines text
-                                        (str "This query has the `query_id` `" query-id "`.")
-                                        (when chart "The user has not been shown a chart."))
-           :structured-output built}
-          (throw e))))))
+        (throw (with-kept-query e built (some? chart)))))))
 
 (defn- run-query
   "Run the stored query `query_id` names and return the tool's result.
@@ -979,10 +977,10 @@
 
 (defn- run-query-handle
   "Run the query that `args` names: a new notebook `query`, or the query that `query_id` names."
-  [{:keys [query query_id chart] :as args} allow-non-sql? tool-names]
+  [{:keys [query query_id chart] :as args} allow-non-sql?]
   (cond
     (and (some? query) (some? query_id)) (two-query-sources! {})
-    (some? query)                        (run-new-query args allow-non-sql? tool-names)
+    (some? query)                        (run-new-query args allow-non-sql?)
     (some? chart)                        (chart-needs-new-query! {:query-id? (some? query_id)})
     (some? query_id)                     (run-query args allow-non-sql?)
     :else                                (query-source-missing! {})))
@@ -996,8 +994,8 @@
      :args                 (if allow-non-sql? run-query-args run-sql-query-args)
      :metabot/capabilities #{:feature-query-execution}})
 
-  (handle [_ args ctx]
-    (run-query-handle args allow-non-sql? (:tool-names ctx))))
+  (handle [_ args _ctx]
+    (run-query-handle args allow-non-sql?)))
 
 (def run-query-tool
   "Run queries for profiles with the notebook query builder.
