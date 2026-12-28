@@ -741,7 +741,7 @@
 (mu/defn delete-target-table! :- :nil
   "Drop a transform's output table on the write connection, and deactivate its app-db Table row. Does nothing when the
   transform has no target or its target database is gone. Otherwise, in a remote sync worktree other than the default
-  one, throws a 400 and drops nothing.
+  one, throws a 400 and drops nothing, so a replacement of the table stays.
 
   [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
   `table_remapping` row for the target decides it whenever one exists, in workspace mode or
@@ -946,8 +946,8 @@
   "Post-processing steps after a transform has been executed successfully.
 
    Performs:
-   - Sync target table to AppDB
-   - Set `target_table_id` on the transform
+   - Sync target table to AppDB, unless it is a replacement table
+   - Set `target_table_id` on the transform to the synced table
    - Publish Metabase events (unless `:publish-events?` is false)
 
    This is called after the core execution completes. Callers that use
@@ -963,7 +963,10 @@
         database (driver.u/lib-database db-id)
         ;; Sync the canonical target the run recorded at its start, not the workspace copy mapped back through the
         ;; remap row: a schema change may have deleted that row since the run recorded it.
-        table (sync-target! (canonical-sync-target db-id transform) database)]
+        ;; A replacement is in a schema that sync leaves out: it gets no Table, and the transform keeps the Table that
+        ;; the run of the original stored.
+        table (when-not (:remapped-target? transform)
+                (sync-target! (canonical-sync-target db-id transform) database))]
     ;; Sync target table and set target_table_id on transform
     (when table
       (update-transform! (:id transform) {:target_table_id (:id table)}))

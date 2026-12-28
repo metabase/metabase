@@ -214,6 +214,7 @@ export const databaseApi = Api.injectEndpoints({
           tag("field-values"),
           tag("parameter-values"),
           tag("card"),
+          tag("transform"),
         ]),
     }),
     deleteDatabase: builder.mutation<void, DatabaseId>({

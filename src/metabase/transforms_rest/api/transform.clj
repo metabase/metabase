@@ -318,7 +318,7 @@
   (transforms.core/delete-transform! (api/write-check :model/Transform (eid-translation/->id-or-404 :model/Transform id))))
 
 (api.macros/defendpoint :delete "/:id/table" :- :nil
-  "Delete a transform's output table."
+  "Delete a transform's target table. A replacement of it stays."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/write-check :model/Transform id)
@@ -351,7 +351,8 @@
                     [:id ms/PositiveInt]]
    {:keys [force]} :- [:map {:closed true}
                        [:force {:default false} [:maybe ms/BooleanValue]]]]
-  (let [transform (check-can-run (api/read-check :model/Transform id))
+  ;; not `:can_run`, which is also false when the settings of the database stop new runs
+  (let [transform (api/read-check :model/Transform id)
         run       (api/check-404 (transforms.core/running-run-for-transform-id id))]
     (if force
       (do
@@ -369,7 +370,7 @@
 (api.macros/defendpoint :post "/:id/reset-checkpoint" :- :nil
   "Reset the stored checkpoint for an incremental transform."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (check-can-run (api/read-check :model/Transform id))
+  (api/read-check :model/Transform id)
   (transform/update-transforms! [{:id id :last_checkpoint_value nil}])
   nil)
 

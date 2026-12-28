@@ -308,7 +308,7 @@ type RunDisabledReasonOpts = {
 
 function getRunDisabledReason({ worktree }: RunDisabledReasonOpts) {
   if (worktree != null && !worktree.is_default) {
-    return t`Transforms can't be run in a worktree.`;
+    return t`Running transforms in worktrees is turned off for this database. Only databases with schemas support it.`;
   }
 }
 
