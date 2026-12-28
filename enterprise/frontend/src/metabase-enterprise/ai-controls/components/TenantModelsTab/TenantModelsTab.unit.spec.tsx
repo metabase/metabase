@@ -16,6 +16,7 @@ import type { MetabotTenantSettings, Tenant } from "metabase-types/api";
 import {
   createMockLlmConnectionModels,
   createMockLlmModel,
+  createMockMetabotTenantSettings,
   createMockTenant,
 } from "metabase-types/api/mocks";
 
@@ -111,11 +112,11 @@ describe("TenantModelsTab", () => {
   it("shows the models of each active tenant", async () => {
     await setup({
       tenantSettings: [
-        {
+        createMockMetabotTenantSettings({
           tenant_id: ACME.id,
           default_model: "eu/vendor/large",
           mini_model: "main/haiku",
-        },
+        }),
       ],
     });
 
@@ -136,11 +137,10 @@ describe("TenantModelsTab", () => {
   it("says which model an empty cell uses", async () => {
     await setup({
       tenantSettings: [
-        {
+        createMockMetabotTenantSettings({
           tenant_id: ACME.id,
           default_model: "eu/vendor/large",
-          mini_model: null,
-        },
+        }),
       ],
     });
 
@@ -199,11 +199,10 @@ describe("TenantModelsTab", () => {
   });
 
   it("saves a picked model at once, and only that model", async () => {
-    const saved: MetabotTenantSettings = {
+    const saved = createMockMetabotTenantSettings({
       tenant_id: ACME.id,
       default_model: "eu/vendor/large",
-      mini_model: null,
-    };
+    });
     const { promise, resolve } = defer<MetabotTenantSettings>();
     await setup({ updateResponse: promise });
 
@@ -236,11 +235,10 @@ describe("TenantModelsTab", () => {
   });
 
   it("sends null when a model is cleared", async () => {
-    const cleared: MetabotTenantSettings = {
+    const cleared = createMockMetabotTenantSettings({
       tenant_id: ACME.id,
       default_model: "eu/vendor/large",
-      mini_model: null,
-    };
+    });
     await setup({
       tenantSettings: [{ ...cleared, mini_model: "main/haiku" }],
       updateResponse: cleared,
@@ -262,7 +260,10 @@ describe("TenantModelsTab", () => {
   it("shows the server's message and the old model when a save fails", async () => {
     await setup({
       tenantSettings: [
-        { tenant_id: ACME.id, default_model: "main/opus", mini_model: null },
+        createMockMetabotTenantSettings({
+          tenant_id: ACME.id,
+          default_model: "main/opus",
+        }),
       ],
       updateResponse: { status: 400, body: { message: "Unsupported model" } },
     });
@@ -277,7 +278,10 @@ describe("TenantModelsTab", () => {
   it("shows the reference and an error when the connection is gone", async () => {
     await setup({
       tenantSettings: [
-        { tenant_id: ACME.id, default_model: "gone/large", mini_model: null },
+        createMockMetabotTenantSettings({
+          tenant_id: ACME.id,
+          default_model: "gone/large",
+        }),
       ],
     });
 
@@ -290,7 +294,10 @@ describe("TenantModelsTab", () => {
   it("shows no error for an unlisted model of a connection that exists", async () => {
     await setup({
       tenantSettings: [
-        { tenant_id: ACME.id, default_model: "eu/retired", mini_model: null },
+        createMockMetabotTenantSettings({
+          tenant_id: ACME.id,
+          default_model: "eu/retired",
+        }),
       ],
     });
 

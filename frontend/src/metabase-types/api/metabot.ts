@@ -504,15 +504,21 @@ export type MetabotTenantLimit = {
 
 /* Metabot v3 - Tenant Settings */
 
-/** The models of a tenant, each a `connection-key/model` reference, or null when the tenant has not set it. */
+/**
+ * The AI settings of a tenant: its models, each a `connection-key/model` reference, and its prompt instructions.
+ * A setting is null when the tenant has not set it.
+ */
 export type MetabotTenantSettings = {
   tenant_id: number;
   default_model: string | null;
   mini_model: string | null;
+  chat_system_prompt: string | null;
+  nlq_system_prompt: string | null;
+  sql_system_prompt: string | null;
 };
 
 export type UpdateMetabotTenantSettingsRequest = Pick<
   MetabotTenantSettings,
   "tenant_id"
 > &
-  Partial<Pick<MetabotTenantSettings, "default_model" | "mini_model">>;
+  Partial<Omit<MetabotTenantSettings, "tenant_id">>;
