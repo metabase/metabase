@@ -1893,6 +1893,19 @@
                   "This query has the `query_id` `q-new`.")
              output)))))
 
+(deftest fresh-query-internal-failure-keeps-id-test
+  (testing "a query whose connection drops while Metabase reads its rows keeps its new ID, with no exception text"
+    (let [{:keys [output structured-output error]}
+          (binding [qp.pipeline/*execute* (fn [& _]
+                                            (throw (ex-info "Connection reset" {:type :qp})))]
+            (fresh-run! {:query (orders-count-query)}))]
+      (is (= {:class :unrecoverable, :code :internal} error))
+      (is (=? {:query-id string?, :query map?} structured-output))
+      (is (= (str "This call failed with an unexpected error. Don't retry the same call before the user's next message:"
+                  " try another approach, or tell the user it failed.\n"
+                  "This query has the `query_id` `" (:query-id structured-output) "`.")
+             output)))))
+
 (deftest fresh-query-refusal-after-build-test
   (with-built-query (venues-count)
     (fn []

@@ -807,16 +807,20 @@
                            :returned   returned
                            :truncated? truncated?}})))
 
-(def ^:private kept-failure-codes
-  "The failures of a new query's run that keep the query: the model can fix it, or run it again by its ID.
-   After any other failure, such as a refusal or a canceled request, the query is not kept."
-  #{::sql.common/query-failed ::query-timed-out})
+(defn- keeps-query?
+  "Whether the failure `e` of a new query's run keeps the query, so that the model can fix it, or run it again by its
+   ID. After any other failure, such as a refusal or a canceled request, the query is not kept."
+  [e]
+  (or (contains? #{::sql.common/query-failed ::query-timed-out} (:code (tools.error/classify e)))
+      ;; A failure inside Metabase, such as a connection that drops while the rows are read. [[do-with-run-errors]]
+      ;; rethrows it undeclared, so the model reads none of its text.
+      (= :query-failed (:error (ex-data e)))))
 
 (defn- with-kept-query
   "`e`, a failure of the run of the new query that [[build-query]] returned, with the query and its ID when the failure
    keeps them. `chart?` is whether the call asked for a chart."
   [e {:keys [query-id query]} chart?]
-  (if (contains? kept-failure-codes (:code (tools.error/classify e)))
+  (if (keeps-query? e)
     (tools.error/with-kept-output e {:note              (te/lines
                                                          (str "This query has the `query_id` `" query-id "`.")
                                                          (when chart? "The user has not been shown a chart."))
