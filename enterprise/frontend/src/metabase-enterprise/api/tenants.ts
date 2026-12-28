@@ -1,5 +1,7 @@
 import type {
   CreateTenantInput,
+  ListTenantsRequest,
+  ListTenantsResponse,
   Tenant,
   UpdateTenantInput,
 } from "metabase-types/api";
@@ -28,10 +30,7 @@ export const tenantsApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: (_, __, id) => [idTag("tenant", id)],
     }),
-    listTenants: builder.query<
-      { data: Tenant[] },
-      { status: "active" | "deactivated" | "all" }
-    >({
+    listTenants: builder.query<ListTenantsResponse, ListTenantsRequest>({
       query: (params) => ({
         method: "GET",
         url: "/api/ee/tenant",
