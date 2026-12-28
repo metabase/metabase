@@ -40,7 +40,7 @@
                     (str/split (System/getProperty "java.class.path") (re-pattern File/pathSeparator)))))
 
 (defn start-process!
-  "Start a JVM from the JDK at `java-home` with `java-args`, and with `env` as the only settings of Metabase that it gets."
+  "Start a JVM from the JDK at `java-home` with `java-args`, and with `env` as its only settings of Metabase."
   ^Process [java-home java-args env]
   (let [builder (ProcessBuilder. ^List (cons (str (io/file java-home "bin" "java")) java-args))
         vars    (.environment builder)]
@@ -147,9 +147,10 @@
       false)))
 
 (defn connection-count
-  "How many connections the Postgres `server` has to its database `db-name`."
+  "How many clients are connected to the database `db-name` of the Postgres `server`."
   [server db-name]
-  (:n (first (jdbc/query server ["SELECT count(*) AS n FROM pg_stat_activity WHERE datname = ?" db-name]))))
+  (:n (first (jdbc/query server ["SELECT count(*) AS n FROM pg_stat_activity
+                                   WHERE datname = ? AND backend_type = 'client backend'" db-name]))))
 
 (defn add-warehouse!
   "Add the Postgres database `db-name` on `db-port` as a warehouse, and return its id."

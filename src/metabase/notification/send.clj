@@ -571,7 +571,8 @@
         discarded     (atom 0)
         ;; how many are in the queue or being sent
         unfinished    (atom 0)
-        start-worker! #(.submit executor ^Callable (fn [] (run-notification-worker! queue deadline discarded unfinished)))
+        start-worker! #(.submit executor ^Callable (fn []
+                                                     (run-notification-worker! queue deadline discarded unfinished)))
         close!        (fn [end]
                         (compare-and-set! deadline nil end)
                         (.shutdown executor))]
@@ -677,10 +678,11 @@
       (log/error e "Could not create a notification dispatcher")
       nil)))
 
-(defn await-idle
-  "Wait up to `timeout-ms` for every queued notification to be sent, and return whether they were.
+(mu/defn await-idle :- :boolean
+  "Wait up to `timeout-ms` until no notification is queued or being sent, and return whether that is so.
+  One that failed to send counts as done.
   The dispatchers go on running."
-  [timeout-ms]
+  [timeout-ms :- nat-int?]
   (let [dispatchers (u/keepv #(when (realized? %) (realize-dispatcher %))
                              [dedup-priority-dispatcher simple-blocking-dispatcher])]
     (boolean (u/poll {:thunk       (fn [] (every? #((:idle?-fn %)) dispatchers))

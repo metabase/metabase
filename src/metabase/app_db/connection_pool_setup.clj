@@ -292,8 +292,6 @@
       (u.connection/track-connections!
        (DataSources/pooledDataSource unpooled (connection-pool/map->properties pool-props))))))
 
-(def ^:private close-timeout-ms 10000)
-
 (defn destroy-pools!
   "Destroy the app DB `pools`, which this namespace made, and wait until their connections are closed.
   Throws if some are still open after ten seconds."
@@ -302,4 +300,4 @@
     (doseq [pool pools]
       (DataSources/destroy pool)))
   (doseq [pool pools]
-    (u.connection/await-connections-closed! pool close-timeout-ms)))
+    (u.connection/await-connections-closed! pool)))

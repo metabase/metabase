@@ -15,7 +15,8 @@
    [metabase.startup.core :as startup]
    [metabase.task.core :as task]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu]))
 
 (def ^:private queue-backends
   {q.quartz/backend-id q.quartz/backend
@@ -90,11 +91,11 @@
    (reset! listener/*listeners* {})
    (alter-var-root #'q.backend/*backend* (constantly prev-queue-be))))
 
-(defn await-idle
+(mu/defn await-idle! :- :boolean
   "Publish every message still buffered, then wait up to `timeout-ms` for this process to finish the messages that only
   it has, and return whether it did. Those are the ones being handled, and with the in-memory backend also the queued
   ones. Any other backend keeps queued messages outside the process."
-  [timeout-ms]
+  [timeout-ms :- nat-int?]
   (publish-buffer/flush-now!)
   (let [backend q.backend/*backend*
         memory? (and backend (= q.memory/backend-id (q.backend/backend-id backend)))]

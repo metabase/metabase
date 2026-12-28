@@ -401,7 +401,8 @@
   (check-not-halted @admissions))
 
 (defn suspended?
-  "Whether a [[suspend!]] has begun, and no [[resume!]] since."
+  "Whether components are refused to start because of a [[suspend!]], from when it begins until a [[resume!]] begins.
+  A [[resume!]] that fails suspends the system again."
   []
   (= :suspended (:closed @admissions)))
 

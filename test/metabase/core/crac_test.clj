@@ -1,6 +1,6 @@
 (ns ^:mb/once metabase.core.crac-test
   "Makes a real image of Metabase, and restores copies of it, with the launcher in .github/crac.
-  It runs only if CRAC_JAVA_HOME names a JDK with CRaC, such as Azul Zulu 25 with CRaC."
+  It runs only if CRAC_JAVA_HOME names a JDK with CRaC, such as Azul Zulu 25 with CRaC, and the tests' app DB is H2."
   (:require
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
@@ -47,13 +47,12 @@
     (.exitValue process)))
 
 (defn- output
-  "All that a process which has exited printed, up to the last 200 lines."
+  "The last 200 lines that a process which has exited printed."
   [{:keys [finished log]}]
   (deref finished 10000 nil)
   (str/join "\n" @log))
 
 (defn- log-measurements!
-  "Log what one image and the `copies` of it cost, for whoever tunes the number of copies."
   [image checkpoint-ms copies]
   ;; at the level that the test log config lets through to the console
   (let [megabytes (fn [n] (quot n (* 1024 1024)))]
@@ -61,7 +60,8 @@
                 (megabytes (transduce (map #(.length ^File %)) + (file-seq (io/file image))))
                 checkpoint-ms)
     (doseq [{:keys [^Process process restore-ms]} copies
-            :let [[_ pss-kb] (re-find #"Pss:\s+(\d+) kB" (:out (sh/sh "cat" (format "/proc/%d/smaps_rollup" (.pid process)))))]]
+            :let [smaps      (:out (sh/sh "cat" (format "/proc/%d/smaps_rollup" (.pid process))))
+                  [_ pss-kb] (re-find #"Pss:\s+(\d+) kB" smaps)]]
       (log/fatalf "Copy: answered after %.0f ms, uses %d MB with its share of the memory that copies have in common"
                   restore-ms (megabytes (* 1024 (parse-long pss-kb)))))))
 
@@ -83,7 +83,6 @@
         (.stop server 0)))))
 
 (defn- send-notification!
-  "Send the result of the card with `card-id` to `url`."
   [port session card-id url]
   (let [channel-id (:id (ptu/request port :post "channel"
                                      {:session session
@@ -133,26 +132,23 @@
                           (assoc copy :restore-ms (u/since-ms timer))))
                       copies))))
 
-(defn- handled-message?
-  "Whether the exited process that `talk` belongs to handled a message."
-  [{:keys [reply]}]
-  (try
-    (some? (:messages (reply 10000)))
-    (catch ExceptionInfo _
-      false)))
-
 (defn- add-replies
-  "Add to `copy` what it replies with: its `:random` numbers, and the sorted `:messages` that it handles, of which there
-  are `message-count`."
-  [{:keys [reply] :as copy} message-count]
-  (let [replies (vec (repeatedly (inc message-count) #(reply 60000)))]
+  "Add to `copy` its `:random` numbers, and the first two `:messages` that it handles, sorted."
+  [{:keys [reply] :as copy}]
+  (let [replies (vec (repeatedly 3 #(reply 60000)))]
     (assoc copy
            :random   (some :random replies)
            :messages (sort (mapcat :messages replies)))))
 
+(defn- unread-reply
+  "The next reply of a process that has exited, or nil if there is none."
+  [{:keys [reply]}]
+  (try
+    (reply 10000)
+    (catch ExceptionInfo _ nil)))
+
 (defn- check-copy!
-  "Check that `copy` does the work of a Metabase, and changes nothing that the other copies see."
-  [{:keys [number port metrics-port messages]} expected-messages card-id webhook-url webhook-paths]
+  [{:keys [number port metrics-port messages]} card-id webhook-url webhook-paths]
   (testing (str "copy " number)
     (let [session      (ptu/log-in-session port)
           warehouse-id (:id (first (:data (ptu/request port :get "database" {:session session}))))
@@ -167,7 +163,7 @@
                         :timeout-ms  30000
                         :interval-ms 50}))))
       (testing "a queued message is handled, and so is one that was in the app DB at the checkpoint"
-        (is (= expected-messages messages)))
+        (is (= ["from the copy" "from the original"] messages)))
       (testing "metrics are served on a port of its own"
         (is (str/includes? (slurp (format "http://localhost:%d/metrics" metrics-port)) "jvm_threads")))
       (testing "search finds a new card, and none of another copy"
@@ -225,26 +221,26 @@
                         warehouse-id                   (ptu/add-warehouse! port session db-port "warehouse")
                         card-id                        (ptu/create-card! port session warehouse-id "Lemon curd")
                         ;; so that the image is of a Metabase that has used a warehouse pool and sent a notification
-                        _                              (is (= [[0]] (ptu/query-warehouse port session warehouse-id "SELECT 0")))
-                        _                              (send-notification! port session card-id (str webhook-url "/original"))
+                        _                              (is (= [[0]] (ptu/query-warehouse port session warehouse-id
+                                                                                         "SELECT 0")))
+                        _                              (send-notification! port session card-id
+                                                                           (str webhook-url "/original"))
                         timer                          (u/start-timer)]
                     (send! "")
                     (is (= 137 (wait-for-exit original 120000))
                         (output talk))
-                    (let [checkpoint-ms     (u/since-ms timer)
-                          ;; the original handles its message, or leaves it in the app DB, which each copy has a clone of
-                          expected-messages (if (handled-message? talk)
-                                              ["from the copy"]
-                                              ["from the copy" "from the original"])]
+                    (is (nil? (unread-reply talk))
+                        "the original must not handle its message, so that the copies have one to handle")
+                    (let [checkpoint-ms (u/since-ms timer)]
                       (run! create! ["copy_1 TEMPLATE original" "copy_2 TEMPLATE original"])
                       (let [copies  (restore-copies! image [1 2])
                             _       (swap! processes into (map :process) copies)
-                            copies  (mapv #(add-replies % (count expected-messages)) copies)
+                            copies  (mapv add-replies copies)
                             randoms (map :random copies)]
                         (testing "the copies draw different random numbers"
-                          (is (= {} (into {} (filter (fn [[k v]] (= v (get (second randoms) k)))) (first randoms)))))
+                          (is (= #{} (into #{} (filter #(apply = (map % randoms))) (keys (first randoms))))))
                         (doseq [copy copies]
-                          (check-copy! copy expected-messages card-id webhook-url webhook-paths))
+                          (check-copy! copy card-id webhook-url webhook-paths))
                         (testing "each copy logs to a file of its own"
                           (is (= [["copy 1"] ["copy 2"]]
                                  (for [number [1 2]]
@@ -253,10 +249,12 @@
                                         (mapv second))))))
                         (log-measurements! image checkpoint-ms copies)
                         (testing "a copy shuts down as any Metabase does"
-                          (let [{:keys [^Process process number]} (first copies)]
+                          (let [{:keys [^Process process number] :as copy} (first copies)]
                             (.destroy process)
                             (is (some? (wait-for-exit process 60000)))
-                            (is (re-find #"Metabase Shutdown COMPLETE(?!, with)" (slurp (log-file image number))))))
+                            (is (re-find #"Metabase Shutdown COMPLETE(?!, with)" (slurp (log-file image number))))
+                            (is (nil? (unread-reply copy))
+                                "it handled no message twice")))
                         (testing "and the other one goes on, and still has the fonts that a notification needs"
                           (let [{:keys [port]} (second copies)]
                             (send-notification! port (ptu/log-in-session port) card-id (str webhook-url "/after-exit"))
@@ -265,8 +263,7 @@
                           (create! "copy_4 TEMPLATE original")
                           (let [[copy] (restore-copies! image [4])]
                             (swap! processes conj (:process copy))
-                            (check-copy! (add-replies copy (count expected-messages))
-                                         expected-messages card-id webhook-url webhook-paths))))
+                            (check-copy! (add-replies copy) card-id webhook-url webhook-paths))))
                       (check-failed-restore! image)))
                   (finally
                     (doseq [^Process process @processes]
@@ -274,7 +271,7 @@
 
 (deftest ^:synchronized blocked-checkpoint-test
   (when (run-here?)
-    (testing "a file that is still open fails the checkpoint, and the process exits at once and names the file"
+    (testing "an open file and an open socket fail the checkpoint, and the process exits at once and names both"
       (ptu/do-with-private-dir
        (fn [dir]
          (let [file    (io/file dir "still-open.txt")
@@ -288,7 +285,9 @@
              (let [{:keys [reply send!] :as talk} (ptu/talk-to! process)]
                (reply ptu/boot-timeout-ms)
                (send! (str file))
-               (is (= 1 (wait-for-exit process 60000)))
-               (is (str/includes? (output talk) (str file))))
+               (let [{port :port} (reply 10000)]
+                 (is (= 1 (wait-for-exit process 60000)))
+                 (is (str/includes? (output talk) (str file)))
+                 (is (re-find (re-pattern (format "CheckpointOpenSocketException.*\\b%d\\b" port)) (output talk)))))
              (finally
                (.waitFor (.destroyForcibly process))))))))))

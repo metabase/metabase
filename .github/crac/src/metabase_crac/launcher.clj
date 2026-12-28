@@ -37,8 +37,7 @@
   (.println System/err (apply str "[crac] " xs)))
 
 (defn- fail!
-  "Print `e` with every exception attached to it, and exit at once, without the shutdown steps, which need what a suspend
-  has stopped."
+  "Print `e`, and exit at once, without the shutdown steps, which need what a suspend has stopped."
   [message ^Throwable e]
   (log message)
   ;; includes suppressed exceptions, which name each file or socket that blocked a checkpoint
@@ -78,7 +77,6 @@
   (LogManager/getContext (.getContextClassLoader (Thread/currentThread)) false))
 
 (defn- close-log-files!
-  "Close the log files, and remember which loggers wrote to them."
   []
   (let [context (logger-context)
         config  (.getConfiguration context)]
@@ -94,7 +92,6 @@
     (run! #(.stop ^FileAppender %) (distinct (map :appender @closed-log-files)))))
 
 (defn- file-appender
-  "Like `closed`, but writing to the file of that name in `log-dir`."
   ^Appender [^FileAppender closed log-dir]
   (let [file    (io/file log-dir (.getName (io/file (.getFileName closed))))
         builder (FileAppender/newBuilder)]
@@ -107,7 +104,6 @@
       (.start))))
 
 (defn- open-log-files!
-  "Give each logger that wrote to a file one of the same name in `log-dir`."
   [log-dir]
   (when (seq @closed-log-files)
     (when-not log-dir
@@ -133,7 +129,6 @@
       (some-> ^Collection (read-field "sun.font.SunFontManager" "tmpFontFiles" font-manager) .clear))))
 
 (defn- set-open-file-policies!
-  "Tell the JVM what to do at a checkpoint with files that Metabase has no way to close."
   []
   (System/setProperty "jdk.crac.resource-policies"
                       (str (io/file (io/resource "metabase_crac/open-file-policies")))))
@@ -141,7 +136,6 @@
 ;;; ------------------------------------------- Checkpoint and restore --------------------------------------------
 
 (defn- resource
-  "What the JVM calls just before a checkpoint and just after a restore."
   ^Resource []
   (reify Resource
     (beforeCheckpoint [_ _context]

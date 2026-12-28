@@ -300,17 +300,15 @@
 
 (declare new-swapped-pools-cache)
 
-(def ^:private close-timeout-ms 10000)
-
 (defn- close-all-pools!
-  "Destroy every pool in the pools state `state`, as the global system halts or is suspended.
-  A suspend also waits up to ten seconds for the connections of each to close, and counts a pool that has some left as
-  one that failed to close.
+  "Destroy every pool in the pools state `state`.
+  With `:await-connections? true`, also wait up to ten seconds for the connections of each to close, and count a pool
+  that has some left as one that failed to close.
   The swapped pools go first, through their cache's removal listener, which logs a failed close and goes on.
   A canonical pool that fails to close does not stop the rest.
   Once all have been tried, throws an ex-info whose `:failures` holds each database id with its exception, and whose
   cause is the first failure, with the others attached to it as suppressed exceptions."
-  [{:keys [pools ^Cache swapped]}]
+  [{:keys [pools ^Cache swapped]} & {:keys [await-connections?]}]
   (let [all-pools (vec (for [[[database-id] pool-spec] (concat pools (some-> swapped .asMap))]
                          [database-id pool-spec]))
         ;; [[system/stop!]] calls this without the slot lock, which the removal listener takes as it closes each pool
@@ -321,10 +319,10 @@
                    (concat
                     (for [[[database-id _connection-type] pool-spec] pools]
                       [database-id #(destroy-pool! database-id pool-spec)])
-                    (when (system/suspended?)
+                    (when await-connections?
                       (for [[database-id {:keys [datasource]}] all-pools
                             :when (instance? PooledDataSource datasource)]
-                        [database-id #(u.connection/await-connections-closed! datasource close-timeout-ms)]))))]
+                        [database-id #(u.connection/await-connections-closed! datasource)]))))]
     (when (seq failures)
       (let [cause (second (first failures))]
         ;; so a log of the one exception shows every failure's stack trace; the cause itself is skipped, since two
@@ -342,7 +340,8 @@
   (system/ensure-started! pools-component
                           (fn []
                             {:pools {}, :hashes {}, :databases {}, :swapped (new-swapped-pools-cache)})
-                          close-all-pools!))
+                          ;; a halt goes on without waiting, since the JVM is about to exit
+                          #(close-all-pools! % :await-connections? (system/suspended?))))
 
 (defn- swap-pools-state!
   "Apply `f` and `args` to the pools state, starting it first if needed, and return `[old new]`.

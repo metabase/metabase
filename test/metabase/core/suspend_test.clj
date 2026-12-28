@@ -4,8 +4,10 @@
   (:require
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
+   [clojure.java.shell :as sh]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.core.process-test-util :as ptu]
    [metabase.test.embedded-postgres.core :as embedded-postgres]
    [metabase.test.util :as tu]
@@ -56,6 +58,26 @@
   [db card-id]
   (:n (first (jdbc/query db ["SELECT count(*) AS n FROM recent_views WHERE model = 'card' AND model_id = ?" card-id]))))
 
+(defn- with-locked-table!
+  "Call `thunk` while another connection to `db` holds a lock on `table` that every reader waits for, which it releases
+  after `lock-ms`. Returns what `thunk` returns."
+  [db table lock-ms thunk]
+  (let [locked  (promise)
+        holding (future
+                  (jdbc/with-db-transaction [conn db]
+                    (jdbc/execute! conn [(format "LOCK TABLE %s IN ACCESS EXCLUSIVE MODE" table)])
+                    (deliver locked true)
+                    (Thread/sleep (long lock-ms))))]
+    (is (true? (deref locked 10000 false)))
+    (u/prog1 (thunk)
+      @holding)))
+
+(defn- fingerprinted-fields
+  "The names of the fields of the warehouse with `warehouse-id` that a sync has fingerprinted, in the app DB `db`."
+  [db warehouse-id]
+  (into #{} (map :name) (jdbc/query db ["SELECT f.name FROM metabase_field f JOIN metabase_table t ON t.id = f.table_id
+                                         WHERE t.db_id = ? AND f.fingerprint IS NOT NULL" warehouse-id])))
+
 (deftest ^:synchronized suspend-and-resume-on-another-app-db-test
   (when (ptu/run-here?)
     (embedded-postgres/with-system [system {::embedded-postgres/db-server {}}]
@@ -66,6 +88,8 @@
             port-2  (tu/find-free-port)]
         (jdbc/execute! server ["CREATE DATABASE original"] {:transaction? false})
         (jdbc/execute! server ["CREATE DATABASE warehouse"] {:transaction? false})
+        (jdbc/execute! server ["CREATE DATABASE slow"] {:transaction? false})
+        (jdbc/execute! (db "slow") ["CREATE TABLE venue AS SELECT 'Lemon' AS name"])
         (do-with-metabase!
          {"MB_JETTY_PORT" (str port-1)
           "MB_DB_TYPE"    "postgres"
@@ -120,8 +144,8 @@
                      :old-connections (ptu/connection-count server "original")})))
            (testing "a warehouse query works, and search finds what was saved just before the suspend"
              (let [session      (ptu/log-in-session port-2)
-                   warehouse-id (:id (first (filter #(= "warehouse" (:name %))
-                                                    (:data (ptu/request port-2 :get "database" {:session session})))))]
+                   warehouse-id (:id (m/find-first #(= "warehouse" (:name %))
+                                                   (:data (ptu/request port-2 :get "database" {:session session}))))]
                (is (= [[2]] (ptu/query-warehouse port-2 session warehouse-id "SELECT 2")))
                (is (contains? (u/poll {:thunk       #(ptu/search-names port-2 session "Marmalade")
                                        :done?       #(contains? % "Marmalade")
@@ -133,8 +157,12 @@
                                :done?       zero?
                                :timeout-ms  60000
                                :interval-ms 250}))))
-           (testing "it can be suspended again"
-             (is (= :ok (command! :suspend)))
+           (testing "it can be suspended again, and finishes the first sync of a warehouse added just before"
+             (let [warehouse-id (with-locked-table!
+                                  (db "slow") "venue" 3000
+                                  #(u/prog1 (ptu/add-warehouse! port-2 (ptu/log-in-session port-2) db-port "slow")
+                                     (is (= :ok (command! :suspend)))))]
+               (is (= #{"name"} (fingerprinted-fields (db "copy") warehouse-id))))
              (is (= {:listening? false, :connections 0}
                     {:listening? (ptu/listening? port-2), :connections (ptu/connection-count server "copy")})))))))))
 
@@ -161,21 +189,39 @@
            (catch java.io.IOException _ nil))
         (.listFiles (io/file (format "/proc/%d/fd" pid)))))
 
+(defn- listening-sockets
+  "The sockets on which the process with `pid` accepts TCP connections, as `/proc` names them."
+  [pid]
+  (let [listening (into #{}
+                        (comp (mapcat #(rest (str/split-lines (:out (sh/sh "cat" (format "/proc/%d/net/%s" pid %))))))
+                              (map #(str/split (str/trim %) #"\s+"))
+                              ;; the state column, where 0A is LISTEN
+                              (filter #(= "0A" (nth % 3)))
+                              (map #(format "socket:[%s]" (nth % 9))))
+                        ["tcp" "tcp6"])]
+    (filter listening (open-files pid))))
+
 (deftest ^:synchronized suspend-and-resume-app-db-in-a-file-test
   (when (and (ptu/run-here?) (.exists (io/file "/proc/self/fd")))
-    (testing "a suspend closes the file of an H2 app DB, and a resume opens it again"
+    (testing "a suspend closes the file of an H2 app DB and every listening port, and a resume opens them again"
       (ptu/do-with-private-dir
        (fn [dir]
          (let [port     (tu/find-free-port)
                file     (str (io/file dir "app.db"))
                db-files (fn [pid] (filter #(str/starts-with? % file) (open-files pid)))]
            (do-with-metabase!
-            {"MB_JETTY_PORT" (str port), "MB_DB_TYPE" "h2", "MB_DB_FILE" file}
+            {"MB_JETTY_PORT"             (str port)
+             "MB_PROMETHEUS_SERVER_PORT" (str (tu/find-free-port))
+             "MB_DB_TYPE"                "h2"
+             "MB_DB_FILE"                file}
             (fn [command!]
               (let [pid (:pid (command! :pid))]
                 (ptu/set-up-admin! port)
                 (is (seq (db-files pid)))
+                (is (= 2 (count (listening-sockets pid))))
                 (is (= :ok (command! :suspend)))
                 (is (empty? (db-files pid)))
+                (is (empty? (listening-sockets pid)))
                 (is (= :ok (command! :resume)))
+                (is (= 2 (count (listening-sockets pid))))
                 (is (= "Original" (ptu/log-in port))))))))))))

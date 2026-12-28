@@ -91,23 +91,28 @@
   (boolean (some #(= "Resource Destroyer in BasicResourcePool.close()" (.getName ^Thread %))
                  (keys (Thread/getAllStackTraces)))))
 
+(def ^:private close-timeout-ms 10000)
+
 (defn await-connections-closed!
   "Wait until every connection of the c3p0 `pool` is closed, once it has been destroyed.
   Destroying a pool returns at once and closes its connections on another thread.
-  Throws if some are still open after `timeout-ms`, or if [[track-connections!]] was not called for `pool`."
-  [^PoolBackedDataSource pool timeout-ms]
-  (let [data-source (nested-data-source pool)]
-    (when-not (instance? TrackingDataSource data-source)
-      (throw (ex-info "This pool's connections are not tracked" {:pool (.getDataSourceName pool)})))
-    (when-not (u/poll {;; a driver can report a connection closed just before it closes the socket
-                       :thunk       #(and (zero? (open-connection-count data-source))
-                                          (not (closing-pools?)))
-                       :done?       true?
-                       :timeout-ms  timeout-ms
-                       :interval-ms 5})
-      (throw (ex-info (format "Pool %s still had open connections %d ms after it was destroyed"
-                              (.getDataSourceName pool) timeout-ms)
-                      {:pool (.getDataSourceName pool), :open (open-connection-count data-source)})))))
+  Throws if some are still open after `timeout-ms`, by default ten seconds, or if [[track-connections!]] was not called
+  for `pool`."
+  ([pool]
+   (await-connections-closed! pool close-timeout-ms))
+  ([^PoolBackedDataSource pool timeout-ms]
+   (let [data-source (nested-data-source pool)]
+     (when-not (instance? TrackingDataSource data-source)
+       (throw (ex-info "This pool's connections are not tracked" {:pool (.getDataSourceName pool)})))
+     (when-not (u/poll {;; a driver can report a connection closed just before it closes the socket
+                        :thunk       #(and (zero? (open-connection-count data-source))
+                                           (not (closing-pools?)))
+                        :done?       true?
+                        :timeout-ms  timeout-ms
+                        :interval-ms 5})
+       (throw (ex-info (format "Pool %s still had open connections %d ms after it was destroyed"
+                               (.getDataSourceName pool) timeout-ms)
+                       {:pool (.getDataSourceName pool), :open (open-connection-count data-source)}))))))
 
 (defn- consume-rset [^ResultSet rset cb]
   (into {} (iteration

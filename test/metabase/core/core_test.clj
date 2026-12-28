@@ -12,6 +12,7 @@
    [metabase.sync.core :as sync]
    [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2]))
 
 (deftest reconcile-sample-database-migrates-stale-engine-test
@@ -116,24 +117,31 @@
 
 (deftest suspend-refused-while-work-is-unfinished-test
   (testing "a suspend throws, and leaves everything running, when work is not finished in time"
-    (doseq [[what unfinished] {"scheduled jobs"          #'task/await-running-jobs
-                               "sending notifications"   #'notification/await-idle
-                               "handling queued messages" #'mq/await-idle
+    (doseq [[what unfinished] {"running scheduled jobs"    #'task/await-running-jobs
+                               "syncing databases"         #'quick-task/await-idle
+                               "sending notifications"     #'notification/await-idle
+                               "handling queued messages"  #'mq/await-idle!
                                "updating the search index" #'search.ingestion/await-pending-updates!}]
       (testing what
-        (let [calls (atom [])]
+        (let [calls     (atom [])
+              finished? (fn [await-var] (constantly (not= unfinished await-var)))]
           (mt/with-dynamic-fn-redefs [global-system/check-can-suspend! (constantly nil)
                                       global-system/suspend!           (fn [_] (swap! calls conj :suspend))
                                       task/standby-scheduler!          #(swap! calls conj :standby)
                                       task/start-scheduler!            #(swap! calls conj :start)
-                                      task/await-running-jobs          (constantly (not= unfinished #'task/await-running-jobs))
-                                      notification/await-idle          (constantly (not= unfinished #'notification/await-idle))
-                                      mq/await-idle                    (constantly (not= unfinished #'mq/await-idle))
+                                      task/await-running-jobs          (finished? #'task/await-running-jobs)
+                                      quick-task/await-idle            (finished? #'quick-task/await-idle)
+                                      notification/await-idle          (finished? #'notification/await-idle)
+                                      mq/await-idle!                   (finished? #'mq/await-idle!)
                                       search.ingestion/await-pending-updates!
-                                      (constantly (not= unfinished #'search.ingestion/await-pending-updates!))]
+                                      (finished? #'search.ingestion/await-pending-updates!)]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo (re-pattern (str what " did not finish"))
                                   (core/suspend!)))
             (is (= [:standby :start] @calls))))))))
+
+(deftest work-that-hangs-is-given-up-test
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"writing batches did not finish within 10 ms"
+                        (#'core/finish-in-time! "writing batches" 10 #(deref (promise))))))
 
 (deftest shutdown-while-suspended-test
   (testing "a shutdown of a suspended Metabase runs no steps, since they need what the suspend stopped"

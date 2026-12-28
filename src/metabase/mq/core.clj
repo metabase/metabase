@@ -63,7 +63,7 @@
  [mq.impl
   last-activity]
  [mq.init
-  await-idle
+  await-idle!
   start!
   stop!]
  [q.registry
