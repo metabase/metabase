@@ -184,17 +184,25 @@
   "The start of a query in a `construct_notebook_query` result. Group 1 is the query's ID."
   #"<query type=\"notebook\" id=\"([^\"]+)\"")
 
+(def ^:private run-query-pattern
+  "The start of a `run_query` result: its rows (group 1 is the query's ID), or the note that
+  [[metabase.metabot.persistence/tool-part->llm-messages]] replays while its rows are hidden (group 2)."
+  #"^(?:<query_results query_id=\"([^\"]+)\"|Query (\S+) was run)")
+
 (defn- built-query-ids
-  "The IDs of the queries that a `construct_notebook_query` result in the replayed `messages` holds, without the IDs
-  that a later replayed result of a SQL tool names."
+  "The IDs of the queries that a `construct_notebook_query` result, or the result of a `run_query` call with a new
+  query, in the replayed `messages` holds, without the IDs that a later replayed result of a SQL tool names."
   [messages]
   ;; A SQL tool can store a changed query under an old ID. Tools that only read or chart a query do not change it.
-  (let [tool-names (into {} (comp (mapcat :tool_calls) (map (juxt :id :name))) messages)]
+  (let [calls (into {} (comp (mapcat :tool_calls) (map (juxt :id identity))) messages)]
     (reduce (fn [ids {:keys [tool_call_id content]}]
-              (let [tool-name (get tool-names tool_call_id)]
+              (let [{tool-name :name, :keys [arguments]} (get calls tool_call_id)]
                 (cond
                   (= "construct_notebook_query" tool-name)
                   (into ids (map second) (re-seq built-query-pattern content))
+
+                  (tools/new-query-run? tool-name arguments)
+                  (into ids (keep identity) (rest (re-find run-query-pattern content)))
 
                   (contains? tools/sql-query-tool-names tool-name)
                   (into #{} (remove #(str/includes? content %)) ids)

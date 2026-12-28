@@ -3224,11 +3224,11 @@
 
 (defn- built-history
   "The replayed messages of a turn whose call `call-id` of the tool `tool-name` returned `content`, then the user
-  message of this turn."
+  message of this turn. A call can also give its `arguments`, as JSON text."
   [& calls]
   (-> [{:role :user :content "Show the count of orders."}]
-      (into (mapcat (fn [[call-id tool-name content]]
-                      [{:role :assistant :tool_calls [{:id call-id :name tool-name :arguments "{}"}]}
+      (into (mapcat (fn [[call-id tool-name content arguments]]
+                      [{:role :assistant :tool_calls [{:id call-id :name tool-name :arguments (or arguments "{}")}]}
                        {:role :tool :tool_call_id call-id :content content}]))
             calls)
       (conj {:role :assistant :content "Here is the chart."}
@@ -3286,6 +3286,22 @@
     (let [block (later-turn-block (built-history ["c1" "run_query" (built-result "query-1")])
                                   (built-state "query-1"))]
       (is (not (str/includes? block "which you built"))))))
+
+(deftest query-built-by-run-query-is-named-test
+  (let [block (fn [content arguments]
+                (later-turn-block (built-history ["c1" "run_query" content (json/encode arguments)])
+                                  (built-state "query-1")))
+        rows  (str "<query_results query_id=\"query-1\" returned=\"1\" truncated=\"false\">\n</query_results>\n"
+                   "The user is now viewing this query as a chart, with `chart_id` `chart-1`.")]
+    (testing "the block names a chart that `run_query` showed of a new query"
+      (doseq [content [rows
+                       (str "Query query-1 was run and shown to the user as chart chart-1. Its results are hidden:"
+                            " query execution is turned off.")]]
+        (let [block (block content {:query {:stages []}})]
+          (is (str/includes? block built-line))
+          (is (not (re-find #"(?m)^Query:" block))))))
+    (testing "a run by `query_id` built nothing, so the query goes out in full"
+      (is (re-find #"(?m)^Query:" (block rows {:query_id "query-1"}))))))
 
 (deftest sql-edit-under-the-built-id-sends-the-query-test
   (testing "a later SQL tool result that names the built query goes out in full"
