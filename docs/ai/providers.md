@@ -21,8 +21,8 @@ If you want Metabase to support a provider or model that isn't listed here, let 
 ## Anthropic
 
 - Provider key: `anthropic`
-- Default model: `claude-sonnet-4-6`
-- Model for short tasks like naming a conversation: `claude-haiku-4-5-20251001`
+- Default model: `claude-sonnet-5-5`
+- Model for short tasks like naming a conversation: `claude-haiku-5-5`
 
 Supported models:
 

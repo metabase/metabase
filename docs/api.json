@@ -42967,7 +42967,7 @@
       "get" : {
         "operationId" : "get-api-action",
         "summary" : "GET /api/action",
-        "description" : "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional\n  `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions\n  of that type.",
+        "description" : "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional\n  `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions\n  of that type. Each action has its `model`, null for an action without one, and its `collection`, which can be the root\n  collection.",
         "parameters" : [ {
           "in" : "query",
           "name" : "model-id",
@@ -43307,6 +43307,69 @@
               }
             }
           }
+        },
+        "tags" : [ "/api/action" ]
+      }
+    },
+    "/api/action/{id}/convert" : {
+      "post" : {
+        "operationId" : "post-api-action-id-convert",
+        "summary" : "POST /api/action/{id}/convert",
+        "description" : "Take an Action out of its model into the data actions Collection with `collection_id`, or the data actions root when\n  it is nil, and update the dashboard cards that show it. `id` is a numeric id or an entity id.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.actions.schema.id"
+            }, {
+              "description" : "String must be a valid 21-character NanoID string.",
+              "type" : "string",
+              "pattern" : "^[A-Za-z0-9_\\-]{21}$"
+            } ]
+          }
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase.actions.schema.action"
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "collection_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "collection_id" ],
+                "additionalProperties" : false
+              }
+            }
+          },
+          "required" : true
         },
         "tags" : [ "/api/action" ]
       }
@@ -45183,7 +45246,7 @@
       "get" : {
         "operationId" : "get-api-card",
         "summary" : "GET /api/card",
-        "description" : "Get all the Cards. Option filter param `f` can be used to change the set of Cards that are returned; default is\n  `all`, but other options include `mine`, `bookmarked`, `database`, `table`, `using_model`, `using_segment`, and\n  `archived`. See corresponding implementation functions above for the specific behavior of each filter\n  option. :card_index:",
+        "description" : "Get all the Cards. Option filter param `f` can be used to change the set of Cards that are returned; default is\n  `all`, but other options include `mine`, `bookmarked`, `database`, `table`, `using_model`, `using_segment`, and\n  `archived`. See corresponding implementation functions above for the specific behavior of each filter\n  option. Pass optional `type` (`question`, `model` or `metric`) to limit to Cards of that type. :card_index:",
         "parameters" : [ {
           "in" : "query",
           "name" : "f",
@@ -45202,6 +45265,17 @@
               "description" : "value must be an integer greater than zero.",
               "type" : "integer",
               "minimum" : 1
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "type",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.metadata..card.type"
             }, {
               "type" : "null"
             } ]
@@ -86414,7 +86488,7 @@
           "required" : false,
           "schema" : {
             "type" : "string",
-            "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "model-migration", "search-app", "search-bar", "type-filter", "api", "metabot" ],
+            "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "search-app", "search-bar", "type-filter", "api", "metabot" ],
             "default" : "api"
           }
         }, {
@@ -86708,7 +86782,7 @@
           "required" : false,
           "schema" : {
             "type" : "string",
-            "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "model-migration", "search-app", "search-bar", "type-filter", "api", "metabot" ],
+            "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "search-app", "search-bar", "type-filter", "api", "metabot" ],
             "default" : "api"
           }
         }, {
@@ -96232,7 +96306,7 @@
       "post" : {
         "operationId" : "post-api-upload-csv",
         "summary" : "POST /api/upload/csv",
-        "description" : "Create a table and model populated with the values from the attached CSV.\n  Returns the model ID if successful.\n\n  The file may be at most 50 MB; larger uploads are rejected with a 413 response.",
+        "description" : "Create a table and a question populated with the values from the attached CSV.\n  Returns the question ID if successful.\n\n  The file may be at most 50 MB; larger uploads are rejected with a 413 response.",
         "parameters" : [ ],
         "responses" : {
           "2XX" : {
