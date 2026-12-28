@@ -107,21 +107,6 @@
                                                                    org.apache.hadoop/hadoop-common
                                                                    org.apache.hadoop/hadoop-mapreduce-client-core]}
 
-  org.apache.hive/hive-hplsql                        {:mvn/version "4.2.0"
-                                                      :exclusions [com.google.guava/guava
-                                                                   commons-cli/commons-cli
-                                                                   commons-io/commons-io
-                                                                   org.antlr/antlr4-runtime
-                                                                   org.apache.hive/hive-exec]}
-
-  org.apache.hive/hive-llap-client                   {:mvn/version "4.2.1"
-                                                      :exclusions [org.apache.commons/commons-lang3
-                                                                   org.apache.curator/apache-curator
-                                                                   org.apache.curator/curator-framework
-                                                                   org.apache.hive/hive-common
-                                                                   org.apache.hive/hive-llap-common
-                                                                   org.apache.hive/hive-serde]}
-
   org.apache.hive/hive-serde                         {:mvn/version "4.2.1"
                                                       :exclusions [com.carrotsearch/hppc
                                                                    com.esri.geometry/esri-geometry-api

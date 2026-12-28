@@ -2,6 +2,18 @@
  ["src" "resources"]
 
  :deps
- {;; JDBC java driver used for executing queries on Druid.
+ {;; Unshaded Avatica client avoids duplicating Jackson, HttpClient5, Protobuf, and SLF4J already in the uberjar.
   ;; Reference: https://druid.apache.org/docs/latest/api-reference/sql-jdbc
-  org.apache.calcite.avatica/avatica  {:mvn/version "1.27.0"}}}
+  org.apache.calcite.avatica/avatica-core {:mvn/version "1.27.0"
+                                           :exclusions  [;; pinned in and resolved from /deps.edn
+                                                         com.fasterxml.jackson.core/jackson-core
+                                                         com.fasterxml.jackson.core/jackson-databind
+                                                         org.apache.httpcomponents.client5/httpclient5
+                                                         org.apache.httpcomponents.core5/httpcore5
+                                                         org.slf4j/slf4j-api
+                                                         ;; resolved from /deps.edn transitively via jackson-databind
+                                                         com.fasterxml.jackson.core/jackson-annotations]}
+  ;; Overrides avatica-core's protobuf-java 3.25.8 in standalone druid-jdbc POM scans.
+  ;; Keep aligned with protobuf-java-util so this pin stays current in standalone scans
+  ;; and does not pull protobuf-java ahead of protobuf-java-util under :drivers.
+  com.google.protobuf/protobuf-java       {:mvn/version "4.33.2"}}}

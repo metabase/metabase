@@ -177,7 +177,11 @@
    #".*LICENSE.jol.txt"
    #"META-INF/license/LICENSE.jol.txt"
    #"META-INF/license.*"
-   #"META-INF/LICENSE.*"])
+   #"META-INF/LICENSE.*"
+   ;; Server-side Hive Metastore gRPC and Thrift RPC stubs bundled in hive-standalone-metastore-common.
+   ;; hive-jdbc only uses shared metadata types such as FieldSchema and TableType.
+   #"org/apache/hadoop/hive/metastore/grpc/.*"
+   #"org/apache/hadoop/hive/metastore/(?:AbstractThriftHiveMetastore\.class|api/ThriftHiveMetastore(?:\$.*)?\.class)"])
 
 (defn- prefer-lib
   "Returns a conflict handler fn that ensures `preferred` lib's classes always win.
@@ -200,17 +204,12 @@
 (def ^:private gson-conflict-handler
   {"com/google/gson/.*" (prefer-lib 'com.google.code.gson/gson)})
 
-;; avatica (Hive transitive dep) bundles the entire SLF4J API unshaded.
-(def ^:private slf4j-conflict-handler
-  {"org/slf4j/.*" (prefer-lib 'org.slf4j/slf4j-api)})
-
 (def conflict-handlers
   "Merged conflict handlers for the uberjar build. Handles Log4j2 plugin merging,
-   jakarta.activation class visibility, gson version pinning, and SLF4J API."
+   jakarta.activation class visibility, and gson version pinning."
   (merge log4j2-conflict-handler
          activation-conflict-handler
-         gson-conflict-handler
-         slf4j-conflict-handler))
+         gson-conflict-handler))
 
 (def ^:private manifest-entries
   {"Manifest-Version" "1.0"
