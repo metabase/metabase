@@ -3,7 +3,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
    [metabase-enterprise.serialization.v2.load :as serdes.load]
-   [metabase.settings.core :as setting]
+   [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.test :as mt]))
 
 (defn- settings-ingestion
@@ -70,13 +70,18 @@
   [settings & {:as options}]
   (serdes.load/load-metabase! (settings-ingestion settings) (merge {:reindex? false} options)))
 
+(defsetting load-test-database-local-setting
+  "An exported setting that is only set per Database, so it has no site-wide value to export."
+  :export?        true
+  :database-local :only
+  :type           :boolean)
+
 (deftest import-skips-settings-without-a-site-wide-value-test
   (testing "a setting that is only set per Database is skipped, and the other settings still import"
-    (mt/with-premium-features #{:table-data-editing}
-      (mt/with-temporary-setting-values [site-name "Before"]
-        (is (empty? (:errors (import-settings! (array-map "database-enable-table-editing" "true"
-                                                          "site-name"                     "After")))))
-        (is (= "After" (setting/get :site-name)))))))
+    (mt/with-temporary-setting-values [site-name "Before"]
+      (is (empty? (:errors (import-settings! (array-map "load-test-database-local-setting" "true"
+                                                        "site-name"                        "After")))))
+      (is (= "After" (setting/get :site-name))))))
 
 (deftest import-skips-a-setting-under-its-deprecated-name-test
   (testing "an archive can't set an unexported setting through the name it used to have"

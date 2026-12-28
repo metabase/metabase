@@ -2,7 +2,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.cmd.env-var-dox :as sut]))
+   [metabase.cmd.env-var-dox :as sut]
+   [metabase.settings.core :as setting]))
 
 (def ^:private ns-set (sut/get-settings #{"metabase.system.settings"}))
 
@@ -148,3 +149,14 @@
       (is (empty? (sut/format-env-var-docs [(assoc setting :can-read-from-env? false)]))))
     (testing "and a setting that reads its environment variable gets one"
       (is (= 1 (count (sut/format-env-var-docs [setting])))))))
+
+(deftest exported-settings-are-exportable-test
+  (testing "a setting marked :export? true, which the docs then list as exported, is one that an export can contain"
+    ;; tests define settings that break this on purpose
+    (is (= {}
+           (into {}
+                 (for [{setting-name :name, :keys [export? namespace]} (sut/get-settings #(re-matches #"metabase.*\.settings" %))
+                       :when (and export? (not (str/ends-with? (str namespace) "-test")))
+                       :let  [reason (setting/unexportable-reason setting-name)]
+                       :when reason]
+                   [setting-name reason]))))))
