@@ -4,8 +4,10 @@ import type {
   MetabotInstanceLimit,
   MetabotPermissionsResponse,
   MetabotTenantLimit,
+  MetabotTenantSettings,
   UpdateMcpToolPermissionsRequest,
   UpdateMetabotPermissionsRequest,
+  UpdateMetabotTenantSettingsRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
@@ -157,6 +159,43 @@ export const aiControlsApi = EnterpriseApi.injectEndpoints({
       invalidatesTags: (_, error) =>
         invalidateTags(error, [listTag("ai-controls-usage-tenant-limits")]),
     }),
+    getAIControlsTenantSettings: builder.query<MetabotTenantSettings[], void>({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/ai-controls/tenant-settings",
+      }),
+      providesTags: () => [listTag("ai-controls-tenant-settings")],
+    }),
+    updateAIControlsTenantSettings: builder.mutation<
+      MetabotTenantSettings,
+      UpdateMetabotTenantSettingsRequest
+    >({
+      query: ({ tenant_id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/ai-controls/tenant-settings/${tenant_id}`,
+        body,
+      }),
+      // Without this, the old model shows again between the save and the refetch.
+      onQueryStarted: async ({ tenant_id }, { dispatch, queryFulfilled }) => {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(
+            aiControlsApi.util.updateQueryData(
+              "getAIControlsTenantSettings",
+              undefined,
+              (settings) => [
+                ...settings.filter((row) => row.tenant_id !== tenant_id),
+                data,
+              ],
+            ),
+          );
+        } catch {
+          // the caller's unwrap() reports the failure
+        }
+      },
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [listTag("ai-controls-tenant-settings")]),
+    }),
   }),
 });
 
@@ -175,4 +214,6 @@ export const {
   useUpdateAIControlsGroupLimitMutation,
   useGetAIControlsTenantLimitsQuery,
   useUpdateAIControlsTenantLimitMutation,
+  useGetAIControlsTenantSettingsQuery,
+  useUpdateAIControlsTenantSettingsMutation,
 } = aiControlsApi;
