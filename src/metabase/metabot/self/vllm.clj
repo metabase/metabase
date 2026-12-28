@@ -273,12 +273,17 @@
 
   A gateway can report the model server's failure this way: https://openrouter.ai/docs/api-reference/errors"
   [body]
-  (when-let [error (or (:error body) (get-in body [:choices 0 :error]))]
+  (when-let [error (let [choice (get-in body [:choices 0])]
+                     (or (:error body)
+                         (:error choice)
+                         (when (= "error" (:finish_reason choice))
+                           {:message (tru "The model stopped with an error.")})))]
     (let [code (some-> (:code error) str parse-long)]
       (throw (ex-info "The reply holds an error"
                       ;; without a usable code, 502 says that the server behind the gateway failed
-                      {:status (if (and code (<= 400 code 599)) code 502)
-                       :body   (json/encode {:error error})})))))
+                      {:status  (if (and code (<= 400 code 599)) code 502)
+                       :headers {"content-type" "application/json"}
+                       :body    (json/encode {:error error})})))))
 
 (defn- probe-chat!
   "Run one non-streaming Chat Completions turn against `model` and return the first choice, with the reply's

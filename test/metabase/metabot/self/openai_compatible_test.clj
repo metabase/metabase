@@ -216,8 +216,12 @@
                    {:error {:message "Upstream is overloaded" :code 502} :finish_reason "error"}]
             on    [:forced :tool-result]]
       (testing [on reply]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Upstream is overloaded"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #" — Upstream is overloaded$"
                               (connect-with-reply! on reply))))))
+  (testing "so is a reply that only says it stopped with an error"
+    (doseq [on [:forced :tool-result]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"The model stopped with an error"
+                            (connect-with-reply! on {:message {:content ""} :finish_reason "error"})))))
   (testing "one whose code says the forced call was refused counts as a refusal"
     (doseq [code [400 "400"]]
       (is (= "false" (:forced-tool-calls
@@ -234,9 +238,11 @@
                           (connect-with-reply! :tool-result {:body {:choices []}})))))
 
 (deftest connect-accepts-any-message-after-a-tool-result-test
-  (testing "the model went on after the tool result, even if it called another tool or ran out of tokens"
+  (testing "the model went on after the tool result, even if it called another tool, ran out of tokens or had nothing to add"
     (doseq [reply [tool-call
-                   {:message {:content nil :reasoning "Let me"} :finish_reason "length"}]]
+                   {:message {:content nil :reasoning "Let me"} :finish_reason "length"}
+                   ;; Claude can end its turn with nothing to add
+                   {:message {:content ""} :finish_reason "stop"}]]
       (is (= "false" (:forced-tool-calls (connect-with-reply! :tool-result reply)))))))
 
 (deftest connect-explains-a-refused-tool-result-test
