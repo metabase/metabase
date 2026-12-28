@@ -68,7 +68,9 @@ describe("TurnOffButton", () => {
 
       expect(await screen.findByRole("dialog")).toBeInTheDocument();
       expect(
-        screen.queryByText(/Worktrees are deleted with their changes/) != null,
+        screen.queryByText(
+          /Worktrees are deleted with their changes and their replacement tables/,
+        ) != null,
       ).toBe(isWorktreeWarningShown);
     },
   );

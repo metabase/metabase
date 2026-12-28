@@ -91,14 +91,14 @@
 
 (mr/def ::write
   "What code writes over a write connection."
-  [:enum :action :model-persistence :target-deletion :transform :upload])
+  [:enum :action :model-persistence :replacement-deletion :target-deletion :transform :upload])
 
 (mu/defn do-with-write-connection
   "Functional core of [[with-write-connection]]. Public so the macro can delegate here instead of
    expanding `binding` at call sites — that keeps `*connection-type*` referenced only within this namespace."
   [write :- ::write
    thunk :- fn?]
-  (when-not (= write :transform)
+  (when-not (#{:transform :replacement-deletion} write)
     (mdb/check-default-worktree
      (tru "In a worktree, only transforms can write to databases. To make this change, switch to the default worktree.")))
   (binding [*connection-type* :write-data]
@@ -110,7 +110,8 @@
    [[effective-details]] calls within this scope resolve to take `:write-data-details`
    into account (if configured) instead of only primary `:details`.
 
-   Throws a 400 in a remote sync worktree other than the default one, unless `write` is `:transform`."
+   Throws a 400 in a remote sync worktree other than the default one, unless `write` is `:transform` or
+   `:replacement-deletion`, the deletion of a table that only that worktree's transforms write."
   [write & body]
   `(do-with-write-connection ~write (fn [] ~@body)))
 

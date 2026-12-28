@@ -18,7 +18,7 @@ export function TurnOffButton({ hasNonDefaultWorktrees }: TurnOffButtonProps) {
     showConfirmation({
       title: t`Turn off git integration?`,
       message: hasNonDefaultWorktrees
-        ? t`Content stays on this instance, but it won't sync with the repository any more. Worktrees are deleted with their changes.`
+        ? t`Content stays on this instance, but it won't sync with the repository any more. Worktrees are deleted with their changes and their replacement tables.`
         : t`Content stays on this instance, but it won't sync with the repository any more.`,
       confirmButtonText: t`Turn off`,
       onConfirm: async () => {

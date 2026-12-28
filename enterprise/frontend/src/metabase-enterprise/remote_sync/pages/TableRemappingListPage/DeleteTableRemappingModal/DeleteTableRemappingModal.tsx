@@ -44,7 +44,7 @@ export function DeleteTableRemappingModal({
       <FormProvider initialValues={{}} onSubmit={handleSubmit}>
         <Form>
           <Text>
-            {jt`Content in this worktree will use ${originalTable} again. Questions will fail if that table, or a column they use, doesn’t exist. ${replacementTable} isn’t deleted. The next run of the transform creates the remapping again.`}
+            {jt`Content in this worktree will use ${originalTable} again. Questions will fail if that table, or a column they use, doesn’t exist. ${replacementTable} is deleted from the database, with its data. The next run of the transform creates both again.`}
           </Text>
           <Modal.Footer>
             <FormErrorMessage flex={1} />

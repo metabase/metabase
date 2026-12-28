@@ -3,6 +3,7 @@
   is itself the default worktree."
   (:require
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
+   [metabase-enterprise.remote-sync.replacement-tables :as replacement-tables]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
@@ -121,9 +122,12 @@
     created))
 
 (mu/defn delete-remote-sync-worktrees! :- :nil
-  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
+  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them. Then drops
+  their replacement tables in the warehouses and deletes the Tables of those."
   [worktree-ids :- [:sequential ms/PositiveInt]]
-  (remote-sync.db/delete-worktrees! worktree-ids))
+  (let [replacements (remote-sync.db/replacement-tables-of-worktrees worktree-ids)]
+    (remote-sync.db/delete-worktrees! worktree-ids)
+    (replacement-tables/delete-replacement-tables! replacements)))
 
 (mu/defn check-out-worktree! :- :nil
   "Makes the user with `user-id` work in the worktree with `worktree-id`, the default one when it is nil."

@@ -334,6 +334,22 @@
                             [:= :original.db_id database-id]]
                  :order-by [[:remapping.id :asc]]}))))
 
+(mu/defn replacement-table-ids :- [:set ::lib.schema.id/table]
+  "Those of `table-ids` whose Table replaces another one in any worktree."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/with-all-worktrees-scope
+    (set (mdb/select-batched-set #(t2/select-fn-set :to_table_id :model/RemoteSyncTableRemapping :to_table_id [:in %])
+                                 table-ids))))
+
+(mu/defn replacement-tables-of-worktrees :- [:sequential ::warehouse-schema.schema/table]
+  "The stored Tables that replace others in the worktrees with `worktree-ids`."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (let [table-ids (mdb/with-all-worktrees-scope
+                    (mdb/select-batched-set
+                     #(t2/select-fn-set :to_table_id :model/RemoteSyncTableRemapping :worktree_id [:in %])
+                     worktree-ids))]
+    (vec (vals (stored-tables (vec table-ids))))))
+
 (mu/defn replacement-table? :- :boolean
   "Whether the Table with `table-id` replaces another one in any worktree."
   [table-id :- ::lib.schema.id/table]

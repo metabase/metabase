@@ -256,7 +256,7 @@ describe("TableRemappingListPage", () => {
     setup({ remappings: [ORDERS_REMAPPING] });
     const modal = await openDeleteModal(await findRow("public.orders"));
     expect(modal).toHaveTextContent(
-      "Content in this worktree will use public.orders again. Questions will fail if that table, or a column they use, doesn’t exist. staging.feature_branch_public_orders_1a2b3c4d isn’t deleted. The next run of the transform creates the remapping again.",
+      "Content in this worktree will use public.orders again. Questions will fail if that table, or a column they use, doesn’t exist. staging.feature_branch_public_orders_1a2b3c4d is deleted from the database, with its data. The next run of the transform creates both again.",
     );
     updateRemappings([]);
     await userEvent.click(

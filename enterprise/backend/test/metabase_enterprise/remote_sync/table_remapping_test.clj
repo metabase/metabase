@@ -337,8 +337,8 @@
                        ((stored-fields (:id original)) ["extra"]))))
              (testing "the transform is as if it had never run"
                (is (=? {:target_table_id nil :last_checkpoint_value nil} (t2/select-one :model/Transform :id transform-id))))
-             (testing "the worktree has both tables under their own names"
-               (is (= {(:id original) "orders", new-table-id (:name replacement)}
+             (testing "the worktree has the original under its own name, and the replacement is deleted"
+               (is (= {(:id original) "orders"}
                       (t2/select-pk->fn :name :model/Table :id [:in [(:id original) new-table-id]])))))))))))
 
 (deftest ^:synchronized ensure-replacement-keeps-nothing-on-failure-test

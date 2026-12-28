@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.models.remote-sync-table-remapping :as remote-sync-table-remapping]
+   [metabase-enterprise.remote-sync.replacement-tables :as replacement-tables]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.tasks :as remote-sync.tasks]
@@ -235,7 +236,8 @@
 
 (mu/defn delete-replacement! :- :nil
   "Delete `remapping`, one of the current worktree, and make the content of the worktree refer to the original Table
-  again. The replacement stays in the warehouse. Throws a 409 while a transform runs in the worktree."
+  again. Then drops the replacement in the warehouse and deletes its Table. Throws a 409 while a transform runs in the
+  worktree."
   [{remapping-id :id, replacement-id :to_table_id} :- ::remote-sync.schema/table-remapping]
   (remote-sync.tasks/do-between-tasks
    (fn []
@@ -246,4 +248,5 @@
       (fn []
         (remote-sync-table-remapping/delete-remote-sync-table-remapping! remapping-id)
         (remote-sync.db/forget-target-table! replacement-id)
-        nil)))))
+        nil))
+     (replacement-tables/delete-replacement-tables! (vec (vals (remote-sync.db/stored-tables [replacement-id])))))))
