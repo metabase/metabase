@@ -23,7 +23,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
-   [metabase.driver :as driver]
    [metabase.global-system.mutable-component :as mc]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -43,7 +42,7 @@
    [metabase.task.impl :as task.impl]
    [metabase.test-runner.assert-exprs]
    [metabase.test.data :as data]
-   [metabase.test.data.interface :as tx]
+   [metabase.test.data.impl :as data.impl]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.initialize :as initialize]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -1080,13 +1079,9 @@
                                models)]}
   (mb.hawk.parallel/assert-test-is-not-parallel "with-model-cleanup")
   (initialize/initialize-if-needed! :db)
-  ;; Create `test-data` before reading the maximum IDs, because the first call of `data/id` creates it.
-  ;; If `f` made that call, the cleanup would delete `test-data` as new rows and leave its cached ID behind.
-  ;; Some tests bind a fake driver, which has no `test-data` to create.
-  (let [driver (or driver/*driver* :h2)]
-    (when (and (some (comp #{:model/Database :model/Table :model/Field} t2/resolve-model first model->model&pk) models)
-               (or (= driver :h2) (tx/has-test-extensions? driver)))
-      (data/id)))
+  ;; Create `test-data` before reading the maximum IDs, or the cleanup would delete it when `f` is the first to use it.
+  (when (some (comp #{:model/Database :model/Table :model/Field} t2/resolve-model first model->model&pk) models)
+    (data.impl/prewarm-test-data!))
   (let [models (map model->model&pk models)
         model->old-max-id (into {} (for [[model pk] models
                                          :let [conditions (with-max-model-id-additional-conditions model)]]
