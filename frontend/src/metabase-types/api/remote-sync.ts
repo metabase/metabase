@@ -406,6 +406,11 @@ export type RemoteSyncTableRemapping = {
   created_at: string;
 };
 
+export type DeleteWorktreeRequest = {
+  id: RemoteSyncWorktreeId;
+  "delete-tables": boolean;
+};
+
 export type CreateWorktreeRequest = {
   branch: string;
 };

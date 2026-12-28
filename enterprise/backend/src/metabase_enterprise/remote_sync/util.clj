@@ -3,7 +3,6 @@
   (:require
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
-   [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase.app-db.core :as mdb]
@@ -73,13 +72,16 @@
   "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
   the repository first when they change it, and syncing `default-branch` when they name none. Throws a 400 when the
   save would make the main app sync another branch, and that branch has a worktree. A blank URL turns remote sync off:
-  it deletes the worktrees, clears the URL, token, branch and `git-sync-branch-read-only`, resets
-  `git-sync-mark-official` to on, and stops syncing every collection but the Library and what is in it."
+  it clears the URL, token, branch and `git-sync-branch-read-only`, resets `git-sync-mark-official` to on, and stops
+  syncing every collection but the Library and what is in it. Throws a 400 for a blank URL while a worktree other than
+  the default one exists."
   [settings default-branch]
   (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
   (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
     (if (and (contains? settings :git-sync-url) (str/blank? (:git-sync-url settings)))
-      (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
+      (do (when (seq (remote-sync.db/non-default-worktrees))
+            (throw (ex-info (tru "Delete the worktrees first, then turn the git integration off.")
+                            {:status-code 400})))
           (run! #(setting/set! % nil) [:git-sync-url :git-sync-token :git-sync-branch
                                        :git-sync-branch-read-only :git-sync-mark-official])
           (collections/clear-remote-synced-collection!))

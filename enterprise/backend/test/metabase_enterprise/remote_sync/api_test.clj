@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
@@ -16,6 +17,8 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :as collections.tu]
+   [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.curation :as metabot.curation]
@@ -734,7 +737,7 @@
           (is (= "read-only" (:git-sync-type (mt/user-http-request :crowberto :get 200 "session/properties"))))
           (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))))))
 
-(deftest turning-off-deletes-worktrees-test
+(deftest turning-off-with-worktrees-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "main"}]
@@ -744,10 +747,17 @@
                  (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:git-sync-url nil})))
           (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
           (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))
-        (testing "turning off in main app deletes every worktree but default one"
+        (testing "turning off in main app is refused while a worktree exists"
+          (is (= "Delete the worktrees first, then turn the git integration off."
+                 (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                       {:git-sync-url nil :git-sync-type :read-only})))
+          (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+          (is (true? (mt/user-http-request :crowberto :get 200 "setting/git-sync-enabled"))))
+        (testing "turning off in main app works once the worktrees are deleted"
+          (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
           (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                 {:git-sync-url nil :git-sync-type :read-only})
-          (is (not (t2/exists? :model/RemoteSyncWorktree :is_default false)))
+          (is (false? (mt/user-http-request :crowberto :get 200 "setting/git-sync-enabled")))
           (is (t2/exists? :model/RemoteSyncWorktree :is_default true)))))))
 
 (deftest settings-allow-read-only-setup-while-off-test
@@ -1240,6 +1250,8 @@
                      (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                            {:git-sync-branch-read-only true}))))
             (testing "turning git integration off makes synced branch writable again"
+              ;; turning off is refused while a worktree exists
+              (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
               (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-url ""})
               (is (false? (branch-read-only-setting))))))))))
 
@@ -1493,3 +1505,76 @@
                  (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
                                        {:git-sync-url url :git-sync-branch "feature"})))
           (is (= "main" (remote-sync.settings/git-sync-branch))))))))
+
+(defn- insert-remapping!
+  "Inserts a table remapping of the worktree with `worktree-id`, whose replacement is the table
+  `mb__isolation`.`feature_tickets` of the Database with `db-id`."
+  [worktree-id db-id]
+  (mdb/with-worktree-scope worktree-id
+    (t2/insert! :model/RemoteSyncTableRemapping {:database_id     db-id
+                                                 :from_schema     "public"
+                                                 :from_table_name "tickets"
+                                                 :to_schema       "mb__isolation"
+                                                 :to_table_name   "feature_tickets"})))
+
+(defn- delete-worktree-with-remapping!
+  "Deletes a worktree that has one table remapping through the API, with `args` as the query parameters. Returns the
+  replacement tables that the call dropped, as `[database-id schema name]`. No warehouse here: the drop is replaced by
+  one that records the remappings it gets."
+  [& args]
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
+                 :model/Database           {db-id :id}       {}]
+    (insert-remapping! worktree-id db-id)
+    (let [dropped (atom [])]
+      (mt/with-dynamic-fn-redefs [remote-sync-worktree/delete-replacement-tables! (fn [remappings]
+                                                                                    (swap! dropped into remappings)
+                                                                                    nil)]
+        (apply mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id) args))
+      (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
+      (mapv #(mapv (assoc % :database_id (if (= db-id (:database_id %)) :db (:database_id %)))
+                   [:database_id :to_schema :to_table_name])
+            @dropped))))
+
+(deftest delete-worktree-drops-replacement-tables-test
+  (testing "DELETE /worktree/:id drops the replacement tables of the worktree, without `delete-tables` and with true"
+    (doseq [args [[] [:delete-tables true]]]
+      (testing (pr-str args)
+        (is (= [[:db "mb__isolation" "feature_tickets"]]
+               (apply delete-worktree-with-remapping! args)))))))
+
+(deftest delete-worktree-without-replacement-tables-test
+  (testing "DELETE /worktree/:id with `delete-tables=false` drops no replacement table"
+    (is (= []
+           (delete-worktree-with-remapping! :delete-tables false)))))
+
+(deftest delete-worktree-refuses-delete-tables-that-is-not-boolean-test
+  (testing "DELETE /worktree/:id with a `delete-tables` that is neither true nor false answers 400 and deletes nothing"
+    (doseq [value ["" "TRUE" "1" "yes"]]
+      (testing (pr-str value)
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
+                       :model/Database           {db-id :id}       {}]
+          (insert-remapping! worktree-id db-id)
+          (mt/with-dynamic-fn-redefs [remote-sync-worktree/delete-replacement-tables! (constantly nil)]
+            (is (=? {:errors {:delete-tables some?}}
+                    (mt/user-http-request :crowberto :delete 400 (str "ee/remote-sync/worktree/" worktree-id)
+                                          :delete-tables value))))
+          (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+          (is (mdb/with-worktree-scope worktree-id
+                (t2/exists? :model/RemoteSyncTableRemapping :worktree_id worktree-id))))))))
+
+(deftest delete-worktree-from-itself-test
+  (testing "a request that works in the worktree deletes it, and drops its replacement tables with the write details"
+    (mt/with-additional-premium-features #{:writable-connection}
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
+                     :model/Database           {db-id :id}       {:details            {:host "read"}
+                                                                  :write_data_details {:host "write"}}]
+        (insert-remapping! worktree-id db-id)
+        (let [hosts (atom [])]
+          ;; `with-redefs`, since `drop-transform-target!` is a multimethod
+          (with-redefs [driver/drop-transform-target! (fn [_driver database _target]
+                                                        (swap! hosts conj
+                                                               (:host (driver.conn/effective-details database))))]
+            (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id)
+                                  (worktree.tu/worktree-request-options worktree-id)))
+          (is (= ["write"] @hosts))
+          (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id))))))))

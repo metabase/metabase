@@ -4,6 +4,7 @@ import type {
   CreateBranchRequest,
   CreateBranchResponse,
   CreateWorktreeRequest,
+  DeleteWorktreeRequest,
   ExportChangesRequest,
   ExportChangesResponse,
   ExportPreflightResponse,
@@ -17,7 +18,6 @@ import type {
   RemoteSyncTableRemapping,
   RemoteSyncTask,
   RemoteSyncWorktree,
-  RemoteSyncWorktreeId,
   StashChangesRequest,
   StashChangesResponse,
   TestRemoteSyncConnectionRequest,
@@ -185,10 +185,11 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
           invalidateTags(error, [listTag("remote-sync-worktree")]),
       },
     ),
-    deleteWorktree: builder.mutation<void, RemoteSyncWorktreeId>({
-      query: (id) => ({
+    deleteWorktree: builder.mutation<void, DeleteWorktreeRequest>({
+      query: ({ id, ...params }) => ({
         method: "DELETE",
         url: `/api/ee/remote-sync/worktree/${id}`,
+        params,
       }),
       invalidatesTags: (_result, error) =>
         invalidateTags(error, [

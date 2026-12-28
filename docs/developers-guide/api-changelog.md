@@ -26,6 +26,15 @@ nav: false
   changed any of them after this one read them. Before, the later write replaced the earlier one. Read the database
   again before you retry. Requests that set neither, such as a new name or sync schedule, are not affected.
 
+- `PUT /api/ee/remote-sync/settings` with a `null` or blank `git-sync-url` (old name `remote-sync-url`), which turns
+  remote sync off, returns `400 Bad Request` while a worktree whose `is_default` is `false` exists. Before, it deleted
+  those worktrees. Delete each of them first, with `DELETE /api/ee/remote-sync/worktree/:id`.
+
+- `DELETE /api/ee/remote-sync/worktree/:id` has a new query parameter, `delete-tables`, `true` by default. With `true`,
+  the endpoint first drops the replacement tables of the worktree: the warehouse tables that transform runs in the
+  worktree wrote in place of their targets. When a table can't be dropped, the request fails and the worktree stays,
+  but the tables dropped before that one stay dropped. To keep the tables, send `delete-tables=false`.
+
 - `POST /api/transform` and `PUT /api/transform/:id` return `400 Bad Request` when the `target` of the request names a
   table that another transform already writes to. Before, two transforms could have the same target. Transforms that
   already share a target can still be updated, as long as the request doesn't change the target.

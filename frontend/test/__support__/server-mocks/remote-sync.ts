@@ -11,6 +11,7 @@ import type {
   RemoteSyncTask,
   RemoteSyncUnsyncedDependenciesErrorData,
   RemoteSyncWorktree,
+  RemoteSyncWorktreeId,
   UpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api";
 import {
@@ -128,6 +129,7 @@ export function setupRemoteSyncStashEndpoint() {
 export function setupRemoteSyncSettingsEndpoint(
   response:
     | UpdateRemoteSyncSettingsResponse
+    | Promise<UpdateRemoteSyncSettingsResponse>
     | (() => UpdateRemoteSyncSettingsResponse) = createMockUpdateRemoteSyncSettingsResponse(),
 ) {
   fetchMock.put("path:/api/ee/remote-sync/settings", response);
@@ -155,6 +157,23 @@ export function setupRemoteSyncWorktreesEndpoint(
   worktrees: RemoteSyncWorktree[] = [],
 ) {
   fetchMock.get("path:/api/ee/remote-sync/worktree", worktrees);
+}
+
+export function setupDeleteRemoteSyncWorktreeEndpoint(
+  id: RemoteSyncWorktreeId,
+  response: number | Promise<number> = 204,
+) {
+  fetchMock.delete(`path:/api/ee/remote-sync/worktree/${id}`, response);
+}
+
+export function setupDeleteRemoteSyncWorktreeEndpointError(
+  id: RemoteSyncWorktreeId,
+  message: string,
+) {
+  fetchMock.delete(`path:/api/ee/remote-sync/worktree/${id}`, {
+    status: 500,
+    body: { message },
+  });
 }
 
 export function setupCheckoutRemoteSyncWorktreeEndpoint() {

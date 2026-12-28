@@ -112,7 +112,11 @@ function WorktreeList() {
       {worktreeToDelete != null && (
         <DeleteWorktreeModal
           worktree={worktreeToDelete}
-          onDelete={() => setWorktreeToDelete(null)}
+          onDelete={() =>
+            setWorktreeToDelete((current) =>
+              current?.id === worktreeToDelete.id ? null : current,
+            )
+          }
           onClose={() => setWorktreeToDelete(null)}
         />
       )}

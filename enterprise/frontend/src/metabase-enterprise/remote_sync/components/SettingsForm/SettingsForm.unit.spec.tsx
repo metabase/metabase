@@ -751,6 +751,76 @@ describe("SettingsForm", () => {
     },
   );
 
+  it("offers turning off without worktrees", async () => {
+    setup({ isEnabled: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Turn off git integration" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByText(/To turn it off, delete the worktrees first/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("turns off with one request, without saving the settings form", async () => {
+    setup({ isEnabled: true });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Turn off git integration" }),
+    );
+
+    const modal = await screen.findByRole("dialog", {
+      name: "Turn off git integration?",
+    });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Turn off" }),
+    );
+
+    await waitFor(() => expect(modal).not.toBeInTheDocument());
+    const calls = fetchMock.callHistory.calls(
+      "path:/api/ee/remote-sync/settings",
+    );
+    expect(calls).toHaveLength(1);
+    const body: unknown = await calls[0].request?.json();
+    expect(body).toEqual({ "git-sync-url": null });
+  });
+
+  it("offers turning off when the only worktree is the default one", async () => {
+    setup({
+      isEnabled: true,
+      worktrees: [createMockRemoteSyncWorktree({ is_default: true })],
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Turn off git integration" }),
+    ).toBeEnabled();
+  });
+
+  it("does not offer turning off while a worktree exists", async () => {
+    setup({ isEnabled: true, worktrees: [createMockRemoteSyncWorktree()] });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Turn off git integration" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(/To turn it off, delete the worktrees first/),
+    ).toBeInTheDocument();
+  });
+
   it("offers no actions until git integration is set up", async () => {
     setup();
 

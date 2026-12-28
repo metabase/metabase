@@ -2,12 +2,18 @@
   "A remote sync worktree: a checkout of a branch whose content lives in the same tables as the main app. The main app
   is itself the default worktree."
   (:require
+   [medley.core :as m]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
+   [metabase-enterprise.remote-sync.models.remote-sync-table-remapping :as remote-sync-table-remapping]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
+   [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
+   [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
+   [metabase.lib-be.core :as lib-be]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
@@ -134,10 +140,43 @@
       (events/publish-event! :event/remote-sync-worktree-create {:worktree-id (:id created)})
       created)))
 
+(mu/defn delete-replacement-tables! :- :nil
+  "Drops the replacement tables of `remappings` in their warehouses. A replacement table is the table that the
+  transform runs of a worktree write in place of a target table. Drops nothing and throws when the schema of any of
+  the tables does not start with [[driver.u/isolation-schema-prefix]]. Throws when a table can't be dropped; the tables
+  dropped before that one stay dropped."
+  [remappings :- [:sequential ::remote-sync.schema/table-remapping]]
+  (when-let [schema (some #(when-not (driver.u/isolation-schema? %) %) (map :to_schema remappings))]
+    (throw (ex-info (tru "A table in the schema {0} is not a replacement table, so it is not dropped." schema)
+                    {:status-code 400})))
+  (let [id->database (m/index-by :id (remote-sync.db/databases (vec (distinct (map :database_id remappings)))))]
+    (doseq [{database-id :database_id, schema :to_schema, table-name :to_table_name} remappings
+            :let [database (get id->database database-id)]]
+      (driver.conn/with-write-connection :replacement-table-deletion
+        (driver/drop-transform-target! (driver.u/database->driver database)
+                                       (lib-be/instance->metadata database :metadata/database)
+                                       {:type :table, :schema schema, :name table-name}))))
+  nil)
+
 (mu/defn delete-remote-sync-worktrees! :- :nil
-  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
-  [worktree-ids :- [:sequential ms/PositiveInt]]
-  (remote-sync.db/delete-worktrees! worktree-ids))
+  "Deletes the worktrees with `worktree-ids`, publishing their delete event, the database deleting their content and
+  the checkouts of them. Before that, deletes their table remappings, and with `:delete-tables?`, first drops their
+  replacement tables in the warehouses. These steps share no transaction: when a table can't be dropped, this throws
+  and keeps the worktrees and their remappings. Without `:delete-tables?`, the replacement tables stay in the
+  warehouses."
+  ([worktree-ids :- [:sequential ms/PositiveInt]]
+   (delete-remote-sync-worktrees! worktree-ids nil))
+  ([worktree-ids :- [:sequential ms/PositiveInt]
+    opts         :- [:maybe [:map {:closed true} [:delete-tables? {:optional true} :boolean]]]]
+   (let [remappings (remote-sync.db/table-remappings-of-worktrees worktree-ids)]
+     (when (:delete-tables? opts)
+       (delete-replacement-tables! remappings))
+     (mdb/with-all-worktrees-scope
+       (remote-sync-table-remapping/delete-remote-sync-table-remappings! (mapv :id remappings)))
+     (mdb/delete-batched! :model/RemoteSyncWorktree worktree-ids
+                          {:before-delete #(events/publish-event! :event/remote-sync-worktree-delete
+                                                                  (events/delete-event %))}))
+   nil))
 
 (mu/defn check-out-worktree! :- :nil
   "Makes the user with `user-id` work in the worktree with `worktree-id`, the default one when it is nil."
