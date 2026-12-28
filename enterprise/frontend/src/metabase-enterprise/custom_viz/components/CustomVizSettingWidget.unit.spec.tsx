@@ -97,7 +97,7 @@ function setup({
 }
 
 describe("CustomVizSettingWidget", () => {
-  it("calls mount once with the initial props", () => {
+  it("calls mount once with the container element and initial props", () => {
     const { getMountCalls } = setup({});
 
     expect(getMountCalls()).toBe(1);
