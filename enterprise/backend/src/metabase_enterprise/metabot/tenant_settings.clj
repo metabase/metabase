@@ -14,7 +14,7 @@
   (memoize/ttl
    (fn [tenant-id]
      (some-> (metabot.db/tenant-settings tenant-id)
-             (select-keys [:default_model :mini_model])))
+             (select-keys [:default_model :mini_model :chat_system_prompt :nlq_system_prompt :sql_system_prompt])))
    :ttl/threshold cache-ttl-ms))
 
 (defn clear-tenant-settings-cache!
@@ -22,11 +22,25 @@
   []
   (memoize/memo-clear! tenant-settings*))
 
+(defn- all-current-tenant-settings
+  []
+  (when-let [tenant-id (some-> api/*current-user* deref :tenant_id)]
+    (tenant-settings* tenant-id)))
+
 (defenterprise current-tenant-settings
   "The AI settings of the current user's tenant, a map of `:default_model` and `:mini_model`, or nil when there is no
   user, no tenant, or no settings. A nil value means that the tenant has not set it."
   ;; :none, so that a lapsed license does not move the data of a tenant to the provider of the instance
   :feature :none
   []
-  (when-let [tenant-id (some-> api/*current-user* deref :tenant_id)]
-    (tenant-settings* tenant-id)))
+  (some-> (all-current-tenant-settings)
+          (select-keys [:default_model :mini_model])))
+
+(defenterprise current-tenant-prompts
+  "The prompt instructions of the current user's tenant, a map of `:chat_system_prompt`, `:nlq_system_prompt` and
+  `:sql_system_prompt`, or nil when there is no user, no tenant, or no settings. A nil value means that the tenant has
+  not set it."
+  :feature :ai-controls
+  []
+  (some-> (all-current-tenant-settings)
+          (select-keys [:chat_system_prompt :nlq_system_prompt :sql_system_prompt])))

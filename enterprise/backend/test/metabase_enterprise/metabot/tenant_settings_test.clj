@@ -7,6 +7,7 @@
    [metabase-enterprise.metabot.tenant-settings :as ee.tenant-settings]
    [metabase.api.common :as api]
    [metabase.app-db.encryption :as mdb.encryption]
+   [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tenant-settings :as tenant-settings]
    [metabase.test :as mt]
@@ -73,6 +74,7 @@
         (mt/with-current-user user-id
           (mt/with-dynamic-fn-redefs [metabot.db/tenant-settings (fn [_] (throw (ex-info "queried" {})))]
             (is (nil? (tenant-settings/current-tenant-settings)))
+            (is (nil? (tenant-settings/current-tenant-prompts)))
             (is (= ["main/claude-sonnet-4-6" "mini/claude-haiku-4-5"] (models)))))))))
 
 (deftest current-tenant-settings-ee-implementation-test
@@ -140,3 +142,70 @@
       (testing "and not with the old key"
         (encryption-test/with-secret-key k1
           (is (thrown? Exception (through tenant-id))))))))
+
+;;; ----------------------------------------------- Prompt instructions ------------------------------------------------
+
+(def ^:private tenant-texts
+  {:chat_system_prompt "Tenant chat.", :nlq_system_prompt "Tenant NLQ.", :sql_system_prompt "Tenant SQL."})
+
+(defn- custom-instructions
+  "The custom instructions in the system prompt that the current user gets from the template `template-name`."
+  [template-name]
+  (-> (prompts/system-prompt-inputs {:prompt-template template-name} {} {} [])
+      :variables
+      :custom_instructions))
+
+(deftest tenant-prompt-follows-the-instance-prompt-test
+  (doseq [[message instance-text tenant-text expected]
+          [["both"                 "Instance." "Tenant." "Instance.\n\nTenant."]
+           ["only the tenant's"    ""          "Tenant." "Tenant."]
+           ["only the instance's"  "Instance." nil       "Instance."]
+           ["none"                 ""          nil       nil]]]
+    (testing message
+      (with-tenant-user! {:chat_system_prompt tenant-text}
+        (mt/with-temporary-setting-values [metabot-chat-system-prompt instance-text]
+          (is (= expected (custom-instructions "internal.selmer"))))))))
+
+(deftest each-template-gets-its-own-tenant-prompt-test
+  (with-tenant-user! tenant-texts
+    (mt/with-temporary-setting-values [metabot-chat-system-prompt "Instance chat."
+                                       metabot-nlq-system-prompt  "Instance NLQ."
+                                       metabot-sql-system-prompt  "Instance SQL."]
+      (doseq [[template-name expected]
+              {"internal.selmer"                           "Instance chat.\n\nTenant chat."
+               "embedding-next.selmer"                     "Instance chat.\n\nTenant chat."
+               "slackbot.selmer"                           "Instance chat.\n\nTenant chat."
+               "natural-language-querying-only.selmer"     "Instance NLQ.\n\nTenant NLQ."
+               "natural-language-querying-fallback.selmer" "Instance NLQ.\n\nTenant NLQ."
+               "sql-querying-only.selmer"                  "Instance SQL.\n\nTenant SQL."}]
+        (testing template-name
+          (is (= expected (custom-instructions template-name)))
+          (testing "and the rendered prompt has it"
+            (is (str/includes? (prompts/render-system-prompt-inputs
+                                (prompts/system-prompt-inputs {:prompt-template template-name} {} {} []))
+                               expected)))))
+      (testing "a user without a tenant gets only the text of the instance"
+        (mt/with-current-user (mt/user->id :rasta)
+          (is (= "Instance chat." (custom-instructions "internal.selmer"))))))))
+
+(deftest tenant-prompts-without-a-license-test
+  (with-tenant-user! (assoc tenant-texts :default_model "eu/claude-sonnet-4-6")
+    (is (= "Tenant chat." (custom-instructions "internal.selmer")))
+    (doseq [features [#{:tenants} #{}]]
+      (testing features
+        (mt/with-premium-features features
+          (testing "the texts of the tenant do not apply"
+            (is (nil? (custom-instructions "internal.selmer")))
+            (is (nil? (tenant-settings/current-tenant-prompts))))
+          (testing "the model of the tenant does"
+            (is (= "eu/claude-sonnet-4-6" (metabot.settings/llm-metabot-provider)))))))))
+
+(deftest current-tenant-prompts-ee-implementation-test
+  (testing "the EE function itself, because one whose namespace fails to load falls back to the OSS one silently"
+    (with-tenant-user! (assoc tenant-texts :default_model "eu/claude-sonnet-4-6")
+      (is (= tenant-texts
+             (ee.tenant-settings/current-tenant-prompts)
+             (tenant-settings/current-tenant-prompts)))
+      (testing "the function without a license check returns no texts"
+        (is (= {:default_model "eu/claude-sonnet-4-6", :mini_model nil}
+               (tenant-settings/current-tenant-settings)))))))
