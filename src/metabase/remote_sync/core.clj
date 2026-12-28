@@ -31,6 +31,7 @@
   ensure-replacement!
   remap-sql
   remapped-tables
+  replaceable-database-ids
   replaced-table?
   replacement-table]
  [remote-sync.worktrees

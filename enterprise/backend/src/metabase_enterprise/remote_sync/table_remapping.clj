@@ -127,6 +127,12 @@
                     :to_table_name   (replacement-name branch schema table-name)
                     :creator_id      api/*current-user-id*}]))))))
 
+(defenterprise replaceable-database-ids
+  "Those of `database-ids` whose settings let transforms write to replacement tables, as a set."
+  :feature :remote-sync
+  [database-ids]
+  (into #{} (comp (filter replacement-schema) (map :id)) (remote-sync.db/databases database-ids)))
+
 (defenterprise replacement-table
   "The stored Table of the replacement that the current worktree has for the table `schema`.`table-name` of the Database
   with `database-id`, or nil: before the first run has synced it, the replacement has no Table. Nil in the default

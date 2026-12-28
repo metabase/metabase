@@ -5,6 +5,7 @@
    [clojurewerkz.quartzite.schedule.calendar-interval :as calendar-interval]
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.run-tracking.core :as rt]
    [metabase.task.core :as task]
@@ -67,17 +68,26 @@
     (a/put! cancel-chan :cancel!)
     true))
 
+(mu/defn- cancel-deleted-runs! :- :nil
+  "Signals cancel for the runs of this process that have no row in any worktree, as when the worktree of a run was
+  deleted."
+  []
+  (when-let [ids (seq (keys @connections))]
+    (let [stored? (or (mdb/with-all-worktrees-scope (transforms.db/stored-run-ids ids)) #{})]
+      (run! chan-signal-cancel! (remove stored? ids)))))
+
 (mu/defn heartbeat-and-reconcile-runs! :- :nil
   "Per-node tick: heartbeat the runs this process is executing (those registered in `connections`),
   then signal cancel for any that another path (timeout sweeper, reaper, force-cancel) already
-  terminated, so the local work stops promptly. Each node reconciles its own runs — only the
-  owning node holds a run's `cancel-chan`."
+  terminated, or whose row was deleted, so the local work stops promptly. Each node reconciles its
+  own runs — only the owning node holds a run's `cancel-chan`."
   []
   (rt/heartbeat-and-reconcile! {:model      :model/TransformRun
                                 :active     [:is_active true]
                                 :ids        (keys @connections)
                                 :heartbeat! transform-run/heartbeat-runs!
-                                :on-gone    chan-signal-cancel!}))
+                                :on-gone    chan-signal-cancel!})
+  (cancel-deleted-runs!))
 
 (mu/defn chan-start-timeout-vthread! :- (ms/InstanceOfClass Future)
   "Starts a vthread that will signal a timeout after a given number of minutes."

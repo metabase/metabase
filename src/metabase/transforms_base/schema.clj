@@ -96,13 +96,6 @@
     [:data_source    {:optional true} :keyword]
     [:is_writable    {:optional true} :boolean]]])
 
-(mr/def ::indexed-target
-  "A transform target with the ID of the transform whose index requests it carries."
-  [:merge
-   ::transform-target
-   [:map {:closed true}
-    [:transform-id {:optional true} pos-int?]]])
-
 (mr/def ::query-source
   "The `:source` of a query transform."
   [:map {:closed true}
@@ -150,6 +143,8 @@
    ;; the target before the workspace rewrite, set by `resolve-workspace-target` only when `:target` was
    ;; rewritten to a workspace copy; the run records its TableRemapping once its write returns
    [:workspace-canonical-target {:optional true} ::transform-target]
+   ;; set by `metabase.transforms.execute` when `:target` is the replacement of the transform's own target
+   [:remapped-target? {:optional true} [:= true]]
    [:entity_id             {:optional true} [:maybe ms/NanoIdString]]
    [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]

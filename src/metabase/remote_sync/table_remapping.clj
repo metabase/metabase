@@ -22,6 +22,13 @@
   [_database-id sql]
   sql)
 
+(defenterprise replaceable-database-ids
+  "Those of `database-ids` whose settings let transforms write to replacement tables, as a set. OSS has no such
+  settings."
+  metabase-enterprise.remote-sync.table-remapping
+  [_database-ids]
+  #{})
+
 (defenterprise replacement-table
   "The stored Table of the replacement that the current worktree has for the table `schema`.`table-name` of the Database
   with `database-id`, or nil. OSS has no replacements."

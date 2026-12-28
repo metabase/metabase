@@ -311,15 +311,17 @@
                                              :target {:database (mt/id) :type "table" :schema "public" :name "t"}}
                  :model/TableIndex {idx-id :id} {:transform_id tid :index_name "boom_idx"
                                                  :structured {:kind :btree :name "boom_idx" :columns [{:name "x"}]}}]
-    (let [transform {:id tid :target {:database (mt/id) :type "table" :schema "public" :name "t"
-                                      :indexes [{:kind :btree :name "boom_idx" :columns [{:name "x"}]}]}}]
+    (let [transform {:id     tid
+                     :source (native-source)
+                     :target {:database (mt/id) :type "table" :schema "public" :name "t"
+                              :indexes  [{:kind :btree :name "boom_idx" :columns [{:name "x"}]}]}}]
       (with-redefs [driver/supported-index-methods (fn [& _] {:btree {:lifecycle :standalone}})
                     driver/connection-spec        (fn [& _] {})
                     driver/compile-create-index   (fn [& _] "CREATE INDEX boom_idx ...")
                     driver/execute-raw-queries!   (fn [& _] (throw (ex-info "ddl boom" {})))]
         (is (thrown? Throwable
                      (#'transforms-base.u/apply-standalone-indexes!
-                      {:lib/type :metadata/database :engine :postgres :id (mt/id)} (assoc (:target transform) :transform-id tid))))
+                      {:lib/type :metadata/database :engine :postgres :id (mt/id)} transform)))
         (is (= :failed (t2/select-one-fn :status :model/TableIndex :id idx-id)))
         (is (re-find #"ddl boom" (t2/select-one-fn :error_message :model/TableIndex :id idx-id)))))))
 

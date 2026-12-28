@@ -6,6 +6,7 @@ import { t } from "ttag";
 import {
   skipToken,
   useCancelCurrentTransformRunMutation,
+  useGetDatabaseQuery,
   useListDagRunTransformRunsQuery,
   useListTransformJobsQuery,
   useRunTransformDagMutation,
@@ -16,7 +17,8 @@ import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { Link } from "metabase/common/components/Link";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { getCurrentWorktree } from "metabase/common/remote-sync/selectors";
+import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
+import { hasFeature } from "metabase/databases";
 import { useSelector } from "metabase/redux";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import { isActiveRunStatus } from "metabase/transforms/utils";
@@ -35,7 +37,6 @@ import {
 import * as Urls from "metabase/urls";
 import { isResourceNotFoundError } from "metabase/utils/errors";
 import type {
-  RemoteSyncWorktree,
   Transform,
   TransformDagDirection,
   TransformDagRunId,
@@ -209,9 +210,8 @@ function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
   ] = useDisclosure(false);
   const [dagDirection, setDagDirection] =
     useState<TransformDagDirection | null>(null);
-  const worktree = useSelector(getCurrentWorktree);
   const isRunDisabled = transform.can_run === false;
-  const disabledReason = getRunDisabledReason({ worktree });
+  const disabledReason = useRunDisabledReason(transform);
 
   const handleRun = async () => {
     trackTransformTriggerManualRun({ transformId: transform.id });
@@ -302,14 +302,29 @@ function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
   );
 }
 
-type RunDisabledReasonOpts = {
-  worktree: RemoteSyncWorktree | null;
-};
+function useRunDisabledReason({ source, target, can_run }: Transform) {
+  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
+  const isDisabledInWorktree = can_run === false && !isDefaultWorktree;
+  // a query writes to its own database, which `target` can fail to name
+  const databaseId =
+    source.type === "query" ? source.query.database : target.database;
+  const { data: database } = useGetDatabaseQuery(
+    isDisabledInWorktree && databaseId != null ? { id: databaseId } : skipToken,
+  );
 
-function getRunDisabledReason({ worktree }: RunDisabledReasonOpts) {
-  if (worktree != null && !worktree.is_default) {
-    return t`Transforms can't be run in a worktree.`;
+  if (!isDisabledInWorktree || database == null) {
+    return null;
   }
+  if (!hasFeature(database, "schemas")) {
+    return t`Transforms can't write to this database in a worktree, because the database doesn't support schemas.`;
+  }
+  if (!database.settings?.["database-transform-table-remapping-enabled"]) {
+    return t`Table remapping is turned off for the target database. An admin can turn it on in the settings of the database.`;
+  }
+  if (!database.settings["database-transform-table-remapping-schema"]?.trim()) {
+    return t`No schema for replacement tables is chosen for the target database. An admin can choose one in the settings of the database.`;
+  }
+  return null;
 }
 
 type RunOutputSectionProps = {

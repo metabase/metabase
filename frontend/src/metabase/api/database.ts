@@ -217,6 +217,7 @@ export const databaseApi = Api.injectEndpoints({
           tag("field-values"),
           tag("parameter-values"),
           tag("card"),
+          tag("transform"),
         ]),
       onQueryStarted: async (
         { id, settings, ...body },

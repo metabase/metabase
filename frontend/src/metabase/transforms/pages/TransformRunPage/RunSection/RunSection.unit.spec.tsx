@@ -1,8 +1,8 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  setupDatabaseEndpoints,
   setupListDagRunTransformRunsEndpoint,
   setupListDagTransformsEndpoint,
   setupListTransformJobsEndpoint,
@@ -15,7 +15,11 @@ import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
+import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
+  DatabaseFeature,
+  DatabaseSettings,
   RunTransformDagResponse,
   Transform,
   TransformJob,
@@ -23,12 +27,13 @@ import type {
   User,
 } from "metabase-types/api";
 import {
+  createMockDatabase,
   createMockRemoteSyncWorktree,
-  createMockTokenFeatures,
   createMockTransform,
   createMockTransformJob,
   createMockTransformRun,
   createMockTransformRunForJobRun,
+  createMockTransformTarget,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -45,6 +50,21 @@ const DEFAULT_DAG_MEMBERS: TransformRunForJobRun[] = [
   }),
 ];
 
+const WORKTREE_USER = createMockUser({
+  worktree: createMockRemoteSyncWorktree(),
+});
+
+const DISABLED_TRANSFORM = createMockTransform({
+  id: TRANSFORM_ID,
+  last_run: null,
+  can_run: false,
+  source: {
+    type: "query",
+    query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+  },
+  target: createMockTransformTarget({ database: 2 }),
+});
+
 type SetupOpts = {
   currentUser?: User;
   transform?: Transform;
@@ -52,7 +72,8 @@ type SetupOpts = {
   dagMembers?: TransformRunForJobRun[];
   jobs?: TransformJob[];
   noTitle?: boolean;
-  withRemoteSyncPlugin?: boolean;
+  databaseSettings?: DatabaseSettings;
+  databaseFeatures?: DatabaseFeature[];
 };
 
 function setup({
@@ -62,19 +83,20 @@ function setup({
   dagMembers = DEFAULT_DAG_MEMBERS,
   jobs = [],
   noTitle,
-  withRemoteSyncPlugin = false,
+  databaseSettings = {},
+  databaseFeatures = ["schemas"],
 }: SetupOpts = {}) {
   const state = createMockState({
     currentUser,
-    settings: mockSettings({
-      "token-features": createMockTokenFeatures({
-        remote_sync: withRemoteSyncPlugin,
-      }),
-    }),
+    settings: mockSettings(),
   });
-  if (withRemoteSyncPlugin) {
-    setupEnterpriseOnlyPlugin("remote_sync");
-  }
+  setupDatabaseEndpoints(
+    createMockDatabase({
+      id: 1,
+      settings: databaseSettings,
+      features: databaseFeatures,
+    }),
+  );
 
   const testTransform =
     transform ?? createMockTransform({ id: TRANSFORM_ID, last_run: null });
@@ -121,41 +143,82 @@ describe("RunSection run button", () => {
     expect(screen.queryByTestId("run-options-button")).not.toBeInTheDocument();
   });
 
-  it("explains that transforms can't be run in worktree", async () => {
+  it.each([
+    {
+      description: "table remapping is off for the database",
+      settings: {},
+      reason:
+        "Table remapping is turned off for the target database. An admin can turn it on in the settings of the database.",
+    },
+    {
+      description: "table remapping was turned off for the database again",
+      settings: {
+        "database-transform-table-remapping-enabled": false,
+        "database-transform-table-remapping-schema": "mb_dev",
+      },
+      reason:
+        "Table remapping is turned off for the target database. An admin can turn it on in the settings of the database.",
+    },
+    {
+      description: "the database does not support schemas",
+      settings: {},
+      features: [],
+      reason:
+        "Transforms can't write to this database in a worktree, because the database doesn't support schemas.",
+    },
+    {
+      description: "the database has no schema for replacement tables",
+      settings: { "database-transform-table-remapping-enabled": true },
+      reason:
+        "No schema for replacement tables is chosen for the target database. An admin can choose one in the settings of the database.",
+    },
+  ])(
+    "explains a disabled run in a worktree when $description",
+    async (testCase) => {
+      setup({
+        currentUser: WORKTREE_USER,
+        transform: DISABLED_TRANSFORM,
+        databaseSettings: testCase.settings,
+        databaseFeatures: testCase.features,
+      });
+
+      await waitFor(() => {
+        expect(fetchMock.callHistory.called("path:/api/database/1")).toBe(true);
+      });
+      await userEvent.hover(screen.getByTestId("run-button"));
+
+      expect(
+        await screen.findByRole("tooltip", { name: testCase.reason }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("gives no reason in a worktree when the database is set up", async () => {
     setup({
-      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
-      withRemoteSyncPlugin: true,
-      transform: createMockTransform({
-        id: TRANSFORM_ID,
-        last_run: null,
-        can_run: false,
-      }),
+      currentUser: WORKTREE_USER,
+      transform: DISABLED_TRANSFORM,
+      databaseSettings: {
+        "database-transform-table-remapping-enabled": true,
+        "database-transform-table-remapping-schema": "mb_dev",
+      },
     });
 
+    await waitFor(() => {
+      expect(fetchMock.callHistory.called("path:/api/database/1")).toBe(true);
+    });
     await userEvent.hover(screen.getByTestId("run-button"));
 
-    expect(
-      await screen.findByRole("tooltip", {
-        name: "Transforms can't be run in a worktree.",
-      }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
-  it("shows no tooltip in worktree when transform can be run", async () => {
-    setup({
-      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
-      withRemoteSyncPlugin: true,
-      transform: createMockTransform({
-        id: TRANSFORM_ID,
-        last_run: null,
-        can_run: true,
-      }),
-    });
+  it("does not load the database in a worktree when the transform can be run", async () => {
+    setup({ currentUser: WORKTREE_USER });
 
     expect(screen.getByTestId("run-button")).toBeEnabled();
     await userEvent.hover(screen.getByTestId("run-button"));
 
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(fetchMock.callHistory.called("path:/api/database/1")).toBe(false);
   });
 
   it("shows no tooltip without reason for disabled run", async () => {
