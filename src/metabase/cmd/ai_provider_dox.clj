@@ -20,11 +20,12 @@
 (def ^:private provider-notes-resources
   "Markdown resource holding each provider type's hand-written notes, keyed by type.
   The notes are appended to the type's section of the page."
-  {"anthropic" "metabase/cmd/resources/ai-provider-anthropic.md"
-   "metabase"  "metabase/cmd/resources/ai-provider-metabase.md"
-   "bedrock"   "metabase/cmd/resources/ai-provider-bedrock.md"
-   "google"    "metabase/cmd/resources/ai-provider-google.md"
-   "ollama"    "metabase/cmd/resources/ai-provider-ollama.md"})
+  {"anthropic"  "metabase/cmd/resources/ai-provider-anthropic.md"
+   "metabase"   "metabase/cmd/resources/ai-provider-metabase.md"
+   "bedrock"    "metabase/cmd/resources/ai-provider-bedrock.md"
+   "google"     "metabase/cmd/resources/ai-provider-google.md"
+   "ollama"     "metabase/cmd/resources/ai-provider-ollama.md"
+   "openrouter" "metabase/cmd/resources/ai-provider-openrouter.md"})
 
 (def ^:private dynamic-catalog-types
   "Provider types that serve whatever models the operator loaded, so there is no list to publish."
