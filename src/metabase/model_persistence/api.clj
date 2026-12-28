@@ -243,7 +243,7 @@
     (if (-> database :settings :persist-models-enabled)
       ;; todo: some other response if already persisted?
       api/generic-204-no-content
-      (driver.conn/with-write-connection
+      (driver.conn/with-write-connection :model-persistence
         (let [[success? error] (ddl.i/check-can-persist (driver.u/lib-database id))
               schema           (ddl.i/schema-name database (system/site-uuid))]
           (if success?

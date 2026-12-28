@@ -782,7 +782,7 @@
                                                  (driver.u/lib-database database-id))]
           (let [target      (update target :type keyword)
                 drop-target (isolated-drop-target database-id target)]
-            (driver.conn/with-write-connection
+            (driver.conn/with-write-connection :target-deletion
               (driver/drop-transform-target! driver database drop-target))
             (if (or (= drop-target target)
                     (ws.table-remapping/workspace-remap-schema+name

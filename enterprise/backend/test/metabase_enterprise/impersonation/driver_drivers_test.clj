@@ -372,12 +372,12 @@
                                (mt/formatted-rows [int]
                                                   (mt/run-mbql-query venues {:aggregation [[:count]]})))))
                       (testing "Write connection: impersonation still restricts access"
-                        (driver.conn/with-write-connection
+                        (driver.conn/with-write-connection :action
                           (is (= [[100]]
                                  (mt/formatted-rows [int]
                                                     (mt/run-mbql-query venues {:aggregation [[:count]]}))))))
                       (testing "Write connection: impersonation blocks disallowed tables"
-                        (driver.conn/with-write-connection
+                        (driver.conn/with-write-connection :action
                           (is (thrown?
                                java.lang.Exception
                                (mt/run-mbql-query checkins {:aggregation [[:count]]})))))))
@@ -426,7 +426,7 @@
                                java.lang.Exception
                                (mt/run-mbql-query venues {:aggregation [[:count]]}))))
                         (testing "Positive: write user succeeds because it can assume the impersonation role"
-                          (driver.conn/with-write-connection
+                          (driver.conn/with-write-connection :action
                             (is (= [[100]]
                                    (mt/formatted-rows [int]
                                                       (mt/run-mbql-query venues {:aggregation [[:count]]})))))))))))

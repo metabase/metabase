@@ -32,7 +32,7 @@
                                                                        (transforms.u/run-user-id transform opts)
                                                                        :parent-run parent-run)]
        (when on-start (on-start run-id))
-       (driver.conn/with-write-connection
+       (driver.conn/with-write-connection :transform
          (log/info "Executing transform" id "with target" (pr-str target)
                    "using" (driver.conn/connection-telemetry-info))
          (let [target-type (keyword (:type target))]

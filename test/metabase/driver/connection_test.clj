@@ -38,7 +38,7 @@
                            :id                 1
                            :details            details
                            :write-data-details write-data-details}]
-             (driver.conn/with-write-connection
+             (driver.conn/with-write-connection :action
                (is (=? write-data-details
                        (driver.conn/effective-details database)))))))))))
 
@@ -51,7 +51,7 @@
                                  :id                 1
                                  :details            {:host "read-host" :port 5432}
                                  :write-data-details write-data-details}]
-         (driver.conn/with-write-connection
+         (driver.conn/with-write-connection :action
            (is (=? write-data-details
                    (driver.conn/effective-details database)))))))))
 
@@ -63,14 +63,14 @@
                         :id 1
                         :details details
                         :write-data-details nil}]
-          (driver.conn/with-write-connection
+          (driver.conn/with-write-connection :action
             (is (=? details
                     (driver.conn/effective-details database)))))
         (testing "also when :write_data_details key is missing entirely"
           (let [database {:lib/type :metadata/database
                           :id 1
                           :details details}]
-            (driver.conn/with-write-connection
+            (driver.conn/with-write-connection :action
               (is (=? details
                       (driver.conn/effective-details database))))))))))
 
@@ -83,7 +83,7 @@
                                 :id                 1
                                 :details            details
                                 :write-data-details write-data-details}]
-        (driver.conn/with-write-connection
+        (driver.conn/with-write-connection :action
           (is (=? details
                   (driver.conn/effective-details database))))))))
 
@@ -95,7 +95,7 @@
 (deftest connection-telemetry-info-test
   (testing "connection-telemetry-info describes the current connection context as prose, for logging only"
     (is (= "the default connection" (driver.conn/connection-telemetry-info)))
-    (driver.conn/with-write-connection
+    (driver.conn/with-write-connection :action
       (is (= "the write-data connection" (driver.conn/connection-telemetry-info))))
     (driver.conn/with-admin-connection
       (is (= "the admin connection" (driver.conn/connection-telemetry-info))))
@@ -252,7 +252,7 @@
                        :details            {:host "host" :user "admin" :port 5432}
                        :write-data-details {:user "writer" :password "write-pass" :write true}}]
          (driver.w/with-swapped-connection-details 1 {:user "ws-user" :password "ws-pass"}
-           (driver.conn/with-write-connection
+           (driver.conn/with-write-connection :action
              (is (=? {:host "host" :user "ws-user" :password "ws-pass" :port 5432 :write true}
                      (driver.conn/effective-details database)))))))
      (testing "without workspace swap, effective-details is unchanged (regression)"
@@ -262,7 +262,7 @@
                        :write-data-details {:user "writer"}}]
          (is (=? {:host "host" :user "admin"}
                  (driver.conn/effective-details database)))
-         (driver.conn/with-write-connection
+         (driver.conn/with-write-connection :action
            (is (=? {:host "host" :user "writer"}
                    (driver.conn/effective-details database)))))))))
 
@@ -275,7 +275,7 @@
                          :id                 1
                          :details            {:host "read-host" :port 5432}
                          :write-data-details {:host "write-host"}}]
-           (driver.conn/with-write-connection
+           (driver.conn/with-write-connection :action
              (driver.conn/effective-details database))
            (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "write-data"}))))))
@@ -284,7 +284,7 @@
          (let [database {:lib/type :metadata/database
                          :id       1
                          :details  {:host "read-host" :port 5432}}]
-           (driver.conn/with-write-connection
+           (driver.conn/with-write-connection :action
              (driver.conn/effective-details database))
            (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "write-data"}))))))
@@ -304,7 +304,7 @@
                          :details            {:host "read-host" :port 5432}
                          :write-data-details {:host "write-host"}}]
            (driver.w/with-swapped-connection-details 1 {:user "ws-user"}
-             (driver.conn/with-write-connection
+             (driver.conn/with-write-connection :action
                (driver.conn/effective-details database)))
            (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "write-data"}))))))
@@ -315,21 +315,30 @@
                          :details            {:host "read-host" :port 5432}
                          :write-data-details {:host "write-host"}}]
            (driver.conn/without-resolution-telemetry
-            (driver.conn/with-write-connection
+            (driver.conn/with-write-connection :action
               (is (=? {:host "write-host" :port 5432}
                       (driver.conn/effective-details database)))))
            (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "write-data"})))))))))
 
-(deftest write-connections-only-in-default-worktree-test
+(deftest write-connections-in-worktree-test
   (when config/ee-available?
     (worktree.tu/with-worktree [worktree-id]
       (testing "default worktree writes"
-        (is (= :written (driver.conn/with-write-connection :written)))
-        (is (= :written (driver.conn/with-transform-connection :written))))
+        (doseq [write [:action :transform]]
+          (is (= :written (driver.conn/with-write-connection write :written)))))
       (mdb/with-worktree-scope worktree-id
-        (testing "worktree is refused write and transform connections"
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                                (driver.conn/with-write-connection :written)))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                                (driver.conn/with-transform-connection :written))))))))
+        (testing "worktree is refused writes other than those of transforms"
+          (doseq [write [:action :model-persistence :target-deletion :upload]]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only transforms can write to databases"
+                                  (driver.conn/with-write-connection write :written)))))
+        (testing "worktree is allowed the connections of transforms"
+          (mt/with-premium-features #{:writable-connection}
+            (let [database {:lib/type           :metadata/database
+                            :id                 1
+                            :details            {:host "read-host"}
+                            :write-data-details {:host "write-host"}}]
+              (is (=? {:host "write-host"}
+                      (driver.conn/with-write-connection :transform (driver.conn/effective-details database))))
+              (is (=? {:host "write-host"}
+                      (driver.conn/with-transform-connection (driver.conn/effective-details database)))))))))))

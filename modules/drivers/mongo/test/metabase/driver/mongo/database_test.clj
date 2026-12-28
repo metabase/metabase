@@ -31,7 +31,7 @@
         (let [result (mongo.db/details-normalized database)]
           (is (= "read-host" (:host result)))))
       (testing "write connection type uses :write_data_details"
-        (driver.conn/with-write-connection
+        (driver.conn/with-write-connection :action
           (let [result (mongo.db/details-normalized database)]
             (is (= "write-host" (:host result))))))))
   (testing "Mongo's details-normalized falls back to :details when no write details"
@@ -39,7 +39,7 @@
           database     {:lib/type :metadata/database
                         :id       1
                         :details  read-details}]
-      (driver.conn/with-write-connection
+      (driver.conn/with-write-connection :action
         (let [result (mongo.db/details-normalized database)]
           (is (= "read-host" (:host result))))))))
 
@@ -55,6 +55,6 @@
         (let [result (mongo.db/details-normalized database)]
           (is (= "mongodb://read-host:27017/test-db" (:conn-uri result)))))
       (testing "write connection type uses :write_data_details"
-        (driver.conn/with-write-connection
+        (driver.conn/with-write-connection :action
           (let [result (mongo.db/details-normalized database)]
             (is (= "mongodb://write-host:27017/test-db" (:conn-uri result)))))))))

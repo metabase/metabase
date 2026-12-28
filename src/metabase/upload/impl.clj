@@ -538,7 +538,7 @@
 (defn- create-from-csv-and-sync!
   "This is separated from `create-csv-upload!` for testing"
   [{:keys [db filename file schema table-name display-name]}]
-  (driver.conn/with-write-connection
+  (driver.conn/with-write-connection :upload
     (let [driver                  (driver.u/database->driver db)
           schema                  (some->> schema (ddl.i/format-name driver))
           table-name              (some->> table-name (ddl.i/format-name driver))
@@ -773,7 +773,7 @@
     (keyword "metabase.upload.types" (name kw))))
 
 (defn- update-with-csv! [database table filename file & {:keys [replace-rows?]}]
-  (driver.conn/with-write-connection
+  (driver.conn/with-write-connection :upload
     (try
       (let [parse (infer-parser filename file)]
         (with-open [reader (->reader file)]
@@ -898,7 +898,7 @@
     ;; Attempt to delete the underlying data from the customer database.
     ;; We perform this before marking the table as inactive in the app db so that even if it false, the table is still
     ;; visible to administrators, and the operation is easy to retry again later.
-    (driver.conn/with-write-connection
+    (driver.conn/with-write-connection :upload
       (driver/drop-table! driver (:id database) table-name))
     ;; We mark the table as inactive synchronously, so that it will no longer shows up in the admin list.
     (table/update-tables! [{:id (:id table) :active false}])

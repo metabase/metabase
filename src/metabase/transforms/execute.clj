@@ -1,5 +1,6 @@
 (ns metabase.transforms.execute
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.driver.util :as driver.u]
    [metabase.indexes.models.table-index :as table-index]
    [metabase.transforms-base.interface :as transforms-base.i]
@@ -8,6 +9,7 @@
    [metabase.transforms.interface :as transforms.i]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.util :as transforms.u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]))
 
@@ -46,6 +48,7 @@
   rather than as a failed run, and a run that is refused for permissions or for database routing creates no Table."
   [transform :- ::transforms.schema/transform
    opts      :- [:maybe ::transforms.schema/execute-options]]
+  (mdb/check-default-worktree (tru "Transforms can only run in the default worktree."))
   (transforms.u/check-run-permissions! transform opts)
   ;; Before the Table, so that a run that is refused for database routing creates none.
   (when-let [db-id (transforms-base.i/target-db-id transform)]

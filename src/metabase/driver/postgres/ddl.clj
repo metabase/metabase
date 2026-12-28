@@ -37,7 +37,7 @@
 (defmethod ddl.i/refresh! :postgres
   [driver database definition dataset-query]
   (let [{:keys [query params]} (driver-api/compile dataset-query)]
-    (driver.conn/with-write-connection
+    (driver.conn/with-write-connection :model-persistence
       (sql-jdbc.execute/do-with-connection-with-options
        driver
        database
@@ -51,7 +51,7 @@
 
 (defmethod ddl.i/unpersist! :postgres
   [driver database persisted-info]
-  (driver.conn/with-write-connection
+  (driver.conn/with-write-connection :model-persistence
     (sql-jdbc.execute/do-with-connection-with-options
      driver
      database

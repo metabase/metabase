@@ -89,27 +89,30 @@
    not directly."
   :default)
 
-(defn- check-default-worktree
-  "Throws a 400 when this thread works in a remote sync worktree other than the default one, which writes to no
-  database."
-  []
-  (mdb/check-default-worktree (tru "Databases can only be written to in the default worktree.")))
+(mr/def ::write
+  "What code writes over a write connection."
+  [:enum :action :model-persistence :target-deletion :transform :upload])
 
-(defn do-with-write-connection
+(mu/defn do-with-write-connection
   "Functional core of [[with-write-connection]]. Public so the macro can delegate here instead of
    expanding `binding` at call sites — that keeps `*connection-type*` referenced only within this namespace."
-  [thunk]
-  (check-default-worktree)
+  [write :- ::write
+   thunk :- fn?]
+  (when-not (= write :transform)
+    (mdb/check-default-worktree
+     (tru "In a worktree, only transforms can write to databases. To make this change, switch to the default worktree.")))
   (binding [*connection-type* :write-data]
     (thunk)))
 
 (defmacro with-write-connection
-  "Establishes a write-connection context for body.
+  "Establishes a write-connection context for body, where `write` is what `body` writes.
 
    [[effective-details]] calls within this scope resolve to take `:write-data-details`
-   into account (if configured) instead of only primary `:details`."
-  [& body]
-  `(do-with-write-connection (fn [] ~@body)))
+   into account (if configured) instead of only primary `:details`.
+
+   Throws a 400 in a remote sync worktree other than the default one, unless `write` is `:transform`."
+  [write & body]
+  `(do-with-write-connection ~write (fn [] ~@body)))
 
 (defn do-with-admin-connection
   "Functional core of [[with-admin-connection]]."
@@ -134,7 +137,6 @@
 (defn do-with-transform-connection
   "Functional core of [[with-transform-connection]]."
   [thunk]
-  (check-default-worktree)
   (binding [*connection-type* :transform]
     (thunk)))
 
