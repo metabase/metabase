@@ -1,14 +1,19 @@
 (ns metabase-enterprise.metabot.tenant-settings-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.metabot.db :as metabot.db]
    [metabase-enterprise.metabot.models.metabot-tenant-settings :as metabot-tenant-settings]
    [metabase-enterprise.metabot.tenant-settings :as ee.tenant-settings]
    [metabase.api.common :as api]
+   [metabase.app-db.encryption :as mdb.encryption]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tenant-settings :as tenant-settings]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util.encryption :as encryption]
+   [metabase.util.encryption-test :as encryption-test]
+   [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :test-users))
 
@@ -102,3 +107,36 @@
       (is (false? (metabot.settings/llm-mini-model-configured?))))
     (mt/with-current-user (mt/user->id :rasta)
       (is (true? (metabot.settings/llm-metabot-configured?))))))
+
+(deftest prompts-are-encrypted-at-rest-test
+  (let [k1      "Orw0AAyzkO/kPTLJRxiyKoBHXa/d6ZcO+p+gpZO/wSQ="
+        k2      "0B9cD6++AME+A7/oR7Y2xvPRHX3cHA2z7w+LbObd/9Y="
+        texts   {:chat_system_prompt "Chat: never mention the Q3 reorganization."
+                 :nlq_system_prompt  "NLQ: never mention the Q3 reorganization."
+                 :sql_system_prompt  "SQL: never mention the Q3 reorganization."}
+        columns (keys texts)
+        raw     #(select-keys (t2/select-one :metabot_tenant_settings :tenant_id %) columns)
+        through #(select-keys (metabot.db/tenant-settings %) columns)]
+    (testing "the columns are in the list that key rotation and a newly set key cover"
+      (doseq [column columns]
+        (is (some #{[:metabot_tenant_settings column]} @#'mdb.encryption/encrypted-string-columns))))
+    (mt/with-temp [:model/Tenant {tenant-id :id} {}]
+      (encryption-test/with-secret-key k1
+        (metabot-tenant-settings/set-tenant-settings! tenant-id texts)
+        (doseq [[column stored] (raw tenant-id)]
+          (testing (str "with an encryption key, the table does not hold the plain text of " column)
+            (is (not (str/includes? stored "reorganization")))
+            (is (encryption/possibly-encrypted-string? stored))))
+        (testing "the model returns the plain texts"
+          (is (= texts (through tenant-id))))
+        (doseq [column columns]
+          (#'mdb.encryption/reencrypt-encrypted-column!
+           :metabot_tenant_settings column
+           #(encryption/maybe-encrypt % {:secret-key (encryption/validate-and-hash-secret-key k2)})
+           false)))
+      (testing "after a key rotation the model returns the plain texts with the new key"
+        (encryption-test/with-secret-key k2
+          (is (= texts (through tenant-id)))))
+      (testing "and not with the old key"
+        (encryption-test/with-secret-key k1
+          (is (thrown? Exception (through tenant-id))))))))
