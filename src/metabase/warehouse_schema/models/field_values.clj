@@ -39,6 +39,7 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.reducible :as qp.reducible]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -348,6 +349,41 @@
   []
   (warehouse-schema.db/app-db-now))
 
+;;; ------------------------------------------------- Replacements ---------------------------------------------------
+
+(mu/defn- field-ids-reading-replacement :- [:set ::lib.schema.id/field]
+  "Those of the Fields in `field-ids` whose Table has a replacement in the current worktree. A query on such a Field
+  reads the replacement there, and every worktree shares the stored FieldValues, so the values of these Fields are not
+  stored. None in the default worktree."
+  [field-ids :- [:set ::lib.schema.id/field]]
+  (if (and (mdb/non-default-worktree?) (seq field-ids))
+    (let [tables    (warehouse-schema.db/tables-of-fields field-ids)
+          originals (into {}
+                          (map (fn [db-id]
+                                 [db-id (into #{}
+                                              (map (juxt first second))
+                                              (remote-sync/remapped-tables db-id))]))
+                          (into #{} (map :db_id) tables))]
+      (into #{}
+            (comp (filter (fn [{:keys [db_id schema name]}]
+                            (contains? (originals db_id) [schema name])))
+                  (map :field_id))
+            tables))
+    #{}))
+
+(mu/defn reads-replacement? :- :boolean
+  "Whether a query on `field` reads a replacement of its Table in the current worktree, so that its FieldValues are not
+  stored there."
+  [field :- [:map [:id ::lib.schema.id/field]]]
+  (contains? (field-ids-reading-replacement #{(:id field)}) (:id field)))
+
+(mu/defn- check-values-are-stored :- :nil
+  "Throws a 400 when the Table of one of the Fields in `field-ids` has a replacement in the current worktree."
+  [field-ids :- [:set ::lib.schema.id/field]]
+  (when (seq (field-ids-reading-replacement field-ids))
+    (throw (ex-info (tru "The values of a field can''t be stored in a worktree where its table has a replacement.")
+                    {:status-code 400}))))
+
 ;;; ---------------------------------------------- Advanced FieldValues ----------------------------------------------
 
 (defn advanced-field-values-expired?
@@ -579,9 +615,15 @@
   changed.
 
   Note that if the full FieldValues are create / updated / deleted, it'll delete all the
-  Advanced FieldValues of the same `field`."
+  Advanced FieldValues of the same `field`.
+
+  Does nothing and returns `::fv-skipped` in a worktree where the Table of `field` has a replacement."
   [field & {:keys [field-values]}]
-  (if (field-should-have-field-values? field)
+  (cond
+    (reads-replacement? field)
+    ::fv-skipped
+
+    (field-should-have-field-values? field)
     (let [existing-fv (or field-values (get-latest-full-field-values (u/the-id field)))
           scanned-at  (scan-time)]
       ;; `distinct-values` returns nil when the warehouse scan failed, which is not the same as a
@@ -592,6 +634,8 @@
         (u/prog1 (persist-field-values! field existing-fv (seq (map first rows)))
           (record-scans! [(u/the-id field)] scanned-at))
         ::fv-fetch-failed))
+
+    :else
     (do
       (delete-field-values! (ids-of-fields [(u/the-id field)]))
       ::fv-deleted)))
@@ -728,14 +772,33 @@
         :else
         value))))
 
+(defn- unstored-full-field-values
+  "The full FieldValues of `field` as read from the warehouse now, not stored, with the display values that `existing`,
+  its stored full FieldValues or nil, has for them. Nil when the Field has no values or the read failed."
+  [field existing]
+  (when-let [{rows :values} (database-routing/with-anonymous-router-access (distinct-values field))]
+    (when-let [row (:create (field-values-change field nil (seq (map first rows))))]
+      (assoc row :human_readable_values (fixup-human-readable-values existing (:values row))))))
+
 (defn get-or-create-full-field-values!
   "Create FieldValues for a `Field` if they *should* exist but don't already exist. Returns the existing or newly
-  created FieldValues for `Field`. Updates :last_used_at so sync will know this is active."
+  created FieldValues for `Field`. Updates :last_used_at so sync will know this is active. A worktree where the Table
+  of the Field has a replacement stores none: it returns the existing ones, or else the values as read from the
+  warehouse now."
   [{field-id :id field-values :values :as field}]
   {:pre [(integer? field-id)]}
   (when (field-should-have-field-values? field)
     (let [existing (or (not-empty field-values) (get-latest-full-field-values field-id))]
-      (if (or (not existing) (inactive? existing))
+      (cond
+        (and existing (not (inactive? existing)))
+        (do
+          (touch-field-values! existing)
+          existing)
+
+        (reads-replacement? field)
+        (unstored-full-field-values field existing)
+
+        :else
         (detached-fetch!
          [:full field-id]
          (fn []
@@ -749,10 +812,7 @@
              (do
                (when existing
                  (touch-field-values! existing))
-               (get-latest-full-field-values field-id)))))
-        (do
-          (touch-field-values! existing)
-          existing)))))
+               (get-latest-full-field-values field-id)))))))))
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
@@ -824,6 +884,7 @@
   "Insert the FieldValues `rows` in one transaction, publishing their create event, and return the inserted FieldValues,
   deleting first the advanced FieldValues of the Fields that get full ones."
   [rows :- [:sequential ::warehouse-schema.schema/field-values.create]]
+  (check-values-are-stored (into #{} (map :field_id) rows))
   (mdb/create-batched! :model/FieldValues rows
                        {:before-create clear-replaced-advanced-values!
                         :after-create  #(events/publish-event! :event/field-values-create (events/create-event %))}))
@@ -853,6 +914,9 @@
                       (comp (filter #(contains? id->stored (:id %)))
                             (map #(cond-> % (:type %) (update :type keyword))))
                       updates)]
+    (check-values-are-stored (into #{}
+                                   (keep #(when (contains? % :values) (:field_id (id->stored (:id %)))))
+                                   updates))
     (clear-advanced-field-values-for-fields! (changed-full-values-field-ids updates id->stored))
     updates))
 
@@ -895,6 +959,7 @@
                    :has_more_values       has-more-values
                    :values                values
                    :human_readable_values nil}]
+          (check-values-are-stored #{field-id})
           (clear-advanced-field-values-for-fields! [field-id])
           (u/prog1 (or (insert-unless-concurrent! row)
                        (warehouse-schema.db/full-field-values field-id)
@@ -924,6 +989,7 @@
   [field-id              :- ::lib.schema.id/field
    values                :- [:maybe ms/FieldValues]
    human-readable-values :- [:maybe ms/FieldValues]]
+  (check-values-are-stored #{field-id})
   (t2/with-transaction [_conn]
     (let [changes                   {:values                values
                                      :human_readable_values human-readable-values}
@@ -942,6 +1008,7 @@
   (t2/with-transaction [_conn]
     (or (warehouse-schema.db/advanced-field-values field_id hash_key)
         (let [row (assoc row :type :advanced)]
+          (check-values-are-stored #{field_id})
           (u/prog1 (or (insert-unless-concurrent! row)
                        (warehouse-schema.db/advanced-field-values field_id hash_key)
                        (warehouse-schema.db/insert-field-values-row! row))

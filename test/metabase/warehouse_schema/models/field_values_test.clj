@@ -1054,3 +1054,18 @@
           (is (some? (scanned-at))))
         (finally
           (field-values/get-or-create-full-field-values! (field)))))))
+
+(deftest values-are-stored-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
+                   :model/Field              {field-id :id}    {:table_id (mt/id :venues)}
+                   :model/FieldValues        {values-id :id}   {:field_id field-id :type :full :values [1 2]}]
+      (mdb/with-worktree-scope worktree-id
+        (testing "a worktree where the Table has no replacement stores values"
+          (is (=? [{:values [1 2]}]
+                  (field-values/create-field-values! [{:field_id (mt/id :venues :price)
+                                                       :type     :advanced
+                                                       :hash_key "worktree"
+                                                       :values   [1 2]}])))
+          (field-values/update-field-values! [{:id values-id :values [1 2 3]}])
+          (is (= [1 2 3] (t2/select-one-fn :values :model/FieldValues :id values-id))))))))

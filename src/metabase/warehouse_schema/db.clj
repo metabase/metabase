@@ -403,6 +403,19 @@
                                            :where  [:in :f.id %]})
                                field-ids)))
 
+(mu/defn tables-of-fields :- [:sequential [:map {:closed true}
+                                           [:field_id ::lib.schema.id/field]
+                                           [:db_id    ::lib.schema.id/database]
+                                           [:schema   [:maybe :string]]
+                                           [:name     :string]]]
+  "The `:db_id`, `:schema` and `:name` of the Table of each Field in `field-ids`, with the `:field_id`."
+  [field-ids :- [:set ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/query {:select [[:f.id :field_id] :t.db_id :t.schema :t.name]
+                                     :from   [[(t2/table-name :model/Field) :f]]
+                                     :join   [[(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
+                                     :where  [:in :f.id %]})
+                         field-ids))
+
 (mu/defn set-fields-active!
   "Set the active flag of the Fields with `field-ids`, returning the number updated."
   [field-ids :- [:sequential ::lib.schema.id/field]

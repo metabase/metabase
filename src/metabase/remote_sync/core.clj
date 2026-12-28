@@ -28,7 +28,9 @@
   transforms-synced?
   transforms-writable?]
  [remote-sync.table-remapping
-  ensure-replacement!]
+  ensure-replacement!
+  remap-sql
+  remapped-tables]
  [remote-sync.worktrees
   delete-checkouts!
   ensure-built-ins!
