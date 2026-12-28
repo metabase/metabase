@@ -20,9 +20,9 @@ name: Test gate
 # commit its merge commit contains, so the whole stack decides what runs and not
 # just the top PR's own slice.
 #
-# `vars.CI_CRAC_ENABLED` turns the CRaC mode (`crac`) on for pull requests. While it
-# is off, a branch can turn the mode on for itself by adding its name to
-# ON_FOR_BRANCHES.
+# `vars.CI_CRAC_ENABLED` turns the CRaC mode (`crac`) on for pull requests, except
+# those into release branches. While it is off, a branch can turn the mode on for
+# itself by adding its name to ON_FOR_BRANCHES.
 on:
   workflow_call:
     inputs:
@@ -92,11 +92,12 @@ jobs:
           ENABLED: ${{ vars.CI_CRAC_ENABLED }}
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
           # Head branches, separated by spaces.
           ON_FOR_BRANCHES: ""
         run: |
           crac=false
-          if [[ "$EVENT" == pull_request ]] \
+          if [[ "$EVENT" == pull_request && "$BASE_REF" != release-x.* ]] \
             && [[ "$ENABLED" == true || " $ON_FOR_BRANCHES " == *" $HEAD_REF "* ]]; then
             crac=true
           fi

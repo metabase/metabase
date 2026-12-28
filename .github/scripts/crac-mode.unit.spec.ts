@@ -36,6 +36,7 @@ const decide = (env: Record<string, string>) => {
         ENABLED: "",
         EVENT: "pull_request",
         HEAD_REF: "some-feature",
+        BASE_REF: "master",
         ON_FOR_BRANCHES: "",
         ...env,
       },
@@ -76,6 +77,14 @@ describe("the CRaC mode of a run", () => {
     const ON_FOR_BRANCHES = "crac-1 crac-2";
     expect(decide({ HEAD_REF: "crac-2", ON_FOR_BRANCHES })).toBe("crac=true");
     expect(decide({ HEAD_REF: "crac", ON_FOR_BRANCHES })).toBe("crac=false");
+  });
+
+  it("is off for a pull request into a release branch whatever the variable and the branch list say", () => {
+    const BASE_REF = "release-x.66.x";
+    expect(decide({ BASE_REF, ENABLED: "true" })).toBe("crac=false");
+    expect(decide({ BASE_REF, ON_FOR_BRANCHES: "some-feature" })).toBe(
+      "crac=false",
+    );
   });
 
   it("is decided only by the gate", () => {
