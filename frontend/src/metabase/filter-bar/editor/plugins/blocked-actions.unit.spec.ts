@@ -15,6 +15,7 @@ import {
   type,
 } from "../../test-utils";
 import { tokensToContent } from "../document";
+import { exitDraftAtCaret } from "../draft/actions";
 import { getInputs } from "../draft/read";
 
 const A = pill("A");
@@ -47,6 +48,9 @@ const pressUndo = (editor: Editor) =>
     }),
   );
 
+const isPageUndoAllowed = (editor: Editor) =>
+  editor.view.dom.hasAttribute("data-undo-history-passthrough");
+
 const fireHistoryInput = (editor: Editor, inputType: string) => {
   const event = new InputEvent("beforeinput", {
     inputType,
@@ -71,6 +75,27 @@ describe("undo", () => {
     pressUndo(editor);
 
     expect(getTokensByTree(editor)).toEqual(tokens);
+  });
+
+  it("lets the page undo when there are no pending edits", () => {
+    const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+    expect(isPageUndoAllowed(editor)).toBe(true);
+  });
+
+  it("keeps the page from undoing while there is a draft", () => {
+    const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+    editor.commands.setTextSelection(1);
+    type(editor, "s");
+    expect(isPageUndoAllowed(editor)).toBe(false);
+
+    exitDraftAtCaret(editor, "rollback");
+    expect(findDraft(editor)).toBeNull();
+    expect(isPageUndoAllowed(editor)).toBe(true);
+  });
+
+  it("keeps the page from undoing while the filters aren't valid", () => {
+    const { editor } = setup({ tokensByTree: [[A, OR]] });
+    expect(isPageUndoAllowed(editor)).toBe(false);
   });
 
   it.each(["historyUndo", "historyRedo"])(

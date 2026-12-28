@@ -6,7 +6,9 @@ import { useUndoHistory } from "./UndoHistoryContext";
 const PASSTHROUGH_ATTRIBUTE = "data-undo-history-passthrough";
 
 /** Spread on a text input that sends the keys to the page undo while the input is empty. */
-export const UNDO_HISTORY_PASSTHROUGH_PROPS = { [PASSTHROUGH_ATTRIBUTE]: true };
+export const UNDO_HISTORY_PASSTHROUGH_PROPS = {
+  [PASSTHROUGH_ATTRIBUTE]: "true",
+};
 
 const OVERLAY_SELECTOR = '[role="dialog"], [aria-modal="true"]';
 
@@ -42,6 +44,10 @@ const isEmptyPassthroughField = (target: Element) =>
   target.hasAttribute(PASSTHROUGH_ATTRIBUTE) &&
   target.value === "";
 
+const isPassthroughRichText = (target: Element) =>
+  target.closest(RICH_TEXT_SELECTOR)?.hasAttribute(PASSTHROUGH_ATTRIBUTE) ??
+  false;
+
 const shouldUsePageUndo = (target: EventTarget | null) => {
   if (!(target instanceof Element)) {
     return true;
@@ -49,7 +55,11 @@ const shouldUsePageUndo = (target: EventTarget | null) => {
   if (target.closest(OVERLAY_SELECTOR) !== null) {
     return false;
   }
-  return !isTextField(target) || isEmptyPassthroughField(target);
+  return (
+    !isTextField(target) ||
+    isEmptyPassthroughField(target) ||
+    isPassthroughRichText(target)
+  );
 };
 
 const isModalOpen = () =>
@@ -61,7 +71,8 @@ const HOTKEY_OPTIONS = { preventDefault: false };
  * Binds Cmd/Ctrl+Z to undo, and Cmd/Ctrl+Shift+Z and Ctrl+Y to redo, for the nearest `UndoHistoryProvider`.
  * The keys are ignored while a modal is open, and when they come from a dialog or a popover.
  * They are also ignored in a text field, which keeps its own text undo. A text input
- * with `UNDO_HISTORY_PASSTHROUGH_PROPS` propagates keys press to the page while it is empty.
+ * with `UNDO_HISTORY_PASSTHROUGH_PROPS` propagates keys press to the page while it is empty,
+ * and a rich-text editor propagates them while it has the attributes.
  */
 export function UndoHistoryShortcuts() {
   const { canUndo, canRedo, undo, redo } = useUndoHistory();

@@ -206,6 +206,14 @@ export const replaceDocument = <F>(
 const hasLooseContent = (doc: PmNode) =>
   findChildren(doc, (node) => node.isText || isDraftNode(node)).length > 0;
 
+/**
+ * Whether the document has edits that its host hasn't received: a draft, text
+ * outside one, or tokens that don't make valid trees.
+ */
+export const hasPendingEdits = (doc: PmNode) =>
+  hasLooseContent(doc) ||
+  tokensToTrees(applyImplicitAnds(documentToTokens(doc))).type !== "ok";
+
 export const normalizeDocument = <F>(editor: Editor) => {
   const tokens = documentToTokens<F>(editor.state.doc);
   const normalized = normalizeTokens(tokens);
