@@ -452,7 +452,8 @@
       (present-worktree (t2/hydrate created :creator :users)))))
 
 (api.macros/defendpoint :delete "/worktree/:id" :- ::api/generic-204-no-content
-  "Delete the worktree with `id` and its content, moving the users working in it to the main app."
+  "Delete the worktree with `id`, its content and its replacement tables, moving the users working in it to the main
+  app. Fails, and keeps the worktree, when a replacement table can't be dropped."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (remote-sync-worktree/delete-remote-sync-worktrees! [(:id (api/write-check (remote-sync.db/worktree-by-id id)))])
   (analytics/track-event! :snowplow/simple_event {:event "remote_sync_worktree_deleted" :target_id id})

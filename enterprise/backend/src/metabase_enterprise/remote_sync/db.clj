@@ -297,6 +297,12 @@
                :database_id database-id
                {:order-by [[:id :asc]]})))
 
+(mu/defn table-remappings-of-worktrees :- [:sequential (ms/InstanceOf :model/RemoteSyncTableRemapping)]
+  "The RemoteSyncTableRemappings of the worktrees with `worktree-ids`."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (mdb/with-all-worktrees-scope
+    (mdb/select-batched #(t2/select :model/RemoteSyncTableRemapping :worktree_id [:in %]) worktree-ids)))
+
 (mu/defn active-transform-run-exists? :- :boolean
   "Whether a transform is running in the current worktree."
   []

@@ -3,6 +3,7 @@
   {:clj-kondo/config '{:lint-as {metabase-enterprise.remote-sync.table-remapping-runs-test/with-worktree! clojure.core/let}}}
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.remote-sync.table-remapping :as table-remapping]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
@@ -105,6 +106,39 @@
 
 (defn- in-warehouse? [{:keys [schema], table-name :name}]
   (driver/table-exists? driver/*driver* (lib.metadata/database (mt/metadata-provider)) {:schema schema :name table-name}))
+
+(defn- stored-table? [{:keys [schema], table-name :name}]
+  (mdb/with-default-worktree-scope
+    (t2/exists? :model/Table :db_id (mt/id) :schema schema :name table-name)))
+
+(deftest replacement-table-is-deleted-test
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql, :+features [:transforms/table :schemas]})
+    (transforms.tu/with-transform-cleanup! [target (target-of "remap_drop")
+                                            other  (target-of "remap_drop_other")]
+      (with-worktree! [worktree-id (remapping-settings)]
+        (mt/with-temp [:model/Transform main (transform target "SELECT 1 AS n")]
+          (run-transform! main)
+          (let [[replacement other-replacement]
+                (mdb/with-worktree-scope worktree-id
+                  (mt/with-temp [:model/Transform changed   (transform target "SELECT 2 AS n")
+                                 :model/Transform new-table (transform other "SELECT 3 AS n")]
+                    (run! run-transform! [changed new-table])
+                    (let [[replacement other-replacement :as tables] (replacements)]
+                      (is (every? in-warehouse? tables))
+                      (is (every? stored-table? tables))
+                      (testing "deleting a remapping drops its replacement table and deletes the Table"
+                        (table-remapping/delete-replacement!
+                         (t2/select-one :model/RemoteSyncTableRemapping :id (:id replacement)))
+                        (is (not (in-warehouse? replacement)))
+                        (is (in-warehouse? other-replacement))
+                        (is (= [[1]] (rows target))))
+                      tables)))]
+            (is (not (stored-table? replacement)))
+            (testing "deleting a worktree does the same for a remapping of it"
+              (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id])
+              (is (not (in-warehouse? other-replacement)))
+              (is (not (stored-table? other-replacement)))
+              (is (= [[1]] (rows target))))))))))
 
 (deftest new-target-gets-replacement-test
   (testing "a target that no transform has written before gets a replacement too, in a schema that the run creates"
