@@ -22,6 +22,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { waitForRequestsToSettle } from "__support__/utils";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { checkNotNull } from "metabase/utils/types";
@@ -29,9 +30,11 @@ import {
   createMockCard,
   createMockCollection,
   createMockDatabase,
+  createMockRemoteSyncWorktree,
   createMockTable,
   createMockTokenFeatures,
   createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { MigrateModelsPage } from "./MigrateModelsPage";
@@ -76,6 +79,15 @@ const TARGET_MODEL = createMockCard({
   collection: ROOT_COLLECTION,
 });
 
+const READ_ONLY_MODEL = createMockCard({
+  id: 104,
+  name: "Read-only model",
+  type: "model",
+  database_id: WRITABLE_DATABASE.id,
+  collection: ROOT_COLLECTION,
+  can_write: false,
+});
+
 const ANALYTICS_MODEL = createMockCard({
   id: 103,
   name: "Analytics model",
@@ -92,16 +104,28 @@ const PAGE_URL = Urls.transformMigrateModels();
 
 type SetupOpts = {
   initialRoute?: string;
+  canCreateTransforms?: boolean;
+  isDefaultWorktree?: boolean;
+  isRemoteSyncReadOnly?: boolean;
+  areTransformsSynced?: boolean;
 };
 
-function setup({ initialRoute = PAGE_URL }: SetupOpts = {}) {
+function setup({
+  initialRoute = PAGE_URL,
+  canCreateTransforms = true,
+  isDefaultWorktree = true,
+  isRemoteSyncReadOnly = false,
+  areTransformsSynced = false,
+}: SetupOpts = {}) {
   setupCardsByTypeEndpoint("model", [
     SAMPLE_DB_MODEL,
     TARGET_MODEL,
+    READ_ONLY_MODEL,
     ANALYTICS_MODEL,
   ]);
   setupCardEndpoints(SAMPLE_DB_MODEL);
   setupCardEndpoints(TARGET_MODEL);
+  setupCardEndpoints(READ_ONLY_MODEL);
   setupCardEndpoints(ANALYTICS_MODEL);
   setupDatabaseEndpoints(SAMPLE_DATABASE);
   setupDatabaseEndpoints(WRITABLE_DATABASE);
@@ -113,9 +137,18 @@ function setup({ initialRoute = PAGE_URL }: SetupOpts = {}) {
   setupReplaceModelWithTransformEndpoint();
 
   const state = createMockState({
-    currentUser: createMockUser({ is_superuser: true }),
+    currentUser: createMockUser({
+      is_superuser: true,
+      permissions: createMockUserPermissions({
+        can_create_transforms: canCreateTransforms,
+      }),
+      worktree: createMockRemoteSyncWorktree({ is_default: isDefaultWorktree }),
+    }),
     settings: mockSettings({
       "token-features": createMockTokenFeatures({ dependencies: true }),
+      "git-sync-enabled": isRemoteSyncReadOnly,
+      "git-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
+      "git-sync-transforms": areTransformsSynced,
     }),
   });
   setupEnterprisePlugins();
@@ -196,6 +229,94 @@ describe("MigrateModelsPage", () => {
       expect(await screen.findByRole("tooltip")).toHaveTextContent(message);
     },
   );
+
+  it("disables the conversion in a worktree", async () => {
+    setup({ isDefaultWorktree: false });
+
+    const sidebar = await selectModel("Target model");
+    const convertButton = await within(sidebar).findByRole("button", {
+      name: /Convert to a transform/,
+    });
+    await userEvent.hover(convertButton);
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Models can't be converted to transforms in a worktree.",
+    );
+    expect(convertButton).toBeDisabled();
+  });
+
+  it.each([
+    {
+      name: "a model that can't be changed",
+      modelName: "Read-only model",
+      areTransformsSynced: false,
+    },
+    {
+      name: "a model when transforms are synced",
+      modelName: "Target model",
+      areTransformsSynced: true,
+    },
+  ])(
+    "disables the conversion of $name when remote sync is read-only",
+    async ({ modelName, areTransformsSynced }) => {
+      setup({ isRemoteSyncReadOnly: true, areTransformsSynced });
+
+      const sidebar = await selectModel(modelName);
+      const convertButton = await within(sidebar).findByRole("button", {
+        name: /Convert to a transform/,
+      });
+      await userEvent.hover(convertButton);
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "This model can't be converted to a transform while synced content is read-only.",
+      );
+      expect(convertButton).toBeDisabled();
+    },
+  );
+
+  it("allows the conversion of a model that can be changed when remote sync is read-only", async () => {
+    setup({ isRemoteSyncReadOnly: true });
+
+    const sidebar = await selectModel("Target model");
+
+    // disabled until the list of active replacement runs loads
+    await waitFor(() => {
+      expect(
+        within(sidebar).getByRole("button", { name: /Convert to a transform/ }),
+      ).toBeEnabled();
+    });
+  });
+
+  it("gives the worktree as the reason when remote sync is also read-only", async () => {
+    setup({
+      isDefaultWorktree: false,
+      isRemoteSyncReadOnly: true,
+      areTransformsSynced: true,
+    });
+
+    const sidebar = await selectModel("Target model");
+    const convertButton = await within(sidebar).findByRole("button", {
+      name: /Convert to a transform/,
+    });
+    await userEvent.hover(convertButton);
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Models can't be converted to transforms in a worktree.",
+    );
+    expect(convertButton).toBeDisabled();
+  });
+
+  it("disables the conversion without the permission to create transforms", async () => {
+    setup({ canCreateTransforms: false });
+
+    const sidebar = await selectModel("Target model");
+    // the button is also disabled while the list of active replacement runs loads
+    await waitForRequestsToSettle();
+
+    expect(
+      within(sidebar).getByRole("button", { name: /Convert to a transform/ }),
+    ).toBeDisabled();
+  });
 
   it("converts a model to a transform with the table name the user typed", async () => {
     setup();

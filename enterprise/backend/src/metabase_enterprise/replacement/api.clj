@@ -11,8 +11,10 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.app-db.core :as mdb]
    [metabase.transforms.core :as transforms]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util.i18n :refer [tru]]
    [ring.util.response :as response]))
 
 (set! *warn-on-reflection* true)
@@ -84,6 +86,7 @@
   "Create a transform from a model, execute it, and replace all usages of the model
    with the output table. Un-persists the model and converts it to a saved question.
    Returns 202 with a run_id for polling.
+   Returns 400 in a remote sync worktree other than the default one.
 
    If there is an error during the transform execution, no replacement will be
    performed and the model will remain unchanged.
@@ -111,6 +114,8 @@
                    :collection_id target_collection_id
                    :tag_ids       transform_tag_ids}
         _         (api/create-check :model/Transform body)
+        _         (mdb/check-default-worktree
+                   (tru "Converting a model to a transform is only possible in the default worktree."))
         transform (transforms/create-transform! body)
         job-row   (replacement-run/create-run!
                    :card card_id

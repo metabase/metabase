@@ -7,10 +7,12 @@
    [metabase-enterprise.replacement.models.replacement-run :as replacement-run]
    [metabase-enterprise.replacement.protocols :as replacement.protocols]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.test :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.transforms.core :as transforms]
    [metabase.transforms.test-util :refer [with-transform-cleanup!]]
@@ -602,3 +604,77 @@
           (mt/assert-has-premium-feature-error
            "Dependency Tracking"
            (mt/user-http-request :crowberto method 402 url)))))))
+
+(deftest replace-model-with-transform-in-worktree-test
+  (testing "POST /replace-model-with-transform — refused in a worktree"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:dependencies}
+          (let [mp (mt/metadata-provider)]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Card {model-id :id} {:dataset_query (lib/query
+                                                                         mp (lib.metadata/table mp (mt/id :orders)))
+                                                         :type          :model}]
+                (is (= "Converting a model to a transform is only possible in the default worktree."
+                       (mt/user-http-request :crowberto :post 400 "ee/replacement/replace-model-with-transform"
+                                             (worktree.tu/worktree-request-options worktree-id)
+                                             {:card_id          model-id
+                                              :transform_name   "Orders Transform"
+                                              :transform_target {:type     "table"
+                                                                 :schema   "PUBLIC"
+                                                                 :name     "orders_transform"
+                                                                 :database (mt/id)}})))))))))))
+
+(deftest ^:mb/driver-tests replace-model-with-transform-in-worktree-creates-nothing-test
+  (testing "POST /replace-model-with-transform — a request refused in a worktree creates nothing"
+    (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (worktree.tu/with-worktree [worktree-id]
+          (mt/with-additional-premium-features #{:dependencies}
+            (let [mp     (mt/metadata-provider)
+                  schema (t2/select-one-fn :schema :model/Table :id (mt/id :orders))]
+              (mdb/with-worktree-scope worktree-id
+                (with-transform-cleanup! [target {:type   "table"
+                                                  :schema schema
+                                                  :name   "orders_transform"}]
+                  (mt/with-temp [:model/Card {model-id :id} {:dataset_query (lib/query
+                                                                             mp (lib.metadata/table mp (mt/id :orders)))
+                                                             :type          :model}]
+                    (mt/with-model-cleanup [:model/ReplacementRun]
+                      (testing "the request is refused because of the worktree, not because of the warehouse"
+                        (is (= "Converting a model to a transform is only possible in the default worktree."
+                               (mt/user-http-request :crowberto :post 400 "ee/replacement/replace-model-with-transform"
+                                                     (worktree.tu/worktree-request-options worktree-id)
+                                                     {:card_id          model-id
+                                                      :transform_name   "Orders Transform"
+                                                      :transform_target {:type     "table"
+                                                                         :schema   schema
+                                                                         :name     (:name target)
+                                                                         :database (mt/id)}}))))
+                      (testing "no transform exists in the worktree"
+                        (is (not (t2/exists? :model/Transform :name "Orders Transform"))))
+                      (testing "no replacement run exists for the model"
+                        (is (not (t2/exists? :model/ReplacementRun :source_entity_id model-id)))))))))))))))
+
+(deftest replace-model-with-transform-in-read-only-worktree-test
+  (testing "POST /replace-model-with-transform — forbidden in a worktree while synced content is read-only"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"
+                                           git-sync-url       "https://github.com/example/repo.git"
+                                           git-sync-type      "read-only"]
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:dependencies}
+          (let [mp (mt/metadata-provider)]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Card {model-id :id} {:dataset_query (lib/query
+                                                                         mp (lib.metadata/table mp (mt/id :orders)))
+                                                         :type          :model}]
+                (is (= "You don't have permissions to do that."
+                       (mt/user-http-request :crowberto :post 403 "ee/replacement/replace-model-with-transform"
+                                             (worktree.tu/worktree-request-options worktree-id)
+                                             {:card_id          model-id
+                                              :transform_name   "Orders Transform"
+                                              :transform_target {:type     "table"
+                                                                 :schema   "PUBLIC"
+                                                                 :name     "orders_transform"
+                                                                 :database (mt/id)}})))
+                (is (not (t2/exists? :model/Transform :name "Orders Transform")))))))))))
