@@ -273,6 +273,36 @@
                  (mt/with-current-user (mt/user->id :crowberto)
                    (transforms.execute/execute! transform {:run-method :manual}))))))))))
 
+(deftest inactive-target-table-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:transforms/table]})
+    (let [schema (t2/select-one-fn :schema :model/Table :id (mt/id :products))
+          mp     (mt/metadata-provider)
+          query  (lib/query mp (lib.metadata/table mp (mt/id :products)))
+          broken (lib/native-query mp "SELECT * FROM a_table_that_does_not_exist")]
+      (with-transform-cleanup! [{table-name :name :as target} {:type "table" :schema schema :name "inactive_target"}]
+        (mt/with-temp [:model/Transform {transform-id :id :as transform} {:name   "Test transform"
+                                                                          :source {:type :query :query broken}
+                                                                          :target target}]
+          (let [table #(t2/select-one [:model/Table :id :active :data_source :data_authority :is_writable]
+                                      :db_id (mt/id) :name table-name)]
+            (testing "a refused run creates no table"
+              (mt/with-no-data-perms-for-all-users!
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You don't have permissions to do that"
+                                      (transforms.execute/execute! transform {:run-method :manual
+                                                                              :user-id    (mt/user->id :rasta)}))))
+              (is (nil? (table))))
+            (testing "a run that fails leaves an inactive table"
+              (is (thrown? Exception (transforms.execute/execute! transform {:run-method :manual})))
+              (is (=? {:active false, :data_source :metabase-transform, :data_authority :computed, :is_writable false}
+                      (table))))
+            (testing "a run that succeeds activates that table and its fields"
+              (let [table-id (:id (table))]
+                (t2/update! :model/Transform :id transform-id {:source {:type :query :query query}})
+                (transforms.execute/execute! (t2/select-one :model/Transform :id transform-id) {:run-method :manual})
+                (is (=? {:id table-id, :active true} (table)))
+                (is (= table-id (t2/select-one-fn :target_table_id :model/Transform :id transform-id)))
+                (is (pos? (t2/count :model/Field :table_id table-id :active true)))))))))))
+
 (doseq [driver [:postgres :mysql :clickhouse :snowflake :bigquery-cloud-sdk]]
   (defmethod driver/database-supports? [driver ::sleep-query]
     [_driver _feature _database]
@@ -350,9 +380,9 @@
                                   (mt/formatted-rows [int])))]
               (is (= original-result (query-fn)))
               (let [transform-future (future
-                                       (t2/update! :model/Transform transform-id {:source {:type :query
-                                                                                           :query new-query}})
-                                       (let [new-transform (t2/select-one :model/Transform transform-id)]
+                                       (t2/update! :model/Transform :id transform-id {:source {:type :query
+                                                                                               :query new-query}})
+                                       (let [new-transform (t2/select-one :model/Transform :id transform-id)]
                                          (transforms.execute/execute! new-transform {:run-method :manual})))
                     query-futures (vec
                                    (for [i (range 10)]

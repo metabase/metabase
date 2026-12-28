@@ -435,7 +435,7 @@
           synced-table (atom nil)]
       (mt/with-temp [:model/Database db {:engine :h2}]
         ;; Mock sync-table! to just create the table in Metabase without needing a real DB table
-        (with-redefs [sync/create-table! (fn [database table-map]
+        (with-redefs [sync/ensure-table! (fn [database table-map]
                                            (let [created (t2/insert-returning-instance!
                                                           :model/Table
                                                           {:db_id          (:id database)
@@ -845,7 +845,7 @@
     (let [target {:type "table" :schema nil :name "test_nil_schema_fix"}
           synced-table (atom nil)]
       (mt/with-temp [:model/Database db {:engine :h2, :default_schema "PUBLIC"}]
-        (with-redefs [sync/create-table! (fn [database table-map]
+        (with-redefs [sync/ensure-table! (fn [database table-map]
                                            (let [created (t2/insert-returning-instance!
                                                           :model/Table
                                                           {:db_id          (:id database)
@@ -870,7 +870,7 @@
     (let [target {:type "table" :schema nil :name "test_nil_schema_no_default"}
           synced-table (atom nil)]
       (mt/with-temp [:model/Database db {:engine :h2}]
-        (with-redefs [sync/create-table! (fn [database table-map]
+        (with-redefs [sync/ensure-table! (fn [database table-map]
                                            (let [created (t2/insert-returning-instance!
                                                           :model/Table
                                                           {:db_id          (:id database)

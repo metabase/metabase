@@ -5,6 +5,7 @@
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.interface :as transforms.i]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.transforms.util :as transforms.u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]))
 
@@ -37,6 +38,16 @@
         (assoc-in [:target :index-request-ids] (into [] (keep :id) requests))
         (assoc :full-incremental-run? (transforms-base.u/full-incremental-run? transform)))))
 
+(mu/defn- prepare-run! :- ::transforms-base.schema/transform
+  "Check that the run may start, and return `transform` with its target resolved and a Table for that target.
+  Comes before the run row is booked, so that a manual refusal surfaces as a 403 on the request that asked for the run
+  rather than as a failed run, and a run that is refused for permissions creates no Table."
+  [transform :- ::transforms.schema/transform
+   opts      :- [:maybe ::transforms.schema/execute-options]]
+  (transforms.u/check-run-permissions! transform opts)
+  (doto (resolve-target transform)
+    transforms-base.u/ensure-target-table!))
+
 (mu/defn execute! :- :nil
   "Run `transform` and sync its target table.
 
@@ -56,9 +67,9 @@
                                     (on-start run-id)))})]
      (try
        ;; the executors log their own failures at ERROR; this one happens before any executor runs
-       (transforms.i/execute! (try (resolve-target transform)
+       (transforms.i/execute! (try (prepare-run! transform opts)
                                    (catch Throwable t
-                                     (log/errorf "Could not resolve the target of transform %s: %s"
+                                     (log/errorf "Could not start transform %s: %s"
                                                  (pr-str (:id transform)) (ex-message t))
                                      (throw t)))
                               opts)

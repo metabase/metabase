@@ -4,7 +4,6 @@
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.util :as driver.u]
-   [metabase.request.core :as request]
    [metabase.tracing.core :as tracing]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.schema :as transforms-base.schema]
@@ -21,25 +20,16 @@
 (mu/defn- run-mbql-transform! :- :nil
   ([transform :- ::transforms-base.schema/transform]
    (run-mbql-transform! transform nil))
-  ([{:keys [id source target owner_user_id creator_id] :as transform} :- ::transforms-base.schema/transform
-    {:keys [run-method on-start user-id parent-run]} :- [:maybe ::transforms.schema/execute-options]]
+  ([{:keys [id source target] :as transform} :- ::transforms-base.schema/transform
+    {:keys [run-method on-start parent-run] :as opts} :- [:maybe ::transforms.schema/execute-options]]
    ;; `:target` is already workspace-rewritten — `resolve-target` runs in
    ;; `metabase.transforms.execute/execute!` before dispatch.
    (try
      (let [db          (driver.u/lib-database (get-in source [:query :database]))
            driver      (:engine db)
            _           (transforms-base.u/throw-if-db-routing-enabled! transform db)
-           run-user-id (if (and (= run-method :manual) user-id)
-                         user-id
-                         (or owner_user_id creator_id))
-           ;; Authorized as the user the run executes as -- the requester for a manual run, the owner (or
-           ;; creator) otherwise -- and before the run row is booked. A manual refusal surfaces as a 403 on
-           ;; the request that asked for the run rather than as a failed run.
-           _           (do (when-not run-user-id
-                             (throw (ex-info "Transform has no owner or creator to run as" {:transform-id id})))
-                           (request/with-current-user run-user-id
-                             (transforms.u/check-source-query-permissions! transform)))
-           {run-id :id} (transforms.u/try-start-unless-already-running id run-method run-user-id
+           {run-id :id} (transforms.u/try-start-unless-already-running id run-method
+                                                                       (transforms.u/run-user-id transform opts)
                                                                        :parent-run parent-run)]
        (when on-start (on-start run-id))
        (driver.conn/with-write-connection

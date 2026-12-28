@@ -21,6 +21,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.setup :as qp.setup]
+   [metabase.request.core :as request]
    [metabase.tracing.core :as tracing]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -177,6 +178,26 @@
   made here."
   [transform :- ::transforms-base.schema/transform]
   (api/check-403 (source-query-permissions-ok? (get-in transform [:source :query])))
+  nil)
+
+(mu/defn run-user-id :- [:maybe ::lib.schema.id/user]
+  "The user that a run of `transform` executes as: the requester of a manual run, and otherwise the owner, or the
+  creator when there is no owner."
+  [{:keys [owner_user_id creator_id]} :- ::transforms-base.schema/transform
+   {:keys [run-method user-id]}       :- [:maybe ::transforms.schema/execute-options]]
+  (if (and (= run-method :manual) user-id)
+    user-id
+    (or owner_user_id creator_id)))
+
+(mu/defn check-run-permissions! :- :nil
+  "Throw a 403 unless the user that a run of `transform` executes as may run its source query, and throw when there is
+  no such user. A Python transform has no source query, so it gets no check."
+  [{:keys [id] :as transform} :- ::transforms-base.schema/transform
+   opts                       :- [:maybe ::transforms.schema/execute-options]]
+  (when (transforms-base.u/query-transform? transform)
+    (request/with-current-user (or (run-user-id transform opts)
+                                   (throw (ex-info "Transform has no owner or creator to run as" {:transform-id id})))
+      (check-source-query-permissions! transform)))
   nil)
 
 (mu/defn prefetch-source-models :- ::source-models

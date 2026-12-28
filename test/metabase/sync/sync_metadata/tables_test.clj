@@ -11,6 +11,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.core :as sync]
+   [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.merge-stats :as merge-stats]
    [metabase.sync.metadata-sync.stats :as stats]
    [metabase.sync.sync-metadata :as sync-metadata]
@@ -519,6 +520,31 @@
             (let [updated-table (t2/select-one :model/Table :id (:id existing-table))]
               (is (= :ingested (:data_authority updated-table)))
               (is (:active updated-table)))))))))
+
+(deftest ensure-table-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres}]
+    (let [database (assoc (driver.u/lib-database db-id) :default-schema "public")
+          tables   #(t2/select-fn-set (juxt :id :schema :name :active) :model/Table :db_id db-id)
+          {:keys [id]} (sync/ensure-table! database {:schema "dev" :name "orders" :data_authority :computed})]
+      (testing "a missing table is created inactive"
+        (is (= #{[id "dev" "orders" false]} (tables)))
+        (is (=? {:data_authority :computed, :display_name "Orders", :initial_sync_status "incomplete"}
+                (t2/select-one :model/Table :id id))))
+      (testing "an existing table is returned as it is, active or not"
+        (is (= id (:id (sync/ensure-table! database {:schema "dev" :name "orders"}))))
+        (t2/update! :model/Table :id id {:active true})
+        (is (= id (:id (sync/ensure-table! database {:schema "dev" :name "orders"}))))
+        (is (= #{[id "dev" "orders" true]} (tables))))
+      (testing "a table without a schema is the one in the default schema"
+        (mt/with-temp [:model/Table {public-id :id} {:db_id db-id :schema "public" :name "orders"}]
+          (is (= public-id (:id (sync/ensure-table! database {:schema nil :name "orders"}))))))
+      (testing "a table that another thread creates first is returned"
+        (let [lookup (mt/original-fn #'sync.db/table-by-schema-and-name)
+              calls  (atom 0)]
+          (mt/with-dynamic-fn-redefs [sync.db/table-by-schema-and-name (fn [& args]
+                                                                         (when (< 1 (swap! calls inc))
+                                                                           (apply lookup args)))]
+            (is (= id (:id (sync/ensure-table! database {:schema "dev" :name "orders"}))))))))))
 
 (deftest remove-tables-with-too-long-names-test
   (testing "Tables whose name is too long to store in the app DB are dropped, so they don't abort the creation pass"
