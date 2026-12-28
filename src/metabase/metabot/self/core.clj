@@ -11,6 +11,7 @@
    [metabase.llm.settings :as llm]
    [metabase.metabot.call-records :as call-records]
    [metabase.metabot.schema.v2 :as schema.v2]
+   [metabase.metabot.self.json-repair :as json-repair]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.shared :as tools.shared]
@@ -434,6 +435,19 @@
   (when raw
     (get stop-reasons raw "other")))
 
+(defn- decode-tool-input
+  "Decode `raw`, the JSON that a model wrote as a tool's arguments. JSON that lacks one closing bracket is decoded with
+  that bracket added (see [[json-repair/add-missing-bracket]]). Throws for any other malformed JSON."
+  [raw]
+  (try
+    (json/decode raw)
+    (catch Exception e
+      ;; Some models lose count of the brackets in a deeply nested argument, and asking them again costs a model call.
+      (if-let [repaired (json-repair/add-missing-bracket raw)]
+        (u/prog1 (json/decode repaired)
+          (log/info "Added a missing closing bracket to tool arguments" {:raw-len (count raw)}))
+        (throw e)))))
+
 (defn- parse-tool-arguments
   "Parse concatenated tool input deltas as a JSON object with keyword argument names.
 
@@ -448,7 +462,7 @@
     (try
       ;; Keywordize only the top-level argument names. Nested objects are data the model wrote and stay string-keyed
       ;; JSON. The executor and title-fn keywordize the full arguments themselves.
-      (let [arguments (json/decode raw)]
+      (let [arguments (decode-tool-input raw)]
         (cond
           (map? arguments) (update-keys arguments keyword)
           (nil? arguments) nil
