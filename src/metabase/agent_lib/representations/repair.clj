@@ -28,6 +28,7 @@
   A card stage calls `lib/visible-columns` once, and only when a reference needs implicit-join repair.
   See [[try-resolve-card-source-info]]."
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [metabase.agent-lib.representations :as repr]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
@@ -1674,6 +1675,8 @@
 ;;; count in the match. An inline aggregation without a clear match stays inline: a sort by another
 ;;; aggregation would return the wrong rows without an error.
 ;;;
+;;; The pass runs before and after join inference, see [[repair]].
+;;;
 ;;; This does NOT introduce general placeholder-UUID handling (Phase 2 step 10 - `@agg-N`
 ;;; references); we only resolve the very specific "order-by re-states the aggregation inline"
 ;;; mistake. If the LLM writes a `["aggregation" {} "..."]` ref directly, we leave it alone.
@@ -1684,61 +1687,54 @@
   #{"lib/uuid" "lib/source-uuid" "lib/source-name" "lib/expression-name" "ident" "name" "display-name"
     "base-type" "effective-type" "semantic-type" "database-type"})
 
+(def ^:private literal-type-options
+  "Options that change how a driver reads the literal of a `value` clause."
+  #{"base-type" "effective-type" "semantic-type" "database-type"})
+
 (def ^:private join-options
-  "Options that name the join a `field` ref goes through. A later pass adds them where the LLM leaves them out."
+  "Options that name the join a `field` ref goes through."
   #{"source-field" "source-field-name" "source-field-join-alias" "join-alias"})
 
 (defn- without-bookkeeping
-  "Remove the [[bookkeeping-options]] and the options without a value from every clause in `form`."
+  "Remove the [[bookkeeping-options]] and the options without a value from every clause in `form`.
+  A `value` clause keeps its [[literal-type-options]]."
   [form]
-  (perf/postwalk (fn [x]
-                   (if (map? x)
-                     (into {} (remove (fn [[k v]] (or (nil? v) (contains? bookkeeping-options k)))) x)
-                     x))
-                 form))
+  (let [strip (fn [opts ignored]
+                (into {} (remove (fn [[k v]] (or (nil? v) (contains? ignored k)))) opts))]
+    (cond
+      (map? form)
+      (strip form bookkeeping-options)
 
-(defn- same-except-missing-joins?
-  "Whether `x` and `y` are equal, where one of [[join-options]] that only one side has is not a difference."
-  [x y]
-  (cond
-    (and (map? x) (map? y))
-    (every? (fn [k]
-              (if (and (contains? x k) (contains? y k))
-                (same-except-missing-joins? (get x k) (get y k))
-                (contains? join-options k)))
-            (into (set (keys x)) (keys y)))
+      (and (vector? form) (= "value" (first form)) (map? (second form)))
+      (update form 1 strip (set/difference bookkeeping-options literal-type-options))
 
-    (and (sequential? x) (sequential? y))
-    (and (= (count x) (count y))
-         (every? true? (map same-except-missing-joins? x y)))
+      (vector? form)
+      (mapv without-bookkeeping form)
 
-    :else
-    (= x y)))
+      :else
+      form)))
 
-(defn- same-joins?
-  "Whether the refs `x` and `y` name the same join."
-  [[_ x-opts] [_ y-opts]]
-  (= (perf/select-keys x-opts join-options) (perf/select-keys y-opts join-options)))
+(defn- joins-fit?
+  "Whether the refs `x` and `y` name the same join, or join inference can fill in the join that one of them leaves out.
+  Inference never adds a `join-alias`, and leaves a ref to a column of `source-table` alone: without a join, that ref
+  means the source table's own copy."
+  [source-table [_ x-opts path] [_ y-opts]]
+  (let [x-join (perf/select-keys x-opts join-options)
+        y-join (perf/select-keys y-opts join-options)]
+    (or (= x-join y-join)
+        (and (or (empty? x-join) (empty? y-join))
+             (not (contains? (merge x-join y-join) "join-alias"))
+             (vector? source-table)
+             (vector? path)
+             (not= source-table (vec (take 3 path)))))))
 
-(defn- same-or-missing-joins?
-  "Whether the refs `x` and `y` name the same join, or only one of them names a join and the column is known to be of
-  another table than `source-table`.
-  A ref to a column of `source-table` that names no join means the source table's own copy."
-  [source-table [_ x-opts path :as x] [_ y-opts :as y]]
-  (or (same-joins? x y)
-      (and (vector? source-table)
-           (vector? path)
-           (not= source-table (vec (take 3 path)))
-           (not (and (some join-options (keys x-opts))
-                     (some join-options (keys y-opts)))))))
-
-(defn- same-except-missing-unit?
-  "Whether `sort-form` equals `agg-form`, where a `temporal-unit` that only `agg-form` has is not a difference.
-  `joins-fit?` compares the joins of two clauses."
-  [joins-fit? sort-form agg-form]
-  (let [same? (fn [xs ys]
-                (and (= (count xs) (count ys))
-                     (every? true? (map (partial same-except-missing-unit? joins-fit?) xs ys))))]
+(defn- repeats-aggregation?
+  "Whether `sort-form` repeats `agg-form`, apart from a join that [[joins-fit?]] allows for.
+  With `omit-unit?`, `sort-form` may also leave out a `temporal-unit`."
+  [source-table omit-unit? sort-form agg-form]
+  (let [all-repeat? (fn [xs ys]
+                      (and (= (count xs) (count ys))
+                           (every? true? (map (partial repeats-aggregation? source-table omit-unit?) xs ys))))]
     (cond
       (not (and (vector? sort-form) (vector? agg-form)))
       (= sort-form agg-form)
@@ -1747,28 +1743,28 @@
       (let [[sort-op sort-opts & sort-args] sort-form
             [agg-op agg-opts & agg-args]    agg-form
             ignored                         (cond-> join-options
-                                              (not (contains? sort-opts "temporal-unit")) (conj "temporal-unit"))]
+                                              (and omit-unit? (not (contains? sort-opts "temporal-unit")))
+                                              (conj "temporal-unit"))]
         (and (= sort-op agg-op)
              (= (apply dissoc sort-opts ignored) (apply dissoc agg-opts ignored))
-             (joins-fit? sort-form agg-form)
-             (same? sort-args agg-args)))
+             (joins-fit? source-table sort-form agg-form)
+             (all-repeat? sort-args agg-args)))
 
       :else
-      (same? sort-form agg-form))))
+      (all-repeat? sort-form agg-form))))
 
 (defn- matching-aggregation-index
   "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear.
-  Prefers an equal aggregation, then one that has a `temporal-unit` the clause leaves out, then one where a join is
-  missing, then one with both differences."
+  Prefers an equal aggregation, then one that differs only in a join to fill in, then one whose `temporal-unit` the
+  clause leaves out."
   [source-table aggs clause]
   (let [target     (without-bookkeeping clause)
         candidates (map-indexed (fn [i agg] [i (without-bookkeeping agg)]) aggs)
         matches    (some (fn [fits?]
                            (not-empty (filter #(fits? target (second %)) candidates)))
                          [=
-                          (partial same-except-missing-unit? same-joins?)
-                          same-except-missing-joins?
-                          (partial same-except-missing-unit? (partial same-or-missing-joins? source-table))])]
+                          (partial repeats-aggregation? source-table false)
+                          (partial repeats-aggregation? source-table true)])]
     ;; Equal aggregations have equal values, so any of them will do.
     (when (= 1 (count (distinct (map second matches))))
       (ffirst matches))))
@@ -3780,7 +3776,11 @@
                               (run-pass #'hoist-temporal-buckets*)
                               (run-pass #'resolve-source-field-join-alias* mp content-store)
                               (run-pass #'resolve-implicit-joins* mp content-store)
-                              (run-pass #'infer-field-types* mp content-store))
+                              (run-pass #'infer-field-types* mp content-store)
+                              ;; Again, for a sort that equals its aggregation only now that joins and names are filled in.
+                              ;; The first run is still needed: a sort may omit a foreign key that its aggregation names,
+                              ;; and join inference throws when it has two to choose from.
+                              (run-pass #'rewrite-order-by-inline-aggs*))
          repaired         (friendly-errors* repaired)]
      (cond-> repaired
        (instance? clojure.lang.IObj repaired) (vary-meta assoc ::repairs (vec fired))))))

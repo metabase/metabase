@@ -1974,6 +1974,106 @@
     (testing "of two equal aggregations either will do"
       (is (some? (sorted-by [["count" {}] ["count" {"name" "again"}]] ["count" {}]))))))
 
+(def ^:private mp-dated-products
+  "ORDERS with one foreign key to PRODUCTS. Both tables have a CREATED_AT."
+  (lib.tu/mock-metadata-provider
+   {:database {:id 1 :name "Sample"}
+    :tables   [{:id 10 :name "ORDERS"   :schema "PUBLIC" :db-id 1}
+               {:id 20 :name "PRODUCTS" :schema "PUBLIC" :db-id 1}]
+    :fields   [{:id 100 :name "ID"         :table-id 10 :base-type :type/Integer}
+               {:id 101 :name "PRODUCT_ID" :table-id 10 :base-type :type/Integer :fk-target-field-id 200}
+               {:id 104 :name "CREATED_AT" :table-id 10 :base-type :type/DateTime}
+               {:id 200 :name "ID"         :table-id 20 :base-type :type/Integer}
+               {:id 203 :name "CREATED_AT" :table-id 20 :base-type :type/DateTime}]}))
+
+(def ^:private mp-dated-products-two-fks
+  "[[mp-dated-products]] with a second foreign key from ORDERS to PRODUCTS."
+  (lib.tu/mock-metadata-provider
+   mp-dated-products
+   {:fields [{:id 103 :name "ALT_PRODUCT_ID" :table-id 10 :base-type :type/Integer :fk-target-field-id 200}]}))
+
+(deftest ^:parallel repair-inline-sort-by-join-test
+  (let [orders      ["Sample" "PUBLIC" "ORDERS"]
+        products    ["Sample" "PUBLIC" "PRODUCTS"]
+        distinct-of (fn [table opts] ["distinct" {} ["field" opts (if (int? table) table (conj table "CREATED_AT"))]])
+        via         (fn [fk] {"source-field" (conj orders fk)})
+        month       {"temporal-unit" "month"}
+        via-month   (merge (via "PRODUCT_ID") month)
+        join        (fn [alias table]
+                      {"alias"      alias
+                       "stages"     [{"lib/type" "mbql.stage/mbql", "source-table" table}]
+                       "conditions" [["=" {}
+                                      ["field" {} (conj orders "PRODUCT_ID")]
+                                      ["field" {"join-alias" alias} (conj table "ID")]]]})
+        ;; the index of the aggregation that the repaired sort refers to, or :inline
+        sorted-by   (fn [mp joins aggs sort-expr]
+                      (let [query  {"lib/type" "mbql/query"
+                                    "stages"   [(cond-> {"lib/type"     "mbql.stage/mbql"
+                                                         "source-table" orders
+                                                         "aggregation"  aggs
+                                                         "breakout"     [["field" {} (conj orders "ID")]]
+                                                         "order-by"     [["desc" {} sort-expr]]}
+                                                  joins (assoc "joins" joins))]}
+                            once   (repair/repair mp query)
+                            stage  (get-in once ["stages" 0])
+                            inner  (get-in stage ["order-by" 0 2])]
+                        (is (= once (repair/repair mp once))
+                            "a second repair changes nothing")
+                        (if (= "aggregation" (first inner))
+                          (first (keep-indexed (fn [i agg] (when (= (peek inner) (get-in agg [1 "lib/uuid"])) i))
+                                               (get stage "aggregation")))
+                          :inline)))]
+    (testing "a sort on one copy of a self-joined table is not tied to an aggregation of the other"
+      (let [joins [(join "Other" orders)]
+            other {"join-alias" "Other"}]
+        (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders {})] (distinct-of orders other))))
+        (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders other)] (distinct-of orders {}))))
+        (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders month)] (distinct-of orders other))))))
+    (testing "a sort through an explicit join is not tied to an aggregation through the foreign key"
+      (doseq [opts [{} month]]
+        (is (= :inline (sorted-by mp-dated-products [(join "P" products)]
+                                  [(distinct-of products opts)] (distinct-of products {"join-alias" "P"}))))))
+    (testing "a filled-in join counts before a missing unit"
+      (is (= 0 (sorted-by mp-dated-products nil
+                          [(distinct-of products (via "PRODUCT_ID")) (distinct-of products month)]
+                          (distinct-of products {}))))
+      (is (= 0 (sorted-by mp-dated-products nil [(distinct-of products via-month)] (distinct-of products {})))))
+    (testing "with two foreign keys to the table"
+      (testing "a sort that names neither repeats the only aggregation that fits"
+        (is (= 0 (sorted-by mp-dated-products-two-fks nil
+                            [(distinct-of products (via "PRODUCT_ID"))] (distinct-of products {}))))
+        (is (= 0 (sorted-by mp-dated-products-two-fks nil
+                            [(distinct-of products via-month)] (distinct-of products {})))))
+      (testing "the agent must choose when two aggregations fit"
+        (is (= :ambiguous-fk
+               (try
+                 (repair/repair mp-dated-products-two-fks
+                                {"lib/type" "mbql/query"
+                                 "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                              "source-table" orders
+                                              "aggregation"  [(distinct-of products (via "PRODUCT_ID"))
+                                                              (distinct-of products (via "ALT_PRODUCT_ID"))]
+                                              "breakout"     [["field" {} (conj orders "ID")]]
+                                              "order-by"     [["desc" {} (distinct-of products {})]]}]})
+                 (catch clojure.lang.ExceptionInfo e
+                   (:error (ex-data e))))))))
+    (testing "a numeric field id matches once its join is filled in"
+      (binding [repr.resolve/*numeric-ids-allowed?* true]
+        (is (= 0 (sorted-by mp-dated-products nil [(distinct-of 203 via-month)] (distinct-of 203 {}))))))))
+
+(deftest ^:parallel rewrite-order-by-compares-literal-types-test
+  (testing "aggregations that compare a field with the same string, read as another type, are told apart"
+    (let [count-of (fn [base-type]
+                     ["count-where" {} ["=" {}
+                                        ["field" {} ["Sample" "PUBLIC" "ORDERS" "REF"]]
+                                        ["value" {"base-type" base-type} "507f1f77bcf86cd799439011"]]])
+          stage    (#'repair/rewrite-order-by-inline-aggs-in-stage
+                    {"aggregation" [(count-of "type/Text") (count-of "type/MongoBSONID")]
+                     "order-by"    [["desc" {} (count-of "type/MongoBSONID")]]})]
+      (is (= ["aggregation" {} (get-in stage ["aggregation" 1 1 "lib/uuid"])]
+             (get-in stage ["order-by" 0 2])))
+      (is (nil? (get-in stage ["aggregation" 0 1 "lib/uuid"]))))))
+
 (deftest ^:parallel rewrite-order-by-reuses-existing-uuid-test
   (testing "if the matching aggregation already has a lib/uuid, reuse it"
     (let [existing-uuid "11111111-2222-3333-4444-555555555555"
