@@ -383,9 +383,10 @@
         reply (try
                 (probe-chat! server req model "auto" tool-result-messages)
                 (catch ExceptionInfo e
-                  (if (refused? e)
-                    (core/rethrow-api-error! (get-in server [:provider :slug]) (constantly msg) e)
-                    (throw e))))]
+                  (cond
+                    (not (refused? e))  (throw e)
+                    (:body (ex-data e)) (core/rethrow-api-error! (get-in server [:provider :slug]) (constantly msg) e)
+                    :else               (throw (preflight-ex msg)))))]
     ;; another tool call, or a reply cut at the token limit, is fine: the model did go on
     (when-not (:message reply)
       (throw (preflight-ex msg)))))

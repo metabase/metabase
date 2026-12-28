@@ -256,6 +256,13 @@
               "deepseek-v4-pro" 400
               :on-tool-result #(throw (ex-info "rejected" {:status status
                                                            :body   "reasoning_content must be passed back"}))))))))
+  (testing "a refusal with no body still names the problem"
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo
+         #"^deepseek-v4-pro can't continue a chat after a tool call"
+         (connect-with-forced-call-rejected!
+          "deepseek-v4-pro" 400
+          :on-tool-result #(throw (ex-info "rejected" {:status 400, :body nil}))))))
   (testing "a rate limit keeps its own message"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
@@ -398,6 +405,11 @@
       (is (=? [32000 #".*HTTP 503.*"] (caps-until-answered! (over-8192 503)))))
     (testing "nor when the caller chose the cap"
       (is (=? [9000 #".*max_tokens is too large"] (caps-until-answered! (over-8192 400) :max-tokens 9000)))))
+  (testing "a rate limit on the second request is reported as one, so that the usual retry handles it"
+    (is (=? [32000 nil #".*HTTP 429.*"]
+            (caps-until-answered! #(if %
+                                     {:status 400 :body "max_tokens is too large"}
+                                     {:status 429 :body "slow down"})))))
   (testing "the first reason is kept when the server refuses both"
     (is (=? [32000 nil #".*prompt is too long"]
             (caps-until-answered! #(if %

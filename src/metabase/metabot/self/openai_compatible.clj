@@ -141,6 +141,11 @@
   (comp (map chat-completions/count-reasoning-as-output)
         (vllm/vllm->aisdk-chunks-xf)))
 
+(defn- invalid-request?
+  "Whether `e` is the server's refusal of the request itself, as opposed to a rate limit or an outage."
+  [e]
+  (contains? #{400 422} (:status (ex-data e))))
+
 (defn- request-with-default-cap
   "Send `opts` with the default `max-tokens`, and once more without it when the server refuses the request.
 
@@ -150,14 +155,14 @@
   (try
     (vllm/server-raw server (assoc opts :max-tokens max-tokens))
     (catch ExceptionInfo e
-      (when-not (contains? #{400 422} (:status (ex-data e)))
+      (when-not (invalid-request? e)
         (throw e))
       (log/debugf "Sending the request to %s again without max_tokens" (:model opts))
       (try
         (vllm/server-raw server opts)
-        ;; the first refusal has the real reason when the server also needs a `max_tokens`
-        (catch ExceptionInfo _
-          (throw e))))))
+        (catch ExceptionInfo e2
+          ;; the first refusal has the real reason when the server also needs a `max_tokens`
+          (throw (if (invalid-request? e2) e e2)))))))
 
 (defn openai-compatible
   "Call an OpenAI-compatible server's Chat Completions API, return AISDK stream."
