@@ -9,8 +9,11 @@ import { getWindow } from "embedding-sdk-shared/lib/get-window";
  * Each color is a CSS color, as the admin saved it. `brand` or `charts` is left out while the
  * instance uses Metabase's own, so give each one a fallback.
  *
- * Returns `null` until the SDK is fully loaded and initialized, and always on a Metabase version
- * older than this hook.
+ * Returns `null` until the SDK is fully loaded and initialized.
+ *
+ * On a Metabase version older than this hook, it always returns `null` in the dev preview. In a
+ * published app, the hook is `undefined` there, because the instance provides this module. Check that
+ * it exists before you call it.
  *
  * @function
  * @category useApplicationColors
