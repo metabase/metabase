@@ -1,0 +1,154 @@
+databaseChangeLog:
+  - changeSet:
+      id: kq7d2w
+      author: ranquild
+      comment: Add remote_sync_table_remapping
+      changes:
+        - createTable:
+            tableName: remote_sync_table_remapping
+            remarks: The warehouse tables that a remote sync worktree has in place of other ones
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: database_id
+                  type: int
+                  remarks: The Database of both tables
+                  constraints:
+                    nullable: false
+              - column:
+                  name: from_schema
+                  type: varchar(254)
+                  remarks: The schema of the original table, which queries in the worktree don't read; null when it has none
+              - column:
+                  name: from_table_name
+                  type: varchar(254)
+                  remarks: The name of the original table
+                  constraints:
+                    nullable: false
+              - column:
+                  name: to_schema
+                  type: varchar(254)
+                  remarks: The schema of the replacement table, which queries in the worktree read in place of the original
+                  constraints:
+                    nullable: false
+              - column:
+                  name: to_table_name
+                  type: varchar(254)
+                  remarks: The name of the replacement table
+                  constraints:
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The worktree that has the replacement, never the default one (1), which the model refuses
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+              - column:
+                  name: creator_id
+                  type: int
+                  remarks: The user who created the row
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: When the row was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: When the row was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: u3zv8n
+      author: ranquild
+      comment: Make the original table unique in remote_sync_table_remapping in each worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: remote_sync_table_remapping
+            columnNames: database_id, from_schema, from_table_name, worktree_id
+            constraintName: uq_remote_sync_table_remapping_from_worktree_id
+
+  - changeSet:
+      id: e5hr1x
+      author: ranquild
+      comment: Make the replacement table unique in remote_sync_table_remapping across all worktrees
+      changes:
+        - addUniqueConstraint:
+            tableName: remote_sync_table_remapping
+            columnNames: database_id, to_schema, to_table_name
+            constraintName: uq_remote_sync_table_remapping_to
+
+  - changeSet:
+      id: c9wm4t
+      author: ranquild
+      comment: Delete the remote_sync_table_remapping rows of a Database with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: remote_sync_table_remapping
+            baseColumnNames: database_id
+            referencedTableName: metabase_database
+            referencedColumnNames: id
+            constraintName: fk_remote_sync_table_remapping_database_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: p8sg3k
+      author: ranquild
+      comment: Index remote_sync_table_remapping.worktree_id
+      changes:
+        - createIndex:
+            tableName: remote_sync_table_remapping
+            indexName: idx_remote_sync_table_remapping_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: w4nt7d
+      author: ranquild
+      comment: Delete the remote_sync_table_remapping rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: remote_sync_table_remapping
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_remote_sync_table_remapping_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: m6xc9r
+      author: ranquild
+      comment: Index remote_sync_table_remapping.creator_id
+      changes:
+        - createIndex:
+            tableName: remote_sync_table_remapping
+            indexName: idx_remote_sync_table_remapping_creator_id
+            columns:
+              - column:
+                  name: creator_id
+
+  - changeSet:
+      id: r5kj2z
+      author: ranquild
+      comment: Keep the remote_sync_table_remapping rows of a deleted user
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: remote_sync_table_remapping
+            baseColumnNames: creator_id
+            referencedTableName: core_user
+            referencedColumnNames: id
+            constraintName: fk_remote_sync_table_remapping_creator_id
+            onDelete: SET NULL

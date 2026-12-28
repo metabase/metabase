@@ -18,6 +18,7 @@
    [metabase.segments.schema :as segments.schema]
    [metabase.timeline.schema :as timeline.schema]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
@@ -242,3 +243,37 @@
   [:map {:closed true}
    [:branch     {:optional true} ms/NonBlankString]
    [:creator_id {:optional true} [:maybe ms/PositiveInt]]])
+
+(mr/def ::table-name
+  "The Database, schema and name of a warehouse table."
+  [:map {:closed true}
+   [:database_id ::lib.schema.id/database]
+   [:schema      [:maybe :string]]
+   [:name        :string]])
+
+(def ^:private table-remapping-properties
+  "The schema of each property of a RemoteSyncTableRemapping."
+  {:id              ms/PositiveInt
+   :database_id     ::lib.schema.id/database
+   :from_schema     [:maybe :string]
+   :from_table_name :string
+   :to_schema       :string
+   :to_table_name   :string
+   :creator_id      ::lib.schema.id/user
+   :created_at      ms/TemporalInstant
+   :updated_at      ms/TemporalInstant})
+
+(mr/def ::table-remapping.create
+  "One row of what the function that creates RemoteSyncTableRemappings takes."
+  (mu/map-of
+   table-remapping-properties
+   {:required [:database_id :from_schema :from_table_name :to_schema :to_table_name]
+    :optional [:creator_id]}))
+
+(mr/def ::table-remapping
+  "A RemoteSyncTableRemapping of the current worktree, which has the table `:to_schema`.`:to_table_name` in place of the
+  table `:from_schema`.`:from_table_name` of the Database `:database_id`."
+  (mu/map-of
+   table-remapping-properties
+   {:required [:id :database_id :from_schema :from_table_name :to_schema :to_table_name :created_at :updated_at]
+    :optional [:creator_id]}))

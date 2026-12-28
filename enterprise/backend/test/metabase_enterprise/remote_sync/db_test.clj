@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
+   [metabase.app-db.core :as mdb]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]))
 
 (deftest ^:synchronized reads-over-partitions-test
@@ -19,4 +21,19 @@
                (mt/with-partition-size 2 (remote-sync.db/built-in-entity-ids :model/Collection eids))))))
     (testing "rows from partitions"
       (is (= #{coll1 coll2 coll3}
-             (set (map :id (mt/with-partition-size 2 (remote-sync.db/rows-not-built-in :model/Collection [coll1 coll2 coll3])))))))))
+             (set (map :id (mt/with-partition-size 2 (remote-sync.db/rows-not-built-in :model/Collection [coll1 coll2 coll3]))))))))
+  (testing "an exists? over partitions"
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id} {}]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/RemoteSyncTableRemapping _ {:database_id     db-id
+                                                            :from_schema     "public"
+                                                            :from_table_name "finches"
+                                                            :to_schema       "dev"
+                                                            :to_table_name   "feature_finches"}]
+            (let [other    {:database_id db-id :schema "public" :name "wrens"}
+                  original {:database_id db-id :schema "public" :name "finches"}]
+              (doseq [[expected table-names] [[true [other other original]] [false [other other other]]]]
+                (is (= expected
+                       (remote-sync.db/table-remapping-exists? table-names)
+                       (mt/with-partition-size 2 (remote-sync.db/table-remapping-exists? table-names))))))))))))
