@@ -2,6 +2,7 @@ import type { MantineTheme } from "metabase/ui";
 import { getBaseColorsForThemeDefinitionOnly } from "metabase/ui/colors/constants/base-colors";
 
 import {
+  getMetabaseCssVariables,
   getMetabaseSdkCssVariables,
   getThemeSpecificCssVariables,
 } from "./css-variables";
@@ -23,6 +24,30 @@ const createSdkTheme = (colors: Record<string, string>) =>
     },
     other: {},
   }) as MantineTheme;
+
+describe("saved gauge colors", () => {
+  it.each([
+    ["error", "feedback-negative"],
+    ["warning", "feedback-warning"],
+    ["success", "feedback-positive"],
+  ])(
+    "resolves the legacy %s variable in the app and SDK",
+    (legacy, current) => {
+      const theme = createSdkTheme({});
+      const styles = [
+        getMetabaseCssVariables({ theme }),
+        getMetabaseSdkCssVariables({ theme, font: "Lato" }),
+      ];
+
+      for (const css of styles) {
+        expect(css).toContain(
+          `--mb-color-${legacy}: var(--mb-color-${current});`,
+        );
+        expect(css).toContain(`--mb-color-${current}:`);
+      }
+    },
+  );
+});
 
 describe("getThemeSpecificCssVariables", () => {
   it("returns the correct CSS variables", () => {
