@@ -1,5 +1,8 @@
 (ns metabase.metabot.self.json-repair
-  "Repair of the JSON that a model writes as the arguments of a tool call.")
+  "Repair of the JSON that a model writes as the arguments of a tool call.
+
+  This is for Qwen. Qwen3.8 Max often leaves out one closing bracket after a deeply nested argument, such as the `query`
+  of `run_query`, when another argument follows it. The repair looks at the text only, so it applies to every model.")
 
 (set! *warn-on-reflection* true)
 
