@@ -30,6 +30,14 @@ describe("text templates", () => {
     expect(manifest.name).toBe("my-viz");
   });
 
+  it("generateManifest declares support for this branch's Metabase release", () => {
+    const metabaseRelease = 66;
+    const { metabase } = JSON.parse(generateManifest("my-viz"));
+    const [, min, max] = metabase.version.match(/^>=1\.(\d+) <1\.(\d+)$/);
+    expect(Number(min)).toBeLessThanOrEqual(metabaseRelease);
+    expect(Number(max)).toBeGreaterThan(metabaseRelease);
+  });
+
   it("generateIconSvg strokes with current color", () => {
     const svg = generateIconSvg();
     expect(svg).toContain('stroke="currentColor"');

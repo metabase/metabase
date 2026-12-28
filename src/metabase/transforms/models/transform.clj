@@ -242,7 +242,7 @@
   ([instance]
    (transform-deletable? instance nil nil))
   ([instance models-cache db-perms]
-   (and (not (and (remote-sync/current-worktree-read-only?) (remote-sync/transforms-synced?)))
+   (and (remote-sync/transforms-writable?)
         (transform-writable? instance models-cache db-perms))))
 
 (defn- unsynced-change-writable?
@@ -263,7 +263,7 @@
   ;; Inline can-write? logic since instance is a plain map without model metadata.
   ;; can-write? requires: synced content not read-only here, can-read? and user-has-transforms-permission-for-database?
   ;; can-read? requires: is-superuser? OR (entitled-data-analyst? AND source-tables-readable?)
-  (and (not (and (remote-sync/current-worktree-read-only?) (remote-sync/transforms-synced?)))
+  (and (remote-sync/transforms-writable?)
        (transforms.u/check-feature-enabled (transforms.u/->definition instance))
        (or api/*is-superuser?*
            (let [source-db-id (or (:source_database_id instance) (transforms-base.i/source-db-id instance))]

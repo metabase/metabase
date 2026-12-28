@@ -86,3 +86,10 @@ Options for edge colors include:
 - **Gray**: All edges are gray. Nodes retain their color.
 - **Source**: The source node determines the edge colors. The source node is the node to the left of an edge.
 - **Target**: The target node determines the edge colors. The target node is the node to the right of an edge.
+
+## Further reading
+
+- [Funnel charts](./funnel.md)
+- [Treemaps](./treemap.md)
+- [Visualization overview](./visualizing-results.md)
+- [Summarizing and grouping](../query-builder/summarizing-and-grouping.md)

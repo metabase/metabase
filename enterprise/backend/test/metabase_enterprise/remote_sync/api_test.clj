@@ -7,8 +7,10 @@
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
+   [metabase-enterprise.remote-sync.task.auto-import :as auto-import]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase-enterprise.transforms-python.models.python-library :as python-library]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
@@ -720,22 +722,14 @@
                                     {transforms-key synced? :collections {(:id library) synced?}})
               (is (= [synced? synced?] [(remote-sync/library-synced?) (remote-sync/transforms-synced?)])))))))))
 
-(deftest settings-refuse-read-only-while-worktrees-exist-test
+(deftest settings-switch-to-read-only-keeps-worktrees-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
-      (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "main"}]
-        (testing "read-write instance with worktree stays read-write"
-          (is (re-find #"Delete the worktrees before publishing from Git"
-                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
-                                             {:git-sync-type :read-only})))
-          (is (= "read-write" (:git-sync-type (mt/user-http-request :crowberto :get 200 "session/properties")))))
-        (testing "null type, which saves as read-only, is refused too"
-          (is (re-find #"Delete the worktrees before publishing from Git"
-                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
-                                             {:git-sync-type nil}))))
-        (testing "other settings still save"
-          (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
-                                {:git-sync-type :read-write :git-sync-auto-import true}))))))
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "main"}]
+        (testing "read-write instance with worktree switches to read-only and keeps it"
+          (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-type :read-only})
+          (is (= "read-only" (:git-sync-type (mt/user-http-request :crowberto :get 200 "session/properties"))))
+          (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))))))
 
 (deftest turning-off-deletes-worktrees-test
   (remote-sync.tu/with-repository [url]
@@ -1076,30 +1070,32 @@
                  (is (str/includes? (entity-file! url "main" card) "name: Synced card"))
                  (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card)))))))))))))
 
-(deftest read-only-instance-has-no-worktrees-test
+(deftest read-only-instance-worktrees-only-pull-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
-      (mt/with-temp [:model/Collection         synced            {:name "Synced" :is_remote_synced true :location "/"}
-                     :model/Card               card              {:name "Synced card" :collection_id (:id synced)}
-                     :model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
-        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
-        (mt/with-temporary-setting-values [git-sync-type :read-only]
-          (testing "requests naming worktree are refused"
-            (mt/user-http-request :crowberto :get 400 "ee/remote-sync/is-dirty"
-                                  (worktree.tu/worktree-request-options worktree-id)))
-          (testing "admin who checked out worktree works in main app, which keeps synced content read-only"
-            (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
-                    (mt/user-http-request :crowberto :get 200 "user/current")))
-            (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"}))
-          (testing "main app cannot push"
-            (is (= "You can only push when using git-backed version control."
-                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {}))))
-          (testing "worktrees cannot be created or checked out"
-            (is (= "Worktrees are only available with git-backed version control."
-                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
-            (is (= "Worktrees are only available with git-backed version control."
-                   (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
-                                         {:worktree_id worktree-id})))))))))
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (push!)
+          (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+          (mt/with-temporary-setting-values [git-sync-type :read-only]
+            (testing "read-only instance can't create branches"
+              (is (= "A read-only instance can only pull."
+                     (mt/user-http-request :crowberto :post 400 "ee/remote-sync/create-branch" {:name "other"}))))
+            (let [worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                         {:branch "feature"}))
+                  opts        (worktree.tu/worktree-request-options worktree-id)]
+              (testing "admin checks out worktree and pulls its branch"
+                (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+                (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                  (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+                          (remote-sync.tu/wait-for-task! task_id opts)))))
+              (testing "worktree keeps synced content read-only"
+                (mt/user-http-request :crowberto :put 403 (str "card/" (:id (worktree-card worktree-id card))) opts
+                                      {:name "Worktree edit"}))
+              (testing "worktree cannot push"
+                (is (= "A read-only instance can only pull."
+                       (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" opts {})))))))))))
 
 (def ^:private protected-message
   "The message of a refused push to the read-only synced branch `main`."
@@ -1129,10 +1125,6 @@
                                      :collections                  {(:id unsynced) true}})
               (is (false? (branch-read-only-setting)))
               (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id unsynced)))))
-            (testing "switching to read-only is still refused while worktrees exist"
-              (is (re-find #"Delete the worktrees before publishing from Git"
-                           (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
-                                                 {:git-sync-type :read-only}))))
             (testing "protecting the synced branch of a read-write instance pulls nothing"
               (is (= {:success true}
                      (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
@@ -1207,3 +1199,175 @@
                            (remote-sync.tu/wait-for-task! task_id opts))))
                  (is (= "Renamed on feature" (:name (worktree-card worktree-id card))))
                  (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card)))))))))))))
+
+(deftest worktree-pull-of-transforms-leaves-main-app-settings-test
+  (testing "worktree that pulls a branch with transforms syncs them without turning on transforms for main app"
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+            (mt/with-temp [:model/Transform transform {:name "Main transform"}]
+              (with-open [repo (remote-sync.tu/repository!)]
+                (protocol/create-branch! repo "feature" (protocol/version repo "main"))
+                (sync/push! repo "feature" nil {:force? true :message "Push transforms"}))
+              (mt/with-temporary-setting-values [git-sync-transforms false]
+                (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {:force true})]
+                  (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
+                (is (some? (remote-sync.tu/entity-path! url "feature" transform)))
+                (let [worktree-id       (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                                   {:branch "feature"}))
+                      opts              (worktree.tu/worktree-request-options worktree-id)
+                      {:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                  (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+                          (remote-sync.tu/wait-for-task! task_id opts)))
+                  (is (false? (remote-sync.settings/git-sync-transforms)))
+                  (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
+                  (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
+                  (is (mdb/with-worktree-scope worktree-id
+                        (t2/exists? :model/Transform :name "Main transform"))))))))))))
+
+(defn- main-transform-survives-auto-import!
+  "Whether a transform of the main app that only the branch `feature` holds survives the automatic pull of a read-only
+  instance that doesn't sync transforms, after a pull of `feature` into a worktree when `worktree-pull?`."
+  [worktree-pull?]
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+          (mt/with-temp [:model/Transform transform {:name "Main transform"}]
+            (with-open [repo (remote-sync.tu/repository!)]
+              (protocol/create-branch! repo "feature" (protocol/version repo "main"))
+              (sync/push! repo "feature" nil {:force? true :message "Push transforms"}))
+            (mt/with-temporary-setting-values [git-sync-transforms false]
+              (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {:force true})]
+                (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
+              (is (some? (remote-sync.tu/entity-path! url "feature" transform)))
+              (is (nil? (remote-sync.tu/entity-path! url "main" transform)))
+              (mt/with-temporary-setting-values [git-sync-type :read-only git-sync-auto-import true]
+                (when worktree-pull?
+                  (let [worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                               {:branch "feature"}))
+                        opts        (worktree.tu/worktree-request-options worktree-id)
+                        {:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                    (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+                            (remote-sync.tu/wait-for-task! task_id opts)))
+                    (is (false? (remote-sync.settings/git-sync-transforms)))))
+                (remote-sync.tu/commit! url "main" {"other.txt" "Moved on"})
+                (#'auto-import/auto-import!)
+                (t2/exists? :model/Transform :id (:id transform))))))))))
+
+(deftest read-only-worktree-pull-keeps-main-app-transforms-test
+  (testing "main app keeps its unsynced transform through automatic pull"
+    (is (true? (main-transform-survives-auto-import! false))))
+  (testing "worktree pull of branch with transforms leaves main app's unsynced transform through automatic pull"
+    (is (true? (main-transform-survives-auto-import! true)))))
+
+(defn- do-with-read-only-pulled-worktree!
+  "Calls `f` with the request options of a worktree of the branch `feature` that pulled a synced Card, on a read-only
+  instance."
+  [f]
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree :model/Collection :model/Dashboard]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id _wt-card]
+             (mt/with-temporary-setting-values [git-sync-type :read-only]
+               (let [opts (worktree.tu/worktree-request-options worktree-id)]
+                 (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
+                 (f worktree-id opts))))))))))
+
+(defn- synced-collection-names
+  "The names of the synced Collections of the worktree with `worktree-id` that are named `coll-name`."
+  [worktree-id coll-name]
+  (mdb/with-worktree-scope worktree-id
+    (t2/select-fn-set :name :model/Collection :name coll-name :is_remote_synced true)))
+
+(deftest read-only-worktree-top-level-collection-is-unsynced-test
+  (do-with-read-only-pulled-worktree!
+   (fn [worktree-id opts]
+     (testing "worktree of read-only instance creates unsynced top-level collection"
+       (is (=? {:is_remote_synced false}
+               (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree root"})))
+       (is (empty? (synced-collection-names worktree-id "Worktree root")))
+       (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts))))
+     (testing "main app of read-only instance creates unsynced top-level collection"
+       (is (=? {:is_remote_synced false}
+               (mt/user-http-request :crowberto :post 200 "collection" {:name "Main root"})))
+       (is (empty? (synced-collection-names mdb/default-worktree-id "Main root")))))))
+
+(deftest read-only-worktree-x-ray-save-is-unsynced-test
+  (do-with-read-only-pulled-worktree!
+   (fn [worktree-id opts]
+     (testing "x-ray save in worktree of read-only instance creates editable dashboard in unsynced collection"
+       (let [dashboard (mt/user-http-request :crowberto :post 200 "dashboard/save" opts {:name "Worktree x-ray"})]
+         (is (empty? (synced-collection-names worktree-id "Automatically Generated Dashboards")))
+         (mt/user-http-request :crowberto :put 200 (str "dashboard/" (:id dashboard)) opts {:name "Worktree x-ray edit"}))
+       (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts))))
+     (testing "x-ray save in main app of read-only instance creates editable dashboard in unsynced collection"
+       (let [dashboard (mt/user-http-request :crowberto :post 200 "dashboard/save" {:name "Main x-ray"})]
+         (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:collection_id dashboard))))
+         (mt/user-http-request :crowberto :put 200 (str "dashboard/" (:id dashboard)) {:name "Main x-ray edit"}))))))
+
+(deftest read-only-worktree-x-ray-save-refuses-synced-container-test
+  (do-with-read-only-pulled-worktree!
+   (fn [worktree-id opts]
+     (let [container       (mt/with-temporary-setting-values [git-sync-type :read-write]
+                             (mt/user-http-request :crowberto :post 200 "collection" opts
+                                                   {:name "Automatically Generated Dashboards"}))
+           dashboard-count #(mdb/with-worktree-scope worktree-id
+                              (t2/count :model/Dashboard :collection_id (:id container)))]
+       (is (true? (:is_remote_synced container)))
+       (testing "x-ray save in worktree of read-only instance refuses synced container"
+         (mt/user-http-request :crowberto :post 403 "dashboard/save" opts {:name "Worktree x-ray"})
+         (is (zero? (dashboard-count))))))))
+
+(deftest read-only-worktree-refuses-stash-test
+  (do-with-read-only-pulled-worktree!
+   (fn [worktree-id opts]
+     (let [task-count #(mdb/with-worktree-scope worktree-id (t2/count :model/RemoteSyncTask))
+           before     (task-count)]
+       (testing "worktree of read-only instance refuses stash and starts no task"
+         (is (= "A read-only instance can only pull."
+                (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash" opts
+                                      {:new_branch "stashed" :message "Stash"})))
+         (is (= before (task-count)))
+         (is (not-any? #{"stashed"} (:items (mt/user-http-request :crowberto :get 200 "ee/remote-sync/branches")))))))))
+
+(deftest read-only-worktree-keeps-transforms-read-only-test
+  (testing "worktree of read-only instance keeps its transforms read-only while main app syncs no transforms"
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (mt/with-additional-premium-features #{:transforms}
+            (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree :model/TransformTag]
+              (mt/with-temp [:model/Transform {transform-id :id} {:name "Main transform"}]
+                (with-open [repo (remote-sync.tu/repository!)]
+                  (protocol/create-branch! repo "feature" (protocol/version repo "main"))
+                  (sync/push! repo "feature" nil {:force? true :message "Push transforms"}))
+                (mt/with-temporary-setting-values [git-sync-transforms false]
+                  (let [worktree-id       (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                                     {:branch "feature"}))
+                        opts              (worktree.tu/worktree-request-options worktree-id)
+                        {:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                    (remote-sync.tu/wait-for-task! task_id opts)
+                    (mt/with-temporary-setting-values [git-sync-type :read-only]
+                      (let [worktree-transform-id (mdb/with-worktree-scope worktree-id
+                                                    (t2/select-one-pk :model/Transform :name "Main transform"))]
+                        (is (some? worktree-transform-id))
+                        (mt/user-http-request :crowberto :delete 403 (str "transform/" worktree-transform-id) opts)
+                        (mt/user-http-request :crowberto :post 403 "transform-tag" opts {:name "Worktree tag"})
+                        (mt/user-http-request :crowberto :post 403 "collection" opts
+                                              {:name "Worktree folder" :namespace "transforms"})
+                        (is (false? (mdb/with-worktree-scope worktree-id
+                                      (mt/with-current-user (mt/user->id :crowberto)
+                                        (python-library/current-user-can-write?)))))
+                        (is (= {:is_dirty false}
+                               (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))))
+                    (testing "main app still edits its transforms"
+                      (is (true? (mt/with-current-user (mt/user->id :crowberto)
+                                   (python-library/current-user-can-write?))))
+                      (mt/user-http-request :crowberto :post 200 "transform-tag" {:name "Main tag"})
+                      (is (t2/exists? :model/Transform :id transform-id)))))))))))))

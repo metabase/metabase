@@ -692,6 +692,7 @@ export type CardQueryMetadata = {
 export type ListCardsRequest = {
   f?: CardFilterOption;
   model_id?: CardId;
+  type?: CardType;
 };
 
 export interface GetCardRequest {

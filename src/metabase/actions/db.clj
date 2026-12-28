@@ -354,17 +354,24 @@
   [database-id :- ::lib.schema.id/database]
   (t2/exists? :model/Table :db_id database-id :is_writable nil))
 
+(defn add-root-collections
+  "`actions` with the root Collection as the `:collection` of those without a `:collection_id`: the regular root for an
+  Action of a model, and the root of the data actions namespace for an Action without one."
+  [actions]
+  (let [root         (collection.root/hydrated-root-collection)
+        actions-root (collection.root/hydrated-root-collection :data-actions)]
+    (mapv #(collection.root/hydrate-root-collection % (if (:model_id %) root actions-root)) actions)))
+
 (mu/defn synced-action-items :- [:sequential ::actions.schema/action]
   "The Actions with `ids`, with their model and its Collection, and their own Collection, with ancestors, as remote
   sync lists them."
   [ids :- [:sequential pos-int?]]
-  (let [root         (collection.root/hydrated-root-collection)
-        actions-root (collection.root/hydrated-root-collection :data-actions)]
+  (let [root (collection.root/hydrated-root-collection)]
     (-> (app-db/select-batched #(t2/select [:model/Action :id :name :type :model_id :collection_id] :id [:in %]) ids)
         (t2/hydrate [:model [:collection :effective_ancestors]] [:collection :effective_ancestors])
+        add-root-collections
         (->> (mapv (fn [action]
-                     (-> (collection.root/hydrate-root-collection action (if (:model_id action) root actions-root))
-                         (update :model #(some-> % (collection.root/hydrate-root-collection root))))))))))
+                     (update action :model #(some-> % (collection.root/hydrate-root-collection root)))))))))
 
 (mu/defn query-action-queries :- [:map-of ::lib.schema.id/action :map]
   "The `:dataset_query` of the QueryActions of the Actions with `action-ids`, keyed by Action id."

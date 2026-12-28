@@ -5,8 +5,9 @@ import { fileURLToPath } from "url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+// The repo root is left out: the app is on React 19, while the package and the
+// scaffold stay on React 18 until 3.0. Plugins bundle their own React.
 const files = new Map([
-  ["metabase root", resolve(__dirname, "../../../../../package.json")],
   ["custom-viz sdk", resolve(__dirname, "../package.json")],
   ["viz template", resolve(__dirname, "../src/templates/package.json")],
 ]);

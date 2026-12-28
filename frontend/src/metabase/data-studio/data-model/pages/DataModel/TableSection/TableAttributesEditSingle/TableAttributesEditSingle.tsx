@@ -225,7 +225,7 @@ function TransformLink({ table }: { table: Table }) {
     <Box className={S.transformLink}>
       <Box
         component={Link}
-        to={Urls.transform(transform.id)}
+        to={Urls.transform(transform)}
         py="xxs"
         px="sm"
         style={{

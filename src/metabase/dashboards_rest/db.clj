@@ -40,16 +40,16 @@
 
 (mu/defn dashboard-item-cards
   "The card items of the Dashboard with `dashboard-id`, for the `/:id/items` endpoint: id, name, description, entity
-  id, collection position, display, last-used-at, collection id, archived flags, database id, and moderated status.
-  Paged by `limit`/`offset` when `paged?`."
+  id, collection position, display, last-used-at, collection id, archived flags, database id, the query columns that
+  decide `:based_on_upload`, and moderated status. Paged by `limit`/`offset` when `paged?`."
   [dashboard-id :- ::lib.schema.id/dashboard
    paged?       :- :boolean
    limit        :- [:maybe ms/PositiveInt]
    offset       :- [:maybe ms/IntGreaterThanOrEqualToZero]]
   (app-db/query
    (cond-> {:select [:c.id :c.name :c.description :c.entity_id :c.collection_position :c.display
-                     :last_used_at :c.collection_id :c.archived_directly :c.archived :c.database_id
-                     :c.dashboard_id
+                     :c.last_used_at :c.collection_id :c.archived_directly :c.archived :c.database_id
+                     :c.dashboard_id :c.dataset_query :c.table_id :c.query_type :t.is_upload
                      [nil :location]
                      [[:literal "card"] :model]
                      [^:allow-subquery {:select   [:status]
@@ -63,13 +63,14 @@
                                         :order-by [[:id :desc]]
                                         :limit    1}
                       :moderated_status]]
-            :from  [[(t2/table-name :model/Card) :c]]
-            :where [:and
-                    [:= :c.dashboard_id dashboard-id]
-                    [:exists ^:allow-subquery {:select 1
-                                               :from   [[(t2/table-name :model/DashboardCard) :dc]]
-                                               :where  [:and [:= :c.id :dc.card_id] [:= :c.dashboard_id :dc.dashboard_id]]}]
-                    [:= :c.archived false]]}
+            :from      [[(t2/table-name :model/Card) :c]]
+            :left-join [[(t2/table-name :model/Table) :t] [:= :t.id :c.table_id]]
+            :where     [:and
+                        [:= :c.dashboard_id dashboard-id]
+                        [:exists ^:allow-subquery {:select 1
+                                                   :from   [[(t2/table-name :model/DashboardCard) :dc]]
+                                                   :where  [:and [:= :c.id :dc.card_id] [:= :c.dashboard_id :dc.dashboard_id]]}]
+                        [:= :c.archived false]]}
      paged? (merge {:limit limit :offset offset}))))
 
 (mu/defn query-average-execution-times

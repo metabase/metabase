@@ -26,7 +26,7 @@ export function CollectionBreadcrumbs({ card }: CollectionBreadcrumbsProps) {
       {path?.map((collection) => (
         <Link
           key={collection.id}
-          to={Urls.collection({ id: collection.id, name: "" })}
+          to={Urls.collection({ id: collection.id, name: collection.name })}
         >
           {collection.name}
         </Link>

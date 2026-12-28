@@ -16,6 +16,8 @@ Agent skills:
 - `mb skills get notification`: channel schedules, recipients, skip_if_empty, per-subscription filter values
 - `mb skills get dashboard`: the dashboard and dashcards a subscription delivers
 
+A subscription delivers one dashboard on a schedule. To watch one card and send when a condition holds, use `mb alert`. The two have different schedules, channels and recipients, so never reuse one\'s body for the other.
+
 ## mb subscription list
 
 List dashboard subscriptions.
@@ -66,7 +68,7 @@ mb subscription get 1 --full --json
 
 Create a dashboard subscription from JSON.
 
-The JSON body needs `name`, `dashboard_id`, `cards`, and `channels`. Each card is `{id, dashboard_card_id, include_csv, include_xls}` — get both ids from `mb dashboard cards <dashboard-id>`. Each channel is `{channel_type: email|slack|http, schedule_type: hourly|daily|weekly|monthly}` plus the fields its schedule needs: `daily` needs `schedule_hour` (0-23); `weekly` also needs `schedule_day` (mon..sun); `monthly` also needs `schedule_frame` (first|mid|last). Email recipients are `[{email: "a@b.com"} | {id: <user-id>}]`; Slack targets a channel via `details: {channel: "#general"}`. Non-empty `parameters` (filter values for this subscription only) need `dashboardSubscriptionFilters` (token dashboard_subscription_filters) and are refused (exit 2) without it, since such a server would send the dashboard\'s own filter values instead.
+The JSON body needs `name`, `dashboard_id`, `cards`, and `channels`. Each card is `{id, dashboard_card_id, include_csv, include_xls}` — get both ids from `mb dashboard cards <dashboard-id>`. Each channel is `{channel_type: email|slack|http, schedule_type: hourly|daily|weekly|monthly}` plus the fields its schedule needs: `daily` needs `schedule_hour` (0-23); `weekly` also needs `schedule_day` (mon..sun); `monthly` also needs `schedule_frame` (first|mid|last). Email recipients are `[{email: "a@b.com"} | {id: <user-id>}]`; Slack targets a channel via `details: {channel: "#general"}`. Non-empty `parameters` (filter values for this subscription only) need `dashboardSubscriptionFilters` (token dashboard_subscription_filters) and are refused (exit 2) without it, since such a server would send the dashboard\'s own filter values instead. Without a configured channel, the server accepts the body and never delivers anything. Check first: `mb setting get 'email-configured?'` for email, `mb setting get 'slack-token-valid?'` for Slack. Quote the key, since `?` is a shell glob. Reading these takes an admin: if the server refuses, ask the user whether the channel is set up.
 
 A channel is `enabled` unless it says otherwise.
 

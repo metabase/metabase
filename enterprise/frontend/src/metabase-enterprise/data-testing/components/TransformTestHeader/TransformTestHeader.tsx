@@ -35,16 +35,17 @@ export function TransformTestHeader({
     namespace: "transforms",
   });
 
-  const runsUrl = Urls.transformTestRuns(transform.id, test.id);
+  const runsUrl = Urls.transformTestRuns(transform, test.id);
   const tabs: PillTab[] = [
     {
       label: t`Overview`,
-      to: Urls.transformTest(transform.id, test.id),
+      to: Urls.transformTest(transform, test.id),
     },
     {
       label: t`Runs`,
       to: runsUrl,
-      isSelected: (pathname: string) => pathname.startsWith(runsUrl),
+      isSelected: (pathname: string) =>
+        Urls.stripSlugs(pathname).startsWith(Urls.stripSlugs(runsUrl)),
     },
   ];
 
@@ -72,13 +73,11 @@ export function TransformTestHeader({
               {folder.name}
             </Link>
           ))}
-          <Link to={Urls.transformTestList(transform.id)}>
-            {transform.name}
-          </Link>
+          <Link to={Urls.transformTestList(transform)}>{transform.name}</Link>
           {run !== undefined
             ? getDataTestRunBreadcrumbs({
                 testName: test.name,
-                testUrl: Urls.transformTest(transform.id, test.id),
+                testUrl: Urls.transformTest(transform, test.id),
                 runsUrl,
                 run,
               })

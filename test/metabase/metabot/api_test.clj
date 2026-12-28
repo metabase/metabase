@@ -21,6 +21,7 @@
    [metabase.metabot.persistence :as metabot.persistence]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self :as metabot.self]
+   [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.core :as self.core]
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.settings :as metabot.settings]
@@ -379,6 +380,41 @@
                     (is (= []
                            (:messages (mt/user-http-request :rasta :get 200
                                                             (str "metabot/conversations/" conversation-id)))))))))))))))
+
+(def ^:private claude-hidden-thinking-events
+  "Claude wire events of a reply whose thinking streams as empty deltas until its summary."
+  (concat [{:type    "message_start"
+            :message {:id "msg-1" :model "claude-opus-5-6" :usage {:input_tokens 10 :output_tokens 0}}}
+           {:type "content_block_start" :index 0 :content_block {:type "thinking"}}]
+          (repeat 3 {:type "content_block_delta" :index 0 :delta {:type "thinking_delta" :thinking ""}})
+          [{:type "content_block_delta" :index 0 :delta {:type "thinking_delta" :thinking "Counted the orders."}}
+           {:type "content_block_delta" :index 0 :delta {:type "signature_delta" :signature "sig"}}
+           {:type "content_block_stop" :index 0}
+           {:type "content_block_start" :index 1 :content_block {:type "text"}}
+           {:type "content_block_delta" :index 1 :delta {:type "text_delta" :text "There are 42 orders."}}
+           {:type "content_block_stop" :index 1}
+           {:type "message_delta" :delta {:stop_reason "end_turn"} :usage {:input_tokens 10 :output_tokens 5}}
+           {:type "message_stop"}]))
+
+(deftest native-agent-streaming-empty-thinking-keepalive-test
+  (testing "each empty thinking event reaches the client as an SSE comment, before the summary of the thinking"
+    (mt/with-temporary-setting-values [llm.settings/llm-providers            llm.tu/default-connections
+                                       metabot.settings/llm-metabot-provider test-provider]
+      (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+        (mt/with-dynamic-fn-redefs [openrouter/openrouter            (fn [_]
+                                                                       (eduction (claude/claude->aisdk-chunks-xf)
+                                                                                 claude-hidden-thinking-events))
+                                    conversation-title/ensure-title! (constantly {:status :ready, :title "Orders"})]
+          (mt/with-model-cleanup [:model/MetabotMessage
+                                  [:model/MetabotConversation :created_at]]
+            (let [response         (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                         {:message         "How many orders are there?"
+                                                          :context         {}
+                                                          :conversation_id (str (random-uuid))
+                                                          :state           {}})
+                  [before summary] (split-with #(not (str/includes? % "reasoning-delta")) (str/split-lines response))]
+              (is (= 3 (count (filter #{": keepalive"} before))))
+              (is (str/includes? (first summary) "Counted the orders.")))))))))
 
 (def ^:private openrouter-midstream-overflow-chunks
   "Raw OpenRouter chunks for an overflow streamed after the 200: a first chunk of text, then OpenRouter's documented

@@ -250,7 +250,7 @@ describe("PublicSharingSettingsPage", () => {
       model: "action",
       name: "Public action",
       otherName: "Test Action",
-      url: "/model/7/detail/actions/12",
+      url: "/model/7/detail/actions/12-public-action",
       publicUrl: `${SITE_URL}/public/action/${PUBLIC_ACTIONS[1].public_uuid}`,
       deleteUrl: "/api/action/12/public_link",
       emptyMessage: "No actions have been publicly shared yet.",

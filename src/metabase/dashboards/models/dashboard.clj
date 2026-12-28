@@ -3,6 +3,7 @@
    [malli.util :as mut]
    [medley.core :as m]
    [metabase.actions.models :as actions.models]
+   [metabase.actions.schema :as actions.schema]
    [metabase.activity-feed.recent-views.spec :as recent-views]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -836,6 +837,27 @@
 (defmethod actions.models/delete-for-archived-actions! :model/DashboardCard
   [_model action-ids]
   (remove-dashcards! (mapv :id (dashboards.db/dashcards-of-actions action-ids))))
+
+(defn- template-tag-of
+  "The name of the template tag that `target`, the target of an Action parameter or of a parameter mapping to one,
+  points at, or nil when it points at none."
+  [target]
+  (let [[kind [tag-kind tag]] target]
+    (when (and kind tag-kind (= "variable" (name kind)) (= "template-tag" (name tag-kind)))
+      tag)))
+
+(mu/defn convert-action-dashcards! :- :nil
+  "Update the DashboardCards of `action`, which lost its model, to show it without the model and without the parameter
+  mappings that target none of its parameters."
+  [{action-id :id :keys [parameters]} :- ::actions.schema/action]
+  (let [tags (into #{} (keep (comp template-tag-of :target)) parameters)]
+    (update-dashcards!
+     (for [dashcard (dashboards.db/dashcards-of-actions [action-id])]
+       {:id                 (:id dashcard)
+        :card_id            nil
+        :parameter_mappings (filterv #(let [tag (template-tag-of (:target %))]
+                                        (or (nil? tag) (contains? tags tag)))
+                                     (:parameter_mappings dashcard))}))))
 
 (defmethod collection/archive-in-collections! :model/Dashboard
   [model collection-ids opts]

@@ -24,6 +24,10 @@ nav: false
   not an admin when the SQL of an input or an expectation is not one `SELECT` that Metabase can check, as that user's
   native queries there must be, with `403` and `<type>-test.impersonation-statement`; `<type>` here includes `action`.
 
+- `POST /api/upload/csv` now creates a saved question over the uploaded table instead of a model, and returns that
+  question's id. Clients that pass the returned id to endpoints that accept only models, such as
+  `POST /api/model-index`, must first turn the question into a model with `PUT /api/card/:id` and `"type": "model"`.
+
 ## Metabase 0.66.2
 
 - Users with Settings access who are not admins can no longer read or write the following settings through the

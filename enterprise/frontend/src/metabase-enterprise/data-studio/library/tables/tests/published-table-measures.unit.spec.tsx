@@ -50,7 +50,9 @@ describe("measures of a published table", () => {
     await userEvent.click(await screen.findByText("Total Revenue"));
 
     await waitFor(() =>
-      expect(getPathname()).toBe(`${PUBLISHED_ORDERS_URL}/measures/3`),
+      expect(getPathname()).toBe(
+        `${PUBLISHED_ORDERS_URL}/measures/3-total-revenue`,
+      ),
     );
     expect(
       await screen.findByDisplayValue("Total Revenue"),
@@ -115,7 +117,9 @@ describe("measures of a published table", () => {
       "Measure created",
     );
     await waitFor(() =>
-      expect(getPathname()).toBe(`${PUBLISHED_ORDERS_URL}/measures/100`),
+      expect(getPathname()).toBe(
+        `${PUBLISHED_ORDERS_URL}/measures/100-total-revenue`,
+      ),
     );
     expect(server.creates).toEqual([
       expect.objectContaining({ name: "Total Revenue" }),

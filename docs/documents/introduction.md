@@ -196,3 +196,53 @@ Dashboards work best for:
 ## Document permissions
 
 Whether someone can view or edit a document and its data depends on that person's collection and data permissions. See [Permissions](../permissions/introduction.md).
+
+## Document representation
+
+{% include plans-blockquote.html feature="Serialization" %}
+
+When you export a document with [serialization](../installation-and-operation/serialization.md) or [Git integration](../data-modeling/semantic-layer/git-integration.md), Metabase writes the document as a YAML file, called a [representation](../installation-and-operation/representations.md). You can review changes to the file in a pull request, or have an [AI agent](../ai/agent-driven-development.md) edit it.
+
+This document has a heading, a sentence with a bold word, and a chart. The example leaves out optional keys that are empty:
+
+```yaml
+name: Monthly orders review
+entity_id: Pf0iV6nCj4GyAl2tSw7Oz
+creator_id: person@example.com
+content_type: application/json+vnd.prose-mirror
+document:
+  type: doc
+  content:
+    - type: heading
+      attrs:
+        level: 2
+      content:
+        - type: text
+          text: How many orders did we get?
+    - type: paragraph
+      content:
+        - type: text
+          text: "Orders are counted by the month they were "
+        - type: text
+          text: created
+          marks:
+            - type: bold
+        - type: text
+          text: .
+    - type: resizeNode
+      content:
+        - type: cardEmbed
+          attrs:
+            id:
+              - model: Card
+                id: Xe9kD3bRu7HqMc1fZv5Tn
+serdes/meta:
+  - model: Document
+```
+
+- **`document`**: The document's content, as a tree of nodes. Headings, paragraphs, and charts are each a node, listed in the order they appear. Formatting like bold goes in `marks`.
+- **`cardEmbed`**: A chart. The `id` holds the entity ID of the chart's question. The `resizeNode` around the chart sets the chart's height.
+
+[Charts live in the document](#adding-a-chart-copies-it-to-the-document), but each chart has its own file. A chart's file looks like a [question's file](../questions/introduction.md#question-representation), plus a `document_id` key with the document's entity ID.
+
+For every key and type of node you can use, see the [full specification](../installation-and-operation/representations.md#full-specification).

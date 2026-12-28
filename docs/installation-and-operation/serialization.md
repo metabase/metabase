@@ -16,7 +16,7 @@ Serialization lets you export the contents of one Metabase and import them into 
 
 ## Serialization format
 
-The [Metabase Representation Format](https://github.com/metabase/representations) repository contains the full specification for the YAML format used by serialization, including schemas for each entity type, examples, and an [NPM validation package](https://www.npmjs.com/package/@metabase/representations) you can use to validate YAML files.
+Each exported YAML file is a [representation](./representations.md) of one item, like a question or a dashboard. To learn what's in the files, and how to edit and check them, see [Metabase representations](./representations.md).
 
 ## Serialization use cases
 
@@ -173,14 +173,14 @@ See [Export options](#export-options) for the full list.
 
 ### Example of a serialized question
 
-Questions are stored as YAML files inside their parent collection folder. For examples and a complete spec, see the [Metabase Representation Format](https://github.com/metabase/representations).
+Questions are stored as YAML files inside their parent collection folder. See example files for a [question](../questions/introduction.md#question-representation), [dashboard](../dashboards/introduction.md#dashboard-representation), [metric](../data-modeling/semantic-layer/metrics.md#metric-representation), and [document](../documents/introduction.md#document-representation). For how the files work together, see [Metabase representations](./representations.md).
 
 Some things to keep in mind when reading or editing exported YAML:
 
 - To preserve a native query's multi-line format, remove trailing whitespace from native queries. If your native query has trailing whitespace, YAML will convert your query to a single string literal (which only affects presentation, not functionality).
 - To keep exported files compact, Metabase omits fields from the YAML when their values match the default. For example, `archived` defaults to `false`, so it won't appear unless the item is archived. Top-level fields with `null` values are also omitted.
 - In a native query, a reference to another question uses the question's Entity ID instead of its numeric ID, like `{% raw %}{{#onou5H28Wvy3kWnjxxdKQ-orders}}{% endraw %}` instead of `{% raw %}{{#5-orders}}{% endraw %}`. On import, Metabase swaps in the question's numeric ID on the target Metabase. Metabase still imports references that use a numeric ID.
-- Fields prefixed with `lib/` (like `lib/type`, `lib/source`) are internal metadata that Metabase generates during export. You don't need to provide or edit them when hand-writing YAML — see the [Metabase Representation Format spec](https://github.com/metabase/representations) for which fields are required vs. informational.
+- Fields prefixed with `lib/` (like `lib/type`, `lib/source`) are internal metadata that Metabase generates during export. You don't need to provide or edit them when hand-writing YAML — see the [full specification](./representations.md#full-specification) for which fields are required vs. informational.
 
 ### Metabase uses Entity IDs to identify Metabase items
 
@@ -647,6 +647,7 @@ We're interested in how we can improve serialization to suit your workflow. [Upv
 
 ## Further reading
 
+- [Metabase representations](./representations.md)
 - [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Serialization tutorial](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/serialization)
 - [Database routing](../databases/database-routing.md)

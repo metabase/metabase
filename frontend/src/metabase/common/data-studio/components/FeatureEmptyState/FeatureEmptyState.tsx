@@ -5,7 +5,7 @@ import type { IconName } from "metabase-types/api";
 
 import { FeatureCard } from "./FeatureCard";
 
-interface FeatureEmptyStateFeature {
+export interface FeatureEmptyStateFeature {
   icon: IconName;
   title: string;
   description: string;

@@ -56,12 +56,12 @@
                :when (= display_name (humanization/name->human-readable-name lower-name))]
            {:id id :display_name (name->display-name lower-name)}))))
 
-(mu/defn unarchived-models-for-table
-  "The query-relevant columns of the unarchived model Cards of the Table with `table-id`."
+(mu/defn unarchived-uploadable-cards-for-table
+  "The query-relevant columns of the unarchived model and question Cards of the Table with `table-id`."
   [table-id :- ::lib.schema.id/table]
   (t2/select (queries.card-schema/selection)
              :table_id table-id
-             :type     :model
+             :type     [:in [:model :question]]
              :archived false))
 
 (mu/defn unarchived-card-ids-for-table

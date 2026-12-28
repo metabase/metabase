@@ -13,7 +13,7 @@ Every command on this page takes the [output](start.md#output-flags), [profile](
 
 Agent skills:
 
-- `mb skills get core`: native-SQL snippets and body input
+- `mb skills get native-sql`: include a snippet in a native query
 
 A native query includes a snippet by name, as `{% raw %}{{snippet: Name}}{% endraw %}`.
 

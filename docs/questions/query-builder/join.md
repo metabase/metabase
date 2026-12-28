@@ -87,6 +87,8 @@ Take a look at our [list of expressions](./expressions-list.md).
 
 ## Further reading
 
+- [Query builder](./editor.md)
+- [Table metadata editing](../../data-modeling/metadata/metadata-editing.md)
 - [Joins in Metabase][join]
 - [Types of joins][join-types]
 
