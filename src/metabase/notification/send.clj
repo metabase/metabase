@@ -471,7 +471,8 @@
   (BlockingQueue. (ArrayBlockingQueue. default-blocking-queue-size)))
 
 (defn- queue-notification!
-  "Put `notification` in `queue`, with the log context and the current task run in its metadata."
+  "Put `notification` in `queue`, with the log context and the current task run in its metadata.
+  Returns whether it replaced one that was in the queue."
   [queue notification]
   (let [tagged   (-> notification
                      log/with-context-meta
@@ -488,7 +489,8 @@
       (try
         (task-history/end-run-work! replaced)
         (catch Throwable e
-          (log/warn e "Could not end the task run work of a replaced notification"))))))
+          (log/warn e "Could not end the task run work of a replaced notification"))))
+    (some? replaced)))
 
 (defn- remaining-drain-nanos [end]
   (max 0 (unchecked-subtract (long end) (System/nanoTime))))
@@ -497,20 +499,23 @@
   (when-let [end @deadline]
     (zero? (remaining-drain-nanos end))))
 
-(defn- run-notification-worker! [queue deadline discarded]
+(defn- run-notification-worker! [queue deadline discarded unfinished]
   (while (and (not (Thread/interrupted))
               (not (drain-expired? deadline))
               (or (nil? @deadline) (pos? (queue-size queue))))
     (try
       (when-let [notification (take-notification-with-timeout! queue 1000)]
-        (if (drain-expired? deadline)
-          (do
-            (swap! discarded inc)
-            ;; A blocked take can return after shutdown has already reported the queue size.
-            (log/warnf "Discarding notification %s taken after the shutdown deadline" (:id notification)))
-          (log/with-restored-context-from-meta notification
-            (task-history/with-restored-run-id notification
-              (send-notification-sync! notification)))))
+        (try
+          (if (drain-expired? deadline)
+            (do
+              (swap! discarded inc)
+              ;; A blocked take can return after shutdown has already reported the queue size.
+              (log/warnf "Discarding notification %s taken after the shutdown deadline" (:id notification)))
+            (log/with-restored-context-from-meta notification
+              (task-history/with-restored-run-id notification
+                (send-notification-sync! notification))))
+          (finally
+            (swap! unfinished dec))))
       (catch InterruptedException e
         (log/warn "Notification worker interrupted, shutting down")
         (throw e))
@@ -555,14 +560,18 @@
   `:close-fn` refuses new work and sets the shared drain deadline in [[System/nanoTime]] units.
   Call `:shutdown-fn` after `:close-fn` to wait until the deadline.
   It returns true if the workers stop and drain the queue.
-  It interrupts any remaining workers if the wait expires or is interrupted."
+  It interrupts any remaining workers if the wait expires or is interrupted.
+
+  `:idle?-fn` returns whether everything queued so far has been sent, or has failed to."
   [pool-size queue]
   (let [^ThreadPoolExecutor executor (Executors/newFixedThreadPool
                                       pool-size
                                       (u/thread-factory "send-notification-thread-pool-%d" :daemon? false))
         deadline      (atom nil)
         discarded     (atom 0)
-        start-worker! #(.submit executor ^Callable (fn [] (run-notification-worker! queue deadline discarded)))
+        ;; how many are in the queue or being sent
+        unfinished    (atom 0)
+        start-worker! #(.submit executor ^Callable (fn [] (run-notification-worker! queue deadline discarded unfinished)))
         close!        (fn [end]
                         (compare-and-set! deadline nil end)
                         (.shutdown executor))]
@@ -578,8 +587,17 @@
                         (dotimes [_ (- pool-size (.getActiveCount executor))]
                           (log/debug "Starting a replacement notification worker")
                           (start-worker!))
-                        (queue-notification! queue notification)
+                        ;; counted first, since a worker can finish it before the call returns
+                        (swap! unfinished inc)
+                        (when (try
+                                (queue-notification! queue notification)
+                                (catch Throwable e
+                                  (swap! unfinished dec)
+                                  (throw e)))
+                          ;; the one it replaced will never run
+                          (swap! unfinished dec))
                         ::ok)))
+     :idle?-fn    #(zero? @unfinished)
      :close-fn    close!
      :shutdown-fn #(await-drain! executor queue deadline discarded)}))
 
@@ -658,6 +676,17 @@
     (catch Exception e
       (log/error e "Could not create a notification dispatcher")
       nil)))
+
+(defn await-idle
+  "Wait up to `timeout-ms` for every queued notification to be sent, and return whether they were.
+  The dispatchers go on running."
+  [timeout-ms]
+  (let [dispatchers (u/keepv #(when (realized? %) (realize-dispatcher %))
+                             [dedup-priority-dispatcher simple-blocking-dispatcher])]
+    (boolean (u/poll {:thunk       (fn [] (every? #((:idle?-fn %)) dispatchers))
+                      :done?       true?
+                      :timeout-ms  timeout-ms
+                      :interval-ms 10}))))
 
 (defn shutdown!
   "Stop both notification dispatchers, letting each send what it has queued.

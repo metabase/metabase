@@ -16,6 +16,8 @@
    [grouper.core :as grouper]
    [metabase.app-db.core :as mdb]
    [metabase.batch-processing.settings :as batch-processing.settings]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.parameters.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -130,6 +132,10 @@
     [:timestamp (ms/InstanceOfClass java.time.temporal.Temporal)]]
    [:fn satisfies-cache-backend?]])
 
+;; what [[start!]] has started and [[shutdown!]] has not stopped
+(def ^:private groupers-component
+  (system/mutable-component-handle ::groupers (constantly #{})))
+
 (mu/defn start! :- ::grouper-wrapper
   "Wrapper around [[grouper/start!]]."
   [f :- ::fn-or-var
@@ -140,12 +146,14 @@
   (let [f*      (fn [items]
                   (doseq [[scope scoped-items] (group-by ::scope (remove #{flush-sentinel} items))]
                     (mdb/do-with-worktree-scope scope #(f (mapv ::object scoped-items)))))
-        grouper (apply grouper/start! f* options)]
-    {:f f, :grouper grouper}))
+        wrapper {:f f, :grouper (apply grouper/start! f* options)}]
+    (mc/swap! groupers-component conj wrapper)
+    wrapper))
 
 (mu/defn shutdown!
   "Wrapper around [[grouper/shutdown!]]."
   [grouper :- ::grouper-wrapper]
+  (mc/swap! groupers-component disj grouper)
   (grouper/shutdown! (:grouper grouper)))
 
 (mu/defn flush!
@@ -160,6 +168,11 @@
     (.wakeUp ^Grouper grouper)
     @result
     nil))
+
+(defn flush-all!
+  "[[flush!]] everything that was started and not shut down."
+  []
+  (run! flush! @groupers-component))
 
 (mu/defn submit!
   "A wrapper of [[grouper.core/submit!]] that returns nil instead of a promise.

@@ -28,6 +28,7 @@
  [metabase.notification.seed
   seed-notification!]
  [metabase.notification.send
+  await-idle
   send-notification!
   shutdown!])
 

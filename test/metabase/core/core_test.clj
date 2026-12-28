@@ -5,7 +5,10 @@
    [metabase.config.core :as config]
    [metabase.core.core :as core]
    [metabase.global-system.system :as global-system]
+   [metabase.mq.core :as mq]
+   [metabase.notification.core :as notification]
    [metabase.sample-data.impl :as sample-data.impl]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.sync.core :as sync]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -110,6 +113,35 @@
                                   task/standby-scheduler!          #(reset! standby? true)]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"refused" (core/suspend!)))
         (is (false? @standby?))))))
+
+(deftest suspend-refused-while-work-is-unfinished-test
+  (testing "a suspend throws, and leaves everything running, when work is not finished in time"
+    (doseq [[what unfinished] {"scheduled jobs"          #'task/await-running-jobs
+                               "sending notifications"   #'notification/await-idle
+                               "handling queued messages" #'mq/await-idle
+                               "updating the search index" #'search.ingestion/await-pending-updates!}]
+      (testing what
+        (let [calls (atom [])]
+          (mt/with-dynamic-fn-redefs [global-system/check-can-suspend! (constantly nil)
+                                      global-system/suspend!           (fn [_] (swap! calls conj :suspend))
+                                      task/standby-scheduler!          #(swap! calls conj :standby)
+                                      task/start-scheduler!            #(swap! calls conj :start)
+                                      task/await-running-jobs          (constantly (not= unfinished #'task/await-running-jobs))
+                                      notification/await-idle          (constantly (not= unfinished #'notification/await-idle))
+                                      mq/await-idle                    (constantly (not= unfinished #'mq/await-idle))
+                                      search.ingestion/await-pending-updates!
+                                      (constantly (not= unfinished #'search.ingestion/await-pending-updates!))]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo (re-pattern (str what " did not finish"))
+                                  (core/suspend!)))
+            (is (= [:standby :start] @calls))))))))
+
+(deftest shutdown-while-suspended-test
+  (testing "a shutdown of a suspended Metabase runs no steps, since they need what the suspend stopped"
+    (let [ran (atom [])]
+      (mt/with-dynamic-fn-redefs [global-system/suspended? (constantly true)
+                                  core/shutdown-steps      (constantly [["step" #(swap! ran conj :step)]])]
+        (#'core/destroy!)
+        (is (= [] @ran))))))
 
 (deftest reconcile-sample-database-keeps-deleted-database-deleted-test
   (testing "On an existing install with no sample database the bundled one is not added back"

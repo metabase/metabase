@@ -29,8 +29,12 @@
   (reply! :ready)
   (doseq [line (line-seq (java.io.BufferedReader. *in*))]
     (reply! (try
-              (run-command! (edn/read-string line))
-              :ok
+              (let [command (edn/read-string line)]
+                (if (= [:pid] command)
+                  {:pid (.pid (java.lang.ProcessHandle/current))}
+                  (do
+                    (run-command! command)
+                    :ok)))
               (catch Throwable e
                 {:error (ex-message e), :cause (some-> (ex-cause e) ex-message)}))))
   ;; the test closes this process's input when it is done, or by exiting itself

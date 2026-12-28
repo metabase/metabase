@@ -256,9 +256,10 @@
 (defn- connection-pool-spec
   "Like [[connection-pool/connection-pool-spec]] but also handles situations when the unpooled spec is a `:datasource`."
   [{:keys [^DataSource datasource], :as spec} pool-properties]
-  (if datasource
-    {:datasource (DataSources/pooledDataSource datasource (driver-api/map->properties pool-properties))}
-    (driver-api/connection-pool-spec spec pool-properties)))
+  (update (if datasource
+            {:datasource (DataSources/pooledDataSource datasource (driver-api/map->properties pool-properties))}
+            (driver-api/connection-pool-spec spec pool-properties))
+          :datasource u.connection/track-connections!))
 
 (defn ^:private default-ssh-tunnel-target-port [driver]
   (let [conn-props (driver.u/collect-all-props-by-name (driver/connection-properties driver))
@@ -299,19 +300,31 @@
 
 (declare new-swapped-pools-cache)
 
+(def ^:private close-timeout-ms 10000)
+
 (defn- close-all-pools!
-  "Destroy every pool in the pools state `state`, as the global system halts.
+  "Destroy every pool in the pools state `state`, as the global system halts or is suspended.
+  A suspend also waits up to ten seconds for the connections of each to close, and counts a pool that has some left as
+  one that failed to close.
   The swapped pools go first, through their cache's removal listener, which logs a failed close and goes on.
   A canonical pool that fails to close does not stop the rest.
   Once all have been tried, throws an ex-info whose `:failures` holds each database id with its exception, and whose
   cause is the first failure, with the others attached to it as suppressed exceptions."
   [{:keys [pools ^Cache swapped]}]
-  ;; [[system/stop!]] calls this without the slot lock, which the removal listener takes as it closes each pool
-  (when swapped
-    (.invalidateAll swapped)
-    (.cleanUp swapped))
-  (let [failures (u/run-each! (for [[[database-id _connection-type] pool-spec] pools]
-                                [database-id #(destroy-pool! database-id pool-spec)]))]
+  (let [all-pools (vec (for [[[database-id] pool-spec] (concat pools (some-> swapped .asMap))]
+                         [database-id pool-spec]))
+        ;; [[system/stop!]] calls this without the slot lock, which the removal listener takes as it closes each pool
+        _         (when swapped
+                    (.invalidateAll swapped)
+                    (.cleanUp swapped))
+        failures  (u/run-each!
+                   (concat
+                    (for [[[database-id _connection-type] pool-spec] pools]
+                      [database-id #(destroy-pool! database-id pool-spec)])
+                    (when (system/suspended?)
+                      (for [[database-id {:keys [datasource]}] all-pools
+                            :when (instance? PooledDataSource datasource)]
+                        [database-id #(u.connection/await-connections-closed! datasource close-timeout-ms)]))))]
     (when (seq failures)
       (let [cause (second (first failures))]
         ;; so a log of the one exception shows every failure's stack trace; the cause itself is skipped, since two

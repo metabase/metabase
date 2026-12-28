@@ -4,6 +4,7 @@
    [metabase.mq.listener :as listener]
    [metabase.mq.publish-buffer :as publish-buffer]
    [metabase.mq.queue.backend :as q.backend]
+   [metabase.mq.queue.concurrency :as q.concurrency]
    [metabase.mq.queue.memory :as q.memory]
    [metabase.mq.queue.polling :as q.polling]
    [metabase.mq.queue.quartz :as q.quartz]
@@ -13,6 +14,7 @@
    [metabase.mq.task.queue-reaper]
    [metabase.startup.core :as startup]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (def ^:private queue-backends
@@ -87,6 +89,21 @@
    (when owns-worker-pool? (q.polling/shutdown-worker-pool!))
    (reset! listener/*listeners* {})
    (alter-var-root #'q.backend/*backend* (constantly prev-queue-be))))
+
+(defn await-idle
+  "Publish every message still buffered, then wait up to `timeout-ms` for this process to finish the messages that only
+  it has, and return whether it did. Those are the ones being handled, and with the in-memory backend also the queued
+  ones. Any other backend keeps queued messages outside the process."
+  [timeout-ms]
+  (publish-buffer/flush-now!)
+  (let [backend q.backend/*backend*
+        memory? (and backend (= q.memory/backend-id (q.backend/backend-id backend)))]
+    (boolean (u/poll {:thunk       #(and (empty? @q.concurrency/*in-flight*)
+                                         (or (not memory?)
+                                             (every? (comp zero? :count) (q.backend/queue-depths backend))))
+                      :done?       true?
+                      :timeout-ms  timeout-ms
+                      :interval-ms 10}))))
 
 (defn- resolve-queue-be []
   (let [queue-be (or (some->> (mq.settings/queue-backend) (keyword "queue.backend"))

@@ -400,6 +400,11 @@
   (check-not-in-start "suspend")
   (check-not-halted @admissions))
 
+(defn suspended?
+  "Whether a [[suspend!]] has begun, and no [[resume!]] since."
+  []
+  (= :suspended (:closed @admissions)))
+
 (defn- close-admission!
   "Refuse every later start, because the system is `reason`, either `:halted` or `:suspended`.
    Throws if it is to be suspended and has halted."
@@ -546,11 +551,11 @@
   ([]
    (resume! {}))
   ([settings]
-   (when-not (= :suspended (:closed @admissions))
+   (when-not (suspended?)
      (throw (ex-info "The system is not suspended" {})))
    (when-let [unread (seq (remove (into #{} (comp (filter (comp :resume :opts)) (map :key))
-                                         (:entries @suspended))
-                                   (keys settings)))]
+                                        (:entries @suspended))
+                                  (keys settings)))]
      (let [ks (vec (sort-by str unread))]
        (throw (ex-info (str "No suspended component takes these settings: " (pr-str ks)) {:components ks}))))
    (reopen!)
