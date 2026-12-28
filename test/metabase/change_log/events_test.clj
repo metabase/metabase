@@ -455,6 +455,7 @@
     :model/QueryTable
     :model/RecentViews
     :model/RemoteSyncObject
+    :model/RemoteSyncTableRemapping
     :model/RemoteSyncTask
     :model/RemoteSyncWorktree
     :model/RemoteSyncWorktreeUser

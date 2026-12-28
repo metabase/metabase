@@ -250,3 +250,33 @@
   [user-id     :- ms/PositiveInt
    worktree-id :- ms/PositiveInt]
   (t2/insert! :model/RemoteSyncWorktreeUser {:user_id user-id :worktree_id worktree-id}))
+
+(mu/defn- table-name-clause :- [:sequential :any]
+  "A HoneySQL condition on RemoteSyncTableRemapping: the table whose schema is in `schema-column` and whose name is in
+  `name-column` is one of `table-names`."
+  [schema-column :- :keyword
+   name-column   :- :keyword
+   table-names   :- [:sequential ::remote-sync.schema/table-name]]
+  (into [:or]
+        (map (fn [{database-id :database_id, :keys [schema], table-name :name}]
+               [:and [:= :database_id database-id] [:= schema-column schema] [:= name-column table-name]]))
+        table-names))
+
+(mu/defn table-remapping-of-original-exists? :- :boolean
+  "Whether one of the tables `table-names` is the original of a RemoteSyncTableRemapping of the current worktree."
+  [table-names :- [:sequential ::remote-sync.schema/table-name]]
+  (boolean
+   (some (fn [table-names]
+           (t2/exists? :model/RemoteSyncTableRemapping
+                       {:where (table-name-clause :from_schema :from_table_name table-names)}))
+         (mdb/select-partitions table-names))))
+
+(mu/defn table-remapping-of-replacement-exists? :- :boolean
+  "Whether one of the tables `table-names` is the replacement of a RemoteSyncTableRemapping of any worktree."
+  [table-names :- [:sequential ::remote-sync.schema/table-name]]
+  (boolean
+   (some (fn [table-names]
+           (mdb/with-all-worktrees-scope
+             (t2/exists? :model/RemoteSyncTableRemapping
+                         {:where (table-name-clause :to_schema :to_table_name table-names)})))
+         (mdb/select-partitions table-names))))

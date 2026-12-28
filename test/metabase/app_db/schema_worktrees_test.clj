@@ -140,10 +140,12 @@
 (def ^:private unique-key-allowlist
   "A map from each table with `worktree_id` that has unique keys leaving it out to those keys, as sets of lower-cased
   column names. Add a key only when its rows are unique across every worktree."
-  {;; A user has one checkout, whichever worktree it is in.
-   "remote_sync_worktree_user" #{#{"user_id"}}
+  {;; A replacement table in a warehouse belongs to one worktree.
+   "remote_sync_table_remapping" #{#{"database_id" "to_schema" "to_table_name"}}
+   ;; A user has one checkout, whichever worktree it is in.
+   "remote_sync_worktree_user"   #{#{"user_id"}}
    ;; A search index is a table of its own, whose name is unique in the schema.
-   "search_index_metadata"     #{#{"index_name"}}})
+   "search_index_metadata"       #{#{"index_name"}}})
 
 (defn- primary-key
   "The column set of the primary key of `table`."
