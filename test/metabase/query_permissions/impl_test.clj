@@ -368,10 +368,15 @@
                   :table-query-ids #{(meta/id :orders) (meta/id :products)}}
                  (query-perms/query->source-ids query))))))))
 
+(defn- ids
+  "A query that returns the IDs of the Table with `table-key`."
+  [table-key]
+  (lib/with-fields (lib/query meta/metadata-provider (meta/table-metadata table-key))
+    [(lib/ref (meta/field-metadata table-key :id))]))
+
 (deftest ^:parallel query->source-ids-card-with-ctes-test
   (testing "a table that a source Card reads in a CTE is one that the Card reads, not the user (QUE-1512)"
     (let [table  #(lib/query meta/metadata-provider (meta/table-metadata %))
-          id     #(lib/with-fields (table %) [(lib/ref (meta/field-metadata % :id))])
           native (native-orders-query)]
       (doseq [[label card-query expected]
               [["a table"         (lib/wrap-as-cte (table :orders) "a")
@@ -380,7 +385,7 @@
                                                              (lib/join-clause (table :products) [(lib/= 1 1)]))
                                                    "a")
                 {:table-ids #{(meta/id :orders) (meta/id :products)}}]
-               ["a set-operation" (lib/wrap-as-cte (lib/union-all [(id :orders) (id :products)]) "a")
+               ["a set-operation" (lib/wrap-as-cte (lib/union-all [(ids :orders) (ids :products)]) "a")
                 {:table-ids #{(meta/id :orders) (meta/id :products)}}]
                ["a native query"  (lib/wrap-as-cte native "a") {}]]]
         (testing (str "when the CTE reads " label)
@@ -390,11 +395,9 @@
                    (query-perms/query->source-ids (fetch-source-query/resolve-source-cards query))))))))))
 
 (deftest ^:parallel query->source-ids-sandbox-with-ctes-test
-  (let [id              #(lib/with-fields (lib/query meta/metadata-provider (meta/table-metadata %))
-                           [(lib/ref (meta/field-metadata % :id))])
-        first-in-cte    (into [:ctes 0 :query] first-stage)
+  (let [first-in-cte    (into [:ctes 0 :query] first-stage)
         ;; A query of ORDERS, whose sandbox reads PRODUCTS in a CTE.
-        sandboxed-query (-> (lib/wrap-as-cte (id :products) "a")
+        sandboxed-query (-> (lib/wrap-as-cte (ids :products) "a")
                             (sandboxed first-stage (meta/id :orders))
                             (sandboxed first-in-cte (meta/id :orders))
                             lib/append-stage)]
@@ -404,9 +407,9 @@
               :table-query-ids #{(meta/id :orders)}}
              (query-perms/query->source-ids sandboxed-query))))
     (testing "the user needs query permissions for a table that a sandbox reads in a CTE if their query reads it too"
-      (doseq [[label query] {"in a join" (lib/join sandboxed-query (lib/join-clause (id :products) [(lib/= 1 1)]))
+      (doseq [[label query] {"in a join" (lib/join sandboxed-query (lib/join-clause (ids :products) [(lib/= 1 1)]))
                              "in a CTE"  (update sandboxed-query :ctes into
-                                                 (lib/ctes (lib/wrap-as-cte (id :products) "b")))}]
+                                                 (lib/ctes (lib/wrap-as-cte (ids :products) "b")))}]
         (testing label
           (is (= {:table-ids       #{(meta/id :orders) (meta/id :products)}
                   :table-query-ids #{(meta/id :orders) (meta/id :products)}}
@@ -418,13 +421,13 @@
     (testing "the user needs query permissions for a sandboxed table that they read in a CTE of their own"
       (is (= {:table-ids       #{(meta/id :products)}
               :table-query-ids #{(meta/id :products)}}
-             (query-perms/query->source-ids (-> (lib/wrap-as-cte (lib/append-stage (id :products)) "a")
+             (query-perms/query->source-ids (-> (lib/wrap-as-cte (lib/append-stage (ids :products)) "a")
                                                 (sandboxed first-in-cte (meta/id :products)))))))
     (let [branch #(into [:ctes 0 :query :set-operation :branches %] first-stage)]
       (testing "the user needs no query permissions if a card reads a table whose sandbox has a set operation in a CTE"
         (is (= {:table-ids #{(meta/id :orders) (meta/id :products) (meta/id :people)}
                 :card-ids  #{1}}
-               (query-perms/query->source-ids (-> (lib/wrap-as-cte (lib/union-all [(id :products) (id :people)]) "a")
+               (query-perms/query->source-ids (-> (lib/wrap-as-cte (lib/union-all [(ids :products) (ids :people)]) "a")
                                                   (sandboxed first-stage (meta/id :orders))
                                                   (sandboxed (branch 0) (meta/id :orders))
                                                   (sandboxed (branch 1) (meta/id :orders))
@@ -433,7 +436,7 @@
       (testing "the user needs query permissions for every table, sandboxed or not, that a union in their CTE reads"
         (is (= {:table-ids       #{(meta/id :products) (meta/id :people)}
                 :table-query-ids #{(meta/id :products) (meta/id :people)}}
-               (query-perms/query->source-ids (-> (lib/union-all [(lib/append-stage (id :products)) (id :people)])
+               (query-perms/query->source-ids (-> (lib/union-all [(lib/append-stage (ids :products)) (ids :people)])
                                                   (lib/wrap-as-cte "a")
                                                   (sandboxed (branch 0) (meta/id :products))))))))))
 

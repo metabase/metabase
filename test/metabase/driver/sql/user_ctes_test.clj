@@ -389,9 +389,8 @@
                  ["in a CTE named like the card's"     (lib/wrap-as-cte card "a")                        [1 2 3]]
                  (let [query (join-on-id (lib/wrap-as-cte (venue-ids mp 3) "a") card)]
                    ["joined to a CTE named like the card's" query                                        [1 2]])
-                 (let [query (-> [card card (venue-ids mp 3)] lib/union-all (lib/wrap-as-cte "u"))
-                       ids [1 1 1 2 2 2 3 3]]
-                   ["in branches of a set-operation"     query                                           ids])]]
+                 (let [query (-> [card card (venue-ids mp 3)] lib/union-all (lib/wrap-as-cte "u"))]
+                   ["in branches of a set-operation"     query                             [1 1 1 2 2 2 3 3]])]]
           (testing label
             (is (= expected (ids query)))))
         (testing "a card can be joined to a query that has the card's CTE with another body"

@@ -286,7 +286,14 @@
     (testing "a reference to a CTE declared outside of the refreshed stages does not change"
       (let [stages (:stages query)]
         (is (= (map :source-cte stages)
-               (map :source-cte (lib.util/fresh-uuids-preserving-refs stages))))))))
+               (map :source-cte (lib.util/fresh-uuids-preserving-refs stages))))))
+    (testing "an aggregation ref in a stage that reads a CTE changes to the new uuid of the aggregation"
+      (let [query                          (lib/aggregate query (lib/count))
+            query                          (lib/order-by query (lib/aggregation-ref query 0))
+            {:keys [aggregation order-by]} (first (:stages (lib.util/fresh-uuids-preserving-refs query)))
+            [[_count {ag-uuid :lib/uuid}]] aggregation
+            [[_asc _opts [_ag _ag-opts ref-uuid]]] order-by]
+        (is (= ag-uuid ref-uuid))))))
 
 (def ^:private single-stage-query
   (lib.tu/venues-query))

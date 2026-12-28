@@ -139,11 +139,12 @@
                (query-like-source-ids join upstream-source-card-id upstream-in-sandbox?))))))
 
 (defn- declared-by-sandbox?
-  "Whether `cte-body` is the body of a CTE that the query of a Sandbox declares. When the user reads a sandboxed Table
-  in a CTE of their own, the last stage of its body is the user's."
+  "Whether `cte-body` is the body of a CTE that the query of a Sandbox declares, not one that the user declares."
   [cte-body]
   (if-let [branch (first (get-in cte-body [:set-operation :branches]))]
     (recur branch)
+    ;; Sandboxing marks every stage of a CTE of the Sandbox. When the user reads a sandboxed Table in a CTE of their
+    ;; own, the last stage is still theirs, and not marked.
     (some? (:query-permissions/sandboxed-table (last (:stages cte-body))))))
 
 (defn- query-like-source-ids
@@ -153,7 +154,7 @@
          (stages-source-ids (:stages query-like) parent-source-card-id in-sandbox?)
          (concat
           (for [cte (:ctes query-like)]
-            ;; The stages that replaced a read of the sandboxed Table tell whether the user queries that Table.
+            ;; A CTE that a Sandbox declares reads its Tables for the Sandbox, not for the user.
             (query-like-source-ids (:query cte)
                                    parent-source-card-id
                                    (or in-sandbox? (declared-by-sandbox? (:query cte)))))

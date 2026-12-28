@@ -374,6 +374,17 @@
                             :attributes {"cat" "50"}}
             (is (= 10 (count (mt/rows (qp/process-query (venues-query))))))))))))
 
+(defn- venues-joining-categories-in-cte
+  "A query that reads VENUES and joins CATEGORIES in the body of a CTE."
+  []
+  (let [mp    (mt/metadata-provider)
+        field #(lib.metadata/field mp (mt/id %1 %2))]
+    (-> (venues-query)
+        (lib/join (lib/join-clause (lib.metadata/table mp (mt/id :categories))
+                                   [(lib/= (field :venues :category_id) (field :categories :id))]
+                                   :inner-join))
+        (lib/wrap-as-cte "a"))))
+
 (deftest sandbox-with-cte-on-table-without-query-permissions-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :left-join], :+parent :sql})
     (testing "a sandbox reads a table in a CTE, and the user has no permissions to query that table"
@@ -383,7 +394,10 @@
             (testing "the user can query the sandboxed table"
               (is (= 100 (count (mt/rows (qp/process-query (venues-query)))))))
             (testing "the user's own query can't read the other table"
-              (doseq [[label query] (update-keys (venues-joining-categories-cte) #(str "in a CTE declared in " %))]
+              (doseq [[label query] (assoc (update-keys (venues-joining-categories-cte)
+                                                        #(str "in a CTE declared in " %))
+                                           "in a join in a CTE that reads the sandboxed table"
+                                           (venues-joining-categories-in-cte))]
                 (testing label
                   (is (thrown-with-msg?
                        clojure.lang.ExceptionInfo

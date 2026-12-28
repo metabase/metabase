@@ -453,12 +453,16 @@
       (is (= query
              (resolve-source-cards (assoc query :qp/source-card-id 1)))))))
 
+(defn- with-cards
+  "A metadata provider with a Card for each of `queries`, with IDs from 1."
+  [queries]
+  (lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider queries))
+
 (defn- cards-with-ctes
   "A metadata provider with Card 1, which reads a chain of CTEs, and Card 2, which reads Card 1 in a CTE."
   []
-  (let [with-cards #(lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider %)
-        card-1     (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "b"])
-        mp         (with-cards [card-1])]
+  (let [card-1 (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "b"])
+        mp     (with-cards [card-1])]
     (with-cards [card-1 (lib/wrap-as-cte (lib/query mp (lib.metadata/card mp 1)) "c")])))
 
 (deftest ^:parallel card-with-ctes-test
@@ -486,9 +490,8 @@
 
 (deftest ^:parallel circular-dependency-in-cte-test
   (testing "A Card that reads itself in the body of a CTE is a circular dependency"
-    (let [with-cards #(lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider %)
-          mp         (with-cards [(lib.tu/venues-query)])
-          mp         (with-cards [(lib/wrap-as-cte (lib/query mp (lib.metadata/card mp 1)) "a")])]
+    (let [mp (with-cards [(lib.tu/venues-query)])
+          mp (with-cards [(lib/wrap-as-cte (lib/query mp (lib.metadata/card mp 1)) "a")])]
       (is (thrown-with-msg?
            clojure.lang.ExceptionInfo
            #"Circular dependency between \"Card 1\" and \"Card 1\""
