@@ -101,7 +101,7 @@ const NARRATION: SSEEvent[] = [
   { type: "text-end", id: "narration" },
 ];
 
-const NARRATION_THEN_NOTICE_RESPONSE: SSEEvent[] = [
+const NARRATION_THEN_FAILED_SEARCH_RESPONSE: SSEEvent[] = [
   ...NARRATION,
   {
     type: "tool-input-available",
@@ -114,9 +114,33 @@ const NARRATION_THEN_NOTICE_RESPONSE: SSEEvent[] = [
     toolCallId: "search-1",
     errorText: "Search failed",
   },
+];
+
+const NOTICE: SSEEvent[] = [
   { type: "text-start", id: "notice" },
   { type: "text-delta", id: "notice", delta: "I stopped." },
   { type: "text-end", id: "notice" },
+];
+
+const NARRATION_THEN_NOTICE_RESPONSE: SSEEvent[] = [
+  ...NARRATION_THEN_FAILED_SEARCH_RESPONSE,
+  ...NOTICE,
+];
+
+const FAILED_CLARIFICATION_RESPONSE: SSEEvent[] = [
+  ...NARRATION,
+  {
+    type: "tool-input-available",
+    toolCallId: "clarify-1",
+    toolName: "ask_for_sql_clarification",
+    input: {},
+  },
+  {
+    type: "tool-output-error",
+    toolCallId: "clarify-1",
+    errorText: "Missing question",
+  },
+  ...NOTICE,
 ];
 
 const CLARIFICATION_RESPONSE: SSEEvent[] = [
@@ -581,6 +605,31 @@ describe("useInlineSQLPrompt", () => {
         within(prompt).getByTestId("metabot-inline-sql-error"),
       ).toHaveTextContent(/^Which date column\?$/),
     );
+  });
+
+  it("shows the closing text when the clarification call fails", async () => {
+    mockAgentEndpoint({ events: FAILED_CLARIFICATION_RESPONSE });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+
+    await waitFor(() =>
+      expect(
+        within(prompt).getByTestId("metabot-inline-sql-error"),
+      ).toHaveTextContent(/^I stopped\.$/),
+    );
+  });
+
+  it("shows the generic error when no text follows the last tool call", async () => {
+    mockAgentEndpoint({ events: NARRATION_THEN_FAILED_SEARCH_RESPONSE });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+
+    expect(await within(prompt).findByText(GENERIC_ERROR)).toBeInTheDocument();
+    expect(
+      within(prompt).queryByText(/I'll look up the tables/),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the generic error when the stream fails after partial text", async () => {
