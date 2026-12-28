@@ -1,5 +1,7 @@
 import { getter } from "metabase/utils/scripts-sandbox/distortions-blocked-apis";
 
+import { HTML_ELEMENT_CLASSES } from "./html-element-classes";
+
 type NativeFunction = (...args: unknown[]) => unknown;
 
 const PARENT_NODE_GETTER = getter(Node.prototype, "parentNode");
@@ -37,9 +39,7 @@ const NODE_CREATORS = new Set<unknown>([
   Text,
   // the class of a custom element extends one of these, and its constructor gets
   // the element before anything else returns it
-  ...Object.getOwnPropertyNames(window)
-    .filter((name) => /^HTML\w*Element$/.test(name))
-    .map((name): unknown => Reflect.get(window, name)),
+  ...HTML_ELEMENT_CLASSES,
 ]);
 
 const SURROUND_CONTENTS = Range.prototype.surroundContents;
