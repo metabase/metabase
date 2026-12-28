@@ -3,15 +3,14 @@ import { c } from "ttag";
 import { SourceColorIndicator } from "metabase/common/components/SourceColorIndicator";
 import { FilterPickerBody } from "metabase/common/metrics/components/FilterPicker/FilterPickerBody";
 import { trackMetricsViewerFilterAdded } from "metabase/metrics-viewer/analytics";
+import { FilterPill } from "metabase/querying/filters/components/FilterPill";
 import { getRequiredColumnName } from "metabase/querying/required-filter";
-import { Flex, Popover, UnstyledButton } from "metabase/ui";
+import { Flex, Popover } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type * as LibMetric from "metabase-lib/metric";
 import type { IconName } from "metabase-types/api";
 
 import { MetricsFilterPillMetricPrefix } from "../MetricsFilterPillMetricPrefix";
-
-import S from "./MissingRequiredFilterPillPopover.module.css";
 
 interface MissingRequiredFilterPillPopoverProps {
   definition: LibMetric.MetricDefinition;
@@ -56,21 +55,20 @@ export function MissingRequiredFilterPillPopover({
       onChange={onOpenChange}
     >
       <Popover.Target>
-        <UnstyledButton
-          type="button"
-          className={S.pill}
+        <FilterPill
+          variant="dashed"
           data-testid="metrics-viewer-required-filter-pill"
           onClick={() => onOpenChange(!opened)}
         >
           <SourceColorIndicator colors={colors} fallbackIcon={icon} size={12} />
-          <Flex align="center" gap="xxs">
+          <Flex align="center" gap="xxs" fz="sm">
             <MetricsFilterPillMetricPrefix
               metricName={metricName}
               metricCount={metricCount}
             />
             {c("{0} is a column name").t`${columnName} (required)`}
           </Flex>
-        </UnstyledButton>
+        </FilterPill>
       </Popover.Target>
       <Popover.Dropdown>
         <FilterPickerBody

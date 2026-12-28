@@ -1,8 +1,8 @@
 import { type Ref, forwardRef, useState } from "react";
 import { t } from "ttag";
 
-import { FilterPill } from "metabase/querying/filters/components/FilterPanel/FilterPill";
 import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
+import { FilterPill } from "metabase/querying/filters/components/FilterPill";
 import {
   Button,
   Flex,

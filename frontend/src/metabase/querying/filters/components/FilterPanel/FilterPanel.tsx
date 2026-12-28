@@ -8,14 +8,10 @@ import {
   getRequiredColumnName,
   isLockedRequiredFilter,
 } from "metabase/querying/required-filter";
-import {
-  Flex,
-  Icon,
-  Popover,
-  UnstyledButton,
-  useStablePopoverPosition,
-} from "metabase/ui";
+import { Flex, Icon, Popover, useStablePopoverPosition } from "metabase/ui";
 import * as Lib from "metabase-lib";
+
+import { FilterPill } from "../FilterPill";
 
 import S from "./FilterPanel.module.css";
 import { FilterPanelPopover } from "./FilterPanelPopover";
@@ -122,15 +118,14 @@ function MissingRequiredFilterPopover({
       onChange={setOpened}
     >
       <Popover.Target>
-        <UnstyledButton
-          type="button"
-          className={S.MissingRequiredFilterPill}
+        <FilterPill
+          variant="dashed"
           data-testid="required-filter-pill"
           onClick={() => setOpened(!isOpened)}
         >
           <Icon name="filter" size={12} aria-hidden />
           {c("{0} is a column name").t`${columnName} (required)`}
-        </UnstyledButton>
+        </FilterPill>
       </Popover.Target>
       <Popover.Dropdown p={0} data-testid="filter-picker-dropdown">
         <FilterPickerBody

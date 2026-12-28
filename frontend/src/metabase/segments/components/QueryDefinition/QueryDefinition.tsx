@@ -1,4 +1,4 @@
-import { FilterPill } from "metabase/querying/filters/components/FilterPanel/FilterPill";
+import { FilterPill } from "metabase/querying/filters/components/FilterPill";
 import { useSelector } from "metabase/redux";
 import { Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";

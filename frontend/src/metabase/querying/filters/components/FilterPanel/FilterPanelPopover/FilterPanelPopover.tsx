@@ -7,7 +7,7 @@ import { getTranslatedFilterDisplayName } from "metabase/querying/filters/utils/
 import { Popover, useStablePopoverPosition } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
-import { FilterPill } from "../FilterPill";
+import { FilterPill } from "../../FilterPill";
 
 interface FilterPanelPopoverProps {
   query: Lib.Query;
