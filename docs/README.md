@@ -260,6 +260,10 @@ Metabase's reference documentation.
   - [Metabase application database](./installation-and-operation/configuring-application-database.md)
   - [Migrate to a production application database](./installation-and-operation/migrating-from-h2.md)
   - [Activate Pro/Enterprise features](./installation-and-operation/activating-the-enterprise-edition.md)
+- Guides
+  - [Metabase in production](./administration/guides/metabase-in-production.md)
+  - [Metabase at scale](./administration/guides/metabase-at-scale.md)
+  - [Metabase for data engineers](./administration/guides/data-engineering.md)
 - [Connect data](./databases/start.md)
   - [Connecting a database](./databases/connecting.md)
   - [How Metabase works with your database](./databases/metabase-and-your-db.md)
@@ -395,10 +399,6 @@ Metabase's reference documentation.
   - [Observability with Prometheus](./monitor/observability-with-prometheus.md)
   - [Usage analytics](./monitor/usage-analytics.md)
   - [Usage analytics reference](./monitor/usage-analytics-reference.md)
-- Guides
-  - [Metabase in production](./administration/guides/metabase-in-production.md)
-  - [Metabase at scale](./administration/guides/metabase-at-scale.md)
-  - [Metabase for data engineers](./administration/guides/data-engineering.md)
 
 ### [Developers](./build/start.md)
 

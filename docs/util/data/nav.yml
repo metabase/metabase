@@ -431,6 +431,14 @@ categories:
             url: "installation-and-operation/migrating-from-h2"
           - name: "Activate Pro/Enterprise features"
             url: "installation-and-operation/activating-the-enterprise-edition"
+      - name: "Guides"
+        pages:
+          - name: "Metabase in production"
+            url: "administration/guides/metabase-in-production"
+          - name: "Metabase at scale"
+            url: "administration/guides/metabase-at-scale"
+          - name: "Metabase for data engineers"
+            url: "administration/guides/data-engineering"
       - name: "Connect data"
         url: "databases/start"
         pages:
@@ -713,14 +721,6 @@ categories:
             url: "monitor/usage-analytics-reference"
           - name: "Panopticon"
             url: "https://en.wikipedia.org/wiki/Panopticon"
-      - name: "Guides"
-        pages:
-          - name: "Metabase in production"
-            url: "administration/guides/metabase-in-production"
-          - name: "Metabase at scale"
-            url: "administration/guides/metabase-at-scale"
-          - name: "Metabase for data engineers"
-            url: "administration/guides/data-engineering"
 
   - name: "Developers"
     url: "build/start"
