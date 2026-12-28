@@ -39,6 +39,8 @@ import {
   trackDocumentUnsavedChangesWarningDisplayed,
   trackDocumentUpdated,
 } from "../analytics";
+import type { DocumentDraftState } from "../autosave/autosave-session";
+import { getBackupBody, withNewDraftCardIds } from "../autosave/backup-content";
 import {
   PrefetchQueueProvider,
   usePrefetchQueue,
@@ -46,16 +48,25 @@ import {
 import { PrintContext } from "../contexts/PrintContext";
 import { ScrollContainerProvider } from "../contexts/ScrollContainerContext";
 import {
+  addDraftCards,
   closeSidebar,
+  generateDraftCardId,
   openHistorySidebar,
   resetDocuments,
   setChildTargetId,
   setHasUnsavedChanges,
 } from "../documents.slice";
+import {
+  useDocumentAutosave,
+  useDocumentAutosaveTracking,
+  useRestorableDocumentBackup,
+} from "../hooks/use-document-autosave";
 import { useDocumentEditor } from "../hooks/use-document-editor";
 import { usePrintContextValue } from "../hooks/use-print-context-value";
 import { useSyncCommentsSidebar } from "../hooks/use-sync-comments-sidebar";
 import {
+  getDraftCardOriginalIds,
+  getDraftCards,
   getSelectedEmbedIndex,
   getSelectedQuestionId,
   getSidebarMode,
@@ -118,6 +129,13 @@ export const DocumentPage = () => {
   const documentId =
     paramsDocumentId === "new" ? "new" : extractEntityId(paramsDocumentId);
 
+  const autosave = useDocumentAutosave(documentId);
+  const autosaveSession = autosave?.session;
+  const [isRestoreBackupModalOpen, setIsRestoreBackupModalOpen] =
+    useState(false);
+  const draftCards = useSelector(getDraftCards);
+  const draftCardOriginalIds = useSelector(getDraftCardOriginalIds);
+
   const {
     editorInstance,
     setEditorInstance,
@@ -145,10 +163,80 @@ export const DocumentPage = () => {
     handleQuestionSelect,
   } = useDocumentEditor({
     documentId,
-    onDocumentCreated: trackDocumentCreated,
-    onDocumentUpdated: (document) =>
-      trackDocumentUpdated(document, "standalone"),
+    onDocumentCreated: (document) => {
+      trackDocumentCreated(document);
+      autosaveSession?.discard();
+    },
+    onDocumentUpdated: (document) => {
+      trackDocumentUpdated(document, "standalone");
+      autosaveSession?.discard();
+    },
   });
+
+  const getDraftState = (): DocumentDraftState => {
+    if (!editorInstance || editorInstance.isDestroyed) {
+      return { status: "unavailable" };
+    }
+    if (!canWrite || !hasUnsavedChanges()) {
+      return { status: "clean" };
+    }
+    return {
+      status: "dirty",
+      draft: {
+        title: documentTitle,
+        baseUpdatedAt: documentData?.updated_at ?? null,
+        body: getBackupBody({
+          document: editorInstance.getJSON(),
+          draftCards,
+          draftCardOriginalIds,
+        }),
+      },
+    };
+  };
+
+  const restorableBackup = useRestorableDocumentBackup(
+    autosave,
+    documentId,
+    isNewDocument ? null : documentData?.updated_at,
+  );
+
+  useDocumentAutosaveTracking({
+    session: autosaveSession,
+    editor: editorInstance,
+    getDraftState,
+  });
+
+  const handleTitleChange = useCallback(
+    (title: string) => {
+      setDocumentTitle(title);
+      autosaveSession?.notifyChange();
+    },
+    [autosaveSession, setDocumentTitle],
+  );
+
+  const handleRestoreBackup = () => {
+    setIsRestoreBackupModalOpen(false);
+    if (!autosaveSession || !editorInstance || !restorableBackup) {
+      return;
+    }
+
+    // The backup stays in the store, so that the restored changes are not lost before the user saves them.
+    autosaveSession.adopt(restorableBackup);
+
+    const restored = withNewDraftCardIds(
+      restorableBackup.body,
+      generateDraftCardId,
+    );
+    dispatch(
+      addDraftCards({
+        draftCards: restored.draftCards,
+        draftCardOriginalIds: restored.draftCardOriginalIds,
+      }),
+    );
+    setDocumentTitle(restorableBackup.title);
+    editorInstance.commands.setContent(restored.document);
+    autosaveSession.notifyChange();
+  };
 
   const { data: bookmarks = [] } = useListBookmarksQuery(undefined, {
     skip: isNewDocument,
@@ -170,13 +258,20 @@ export const DocumentPage = () => {
 
   // Reset state when we navigate back to /new
   const resetDocument = useCallback(() => {
+    autosaveSession?.seal();
     setDocumentTitle("");
     setDocumentContent(null);
     dispatch(setHasUnsavedChanges(false));
     editorInstance?.commands.clearContent();
     editorInstance?.commands.focus();
     dispatch(resetDocuments());
-  }, [dispatch, editorInstance, setDocumentContent, setDocumentTitle]);
+  }, [
+    autosaveSession,
+    dispatch,
+    editorInstance,
+    setDocumentContent,
+    setDocumentTitle,
+  ]);
 
   useEffect(() => {
     dispatch(setChildTargetId(paramsChildTargetId));
@@ -258,7 +353,7 @@ export const DocumentPage = () => {
                     canWrite={canWrite ?? false}
                     showSaveButton={showSaveButton ?? false}
                     isBookmarked={isBookmarked}
-                    onTitleChange={setDocumentTitle}
+                    onTitleChange={handleTitleChange}
                     onTitleSubmit={focusEditorBody}
                     onSave={() => {
                       if (isNewDocument) {
@@ -272,6 +367,8 @@ export const DocumentPage = () => {
                     onToggleBookmark={handleToggleBookmark}
                     onArchive={() => handleUpdate({ archived: true })}
                     onShowHistory={handleShowHistory}
+                    canRestoreBackup={restorableBackup !== null}
+                    onRestoreBackup={() => setIsRestoreBackupModalOpen(true)}
                   />
                   <Editor
                     onEditorReady={setEditorInstance}
@@ -381,6 +478,15 @@ export const DocumentPage = () => {
             )}
 
             {sidebarMode === "comments" && <Outlet />}
+
+            <ConfirmModal
+              opened={isRestoreBackupModalOpen && restorableBackup !== null}
+              title={t`Restore edits?`}
+              message={t`This browser has edits to this document that weren't saved. Would you like to restore them? You can continue editing before you save a new version of the document.`}
+              confirmButtonText={t`Restore`}
+              onConfirm={handleRestoreBackup}
+              onClose={() => setIsRestoreBackupModalOpen(false)}
+            />
 
             <LeaveRouteConfirmModal
               // `key` remounts this modal when navigating between different documents or to a new document.

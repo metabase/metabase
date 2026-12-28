@@ -60,6 +60,8 @@ interface DocumentHeaderProps {
   onToggleBookmark: () => void;
   onArchive: () => void;
   onShowHistory: () => void;
+  canRestoreBackup: boolean;
+  onRestoreBackup: () => void;
 }
 
 export const DocumentHeader = ({
@@ -77,6 +79,8 @@ export const DocumentHeader = ({
   onToggleBookmark,
   onArchive,
   onShowHistory,
+  canRestoreBackup,
+  onRestoreBackup,
 }: DocumentHeaderProps) => {
   const { hasComments } = useListCommentsQuery(
     getListCommentsQuery(
@@ -240,6 +244,14 @@ export const DocumentHeader = ({
               >
                 {t`Print Document`}
               </Menu.Item>
+              {canWrite && canRestoreBackup && (
+                <Menu.Item
+                  leftSection={<Icon name="revert" />}
+                  onClick={onRestoreBackup}
+                >
+                  {t`Restore edits`}
+                </Menu.Item>
+              )}
               {!isNewDocument && (
                 <>
                   {isAdmin &&

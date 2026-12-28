@@ -3,6 +3,7 @@ import type { VisualizationSettings } from "metabase-types/api";
 import { createMockCard } from "metabase-types/api/mocks";
 
 import {
+  addDraftCards,
   documentsReducer,
   initialState,
   replaceVizSettings,
@@ -12,6 +13,33 @@ import {
 const DRAFT_CARD_ID = -1;
 
 describe("documents slice", () => {
+  describe("addDraftCards", () => {
+    it("adds draft cards and their original ids to the ones in the state", () => {
+      const restoredCard = createMockCard({ id: -5, name: "Restored" });
+      const initial: DocumentsState = {
+        ...createStateWithDraftCard({ threshold: 42 }),
+        draftCardOriginalIds: { [DRAFT_CARD_ID]: 10 },
+      };
+
+      const state = documentsReducer(
+        initial,
+        addDraftCards({
+          draftCards: { [-5]: restoredCard },
+          draftCardOriginalIds: { [-5]: 20 },
+        }),
+      );
+
+      expect(state.draftCards).toEqual({
+        ...initial.draftCards,
+        [-5]: restoredCard,
+      });
+      expect(state.draftCardOriginalIds).toEqual({
+        [DRAFT_CARD_ID]: 10,
+        [-5]: 20,
+      });
+    });
+  });
+
   describe("updateVizSettings", () => {
     it("merges the payload into the draft card's settings", () => {
       const state = documentsReducer(
