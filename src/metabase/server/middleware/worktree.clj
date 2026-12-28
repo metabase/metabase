@@ -53,5 +53,11 @@
         response              (respond response)
         (= :all worktree-id) (mdb/with-all-worktrees-scope
                                (handler request respond raise))
+        ;; a person in the main app, while other worktrees exist
+        (and api/*current-user-id*
+             (= mdb/default-worktree-id worktree-id)
+             (not-every? :is_default (remote-sync/worktrees)))
+        (mdb/with-main-app-scope
+          (handler request respond raise))
         :else                 (mdb/with-worktree-scope worktree-id
                                 (handler request respond raise))))))

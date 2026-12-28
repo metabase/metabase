@@ -118,14 +118,17 @@
   worktree, which leaves the main app's Fields as they are."
   [field-rows]
   (when-not (mdb/non-default-worktree?)
-    (field/update-fields! field-rows)))
+    ;; on the stored rows: read through the views, a Field already has the values of its settings
+    (mdb/with-default-worktree-scope
+      (field/update-fields! field-rows))))
 
 (defn- write-custom-positions!
   "Set the `custom_position` of each Field in `field-id->position`, outside a remote sync worktree, which leaves the
   main app's Fields as they are."
   [field-id->position]
   (when-not (mdb/non-default-worktree?)
-    (field/set-custom-positions! field-id->position)))
+    (mdb/with-default-worktree-scope
+      (field/set-custom-positions! field-id->position))))
 
 (defn- mirror-onto-fields!
   "Write the columns each of the settings `rows` says a user set onto its Field, in one update."

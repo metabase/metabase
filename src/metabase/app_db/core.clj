@@ -69,12 +69,15 @@
   check-default-worktree
   default-worktree-id
   default-worktree-scope
+  main-app-scope
   do-with-worktree-scope
   with-all-worktrees-scope
   with-default-worktree-scope
+  with-main-app-scope
   with-worktree-scope
   worktree-id
   non-default-worktree?
+  reads-table-views?
   worktree-scope]
  [mdb.jdbc-protocols
   clob->str]

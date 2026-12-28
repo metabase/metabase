@@ -1,0 +1,35 @@
+## In a worktree with a remote_sync_table_remapping row, v_worktree_table leaves out the original table and returns the
+## replacement under the schema and the name of the original. Every other worktree, the default one included, doesn't
+## get the replacement. v_worktree_field returns the fields of the tables that the worktree gets. A remapping does not
+## change the target of a foreign key.
+
+databaseChangeLog:
+  - changeSet:
+      id: t8ds4v
+      author: ranquild
+      comment: Show replacement tables under the names of their originals in v_worktree_table
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v4/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v3/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: f3zq9h
+      author: ranquild
+      comment: Leave the fields of tables that a worktree does not get out of v_worktree_field
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v5/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v4/worktree_field.sql
+            relativeToChangelogFile: true

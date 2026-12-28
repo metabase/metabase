@@ -18,14 +18,25 @@
   1)
 
 (mr/def ::scope
-  "The remote sync worktrees a thread works in: one worktree, the default one or another, or every worktree."
+  "The remote sync worktrees a thread works in: one worktree, the default one or another, or every worktree.
+  `:main-app?` marks the default worktree as a person in the main app sees it (see [[main-app-scope]])."
   [:multi {:dispatch :type}
-   [:worktree [:map {:closed true} [:type [:= :worktree]] [:worktree-id pos-int?]]]
+   [:worktree [:map {:closed true}
+               [:type [:= :worktree]]
+               [:worktree-id pos-int?]
+               [:main-app? {:optional true} :boolean]]]
    [:all      [:map {:closed true} [:type [:= :all]]]]])
 
 (def default-worktree-scope
-  "The [[::scope]] of the default worktree."
+  "The [[::scope]] of the default worktree, with every stored Table and Field."
   {:type :worktree :worktree-id default-worktree-id})
+
+(def main-app-scope
+  "The [[::scope]] of the default worktree without the Tables and Fields that replace others in a worktree: the
+  default worktree read through the views. The worktree middleware binds it for the request of a signed-in person in
+  the main app while another worktree exists. Search, jobs and requests without a user don't run in it, so they still
+  find those Tables."
+  {:type :worktree :worktree-id default-worktree-id :main-app? true})
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *scope*
@@ -46,6 +57,12 @@
   "Whether this thread works in one worktree other than the default one."
   []
   (some-> (worktree-id) (not= default-worktree-id)))
+
+(defn reads-table-views?
+  "Whether the queries of this thread read Tables and Fields through the views: in one worktree other than the default
+  one, and in the [[main-app-scope]]."
+  []
+  (boolean (or (non-default-worktree?) (:main-app? *scope*))))
 
 (defn check-default-worktree
   "Throws a 400 with `message` when this thread works in one worktree other than the default one, for a write that only
@@ -76,6 +93,11 @@
   [& body]
   `(do-with-worktree-scope default-worktree-scope (^:once fn* [] ~@body)))
 
+(defmacro with-main-app-scope
+  "Runs `body` in the [[main-app-scope]]."
+  [& body]
+  `(do-with-worktree-scope main-app-scope (^:once fn* [] ~@body)))
+
 (defmacro with-all-worktrees-scope
   "Runs `body` in every remote sync worktree at once."
   [& body]
@@ -95,8 +117,9 @@
                                 (descendants :hook/worktree-id))))
 
 (def ^:private view-substitutions
-  "The views a query in a worktree other than the default one reads in place of the Table and Field tables, which
-  overlay them with the worktree's user settings."
+  "The views a query reads in place of the Table and Field tables in a worktree other than the default one and in the
+  [[main-app-scope]]. They overlay the tables with the worktree's user settings and its table remappings, and leave
+  out the replacements of other worktrees."
   {:metabase_table :v_worktree_table
    :metabase_field :v_worktree_field})
 
@@ -113,7 +136,7 @@
 
 (mu/defn- worktree-options :- ::funnysql.schema/sandbox.options
   "The options that keep a query to the rows of the worktree with `worktree-id`, reading Tables and Fields through the
-  views that overlay them with its user settings."
+  views."
   [worktree-id :- pos-int?]
   {:table-substitutions view-substitutions
    :row-filters         (row-filters (into (vec @worktree-tables) (vals view-substitutions)) worktree-id)})
@@ -124,7 +147,6 @@
   [query :- ::funnysql.schema/query]
   (let [worktree-id (when @worktree-tables (worktree-id))]
     (cond
-      (nil? worktree-id)                  (if config/is-prod? query (funnysql/sandbox-query (mdb.connection/db-type) query {}))
-      (= default-worktree-id worktree-id) (funnysql/sandbox-query (mdb.connection/db-type) query (main-options))
-      :else                               (funnysql/sandbox-query (mdb.connection/db-type) query
-                                                                  (worktree-options worktree-id)))))
+      (nil? worktree-id)   (if config/is-prod? query (funnysql/sandbox-query (mdb.connection/db-type) query {}))
+      (reads-table-views?) (funnysql/sandbox-query (mdb.connection/db-type) query (worktree-options worktree-id))
+      :else                (funnysql/sandbox-query (mdb.connection/db-type) query (main-options)))))

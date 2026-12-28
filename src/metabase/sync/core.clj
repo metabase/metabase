@@ -8,6 +8,7 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze :as analyze]
    [metabase.sync.analyze.data-sensitivity :as data-sensitivity]
+   [metabase.sync.db :as sync.db]
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.schema :as sync.schema]
    [metabase.sync.sync :as sync.sync]
@@ -18,6 +19,17 @@
    [metabase.util.malli :as mu]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.schema :as warehouses.schema]))
+
+;; A caller in a remote sync worktree has the Table as its worktree shows it, which can be under the schema and name
+;; of another Table. The sync needs the stored rows.
+(defn- stored-tables [tables]
+  (if (mdb/non-default-worktree?)
+    (mdb/with-default-worktree-scope
+      (sync.db/tables (into [] (keep :id) tables)))
+    tables))
+
+(defn- stored-table [table]
+  (or (first (stored-tables [table])) table))
 
 (mu/defn analyze-db!
   "Perform in-depth analysis on the data for all Tables in the Database with `database-id`."
@@ -61,15 +73,17 @@
 (mu/defn update-field-values-for-table!
   "Update the FieldValues for all Fields (as needed) for `table`."
   [table :- ::warehouse-schema.schema/table]
-  (mdb/with-default-worktree-scope
-    (sync.field-values/update-field-values-for-table! table)))
+  (let [table (stored-table table)]
+    (mdb/with-default-worktree-scope
+      (sync.field-values/update-field-values-for-table! table))))
 
 (mu/defn rescan-field-values-for-table!
   "Like [[update-field-values-for-table!]], for a rescan that a user asked for, with
   `{:rescan? true}` as its scan options."
   [table :- ::warehouse-schema.schema/table]
-  (mdb/with-default-worktree-scope
-    (sync.field-values/rescan-field-values-for-table! table)))
+  (let [table (stored-table table)]
+    (mdb/with-default-worktree-scope
+      (sync.field-values/rescan-field-values-for-table! table))))
 
 (mu/defn refingerprint-field!
   "Refingerprint a field, usually after its type changes."
@@ -98,14 +112,16 @@
 (mu/defn sync-table!
   "Perform all the different sync operations synchronously for a given `table`."
   [table :- ::warehouse-schema.schema/table]
-  (mdb/with-default-worktree-scope
-    (sync.sync/sync-table! table)))
+  (let [table (stored-table table)]
+    (mdb/with-default-worktree-scope
+      (sync.sync/sync-table! table))))
 
 (mu/defn sync-tables-in-background!
   "Syncs `tables` on a background thread, Database by Database, skipping the Databases it cannot connect to."
   [tables :- [:maybe [:sequential ::warehouse-schema.schema/table]]]
-  (mdb/with-default-worktree-scope
-    (sync.sync/sync-tables-in-background! tables)))
+  (let [tables (stored-tables tables)]
+    (mdb/with-default-worktree-scope
+      (sync.sync/sync-tables-in-background! tables))))
 
 (mu/defn sync-db-metadata!
   "Sync the metadata for the Database with `database-id`."
@@ -116,8 +132,9 @@
 (mu/defn sync-fields-for-table!
   "Sync the Fields of `table` into the application database."
   [table :- ::warehouse-schema.schema/table]
-  (mdb/with-default-worktree-scope
-    (sync-metadata.fields/sync-fields-for-table! table)))
+  (let [table (stored-table table)]
+    (mdb/with-default-worktree-scope
+      (sync-metadata.fields/sync-fields-for-table! table))))
 
 (mu/defn create-table!
   "Creates a new table in the database, ready to be synced."

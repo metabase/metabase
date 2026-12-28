@@ -81,10 +81,20 @@ inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered 
 or selecting `*`, and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in
 `mdb/setup-db!`; until then queries are not filtered.
 
-In a worktree other than the default one, `v_worktree_field` computes `fk_target_field_id`, so no index serves a filter
+A worktree can have a replacement of a Table, which a row of `remote_sync_table_remapping` records. `v_worktree_table`
+then leaves out the original and returns the replacement under the schema and name of the original, and it leaves the
+replacement out for every other worktree. `v_worktree_field` returns the Fields of the Tables that the worktree gets.
+A remapping doesn't change the target of an FK, so an FK can point at a Field that the worktree doesn't get.
+
+A request of a person in the main app runs in `mdb/main-app-scope` while another worktree exists: the default worktree
+read through the views, so its reads by id and its lists find no replacement. `mdb/with-default-worktree-scope` reads
+every stored Table and Field, as sync, the jobs of the main app and requests without a user do, so search and alerts
+still find a replacement. `mdb/reads-table-views?` tells the two apart.
+
+Read through the view, `v_worktree_field` computes `fk_target_field_id`, so no index serves a filter
 on it. A query that finds Fields by their FK target filters on `fk_target_field_id` and, for the index, on the column
 that `warehouse-schema/field-fk-target-column` or `warehouse-schema/settings-fk-target-column` returns: the view's
-`field_fk_target_field_id` and `settings_fk_target_field_id`, the stored and the user-set FK target, or in the default
-worktree both `fk_target_field_id`. It takes one UNION ALL branch or one EXISTS per distinct column, and keeps the
+`field_fk_target_field_id` and `settings_fk_target_field_id`, the stored and the user-set FK target, or where
+the stored tables are read, both `fk_target_field_id`. It takes one UNION ALL branch or one EXISTS per distinct column, and keeps the
 branches of a UNION ALL that returns rows disjoint. `warehouse-schema/targeting-field-ids-query` is that query for the
 ids of the Fields that target given Fields. `:model/Field` drops the two view columns from the rows it reads.

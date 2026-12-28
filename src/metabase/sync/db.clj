@@ -86,6 +86,13 @@
 
 ;;; ------------------------------------------------- Table -------------------------------------------------
 
+(mu/defn tables :- [:sequential ::warehouse-schema.schema/table]
+  "The Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (if (seq table-ids)
+    (t2/select :model/Table :id [:in table-ids])
+    []))
+
 (mu/defn table-in-database
   "The Table with `table-id` in the Database with `database-id`, or nil."
   [database-id :- ::lib.schema.id/database

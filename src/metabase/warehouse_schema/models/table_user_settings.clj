@@ -130,14 +130,17 @@
     (let [tables (warehouse-schema.db/tables-by-ids (mapv :id table-rows))]
       (doseq [{:keys [id] :as row} table-rows]
         (table/check-changes (dissoc row :id) (tables id))))
-    (table/update-tables! table-rows opts)))
+    ;; on the stored rows: read through the views, a Table already has the values of its settings
+    (mdb/with-default-worktree-scope
+      (table/update-tables! table-rows opts))))
 
 (defn- update-field-positions!
   "Set the positions of the Fields of `tables` from their field order, outside a remote sync worktree, which leaves the
   main app's Fields as they are."
   [tables]
   (when-not (mdb/non-default-worktree?)
-    (table/update-field-positions! tables)))
+    (mdb/with-default-worktree-scope
+      (table/update-field-positions! tables))))
 
 (defn- mirror-onto-tables!
   "Write the columns each of the settings `rows` says a user set onto its Table, in one update, with `opts` for the
