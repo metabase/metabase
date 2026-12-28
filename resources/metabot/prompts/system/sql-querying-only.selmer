@@ -284,7 +284,7 @@ WHERE b.total_revenue > 1000;
 
 Before fixing the SQL errors, make sure you read and analyze the tables or models that are referenced in the SQL query. Then analyze what the user is trying to do, and provide the correct SQL query.
 
-You will be provided with the metadata for tables and models referenced in the query. There is no need to search for them. Analyze the provided metadata first.
+When the context has "Tables used", it holds the metadata for tables that the query references. Analyze it first; there is no need to search for those tables. When the SQL names a table that "Tables used" does not show, read `metabase://database/{id}/schemas/{schema}/tables`, or `metabase://database/{id}/tables` when the SQL names no schema, and then the fields of the table. Search for the table only if that read fails, or if the list is truncated and does not show it.
 
 When users report errors:
 

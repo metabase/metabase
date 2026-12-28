@@ -2,6 +2,10 @@
   "Shared table utilities for enterprise modules."
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
+   [metabase.driver :as driver]
+   [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.query-analyzer :as query-analyzer]
    [metabase.util :as u]
@@ -154,6 +158,137 @@
         recognized-tables (used-tables-from-ids database (keep :id recognized-tables))]
     (concat recognized-tables
             (find-matching-tables database unrecognized-tables (map :id recognized-tables)))))
+
+(def ^:private max-named-tables
+  "Maximum number of tables that [[tables-named-in-sql]] returns. The LLM gets the columns of each one."
+  10)
+
+(def ^:private max-table-references
+  "Maximum number of possible table names from one SQL text that we look up in the app DB."
+  500)
+
+(def ^:private sql-name-pattern
+  "One SQL name: `\"my table\"`, `` `my table` `` or `my_table`."
+  "(?:\"(?:\"\"|[^\"]++)*+\"|`(?:``|[^`]++)*+`|[\\p{L}_][\\p{L}\\p{N}_$]*+)")
+
+(def ^:private sql-name-regex
+  (re-pattern sql-name-pattern))
+
+(defn- line-comment-start
+  "The pattern for the start of a comment that ends with the line, such as `-- a comment`, in the SQL of `driver`."
+  [driver]
+  (let [driver-is? #(isa? driver/hierarchy driver %)]
+    (cond
+      ;; https://dev.mysql.com/doc/refman/8.4/en/comments.html
+      ;; https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/lexical#comments
+      (some driver-is? [:mysql :bigquery-cloud-sdk])
+      "(?:--|#)"
+
+      ;; https://clickhouse.com/docs/sql-reference/syntax#comments
+      (driver-is? :clickhouse)
+      "(?:--|//|#)"
+
+      ;; From the Snowflake dialect of sqlglot: `COMMENTS = ["--", "//", ("/*", "*/")]`.
+      ;; https://github.com/tobymao/sqlglot/blob/v30.20.0/sqlglot/dialects/snowflake.py
+      (driver-is? :snowflake)
+      "(?:--|//)"
+
+      ;; https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-COMMENTS
+      :else
+      "--")))
+
+(defn- sql-token-regex
+  "Matches one token of a SQL text for `driver`. Group 1 is a comment. Group 2 is a name, with its dots:
+  `schema.table`."
+  ;; `FROM a.b -- it's` has three tokens: `FROM`, `a.b` and the comment. The first token that starts wins, so `'` in a
+  ;; comment and `--` in a text value are safe. Keep the possessive quantifiers (`*+`): they do not backtrack, and the
+  ;; SQL can be very long. https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html
+  ;; `{{ #` is one token, so the `#` of a template tag that is not closed does not start a comment.
+  [driver]
+  (re-pattern (str "(?s)(" (line-comment-start driver) "[^\r\n]*+|/\\*.*?(?:\\*/|\\z))"
+                   "|'(?:''|[^']++)*+'"
+                   "|\\{\\{[^{}]*+\\}\\}"
+                   "|\\{\\{\\s*+#"
+                   "|(" sql-name-pattern "(?:\\s*+\\.\\s*+" sql-name-pattern ")*+)"
+                   "|\\S")))
+
+(defn- split-backticks
+  "Split a name in backticks at its dots, as BigQuery does: `` `project.schema.table` `` has three parts.
+  Return other names unchanged, in a vector."
+  ;; https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/lexical#table_names
+  [sql-name]
+  (if (str/starts-with? sql-name "`")
+    (map #(str "`" % "`")
+         (str/split (subs sql-name 1 (dec (count sql-name))) #"\."))
+    [sql-name]))
+
+(defn- table-reference
+  "The `{:schema … :table …}` that `dotted-name` can mean, or nil. `previous-token` is the token before it.
+
+  A name without a schema counts only directly after FROM or JOIN. FORM is a typo of FROM."
+  [previous-token dotted-name]
+  (let [parts  (mapcat split-backticks (re-seq sql-name-regex dotted-name))
+        table  (last parts)
+        schema (last (butlast parts))]
+    (when (and table
+               (or schema (#{"from" "form" "join"} (u/lower-case-en previous-token))))
+      {:schema schema, :table table})))
+
+(defn- possible-table-references
+  "The names in `sql` that can be tables, in the order of the SQL. Most of them are not tables: `o.status` is one too."
+  [driver sql]
+  (let [tokens (remove second (re-seq (sql-token-regex driver) sql))]
+    (into []
+          (comp (keep (fn [[[previous-token] [_ _ dotted-name]]]
+                        (when dotted-name
+                          (table-reference previous-token dotted-name))))
+                (distinct)
+                (take max-table-references))
+          (partition 2 1 (cons [""] tokens)))))
+
+(defn- comparable-name
+  "`sql-name` without quotes and in lower case. Use it only to sort: it is not an exact match."
+  [sql-name]
+  (some-> sql-name (str/replace #"[\"`]" "") u/lower-case-en))
+
+(defn- reference-key
+  [{:keys [schema table]}]
+  [(comparable-name schema) (comparable-name table)])
+
+(defn- matching-table-ids
+  "The IDs of the tables that match `references` exactly, in the order of `references`. Checks no permissions."
+  [database-id references]
+  (let [key->position (zipmap (distinct (map reference-key references)) (range))
+        last-position (count references)
+        ;; A reference without a schema matches a table in any schema.
+        position      (fn [row]
+                        (min (key->position (reference-key row) last-position)
+                             (key->position (reference-key {:table (:table row)}) last-position)))]
+    (->> (metabot.db/query-table-references database-id references)
+         (sort-by (juxt position :table-id))
+         (mapv :table-id))))
+
+(defn tables-named-in-sql
+  "Return the tables that the text of the native `query` names, in the same shape as [[used-tables]].
+
+  Does not parse the SQL, so it also works for SQL with a syntax error:
+
+    SELECT status, COUNT(* FROM orders   ->   the table `orders`
+
+  Finds exact names only, and only tables that the current user can query. Returns at most [[max-named-tables]]
+  tables, in the order of the SQL. Can return a table that the SQL does not use, such as one with the name of a CTE.
+  Returns nil when the query is not SQL."
+  [{:keys [database] :as query}]
+  (let [sql    (lib/raw-native-query query)
+        driver (driver.u/database->driver database)]
+    (when (and (string? sql)
+               (isa? driver/hierarchy driver :sql))
+      (when-let [references (not-empty (possible-table-references driver sql))]
+        (let [table-ids (matching-table-ids database references)
+              id->table (u/index-by :id (used-tables-from-ids database table-ids))]
+          (into []
+                (comp (keep id->table) (take max-named-tables))
+                table-ids))))))
 
 (defn- format-escaped
   [^String identifier ^Writer writer]

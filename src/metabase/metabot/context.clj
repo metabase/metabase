@@ -321,20 +321,28 @@
    :database_schema schema
    :description description})
 
-(defn- database-tables-for-context
-  "Get database tables formatted for metabot context. Only includes tables used in the query.
-  Removes duplicate tables by id while preserving first occurrence order."
-  [{:keys [query]}]
+(defn- tables-or-nil
+  "The tables that `thunk` returns, or nil when there are none or when it throws."
+  [thunk]
   (try
-    (if query
-      (into []
-            (comp (m/distinct-by :id)
-                  (map table-stub))
-            (table-utils/used-tables query))
-      [])
+    (not-empty (vec (thunk)))
     (catch Exception e
       (log/errorf "Error getting database tables for context: %s" (ex-message e))
-      [])))
+      nil)))
+
+(defn- database-tables-for-context
+  "Get stubs of the tables that `query` uses, for the Metabot context, in order and without duplicates.
+
+  When the parser finds no table or throws, as for SQL with a syntax error, uses the table names in the SQL text. That
+  can add a table that the query does not use: see [[table-utils/tables-named-in-sql]]."
+  [{:keys [query]}]
+  (if query
+    (into []
+          (comp (m/distinct-by :id)
+                (map table-stub))
+          (or (tables-or-nil #(table-utils/used-tables query))
+              (tables-or-nil #(table-utils/tables-named-in-sql query))))
+    []))
 
 (defn- mbql-source-table-ids
   "Given a context item with an MBQL query, return [database-id [table-id ...]] if it has source-table references, or

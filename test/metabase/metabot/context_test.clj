@@ -1,8 +1,12 @@
 (ns metabase.metabot.context-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.activity-feed.models.recent-views :as recent-views]
    [metabase.content-verification.models.moderation-review :as moderation-review]
+   [metabase.driver.impl :as driver.impl]
+   [metabase.driver.util :as driver.u]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
@@ -10,8 +14,11 @@
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.context :as context]
    [metabase.metabot.curation :as curation]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.table-utils :as table-utils]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.models.table :as table]
    [toucan2.core :as t2]))
@@ -24,6 +31,11 @@
 (defn- create-context
   [context]
   (context/create-context context {:metabot (metabot.config/resolve-metabot metabot.config/internal-metabot-id)}))
+
+(defn- query-without-table-names
+  "A native query on the test Database, which exists, so the look-up in the SQL text also runs."
+  []
+  (lib/native-query (mt/metadata-provider) "SELECT 1"))
 
 (deftest database-tables-for-context-returns-stubs
   (testing "Used tables become lightweight stubs — id/type/name/schema/description only, never columns"
@@ -40,19 +52,19 @@
 
 (deftest database-tables-for-context-no-used-tables
   (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] [])]
-    (let [result (#'context/database-tables-for-context {:query users-native-query})]
+    (let [result (#'context/database-tables-for-context {:query (query-without-table-names)})]
       (is (empty? result) "Should return empty when no used tables"))))
 
 (deftest database-tables-for-context-exception-handling
-  (testing "Returns empty when table-utils/used-tables throws"
+  (testing "Returns empty when `used-tables` throws and the SQL names no table"
     (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] (throw (Exception. "boom")))]
-      (let [result (#'context/database-tables-for-context {:query users-native-query})]
+      (let [result (#'context/database-tables-for-context {:query (query-without-table-names)})]
         (is (empty? result))))))
 
 (deftest database-tables-for-context-nil-used-tables
   (testing "Handles nil used-tables gracefully"
     (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] nil)]
-      (let [result (#'context/database-tables-for-context {:query users-native-query})]
+      (let [result (#'context/database-tables-for-context {:query (query-without-table-names)})]
         (is (empty? result) "Should return empty when used-tables is nil")))))
 
 (deftest database-tables-for-context-duplicate-ids
@@ -360,3 +372,433 @@
 (deftest viewing-dashboard-tab-test
   (testing "a dashboard in view can name its open tab"
     (is (mr/validate ::context/context {:user_is_viewing [{:type "dashboard", :id 42, :tab_id 101}]}))))
+
+;;; ------------------------------------------- Tables of broken SQL -------------------------------------------
+
+(defn- do-with-tables!
+  "Calls `f` with the metadata provider of a temporary Database that has `tables`, as the admin test user.
+  Nothing runs SQL against this Database, so no real table is necessary."
+  [engine tables f]
+  (mt/with-temp [:model/Database {db-id :id} {:engine engine}]
+    (doseq [table tables]
+      (t2/insert! :model/Table (merge {:db_id db-id, :active true} table)))
+    (mt/with-test-user :crowberto
+      (f (lib-be/application-database-metadata-provider db-id)))))
+
+(defn- viewing-context
+  "The context of a user who has `query` open in the SQL editor."
+  [query]
+  (create-context {:user_is_viewing [{:type "adhoc", :query query}]}))
+
+(defn- context-tables
+  "The `[schema name]` of each table that the context gives for `query`."
+  [query]
+  (mapv (juxt :database_schema :name)
+        (get-in (viewing-context query) [:user_is_viewing 0 :used_tables])))
+
+(defn- sql-tables
+  "Like [[context-tables]], for the text of a SQL query."
+  [mp sql]
+  (context-tables (lib/native-query mp sql)))
+
+(defn- rendered-context
+  "The text about `query` that the LLM gets."
+  [query]
+  (:viewing_context (user-context/enrich-context-for-template (viewing-context query))))
+
+(defn- tagged-query-with-text
+  "A query with one template tag and the text `sql`. `lib/native-query` refuses SQL with an open `[[` or `{{`, so this
+  replaces the text of a valid query."
+  [mp sql]
+  (-> (lib/native-query mp "SELECT {{x}}")
+      (assoc-in [:stages 0 :native] sql)
+      lib-be/normalize-query))
+
+(defn- query-tables
+  "The `[schema name]` of each table that the look-up gives for `query`, without the rest of the context."
+  [query]
+  (mapv (juxt :database_schema :name)
+        (#'context/database-tables-for-context {:query query})))
+
+(deftest broken-sql-viewing-context-names-its-tables-test
+  (mt/with-test-user :crowberto
+    (doseq [sql ["SELECT status, COUNT(* FROM orders GROUP BY status"
+                 "SELCT status, COUNT(*) FROM orders GROUP BY status"
+                 "SELECT status, COUNT(*) FORM orders GROUP BY status"]]
+      (testing sql
+        (let [query    (lib/native-query (mt/metadata-provider) sql)
+              rendered (rendered-context query)]
+          (is (= [["PUBLIC" "ORDERS"]] (context-tables query)))
+          (is (str/includes? rendered sql))
+          (is (str/includes? rendered "Tables used"))
+          (is (str/includes? rendered "ORDERS")))))))
+
+(def ^:private recorded-tables
+  [{:schema "stripe_data" :name "charge"}
+   {:schema "stripe_data" :name "invoice"}
+   {:schema "stripe_data" :name "refund"}
+   {:schema "stripe_data" :name "subscription"}
+   {:schema "shopify_data" :name "order"}
+   {:schema "shopify_data" :name "customer"}
+   {:schema "salesforce_data" :name "opportunity"}
+   {:schema "salesforce_data" :name "lead"}
+   {:schema "lever_data" :name "opportunity"}
+   {:schema "calendly_data" :name "event"}
+   {:schema "brex_data" :name "transaction"}
+   {:schema "brex_data" :name "expense"}])
+
+(deftest broken-sql-recorded-queries-test
+  (do-with-tables!
+   :postgres recorded-tables
+   (fn [mp]
+     (doseq [[expected & lines]
+             [[["stripe_data" "charge"]
+               "SELCT status, COUNT(*) AS charges"
+               "FROM stripe_data.charge"
+               "WHERE 1=1 [[AND currency = {{currency}}]]"
+               "GROUP BY status"]
+              [["shopify_data" "order"]
+               "SELECT financial_status COUNT(*) AS orders, SUM(total_price) AS total"
+               "FROM shopify_data.\"order\""
+               "WHERE 1=1 [[AND currency = {{currency}}]]"
+               "GROUP BY financial_status"]
+              [["salesforce_data" "opportunity"]
+               "SELECT stage_name, SUM(amount AS pipeline"
+               "FROM salesforce_data.opportunity"
+               "WHERE NOT is_closed [[AND type = {{type}}]]"
+               "GROUP BY stage_name"]
+              [["stripe_data" "invoice"]
+               "SELCT status, SUM(amount_due) / 100.0 AS due"
+               "FROM stripe_data.invoice"
+               "WHERE 1=1 [[AND currency = {{currency}}]]"
+               "GROUP BY status"]
+              [["shopify_data" "customer"]
+               "SELECT state, COUNT(*) AS customers, SUM(total_spent) AS spent"
+               "FORM shopify_data.customer"
+               "WHERE 1=1 [[AND accepts_marketing = {{accepts_marketing}}]]"
+               "GROUP BY state"]
+              [["calendly_data" "event"]
+               "SELECT status, COUNT(* AS events"
+               "FROM calendly_data.event"
+               "WHERE 1=1 [[AND location_type = {{location_type}}]]"
+               "GROUP BY status"]
+              [["brex_data" "transaction"]
+               "SELCT category, SUM(amount) AS spend"
+               "FROM brex_data.transaction"
+               "WHERE 1=1 [[AND merchant_name = {{merchant}}]]"
+               "GROUP BY category"]
+              [["stripe_data" "refund"]
+               "SELECT reason COUNT(*) AS refunds, SUM(amount) / 100.0 AS refunded"
+               "FROM stripe_data.refund"
+               "WHERE 1=1 [[AND status = {{status}}]]"
+               "GROUP BY reason"]
+              [["stripe_data" "subscription"]
+               "SELECT status, COUNT(*)) AS subscriptions"
+               "FROM stripe_data.subscription"
+               "WHERE 1=1 [[AND status = {{status}}]]"
+               "GROUP BY status"]]
+             :let [sql   (str/join "\n" lines)
+                   query (lib/native-query mp sql)]]
+       (testing sql
+         (is (= [expected] (context-tables query)))
+         (testing "the LLM gets the SQL unchanged, with its template tags"
+           (is (str/includes? (rendered-context query) sql))))))))
+
+(deftest broken-sql-that-parses-is-unchanged-test
+  (do-with-tables!
+   :postgres recorded-tables
+   (fn [mp]
+     (doseq [[expected & lines]
+             [[["brex_data" "expense"]
+               "SELECT status, SUM(amount) AS total"
+               "FROM brex_data.expense"
+               "GROUP BY status"
+               "WHERE 1=1 [[AND currency = {{currency}}]]"]
+              [["salesforce_data" "lead"]
+               "SELECT source, COUNT(*) AS leads,"
+               "FROM salesforce_data.lead"
+               "WHERE 1=1 [[AND status = {{status}}]]"
+               "GROUP BY source"]
+              [["lever_data" "opportunity"]
+               "SELECT origin, COUNT(*) AS candidates"
+               "FROM lever_data.opportunity"
+               "GROUP BY origin"
+               "WHERE archived_at IS NULL [[AND location = {{location}}]]"]]
+             :let [sql (str/join "\n" lines)]]
+       (testing sql
+         (is (= [expected] (sql-tables mp sql))))))))
+
+(deftest lookup-after-exception-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     (testing "a closing quote is missing"
+       (is (= [["public" "orders"]]
+              (sql-tables mp "SELECT * FROM orders WHERE source = 'paid"))))
+     (doseq [sql ["SELECT * FROM orders WHERE 1 = 1 [[AND id = {{x}}"
+                  "SELECT * FROM orders WHERE id = {{x"]]
+       (testing sql
+         (is (= [["public" "orders"]]
+                (query-tables (tagged-query-with-text mp sql)))))))))
+
+(deftest lookup-survives-hostile-sql-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     ;; The parser is not under test here, so the time is the time of the look-up only.
+     (mt/with-dynamic-fn-redefs [table-utils/used-tables (constantly [])]
+       (let [repeated (fn [n text] (str/join (repeat n text)))]
+         (doseq [[description sql]
+                 {"text value of 5,000 characters"    (str "SELECT '" (repeated 5000 "x") "', COUNT(* FROM orders")
+                  "text value of 20,000 characters"   (str "SELECT '" (repeated 20000 "x") "', COUNT(* FROM orders")
+                  "text value of 50,000 characters"   (str "SELECT '" (repeated 50000 "x") "', COUNT(* FROM orders")
+                  "50,000 open template tags"         (str "SELECT " (repeated 50000 "{{") " FROM orders")
+                  "50,000 open comments"              (str "SELECT * FROM orders " (repeated 50000 "/*"))
+                  "50,000 single quotes"              (str "SELECT " (repeated 50000 "'") ", COUNT(* FROM orders")
+                  "50,001 single quotes, one is open" (str "SELECT * FROM orders WHERE a = " (repeated 50001 "'"))}
+                 :let [query (tagged-query-with-text mp sql)
+                       timer (u/start-timer)]]
+           (testing description
+             (is (= [["public" "orders"]] (query-tables query)))
+             (is (< (u/since-ms timer) 5000)))))))))
+
+(deftest lookup-reads-only-table-positions-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}
+              {:schema "ds" :name "orders"}
+              {:schema "ds" :name "DS.ORDERS"}]
+   (fn [mp]
+     (testing "the table is found"
+       (doseq [sql ["SELECT '--', COUNT(* FROM ds.orders"
+                    "SELECT COUNT(* -- don't count\nFROM ds.orders"
+                    "SELECT e.status, SUM(e.total / 100.0 FROM ds.orders e"
+                    "SELECT COUNT(* FROM db.ds.orders"
+                    "SELECT COUNT(* FROM `proj-1.ds.orders`"
+                    "SELECT COUNT(* FROM `proj-1`.`ds`.`orders`"
+                    "SELECT COUNT(* FROM (SELECT id FROM ds.orders"]]
+         (testing sql
+           (is (= [["ds" "orders"]] (sql-tables mp sql)))))
+       (testing "a dot in double quotes is a part of the name"
+         (is (= [["ds" "DS.ORDERS"]] (sql-tables mp "SELECT COUNT(* FROM ds.\"DS.ORDERS\""))))
+       (testing "after an open {{ that comes before a closed tag"
+         (is (= [["ds" "orders"]]
+                (query-tables
+                 (tagged-query-with-text mp "SELECT {{y, COUNT(* FROM ds.orders WHERE id = {{x}}"))))))
+     (testing "a name that is not a table of the query gives no table"
+       (doseq [sql ["SELECT COUNT(* FROM other -- FROM ds.orders"
+                    "SELECT COUNT(* /* FROM ds.orders */ FROM other"
+                    "SELECT 'FROM ds.orders', COUNT(* FROM other"
+                    "SELECT COUNT(* FROM {{orders}}"
+                    "SELECT COUNT(* FROM {{t}} orders"]]
+         (testing sql
+           (is (= [] (sql-tables mp sql)))))))))
+
+(defn- text-tables-for-driver!
+  "Like [[query-tables]], for the look-up in the SQL text only, as if the Database of `query` used `driver`."
+  [driver query]
+  ;; A test run without the driver plugins does not know drivers such as `:snowflake`.
+  (with-redefs [driver.impl/hierarchy (cond-> driver.impl/hierarchy
+                                        (not (isa? driver.impl/hierarchy driver :sql)) (derive driver :sql))]
+    (mt/with-dynamic-fn-redefs [table-utils/used-tables  (constantly [])
+                                driver.u/database->driver (constantly driver)]
+      (query-tables query))))
+
+(deftest lookup-line-comments-test
+  (do-with-tables!
+   :postgres [{:schema "ds" :name "orders"}
+              {:schema "ds" :name "refunds"}]
+   (fn [mp]
+     (doseq [[driver comment-start] [[:mysql "#"]
+                                     [:bigquery-cloud-sdk "#"]
+                                     [:clickhouse "#"]
+                                     [:clickhouse "//"]
+                                     [:snowflake "//"]
+                                     [:postgres "--"]
+                                     [:mysql "--"]
+                                     [:snowflake "--"]]
+             [description sql]      {"an apostrophe in a comment does not hide the table"
+                                     " don't count tests\nSELECT COUNT(* FROM ds.orders WHERE s = 'paid'"
+                                     "a table in a comment does not count"
+                                     " FROM ds.refunds\nSELECT COUNT(* FROM ds.orders"}]
+       (testing (str driver " " comment-start ": " description)
+         (is (= [["ds" "orders"]]
+                (text-tables-for-driver! driver (lib/native-query mp (str comment-start sql)))))))
+     (testing "the # of a template tag does not start a comment"
+       (doseq [driver [:mysql :bigquery-cloud-sdk :clickhouse]
+               sql    ["SELECT COUNT(* FROM {{#5}} x JOIN ds.orders o"
+                       "SELECT COUNT(* FROM {{#5 x JOIN ds.orders o"
+                       "SELECT COUNT(* FROM {{ #5 x JOIN ds.orders o"]]
+         (testing (str driver " " sql)
+           (is (= [["ds" "orders"]]
+                  (text-tables-for-driver! driver (tagged-query-with-text mp sql)))))))
+     (testing "# and // do not start a comment in Postgres"
+       (doseq [sql ["SELECT data #>> '{a}', COUNT(* FROM ds.orders"
+                    "SELECT a // b, COUNT(* FROM ds.orders"]]
+         (testing sql
+           (is (= [["ds" "orders"]]
+                  (text-tables-for-driver! :postgres (lib/native-query mp sql))))))))))
+
+(deftest lookup-survives-long-line-comments-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     (doseq [[driver text] [[:postgres "--"]
+                            [:postgres "--\n"]
+                            [:mysql "#"]
+                            [:mysql "#\n"]
+                            [:mysql "{{ #"]
+                            [:clickhouse "//"]
+                            [:snowflake "//"]
+                            [:snowflake "//\n"]
+                            [:snowflake "/"]]
+             :let [sql   (str "SELECT COUNT(* FROM orders " (str/join (repeat 50000 text)))
+                   query (tagged-query-with-text mp sql)
+                   timer (u/start-timer)]]
+       (testing (str driver " 50,000 times " (pr-str text))
+         (is (= [["public" "orders"]] (text-tables-for-driver! driver query)))
+         (is (< (u/since-ms timer) 5000)))))))
+
+(deftest lookup-splits-only-backticks-at-inner-dots-test
+  (do-with-tables!
+   :postgres [{:schema "DS" :name "ORDERS"}]
+   (fn [mp]
+     (testing "a dot in double quotes is a part of the name"
+       (doseq [sql ["SELECT COUNT(* FROM \"DS.ORDERS\""
+                    "SELECT COUNT(* AS \"DS.ORDERS\" FROM other"]]
+         (testing sql
+           (is (= [] (sql-tables mp sql)))))))))
+
+(deftest lookup-uses-exact-names-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     (doseq [sql ["SELECT COUNT(* FROM ordres"
+                  "SELECT COUNT(* FROM public.ordres"
+                  "SELECT COUNT(* FROM \"Orders\""]]
+       (testing sql
+         (is (= [] (sql-tables mp sql))))))))
+
+(deftest lookup-permissions-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}
+              {:schema "public" :name "hidden_orders" :data_layer :hidden}
+              {:schema "public" :name "inactive_orders" :active false}]
+   (fn [mp]
+     (let [db-id          (:id (lib.metadata/database mp))
+           check-orders   (fn [visible?]
+                            (doseq [sql ["SELECT COUNT(*) FROM orders"
+                                         "SELECT COUNT(* FROM orders"]
+                                    :let [query (lib/native-query mp sql)]]
+                              (testing sql
+                                (is (= (if visible? [["public" "orders"]] [])
+                                       (context-tables query)))
+                                (is (= visible?
+                                       (str/includes? (rendered-context query) "Tables used"))))))
+           with-all-users (fn [view-data create-queries thunk]
+                            (mt/with-no-data-perms-for-all-users!
+                              (mt/with-db-perms-for-group! (perms/all-users-group) db-id
+                                {:perms/view-data      view-data
+                                 :perms/create-queries create-queries}
+                                (mt/with-test-user :rasta
+                                  (thunk)))))]
+       (testing "an admin sees the table"
+         (check-orders true))
+       (testing "a user with native query access sees the table"
+         (with-all-users :unrestricted :query-builder-and-native #(check-orders true)))
+       (testing "a user with only the query builder does not see the table"
+         (with-all-users :unrestricted :query-builder #(check-orders false)))
+       (testing "a user without data access does not see the table"
+         (with-all-users :blocked :no #(check-orders false)))
+       (testing "an admin does not see a hidden or an inactive table"
+         (doseq [sql ["SELECT COUNT(*) FROM hidden_orders"
+                      "SELECT COUNT(* FROM hidden_orders"
+                      "SELECT COUNT(*) FROM inactive_orders"
+                      "SELECT COUNT(* FROM inactive_orders"]
+                 :let [query (lib/native-query mp sql)]]
+           (testing sql
+             (is (= [] (context-tables query)))
+             (is (not (str/includes? (rendered-context query) "Tables used"))))))))))
+
+(deftest lookup-skips-non-sql-drivers-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     (let [query (lib/native-query mp "mail from orders")]
+       (testing "the text gives the table for a SQL database"
+         (is (= [["public" "orders"]] (query-tables query))))
+       (testing "the same text gives no table for a database that is not SQL"
+         (mt/with-dynamic-fn-redefs [driver.u/database->driver (constantly :mongo)]
+           (is (= [] (query-tables query)))))))))
+
+(deftest lookup-after-used-tables-throws-test
+  (testing "an exception in `used-tables` does not stop the look-up"
+    (do-with-tables!
+     :postgres [{:schema "public" :name "orders"}]
+     (fn [mp]
+       (let [query (lib/native-query mp "SELECT COUNT(* FROM orders")]
+         (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] (throw (ex-info "boom" {})))]
+           (is (= [["public" "orders"]] (query-tables query)))))))))
+
+(deftest lookup-error-gives-no-tables-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     (let [query (lib/native-query mp "SELECT COUNT(* FROM orders")]
+       (testing "the look-up finds the table when nothing throws"
+         (is (= [["public" "orders"]] (query-tables query))))
+       (testing "an exception in the look-up gives no table"
+         (mt/with-dynamic-fn-redefs [metabot.db/query-table-references (fn [& _] (throw (ex-info "boom" {})))]
+           (is (= [] (query-tables query)))))))))
+
+(deftest lookup-cte-name-is-a-known-gap-test
+  (testing "valid SQL that reads only a CTE with the name of a real table also gives that table"
+    (mt/with-test-user :crowberto
+      (is (= [["PUBLIC" "ORDERS"]]
+             (sql-tables (mt/metadata-provider) "WITH orders AS (SELECT 1 AS a) SELECT * FROM orders"))))))
+
+(deftest lookup-table-limit-test
+  ;; The order in the SQL is not the order of the IDs, and not the order of the names.
+  (let [id-order  ["f" "b" "k" "d" "a" "h" "c" "j" "e" "g" "i"]
+        sql-order ["c" "k" "a" "i" "f" "e" "b" "j" "d" "h" "g"]]
+    (do-with-tables!
+     :postgres (for [table-name id-order] {:schema "s" :name table-name})
+     (fn [mp]
+       (doseq [[named expected] {9 9, 10 10, 11 10}]
+         (testing (str named " tables in the SQL")
+           (is (= (for [table-name (take expected sql-order)] ["s" table-name])
+                  (sql-tables mp (str "SELECT COUNT(* FROM "
+                                      (str/join " JOIN " (map #(str "s." %) (take named sql-order)))))))))))))
+
+(deftest lookup-table-limit-ignores-tables-without-access-test
+  (testing "tables that the user cannot see do not use up the limit of 10 tables"
+    (let [hidden (map #(str "hidden_" %) (range 10))]
+      (do-with-tables!
+       :postgres (cons {:schema "s" :name "orders"}
+                       (for [table-name hidden] {:schema "s" :name table-name :data_layer :hidden}))
+       (fn [mp]
+         (is (= [["s" "orders"]]
+                (sql-tables mp (str "SELECT COUNT(* FROM "
+                                    (str/join " JOIN " (map #(str "s." %) (concat hidden ["orders"]))))))))))))
+
+(deftest lookup-one-name-in-several-schemas-test
+  (testing "one name in several schemas gives each table, in ID order, before the next name of the SQL"
+    (do-with-tables!
+     :postgres [{:schema "a" :name "products"}
+                {:schema "z" :name "orders"}
+                {:schema "b" :name "orders"}]
+     (fn [mp]
+       (is (= [["z" "orders"] ["b" "orders"] ["a" "products"]]
+              (sql-tables mp "SELECT COUNT(* FROM orders JOIN products")))))))
+
+(deftest lookup-candidate-limit-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     (doseq [[position expected] {499 [["public" "orders"]]
+                                  500 [["public" "orders"]]
+                                  501 []}]
+       (testing (str "the table is candidate " position)
+         (is (= expected
+                (sql-tables mp (str "SELECT COUNT(*, "
+                                    (str/join ", " (map #(str "t.c" %) (range (dec position))))
+                                    " FROM orders")))))))))
