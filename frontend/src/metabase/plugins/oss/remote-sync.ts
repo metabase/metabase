@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
+import type { State } from "metabase/redux/store";
 import type { SchemaName } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
@@ -36,6 +37,8 @@ type PluginRemoteSync = {
   WorktreesNavItem: ComponentType<RemoteSyncWorktreesNavItemProps>;
   DatabaseSection: ComponentType<RemoteSyncDatabaseSectionProps>;
   getDataStudioRoutes: () => ReactNode;
+  getTransformRoutes: () => ReactNode;
+  canAccessTableRemappings: (state: State) => boolean;
   AppBarControls: ComponentType;
 };
 
@@ -48,6 +51,8 @@ const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
   WorktreesNavItem: PluginPlaceholder,
   DatabaseSection: PluginPlaceholder,
   getDataStudioRoutes: () => null,
+  getTransformRoutes: () => null,
+  canAccessTableRemappings: () => false,
   AppBarControls: PluginPlaceholder,
 });
 

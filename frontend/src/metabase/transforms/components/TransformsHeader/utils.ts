@@ -8,10 +8,15 @@ export function isTransformsRunsRoute(pathname: string) {
   return pathname.startsWith(Urls.transformGraphRunList());
 }
 
+export function isTransformsTableRemappingRoute(pathname: string) {
+  return pathname.startsWith(Urls.transformTableRemappingList());
+}
+
 export function isTransformsMainRoute(pathname: string) {
   return (
     pathname.startsWith(Urls.transformList()) &&
     !isTransformsJobsRoute(pathname) &&
-    !isTransformsRunsRoute(pathname)
+    !isTransformsRunsRoute(pathname) &&
+    !isTransformsTableRemappingRoute(pathname)
   );
 }
