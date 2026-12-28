@@ -127,6 +127,23 @@
   [tenant-id :- [:maybe ms/PositiveInt]]
   (t2/delete! :model/MetabotInstanceLimit :tenant_id tenant-id))
 
+(mu/defn all-tenant-settings
+  "Every MetabotTenantSettings, ordered by tenant."
+  []
+  (t2/select :model/MetabotTenantSettings {:order-by [[:tenant_id :asc]]}))
+
+(mu/defn tenant-settings
+  "The MetabotTenantSettings of the Tenant with `tenant-id`, or nil."
+  [tenant-id :- ms/PositiveInt]
+  (t2/select-one :model/MetabotTenantSettings :tenant_id tenant-id))
+
+(mu/defn upsert-tenant-settings!
+  "Set the columns in `settings` on the MetabotTenantSettings of the Tenant with `tenant-id`, inserting it if there is
+  none."
+  [tenant-id :- ms/PositiveInt
+   settings  :- ::metabot-ee.schema/metabot-tenant-settings.update]
+  (mdb/update-or-insert! :model/MetabotTenantSettings {:tenant_id tenant-id} (constantly settings)))
+
 (defn- usage-window-expr
   [period-start user-id tenant-id]
   [:and

@@ -1,0 +1,47 @@
+databaseChangeLog:
+  - changeSet:
+      id: z0ae3m
+      author: lbrdnk
+      comment: Create metabot_tenant_settings table
+      changes:
+        - createTable:
+            tableName: metabot_tenant_settings
+            remarks: AI settings of a tenant, which replace the instance settings for the users of the tenant
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  remarks: Unique ID
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: tenant_id
+                  type: int
+                  remarks: The tenant ID
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uq_metabot_tenant_settings_tenant_id
+              - column:
+                  name: default_model
+                  type: varchar(254)
+                  remarks: The connection-key/model that Metabot uses. Null uses the llm-metabot-provider setting
+              - column:
+                  name: mini_model
+                  type: varchar(254)
+                  remarks: The connection-key/model for quick background tasks. Null uses the llm-mini-model setting, or a model of the connection in default_model when that is set
+
+  - changeSet:
+      id: mk7t3w
+      author: lbrdnk
+      comment: Add foreign key on metabot_tenant_settings.tenant_id referencing tenant
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabot_tenant_settings
+            baseColumnNames: tenant_id
+            referencedTableName: tenant
+            referencedColumnNames: id
+            constraintName: fk_metabot_tenant_settings_ref_tenant
+            onDelete: CASCADE

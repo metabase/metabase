@@ -123,6 +123,7 @@
     :model/MetabotPermissions
     :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
+    :model/MetabotTenantSettings
     :model/MetabotToolCall
     :model/MetabotUsedTable
     :model/OAuthAccessToken
