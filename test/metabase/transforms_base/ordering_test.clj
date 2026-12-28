@@ -13,6 +13,7 @@
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.ordering :as ordering]
    [metabase.transforms.execute :as transforms.execute]
+   [metabase.transforms.models.transform :as transform.model]
    [metabase.transforms.test-util :as transforms.tu]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -72,6 +73,21 @@
     (is (= {parent #{}
             child  #{parent}}
            (:dependencies (ordering/transform-ordering #{parent child} (t2/select :model/Transform :id [:in [parent child]])))))))
+
+(deftest ^:parallel never-run-transform-with-target-table-test
+  (testing "a transform that never ran has no target_table_id, and still comes before one that reads its target table"
+    (mt/with-temp [:model/Table {table :id} {:db_id  (mt/id)
+                                             :schema (default-schema-or-public)
+                                             :name   "never_run_parent"
+                                             :active false}
+                   :model/Field _ {:table_id table
+                                   :name     "foo"}
+                   :model/Transform {parent :id} (make-transform (table-query (mt/id :orders)) "never_run_parent")
+                   :model/Transform {child :id} (make-transform (table-query table) "never_run_child")]
+      (is (= {parent #{}
+              child  #{parent}}
+             (:dependencies
+              (ordering/transform-ordering #{child} (t2/select :model/Transform :id [:in [parent child]]))))))))
 
 (defn- transform-deps-for-db [transform]
   (mt/with-metadata-provider (mt/id)
@@ -274,6 +290,19 @@
               :cycle     [t1 t2]}
              (ordering/get-transform-cycle (t2/select-one :model/Transform :id t1)))))))
 
+(deftest get-transform-cycle-never-run-test
+  (testing "cycle is caught in 2 transforms that never ran, which have no target_table_id"
+    (mt/with-temp [:model/Table {table1 :id} {:schema (default-schema-or-public), :name "table_1"}
+                   :model/Field _ {:table_id table1
+                                   :name     "foo"}
+                   :model/Table {table2 :id} {:schema (default-schema-or-public), :name "table_2"}
+                   :model/Field _ {:table_id table2
+                                   :name     "foo"}
+                   :model/Transform {t1 :id} (make-transform (table-query table1) "table_2")
+                   :model/Transform {t2 :id} (make-transform (table-query table2) "table_1")]
+      (is (=? {:cycle [t1 t2]}
+              (ordering/get-transform-cycle (t2/select-one :model/Transform :id t1)))))))
+
 (deftest get-transform-cycle-test-3
   (testing "cycle is detected in 3 transforms referencing each other"
     (mt/with-temp [:model/Table {table1 :id} {:schema (default-schema-or-public)
@@ -345,6 +374,65 @@
                 :cycle     [t2]}
                (ordering/get-transform-cycle (assoc-in transform [:target :name] "table_2"))))))))
 
+(deftest get-transform-cycle-inactive-target-table-test
+  (testing "cycle is caught from each of its transforms when the target Table of one of them is inactive"
+    (mt/with-temp [:model/Table {table1 :id} {:schema (default-schema-or-public), :name "table_1", :active false}
+                   :model/Field _ {:table_id table1
+                                   :name     "foo"}
+                   :model/Table {table2 :id} {:schema (default-schema-or-public), :name "table_2"}
+                   :model/Field _ {:table_id table2
+                                   :name     "foo"}
+                   :model/Transform {t1 :id} (make-transform (table-query table1) "table_2")
+                   :model/Transform {t2 :id} (make-transform (table-query table2) "table_1")]
+      (is (=? {:cycle [t1 t2]}
+              (ordering/get-transform-cycle (t2/select-one :model/Transform :id t1))))
+      (is (=? {:cycle [t2 t1]}
+              (ordering/get-transform-cycle (t2/select-one :model/Transform :id t2)))))))
+
+(deftest get-transform-cycle-target-database-column-test
+  (mt/with-temp [:model/Database {other-db :id} {}
+                 :model/Table {table1 :id} {:schema (default-schema-or-public), :name "table_1"}
+                 :model/Field _ {:table_id table1
+                                 :name     "foo"}
+                 :model/Table {table2 :id} {:schema (default-schema-or-public), :name "table_2"}
+                 :model/Field _ {:table_id table2
+                                 :name     "foo"}]
+    (testing "cycle is caught through a stored transform whose target names another Database than its target_db_id"
+      (mt/with-temp [:model/Transform {t2 :id, target :target} (make-transform (table-query table2) "table_1")]
+        (transform.model/update-transforms! [{:id t2 :target (assoc target :database other-db)}])
+        (is (=? {:target {:database other-db}, :target_db_id (mt/id)}
+                (t2/select-one :model/Transform :id t2)))
+        (mt/with-temp [:model/Transform {t1 :id} (make-transform (table-query table1) "table_2")]
+          (is (=? {:cycle [t1 t2]}
+                  (ordering/get-transform-cycle (t2/select-one :model/Transform :id t1)))))))
+    (when config/ee-available?
+      (testing "cycle is caught through a stored transform whose source Database is not its target_db_id"
+        (mt/with-temp [:model/Transform {t1 :id} (make-transform (table-query table1) "table_2")
+                       :model/Transform {t2 :id} {:source             {:type            :python
+                                                                       :body            "pass"
+                                                                       :source-database other-db
+                                                                       :source-tables   [{:alias "t" :table_id table2}]}
+                                                  :target             {:type     "table"
+                                                                       :database (mt/id)
+                                                                       :schema   (default-schema-or-public)
+                                                                       :name     "table_1"}
+                                                  :table_dependencies [{:table table2}]}]
+          (is (=? {:cycle [t1 t2]}
+                  (ordering/get-transform-cycle (t2/select-one :model/Transform :id t1)))))))))
+
+(deftest get-transform-cycle-stored-target-table-id-test
+  (testing "a stored transform whose target names no Table closes no cycle, also when it has a stored target_table_id"
+    (mt/with-temp [:model/Table {table1 :id} {:schema (default-schema-or-public), :name "table_1"}
+                   :model/Field _ {:table_id table1
+                                   :name     "foo"}
+                   :model/Table {table2 :id} {:schema (default-schema-or-public), :name "table_2"}
+                   :model/Field _ {:table_id table2
+                                   :name     "foo"}
+                   :model/Transform {t1 :id} (make-transform (table-query table1) "table_2")
+                   :model/Transform _ (assoc (make-transform (table-query table2) "missing_table")
+                                             :target_table_id table1)]
+      (is (nil? (ordering/get-transform-cycle (t2/select-one :model/Transform :id t1)))))))
+
 ;;; --------------------------------------- Precomputed table_dependencies ---------------------------------------
 ;;; These exercise the read side in isolation (no driver / SQL parser): transforms carry their deps in the
 ;;; `:table_dependencies` key the way the appdb column supplies them.
@@ -362,12 +450,20 @@
 
 (deftest ^:parallel transform-ordering-reads-stored-deps-test
   (testing "transform-ordering resolves dependencies from :table_dependencies, never parsing SQL"
-    (let [producer {:id 1 :target_table_id 100 :table_dependencies []}
-          consumer {:id 2 :table_dependencies [{:table 100}]}]
-      (is (= {1 #{} 2 #{1}}
-             (:dependencies (ordering/transform-ordering #{2} [producer consumer]))))))
+    (mt/with-temp [:model/Database {db :id}    {}
+                   :model/Table    {table :id} {:db_id db :schema "public" :name "out"}]
+      (let [producer {:id                 1
+                      :target             {:type "table" :database db :schema "public" :name "out"}
+                      :target_db_id       db
+                      :table_dependencies []}
+            consumer {:id 2 :table_dependencies [{:table table}]}]
+        (is (= {1 #{} 2 #{1}}
+               (:dependencies (ordering/transform-ordering #{2} [producer consumer])))))))
   (testing "a :table-ref dependency resolves to the producing transform by (db, schema, name)"
-    (let [producer {:id 1 :target {:type "table" :database 10 :schema "public" :name "out"} :table_dependencies []}
+    (let [producer {:id                 1
+                    :target             {:type "table" :database 10 :schema "public" :name "out"}
+                    :target_db_id       10
+                    :table_dependencies []}
           consumer {:id 2 :table_dependencies [{:table-ref {:database_id 10 :schema "public" :table "out"}}]}]
       (is (= {1 #{} 2 #{1}}
              (:dependencies (ordering/transform-ordering #{2} [producer consumer]))))))
@@ -391,3 +487,121 @@
             (testing "only EE persists them"
               (is (= (when config/ee-available? [{:table (mt/id :orders)}])
                      (t2/select-one-fn :table_dependencies :model/Transform :id id))))))))))
+
+;;; The tests below are about which Table a transform that never ran is taken to write. Their transforms are rows
+;;; built by hand, as in `transform-ordering-reads-stored-deps-test`, and their Tables belong to temporary Databases.
+
+(defn- table-target [db-id schema table-name]
+  (cond-> {:type "table" :schema schema :name table-name}
+    db-id (assoc :database db-id)))
+
+(defn- writer-row [id db-id schema table-name]
+  {:id id :target (table-target db-id schema table-name) :target_db_id db-id :table_dependencies []})
+
+(defn- reader-row [id table-id]
+  {:id id :table_dependencies [{:table table-id}]})
+
+(defn- dependencies-of-all [transforms]
+  (:dependencies (ordering/transform-ordering (into #{} (map :id) transforms) transforms)))
+
+(deftest ^:parallel never-run-transform-target-schema-test
+  (mt/with-temp [:model/Database {db :id} {}
+                 :model/Table {in-public :id} {:db_id db :schema "public" :name "tickets"}
+                 :model/Table {in-other :id}  {:db_id db :schema "other" :name "tickets"}
+                 :model/Table {no-schema :id} {:db_id db :schema nil :name "tickets"}]
+    (testing "a transform that never ran writes only the Table that has the schema of its target, or no schema"
+      (is (= {1 #{}, 2 #{}, 3 #{1}, 4 #{}, 5 #{2}}
+             (dependencies-of-all [(writer-row 1 db "public" "tickets")
+                                   (writer-row 2 db nil "tickets")
+                                   (reader-row 3 in-public)
+                                   (reader-row 4 in-other)
+                                   (reader-row 5 no-schema)]))))))
+
+(deftest ^:parallel never-run-transform-target-database-test
+  (mt/with-temp [:model/Database {db-1 :id} {}
+                 :model/Database {db-2 :id} {}
+                 :model/Table {in-db-1 :id} {:db_id db-1 :schema "public" :name "tasks"}
+                 :model/Table {in-db-2 :id} {:db_id db-2 :schema "public" :name "tasks"}]
+    (testing "a transform that never ran writes only the Table in the Database of its target"
+      (is (= {1 #{}, 2 #{1}, 3 #{}}
+             (dependencies-of-all [(writer-row 1 db-1 "public" "tasks")
+                                   (reader-row 2 in-db-1)
+                                   (reader-row 3 in-db-2)]))))))
+
+(deftest ^:parallel never-run-transform-target-letter-case-test
+  (mt/with-temp [:model/Database {db :id} {}
+                 :model/Table {table :id} {:db_id db :schema "public" :name "Notes"}]
+    (testing "a transform that never ran writes a Table only when its target has the schema and name in the same case"
+      (is (= {1 #{}, 2 #{}, 3 #{}, 4 #{1}}
+             (dependencies-of-all [(writer-row 1 db "public" "Notes")
+                                   (writer-row 2 db "public" "notes")
+                                   (writer-row 3 db "PUBLIC" "Notes")
+                                   (reader-row 4 table)]))))))
+
+(deftest ^:parallel transform-target-database-column-test
+  (mt/with-temp [:model/Database {db-1 :id} {}
+                 :model/Database {db-2 :id} {}
+                 :model/Table {in-db-1 :id} {:db_id db-1 :schema "public" :name "labels"}
+                 :model/Table {in-db-2 :id} {:db_id db-2 :schema "public" :name "labels"}]
+    (testing "the Database of a target is the one in the target_db_id column, not the one in the target or the source"
+      (is (= {1 #{}, 2 #{1}, 3 #{}}
+             (dependencies-of-all [(-> (writer-row 1 db-1 "public" "labels")
+                                       (assoc :source_type        :native
+                                              :source_database_id db-2)
+                                       (assoc-in [:target :database] db-2))
+                                   (reader-row 2 in-db-1)
+                                   (reader-row 3 in-db-2)]))))
+    (testing "a transform without that column writes no Table"
+      (is (= {1 #{}, 2 #{}, 3 #{}}
+             (dependencies-of-all [{:id                 1
+                                    :source_type        :native
+                                    :source_database_id db-2
+                                    :target             (table-target db-1 "public" "labels")
+                                    :table_dependencies []}
+                                   (reader-row 2 in-db-1)
+                                   (reader-row 3 in-db-2)]))))))
+
+(deftest ^:parallel table-ref-target-database-column-test
+  (testing "a dependency by name goes to the transform that has the Database in its target_db_id column"
+    (let [reader (fn [id database-id]
+                   {:id                 id
+                    :table_dependencies [{:table-ref {:database_id database-id :schema "public" :table "labels"}}]})]
+      (is (= {1 #{}, 2 #{}, 3 #{1}}
+             (dependencies-of-all [(assoc-in (writer-row 1 20 "public" "labels") [:target :database] 10)
+                                   (reader 2 10)
+                                   (reader 3 20)]))))))
+
+(deftest ^:parallel stored-target-table-id-is-not-read-test
+  (mt/with-temp [:model/Database {db :id} {}
+                 :model/Table {stored :id} {:db_id db :schema "public" :name "badges"}
+                 :model/Table {named :id}  {:db_id db :schema "public" :name "teams"}]
+    (testing "a transform writes the Table that its target names, also when it has another stored target_table_id"
+      (is (= {1 #{}, 2 #{}, 3 #{1}}
+             (dependencies-of-all [(assoc (writer-row 1 db "public" "teams") :target_table_id stored)
+                                   (reader-row 2 stored)
+                                   (reader-row 3 named)]))))
+    (testing "a transform whose target names no Table writes none, also when it has a stored target_table_id"
+      (is (= {1 #{}, 2 #{}}
+             (dependencies-of-all [(assoc (writer-row 1 db "public" "missing") :target_table_id stored)
+                                   (reader-row 2 stored)]))))))
+
+(deftest ^:parallel inactive-target-table-test
+  (mt/with-temp [:model/Database {db :id} {}
+                 :model/Table {inactive :id} {:db_id db :schema "public" :name "plans" :active false}]
+    (testing "a transform writes the Table that its target names when that Table is inactive"
+      (is (= {1 #{}, 2 #{1}}
+             (dependencies-of-all [(writer-row 1 db "public" "plans")
+                                   (reader-row 2 inactive)]))))))
+
+(deftest ^:parallel target-lookup-statements-test
+  (mt/with-temp [:model/Database {db :id} {}
+                 :model/Table _ {:db_id db :schema "public" :name "table_1"}
+                 :model/Table _ {:db_id db :schema "public" :name "table_2"}]
+    (testing "the number of statements that read the target Tables does not grow with the number of transforms"
+      (let [statement-count (fn [n]
+                              (t2/with-call-count [call-count]
+                                (dependencies-of-all (mapv #(writer-row % db "public" (str "table_" %))
+                                                           (range 1 (inc n))))
+                                (call-count)))]
+        (statement-count 1)
+        (is (= (statement-count 2) (statement-count 6)))))))

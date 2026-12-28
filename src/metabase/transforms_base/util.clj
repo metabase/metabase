@@ -1015,22 +1015,12 @@
 
 ;;; ------------------------------------------------- Source Table Resolution -------------------------------------------------
 
-(def ^:private ^:const batch-lookup-chunk-size
-  "Maximum number of table refs to query at once to avoid SQL query size limits."
-  100)
-
-(mu/defn batch-lookup-table-ids :- [:maybe [:map-of [:tuple ms/PositiveInt [:maybe :string] :string] ::lib.schema.id/table]]
-  "Batch lookup table IDs from ref maps. Returns {[db_id schema name] -> table_id}.
-  Queries the exact conjunction of each [database_id, schema, table] triple rather than
-  a Cartesian product of all values. Uses chunking to avoid query size limits."
+(mu/defn batch-lookup-table-ids :- [:maybe [:map-of ::transforms-base.schema/table-ref ::lib.schema.id/table]]
+  "Batch lookup table IDs from ref maps. Returns {[db_id schema name] -> table_id}, as
+  [[transforms-base.db/table-ids-by-ref]] does, or nil when there are no `refs`."
   [refs :- [:maybe [:sequential ::source-table-entry]]]
   (when (seq refs)
-    (let [unique-refs (distinct (map (juxt :database_id :schema :table) refs))
-          fetch-batch (fn [batch]
-                        (into {}
-                              (map (juxt (juxt :db_id :schema :name) :id))
-                              (transforms-base.db/table-refs-matching batch)))]
-      (into {} (mapcat fetch-batch) (partition-all batch-lookup-chunk-size unique-refs)))))
+    (transforms-base.db/table-ids-by-ref (mapv (juxt :database_id :schema :table) refs))))
 
 (mu/defn- source-table-ref->key :- [:tuple [:maybe :int] [:maybe :string] [:maybe :string]]
   "Convert a source table ref map to a lookup key [db_id schema name]."

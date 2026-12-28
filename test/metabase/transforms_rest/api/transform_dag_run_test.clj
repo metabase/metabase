@@ -181,15 +181,22 @@
 ;;; |                                      GET /api/transform/:id/dag-transforms                                        |
 ;;; +------------------------------------------------------------------------------------------------------------------+
 
+(defn- orders-target
+  "A transform target that names the orders table of the test Database."
+  []
+  (let [{:keys [schema], table-name :name} (t2/select-one [:model/Table :schema :name] :id (mt/id :orders))]
+    {:type "table" :database (mt/id) :schema schema :name table-name}))
+
 (deftest dag-transforms-preview-test
   (testing "GET /api/transform/:id/dag-transforms"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
         (with-transforms-api-users! [user]
           ;; consumer reads producer's output table via the stored table_dependencies column, so the
-          ;; dependency graph resolves without parsing any queries
+          ;; dependency graph resolves without parsing any queries. The producer writes the orders table: the order
+          ;; finds the table of a transform by the names of its target
           (mt/with-temp [:model/Transform {producer-id :id} {:name               "Producer"
-                                                             :target_table_id    (mt/id :orders)
+                                                             :target             (orders-target)
                                                              :table_dependencies []}
                          :model/Transform {consumer-id :id} {:name               "Consumer"
                                                              :table_dependencies [{:table (mt/id :orders)}]}]

@@ -94,9 +94,10 @@
                                :order-by [[:id :asc]]}))
 
 (mu/defn transform-dependency-rows
-  "The ID, target, target Table ID, creation time, and table dependencies of every Transform."
+  "The ID, target, target Table ID, target Database ID, creation time, and table dependencies of every
+  Transform."
   []
-  (t2/select [:model/Transform :id :target :target_table_id :created_at :table_dependencies]))
+  (t2/select [:model/Transform :id :target :target_table_id :target_db_id :created_at :table_dependencies]))
 
 (mu/defn transform-snapshot
   "The name, entity ID, and source type of the Transform with `transform-id`."
@@ -120,6 +121,11 @@
   (mdb/select-batched-map #(t2/select-pk->fn :last_checkpoint_value [:model/Transform :id :last_checkpoint_value]
                                              :id [:in %])
                           transform-ids))
+
+(mu/defn transform-targets
+  "The id, target, and target Database id of every Transform."
+  []
+  (t2/select [:model/Transform :id :target :target_db_id]))
 
 (mu/defn insert-transforms! :- [:sequential ::transforms.schema/transform]
   "Insert the Transform `rows` and return the new instances."
