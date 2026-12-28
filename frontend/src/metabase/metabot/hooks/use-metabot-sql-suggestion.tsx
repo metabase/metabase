@@ -1,4 +1,4 @@
-import { isFulfilled, isRejected } from "@reduxjs/toolkit";
+import { isFulfilled } from "@reduxjs/toolkit";
 import { useCallback, useMemo, useState } from "react";
 
 import type { ProcessedChatResponse } from "metabase/api/ai-streaming/process-stream";
@@ -26,19 +26,6 @@ export interface UseMetabotSQLSuggestionOptions {
   bufferId: string;
   onGenerated?: () => void;
 }
-
-type SubmitInputResult = Awaited<
-  ReturnType<ReturnType<typeof useMetabotAgent>["submitInput"]>
->;
-
-const responseHasCodeEdit = (action: SubmitInputResult) => {
-  return (
-    isFulfilled(action) &&
-    action.payload.data?.processedResponse.data.some(
-      (dp) => dp.type === "data-code_edit",
-    )
-  );
-};
 
 // Text before the last tool call narrates the work, so only the text after it is
 // the reply. That includes a notice from the agent loop, such as why it stopped.
@@ -113,38 +100,34 @@ export function useMetabotSQLSuggestion({
         preventOpenSidebar: true,
       });
 
-      const nextError =
-        isFulfilled(action) && !action.payload.success && action.payload.error;
+      // Only a turn that succeeded has a response. A failed turn can leave partial
+      // text in the conversation, and a slash command sends no request.
+      const payload = isFulfilled(action) ? action.payload : undefined;
+      const response = payload?.data?.processedResponse;
 
-      if (
-        isRejected(action) ||
-        (isFulfilled(action) && !action.payload?.success) ||
-        !responseHasCodeEdit(action)
-      ) {
-        // The user can start a new conversation while this turn runs, by changing
-        // the database. A reply to the old one would have lost its context.
-        const state = store.getState();
-        if (getMetabotConversationId(state, "sql") !== conversationId) {
-          return;
-        }
+      if (response?.data.some((part) => part.type === "data-code_edit")) {
+        onGenerated?.();
+        return;
+      }
 
-        // A failed turn can leave partial text, and a slash command sends no
-        // request, so only a turn that returned data has a reply to show.
-        const response = isFulfilled(action)
-          ? action.payload.data?.processedResponse
-          : undefined;
-        const reply =
-          response &&
-          getReply(response, getMetabotConversation(state, "sql").messages);
-        const error = nextError || {
+      // The user can start a new conversation while this turn runs, by changing
+      // the database. A reply to the old one would have lost its context.
+      const state = store.getState();
+      if (getMetabotConversationId(state, "sql") !== conversationId) {
+        return;
+      }
+
+      const failure = payload?.success === false ? payload.error : undefined;
+      const reply =
+        response &&
+        getReply(response, getMetabotConversation(state, "sql").messages);
+
+      setError(
+        failure ?? {
           type: "message",
           message: reply || METABOT_ERR_MSG.default,
-        };
-
-        setError(error);
-      } else {
-        onGenerated?.();
-      }
+        },
+      );
     },
     [submitInput, onGenerated, store, conversationId],
   );
