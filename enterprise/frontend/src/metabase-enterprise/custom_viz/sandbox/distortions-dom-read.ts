@@ -12,17 +12,18 @@ const NODE_TYPE_GETTER = getter(Node.prototype, "nodeType");
 
 // DOM scoping is custom-viz-specific: each custom-viz plugin renders inside
 // its own `<div data-plugin-sandbox="<id>">…</div>` container, and every Node
-// on the page that crosses the membrane, except `document`, is filtered against
-// that selector. Nodes inside the plugin's container pass through real; nodes
-// outside (sibling cards, the dashboard's chrome, anywhere in the host DOM) are
-// replaced with detached decoys of the same kind so the plugin can't read or
-// mutate host UI.
+// crossing the membrane is filtered against that selector. Nodes inside the
+// plugin's container pass through real; nodes outside (sibling cards, the
+// dashboard's chrome, anywhere in the host DOM) are replaced with detached
+// decoys of the same kind so the plugin can't read or mutate host UI.
 //
 // Why this filters on Node, not just Element:
 //
-// `document` itself passes through real, so a plugin can walk the whole page
-// from it. An Element-only filter would hand over the host's Text and Comment
-// nodes unreplaced.
+// `Document` is itself a Node — not an Element — and is also the obvious
+// root for `createTreeWalker(document, …)`, `createNodeIterator(document, …)`,
+// `MutationObserver.observe(document, …)`, and `Range.setStart(document, 0)`.
+// An Element-only filter would leave those APIs walking the entire host
+// DOM and surfacing real host Text/Comment nodes.
 //
 // The host's nodes can be off the page too, so a node there is real only when
 // it belongs to the plugin.
@@ -55,16 +56,20 @@ export function getSafeSandboxDomNode(
       return pluginNodes.add(node);
     }
 
-    const decoy = createDecoyForNode(node);
-    return decoy === node ? node : pluginNodes.add(decoy);
+    return makeDecoyNode(pluginNodes, node);
   } catch {
     return node;
   }
 }
 
 function getOwnerElement(node: Node): Element | null {
-  const owner = node instanceof Element ? node : getParentNode(node);
-  return owner instanceof Element ? owner : null;
+  if (node instanceof Element) {
+    return node;
+  }
+
+  // text, comment, document fragment
+  const parent = getParentNode(node);
+  return parent instanceof Element ? parent : null;
 }
 
 // `document.activeElement` crosses the membrane and would otherwise be
@@ -101,8 +106,8 @@ function createDecoyForNode(node: Node): Node {
     case Node.ELEMENT_NODE: {
       const tagName = String(NODE_NAME_GETTER?.call(node)).toLowerCase();
       // a tag with a dash can be a custom element, whose code runs when it's made
-      const isPlainTag = !BLOCKED_TAGS.has(tagName) && !tagName.includes("-");
-      const decoyTag = isPlainTag ? tagName : "div";
+      const decoyTag =
+        BLOCKED_TAGS.has(tagName) || tagName.includes("-") ? "div" : tagName;
       const decoy = document.createElement(decoyTag);
       decoy.setAttribute("data-plugin-sandbox-decoy", "true");
       decoy.setAttribute("id", "sandbox-decoy");
@@ -118,4 +123,13 @@ function createDecoyForNode(node: Node): Node {
     default:
       return node;
   }
+}
+
+function makeDecoyNode(pluginNodes: PluginNodes, node: Node): Node {
+  const decoy = createDecoyForNode(node);
+  if (decoy === node) {
+    return node;
+  }
+
+  return pluginNodes.add(decoy);
 }

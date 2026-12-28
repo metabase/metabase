@@ -23,8 +23,15 @@ const CUSTOM_VIZ_BLOCKED_EVENT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Custom-viz Near Membrane distortion callback: the shared sandbox rules, and
- * the ones that keep a plugin away from the host's nodes and messages.
+ * Custom-viz Near Membrane distortion callback.
+ *
+ * Composes:
+ *   1. Custom-viz-only DOM scoping (`getSafeSandboxDomNode`,
+ *      `activeElementDistortion`) keyed on `data-plugin-sandbox=<pluginId>`.
+ *   2. The shared sandbox callback from `utils/scripts-sandbox`, which blocks
+ *      network egress, sanitizes DOM mutations, and blocks dangerous element
+ *      creates and event listeners.
+ *   3. The plugin's own nodes and window messages, kept apart from the host's.
  */
 export function makeDistortionCallback(pluginId: CustomVizPluginId) {
   const sharedDistortion = makeSandboxDistortionCallback(`plugin ${pluginId}`);
