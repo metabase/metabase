@@ -1743,6 +1743,7 @@
   query-stage
   update-query-stage]
  [metabase.lib.util.unique-name-generator
+  crc32-checksum
   non-truncating-unique-name-generator
   truncate-alias
   unique-name-generator

@@ -4904,6 +4904,7 @@
            events
            global-system
            glossary
+           lib
            lib.schema
            measures.schema
            models
@@ -4930,6 +4931,7 @@
                     :model/CustomVizPlugin
                     :model/Dashboard
                     :model/DataApp
+                    :model/Database
                     :model/Document
                     :model/FieldUserSettings
                     :model/Glossary

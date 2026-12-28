@@ -280,3 +280,14 @@
              (t2/exists? :model/RemoteSyncTableRemapping
                          {:where (table-name-clause :to_schema :to_table_name table-names)})))
          (mdb/select-partitions table-names))))
+
+(mu/defn table-remapping-of-original :- [:maybe (ms/InstanceOf :model/RemoteSyncTableRemapping)]
+  "The RemoteSyncTableRemapping of the current worktree whose original is the table `table-name`, or nil."
+  [table-name :- ::remote-sync.schema/table-name]
+  (t2/select-one :model/RemoteSyncTableRemapping
+                 {:where (table-name-clause :from_schema :from_table_name [table-name])}))
+
+(mu/defn database :- [:maybe (ms/InstanceOf :model/Database)]
+  "The Database with `database-id`, or nil when there is none."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select-one :model/Database :id database-id))

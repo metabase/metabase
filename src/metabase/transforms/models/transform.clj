@@ -9,6 +9,7 @@
    [metabase.collection-items.spec :as collection-items]
    [metabase.collections.models.collection :as collection]
    [metabase.dependencies.core :as dependencies]
+   [metabase.driver.util :as driver.u]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.indexes.models.table-index :as table-index]
@@ -111,8 +112,18 @@
           (throw (ex-info (tru "Incremental transform with a native query requires a table variable. Please add a table variable to the query and update the checkpoint field.")
                           {:status-code 400})))))))
 
+(defn- check-target-schema
+  "Throws a 400 when the target of `transform` is in a schema whose name starts with
+  [[driver.u/isolation-schema-prefix]]. Metabase writes to such schemas in place of the user's own."
+  [{{:keys [schema]} :target}]
+  (when (and (string? schema) (driver.u/workspace-isolated-schema? schema))
+    (throw (ex-info (tru "A transform can''t write to a schema whose name starts with {0}."
+                         driver.u/isolation-schema-prefix)
+                    {:status-code 400}))))
+
 (t2/define-before-insert :model/Transform
   [transform]
+  (check-target-schema transform)
   (let [transform (merge transform (derived-columns transform))]
     (assoc-in transform [:target :database] (:target_db_id transform))))
 
@@ -136,6 +147,8 @@
                      (assoc :source_database_id (source-database-id transform)))
         changes    (t2/changes transform)
         definition (when (definition-changed? transform) (merge transform (derived-columns transform)))]
+    (when (contains? changes :target)
+      (check-target-schema transform))
     (when (and (or (contains? changes :source_type)
                    (and (contains? changes :source_database_id) (source-database-id transform)))
                (not (contains? changes :source)))

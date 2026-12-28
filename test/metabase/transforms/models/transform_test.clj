@@ -184,6 +184,19 @@
       (testing (str "changing only " (pr-str (keys changes)))
         (is (= 400 (status-code-of #(t2/update! :model/Transform :id id changes))))))))
 
+(deftest target-schema-test
+  (testing "a target in a schema that Metabase writes to in place of the user's own is refused"
+    (let [target {:type "table" :schema "mb__isolation__dev" :name "orders"}]
+      (is (= 400 (status-code-of #(t2/insert! :model/Transform (assoc (mt/with-temp-defaults :model/Transform)
+                                                                      :target target)))))
+      (mt/with-temp [:model/Transform {id :id} {}]
+        (is (= 400 (status-code-of #(t2/update! :model/Transform :id id {:target target}))))
+        (testing "a change of another column of a stored transform is not"
+          (t2/query {:update :transform
+                     :set    {:target (mi/json-in target)}
+                     :where  [:= :id id]})
+          (is (= 1 (t2/update! :model/Transform :id id {:name "renamed"}))))))))
+
 (deftest source-database-id-is-callers-when-source-names-none-test
   (mt/when-ee-evailable
    (testing "a Python source without a database leaves source_database_id to the writer"
