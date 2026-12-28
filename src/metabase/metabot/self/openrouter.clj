@@ -205,7 +205,8 @@
   (let [model (str model)]
     (not (or (re-find #"^openai/gpt-[56]" model)
              (re-find #"^openai/o\d" model)
-             ;; "temperature is controlled by reasoning_effort for this model; omit it or use 1.0."
+             ;; The catalog leaves `temperature` out of `supported_parameters` (https://openrouter.ai/api/v1/models).
+             ;; Mistral's own API returns a 400 for any value but 1.0:
              ;; https://github.com/langchain-ai/langchain/issues/42541
              (re-find #"^mistralai/mistral-5" model)
              (and (anthropic-model? model)

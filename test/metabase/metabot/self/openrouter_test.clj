@@ -272,14 +272,14 @@
                    "openai/gpt-5.4-mini" "openai/o1" "openai/o3-mini"]]
       (testing model
         (is (nil? (request-body-temperature model))))))
-  (testing "Mistral 5 controls it by reasoning effort"
-    (is (nil? (request-body-temperature "mistralai/mistral-5-flash"))))
   (testing "neither does current-generation Claude, whose OpenRouter ids use dots for the minor version"
     (doseq [model ["anthropic/claude-fable-5" "anthropic/claude-opus-5" "anthropic/claude-opus-4.8"
                    "anthropic/claude-opus-4.7" "anthropic/claude-sonnet-5"
                    "anthropic/claude-haiku-5.5"]]
       (testing model
-        (is (nil? (request-body-temperature model)))))))
+        (is (nil? (request-body-temperature model))))))
+  (testing "Mistral 5 controls it by reasoning effort"
+    (is (nil? (request-body-temperature "mistralai/mistral-5-flash")))))
 
 (deftest ^:parallel request-body-keeps-temperature-for-models-that-accept-it-test
   (testing "every other whitelisted model still gets the profile's temperature"
