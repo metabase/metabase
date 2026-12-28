@@ -141,7 +141,7 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/re-init"
-  "This will blow away any search indexes, re-create, and re-populate them."
+  "Rebuild the search indexes. The current app DB index serves searches until its replacement is ready."
   []
   (api/check-superuser)
   (if (search/supports-index?)

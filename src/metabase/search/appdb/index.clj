@@ -951,8 +951,8 @@
    (tracing/with-span :search "search.appdb.index-docs" {:search/context (name context)}
      (let [worktree-build? (and (= :search/reindexing context) (mdb/non-default-worktree?))
            reindexing?     (and (= :search/reindexing context) (not search.ingestion/*force-sync*))
-           ;; Capture the destination table once for the whole reindex: the pending table when a rebuild is staging
-           ;; one, otherwise the active table (an initial build populates the freshly activated table directly).
+           ;; Capture the destination table once for the whole reindex. A rebuild passes its own; the fallback is for
+           ;; callers without one.
            ;; Resolving it per batch is unsafe: a concurrent TTL resync can transiently blank :pending, which would
            ;; redirect writes to the live active table mid-rebuild and silently drop documents from the new index.
            reindex-table   (cond
