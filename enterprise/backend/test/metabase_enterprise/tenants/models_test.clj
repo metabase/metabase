@@ -1,6 +1,7 @@
 (ns metabase-enterprise.tenants.models-test
   (:require
    [clojure.test :refer [deftest testing is]]
+   [metabase-enterprise.tenants.db :as tenants.db]
    [metabase-enterprise.tenants.models :as tenants.model]
    [metabase-enterprise.tenants.schema :as tenants.schema]
    [metabase.api.common :as api]
@@ -123,22 +124,32 @@
                   (is (contains? ids grandchild-id))
                   (is (= 3 (count ids)))))
               (testing "regular user gets empty vector"
-                (is (= [] (tenants.model/user->tenant-collection-and-descendant-ids regular-user-id))))
-              (testing "the current user's tenant comes from the request's user"
-                (mt/with-current-user tenant-user-id
-                  (is (= 3 (count (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id)))))
-                (mt/with-current-user regular-user-id
-                  @api/*current-user*
-                  (t2/with-call-count [calls]
-                    (is (= [] (tenants.model/user->tenant-collection-and-descendant-ids regular-user-id)))
-                    (is (zero? (calls))))))
-              (testing "another user's tenant is read from the app DB"
-                (mt/with-current-user regular-user-id
-                  (is (= 3 (count (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id))))))
-              (testing "a rebound user id is not answered from the request's user"
-                (mt/with-current-user regular-user-id
-                  (binding [api/*current-user-id* tenant-user-id]
-                    (is (= 3 (count (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id))))))))))))))
+                (is (= [] (tenants.model/user->tenant-collection-and-descendant-ids regular-user-id)))))))))))
+
+(deftest current-user-tenant-collection-ids-test
+  (mt/with-premium-features #{:tenants}
+    (mt/with-temporary-setting-values [use-tenants true]
+      (mt/with-temp [:model/Tenant {tenant-id            :id
+                                    tenant-collection-id :tenant_collection_id} {:name "TestyLilTenant", :slug "test"}
+                     :model/User {tenant-user-id :id} {:tenant_id tenant-id}
+                     :model/User {regular-user-id :id} {}]
+        (testing "the current user's tenant comes from the request's user row"
+          (mt/with-dynamic-fn-redefs [tenants.db/user-tenant-id (fn [_] (throw (ex-info "Looked up the tenant" {})))]
+            (mt/with-current-user tenant-user-id
+              (is (= [tenant-collection-id]
+                     (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id))))
+            (mt/with-current-user regular-user-id
+              (is (= [] (tenants.model/user->tenant-collection-and-descendant-ids regular-user-id))))))
+        (testing "another user's tenant is read without loading the request's user row"
+          (mt/with-current-user regular-user-id
+            (binding [api/*current-user* (delay (throw (ex-info "Loaded the current user" {})))]
+              (is (= [tenant-collection-id]
+                     (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id))))))
+        (testing "a rebound user id is not answered from the request's user row"
+          (mt/with-current-user regular-user-id
+            (binding [api/*current-user-id* tenant-user-id]
+              (is (= [tenant-collection-id]
+                     (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          Tenant Collection Constraints                                         |
