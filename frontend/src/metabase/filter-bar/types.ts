@@ -107,7 +107,6 @@ export type ValuePickerProps<F> = {
 export type FilterBarTreeAdapter<F> = {
   columnGroups: () => readonly ColumnGroup<F>[];
   operators: (column: FilterColumn) => readonly FilterOperatorGroup[];
-  /** null when the parts make no valid filter. A range can have one empty end (""); the adapter decides what it means. */
   toFilter: (parts: FilterParts) => F | null;
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
