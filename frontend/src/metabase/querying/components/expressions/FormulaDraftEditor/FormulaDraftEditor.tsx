@@ -3,6 +3,7 @@ import cx from "classnames";
 import {
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
@@ -59,6 +60,7 @@ const BASIC_SETUP = {
 };
 
 export type FormulaDraftEditorProps = {
+  rowRef: RefObject<HTMLDivElement | null>;
   draft: FormulaDraftState;
   query: Lib.Query;
   stageIndex: number;
@@ -77,6 +79,7 @@ export type FormulaDraftEditorProps = {
 };
 
 export function FormulaDraftEditor({
+  rowRef,
   draft,
   query,
   stageIndex,
@@ -98,8 +101,6 @@ export function FormulaDraftEditor({
   const hasExpressionList =
     expressionListContainer !== null && database !== undefined;
   const insertInitialClause = useInitialClause({ initialExpressionClause });
-
-  const rowRef = useRef<HTMLDivElement>(null);
 
   const moveFocusToCodeEnd = useCallback(() => {
     // the code shows on the next render
@@ -124,7 +125,7 @@ export function FormulaDraftEditor({
     if (isFocusFree) {
       moveFocusToCodeEnd();
     }
-  }, [moveFocusToCodeEnd]);
+  }, [moveFocusToCodeEnd, rowRef]);
 
   // a picked function is a template to fill in, so only a blank new clause starts with the prompt
   const isBlankNewClause =
