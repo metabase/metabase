@@ -1,4 +1,4 @@
-import { NetworkError } from "metabase/api/client";
+import { NetworkError, StreamInterruptedError } from "metabase/api/client";
 
 import {
   findErrorMessage,
@@ -147,6 +147,7 @@ describe("getSearchErrorMessage", () => {
 
   it.each([
     ["the connection dropped", new NetworkError("Failed to fetch")],
+    ["the response broke off", new StreamInterruptedError("network error")],
     [
       "a proxy answered with a page",
       { status: 502, data: "\n<html><title>502 Bad Gateway</title></html>" },

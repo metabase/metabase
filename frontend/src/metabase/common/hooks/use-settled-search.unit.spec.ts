@@ -15,7 +15,8 @@ const ERROR = { status: 503, data: "Search is unavailable." };
 
 function setup() {
   return renderHookWithProviders(
-    ({ q }: { q: string }) => useSettledSearch({ q, context: "search-bar" }),
+    ({ q }: { q: string }) =>
+      useSettledSearch({ q, context: "search-bar" }, { skip: q === "" }),
     { initialProps: { q: "o" } },
   );
 }
@@ -76,6 +77,33 @@ describe("useSettledSearch", () => {
       expect(result.current.data?.data[0].name).toBe("Oxygen"),
     );
     expect(result.current.error).toBeUndefined();
+  });
+
+  it("should not bring back results from before a failure once the search is cleared and typed again", async () => {
+    setupSearchEndpoints([createMockSearchResult({ name: "Orders" })]);
+    const { result, rerender } = setup();
+    await waitFor(() => expect(result.current.data).toBeDefined());
+
+    setupSearchErrorEndpoint({ status: 503, message: ERROR.data });
+    rerender({ q: "ox" });
+    await waitFor(() => expect(result.current.error).toMatchObject(ERROR));
+
+    rerender({ q: "" });
+    expect(result.current.error).toBeUndefined();
+    expect(result.current.data).toBeUndefined();
+
+    const response = setupPendingSearch();
+    rerender({ q: "p" });
+    await waitFor(() => expect(result.current.isFetching).toBe(true));
+    expect(result.current.data).toBeUndefined();
+
+    response.resolve({
+      data: [createMockSearchResult({ name: "People" })],
+      total: 1,
+    });
+    await waitFor(() =>
+      expect(result.current.data?.data[0].name).toBe("People"),
+    );
   });
 
   it("should not report loading again after a first search that failed", async () => {

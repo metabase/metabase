@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { isNetworkError } from "metabase/api/client";
+import { isNetworkError, isStreamInterruptedError } from "metabase/api/client";
 import { isObject } from "metabase-types/guards/common";
 
 export type ErrorPayload =
@@ -73,7 +73,10 @@ export const getErrorMessage = (
  * the browser's untranslated message, and a proxy may answer with an HTML page.
  */
 export const getSearchErrorMessage = (error: unknown): string => {
-  const message = isNetworkError(error) ? undefined : findErrorMessage(error);
+  const message =
+    isNetworkError(error) || isStreamInterruptedError(error)
+      ? undefined
+      : findErrorMessage(error);
   return message === undefined || message.trimStart().startsWith("<")
     ? t`Search is unavailable. Try again shortly.`
     : message;
