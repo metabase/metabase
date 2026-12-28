@@ -22,6 +22,13 @@
   [_database-id sql]
   sql)
 
+(defenterprise replaceable-database-ids
+  "Those of `database-ids` whose settings let transforms write to replacement tables, as a set. OSS has no such
+  settings."
+  metabase-enterprise.remote-sync.table-remapping
+  [_database-ids]
+  #{})
+
 (defenterprise ensure-replacement!
   "The schema and name, as `{:schema :name}`, of the table that runs in the current worktree write to in place of the
   table `target`, a map with `:schema` and `:name`, of the Database with `database-id`. The first call records the

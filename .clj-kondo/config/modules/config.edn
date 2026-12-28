@@ -3452,6 +3452,7 @@
            lib.schema
            premium-features
            query-processor
+           remote-sync
            sync
            transforms.indexes
            util

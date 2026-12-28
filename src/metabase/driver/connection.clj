@@ -90,8 +90,8 @@
   :default)
 
 (defn- check-default-worktree
-  "Throws a 400 when this thread works in a remote sync worktree other than the default one, which writes to no
-  database."
+  "Throws a 400 when this thread works in a remote sync worktree other than the default one, where only transform
+  connections write to a database."
   []
   (mdb/check-default-worktree (tru "Databases can only be written to in the default worktree.")))
 

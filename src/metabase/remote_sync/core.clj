@@ -30,7 +30,8 @@
  [remote-sync.table-remapping
   ensure-replacement!
   remap-sql
-  remapped-tables]
+  remapped-tables
+  replaceable-database-ids]
  [remote-sync.worktrees
   delete-checkouts!
   ensure-built-ins!

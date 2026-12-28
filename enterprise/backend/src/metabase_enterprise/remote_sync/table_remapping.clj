@@ -147,6 +147,12 @@
                     :to_table_name   (replacement-name branch schema table-name)
                     :creator_id      api/*current-user-id*}]))))))
 
+(defenterprise replaceable-database-ids
+  "Those of `database-ids` whose settings let transforms write to replacement tables, as a set."
+  :feature :remote-sync
+  [database-ids]
+  (into #{} (comp (filter replacement-schema) (map :id)) (remote-sync.db/databases database-ids)))
+
 (defenterprise ensure-replacement!
   "The schema and name, as `{:schema :name}`, of the table that runs in the current worktree write to in place of the
   table `target`, a map with `:schema` and `:name`, of the Database with `database-id`. The first call records the
