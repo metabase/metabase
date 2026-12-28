@@ -1643,7 +1643,8 @@
      (mt/with-temp [:model/MetabotConversation {conversation-id :id} (merge {:user_id (mt/user->id :rasta)}
                                                                             conversation)]
        (mt/with-temporary-setting-values [metabot-query-execution-enabled? execution?]
-         (invoke! tool-var chat-tools metabot {:conversation-id conversation-id, :tool-names tool-names} args))))))
+         (invoke! tool-var (conj chat-tools #'tools/create-chart-tool) metabot
+                  {:conversation-id conversation-id, :tool-names tool-names} args))))))
 
 (defn- orders-count-query
   "The count of test-data ORDERS as a notebook query that the model writes."
@@ -1743,8 +1744,14 @@
 
 (deftest fresh-query-with-chart-refusals-test
   (testing "`chart` with a `query_id` names create_chart, and runs nothing"
-    (is (=? {:error {:class :recoverable, :code ::run-query/chart-needs-new-query}}
-            (fresh-run! {:query_id "q1", :chart line-chart}))))
+    (let [runs (atom 0)]
+      (mt/with-dynamic-fn-redefs [query-execution/execute-page! (fn [& _] (swap! runs inc))]
+        (is (= (refusal ::run-query/chart-needs-new-query
+                        "`chart` shows only a new `query`, not one that `query_id` names."
+                        (str "To show the user a query that you already have, call `create_chart` with its"
+                             " `query_id`."))
+               (fresh-run! {:query_id "q1", :chart line-chart})))
+        (is (zero? @runs)))))
   (testing "`chart` without a query asks for the whole query, and not only for one of the two sources"
     (doseq [args [{:chart line-chart} {:chart line-chart, :query nil, :query_id nil, :row_limit 5}]]
       (is (= (refusal ::run-query/chart-needs-new-query

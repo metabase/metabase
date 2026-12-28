@@ -509,6 +509,46 @@
               (is (str/starts-with? (:output (tool-result later "again"))
                                     (str "<query_results query_id=\"" @query-id "\""))))))))))
 
+(deftest fresh-query-chart-id-resolves-in-edit-chart-and-later-turn-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :crowberto)}]
+      (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
+                                         llm-metabot-provider             test-provider
+                                         metabot-query-execution-enabled? true]
+        (let [chart-id   (atom nil)
+              query      (orders-count-tool-query)
+              by-month   (assoc-in query [:stages 0 :breakout]
+                                   [["field" {"temporal-unit" "month"}
+                                     (conj (get-in query [:stages 0 :source-table]) "CREATED_AT")]])
+              tool-call  (fn [id function arguments]
+                           (mut/mock-llm-response [{:type :tool-input, :id id, :function function
+                                                    :arguments arguments}]))
+              run        (fn [_request]
+                           (tool-call "run" "run_query" {:query by-month
+                                                         :chart {:chart_type  "line"
+                                                                 :title       "Orders"
+                                                                 :description "Orders per month."}}))
+              edit       (fn [request]
+                           ;; The model reads the chart ID in the result of its first call
+                           (when-not @chart-id
+                             (reset! chart-id (second (re-find #"with `chart_id` `([^`]+)`" (pr-str request)))))
+                           (tool-call "edit" "edit_chart" {:chart_id         (str @chart-id)
+                                                           :new_viz_settings {:chart_type "bar"}
+                                                           :title            "Orders"
+                                                           :description      "Orders per month."}))
+              answer     (constantly (mut/mock-llm-response [{:type :text :text "Done."}]))
+              edited?    (fn [parts]
+                           (let [result (tool-result parts "edit")]
+                             (and (some? result) (nil? (:error result)))))
+              first-turn (run-mocked-turn conversation-id {} [run edit answer])]
+          (testing "the result of run_query names the chart, and the turn's state holds it"
+            (is (string? @chart-id))
+            (is (contains? (:charts (turn-state first-turn)) @chart-id)))
+          (testing "edit_chart in the next iteration resolves that ID"
+            (is (edited? first-turn)))
+          (testing "edit_chart in a later turn resolves it too"
+            (is (edited? (run-mocked-turn conversation-id (turn-state first-turn) [edit answer])))))))))
+
 (deftest repeated-kept-failure-ends-turn-test
   (testing "a new query that times out each time ends the turn after 3 steps, as a run by `query_id` does"
     (mt/with-current-user (mt/user->id :crowberto)
