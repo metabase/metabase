@@ -1754,12 +1754,25 @@
   :encryption :when-encryption-key-set
   :export? false)
 
-(deftest export?-test
-  (testing "The :export? property is exposed"
-    (is (#'setting/export? :exported-setting))
-    (is (not (#'setting/export? :non-exported-setting))))
-  (testing "By default settings are not exported"
-    (is (not (#'setting/export? :test-setting-1)))))
+(deftest exportable?-test
+  (let [exported {:name :exported, :export? true, :visibility :admin}]
+    (testing "a setting marked :export? that isn't :internal and has a site-wide value is exportable"
+      (is (true? (setting/exportable? exported)))
+      (is (true? (setting/exportable? :site-name))))
+    (testing "a name resolves the way a write resolves it, so a snake_case or deprecated name is the setting it names"
+      (is (true? (setting/exportable? "site_name")))
+      (is (false? (setting/exportable? :old-test-setting-name))))
+    (testing "a setting is not exportable when it"
+      (testing "isn't marked :export?, which is the default"
+        (is (false? (setting/exportable? :non-exported-setting)))
+        (is (false? (setting/exportable? :test-setting-1))))
+      (testing "is :internal"
+        (is (false? (setting/exportable? :exported-setting))))
+      (testing "has no site-wide value"
+        (is (false? (setting/exportable? (assoc exported :user-local :only))))
+        (is (false? (setting/exportable? (assoc exported :database-local :only))))))
+    (testing "an unknown setting throws"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting" (setting/exportable? :no-such-setting))))))
 
 (deftest realize-throwing-test
   (testing "The realize function ensures all nested lazy values are calculated"

@@ -63,3 +63,24 @@
               (is (= before (unexported))))
             (testing "the other settings still import"
               (is (= "After" (setting/get :site-name))))))))))
+
+(deftest import-skips-settings-without-a-site-wide-value-test
+  (testing "a setting that is only set per Database is skipped, though it is marked :export?"
+    (mt/with-premium-features #{:table-data-editing}
+      (is (empty? (:errors (serdes.load/load-metabase! (settings-ingestion {"database-enable-table-editing" "true"})
+                                                       {:reindex? false})))))))
+
+(deftest import-skips-a-setting-under-its-deprecated-name-test
+  (mt/with-premium-features #{:remote-sync}
+    (mt/with-temporary-setting-values [git-sync-url "https://git.example.com/repo.git"]
+      (serdes.load/load-metabase! (settings-ingestion {"remote-sync-url" "https://other.example/repo.git"})
+                                  {:reindex? false})
+      (is (= "https://git.example.com/repo.git" (setting/get :git-sync-url))))))
+
+(deftest import-of-unknown-setting-test
+  (testing "an unknown setting fails the import, or with continue-on-error is reported as an error"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting"
+                          (serdes.load/load-metabase! (settings-ingestion {"no-such-setting" "x"}) {:reindex? false})))
+    (is (= ["Failed to load Setting no-such-setting"]
+           (map ex-message (:errors (serdes.load/load-metabase! (settings-ingestion {"no-such-setting" "x"})
+                                                                {:reindex? false, :continue-on-error true})))))))

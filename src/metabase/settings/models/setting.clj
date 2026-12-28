@@ -100,15 +100,15 @@
 
 (methodical/defmethod t2/primary-keys :model/Setting [_model] [:key])
 
-(declare export?)
+(declare exportable?)
 
 (defn exportable-settings
-  "The site-wide settings an admin can write, that serialization exports, as `{:key :value}` maps with string values:
-  the ones whose value isn't set by an environment variable."
+  "The [[exportable?]] settings that serialization exports, as `{:key :value}` maps with string values: the ones whose
+  value isn't set by an environment variable."
   []
   (for [{:keys [key value is_env_setting]} (admin-writable-site-wide-settings
                                             :getter (partial get-value-of-type :string))
-        :when (and (export? key) (not is_env_setting))]
+        :when (and (exportable? key) (not is_env_setting))]
     {:key key :value value}))
 
 (defn- export-keys
@@ -1494,7 +1494,8 @@
 
   ###### `:export?`
 
-  Whether this Setting is included when producing a serializing settings export.
+  Whether this Setting is included when producing a serializing settings export, and whether an import sets it.
+  See [[exportable?]] for the other conditions.
 
   ###### `:getter`
 
@@ -1698,10 +1699,17 @@
 (defn- set-via-env-var? [setting]
   (some? (env-var-value setting)))
 
-(defn export?
-  "Whether the Setting with `setting-name` should be exported."
-  [setting-name]
-  (:export? (core/get @registered-settings (keyword setting-name))))
+(defn exportable?
+  "Whether a serialization export can contain the setting, and so whether an import sets it: it is marked `:export?`,
+  isn't `:internal` and has a site-wide value.
+  An export also leaves out a value an environment variable sets, which this does not check.
+  Resolves a name the way a write does, so a snake_case or deprecated name is the setting it names, and throws for an
+  unknown setting."
+  [setting-definition-or-name]
+  (let [setting (resolve-setting setting-definition-or-name)]
+    (boolean (and (:export? setting)
+                  (not= (:visibility setting) :internal)
+                  (allows-site-wide-values? setting)))))
 
 (defn- user-facing-info
   [{:keys [default description], k :name, :as setting} & {:as options}]
