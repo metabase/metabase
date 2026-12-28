@@ -1689,38 +1689,64 @@
   #{"source-field" "source-field-name" "source-field-join-alias" "join-alias"})
 
 (defn- without-bookkeeping
-  "Remove the [[bookkeeping-options]] from every clause in `form`."
+  "Remove the [[bookkeeping-options]] and the options without a value from every clause in `form`."
   [form]
-  (perf/postwalk #(cond-> % (map? %) (as-> opts (apply dissoc opts bookkeeping-options))) form))
+  (perf/postwalk (fn [x]
+                   (if (map? x)
+                     (into {} (remove (fn [[k v]] (or (nil? v) (contains? bookkeeping-options k)))) x)
+                     x))
+                 form))
 
-(defn- same-except-omissions?
-  "Whether `sort-form` equals `agg-form`, apart from options that the LLM may leave out: one of [[join-options]] on
-  either side, or `temporal-unit` in the sort."
-  [sort-form agg-form]
+(defn- same-except-missing-joins?
+  "Whether `x` and `y` are equal, where one of [[join-options]] that only one side has is not a difference."
+  [x y]
   (cond
-    (and (map? sort-form) (map? agg-form))
+    (and (map? x) (map? y))
     (every? (fn [k]
-              (if (and (contains? sort-form k) (contains? agg-form k))
-                (same-except-omissions? (get sort-form k) (get agg-form k))
-                (or (contains? join-options k)
-                    (and (= k "temporal-unit") (contains? agg-form k)))))
-            (into (set (keys sort-form)) (keys agg-form)))
+              (if (and (contains? x k) (contains? y k))
+                (same-except-missing-joins? (get x k) (get y k))
+                (contains? join-options k)))
+            (into (set (keys x)) (keys y)))
 
-    (and (sequential? sort-form) (sequential? agg-form))
-    (and (= (count sort-form) (count agg-form))
-         (every? true? (map same-except-omissions? sort-form agg-form)))
+    (and (sequential? x) (sequential? y))
+    (and (= (count x) (count y))
+         (every? true? (map same-except-missing-joins? x y)))
 
     :else
-    (= sort-form agg-form)))
+    (= x y)))
+
+(defn- without-omitted-options
+  "Remove from the `field` refs of `agg` the `temporal-unit` and the [[join-options]] that the same ref of `sort-expr`
+  leaves out.
+  Keep the join of a column of `source-table`: without one, the ref means the source table's own copy."
+  [source-table sort-expr agg]
+  (cond
+    (not (and (vector? sort-expr) (vector? agg) (= (count sort-expr) (count agg))))
+    agg
+
+    (and (= "field" (first sort-expr) (first agg))
+         (map? (second sort-expr))
+         (map? (second agg)))
+    (let [[_ sort-opts] sort-expr
+          [_ opts path] agg
+          own-column?   (and source-table (vector? path) (= source-table (pop path)))
+          omittable     (cond-> #{"temporal-unit"}
+                          (and (not own-column?) (not-any? join-options (keys sort-opts))) (into join-options))]
+      (assoc agg 1 (apply dissoc opts (remove #(contains? sort-opts %) omittable))))
+
+    :else
+    (mapv (partial without-omitted-options source-table) sort-expr agg)))
 
 (defn- matching-aggregation-index
-  "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear."
-  [aggs clause]
+  "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear.
+  An aggregation that differs only in a missing join wins over one whose `temporal-unit` the clause leaves out."
+  [source-table aggs clause]
   (let [target     (without-bookkeeping clause)
         candidates (map-indexed (fn [i agg] [i (without-bookkeeping agg)]) aggs)
-        exact      (filter #(= target (second %)) candidates)
-        matches    (or (not-empty exact)
-                       (filter #(same-except-omissions? target (second %)) candidates))]
+        fitting    (fn [fits?] (not-empty (filter #(fits? (second %)) candidates)))
+        matches    (or (fitting #(= target %))
+                       (fitting #(same-except-missing-joins? target %))
+                       (fitting #(= target (without-omitted-options source-table target %))))]
     ;; Equal aggregations have equal values, so any of them will do.
     (when (= 1 (count (distinct (map second matches))))
       (ffirst matches))))
@@ -1772,7 +1798,7 @@
                  direction-clause
                  (let [inner (nth direction-clause 2)
                        idx   (when (and (vector? inner) (not (aggregation-ref-clause? inner)))
-                               (matching-aggregation-index aggs inner))]
+                               (matching-aggregation-index (get stage "source-table") aggs inner))]
                    (if-not idx
                      direction-clause
                      (let [[stamped uuid] (ensure-aggregation-uuid (nth @*aggs* idx))]

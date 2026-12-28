@@ -1916,7 +1916,9 @@
         ;; the index of the aggregation that the repaired sort refers to, or nil when the sort stays inline
         sorted-by   (fn [aggs sort-expr]
                       (let [stage (#'repair/rewrite-order-by-inline-aggs-in-stage
-                                   {"aggregation" aggs, "order-by" [["desc" {} sort-expr]]})
+                                   {"source-table" ["Sample" "PUBLIC" "ORDERS"]
+                                    "aggregation"  aggs
+                                    "order-by"     [["desc" {} sort-expr]]})
                             inner (get-in stage ["order-by" 0 2])]
                         (when (= "aggregation" (first inner))
                           (first (keep-indexed (fn [i agg] (when (= (peek inner) (get-in agg [1 "lib/uuid"])) i))
@@ -1936,6 +1938,22 @@
       (is (= 0 (sorted-by [(distinct-of "month")] (distinct-of nil))))
       (is (= 1 (sorted-by [(distinct-of "month") (distinct-of nil)] (distinct-of nil))))
       (is (nil? (sorted-by [(distinct-of "month") (distinct-of "day-of-week")] (distinct-of nil)))))
+    (testing "a null unit is a unit left out"
+      (is (= 0 (sorted-by [(distinct-of "month")] ["distinct" {} (orders "CREATED_AT" {"temporal-unit" nil})]))))
+    (testing "a sort that leaves out the unit of an aggregation"
+      (let [distinct-opts (fn [table opts] ["distinct" {} ["field" opts ["Sample" "PUBLIC" table "CREATED_AT"]]])
+            via-product   {"source-field" ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]}
+            month         {"temporal-unit" "month"}
+            joined        {"join-alias" "Other orders"}]
+        (testing "matches when it leaves out the join to another table too"
+          (is (= 0 (sorted-by [(distinct-opts "PRODUCTS" (merge via-product month))] (distinct-opts "PRODUCTS" {})))))
+        (testing "prefers an aggregation without a unit"
+          (is (= 0 (sorted-by [(distinct-opts "PRODUCTS" via-product)
+                               (distinct-opts "PRODUCTS" (merge via-product month))]
+                              (distinct-opts "PRODUCTS" {})))))
+        (testing "stays inline when the aggregation is of the other copy of a self-joined table"
+          (is (nil? (sorted-by [(distinct-opts "ORDERS" month)] (distinct-opts "ORDERS" joined))))
+          (is (nil? (sorted-by [(distinct-opts "ORDERS" (merge joined month))] (distinct-opts "ORDERS" {})))))))
     (testing "a sort by a unit that the aggregation does not have stays inline"
       (is (nil? (sorted-by [(distinct-of nil)] (distinct-of "month")))))
     (testing "names and types do not count"
