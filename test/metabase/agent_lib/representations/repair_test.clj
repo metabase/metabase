@@ -1975,23 +1975,27 @@
     (testing "of two equal aggregations either will do"
       (is (some? (sorted-by [["count" {}] ["count" {"name" "again"}]] ["count" {}]))))))
 
+(def ^:private dated-products-metadata
+  {:database {:id 1 :name "Sample"}
+   :tables   [{:id 10 :name "ORDERS"   :schema "PUBLIC" :db-id 1}
+              {:id 20 :name "PRODUCTS" :schema "PUBLIC" :db-id 1}]
+   :fields   [{:id 100 :name "ID"         :table-id 10 :base-type :type/Integer}
+              {:id 101 :name "PRODUCT_ID" :table-id 10 :base-type :type/Integer :fk-target-field-id 200}
+              {:id 104 :name "CREATED_AT" :table-id 10 :base-type :type/DateTime}
+              {:id 200 :name "ID"         :table-id 20 :base-type :type/Integer}
+              {:id 203 :name "CREATED_AT" :table-id 20 :base-type :type/DateTime}]})
+
 (def ^:private mp-dated-products
   "ORDERS with one foreign key to PRODUCTS. Both tables have a CREATED_AT."
-  (lib.tu/mock-metadata-provider
-   {:database {:id 1 :name "Sample"}
-    :tables   [{:id 10 :name "ORDERS"   :schema "PUBLIC" :db-id 1}
-               {:id 20 :name "PRODUCTS" :schema "PUBLIC" :db-id 1}]
-    :fields   [{:id 100 :name "ID"         :table-id 10 :base-type :type/Integer}
-               {:id 101 :name "PRODUCT_ID" :table-id 10 :base-type :type/Integer :fk-target-field-id 200}
-               {:id 104 :name "CREATED_AT" :table-id 10 :base-type :type/DateTime}
-               {:id 200 :name "ID"         :table-id 20 :base-type :type/Integer}
-               {:id 203 :name "CREATED_AT" :table-id 20 :base-type :type/DateTime}]}))
+  (lib.tu/mock-metadata-provider dated-products-metadata))
 
 (def ^:private mp-dated-products-two-fks
-  "[[mp-dated-products]] with a second foreign key from ORDERS to PRODUCTS."
+  "[[mp-dated-products]] with a second foreign key from ORDERS to PRODUCTS.
+  Not composed with it: table lookup treats a composed provider as backed by the app DB, and would find the ORDERS of
+  the test data."
   (lib.tu/mock-metadata-provider
-   mp-dated-products
-   {:fields [{:id 103 :name "ALT_PRODUCT_ID" :table-id 10 :base-type :type/Integer :fk-target-field-id 200}]}))
+   (update dated-products-metadata :fields conj
+           {:id 103 :name "ALT_PRODUCT_ID" :table-id 10 :base-type :type/Integer :fk-target-field-id 200})))
 
 (deftest ^:parallel repair-inline-sort-by-join-test
   (let [orders      ["Sample" "PUBLIC" "ORDERS"]
