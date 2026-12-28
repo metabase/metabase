@@ -2,7 +2,7 @@ import type { DraftPick } from "../../editor";
 import { BOOL_OP_TEXT, type BoolOpToken } from "../../model";
 import type { ColumnGroup, ColumnItem, FilterColumn } from "../../types";
 
-import { findExact, isMatch } from "./SuggestionList/search";
+import { findExact, findMatches } from "./SuggestionList/search";
 import type {
   SuggestionGroup,
   SuggestionItem,
@@ -44,10 +44,13 @@ const toColumnGroup = <F>(
   const rows = group.sections.flatMap(
     (section, sectionIndex): SuggestionRow<DraftPick<F>>[] => {
       const sectionKey = `${key}:${sectionIndex}`;
-      const items = section.items.flatMap((item, itemIndex) =>
-        isMatch(getItemLabel(item), query)
-          ? [toItemRow(`${sectionKey}:${itemIndex}`, item, current)]
-          : [],
+      const items = findMatches(
+        section.items.map((item, itemIndex) => ({ item, itemIndex })),
+        ({ item }) => [getItemLabel(item)],
+        query,
+        { isFuzzy: true },
+      ).map(({ item, itemIndex }) =>
+        toItemRow(`${sectionKey}:${itemIndex}`, item, current),
       );
       const labels: SuggestionLabel[] = section.label
         ? [{ type: "label", key: sectionKey, label: section.label }]

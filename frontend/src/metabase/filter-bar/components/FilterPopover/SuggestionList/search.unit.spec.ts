@@ -1,13 +1,100 @@
-import { findExact, isMatch } from "./search";
+import { findExact, findMatches } from "./search";
 
-describe("isMatch", () => {
-  it.each<[string, string, boolean]>([
-    ["Created At", "created at", true],
-    ["Created At", " eat", true],
-    ["Created At", "", true],
-    ["Created At", "total", false],
-  ])("matches %j by %j: %s", (text, query, result) => {
-    expect(isMatch(text, query)).toBe(result);
+describe("findMatches", () => {
+  const terms = (text: string) => [text];
+  const find = (labels: string[], query: string, isFuzzy = false) =>
+    findMatches(labels, terms, query, { isFuzzy });
+
+  it("keeps all items for an empty query", () => {
+    expect(find(["Total", "ID"], " ")).toEqual(["Total", "ID"]);
+  });
+
+  it("ranks the exact label, a label prefix, a word prefix, then any other match", () => {
+    expect(
+      find(["Subtotal", "Total Tax", "Tax Total", "Total"], " TOTAL "),
+    ).toEqual(["Total", "Total Tax", "Tax Total", "Subtotal"]);
+  });
+
+  it("keeps the order of matches with the same rank", () => {
+    expect(find(["Created At", "Created", "ID"], "cre")).toEqual([
+      "Created At",
+      "Created",
+    ]);
+  });
+
+  it("ranks an item by its best term", () => {
+    const items = [
+      { label: "Before…", name: "before" },
+      { label: "On or before", name: "on or before" },
+      { label: "Is before", name: "before" },
+    ];
+    expect(
+      findMatches(items, ({ label, name }) => [label, name], "before").map(
+        ({ label }) => label,
+      ),
+    ).toEqual(["Before…", "Is before", "On or before"]);
+  });
+
+  it("does not match abbreviations and typos unless fuzzy", () => {
+    expect(find(["Email", "Lifetime Value"], "emial")).toEqual([]);
+    expect(find(["Email", "Lifetime Value"], "ltv")).toEqual([]);
+  });
+
+  it.each<[string, string]>([
+    ["ltv", "Lifetime Value"],
+    ["lv", "Lifetime Value"],
+    ["aov", "Average Order Value"],
+    ["pid", "Product ID"],
+    ["p id", "Product ID"],
+  ])("finds an abbreviation %j of %j", (query, label) => {
+    expect(find([label], query, true)).toEqual([label]);
+  });
+
+  it.each<[string, string]>([
+    ["lt", "Lifetime Value"],
+    ["ao", "Average Order Value"],
+    ["tl", "Total"],
+  ])("finds no abbreviation %j of %j", (query, label) => {
+    expect(find([label], query, true)).toEqual([]);
+  });
+
+  it.each<[string, string]>([
+    ["emial", "Email"],
+    ["emial", "Customer Email"],
+    ["pirce", "Price"],
+    ["adress", "Address"],
+    ["catgory", "Category"],
+    ["crated at", "Created At"],
+    ["lifetiem vlaue", "Lifetime Value"],
+  ])("finds %j as a typo of %j", (query, label) => {
+    expect(find([label], query, true)).toEqual([label]);
+  });
+
+  it.each<[string, string]>([
+    ["em", "Ean"],
+    ["emial", "Lifetime Value"],
+    ["xyz", "Tax"],
+    ["catgry", "Category"],
+  ])("finds no typo %j of %j", (query, label) => {
+    expect(find([label], query, true)).toEqual([]);
+  });
+
+  it("ranks abbreviations and then typos after other matches", () => {
+    expect(
+      find(["Price", "Product ID", "Shipping Price"], "pric", true),
+    ).toEqual(["Price", "Shipping Price"]);
+    expect(find(["Title", "Total Value", "Value total"], "tv", true)).toEqual([
+      "Total Value",
+    ]);
+    expect(find(["Tile", "Item Count", "Title"], "titl", true)).toEqual([
+      "Title",
+      "Tile",
+    ]);
+    expect(find(["Lifetime Value", "Ltv Score", "Litv"], "ltv", true)).toEqual([
+      "Ltv Score",
+      "Lifetime Value",
+      "Litv",
+    ]);
   });
 });
 
