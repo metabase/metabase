@@ -281,6 +281,16 @@
                          {:where (table-name-clause :to_schema :to_table_name table-names)})))
          (mdb/select-partitions table-names))))
 
+(mu/defn table-remapping :- [:maybe (ms/InstanceOf :model/RemoteSyncTableRemapping)]
+  "The RemoteSyncTableRemapping of the current worktree with `remapping-id`, or nil."
+  [remapping-id :- ms/PositiveInt]
+  (t2/select-one :model/RemoteSyncTableRemapping :id remapping-id))
+
+(mu/defn table-remappings :- [:sequential (ms/InstanceOf :model/RemoteSyncTableRemapping)]
+  "The RemoteSyncTableRemappings of the current worktree, by id."
+  []
+  (t2/select :model/RemoteSyncTableRemapping {:order-by [[:id :asc]]}))
+
 (mu/defn table-remapping-of-original :- [:maybe (ms/InstanceOf :model/RemoteSyncTableRemapping)]
   "The RemoteSyncTableRemapping of the current worktree whose original is the table `table-name`, or nil."
   [table-name :- ::remote-sync.schema/table-name]
@@ -296,6 +306,11 @@
                :worktree_id worktree-id
                :database_id database-id
                {:order-by [[:id :asc]]})))
+
+(mu/defn active-transform-run-exists? :- :boolean
+  "Whether a transform is running in the current worktree."
+  []
+  (t2/exists? :model/TransformRun :is_active true))
 
 (mu/defn database :- [:maybe (ms/InstanceOf :model/Database)]
   "The Database with `database-id`, or nil when there is none."

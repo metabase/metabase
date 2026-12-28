@@ -3,6 +3,7 @@
   {:clj-kondo/config '{:lint-as {metabase-enterprise.remote-sync.table-remapping-runs-test/with-worktree! clojure.core/let}}}
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.table-remapping :as table-remapping]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.sql.util :as sql.u]
@@ -169,7 +170,12 @@
                   (is (= "90" (t2/select-one-fn :last_checkpoint_value :model/Transform :id transform-id)))
                   (is (= [[nil nil] [nil nil]]
                          (t2/select-fn-vec (juxt :checkpoint_lo_value :checkpoint_hi_value) :model/TransformRun
-                                           :transform_id transform-id))))))))))))
+                                           :transform_id transform-id)))
+                  (testing "after its remapping is deleted, a run writes a new replacement"
+                    (table-remapping/delete-replacement! (t2/select-one :model/RemoteSyncTableRemapping) true)
+                    (is (= [] (replacements)))
+                    (run-transform! {:id transform-id})
+                    (is (= 100 (count (rows target))))))))))))))
 
 (deftest dag-run-in-worktree-test
   (testing "a run with its dependents reads the replacement from a question that names the original table"

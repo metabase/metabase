@@ -5,8 +5,13 @@
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.models.remote-sync-table-remapping :as remote-sync-table-remapping]
    [metabase-enterprise.remote-sync.table-remapping :as table-remapping]
+   [metabase-enterprise.remote-sync.util :as remote-sync.util]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
+   [metabase.driver :as driver]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -89,6 +94,62 @@
       (is (= (names)
              (binding [*print-length* 2, *print-level* 1]
                (names)))))))
+
+(deftest ^:synchronized content-is-not-changed-test
+  (testing "creating and deleting a replacement leaves the content of the worktree on the original"
+    (do-with-database!
+     (fn [db-id]
+       (mt/with-temp [:model/Table {table-id :id} {:db_id db-id :schema "public" :name "tickets"}
+                      :model/Field _              {:table_id table-id :name "wingspan" :base_type :type/Integer}]
+         (let [mp    (lib-be/application-database-metadata-provider db-id)
+               query (lib/query mp (lib.metadata/table mp table-id))]
+           (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+             (let [stored #(t2/select-one [:model/Card :table_id :dataset_query] :id card-id)
+                   before (stored)]
+               (table-remapping/ensure-replacement! db-id target)
+               (is (= before (stored)))
+               (with-redefs [driver/drop-transform-target! (constantly nil)]
+                 (table-remapping/delete-replacement! (t2/select-one :model/RemoteSyncTableRemapping) true))
+               (is (= before (stored)))))))))))
+
+(deftest ^:synchronized delete-replacement-test
+  (do-with-database!
+   (fn [db-id]
+     (let [remapping   #(t2/select-one :model/RemoteSyncTableRemapping)
+           replacement (table-remapping/ensure-replacement! db-id target)
+           worktree-id (mdb/worktree-id)
+           mp          (lib-be/application-database-metadata-provider db-id)
+           dropped     (atom [])]
+       (mt/with-temp [:model/Transform {transform-id :id} {:source {:type  :query
+                                                                    :query (lib/native-query mp "SELECT 1")}
+                                                           :target (assoc target :database db-id)}]
+         (let [table-count (t2/count :model/Table :db_id db-id)]
+           (mdb/with-worktree-scope worktree-id
+             (testing "is refused while a transform runs"
+               (mt/with-temp [:model/TransformRun _ {:transform_id transform-id :status :started :is_active true
+                                                     :run_method :manual}]
+                 (is (= 409 (try (table-remapping/delete-replacement! (remapping) true) nil
+                                 (catch clojure.lang.ExceptionInfo e (:status-code (ex-data e))))))
+                 (is (some? (remapping)))))
+             (testing "fails and keeps the remapping when the replacement table can't be dropped"
+               (with-redefs [driver/drop-transform-target! (fn [& _] (throw (ex-info "No connection" {})))]
+                 (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No connection"
+                                       (table-remapping/delete-replacement! (remapping) true))))
+               (is (=? {:to_table_name (:name replacement)} (remapping))))
+             (testing "drops no table in a schema that sync does not leave out"
+               (with-redefs [driver/drop-transform-target! (fn [_driver _database target] (swap! dropped conj target))]
+                 (is (thrown-with-msg?
+                      clojure.lang.ExceptionInfo #"is not a replacement table"
+                      (table-remapping/delete-replacement! (assoc (remapping) :to_schema "public") true))))
+               (is (= [] @dropped))
+               (is (some? (remapping))))
+             (with-redefs [driver/drop-transform-target! (fn [_driver _database target] (swap! dropped conj target))]
+               (table-remapping/delete-replacement! (remapping) true))
+             (is (nil? (remapping)))
+             (testing "the replacement is dropped in the warehouse"
+               (is (= [{:type :table :schema "mb__isolation__dev" :name (:name replacement)}] @dropped)))
+             (testing "no Table changes"
+               (is (= table-count (t2/count :model/Table :db_id db-id)))))))))))
 
 (deftest ^:parallel replacement-name-test
   (let [replacement-name #'table-remapping/replacement-name
@@ -185,3 +246,101 @@
     (testing "a character that moves from the end of the schema to the start of the table gives a different name"
       (is (distinct? (replacement-name "dev" "a_" "b")
                      (replacement-name "dev" "a" "_b"))))))
+
+(defn- transform-of
+  "The values of a Transform of the Database with `db-id` that writes the table `table-name` of the schema `public`."
+  [db-id table-name]
+  {:source {:type  :query
+            :query (lib/native-query (lib-be/application-database-metadata-provider db-id) "SELECT 1")}
+   :target {:type "table" :schema "public" :name table-name :database db-id}})
+
+(def ^:private active-run
+  {:status :started :is_active true :run_method :manual})
+
+(deftest ^:synchronized delete-replacement-keeps-table-of-kept-remapping-test
+  (testing "the replacement table is not dropped when the remapping can't be deleted"
+    (do-with-database!
+     (fn [db-id]
+       (table-remapping/ensure-replacement! db-id target)
+       (let [remapping (t2/select-one :model/RemoteSyncTableRemapping)
+             dropped   (atom [])]
+         (with-redefs [remote-sync-table-remapping/delete-remote-sync-table-remappings!
+                       (fn [_remapping-ids] (throw (ex-info "No app database" {})))
+                       driver/drop-transform-target!
+                       (fn [_driver _database target] (swap! dropped conj target))]
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No app database"
+                                 (table-remapping/delete-replacement! remapping true))))
+         (is (= [] @dropped))
+         (is (t2/exists? :model/RemoteSyncTableRemapping :id (:id remapping))))))))
+
+(deftest ^:synchronized delete-replacement-run-of-other-transform-test
+  (testing "is refused while a transform with another target runs in the worktree"
+    (do-with-database!
+     (fn [db-id]
+       (table-remapping/ensure-replacement! db-id target)
+       (let [remapping (t2/select-one :model/RemoteSyncTableRemapping)
+             dropped   (atom [])]
+         (mt/with-temp [:model/Transform    {transform-id :id} (transform-of db-id "tasks")
+                        :model/TransformRun _                  (assoc active-run :transform_id transform-id)]
+           (with-redefs [driver/drop-transform-target! (fn [_driver _database target] (swap! dropped conj target))]
+             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A transform is running"
+                                   (table-remapping/delete-replacement! remapping true)))))
+         (is (= [] @dropped))
+         (is (t2/exists? :model/RemoteSyncTableRemapping :id (:id remapping))))))))
+
+(deftest ^:synchronized delete-replacement-run-outside-worktree-test
+  (testing "is not refused while a transform runs in the main app or in another worktree"
+    (do-with-database!
+     (fn [db-id]
+       (table-remapping/ensure-replacement! db-id target)
+       (let [remapping   (t2/select-one :model/RemoteSyncTableRemapping)
+             worktree-id (mdb/worktree-id)
+             dropped     (atom [])]
+         (worktree.tu/with-worktree [other-worktree-id]
+           (mdb/with-default-worktree-scope
+             (mt/with-temp [:model/Transform    {main-id :id} (transform-of db-id "tickets")
+                            :model/TransformRun main-run      (assoc active-run :transform_id main-id)]
+               (mdb/with-worktree-scope other-worktree-id
+                 (mt/with-temp [:model/Transform    {other-id :id} (transform-of db-id "tickets")
+                                :model/TransformRun other-run      (assoc active-run :transform_id other-id)]
+                   (testing "the runs are active outside the worktree"
+                     (is (= [mdb/default-worktree-id other-worktree-id]
+                            (mdb/with-all-worktrees-scope
+                              (t2/select-fn-vec :worktree_id (t2/table-name :model/TransformRun)
+                                                :id [:in [(:id main-run) (:id other-run)]]
+                                                :is_active true
+                                                {:order-by [[:id :asc]]})))))
+                   (mdb/with-worktree-scope worktree-id
+                     (with-redefs [driver/drop-transform-target!
+                                   (fn [_driver _database target] (swap! dropped conj target))]
+                       (is (nil? (table-remapping/delete-replacement! remapping true))))
+                     (is (= [{:type :table :schema "mb__isolation__dev" :name (:to_table_name remapping)}]
+                            @dropped))
+                     (is (not (t2/exists? :model/RemoteSyncTableRemapping :id (:id remapping)))))))))))))))
+
+(deftest ^:synchronized delete-replacement-without-its-table-test
+  (testing "without `delete-table?`, the remapping is deleted and the replacement table is not dropped"
+    (do-with-database!
+     (fn [db-id]
+       (table-remapping/ensure-replacement! db-id target)
+       (let [dropped (atom [])]
+         (with-redefs [driver/drop-transform-target! (fn [_driver _database target] (swap! dropped conj target))]
+           (table-remapping/delete-replacement! (t2/select-one :model/RemoteSyncTableRemapping) false))
+         (is (= [] @dropped))
+         (is (not (t2/exists? :model/RemoteSyncTableRemapping))))))))
+
+(deftest ^:synchronized delete-replacement-tables-statement-count-test
+  (testing "the drop reads the Databases once, however many replacement tables it drops"
+    (do-with-database!
+     (fn [db-id]
+       (doseq [table-name ["tickets" "tasks" "labels"]]
+         (table-remapping/ensure-replacement! db-id (assoc target :name table-name)))
+       (let [remappings (t2/select :model/RemoteSyncTableRemapping {:order-by [[:id :asc]]})
+             statements (fn [remappings]
+                          (with-redefs [driver/drop-transform-target! (constantly nil)]
+                            (t2/with-call-count [call-count]
+                              (remote-sync.util/delete-replacement-tables! remappings)
+                              (call-count))))]
+         (is (= 3 (count remappings)))
+         (is (= (statements (take 1 remappings))
+                (statements remappings))))))))

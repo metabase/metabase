@@ -4907,6 +4907,7 @@
            global-system
            glossary
            lib
+           lib.be
            lib.schema
            measures.schema
            models
@@ -4945,6 +4946,7 @@
                     :model/TableUserSettings
                     :model/Timeline
                     :model/Transform
+                    :model/TransformRun
                     :model/User}
    :model-exports #{:model/RemoteSyncTask}}
 
