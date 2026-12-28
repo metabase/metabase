@@ -3,7 +3,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.cmd.env-var-dox :as sut]
-   [metabase.settings.core :as setting]))
+   [metabase.settings.core :as setting]
+   [metabase.util :as u]))
 
 (def ^:private ns-set (sut/get-settings #{"metabase.system.settings"}))
 
@@ -154,9 +155,9 @@
   (testing "a setting marked :export? true is one that an export can contain"
     ;; tests define settings that break this on purpose
     (is (= {}
-           (into {}
-                 (for [{setting-name :name, :keys [export? namespace]} (sut/get-settings #(re-matches #"metabase.*\.settings" %))
+           (u/for-map [{setting-name :name, :keys [export? namespace]}
+                       (sut/get-settings #(re-matches #"metabase.*\.settings" %))
                        :when (and export? (not (str/ends-with? (str namespace) "-test")))
                        :let  [reason (setting/unexportable-reason setting-name)]
                        :when reason]
-                   [setting-name reason]))))))
+             [setting-name reason])))))
