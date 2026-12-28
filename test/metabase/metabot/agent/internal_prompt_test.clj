@@ -225,6 +225,18 @@
     (testing (str description ": the prompt does not ask for a value that the model cannot see")
       (is (not (str/includes? (render! (restricted-classes description)) value-clause))))))
 
+(def ^:private chart-link-rule
+  "The sentence that asks for the link of a new chart. It is master's text, from communication.selmer."
+  "When you build a chart, always include its link in your final message.")
+
+(deftest internal-prompt-asks-for-the-chart-link-only-when-it-can-build-a-chart-test
+  (doseq [[description class] (assoc restricted-classes "full" {})
+          :let [prompt (render! class)]]
+    (testing description
+      (if (str/starts-with? description "discovery only")
+        (is (not (str/includes? prompt chart-link-rule)))
+        (is (= 1 (count (re-seq (re-pattern (java.util.regex.Pattern/quote chart-link-rule)) prompt))))))))
+
 (defn- before-off-topic?
   "Whether `text` occurs in `prompt` before the \"# Off-topic requests\" heading."
   [prompt text]
