@@ -502,7 +502,7 @@
                   (some (fn [{:keys [key description]}]
                           (when (= :test-dynamic-i18n-setting key)
                             description))
-                        (setting/admin-writable-site-wide-settings)))]
+                        (setting/writable-settings)))]
           (test-i18n-setting! "test-setting-value!")
           (is (= "Test setting - with i18n: test-setting-value!"
                  (description)))
@@ -1743,7 +1743,7 @@
                  (mt/latest-audit-log-entry :setting-update))))))))
 
 (defsetting exported-setting
-  "This setting would be serialized"
+  "Marked :export?, but :internal, so an export leaves it out"
   :export? true
   :encryption :when-encryption-key-set
   ;; make sure it's internal so it doesn't interfere with export test
@@ -1754,25 +1754,35 @@
   :encryption :when-encryption-key-set
   :export? false)
 
-(deftest exportable?-test
+(deftest unexportable-reason-test
   (let [exported {:name :exported, :export? true, :visibility :admin}]
-    (testing "a setting marked :export? that isn't :internal and has a site-wide value is exportable"
-      (is (true? (setting/exportable? exported)))
-      (is (true? (setting/exportable? :site-name))))
-    (testing "a name resolves the way a write resolves it, so a snake_case or deprecated name is the setting it names"
-      (is (true? (setting/exportable? "site_name")))
-      (is (false? (setting/exportable? :old-test-setting-name))))
-    (testing "a setting is not exportable when it"
-      (testing "isn't marked :export?, which is the default"
-        (is (false? (setting/exportable? :non-exported-setting)))
-        (is (false? (setting/exportable? :test-setting-1))))
-      (testing "is :internal"
-        (is (false? (setting/exportable? :exported-setting))))
-      (testing "has no site-wide value"
-        (is (false? (setting/exportable? (assoc exported :user-local :only))))
-        (is (false? (setting/exportable? (assoc exported :database-local :only))))))
+    (testing "an export can contain a setting marked :export? that isn't :internal and has a site-wide value"
+      (is (nil? (setting/unexportable-reason exported)))
+      (is (nil? (setting/unexportable-reason :site-name))))
+    (testing "the reason names what keeps a setting out of an export"
+      (are [reason setting] (= reason (setting/unexportable-reason setting))
+        "it is internal"            :exported-setting
+        "it is not exported"        :non-exported-setting
+        ;; settings are not exported by default
+        "it is not exported"        :test-setting-1
+        "it has no site-wide value" (assoc exported :user-local :only)
+        "it has no site-wide value" (assoc exported :database-local :only)))
+    (testing "a snake_case or deprecated name is the setting it names"
+      (is (nil? (setting/unexportable-reason "site_name")))
+      (is (= "it is internal" (setting/unexportable-reason :old-test-setting-name))))
     (testing "an unknown setting throws"
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting" (setting/exportable? :no-such-setting))))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting"
+                            (setting/unexportable-reason :no-such-setting))))))
+
+(deftest exportable-settings-test
+  (letfn [(exported-keys [] (into #{} (map :key) (setting/exportable-settings)))]
+    (mt/with-temp-env-var-value! [mb-site-name nil]
+      (testing "only exportable settings are exported"
+        (is (contains? (exported-keys) :site-name))
+        (is (empty? (remove setting/exportable? (exported-keys))))))
+    (testing "a setting whose value an environment variable sets is left out"
+      (mt/with-temp-env-var-value! [mb-site-name "Env Name"]
+        (is (not (contains? (exported-keys) :site-name)))))))
 
 (deftest realize-throwing-test
   (testing "The realize function ensures all nested lazy values are calculated"

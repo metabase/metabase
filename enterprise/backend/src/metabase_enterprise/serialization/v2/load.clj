@@ -15,17 +15,17 @@
 
 (defn- load-settings!
   "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
-  errors of those it could not set, which it skips.
-  Skips with a warning those an export leaves out by definition (see [[setting/exportable?]]), so an archive from a
-  version that still exported one imports."
+  errors of those it could not set, which it leaves out.
+  Skips those an export never contains (see [[setting/unexportable-reason]]), logging why, so an archive from a version
+  that still exported one imports."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
                   ;; an archive can be edited by hand, and an unexported setting can decide where a credential is sent
-                  (if (setting/exportable? key)
-                    (setting/set-string! (keyword key) (some-> value str))
-                    (log/warnf "Skipping Setting %s: an export does not include it" key))
+                  (if-let [reason (setting/unexportable-reason key)]
+                    (log/warnf "Skipping Setting %s: %s" key reason)
+                    (setting/set-string! (keyword key) (some-> value str)))
                   nil
                   (catch Exception e
                     (if continue-on-error

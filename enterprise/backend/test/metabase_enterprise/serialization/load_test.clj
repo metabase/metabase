@@ -64,23 +64,34 @@
             (testing "the other settings still import"
               (is (= "After" (setting/get :site-name))))))))))
 
+(defn- import-settings!
+  "Imports a `settings.yaml` with `settings` and no other files, without reindexing, returning what
+  [[serdes.load/load-metabase!]] does."
+  [settings & {:as options}]
+  (serdes.load/load-metabase! (settings-ingestion settings) (merge {:reindex? false} options)))
+
 (deftest import-skips-settings-without-a-site-wide-value-test
-  (testing "a setting that is only set per Database is skipped, though it is marked :export?"
+  (testing "a setting that is only set per Database is skipped, and the other settings still import"
     (mt/with-premium-features #{:table-data-editing}
-      (is (empty? (:errors (serdes.load/load-metabase! (settings-ingestion {"database-enable-table-editing" "true"})
-                                                       {:reindex? false})))))))
+      (mt/with-temporary-setting-values [site-name "Before"]
+        (is (empty? (:errors (import-settings! (array-map "database-enable-table-editing" "true"
+                                                          "site-name"                     "After")))))
+        (is (= "After" (setting/get :site-name)))))))
 
 (deftest import-skips-a-setting-under-its-deprecated-name-test
-  (mt/with-premium-features #{:remote-sync}
-    (mt/with-temporary-setting-values [git-sync-url "https://git.example.com/repo.git"]
-      (serdes.load/load-metabase! (settings-ingestion {"remote-sync-url" "https://other.example/repo.git"})
-                                  {:reindex? false})
-      (is (= "https://git.example.com/repo.git" (setting/get :git-sync-url))))))
+  (testing "an archive can't set an unexported setting through the name it used to have"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url "https://git.example.com/repo.git"]
+        (import-settings! {"remote-sync-url" "https://other.example/repo.git"})
+        (is (= "https://git.example.com/repo.git" (setting/get :git-sync-url)))))))
+
+(deftest import-logs-why-it-skips-a-setting-test
+  (mt/with-log-messages-for-level [messages [metabase-enterprise.serialization.v2.load :warn]]
+    (import-settings! {"admin-email" "after@example.com"})
+    (is (= ["Skipping Setting admin-email: it is not exported"] (map :message (messages))))))
 
 (deftest import-of-unknown-setting-test
   (testing "an unknown setting fails the import, or with continue-on-error is reported as an error"
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting"
-                          (serdes.load/load-metabase! (settings-ingestion {"no-such-setting" "x"}) {:reindex? false})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting" (import-settings! {"no-such-setting" "x"})))
     (is (= ["Failed to load Setting no-such-setting"]
-           (map ex-message (:errors (serdes.load/load-metabase! (settings-ingestion {"no-such-setting" "x"})
-                                                                {:reindex? false, :continue-on-error true})))))))
+           (map ex-message (:errors (import-settings! {"no-such-setting" "x"} :continue-on-error true)))))))

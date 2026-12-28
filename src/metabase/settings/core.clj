@@ -88,7 +88,6 @@
 (p/import-vars
  [metabase.settings.models.setting
   admin-write-only?
-  admin-writable-site-wide-settings
   anonymous-readable-visibilities
   authenticated-readable-visibilities
   can-read-setting?
@@ -103,7 +102,6 @@
   env-var-source
   env-var-value
   exportable-settings
-  exportable?
   get
   get-raw-value
   get-raw-value-source
@@ -125,6 +123,7 @@
   unreadable-user-settings-key
   user-facing-value
   user-readable-values-map
+  unexportable-reason
   uuid-nonce-base
   validate-driver-feature-for-db
   validate-settings-formatting!
