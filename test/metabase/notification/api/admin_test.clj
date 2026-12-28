@@ -331,8 +331,9 @@
 
 (deftest query-matches-owner-name-test
   (testing "?query= substring-matches owner first/last/email"
+    ;; Alice's email contains neither of her names, so each name search can only match the name.
     (mt/with-temp [:model/User             {alice :id}    {:first_name "Alice" :last_name "Stone"
-                                                           :email "alice@example.com"}
+                                                           :email "owner@example.com"}
                    :model/User             {bob :id}      {:first_name "Bob" :last_name "Jones"
                                                            :email "bob@example.com"}
                    ;; The query also matches card names, and a random one can contain a search term.
