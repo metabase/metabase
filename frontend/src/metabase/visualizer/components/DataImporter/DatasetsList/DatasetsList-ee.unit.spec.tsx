@@ -1,3 +1,5 @@
+import fetchMock from "fetch-mock";
+
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupRecentViewsEndpoints,
@@ -7,6 +9,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, within } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import type { RecentItem, SearchResult } from "metabase-types/api";
 import {
@@ -102,6 +105,21 @@ describe("DatasetsList (EE)", () => {
       await screen.findByText("Search is unavailable in this worktree."),
     ).toBeInTheDocument();
     expect(screen.queryByText("No compatible results")).not.toBeInTheDocument();
+  });
+
+  it("shows why a search failed while recent items are still loading", async () => {
+    const recents = defer<{ recents: RecentItem[] }>();
+    fetchMock.get("path:/api/activity/recents", recents.promise);
+    setup({
+      search: "Orders",
+      searchErrorMessage: "Search is unavailable in this worktree.",
+    });
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+
+    recents.resolve({ recents: [] });
   });
 
   it("lists recent items when only the search behind them failed", async () => {

@@ -521,6 +521,23 @@ describe("PaletteResults", () => {
     expect(screen.queryByText("Search everything")).not.toBeInTheDocument();
   });
 
+  it("should not link to the results of an earlier search once the same search fails", async () => {
+    setup({ query: "ques" });
+    expect(await screen.findByText(/View and filter/)).toBeInTheDocument();
+
+    setupSearchErrorEndpoint({
+      status: 503,
+      message: "Search is unavailable in this worktree.",
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Hide palette" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show palette" }));
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/View and filter/)).not.toBeInTheDocument();
+  });
+
   it("should show why search failed", async () => {
     setup({ query: "model" });
     setupSearchErrorEndpoint({

@@ -138,8 +138,10 @@ export function DatasetsList({
     },
   );
 
+  const isShowingRecents = !search && dataSources.length === 0;
+
   const debouncedIsFetching = useDebouncedValue(
-    isSearchFetching || isListRecentsFetching,
+    isShowingRecents ? isListRecentsFetching : isSearchFetching,
     300, // Adjust debounce duration as needed
     (_lastValue, newValue) => newValue === true, // We want instant updates when loading ends
   );
@@ -155,8 +157,6 @@ export function DatasetsList({
     },
     [dataSources, handleAddDataSource, handleRemoveDataSource],
   );
-
-  const isShowingRecents = !search && dataSources.length === 0;
 
   const items: Item[] | undefined = useMemo(() => {
     if (isShowingRecents) {

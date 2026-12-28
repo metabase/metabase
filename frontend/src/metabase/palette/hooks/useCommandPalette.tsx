@@ -307,7 +307,8 @@ export const useCommandPalette = ({
 
   return {
     searchRequestId,
-    searchResults,
+    // A failed refetch of the same search keeps its earlier results.
+    searchResults: searchError != null ? undefined : searchResults,
     liveSearchTerm: trimmedQuery,
     debouncedSearchTerm: debouncedSearchText,
   };
