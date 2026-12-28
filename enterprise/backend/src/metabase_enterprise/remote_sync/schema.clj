@@ -242,3 +242,21 @@
   [:map {:closed true}
    [:branch     {:optional true} ms/NonBlankString]
    [:creator_id {:optional true} [:maybe ms/PositiveInt]]])
+
+(mr/def ::table-remapping.create
+  "What a caller gives to create a RemoteSyncTableRemapping."
+  [:map {:closed true}
+   [:from_table_id ::lib.schema.id/table]
+   [:to_table_id   ::lib.schema.id/table]
+   [:creator_id    {:optional true} [:maybe ::lib.schema.id/user]]])
+
+(mr/def ::table-remapping
+  "A RemoteSyncTableRemapping of the current worktree, which has the Table `:to_table_id` in place of the Table
+  `:from_table_id`."
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:from_table_id ::lib.schema.id/table]
+   [:to_table_id   ::lib.schema.id/table]
+   [:creator_id    [:maybe ::lib.schema.id/user]]
+   [:created_at    ms/TemporalInstant]
+   [:updated_at    ms/TemporalInstant]])

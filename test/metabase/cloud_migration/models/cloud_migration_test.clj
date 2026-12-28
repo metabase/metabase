@@ -344,6 +344,7 @@
            :model/MeasureTest
            :model/MetabotGroupLimit
            :model/MetabotInstanceLimit
+           :model/RemoteSyncTableRemapping
            :model/Sandbox
            :model/SegmentTest
            :model/TableRemapping

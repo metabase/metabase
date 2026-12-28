@@ -6667,3 +6667,43 @@
         (is (= (select-keys row [:engine :version :lang_code])
                (some-> (t2/select-one :search_index_lease)
                        (select-keys [:engine :version :lang_code]))))))))
+
+(deftest remote-sync-table-remapping-test
+  (impl/test-migrations ["kq7d2w" "r5kj2z"] [migrate!]
+    (let [now         {:created_at [:now] :updated_at [:now]}
+          db-id       (t2/insert-returning-pk! :metabase_database (merge now {:name    "Remapped DB"
+                                                                              :engine  "h2"
+                                                                              :details "{}"}))
+          table!      #(t2/insert-returning-pk! :metabase_table (merge now {:db_id db-id :name % :active true}))
+          from-id     (table! "orders")
+          to-id       (table! "feature_orders")
+          other-id    (table! "feature_2_orders")
+          user-id     (t2/insert-returning-pk! :core_user {:email       (mt/random-email)
+                                                           :first_name  "Remapping"
+                                                           :last_name   "Creator"
+                                                           :password    (str (random-uuid))
+                                                           :date_joined [:now]
+                                                           :entity_id   (u/generate-nano-id)})
+          worktree!   #(t2/insert-returning-pk! :remote_sync_worktree (merge now {:branch % :is_default false}))
+          worktree-id (worktree! "feature")
+          row         {:from_table_id from-id :to_table_id to-id :worktree_id worktree-id :creator_id user-id}
+          remapping!  #(t2/insert-returning-pk! :remote_sync_table_remapping %)]
+      (migrate!)
+      (let [id (remapping! row)]
+        (testing "an original has at most one replacement in each worktree"
+          (is (thrown? Exception (remapping! (assoc row :to_table_id other-id))))
+          (let [other-worktree-id (worktree! "feature-2")]
+            (remapping! (assoc row :to_table_id other-id :worktree_id other-worktree-id))
+            (testing "a remapping is deleted with its worktree"
+              (t2/delete! :remote_sync_worktree :id other-worktree-id)
+              (is (= [id] (t2/select-pks-vec :remote_sync_table_remapping))))))
+        (testing "a remapping outlives its creator"
+          (t2/delete! :core_user :id user-id)
+          (is (=? {:creator_id nil} (t2/select-one :remote_sync_table_remapping :id id))))
+        (testing "a remapping goes with its replacement table"
+          (t2/delete! :metabase_table :id to-id)
+          (is (= 0 (t2/count :remote_sync_table_remapping))))
+        (testing "and with its original table"
+          (remapping! (assoc row :to_table_id other-id :creator_id nil))
+          (t2/delete! :metabase_table :id from-id)
+          (is (= 0 (t2/count :remote_sync_table_remapping))))))))

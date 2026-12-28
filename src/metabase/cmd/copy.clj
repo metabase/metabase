@@ -64,6 +64,7 @@
     :model/Setting
     :model/EmbeddingTheme
     :model/Table
+    :remote_sync_table_remapping
     :model/MetadataSyncMergedHash
     :model/Field
     :model/FieldValues
@@ -234,10 +235,11 @@
 
 (def ^:private table-specs
   "The copy specs of the [[entities]] named by table, which have no model on some edition."
-  {:metabot_permissions       {:skip?  false
-                               :select metabot-permissions-select}
-   :remote_sync_worktree      {:skip? false}
-   :remote_sync_worktree_user {:skip? false}})
+  {:metabot_permissions         {:skip?  false
+                                 :select metabot-permissions-select}
+   :remote_sync_table_remapping {:skip? false}
+   :remote_sync_worktree        {:skip? false}
+   :remote_sync_worktree_user   {:skip? false}})
 
 (defn- entity-spec
   "The copy spec of an entry of [[entities]]."

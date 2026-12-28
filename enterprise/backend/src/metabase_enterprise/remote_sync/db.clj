@@ -251,3 +251,21 @@
   [user-id     :- ms/PositiveInt
    worktree-id :- ms/PositiveInt]
   (t2/insert! :model/RemoteSyncWorktreeUser {:user_id user-id :worktree_id worktree-id}))
+
+(mu/defn insert-table-remapping! :- ::remote-sync.schema/table-remapping
+  "Insert the RemoteSyncTableRemapping `remapping` and return it."
+  [remapping :- ::remote-sync.schema/table-remapping.create]
+  (t2/insert-returning-instance! :model/RemoteSyncTableRemapping remapping))
+
+(mu/defn table-remapping-exists? :- :boolean
+  "Whether one of the Tables with `table-ids` is the original or the replacement of a RemoteSyncTableRemapping of the
+  current worktree."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (t2/exists? :model/RemoteSyncTableRemapping
+              {:where [:or [:in :from_table_id table-ids] [:in :to_table_id table-ids]]}))
+
+(mu/defn delete-table-remapping! :- :nil
+  "Delete the RemoteSyncTableRemapping with `remapping-id`."
+  [remapping-id :- ms/PositiveInt]
+  (t2/delete! :model/RemoteSyncTableRemapping :id remapping-id)
+  nil)

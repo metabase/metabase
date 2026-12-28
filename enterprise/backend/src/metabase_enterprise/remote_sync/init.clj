@@ -1,5 +1,6 @@
 (ns metabase-enterprise.remote-sync.init
   (:require
+   [metabase-enterprise.remote-sync.models.remote-sync-table-remapping]
    [metabase-enterprise.remote-sync.models.remote-sync-task :as remote-sync.task]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree-user]
