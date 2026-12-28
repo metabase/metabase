@@ -105,6 +105,9 @@
                {:lib/type                :metadata/column
                 ;; TODO (Cam 8/7/25) -- is the source UUID of an expression ref supposed to be the ID of the ref, or
                 ;; the ID of the expression definition??
+                ;;
+                ;; `metabase.query-processor.util.nest-query/keep-returned-aliases` relies on this being the ID of the
+                ;; ref.
                 :lib/source-uuid         (:lib/uuid opts)
                 :name                    expression-name
                 :lib/expression-name     expression-name

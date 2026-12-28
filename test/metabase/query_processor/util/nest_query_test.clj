@@ -8,6 +8,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
+   [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
    [metabase.lib.test-util.places-cam-likes-metadata-provider :as lib.tu.places-cam-likes-metadata-provider]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.test :as qp]
@@ -585,3 +586,105 @@
                          :fields      (symbol "nil #_\"key is not present.\"")
                          :filters     (symbol "nil #_\"key is not present.\"")}]}
               (nest-expressions query))))))
+
+(defn- price-column
+  "The column called `PRICE` of the main group of `query`: the custom column when `custom?` is true, otherwise the
+  column of the source."
+  [query custom?]
+  (lib.tu.notebook/find-col-with-spec query (lib/breakoutable-columns query)
+                                      {:is-main-group true}
+                                      {:name "PRICE", :is-calculated custom?}))
+
+(deftest ^:parallel same-named-expression-and-field-test
+  (testing "an expression and a field with the same name are different columns"
+    (let [price (meta/field-metadata :venues :price)
+          query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                    (lib/expression "PRICE" (lib/* price 10)))
+          query (-> query
+                    (lib/breakout (price-column query true))
+                    (lib/breakout (price-column query false))
+                    (lib/aggregate (lib/sum (price-column query true)))
+                    (lib/aggregate (lib/sum (price-column query false))))]
+      (is (=? {:stages [{:fields [[:expression {} "PRICE"]
+                                  [:field {} (meta/id :venues :price)]]}
+                        {:breakout    [[:field {} "PRICE"]
+                                       [:field {} "PRICE_2"]]
+                         :aggregation [[:sum {} [:field {} "PRICE"]]
+                                       [:sum {} [:field {} "PRICE_2"]]]}]}
+              (nest-expressions query))))))
+
+(deftest ^:parallel same-named-expression-and-id-and-name-refs-test
+  (testing "ID and name refs to one column are deduplicated next to an expression with the same name"
+    (let [price (meta/field-metadata :venues :price)
+          query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                    (lib/with-fields [price])
+                    lib/append-stage)
+          query (lib/expression query "PRICE" (lib/* (price-column query false) 10))
+          query (-> query
+                    (lib/aggregate (lib/sum (price-column query true)))
+                    (lib/aggregate (lib/sum (price-column query false)))
+                    (lib/aggregate (lib/sum (lib/ref price))))]
+      (is (=? {:stages [{}
+                        {:fields [[:expression {} "PRICE"]
+                                  [:field {} "PRICE"]]}
+                        {:aggregation [[:sum {} [:field {} "PRICE"]]
+                                       [:sum {} [:field {} "PRICE_2"]]
+                                       [:sum {} [:field {} "PRICE_2"]]]}]}
+              (nest-expressions query))))))
+
+(deftest ^:parallel nesting-keeps-returned-column-aliases-test
+  (testing "later stages refer to the aliases that the stage returned before it was nested"
+    (let [price     (meta/field-metadata :venues :price)
+          query     (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                        (lib/expression "PRICE" (lib/* price 10)))
+          ;; the aggregation makes the new first stage return the table column before the custom column
+          query     (-> query
+                        (lib/breakout (price-column query true))
+                        (lib/breakout (price-column query false))
+                        (lib/aggregate (-> (lib/sum (price-column query false))
+                                           (lib/with-expression-name "PRICE")))
+                        (lib/aggregate (lib/sum (price-column query true))))
+          nested    (nest-expressions query)
+          aliases   (fn [query]
+                      (map :lib/desired-column-alias (lib/returned-columns query)))]
+      (is (=? {:stages [{:fields [[:field {} (meta/id :venues :price)]
+                                  [:expression {} "PRICE"]]}
+                        {:breakout [[:field {} "PRICE_2"]
+                                    [:field {} "PRICE"]]}]}
+              nested))
+      (is (= ["PRICE" "PRICE_2" "PRICE_3" "sum"]
+             (aliases query)
+             (aliases nested))))))
+
+(deftest ^:parallel nesting-throws-for-clause-without-returned-column-test
+  (testing "a clause whose UUID matches no returned column is an error, because its alias is unknown"
+    (let [query  (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                     (lib/expression "PRICE" (lib/* (meta/field-metadata :venues :price) 10)))
+          query  (lib/breakout query (price-column query true))
+          stage  (lib/query-stage query -1)
+          cols   (lib/returned-columns query)
+          nested (fn [cols]
+                   (#'nest-query/keep-returned-aliases stage cols))]
+      (is (= stage
+             (nested cols)))
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"No returned column has the :lib/uuid of the clause"
+           (nested (map #(assoc % :lib/source-uuid (str (random-uuid))) cols)))))))
+
+(deftest ^:parallel nesting-ignores-fields-of-aggregating-stage-test
+  (testing "a stage with breakouts or aggregations does not return its :fields"
+    (let [price (meta/field-metadata :venues :price)
+          query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                    (lib/expression "double_price" (lib/* price 2))
+                    (lib/with-fields [price]))
+          query (-> query
+                    (lib/breakout (lib/expression-ref query "double_price"))
+                    (lib/aggregate (lib/count)))]
+      (is (=? {:stages [{}
+                        {:breakout    [[:field {} "double_price"]]
+                         :aggregation [[:count {}]]
+                         :fields      [[:field {} "PRICE"]
+                                       [:field {} "double_price"]]}]}
+              ;; preprocessing would drop the `:fields`
+              (nest-query/nest-expressions query))))))
