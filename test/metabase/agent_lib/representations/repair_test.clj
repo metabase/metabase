@@ -1918,7 +1918,8 @@
                       (let [stage (#'repair/rewrite-order-by-inline-aggs-in-stage
                                    {"source-table" ["Sample" "PUBLIC" "ORDERS"]
                                     "aggregation"  aggs
-                                    "order-by"     [["desc" {} sort-expr]]})
+                                    "order-by"     [["desc" {} sort-expr]]}
+                                   false)
                             inner (get-in stage ["order-by" 0 2])]
                         (when (= "aggregation" (first inner))
                           (first (keep-indexed (fn [i agg] (when (= (peek inner) (get-in agg [1 "lib/uuid"])) i))
@@ -2028,7 +2029,10 @@
             other {"join-alias" "Other"}]
         (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders {})] (distinct-of orders other))))
         (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders other)] (distinct-of orders {}))))
-        (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders month)] (distinct-of orders other))))))
+        (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders month)] (distinct-of orders other))))
+        (testing "nor through the foreign key of that copy"
+          (is (= :inline (sorted-by mp-dated-products joins [(distinct-of products {})]
+                                    (distinct-of products (assoc (via "PRODUCT_ID") "source-field-join-alias" "Other"))))))))
     (testing "a sort through an explicit join is not tied to an aggregation through the foreign key"
       (doseq [opts [{} month]]
         (is (= :inline (sorted-by mp-dated-products [(join "P" products)]
@@ -2059,7 +2063,10 @@
                    (:error (ex-data e))))))))
     (testing "a numeric field id matches once its join is filled in"
       (binding [repr.resolve/*numeric-ids-allowed?* true]
-        (is (= 0 (sorted-by mp-dated-products nil [(distinct-of 203 via-month)] (distinct-of 203 {}))))))))
+        (is (= 0 (sorted-by mp-dated-products nil [(distinct-of 203 via-month)] (distinct-of 203 {}))))
+        (is (= 0 (sorted-by mp-dated-products nil
+                            [(distinct-of 203 (via "PRODUCT_ID")) (distinct-of 203 month)]
+                            (distinct-of 203 {}))))))))
 
 (deftest ^:parallel rewrite-order-by-compares-literal-types-test
   (testing "aggregations that compare a field with the same string, read as another type, are told apart"
@@ -2069,7 +2076,8 @@
                                         ["value" {"base-type" base-type} "507f1f77bcf86cd799439011"]]])
           stage    (#'repair/rewrite-order-by-inline-aggs-in-stage
                     {"aggregation" [(count-of "type/Text") (count-of "type/MongoBSONID")]
-                     "order-by"    [["desc" {} (count-of "type/MongoBSONID")]]})]
+                     "order-by"    [["desc" {} (count-of "type/MongoBSONID")]]}
+                    false)]
       (is (= ["aggregation" {} (get-in stage ["aggregation" 1 1 "lib/uuid"])]
              (get-in stage ["order-by" 0 2])))
       (is (nil? (get-in stage ["aggregation" 0 1 "lib/uuid"]))))))
