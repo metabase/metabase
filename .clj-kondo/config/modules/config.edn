@@ -4900,9 +4900,11 @@
            dashboards
            data-apps
            documents
+           driver
            events
            global-system
            glossary
+           lib
            lib.schema
            measures.schema
            models
@@ -4914,6 +4916,7 @@
            serialization
            settings
            startup
+           sync
            task
            timeline
            transforms.schema
@@ -4929,12 +4932,15 @@
                     :model/CustomVizPlugin
                     :model/Dashboard
                     :model/DataApp
+                    :model/Database
                     :model/Document
+                    :model/Field
                     :model/FieldUserSettings
                     :model/Glossary
                     :model/Measure
                     :model/NativeQuerySnippet
                     :model/Segment
+                    :model/Table
                     :model/TableUserSettings
                     :model/Timeline
                     :model/Transform

@@ -11,6 +11,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [toucan2.core :as t2]))
 
 (mu/defn checkout-worktree-id :- [:maybe ms/PositiveInt]
@@ -22,6 +23,12 @@
   "The worktree with `worktree-id`, or nil."
   [worktree-id :- ms/PositiveInt]
   (t2/select-one :model/RemoteSyncWorktree :id worktree-id))
+
+(mu/defn rows
+  "All rows of `model` in the current worktree, with the columns its export takes, ordered by primary key."
+  [model :- :keyword]
+  (t2/select (into [model] (serialization/columns model))
+             {:order-by [[(first (t2/primary-keys model)) :asc]]}))
 
 (mu/defn rows-by-pks
   "The rows of `model` with the primary keys `pks`."
@@ -269,3 +276,28 @@
   [remapping-id :- ms/PositiveInt]
   (t2/delete! :model/RemoteSyncTableRemapping :id remapping-id)
   nil)
+
+(mu/defn replacement-table :- [:maybe ::warehouse-schema.schema/table]
+  "The stored Table that replaces the Table with `original-id` in the current worktree, or nil."
+  [original-id :- ::lib.schema.id/table]
+  (when-let [table-id (t2/select-one-fn :to_table_id :model/RemoteSyncTableRemapping :from_table_id original-id)]
+    (mdb/with-default-worktree-scope
+      (t2/select-one :model/Table :id table-id))))
+
+(mu/defn replacement-table? :- :boolean
+  "Whether the Table with `table-id` replaces another one in any worktree."
+  [table-id :- ::lib.schema.id/table]
+  (mdb/with-all-worktrees-scope
+    (t2/exists? :model/RemoteSyncTableRemapping :to_table_id table-id)))
+
+(mu/defn fields-of-table :- [:sequential ::warehouse-schema.schema/field]
+  "The stored Fields of the Table with `table-id`, active or not, except the defective duplicates: legacy rows with the
+  name of another Field."
+  [table-id :- ::lib.schema.id/table]
+  (mdb/with-default-worktree-scope
+    (t2/select :model/Field :table_id table-id :is_defective_duplicate false {:order-by [[:id :asc]]})))
+
+(mu/defn database :- (ms/InstanceOf :model/Database)
+  "The Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select-one :model/Database :id database-id))

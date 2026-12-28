@@ -81,6 +81,15 @@
       (remote-sync.task/supersede-stale-tasks!)
       (remote-sync.task/create-sync-task! task-type user-id))))
 
+(defn do-between-tasks
+  "Calls `f`, which changes the content of the current worktree, while no task runs or can start. Throws a 409 when one is
+  running."
+  [f]
+  (cluster-lock/with-cluster-lock ::task
+    (when (remote-sync.task/current-task)
+      (throw (ex-info (tru "Remote sync is running. Try again when it has finished.") {:status-code 409})))
+    (f)))
+
 (defn start!
   "Starts a task of `:type`, \"import\" or \"export\", of the user with `:user-id` that runs `f` (see [[run-task!]])
   on a virtual thread and on success publishes `:event` with `:branch`. Returns the task, or nil when another task
