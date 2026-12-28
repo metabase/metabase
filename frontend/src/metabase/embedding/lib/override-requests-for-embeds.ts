@@ -230,11 +230,9 @@ const GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATTERN = new RegExp(
 );
 
 /**
- * In an embed preview (Metabase iframed in itself), `/api/preview_embed`
- * replaces `/api/embed`, and `/api/preview_embed/custom-viz-plugin` replaces
- * `/api/ee/custom-viz-plugin/guest`. Rewriting the base here lets call sites
- * hardcode the replaced paths and stay preview-agnostic. The patterns are
- * anchored at the start so only the base path is replaced.
+ * An embed preview (Metabase iframed in itself) has its own endpoints.
+ * Rewriting the base here lets call sites hardcode the guest embed paths and
+ * stay preview-agnostic.
  */
 export const rewriteEmbedPreviewUrl = async ({
   url,
