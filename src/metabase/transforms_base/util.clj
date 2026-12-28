@@ -688,19 +688,23 @@
    (sync-table! database target nil))
   ([database          :- ::lib.schema.metadata/database
     target            :- ::transforms-base.schema/synced-target
-    {:keys [create?]} :- [:maybe [:map {:closed true} [:create? {:optional true} :boolean]]]]
+    {:keys [active?]} :- [:maybe [:map {:closed true} [:active? {:optional true} :boolean]]]]
    (let [target (canonicalize-target (:id database) target)]
-     (when-let [table (if create?
+     (when-let [table (if active?
                         (sync/ensure-table! database (table-metadata target))
-                        (target-table (:id database) target))]
+                        (transforms-base.db/target-table (:id database) (:schema target) (:name target)))]
        ;; If the table has nil schema, check if the physical table actually lives under
        ;; the driver's default schema. If so, fix the Table record before syncing.
        (let [table (if (nil? (:schema table))
                      (if-let [actual-schema (resolve-nil-schema (:engine database) database table)]
                        (do (table/update-tables! [{:id (:id table) :schema actual-schema}])
-                           (-> (transforms-base.db/table (:id table))
-                               (t2/hydrate :db)))
+                           (transforms-base.db/table (:id table)))
                        table)
+                     table)
+             ;; Before the sync, because the analysis can refuse an inactive Table.
+             table (if (and active? (not (:active table)))
+                     (do (table/update-tables! [{:id (:id table) :active true}])
+                         (assoc table :active true))
                      table)]
          (sync/sync-table! table)
          table)))))
@@ -709,10 +713,7 @@
   "Activate table for `target` in `database` in the app db."
   [database :- ::lib.schema.metadata/database
    target   :- ::transforms-base.schema/transform-target]
-  (when-let [table (sync-table! database (computed-target target) {:create? true})]
-    (when-not (:active table)
-      (table/update-tables! [{:id (:id table) :active true}]))
-    table))
+  (sync-table! database (computed-target target) {:active? true}))
 
 (mu/defn sync-target!
   "Sync target of a transform"

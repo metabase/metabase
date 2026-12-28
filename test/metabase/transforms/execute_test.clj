@@ -271,7 +271,9 @@
                  clojure.lang.ExceptionInfo
                  #"Failed to run the transform \(Test transform\) because the database \(.+\) has database routing turned on. Running transforms on databases with db routing enabled is not supported."
                  (mt/with-current-user (mt/user->id :crowberto)
-                   (transforms.execute/execute! transform {:run-method :manual}))))))))))
+                   (transforms.execute/execute! transform {:run-method :manual}))))
+            (testing "the refused run creates no Table for the target"
+              (is (not (t2/exists? :model/Table :db_id (mt/id) :name (:name target-table)))))))))))
 
 (deftest inactive-target-table-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:transforms/table]})
@@ -301,7 +303,9 @@
                 (transforms.execute/execute! (t2/select-one :model/Transform :id transform-id) {:run-method :manual})
                 (is (=? {:id table-id, :active true} (table)))
                 (is (= table-id (t2/select-one-fn :target_table_id :model/Transform :id transform-id)))
-                (is (pos? (t2/count :model/Field :table_id table-id :active true)))))))))))
+                (is (pos? (t2/count :model/Field :table_id table-id :active true)))
+                (testing "and analyzes them"
+                  (is (some :fingerprint (t2/select :model/Field :table_id table-id))))))))))))
 
 (doseq [driver [:postgres :mysql :clickhouse :snowflake :bigquery-cloud-sdk]]
   (defmethod driver/database-supports? [driver ::sleep-query]

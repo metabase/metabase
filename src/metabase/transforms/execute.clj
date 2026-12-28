@@ -1,6 +1,8 @@
 (ns metabase.transforms.execute
   (:require
+   [metabase.driver.util :as driver.u]
    [metabase.indexes.models.table-index :as table-index]
+   [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.interface :as transforms.i]
@@ -41,10 +43,13 @@
 (mu/defn- prepare-run! :- ::transforms-base.schema/transform
   "Check that the run may start, and return `transform` with its target resolved and a Table for that target.
   Comes before the run row is booked, so that a manual refusal surfaces as a 403 on the request that asked for the run
-  rather than as a failed run, and a run that is refused for permissions creates no Table."
+  rather than as a failed run, and a run that is refused for permissions or for database routing creates no Table."
   [transform :- ::transforms.schema/transform
    opts      :- [:maybe ::transforms.schema/execute-options]]
   (transforms.u/check-run-permissions! transform opts)
+  ;; Before the Table, so that a run that is refused for database routing creates none.
+  (when-let [db-id (transforms-base.i/target-db-id transform)]
+    (transforms-base.u/throw-if-db-routing-enabled! transform (driver.u/lib-database db-id)))
   (doto (resolve-target transform)
     transforms-base.u/ensure-target-table!))
 
