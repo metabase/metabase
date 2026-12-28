@@ -1751,14 +1751,27 @@
             [agg-op agg-opts & agg-args]    agg-form
             ignored                         (cond-> join-options
                                               (and omit-unit? (not (contains? sort-opts "temporal-unit")))
-                                              (conj "temporal-unit"))]
+                                              (conj "temporal-unit"))
+            ;; a unit of "default" is the same as none
+            comparable                      (fn [opts]
+                                              (cond-> (apply dissoc opts ignored)
+                                                (= "default" (get opts "temporal-unit")) (dissoc "temporal-unit")))]
         (and (= sort-op agg-op)
-             (= (apply dissoc sort-opts ignored) (apply dissoc agg-opts ignored))
+             (= (comparable sort-opts) (comparable agg-opts))
              (joins-fit? sort-form agg-form)
              (all-repeat? sort-args agg-args)))
 
       :else
       (all-repeat? sort-form agg-form))))
+
+(defn- mixes-field-id-kinds?
+  "Whether some `field` refs in `forms` use a numeric id and others a portable path, which cannot be compared here."
+  [forms]
+  (< 1 (count (into #{}
+                    (comp (mapcat #(tree-seq vector? identity %))
+                          (filter #(and (vector? %) (= "field" (first %))))
+                          (map #(number? (peek %))))
+                    forms))))
 
 (defn- matching-aggregation-index
   "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear.
@@ -1772,7 +1785,8 @@
                        (fitting (partial repeats-aggregation? joins-fit? false))
                        ;; An aggregation that differs only in its join may turn out to be the one repeated, so the
                        ;; clause may mean what it says about the unit.
-                       (when-not (fitting (partial repeats-aggregation? (constantly true) false))
+                       (when-not (or (mixes-field-id-kinds? (cons target (map second candidates)))
+                                     (fitting (partial repeats-aggregation? (constantly true) false)))
                          (fitting (partial repeats-aggregation? joins-fit? true))))]
     ;; Equal aggregations have equal values, so any of them will do.
     (when (= 1 (count (distinct (map second matches))))
