@@ -11,6 +11,7 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql-jdbc.sync.describe-table :as sql-jdbc.describe-table]
+   [metabase.driver.sync :as driver.s]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.performance :refer [empty?]])
@@ -134,6 +135,8 @@
             jdbc/metadata-result
             vec
             (filter not-inner-mv-table?)
+            ;; no patterns: the filter below matches them by exact name, so this leaves out only isolation schemas
+            (filter #(driver.s/include-schema? nil nil (:table_schem %)))
             (filter (fn [table]
                       (cond
                         (= db-filters-type "inclusion")

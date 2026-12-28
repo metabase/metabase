@@ -64,10 +64,12 @@
 
 (deftest ^:parallel exactly-named-datasets-agrees-with-scan-test
   (testing "a filter of plain names selects exactly the datasets a scan of the whole project would keep"
-    (let [universe ["orders" "orders_v2" "ORDERS" "public" "public_archive" "a_b" "x1"]]
+    (let [universe ["orders" "orders_v2" "ORDERS" "public" "public_archive" "a_b" "x1" "mb__isolation_dev"]]
       (doseq [patterns ["orders" "ORDERS" "orders,public" "  orders , public  " "a_b" "x1,orders_v2"
                         ;; naming something absent is fine -- it just selects nothing
-                        "not_a_dataset" "orders,not_a_dataset"]]
+                        "not_a_dataset" "orders,not_a_dataset"
+                        ;; a scan leaves out isolation schemas, also when the filter names them
+                        "mb__isolation_dev" "orders,mb__isolation_dev"]]
         (testing (pr-str patterns)
           (let [named (#'bigquery/exactly-named-datasets {:dataset-filters-type     "inclusion"
                                                           :dataset-filters-patterns patterns})]

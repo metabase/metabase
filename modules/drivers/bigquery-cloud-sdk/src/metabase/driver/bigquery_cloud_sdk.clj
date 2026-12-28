@@ -226,15 +226,16 @@
   #"[a-zA-Z0-9]\w*")
 
 (defn- exactly-named-datasets
-  "The dataset IDs an inclusion filter names outright, or `nil` when evaluating the filter requires a scan.
+  "The dataset IDs an inclusion filter names outright, without the isolation schemas that
+  [[metabase.driver.sync/include-schema?]] leaves out, or `nil` when evaluating the filter requires a scan.
 
   Blank patterns mean \"include everything\", so they fall through to the scan."
   [{:keys [dataset-filters-type dataset-filters-patterns]}]
   (when (= "inclusion" dataset-filters-type)
     (let [segments (map str/trim (str/split (str dataset-filters-patterns) #","))]
       (when (perf/every? #(re-matches exact-dataset-id-re %) segments)
-        ;; a scan yields each dataset once however many segments matched it
-        (distinct segments)))))
+        ;; a scan yields each dataset once however many segments matched it, and leaves out isolation schemas
+        (filter #(driver.s/include-schema? nil nil %) (distinct segments))))))
 
 (defn- dataset-exists?
   [^BigQuery client project-id dataset-id]
@@ -266,8 +267,8 @@
   (let [client (database-details->client details)
         project-id (bigquery.common/get-project-id details)]
     (if-let [named (exactly-named-datasets details)]
-      ;; `logging-schema-exclusions?` has nothing to report on this path: it logs datasets the filter rejected, and
-      ;; here every dataset looked at was named by the filter. Stays lazy past the first hit so `can-connect?` costs
+      ;; `logging-schema-exclusions?` does nothing on this path: the filter rejects no dataset it names, and an
+      ;; isolation schema it names is left out without a log line. Stays lazy past the first hit so `can-connect?` costs
       ;; one round trip.
       (let [found (seq (filter #(dataset-exists? client project-id %) named))]
         (when-not found
