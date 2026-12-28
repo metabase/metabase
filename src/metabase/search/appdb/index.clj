@@ -228,27 +228,32 @@
   (sync-tracking-atoms-if-stale!)
   (:active (tracked)))
 
-(defn current-active-table
+(defn- database-active-table
   "The active index table that the database names now, or nil when it names none.
+  This does not sync the tracking state, since a sync waits for the slot lock, which a rebuild can hold."
+  []
+  (if *mocking-tables*
+    (:active (tracked))
+    (some-> (with-index-worktree-scope
+              (search.db/active-index-name nil :appdb (index-version) (i18n/site-locale-string)))
+            keyword)))
 
-  Searches read this one. [[active-table]] can lag a rebuild on another node, or a change of the site locale, by
-  minutes, and the table it then returns gets no more writes.
+(defn current-active-table
+  "The active index table to search now, or nil when there is none.
+
+  [[active-table]] can lag a rebuild on another node, or a change of the site locale, by minutes, and the table it then
+  returns gets no more writes.
   The site locale comes from the settings cache, which can lag a change on another node by a minute."
   []
-  ;; Called every time, since it also records that this node still uses its index.
-  (let [tracked-table (active-table)]
-    (if *mocking-tables*
-      tracked-table
-      ;; This does not sync the tracking state, since a sync waits for the slot lock that a rebuild can hold.
-      (some-> (with-index-worktree-scope
-                (search.db/active-index-name nil :appdb (index-version) (i18n/site-locale-string)))
-              keyword))))
+  ;; This also records that this node still uses its index.
+  (sync-tracking-atoms-if-stale!)
+  (database-active-table))
 
 (defn existing-active-table
-  "The [[current-active-table]], or nil when the metadata names a table that is gone.
-  For callers that report no index rather than recover, as [[do-with-active-table]] does."
+  "The active index table that the database names now, or nil when it names none or the table is gone.
+  For callers that report no index rather than recover, as [[do-with-active-table]] does. Never waits for a rebuild."
   []
-  (when-let [table (current-active-table)]
+  (when-let [table (database-active-table)]
     (when (exists? table)
       table)))
 
