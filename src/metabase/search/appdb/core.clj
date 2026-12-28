@@ -292,6 +292,7 @@
           (search.index/delete-obsolete-tables!))
         (when (or created? re-populate? (not (search.index/active-index-complete?)))
           (log/info "Populating index")
+          ;; Every production caller holds a lease, so only tests and `dev.search-perf` get here.
           ;; Skip a batch that can never be written, so the later batches are indexed and completion is recorded; the
           ;; skipped-batch counter reports the gap. Aborting would leave search querying a partly filled active table,
           ;; and each later initialization would retry and stop at the same batch.
