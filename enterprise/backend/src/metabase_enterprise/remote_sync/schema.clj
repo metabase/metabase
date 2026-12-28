@@ -277,3 +277,16 @@
    table-remapping-properties
    {:required [:id :database_id :from_schema :from_table_name :to_schema :to_table_name :created_at :updated_at]
     :optional [:creator_id]}))
+
+(mr/def ::table-remapping.listed
+  "A RemoteSyncTableRemapping as the API lists it: with the stored schemas and names of its Tables, and the user who
+  created it, nil when not known."
+  [:map {:closed true}
+   [:id              ms/PositiveInt]
+   [:database_id     ::lib.schema.id/database]
+   [:from_schema     [:maybe :string]]
+   [:from_table_name :string]
+   [:to_schema       :string]
+   [:to_table_name   :string]
+   [:creator         [:maybe ::worktree-user]]
+   [:created_at      ms/TemporalInstant]])

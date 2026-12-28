@@ -4,6 +4,10 @@
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.table-remapping :as table-remapping]
    [metabase.app-db.core :as mdb]
+   [metabase.driver :as driver]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -66,6 +70,63 @@
            (is (nil? (table-remapping/ensure-replacement! db-id target)))
            (is (false? (table-remapping/replaced-table? db-id "public" "finches")))
            (is (nil? (table-remapping/replacement-table db-id "public" "finches")))))))))
+
+(deftest ^:synchronized content-is-not-changed-test
+  (testing "creating and deleting a replacement leaves the content of the worktree on the original"
+    (do-with-database!
+     (fn [db-id]
+       (mt/with-temp [:model/Table {table-id :id} {:db_id db-id :schema "public" :name "finches"}
+                      :model/Field _              {:table_id table-id :name "wingspan" :base_type :type/Integer}]
+         (let [mp    (lib-be/application-database-metadata-provider db-id)
+               query (lib/query mp (lib.metadata/table mp table-id))]
+           (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+             (let [stored #(t2/select-one [:model/Card :table_id :dataset_query] :id card-id)
+                   before (stored)]
+               (table-remapping/ensure-replacement! db-id target)
+               (is (= before (stored)))
+               (with-redefs [driver/drop-transform-target! (constantly nil)]
+                 (table-remapping/delete-replacement! (t2/select-one :model/RemoteSyncTableRemapping)))
+               (is (= before (stored)))))))))))
+
+(deftest ^:synchronized delete-replacement-test
+  (do-with-database!
+   (fn [db-id]
+     (let [remapping   #(t2/select-one :model/RemoteSyncTableRemapping)
+           replacement (table-remapping/ensure-replacement! db-id target)
+           worktree-id (mdb/worktree-id)
+           mp          (lib-be/application-database-metadata-provider db-id)
+           dropped     (atom [])]
+       (mt/with-temp [:model/Transform {transform-id :id} {:source {:type :query :query (lib/native-query mp "SELECT 1")}
+                                                           :target (assoc target :database db-id)}]
+         (let [new-table-id (mdb/with-default-worktree-scope
+                              (t2/insert-returning-pk! :model/Table {:db_id  db-id
+                                                                     :schema "dev"
+                                                                     :name   (:name replacement)
+                                                                     :active true}))]
+           (mdb/with-worktree-scope worktree-id
+             (t2/update! :model/Transform :id transform-id {:target_table_id new-table-id :last_checkpoint_value "7"})
+             (testing "is refused while a transform runs"
+               (mt/with-temp [:model/TransformRun _ {:transform_id transform-id :status :started :is_active true
+                                                     :run_method :manual}]
+                 (is (= 409 (try (table-remapping/delete-replacement! (remapping)) nil
+                                 (catch clojure.lang.ExceptionInfo e (:status-code (ex-data e))))))
+                 (is (some? (remapping)))))
+             (testing "fails and keeps the remapping when the replacement table can't be dropped"
+               (with-redefs [driver/drop-transform-target! (fn [& _] (throw (ex-info "No connection" {})))]
+                 (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No connection"
+                                       (table-remapping/delete-replacement! (remapping)))))
+               (is (=? {:to_table_name (:name replacement)} (remapping)))
+               (is (=? {:target_table_id new-table-id} (t2/select-one :model/Transform :id transform-id))))
+             (with-redefs [driver/drop-transform-target! (fn [_driver _database target] (swap! dropped conj target))]
+               (table-remapping/delete-replacement! (remapping)))
+             (is (nil? (remapping)))
+             (testing "the replacement is dropped in the warehouse"
+               (is (= [{:type :table :schema "dev" :name (:name replacement)}] @dropped)))
+             (testing "the transform is as if it had never run"
+               (is (=? {:target_table_id nil :last_checkpoint_value nil}
+                       (t2/select-one :model/Transform :id transform-id))))
+             (testing "the Table of the replacement is deleted"
+               (is (not (t2/exists? :model/Table :id new-table-id)))))))))))
 
 (deftest ^:parallel replacement-name-test
   (let [replacement-name #'table-remapping/replacement-name

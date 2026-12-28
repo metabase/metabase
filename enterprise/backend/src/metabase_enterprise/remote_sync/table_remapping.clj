@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.models.remote-sync-table-remapping :as remote-sync-table-remapping]
+   [metabase-enterprise.remote-sync.replacement-tables :as replacement-tables]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
@@ -19,7 +20,8 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
 
 ;;; ---------------------------------------------------- Queries -----------------------------------------------------
 
@@ -170,3 +172,15 @@
       (let [remapping (or (remote-sync.db/table-remapping-of-original original)
                           (create-replacement! original to-schema))]
         {:schema (:to_schema remapping) :name (:to_table_name remapping)}))))
+
+(mu/defn delete-replacement! :- :nil
+  "Delete `remapping`, one of the current worktree, so that queries in the worktree read the original table again; the
+  next run of its transform there creates a new replacement. Then drops the replacement in the warehouse and deletes
+  its Table. When the replacement can't be dropped, throws and keeps the remapping. Throws a 409 while a transform runs
+  in the worktree."
+  [{remapping-id :id, :as remapping} :- ::remote-sync.schema/table-remapping]
+  (when (remote-sync.db/active-transform-run-exists?)
+    (throw (ex-info (tru "A transform is running. Try again when it has finished.") {:status-code 409})))
+  (t2/with-transaction [_conn]
+    (remote-sync-table-remapping/delete-remote-sync-table-remappings! [remapping-id])
+    (replacement-tables/delete-replacement-tables! [remapping])))

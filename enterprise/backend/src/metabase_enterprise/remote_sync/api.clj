@@ -11,6 +11,7 @@
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
+   [metabase-enterprise.remote-sync.table-remapping :as table-remapping]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
@@ -455,6 +456,25 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (remote-sync-worktree/delete-remote-sync-worktrees! [(:id (api/write-check (remote-sync.db/worktree-by-id id)))])
   (analytics/track-event! :snowplow/simple_event {:event "remote_sync_worktree_deleted" :target_id id})
+  api/generic-204-no-content)
+
+(api.macros/defendpoint :get "/table-remapping" :- [:sequential ::remote-sync.schema/table-remapping.listed]
+  "The table remappings of the worktree the request works in, none in the main app. Runs of transforms write to the
+  replacement of a remapped table, and the content of the worktree refers to it."
+  []
+  (api/check-superuser)
+  (for [{:keys [creator] :as remapping} (t2/hydrate (remote-sync.db/table-remappings) :creator)]
+    (-> remapping
+        (select-keys [:id :database_id :from_schema :from_table_name :to_schema :to_table_name :created_at])
+        (assoc :creator (present-user creator)))))
+
+(api.macros/defendpoint :delete "/table-remapping/:id" :- ::api/generic-204-no-content
+  "Delete the table remapping with `id` of the worktree the request works in. Queries in the worktree read the original
+  table again, and the replacement table is dropped in the warehouse. Returns a 409 while a transform runs in the
+  worktree."
+  [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (table-remapping/delete-replacement! (api/check-404 (remote-sync.db/table-remapping id)))
   api/generic-204-no-content)
 
 (api.macros/defendpoint :put "/checkout" :- ::api/generic-204-no-content
