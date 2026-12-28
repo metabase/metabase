@@ -23,6 +23,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]
    [toucan2.jdbc.options :as jdbc.options])
   (:import
@@ -265,20 +266,6 @@
   (when (seq entries)
     (t2/query conn (postgres-batch-upsert-query table entries))))
 
-(defn- mysql-upsert-query
-  "The statement that upserts `entry` alone, clearing those of `columns` that it lacks."
-  [table columns entry]
-  (let [update-columns (remove #{:id :model :model_id} columns)]
-    ;; With `VALUES`, the driver option `rewriteBatchedStatements` would merge a batch into one multi-row statement.
-    {:insert-into             [[table columns]
-                               ^:allow-subquery
-                               {:select (mapv (fn [column]
-                                                (let [value (get entry column)]
-                                                  [(if (vector? value) value [:lift value])]))
-                                              columns)}]
-     :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-columns)
-                                         {:allow-subquery true})}))
-
 (mu/defn mysql-batch-upsert!
   "Upsert search index entries by `(model, model_id)`, replacing every other supplied column.
   Call this in a transaction, since a failure can leave some of the entries written."
@@ -286,10 +273,23 @@
    table   :- [:or :keyword :string]
    entries :- [:sequential SearchIndexRow]]
   (when (seq entries)
-    (let [columns (vec (sort (into #{} (mapcat keys) entries)))]
-      ;; Write one row per statement. When a statement updates an existing row, MySQL 8.4 and 9 leave the rows it wrote
-      ;; before that one out of the full-text indexes, and searches miss them.
-      (mdb/execute-batch! conn (mapv #(mysql-upsert-query table columns %) entries)))))
+    (let [columns      (vec (into #{} (mapcat keys) entries))
+          on-duplicate (with-meta (into {} (map (fn [column] [column [:values column]]))
+                                        (remove #{:id :model :model_id} columns))
+                                  {:allow-subquery true})
+          ;; Write one row per statement. When a statement updates an existing row, MySQL 8.4 and 9 leave the rows it
+          ;; wrote before that one out of the full-text indexes, and searches miss them.
+          ;; Bind every value, nil included, so that the statements share their SQL and can go in one JDBC batch. With
+          ;; `VALUES`, the driver option `rewriteBatchedStatements` would merge them into one multi-row statement.
+          statements   (for [entry entries]
+                         (mdb/compile
+                          {:insert-into             [[table columns]
+                                                     ^:allow-subquery
+                                                     {:select (for [value (map entry columns)]
+                                                                [(if (vector? value) value [:lift value])])}]
+                           :on-duplicate-key-update on-duplicate}))]
+      (t2/with-connection [^Connection conn conn]
+        (next.jdbc/execute-batch! conn (ffirst statements) (map rest statements) {})))))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."
