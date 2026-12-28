@@ -284,6 +284,26 @@
     (mdb/with-default-worktree-scope
       (t2/select-one :model/Table :id table-id))))
 
+(mu/defn table-remapping-names :- [:sequential ::remote-sync.schema/table-remapping.names]
+  "The stored names of the Tables of the Database with `database-id` that are replaced in the worktree with
+  `worktree-id`, and those of their replacements."
+  [worktree-id :- ms/PositiveInt
+   database-id :- ::lib.schema.id/database]
+  ;; the views that the worktree reads leave out the originals
+  (mdb/with-all-worktrees-scope
+    (let [table (t2/table-name :model/Table)]
+      (t2/query {:select   [[:original.schema :from_schema]
+                            [:original.name :from_name]
+                            [:replacement.schema :to_schema]
+                            [:replacement.name :to_name]]
+                 :from     [[(t2/table-name :model/RemoteSyncTableRemapping) :remapping]]
+                 :join     [[table :original]    [:= :original.id :remapping.from_table_id]
+                            [table :replacement] [:= :replacement.id :remapping.to_table_id]]
+                 :where    [:and
+                            [:= :remapping.worktree_id worktree-id]
+                            [:= :original.db_id database-id]]
+                 :order-by [[:remapping.id :asc]]}))))
+
 (mu/defn replacement-table? :- :boolean
   "Whether the Table with `table-id` replaces another one in any worktree."
   [table-id :- ::lib.schema.id/table]

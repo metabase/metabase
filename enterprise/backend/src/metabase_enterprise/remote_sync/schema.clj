@@ -243,6 +243,14 @@
    [:branch     {:optional true} ms/NonBlankString]
    [:creator_id {:optional true} [:maybe ms/PositiveInt]]])
 
+(mr/def ::table-remapping.names
+  "The stored schemas and names of the Tables of a RemoteSyncTableRemapping."
+  [:map {:closed true}
+   [:from_schema [:maybe :string]]
+   [:from_name   :string]
+   [:to_schema   [:maybe :string]]
+   [:to_name     :string]])
+
 (mr/def ::table-remapping.create
   "What a caller gives to create a RemoteSyncTableRemapping."
   [:map {:closed true}
