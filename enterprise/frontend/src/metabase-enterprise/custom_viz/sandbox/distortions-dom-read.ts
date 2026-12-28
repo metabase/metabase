@@ -50,7 +50,8 @@ export function getSafeSandboxDomNode(
     const isInContainer = Boolean(
       ownerElement && CLOSEST.call(ownerElement, selector),
     );
-    const isOwnOffPage = !document.contains(node) && pluginNodes.has(node);
+    const isOwnOffPage =
+      !document.contains(node) && pluginNodes.hasNodeOrAncestor(node);
 
     if (isInContainer || isOwnOffPage) {
       return pluginNodes.add(node);

@@ -57,7 +57,7 @@ export class PluginNodes {
   }
 
   /** Whether the plugin owns the node, or a node that the node is inside of. */
-  has(node: Node): boolean {
+  hasNodeOrAncestor(node: Node): boolean {
     let current: Node | null = node;
     while (current) {
       if (this.nodes.has(current)) {
@@ -82,7 +82,7 @@ export class PluginNodes {
 
   // A range over the page would move the host's nodes into one of the plugin's.
   private guardSurroundContents() {
-    const isPluginNode = (node: Node) => this.has(node);
+    const isPluginNode = (node: Node) => this.hasNodeOrAncestor(node);
 
     return function surroundContents(this: Range, newParent: Node) {
       if (!isPluginNode(this.commonAncestorContainer)) {
@@ -119,7 +119,8 @@ export class PluginNodes {
   private isFromHost(creator: object, source: unknown) {
     return (
       (creator === Node.prototype.cloneNode && source === document) ||
-      (source instanceof Range && !this.has(source.commonAncestorContainer))
+      (source instanceof Range &&
+        !this.hasNodeOrAncestor(source.commonAncestorContainer))
     );
   }
 }
