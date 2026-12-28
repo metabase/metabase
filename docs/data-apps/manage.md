@@ -58,13 +58,15 @@ On the app's **Permissions** tab:
 
 Admins can always open live apps, so you can't add the **Administrators** group. If an app has no groups, only admins can open it.
 
+Group access is for the whole app: everyone who can open an app can open each of its pages. To show different people different data, use [data permissions](../permissions/data.md) and [row and column security](../permissions/row-and-column-security.md), which apply on every page of the app. But row and column security also stops the [app's actions](./build.md#what-a-data-app-can-read-and-write) on that database.
+
 If you've [enabled tenants](../embedding/tenants.md#enable-multi-tenant-strategy), you can also add [tenant groups](../embedding/tenants.md#create-tenant-groups), including **All tenant users**. [Tenant users](../embedding/tenants.md#user-types) can open an app only if you add one of their tenant groups to it. Adding an [internal group](../embedding/tenants.md#group-types), like **All internal users**, doesn't give tenant users access.
 
 People find the apps that they can open in the **Data apps** section of Metabase's main left sidebar (not the sidebar in Data Studio). Clicking an app opens it in a new tab. The section leaves out drafts and [outdated apps](./build.md#fix-an-app-after-a-metabase-upgrade), even for admins. People who can't open any app don't see the section. Admins always see it, with a link to the **How to build a data app** guide.
 
 ### Check that groups can see the app's data
 
-Adding a group to an app lets people in that group open the app, and gives the group read access to the app's collection. Adding a group doesn't change their [data permissions](../permissions/data.md).
+Adding a group to an app lets people in that group open the app, and gives the group read access to the app's collection. Adding a group doesn't change their [data permissions](../permissions/data.md). To run the app's questions, the group needs [Can view](../permissions/data.md#can-view-data-permission) access to the tables that the questions use, but not [Create queries](../permissions/data.md#create-queries-permissions) permission.
 
 Data permissions don't apply to data that the app gets from its external hosts, the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites). Anyone who can open the app can see that data. If the app has external hosts, the **Permissions** tab shows a note about them.
 
