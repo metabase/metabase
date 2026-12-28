@@ -92,6 +92,48 @@ const TEXT_ONLY_RESPONSE: SSEEvent[] = [
   { type: "text-end", id: "t1" },
 ];
 
+const GENERIC_ERROR =
+  "Sorry, I ran into an error. Could you please try that again?";
+
+const NARRATION: SSEEvent[] = [
+  { type: "text-start", id: "narration" },
+  { type: "text-delta", id: "narration", delta: "I'll look up the tables." },
+  { type: "text-end", id: "narration" },
+];
+
+const NARRATION_THEN_NOTICE_RESPONSE: SSEEvent[] = [
+  ...NARRATION,
+  {
+    type: "tool-input-available",
+    toolCallId: "search-1",
+    toolName: "search",
+    input: {},
+  },
+  {
+    type: "tool-output-error",
+    toolCallId: "search-1",
+    errorText: "Search failed",
+  },
+  { type: "text-start", id: "notice" },
+  { type: "text-delta", id: "notice", delta: "I stopped." },
+  { type: "text-end", id: "notice" },
+];
+
+const CLARIFICATION_RESPONSE: SSEEvent[] = [
+  ...NARRATION,
+  {
+    type: "tool-input-available",
+    toolCallId: "clarify-1",
+    toolName: "ask_for_sql_clarification",
+    input: { question: "Which date column?" },
+  },
+  {
+    type: "tool-output-available",
+    toolCallId: "clarify-1",
+    output: "Which date column?",
+  },
+];
+
 const LONG_REASONING_THEN_CODE_EDIT_RESPONSE: SSEEvent[] = [
   { type: "reasoning-start", id: "r1" },
   {
@@ -513,6 +555,70 @@ describe("useInlineSQLPrompt", () => {
       await within(prompt).findByTestId("metabot-inline-sql-error"),
     ).toHaveTextContent("I can help with that!");
     expect(screen.getByTestId("proposed-sql")).toBeEmptyDOMElement();
+  });
+
+  it("shows only the text after the last tool call", async () => {
+    mockAgentEndpoint({ events: NARRATION_THEN_NOTICE_RESPONSE });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+
+    await waitFor(() =>
+      expect(
+        within(prompt).getByTestId("metabot-inline-sql-error"),
+      ).toHaveTextContent(/^I stopped\.$/),
+    );
+  });
+
+  it("shows the question when Metabot asks for clarification", async () => {
+    mockAgentEndpoint({ events: CLARIFICATION_RESPONSE });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+
+    await waitFor(() =>
+      expect(
+        within(prompt).getByTestId("metabot-inline-sql-error"),
+      ).toHaveTextContent(/^Which date column\?$/),
+    );
+  });
+
+  it("shows the generic error when the stream fails after partial text", async () => {
+    mockAgentEndpoint({ events: [...TEXT_ONLY_RESPONSE, ...erroredResponse] });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+
+    expect(await within(prompt).findByText(GENERIC_ERROR)).toBeInTheDocument();
+    expect(
+      within(prompt).queryByText(/I can help with that!/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not repeat the previous reply after a slash command", async () => {
+    const agent = mockAgentEndpoint({ events: TEXT_ONLY_RESPONSE });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+    expect(
+      await within(prompt).findByText("I can help with that!"),
+    ).toBeInTheDocument();
+
+    // userEvent.type drops characters when it replaces the text of this editor
+    const editor = within(prompt).getByRole("textbox");
+    fireEvent.input(editor, { target: { textContent: "/debug" } });
+    await waitFor(() => expect(editor).toHaveTextContent(/^\/debug$/));
+    await userEvent.click(
+      within(prompt).getByRole("button", { name: "Send to Metabot" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        within(prompt).queryByText("I can help with that!"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(await within(prompt).findByText(GENERIC_ERROR)).toBeInTheDocument();
+    expect(agent).toHaveBeenCalledTimes(1);
   });
 
   it("shows an error when the response has neither SQL nor a reply", async () => {
