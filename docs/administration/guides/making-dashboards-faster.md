@@ -74,6 +74,8 @@ Admins can turn on caching for everything in _Admin > Performance > Database cac
 
 The trade-off is that people can see older data, so match the cache to how often the data changes and how fresh people need it to be.
 
+If someone needs the latest numbers before the cache expires, they can open the question and click the **Clear cache and refresh** button in the upper right. For a card on a dashboard, click the card's title to open its question first. Reloading the dashboard in the browser still shows the saved results. On Pro and Enterprise plans, people with [curate access](../../permissions/collections.md#curate-access) to the dashboard's collection can also [clear the cache](../../configuring-metabase/caching.md#clearing-the-cache) for the whole dashboard.
+
 ### Match caching to your data's schedule
 
 {% include plans-blockquote.html feature="Duration and schedule caching policies" is_plural=true %}
