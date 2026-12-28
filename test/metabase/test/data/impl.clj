@@ -31,7 +31,7 @@
  [verify verify-data-loaded-correctly])
 
 (def ^:dynamic *skip-dataset-prewarm?*
-  "Whether [[prewarm-test-data!]] should do nothing.
+  "Whether [[prewarm!]] should do nothing.
 
   Bind this in helpers whose app DB must remain empty. See [[metabase.test.data/with-empty-h2-app-db!]]."
   false)
@@ -116,28 +116,21 @@
 (defonce ^:private prewarm-failures-logged
   (atom #{}))
 
-(defn log-prewarm-failure!
-  "Logs a warning that `what` could not be created ahead of a test, once per message of `e`."
-  [what e]
-  ;; A failed prewarm resurfaces much later as a row that does not exist. Log each message once, since a warehouse that
-  ;; is down would otherwise produce a warning for every top-level `with-temp`.
-  (let [message (ex-message e)]
-    (when-not (contains? (first (swap-vals! prewarm-failures-logged conj message)) message)
-      (log/warnf "Could not materialize %s: %s" what message))))
-
-(defn prewarm-test-data!
-  "Creates the test-data Database of the current driver if it does not exist yet.
-  Call this before opening a scope that removes the rows created in it, such as a transaction that rolls back.
+(defn prewarm!
+  "Calls `f` to create `what` before opening a scope that removes the rows created in it, such as a `with-temp`.
   Does nothing when [[*skip-dataset-prewarm?*]] is true, and only logs a failure."
-  []
-  ;; Created inside such a scope, the Database and its Tables would be removed while their memoized IDs survive and
-  ;; refer to missing rows. A failure to build the dataset must not fail a test that does not use it.
+  [what f]
+  ;; Created inside such a scope, the test-data Database and its Tables would be removed while their memoized IDs
+  ;; survive and refer to missing rows. A failure must not fail a test that does not use `what`.
   (when-not *skip-dataset-prewarm?*
     (try
-      (db-id)
+      (f)
       (catch Throwable e
-        (log-prewarm-failure! "the test dataset" e))))
-  nil)
+        ;; A failed prewarm resurfaces much later as a row that does not exist. Log each message once, since a
+        ;; warehouse that is down would otherwise produce a warning for every top-level `with-temp`.
+        (let [message (ex-message e)]
+          (when-not (contains? (first (swap-vals! prewarm-failures-logged conj message)) message)
+            (log/warnf "Could not materialize %s: %s" what message)))))))
 
 (derive :model/Database ::database.reset-memoized-test-data-database-id-on-delete)
 

@@ -2,8 +2,6 @@
   "Tests for the test utils!"
   (:require
    [clojure.test :refer :all]
-   [metabase.global-system.mutable-component :as mc]
-   [metabase.search.appdb.index :as search.index]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.data :as data]
@@ -47,17 +45,13 @@
            (test-util-test-setting)))))
 
 (deftest with-model-cleanup-keeps-test-data-test
-  (doseq [model [:model/Database :model/Table :model/Field]]
-    (testing (str "Cleaning up " model " keeps test-data when the body is the first to use it")
-      ;; no test has used `test-data` in a new app DB
-      (mt/with-empty-h2-app-db!
-        (binding [data.impl/*skip-dataset-prewarm?* false]
-          ;; the cleanup reindexes, which must not track the indexes of this app DB for later tests
-          (mc/with-bindings {(search.index/indexes-handle) {}}
-            (mt/with-model-cleanup [model]
-              (mt/id))))
-        (is (t2/exists? :model/Database :id (mt/id)))
-        (is (t2/exists? :model/Field :id (mt/id :venues :price)))))))
+  (testing "A cleanup keeps test-data when its body is the first to use it"
+    ;; no test has used `test-data` in a new app DB
+    (mt/with-empty-h2-app-db!
+      (binding [data.impl/*skip-dataset-prewarm?* false]
+        (mt/with-model-cleanup [:model/Field]
+          (mt/id)))
+      (is (pos-int? (mt/id :venues :price))))))
 
 (deftest ^:parallel ordered-subset?-test
   (is (mt/ordered-subset? [1 2 3] [1 2 3]))

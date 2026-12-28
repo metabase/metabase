@@ -25,18 +25,17 @@
   ;; run `f` in a transaction if it's the top-level with-temp
   (if (and tu.thread-local/*thread-local* (not *in-with-temp*))
     (do
-      ;; A dataset created inside the transaction would also be rebuilt for every test, as it could never commit.
+      ;; See `prewarm!` for why this comes before the transaction. A dataset created inside it would also be rebuilt for
+      ;; every test, as it could never commit.
       (classloader/require 'metabase.test.data.impl)
-      ((resolve 'metabase.test.data.impl/prewarm-test-data!))
+      ((resolve 'metabase.test.data.impl/prewarm!) "the test dataset" (resolve 'metabase.test.data.impl/db-id))
       ;; Materialize the test users and their Personal Collections for the same reason as the dataset above.
       ;; `user->personal-collection` is a get-or-create, and the permissions path calls it on every API request. One
       ;; first created inside the transaction is rolled back, so every later request tries to create it again, and
       ;; the parallel ones time out waiting on each other's COLLECTION table lock.
-      (when-not @(resolve 'metabase.test.data.impl/*skip-dataset-prewarm?*)
-        (try
-          ((resolve 'metabase.test.initialize/initialize-if-needed!) :test-users-personal-collections)
-          (catch Throwable e
-            ((resolve 'metabase.test.data.impl/log-prewarm-failure!) "the test users' Personal Collections" e))))
+      ((resolve 'metabase.test.data.impl/prewarm!)
+       "the test users' Personal Collections"
+       #((resolve 'metabase.test.initialize/initialize-if-needed!) :test-users-personal-collections))
       (binding [*in-with-temp* true]
         (t2.connection/with-transaction [_ t2.connection/*current-connectable* {:rollback-only true}]
           (next-method model attributes f))))
