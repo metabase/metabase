@@ -182,16 +182,16 @@
 
 (mu/defn run-user-id :- [:maybe ::lib.schema.id/user]
   "The user that a run of `transform` executes as: the requester of a manual run, and otherwise the owner, or the
-  creator when there is no owner."
-  [{:keys [owner_user_id creator_id]} :- ::transforms-base.schema/transform
+  creator when there is no owner. Nil when the transform has neither."
+  [{owner-user-id :owner_user_id, creator-id :creator_id} :- ::transforms-base.schema/transform
    {:keys [run-method user-id]}       :- [:maybe ::transforms.schema/execute-options]]
   (if (and (= run-method :manual) user-id)
     user-id
-    (or owner_user_id creator_id)))
+    (or owner-user-id creator-id)))
 
-(mu/defn check-run-permissions! :- :nil
-  "Throw a 403 unless the user that a run of `transform` executes as may run its source query, and throw when there is
-  no such user. A Python transform has no source query, so it gets no check."
+(mu/defn check-run-permissions :- :nil
+  "Throw a 403 unless the user that a run of `transform` executes as may run its source query, and throw when the
+  transform has no user to run as. A Python transform has no source query, so it gets no check."
   [{:keys [id] :as transform} :- ::transforms-base.schema/transform
    opts                       :- [:maybe ::transforms.schema/execute-options]]
   (when (transforms-base.u/query-transform? transform)
