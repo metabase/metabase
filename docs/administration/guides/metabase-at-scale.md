@@ -7,7 +7,7 @@ summary: Best practices for scaling Metabase to support more people and database
 
 Metabase is scalable, battle-hardened software used by tens of thousands of companies to deliver high quality, self-service analytics. It supports high availability via horizontal scaling, and it's efficient out of the box.
 
-![A single Metabase instance connected to multiple databases, as well as to its application database, which stores questions, dashboards, and other data specific to Metabase. You can easily add more Metabase instances as you grow.](./images/metabase-setup-diagram.png)
+![A single Metabase instance connected to multiple databases, as well as to its application database, which stores questions, dashboards, and other data specific to Metabase. You can easily add more Metabase instances as you grow.](https://cdn.metabase.com/docs/1dc9e9e5dab8421848d517da7acfad7fbfaf670f3923a046abf84d694ff5afa6/metabase-setup-diagram.png)
 
 This article provides high-level guidance and best practices on how to keep Metabase running smoothly in production as the numbers of users and data sources increase. Each data system is different, so we can only discuss scaling strategies at a high level, but you should be able to translate these strategies to your particular environment and usage.
 
@@ -91,7 +91,7 @@ Here are some strategies to get the most out of your Metabase application:
 
 If people are running a lot of queries that return a lot of records, it won't matter that Metabase is fast: the users will get their data only as fast as your data warehouse can return the requested records. And sometimes people go overboard with dashboards: when a dashboard with (for example) 50 questions loads, it sends 50 simultaneous requests asking for data. Depending on the size of that database, it can be quite some time before those records return.
 
-![Example dashboard with filter widgets using data from the Sample Database included with Metabase.](./images/example-dashboard.png)
+![Example dashboard with filter widgets using data from the Sample Database included with Metabase.](https://cdn.metabase.com/docs/98e07f9de8f53e27f82e76142ba6b60adc7bd8fc5d158233eee95765cf429df5/example-dashboard.png)
 
 But that's not the whole story. Metabase doesn't slow down simply because you put more questions in your dashboard. If your questions don't pull a lot of data, or your data warehouse can return results in under a second, 50 questions will load quickly.
 
@@ -99,7 +99,7 @@ In general, however, encourage people to keep their dashboards focused. Dashboar
 
 So make sure each question is necessary to complete the dashboard, and be especially mindful when querying data across time or space, as you can filter out a lot of unnecessary data by restricting your question to a shorter timespan or a smaller area.
 
-![Example question using a pin map to visualize latitude and longitude. Geospatial data can add up quickly, slowing query times, so filter by location or time where you can.](./images/example-question-with-map.png)
+![Example question using a pin map to visualize latitude and longitude. Geospatial data can add up quickly, slowing query times, so filter by location or time where you can.](https://cdn.metabase.com/docs/304bfdf5f6ce2dfee3c3e6dac0392dac466a82778b3c3059aef1e5ed03ffbfb8/example-question-with-map.png)
 
 ### Use a managed relational database to store your Metabase application data
 
@@ -109,13 +109,13 @@ The application database stores all of your questions, dashboards, collections, 
 
 You can [configure caching][configure-caching] to store the results of recently asked questions so that they don't need to be recalculated. Metabase will show people the timestamp for the results, and they can manually refresh the results of the question if they want to rerun the query. Caching is suitable for results that do not update frequently.
 
-![Enable caching to store question results](./images/caching-ui.png)
+![Enable caching to store question results](https://cdn.metabase.com/docs/f08c011a8ef50840c169e1046beb3e87d4c93aeec38516f9e929db89a8b76a7b/caching-ui.png)
 
 ### Look for bottlenecks
 
 [Pro and Enterprise plans](https://www.metabase.com/pricing) offer [Usage Analytics][metabase-analytics] for you to monitor the usage and performance of your application. You can, for example, see how many questions are being asked, by whom, and how long the questions took to run, which can help identify any bottlenecks that need attention.
 
-![Usage analytics](./images/metabase-analytics.png)
+![Usage analytics](https://cdn.metabase.com/docs/98e69dd41cbc88b49b6db407c106f52eb0ebb8a67fe99a96b447d158fe03d5ad/metabase-analytics.png)
 
 ### Increase the maximum number of connections to the app db
 
@@ -135,7 +135,7 @@ By default, Metabase performs a lightweight sync every hour. The sync does not c
 
 You can [set the timing and frequency of these synchronizations][controlling-sync-scan]. For large databases, you might consider limiting the number of times Metabase performs the sync, and restricting those synchronizations to off-peak hours, especially if you aren't frequently adding new tables to your database.
 
-![You can change when Metabase syncs with your databases, which can improve performance when you have large databases.](./images/sync-settings.png)
+![You can change when Metabase syncs with your databases, which can improve performance when you have large databases.](https://cdn.metabase.com/docs/f31e3ad9e453f1be2476e03e133ee873882c0fbb42da26f2018b1c0fc2e8aee1/sync-settings.png)
 
 ### Upgrade to the latest version of Metabase
 

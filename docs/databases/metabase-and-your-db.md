@@ -7,7 +7,7 @@ summary: Metabase doesn't store your data. Learn how Metabase queries data in yo
 
 {% include youtube.html id='E2oxohYITPc' %}
 
-![The query builder uses metadata from the application database to generate SQL. Metabase sends the query to your database and gets back results. Transforms create tables in your database. Metadata and cached results from your database are stored in the application database.](./images/db-diagram.png)
+![The query builder uses metadata from the application database to generate SQL. Metabase sends the query to your database and gets back results. Transforms create tables in your database. Metadata and cached results from your database are stored in the application database.](https://cdn.metabase.com/docs/8b5c53327ac8b4e4a40f48c4342a9774e44f1bfde5aae97456d1b65b2f74fd33/db-diagram.png)
 
 ## Metabase doesn't store your data
 
@@ -37,11 +37,11 @@ The code that you write in the native editor is like a black box: Metabase doesn
 
 In the [query builder](../getting-started/ask-a-question.md), you assemble a query from building blocks like joins, filters, or summaries.
 
-![Query builder](./images/query-builder.png)
+![Query builder](https://cdn.metabase.com/docs/573aa6b9258a3fec0d21264bf00e48b7d13c4c5cc52266a102f5159b133203a9/query-builder.png)
 
 If you use the query builder, however, then Metabase knows exactly what's going on in your query - what tables are involved, what are the column types, what operations you perform and which order - and it can use that info to give you more functionality. For example, if Metabase knows that you have an aggregation in your query, it can give you an option to disaggregate the results - so, to [drill down](../questions/visualizations/drill-through.md) to individual records; or, if Metabase sees that you're filtering on a date column, it can give you a calendar widget; if it notices that you’re grouping by a categorical variable, it can automatically build a bar chart with those categories.
 
-![Bar chart with categories, and a calendar filter widget](./images/bar-chart-and-filter.png)
+![Bar chart with categories, and a calendar filter widget](https://cdn.metabase.com/docs/a0700c30c20877f9dc4c4f84833b5fc8d429e39183f21c713b0d80688c2276ba/bar-chart-and-filter.png)
 
 All these button clicks in the query builder translate into SQL that’s sent to your database (and you can [see the SQL that it generates](../questions/query-builder/editor.md#viewing-the-native-query-that-powers-your-question)) but having access to each individual query element is what makes much of the Metabase magic happen.
 
@@ -53,7 +53,7 @@ Metabase uses [syncs](./sync-scan.md#how-database-syncs-work) to learn about you
 
 Metabase also runs [scans](./sync-scan.md#how-database-scans-work) to take samples of values in columns. This allows Metabase to give you stuff like dropdown options in filters.
 
-![Filter dropdown](./images/filter-dropdown.png)
+![Filter dropdown](https://cdn.metabase.com/docs/89348709a282db4d15c3dac8ade275e6ebfdc614837eb86cfe57f4f27ab6f61e/filter-dropdown.png)
 
 Worth noting that Metabase only takes _samples_ from columns, it doesn’t store complete columns - they stay in your database. And it only scans fields that people use (e.g., the values for a field used in a filter on a dashboard). You can also turn these syncs off.
 

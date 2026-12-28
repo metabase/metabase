@@ -17,7 +17,7 @@ Metabase also ships a container image that packages up the JRE and Metabase JAR 
 
 ## A JAR and a database are all you need
 
-![Metabase JAR running in a container, saving its application data in a Postgres database.](./images/metabase-and-app-db.png)
+![Metabase JAR running in a container, saving its application data in a Postgres database.](https://cdn.metabase.com/docs/8e6fb07a947f55e86885183ad4283ae2936797226670d59483d14a3792789670/metabase-and-app-db.png)
 
 To run Metabase in production, you need two things:
 
@@ -204,7 +204,7 @@ Some platforms such as Kubernetes support startup probes in case Metabase takes 
 
 ## Using a load balancer
 
-![A Metabase setup with a load balancer.](./images/metabase-with-load-balancer.png)
+![A Metabase setup with a load balancer.](https://cdn.metabase.com/docs/c2777fc2fee13692f18a2a7fb280303a7d48e24efd1b63e425070f3cf8ec3681/metabase-with-load-balancer.png)
 
 A good architectural practice is to use a load balancer on top of Metabase, even if you only have one server running, and you’re not doing any horizontal scaling. Deploying a load balancer later can be trickier to implement, and the load balancer can also perform TLS termination (a.k.a. encrypting and decrypting HTTP traffic), WAF (web application firewall), redirections, and other common tasks.
 
