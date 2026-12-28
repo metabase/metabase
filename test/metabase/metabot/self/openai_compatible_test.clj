@@ -40,16 +40,19 @@
   "Run the connect-time listing against a stubbed server, returning the listing and the models the checks named.
 
   The stub's `GET /models` answers `(models-response)`, and its chat completions answer `(choice request-body)`, with
-  `fingerprint` as their `system_fingerprint`."
+  `fingerprint` as their `system_fingerprint`. A `choice` with a `:body` answers with that whole body instead."
   [models-response choice & {:keys [model fingerprint] :or {model "gpt-oss-120b"}}]
   (let [checked (atom [])]
     (mt/with-dynamic-fn-redefs [http/request (fn [{:keys [url body]}]
                                                (if (re-find #"/models$" (str url))
                                                  (models-response)
-                                                 (let [request (json/decode+kw (str body))]
+                                                 (let [request (json/decode+kw (str body))
+                                                       reply   (choice request)]
                                                    (swap! checked conj (:model request))
-                                                   {:status 200, :body {:choices            [(choice request)]
-                                                                        :system_fingerprint fingerprint}})))]
+                                                   {:status 200
+                                                    :body   (or (:body reply)
+                                                                {:choices            [reply]
+                                                                 :system_fingerprint fingerprint})})))]
       {:listing (openai-compatible/list-models {:credentials (assoc credentials :model-id model)
                                                 :model       model
                                                 :probe?      true})
@@ -189,6 +192,71 @@
                      (if (= "tool" (:role (last messages)))
                        (throw (ex-info "rejected" {:status 400, :body "reasoning_content must be passed back"}))
                        (as-if-auto request))))))))
+
+(defn- connect-with-reply!
+  "Connect an alias to a gateway that turns `required` into `auto`, but answers the `on` request with `reply`.
+  `on` is `:forced` or `:tool-result`. Returns the `:connection-info`."
+  [on reply]
+  (-> (connect! no-model-list
+                (fn [{:keys [messages tool_choice] :as request}]
+                  (if (case on
+                        :forced      (= "required" tool_choice)
+                        :tool-result (= "tool" (:role (last messages))))
+                    reply
+                    (as-if-auto request)))
+                :model "prod-smart")
+      :listing
+      :connection-info))
+
+(deftest connect-fails-on-an-error-inside-a-200-reply-test
+  (testing "an error in a 200 reply is a failure, not a sign that the model rejects forced calls"
+    (doseq [reply [{:body {:error {:message "Upstream is overloaded"}}}
+                   {:body {:error {:message "Upstream is overloaded" :code 503}}}
+                   {:body {:error "Upstream is overloaded"}}
+                   {:error {:message "Upstream is overloaded" :code 502} :finish_reason "error"}]
+            on    [:forced :tool-result]]
+      (testing [on reply]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Upstream is overloaded"
+                              (connect-with-reply! on reply))))))
+  (testing "one whose code says the forced call was refused counts as a refusal"
+    (doseq [code [400 "400"]]
+      (is (= "false" (:forced-tool-calls
+                      (connect-with-reply! :forced {:body {:error {:message "tool_choice: not supported" :code code}}})))))))
+
+(deftest connect-fails-on-an-empty-reply-test
+  (testing "a forced call that gets no text and no tool call shows nothing about forced calls"
+    (doseq [reply [{:body {:choices []}}
+                   {:message {:content ""} :finish_reason "stop"}]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^prod-smart gave an empty reply"
+                            (connect-with-reply! :forced reply)))))
+  (testing "a tool result has to get a message back"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^prod-smart can't continue a chat after a tool call"
+                          (connect-with-reply! :tool-result {:body {:choices []}})))))
+
+(deftest connect-accepts-any-message-after-a-tool-result-test
+  (testing "the model went on after the tool result, even if it called another tool or ran out of tokens"
+    (doseq [reply [tool-call
+                   {:message {:content nil :reasoning "Let me"} :finish_reason "length"}]]
+      (is (= "false" (:forced-tool-calls (connect-with-reply! :tool-result reply)))))))
+
+(deftest connect-explains-a-refused-tool-result-test
+  (testing "a refused tool result names the problem, then gives the server's reason"
+    (doseq [status [400 404 422]]
+      (testing status
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo
+             #"^deepseek-v4-pro can't continue a chat after a tool call\..*reasoning_content must be passed back"
+             (connect-with-forced-call-rejected!
+              "deepseek-v4-pro" 400
+              :on-tool-result #(throw (ex-info "rejected" {:status status
+                                                           :body   "reasoning_content must be passed back"}))))))))
+  (testing "a rate limit keeps its own message"
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo
+         #"HTTP 429"
+         (connect-with-forced-call-rejected!
+          "deepseek-v4-pro" 400
+          :on-tool-result #(throw (ex-info "rejected" {:status 429, :body "slow down"})))))))
 
 (defn- sent-tool-choice [model & {:as opts}]
   (:tool_choice (sent-body openai-compatible/openai-compatible (assoc opts :model model))))

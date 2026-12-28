@@ -268,10 +268,23 @@
                 :status-code 400
                 :error-code  :vllm-preflight-failed}))
 
+(defn- throw-reply-error!
+  "Throw the error that the 200 reply `body` holds, if any, as the HTTP error it stands for.
+
+  A gateway can report the model server's failure this way: https://openrouter.ai/docs/api-reference/errors"
+  [body]
+  (when-let [error (or (:error body) (get-in body [:choices 0 :error]))]
+    (let [code (some-> (:code error) str parse-long)]
+      (throw (ex-info "The reply holds an error"
+                      ;; without a usable code, 502 says that the server behind the gateway failed
+                      {:status (if (and code (<= 400 code 599)) code 502)
+                       :body   (json/encode {:error error})})))))
+
 (defn- probe-chat!
   "Run one non-streaming Chat Completions turn against `model` and return the first choice, with the reply's
   `:system_fingerprint`. The `finish_reason` is part of the return value because a generation truncated at
-  [[adapter/probe-max-tokens]] and a server that will not call tools both produce empty `tool_calls`."
+  [[adapter/probe-max-tokens]] and a server that will not call tools both produce empty `tool_calls`.
+  Throws when the reply holds an error, whatever its HTTP status."
   [{:keys [provider temperature?]} req model tool-choice messages]
   (let [res (adapter/request! provider
                               (assoc req
@@ -285,6 +298,7 @@
                                                                     :max_tokens  adapter/probe-max-tokens}
                                                              temperature? (assoc :temperature 0))))
                               (probe-timeouts))]
+    (throw-reply-error! (:body res))
     (assoc (get-in res [:body :choices 0]) :system_fingerprint (get-in res [:body :system_fingerprint]))))
 
 (defn- check-context-budget!
@@ -343,6 +357,30 @@
       :else
       (throw (preflight-ex ((:answered-with-text copy) (str model)))))))
 
+(defn- refused?
+  "Whether `e` is an HTTP error by which a server refuses a request it can't handle, not a passing or access failure."
+  [e]
+  (contains? #{400 404 422} (:status (ex-data e))))
+
+(defn- check-tool-result!
+  "Check that the model goes on after a tool result.
+
+  Some models that reject a forced call also reject a tool result that comes back without their reasoning, and
+  would fail every chat after its first tool call. DeepSeek's thinking mode does:
+  https://api-docs.deepseek.com/guides/thinking_mode"
+  [server req model]
+  (let [msg   (tru "{0} can''t continue a chat after a tool call. Use another model, or turn off its thinking on the server."
+                   (str model))
+        reply (try
+                (probe-chat! server req model "auto" tool-result-messages)
+                (catch ExceptionInfo e
+                  (if (refused? e)
+                    (core/rethrow-api-error! (get-in server [:provider :slug]) (constantly msg) e)
+                    (throw e))))]
+    ;; another tool call, or a reply cut at the token limit, is fine: the model did go on
+    (when-not (:message reply)
+      (throw (preflight-ex msg)))))
+
 (defn- check-structured-output!
   "Check that guided decoding works. A different failure from [[check-tool-calling!]]: a model whose
   grammar the server cannot compile chats fine but breaks titling and the whole `sql` profile.
@@ -357,9 +395,12 @@
             (catch ExceptionInfo e
               ;; [[check-tool-calling!]] sends the same request with another prompt and `auto`, and its failure is
               ;; reported first. So when only this one is refused, the server objects to forcing the call.
-              (if (and allow-unforced? (contains? #{400 404 422} (:status (ex-data e))))
+              (if (and allow-unforced? (refused? e))
                 ::rejected
-                (throw e)))))]
+                (throw e)))))
+        ;; LiteLLM with `drop_params` on changes `required` to `auto`, so the model answers this prompt with text.
+        ;; Ollama ignores `tool_choice` too, but has a provider of its own that can force a call.
+        may-be-unforced? (and allow-unforced? (not= "fp_ollama" system_fingerprint))]
     (cond
       (seq (:tool_calls message))
       true
@@ -369,16 +410,14 @@
               (tru "{0} reached the {1} token connection-test ceiling without producing a forced tool call. Metabot needs structured output support for conversation titles and SQL generation."
                    (str model) (str adapter/probe-max-tokens))))
 
-      ;; LiteLLM with `drop_params` on changes `required` to `auto`, so the model answers this prompt with text.
-      ;; Ollama ignores `tool_choice` too, but has a provider of its own that can force a call.
-      ;;
-      ;; Some models that reject a forced call also reject a tool result that comes back without their reasoning, and
-      ;; would fail every chat after its first tool call. DeepSeek's thinking mode does:
-      ;; https://api-docs.deepseek.com/guides/thinking_mode
       (or (= ::rejected choice)
-          (and allow-unforced? (not= "fp_ollama" system_fingerprint)))
-      (do (probe-chat! server req model "auto" tool-result-messages)
+          (and may-be-unforced? (not (str/blank? (str (:content message))))))
+      (do (check-tool-result! server req model)
           false)
+
+      may-be-unforced?
+      (throw (preflight-ex
+              (tru "{0} gave an empty reply when it had to call a tool. Try again, or use another model." (str model))))
 
       :else
       (throw (preflight-ex ((:forced-call-ignored copy)))))))
