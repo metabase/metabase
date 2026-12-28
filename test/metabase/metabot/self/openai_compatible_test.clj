@@ -220,7 +220,7 @@
                               (connect-with-reply! on reply))))))
   (testing "so is a reply that only says it stopped with an error"
     (doseq [on [:forced :tool-result]]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"The model stopped with an error"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #" — finish_reason: error$"
                             (connect-with-reply! on {:message {:content ""} :finish_reason "error"})))))
   (testing "one whose code says the forced call was refused counts as a refusal"
     (doseq [code [400 "400"]]
@@ -360,6 +360,49 @@
     (is (nil? (:max_tokens (long-chat-body "claude-haiku-4-5" 167950 :tools [(metabot.tu/get-time-tool)])))))
   (testing "a caller's own cap is sent however long the prompt is"
     (is (= 4096 (:max_tokens (long-chat-body "claude-haiku-4-5" 199000 :max-tokens 4096))))))
+
+(defn- caps-until-answered!
+  "The `max_tokens` of each request that a chat turn on a Claude model sends to a server that refuses a request with
+  the HTTP status and body that `(refusal cap)` returns, and answers when it returns nil. The last item is `:answered`,
+  or the message of the error the turn fails with."
+  [refusal & {:as opts}]
+  (let [caps (atom [])]
+    (mt/with-dynamic-fn-redefs [self.core/sse-reducible (fn [_] (reify clojure.lang.IReduceInit
+                                                                  (reduce [_ _rf init] init)))
+                                debug/capture-stream    (fn [r _] r)
+                                http/request            (fn [{:keys [body]}]
+                                                          (when body
+                                                            (let [cap (:max_tokens (json/decode+kw body))]
+                                                              (swap! caps conj cap)
+                                                              (when-let [refused (refusal cap)]
+                                                                (throw (ex-info "refused" refused)))))
+                                                          {:body nil})]
+      (let [outcome (try
+                      (run! identity (openai-compatible/openai-compatible
+                                      (merge {:model       "anthropic/claude-opus-5"
+                                              :input       [{:role :user, :content "hi"}]
+                                              :credentials credentials}
+                                             opts)))
+                      :answered
+                      (catch clojure.lang.ExceptionInfo e
+                        (ex-message e)))]
+        (conj @caps outcome)))))
+
+(deftest refused-default-cap-test
+  (let [over-8192 (fn [status]
+                    #(when (and % (> % 8192)) {:status status :body "max_tokens is too large"}))]
+    (testing "a request refused with the default cap goes out once more without it"
+      (doseq [status [400 422]]
+        (is (= [32000 nil :answered] (caps-until-answered! (over-8192 status))))))
+    (testing "but not after a failure that the cap can't cause"
+      (is (=? [32000 #".*HTTP 503.*"] (caps-until-answered! (over-8192 503)))))
+    (testing "nor when the caller chose the cap"
+      (is (=? [9000 #".*max_tokens is too large"] (caps-until-answered! (over-8192 400) :max-tokens 9000)))))
+  (testing "the first reason is kept when the server refuses both"
+    (is (=? [32000 nil #".*prompt is too long"]
+            (caps-until-answered! #(if %
+                                     {:status 400 :body "prompt is too long"}
+                                     {:status 400 :body "max_tokens: Field required"}))))))
 
 (deftest chat-request-test
   (testing "a chat turn goes to the connection's server, with its key and vLLM's timeout"

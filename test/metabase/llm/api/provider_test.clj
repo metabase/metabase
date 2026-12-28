@@ -531,6 +531,32 @@
                   :forced-tool-calls "true"}
                  (stored-config "openai-compatible"))))))))
 
+(deftest hand-written-boolean-capabilities-test
+  (testing "a connection from `config.yml` can hold JSON booleans, and still lists and saves"
+    (mt/with-dynamic-fn-redefs [http/request (tool-calling-server (atom #{}))]
+      (mt/with-temporary-setting-values [llm-providers [(connection "openai-compatible" "openai-compatible"
+                                                                    {:base-url          "https://inference.internal/v1"
+                                                                     :model-id          "prod-smart"
+                                                                     :model-reasoning   true
+                                                                     :forced-tool-calls false})]]
+        (is (=? [{:config {:model-reasoning "true", :forced-tool-calls "false"}}]
+                (mt/user-http-request :crowberto :get 200 "llm/providers")))
+        (is (=? {:config {:model-id "gpt-oss-120b", :model-reasoning "false", :forced-tool-calls "true"}}
+                (mt/user-http-request :crowberto :put 200 "llm/providers/openai-compatible"
+                                      {:config {:model-id "gpt-oss-120b"}})))))))
+
+(deftest connect-shows-an-error-inside-a-200-reply-test
+  (testing "the admin gets the gateway's reason as a 400, where a 500 would hide it under `MB_HIDE_STACKTRACES=true`"
+    (doseq [error [{:message "Upstream is overloaded"}
+                   {:message "Upstream is overloaded" :code 503}]]
+      (mt/with-dynamic-fn-redefs [http/request (fn [_] {:status 200 :body {:error error}})]
+        (mt/with-temporary-setting-values [llm-providers []]
+          (is (re-find #"Upstream is overloaded"
+                       (str (mt/user-http-request :crowberto :post 400 "llm/providers"
+                                                  {:type   "openai-compatible"
+                                                   :config {:base-url "https://inference.internal/v1"
+                                                            :model-id "prod-smart"}})))))))))
+
 (deftest update-adopts-the-model-a-vllm-server-is-serving-now-test
   (testing "vLLM still reports configured models even if no longer serving the previously :probed-model"
     (let [opts (atom nil)]

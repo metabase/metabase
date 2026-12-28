@@ -13,7 +13,10 @@
    [metabase.metabot.self.vllm :as vllm]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]))
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -138,10 +141,30 @@
   (comp (map chat-completions/count-reasoning-as-output)
         (vllm/vllm->aisdk-chunks-xf)))
 
+(defn- request-with-default-cap
+  "Send `opts` with the default `max-tokens`, and once more without it when the server refuses the request.
+
+  The default is a guess: a server can allow less output, serve a smaller context window than Anthropic does, or
+  count more tokens in the prompt than we estimate."
+  [opts max-tokens]
+  (try
+    (vllm/server-raw server (assoc opts :max-tokens max-tokens))
+    (catch ExceptionInfo e
+      (when-not (contains? #{400 422} (:status (ex-data e)))
+        (throw e))
+      (log/debugf "Sending the request to %s again without max_tokens" (:model opts))
+      (try
+        (vllm/server-raw server opts)
+        ;; the first refusal has the real reason when the server also needs a `max_tokens`
+        (catch ExceptionInfo _
+          (throw e))))))
+
 (defn openai-compatible
   "Call an OpenAI-compatible server's Chat Completions API, return AISDK stream."
   [{:keys [max-tokens] :as opts}]
-  (let [max-tokens (or max-tokens (default-max-tokens opts))]
+  (let [default-cap (when-not max-tokens (default-max-tokens opts))]
     (eduction (openai-compatible->aisdk-chunks-xf)
               (chat-completions/usage-once
-               (vllm/server-raw server (cond-> opts max-tokens (assoc :max-tokens max-tokens)))))))
+               (if default-cap
+                 (request-with-default-cap opts default-cap)
+                 (vllm/server-raw server opts))))))
