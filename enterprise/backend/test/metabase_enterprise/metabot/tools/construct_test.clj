@@ -302,6 +302,21 @@
                   (try (construct/check-query-runnable! (lib/query mp (lib.metadata/table mp (mt/id :venues))))
                        (catch clojure.lang.ExceptionInfo e (ex-data e))))))))))
 
+(deftest check-query-runnable-refuses-audit-queries-outside-audit-views-test
+  (mt/with-premium-features #{:audit-app}
+    (mt/with-temp [:model/Collection collection {}]
+      (mt/with-test-user :crowberto
+        (with-redefs [audit/audit-db-id (mt/id)]
+          (mt/with-dynamic-fn-redefs [audit/default-audit-collection (constantly collection)]
+            (let [mp (mt/metadata-provider)]
+              (doseq [[query message] [[(lib/native-query mp "SELECT 1 AS N")
+                                        "Native queries are not allowed on the audit database"]
+                                       [(lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                        "Audit queries are only allowed on audit views"]]]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                      (re-pattern (str ".*" message ".*"))
+                                      (construct/check-query-runnable! query)))))))))))
+
 (deftest construct-tools-refuse-unparseable-sandbox-date-test
   (met/with-gtaps! {:gtaps      {:checkins {:query      (let [mp (mt/metadata-provider)]
                                                           (lib/query mp (lib.metadata/table mp (mt/id :checkins))))
@@ -338,6 +353,24 @@
                             [:structured-output :query])))
           (is (<= 2 @depth) "precondition: the sandbox's query was preprocessed"))))))
 
+(deftest construct-tools-check-native-sandbox-without-metadata-test
+  (met/with-gtaps! {:gtaps {:venues {:query (lib/native-query (mt/metadata-provider) "SELECT ID, NAME FROM VENUES")}}}
+    (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+    (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues))]
+      (testing "SQL that refers to a missing saved question is a broken access rule"
+        (mt/with-temp-vals-in-db :model/Card card-id
+                                 {:dataset_query   (lib/native-query (mt/metadata-provider)
+                                                                     (format "SELECT ID, NAME FROM {{#%d}}"
+                                                                             Integer/MAX_VALUE))
+                                  :result_metadata nil}
+          (check-access-rules-refusal! (count-query "VENUES"))))
+      (testing "a database failure is not, whatever class of exception the driver throws"
+        (mt/with-temp-vals-in-db :model/Card card-id {:result_metadata nil}
+          (mt/with-dynamic-fn-redefs [qp/process-query (fn [_] (throw (ex-info "connection lost" {})))]
+            (is (map? (get-in (test-util/call-tool construct/construct-notebook-query-tool
+                                                   {:query (count-query "VENUES") :reasoning "count venues"})
+                              [:structured-output :query])))))))))
+
 (defn- do-with-impersonation!
   "Call `thunk` as rasta, with a connection impersonation on the test database that reads their `db_role` attribute."
   [thunk]
@@ -354,8 +387,9 @@
 
 (deftest construct-tools-refuse-impersonated-model-sql-test
   (let [mp (mt/metadata-provider)]
-    (mt/with-temp [:model/Card {eid :entity_id} {:type          :model
-                                                 :dataset_query (lib/native-query mp "SELECT 1 AS N; SELECT 2 AS N")}]
+    (mt/with-temp [:model/Card {eid     :entity_id
+                                card-id :id} {:type          :model
+                                              :dataset_query (lib/native-query mp "SELECT 1 AS N; SELECT 2 AS N")}]
       (do-with-impersonation!
        (fn []
          (mt/with-dynamic-fn-redefs [driver.u/supports? (let [supports? (mt/original-fn #'driver.u/supports?)]
@@ -375,6 +409,11 @@
                (is (str/includes? (str text) "SQL of a saved question or model"))
                (is (str/includes? (str text) "Do not retry"))
                (is (not (str/includes? (str text) "SELECT 1")))))
+           (testing "a saved question that the agent's own SQL refers to"
+             (is (=? {:error :query-source-unavailable}
+                     (try (construct/check-query-runnable!
+                           (lib/native-query mp (format "SELECT * FROM {{#%d}}" card-id)))
+                          (catch clojure.lang.ExceptionInfo e (ex-data e))))))
            (testing "SQL that the agent wrote is still its own to fix"
              (is (=? {:error :query-preprocessing-failed}
                      (try (construct/check-query-runnable! (lib/native-query mp "SELECT 1 AS N; SELECT 2 AS N"))

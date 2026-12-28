@@ -1448,8 +1448,13 @@
   "The agent error for the exception `e` that stopped the check of `query`, or nil when the agent should not be told
   about it."
   [query e]
-  (let [chain   (u/full-exception-chain e)
-        message (preprocessing-rejection-message (ex-cause e))]
+  (let [chain     (u/full-exception-chain e)
+        data      (ex-data e)
+        ;; preprocessing wraps the error of a middleware, but the permission check throws its own as it is
+        rejection (cond
+                    (and (= :qp (:type data)) (:fn data)) (ex-cause e)
+                    (= :invalid-query (:type data))       e)
+        message   (some-> rejection preprocessing-rejection-message)]
     (cond
       ;; the original message can name the user attribute and hold its value, so the agent gets neither
       (some (comp access-rules-error? ex-data) chain)
@@ -1476,7 +1481,9 @@
 
       ;; the agent can fix SQL that it wrote, but not the SQL of a saved question
       (and (some (comp :impersonation/result ex-data) chain)
-           (not (own-sql? query)))
+           (or (not (own-sql? query))
+               ;; the agent's own SQL can also refer to a saved question
+               (some (comp :card-query-error? ex-data) chain)))
       (ex-info (str "The SQL of a saved question or model that this query reads is not allowed with connection "
                     "impersonation, so the query cannot run.")
                {:agent-error? true
@@ -1484,9 +1491,7 @@
                 :status-code  400}
                e)
 
-      (and (= :qp (:type (ex-data e)))
-           (:fn (ex-data e))
-           message
+      (and message
            (not-any? #(or (= 403 (:status-code (ex-data %)))
                           (instance? java.sql.SQLException %)
                           (contains? (ex-data %) :toucan2/context-trace)) chain))

@@ -256,48 +256,40 @@
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
-(defn- parameter-error?
-  "Whether `e` or one of its causes reports a parameter whose value is missing, invalid or conflicting."
-  [e]
-  (some (comp #{qp.error-type/invalid-parameter
-                qp.error-type/missing-required-parameter
-                qp.error-type/multiple-conflicting-parameter-values}
-              :type
-              ex-data)
-        (u/full-exception-chain e)))
-
 (defn- database-error?
   "Whether `e` or one of its causes comes from a database."
   [e]
   (some #(instance? SQLException %) (u/full-exception-chain e)))
 
 (defn- do-marking-access-policy-errors
-  "Call `thunk`, and add `:access-policy-error?` to the data of an exception that satisfies `policy-error?`."
-  [policy-error? thunk]
+  "Call `thunk`, and add `:access-policy-error?` to the data of an exception that does not come from a database."
+  [thunk]
   (try
     (thunk)
     (catch clojure.lang.ExceptionInfo e
-      (throw (if (policy-error? e)
-               (ex-info (ex-message e) (assoc (ex-data e) :access-policy-error? true) e)
-               e)))))
+      (throw (if (database-error? e)
+               e
+               (ex-info (ex-message e) (assoc (ex-data e) :access-policy-error? true) e))))))
 
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
-  (let [query (do-marking-access-policy-errors
-               (complement database-error?)
-               #((if card-id
-                   card-sandbox->query
-                   table-sandbox->query) metadata-providerable sandbox))
-        ;; this can run the sandbox's query, and not every driver reports a lost connection as an SQLException, so
-        ;; only an error in the parameters, which get their values from the user's attributes, counts here
-        query (do-marking-access-policy-errors
-               parameter-error?
-               #(ensure-native-queries-have-metadata query card-id))]
-    (do-marking-access-policy-errors
-     (complement database-error?)
-     #(preprocess-query (assoc-in query [:middleware :disable-remaps?] true)))))
+  (let [query      (do-marking-access-policy-errors
+                    #((if card-id
+                        card-sandbox->query
+                        table-sandbox->query) metadata-providerable sandbox))
+        preprocess (fn [query]
+                     (do-marking-access-policy-errors
+                      #(preprocess-query (assoc-in query [:middleware :disable-remaps?] true))))]
+    (preprocess
+     (try
+       (ensure-native-queries-have-metadata query card-id)
+       (catch clojure.lang.ExceptionInfo e
+         ;; This ran the sandbox's query, and not every driver reports a lost connection as an SQLException.
+         ;; Preprocessing does not run it, so an error there is in the sandbox itself, and takes the place of `e`.
+         (preprocess query)
+         (throw e))))))
 
 (defn- project-only-columns-from-original-table
   "A sandbox query is only allowed to return columns returned by the original table. If the sandbox query returns
