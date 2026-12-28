@@ -1715,38 +1715,60 @@
     :else
     (= x y)))
 
-(defn- without-omitted-options
-  "Remove from the `field` refs of `agg` the `temporal-unit` and the [[join-options]] that the same ref of `sort-expr`
-  leaves out.
-  Keep the join of a column of `source-table`: without one, the ref means the source table's own copy."
-  [source-table sort-expr agg]
-  (cond
-    (not (and (vector? sort-expr) (vector? agg) (= (count sort-expr) (count agg))))
-    agg
+(defn- same-joins?
+  "Whether the refs `x` and `y` name the same join."
+  [[_ x-opts] [_ y-opts]]
+  (= (perf/select-keys x-opts join-options) (perf/select-keys y-opts join-options)))
 
-    (and (= "field" (first sort-expr) (first agg))
-         (map? (second sort-expr))
-         (map? (second agg)))
-    (let [[_ sort-opts] sort-expr
-          [_ opts path] agg
-          own-column?   (and source-table (vector? path) (= source-table (pop path)))
-          omittable     (cond-> #{"temporal-unit"}
-                          (and (not own-column?) (not-any? join-options (keys sort-opts))) (into join-options))]
-      (assoc agg 1 (apply dissoc opts (remove #(contains? sort-opts %) omittable))))
+(defn- same-or-missing-joins?
+  "Whether the refs `x` and `y` name the same join, or only one of them names a join and the column is known to be of
+  another table than `source-table`.
+  A ref to a column of `source-table` that names no join means the source table's own copy."
+  [source-table [_ x-opts path :as x] [_ y-opts :as y]]
+  (or (same-joins? x y)
+      (and (vector? source-table)
+           (vector? path)
+           (not= source-table (vec (take 3 path)))
+           (not (and (some join-options (keys x-opts))
+                     (some join-options (keys y-opts)))))))
 
-    :else
-    (mapv (partial without-omitted-options source-table) sort-expr agg)))
+(defn- same-except-missing-unit?
+  "Whether `sort-form` equals `agg-form`, where a `temporal-unit` that only `agg-form` has is not a difference.
+  `joins-fit?` compares the joins of two clauses."
+  [joins-fit? sort-form agg-form]
+  (let [same? (fn [xs ys]
+                (and (= (count xs) (count ys))
+                     (every? true? (map (partial same-except-missing-unit? joins-fit?) xs ys))))]
+    (cond
+      (not (and (vector? sort-form) (vector? agg-form)))
+      (= sort-form agg-form)
+
+      (and (map? (second sort-form)) (map? (second agg-form)))
+      (let [[sort-op sort-opts & sort-args] sort-form
+            [agg-op agg-opts & agg-args]    agg-form
+            ignored                         (cond-> join-options
+                                              (not (contains? sort-opts "temporal-unit")) (conj "temporal-unit"))]
+        (and (= sort-op agg-op)
+             (= (apply dissoc sort-opts ignored) (apply dissoc agg-opts ignored))
+             (joins-fit? sort-form agg-form)
+             (same? sort-args agg-args)))
+
+      :else
+      (same? sort-form agg-form))))
 
 (defn- matching-aggregation-index
   "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear.
-  An aggregation that differs only in a missing join wins over one whose `temporal-unit` the clause leaves out."
+  Prefers an equal aggregation, then one that has a `temporal-unit` the clause leaves out, then one where a join is
+  missing, then one with both differences."
   [source-table aggs clause]
   (let [target     (without-bookkeeping clause)
         candidates (map-indexed (fn [i agg] [i (without-bookkeeping agg)]) aggs)
-        fitting    (fn [fits?] (not-empty (filter #(fits? (second %)) candidates)))
-        matches    (or (fitting #(= target %))
-                       (fitting #(same-except-missing-joins? target %))
-                       (fitting #(= target (without-omitted-options source-table target %))))]
+        matches    (some (fn [fits?]
+                           (not-empty (filter #(fits? target (second %)) candidates)))
+                         [=
+                          (partial same-except-missing-unit? same-joins?)
+                          same-except-missing-joins?
+                          (partial same-except-missing-unit? (partial same-or-missing-joins? source-table))])]
     ;; Equal aggregations have equal values, so any of them will do.
     (when (= 1 (count (distinct (map second matches))))
       (ffirst matches))))

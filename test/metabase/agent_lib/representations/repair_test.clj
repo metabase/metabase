@@ -1953,7 +1953,19 @@
                               (distinct-opts "PRODUCTS" {})))))
         (testing "stays inline when the aggregation is of the other copy of a self-joined table"
           (is (nil? (sorted-by [(distinct-opts "ORDERS" month)] (distinct-opts "ORDERS" joined))))
-          (is (nil? (sorted-by [(distinct-opts "ORDERS" (merge joined month))] (distinct-opts "ORDERS" {})))))))
+          (is (nil? (sorted-by [(distinct-opts "ORDERS" (merge joined month))] (distinct-opts "ORDERS" {}))))
+          (testing "in a nested field, or when the table of the field is not known"
+            (doseq [column [["Sample" "PUBLIC" "ORDERS" "DATA" "created"] 42]]
+              (is (nil? (sorted-by [["distinct" {} ["field" (merge joined month) column]]]
+                                   ["distinct" {} ["field" {} column]]))))))
+        (testing "prefers the same copy of a self-joined table to an aggregation without a unit"
+          (is (= 1 (sorted-by [(distinct-opts "ORDERS" {}) (distinct-opts "ORDERS" (merge joined month))]
+                              (distinct-opts "ORDERS" joined)))))
+        (testing "matches when only the sort names the join to another table"
+          (is (= 0 (sorted-by [(distinct-opts "PRODUCTS" month)] (distinct-opts "PRODUCTS" via-product)))))
+        (testing "matches when it aggregates an expression"
+          (is (= 0 (sorted-by [["distinct" {} ["expression" month "Ship Date"]]]
+                              ["distinct" {} ["expression" {} "Ship Date"]]))))))
     (testing "a sort by a unit that the aggregation does not have stays inline"
       (is (nil? (sorted-by [(distinct-of nil)] (distinct-of "month")))))
     (testing "names and types do not count"
