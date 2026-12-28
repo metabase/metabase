@@ -107,9 +107,14 @@
                    reply))}))
 
 (defn request
-  "The body of the response to an API request to the Metabase on `port`."
-  [port method path & [{:keys [body session]}]]
-  (:body (http/request (cond-> {:method method, :url (format "http://localhost:%d/api/%s" port path), :as :json}
+  "The body of the response to an API request to the Metabase on `port`.
+  Throws if no response comes within `timeout-ms`, which is 60 seconds by default."
+  [port method path & [{:keys [body session timeout-ms], :or {timeout-ms 60000}}]]
+  (:body (http/request (cond-> {:method             method
+                                :url                (format "http://localhost:%d/api/%s" port path)
+                                :as                 :json
+                                :connection-timeout timeout-ms
+                                :socket-timeout     timeout-ms}
                          body    (assoc :form-params body, :content-type :json)
                          session (assoc :headers {"X-Metabase-Session" session})))))
 
@@ -139,10 +144,10 @@
   (:first_name (request port :get "user/current" {:session (log-in-session port)})))
 
 (defn listening?
-  "Whether a healthy Metabase answers on `port`."
+  "Whether a healthy Metabase answers on `port`. Throws if something listens there but gives no healthy answer."
   [port]
   (try
-    (= {:status "ok"} (request port :get "health"))
+    (= {:status "ok"} (request port :get "health" {:timeout-ms 5000}))
     (catch ConnectException _
       false)))
 

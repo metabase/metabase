@@ -187,6 +187,8 @@ backend_specs: &backend_specs
 
 backend_all: &backend_all
   - *default
+  - ".github/crac/**"
+  - ".github/scripts/crac-tests.sh"
   - *backend_ci
   - *backend_sources
   - *backend_specs

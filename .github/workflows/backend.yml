@@ -449,6 +449,7 @@ jobs:
       - name: Check namespaces
         run: clojure -M:ee:drivers:load-namespaces
 
+  # mb-3nt.5 decides whether this job stays.
   # Uploads and caches nothing: an image holds the memory of a process, and artifacts are public.
   crac-tests:
     needs: [gate, runners]
@@ -463,7 +464,7 @@ jobs:
         with:
           crac-jdk: ${{ needs.gate.outputs.crac }}
       - name: Make an image of Metabase and restore copies of it
-        run: .github/scripts/crac-tests.sh
+        run: exec .github/scripts/crac-tests.sh
       - name: Show what the kernel said about memory
         if: failure()
         run: sudo dmesg | grep -iE 'out of memory|oom|killed process' || echo "Nothing"
