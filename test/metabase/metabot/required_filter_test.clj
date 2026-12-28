@@ -129,44 +129,49 @@
          (is (ran? (run-query! query))))))))
 
 (deftest ^:synchronized metabot-no-default-value-test
-  (do-with-orders-rule!
-   nil
-   (fn [_segment-id]
-     (testing "with no default value construct_notebook_query rejects with the curated violation message, recovery hint, and metric"
-       (let [counted (atom [])]
-         (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
-           (is (= {:class :recoverable
-                   :code  ::recoverable.pipeline/missing-required-filter
-                   :text  (str violation-message "\n" visible-recovery-hint)}
-                  (mt/with-current-user (mt/user->id :rasta)
-                    (metabot.tu/tool-failure construct/construct-notebook-query-tool {:query (orders-query)})))))
-         (is (= [[:metabase-required-filter/rejections {:source "agent-query"}]]
-                @counted))))
-     (testing "when the required field is hidden by a sandbox, recovery tells the agent to use saved questions or models"
-       (let [counted (atom [])]
-         (mt/with-dynamic-fn-redefs [perms/sandbox-keeps-field? (constantly false)
-                                     analytics/inc!             (fn [& args] (swap! counted conj (vec args)))]
-           (is (= {:class :recoverable
-                   :code  ::recoverable.pipeline/missing-required-filter
-                   :text  (str "Queries on Orders need a filter on a column you cannot access.\n"
-                               hidden-recovery-hint)}
-                  (mt/with-current-user (mt/user->id :rasta)
-                    (metabot.tu/tool-failure construct/construct-notebook-query-tool {:query (orders-query)})))))
-         (is (= [[:metabase-required-filter/rejections {:source "agent-query"}]]
-                @counted))))
-     (testing "with no default value slackbot_query rejects with the curated violation message and recovery hint"
-       (is (= {:class :recoverable
-               :code  ::recoverable.pipeline/missing-required-filter
-               :text  (str violation-message "\n" visible-recovery-hint)}
-              (mt/with-current-user (mt/user->id :rasta)
-                (metabot.tu/tool-failure slackbot-query/slackbot-construct-notebook-query-tool
-                                         {:reasoning "test" :query (orders-query)})))))
-     (testing "a query with a filter on created_at constructs and runs"
-       (is (ran? (run-query! (:query (construct! (orders-query (created-at-filter)))))))
-       (is (some? (:structured-output
-                   (mt/with-current-user (mt/user->id :rasta)
-                     (metabot.tu/call-tool slackbot-query/slackbot-construct-notebook-query-tool
-                                           {:reasoning "test" :query (orders-query (created-at-filter))})))))))))
+  (let [unfiltered-orders (:query (construct! (orders-query)))]
+    (do-with-orders-rule!
+     nil
+     (fn [_segment-id]
+       (testing "with no default value construct_notebook_query rejects with the curated violation message, recovery hint, and metric"
+         (let [counted (atom [])]
+           (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+             (is (= {:class :recoverable
+                     :code  ::recoverable.pipeline/missing-required-filter
+                     :text  (str violation-message "\n" visible-recovery-hint)}
+                    (mt/with-current-user (mt/user->id :rasta)
+                      (metabot.tu/tool-failure construct/construct-notebook-query-tool {:query (orders-query)})))))
+           (is (= [[:metabase-required-filter/rejections {:source "agent-query"}]]
+                  @counted))))
+       (testing "run_query rejects an unfiltered query built before the rule was added"
+         (let [output (run-query! unfiltered-orders)]
+           (is (not (ran? output)))
+           (is (str/includes? output violation-message))))
+       (testing "when the required field is hidden by a sandbox, recovery tells the agent to use saved questions or models"
+         (let [counted (atom [])]
+           (mt/with-dynamic-fn-redefs [perms/sandbox-keeps-field? (constantly false)
+                                       analytics/inc!             (fn [& args] (swap! counted conj (vec args)))]
+             (is (= {:class :recoverable
+                     :code  ::recoverable.pipeline/missing-required-filter
+                     :text  (str "Queries on Orders need a filter on a column you cannot access.\n"
+                                 hidden-recovery-hint)}
+                    (mt/with-current-user (mt/user->id :rasta)
+                      (metabot.tu/tool-failure construct/construct-notebook-query-tool {:query (orders-query)})))))
+           (is (= [[:metabase-required-filter/rejections {:source "agent-query"}]]
+                  @counted))))
+       (testing "with no default value slackbot_query rejects with the curated violation message and recovery hint"
+         (is (= {:class :recoverable
+                 :code  ::recoverable.pipeline/missing-required-filter
+                 :text  (str violation-message "\n" visible-recovery-hint)}
+                (mt/with-current-user (mt/user->id :rasta)
+                  (metabot.tu/tool-failure slackbot-query/slackbot-construct-notebook-query-tool
+                                           {:reasoning "test" :query (orders-query)})))))
+       (testing "a query with a filter on created_at constructs and runs"
+         (is (ran? (run-query! (:query (construct! (orders-query (created-at-filter)))))))
+         (is (some? (:structured-output
+                     (mt/with-current-user (mt/user->id :rasta)
+                       (metabot.tu/call-tool slackbot-query/slackbot-construct-notebook-query-tool
+                                             {:reasoning "test" :query (orders-query (created-at-filter))}))))))))))
 
 (deftest metabot-no-rule-test
   (testing "a Table with no rule gets no filter"
@@ -248,18 +253,21 @@
   (do-with-orders-rule!
    nil
    (fn [_segment-id]
-     (testing "with no default value execute_query returns what is missing"
+     (testing "with no default value execute_query returns what is missing and the recovery hint"
        (let [outcome (execute-query! (str (random-uuid)) (orders-query))]
          (is (mcp-error? outcome))
-         (is (str/includes? (mcp-text outcome) violation-message))))
-     (testing "with no default value execute_query(validate_only=true) rejects with the violation message"
+         (is (str/includes? (mcp-text outcome) violation-message))
+         (is (str/includes? (mcp-text outcome) visible-recovery-hint))))
+     (testing "with no default value execute_query(validate_only=true) rejects with the violation message and recovery hint"
        (let [outcome (call-mcp! "execute_query" {:query (orders-query) :validate_only true})]
          (is (mcp-error? outcome))
-         (is (str/includes? (mcp-text outcome) violation-message))))
-     (testing "with no default value visualize_query rejects with the violation message"
+         (is (str/includes? (mcp-text outcome) violation-message))
+         (is (str/includes? (mcp-text outcome) visible-recovery-hint))))
+     (testing "with no default value visualize_query rejects with the violation message and recovery hint"
        (let [outcome (call-mcp! "visualize_query" {:query (orders-query)} {:supports-mcp-ui? true})]
          (is (mcp-error? outcome))
-         (is (str/includes? (mcp-text outcome) violation-message))))
+         (is (str/includes? (mcp-text outcome) violation-message))
+         (is (str/includes? (mcp-text outcome) visible-recovery-hint))))
      (testing "a query with a filter on created_at succeeds on execute_query, validate_only, and visualize_query"
        (is (not (mcp-error? (execute-query! (str (random-uuid)) (orders-query (created-at-filter))))))
        (is (not (mcp-error? (call-mcp! "execute_query" {:query (orders-query (created-at-filter)) :validate_only true}))))

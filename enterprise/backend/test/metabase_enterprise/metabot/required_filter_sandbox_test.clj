@@ -100,6 +100,10 @@
 (def ^:private hidden-violation-message
   "Queries on Orders need a filter on a column you cannot access.")
 
+(def ^:private hidden-recovery-hint
+  (str "The user cannot start a new query from this table because they cannot access "
+       "the required filter column. Use saved questions or models built on this table instead."))
+
 (deftest ^:synchronized sandboxed-required-field-gets-no-default-filter-test
   (met/with-gtaps! {:gtaps {:orders {:query (orders-without-created-at)}}}
     (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
@@ -112,9 +116,7 @@
                                                {:query (agent-orders-query "Sandboxed copy")}))]
         (is (= {:class :recoverable
                 :code  :metabase.metabot.tools.recoverable.pipeline/missing-required-filter
-                :text  (str hidden-violation-message
-                            "\nThe user cannot start a new query from this table because they cannot access "
-                            "the required filter column. Use saved questions or models built on this table instead.")}
+                :text  (str hidden-violation-message "\n" hidden-recovery-hint)}
                failure))))
     (testing "visualize_query rejects without minting a handle or naming created_at"
       (let [outcome (mt/with-current-user (mt/user->id :rasta)
@@ -125,6 +127,7 @@
         (is (true? (-> outcome :result :isError)))
         (is (nil? (-> outcome :result :structuredContent :query_handle)))
         (is (str/includes? text hidden-violation-message))
+        (is (str/includes? text hidden-recovery-hint))
         (is (not (re-find #"(?i)created" text)))))
     (testing "execute_query(validate_only=true) rejects without minting a handle or naming created_at"
       (let [outcome (mt/with-current-user (mt/user->id :rasta)
@@ -134,4 +137,5 @@
             text    (-> outcome :result :content first :text)]
         (is (true? (-> outcome :result :isError)))
         (is (str/includes? text hidden-violation-message))
+        (is (str/includes? text hidden-recovery-hint))
         (is (not (re-find #"(?i)created" text)))))))
