@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { usePrevious } from "react-use";
 import { t } from "ttag";
 
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
@@ -33,6 +34,16 @@ export const FilterBarButton = ({
   const query = question.query();
   const filterCount = useMemo(() => getFilterConditionCount(query), [query]);
   const hasFilters = filterCount > 0;
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const wasExpanded = usePrevious(isExpanded);
+
+  useEffect(() => {
+    // hiding the bar after a discard dialog unmounts what had the focus, so the button takes it
+    const isFocusLost = document.activeElement === document.body;
+    if (wasExpanded && !isExpanded && isFocusLost) {
+      buttonRef.current?.focus();
+    }
+  }, [isExpanded, wasExpanded]);
 
   const getLabel = () => {
     if (isExpanded) {
@@ -47,10 +58,12 @@ export const FilterBarButton = ({
   };
 
   const handleToggle = (triggeredFrom: FilterBarOpenedTriggeredFrom) => {
-    if (!isExpanded) {
+    if (isExpanded) {
+      onCollapse();
+    } else {
       trackFilterBarOpened(question, triggeredFrom);
+      onToggle();
     }
-    onToggle();
   };
 
   useRegisterShortcut([
@@ -66,6 +79,7 @@ export const FilterBarButton = ({
 
   return (
     <Button
+      ref={buttonRef}
       classNames={{
         root: ViewTitleHeaderS.ActionButtonRoot,
         label: ViewTitleHeaderS.ActionButtonLabel,
@@ -89,6 +103,8 @@ export const FilterBarButton = ({
       onClick={isExpanded ? onCollapse : () => handleExpand("filter_button")}
       data-testid="filters-visibility-control"
       data-expanded={isExpanded}
+      // the bar asks itself before hiding discards a formula, so the formula's dialog ignores this click
+      data-ignore-editor-clicks="true"
     >
       {getLabel()}
     </Button>

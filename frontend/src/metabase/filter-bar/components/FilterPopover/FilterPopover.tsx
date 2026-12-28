@@ -129,7 +129,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
     (event: Event) => {
       const isInBar = event.composedPath().includes(editor.view.dom);
       if (view?.type === "externalEditor") {
-        if (!isOwnedByEditor(event.target)) {
+        if (!isInBar && !isOwnedByEditor(event.target)) {
           onDismiss({ refocus: false });
         }
       } else if (isFocusedPicker && !isInBar) {

@@ -13,6 +13,7 @@ export const CustomExpressionPopover = ({
   onApply,
   onClose,
   onBack,
+  exitGuard,
 }: CustomExpressionEditorProps) => {
   const availableColumns = useMemo(
     () => Lib.expressionableColumns(query, stageIndex),
@@ -26,6 +27,7 @@ export const CustomExpressionPopover = ({
       clause={clause}
       availableColumns={availableColumns}
       getDraftQuery={getDraftQuery}
+      exitGuard={exitGuard}
       hasTools
       onBack={onBack ?? onClose}
       onApply={onApply}

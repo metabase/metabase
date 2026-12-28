@@ -12,13 +12,15 @@ import {
   setExternalEditorTarget,
 } from "../../editor";
 import { pillToken } from "../../model";
-import type { FilterBarAdapter } from "../../types";
+import type { ExternalEditorExitGuard, FilterBarAdapter } from "../../types";
 import type { ExternalEditorView } from "../FilterPopover/types";
 
+/** One external editor at a time. Others open, and the Bar changes, only once it exits. */
 export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
   const [session, setSession] = useState<ExternalEditorRequest<F> | null>(null);
   const sessionRef = useRef<ExternalEditorRequest<F> | null>(null);
   const [sessionCount, setSessionCount] = useState(0);
+  const exitGuardRef = useRef<ExternalEditorExitGuard | null>(null);
 
   /** Returns whether there was an external editor to close */
   const close = useCallback((editor: Editor, { refocus = true } = {}) => {
@@ -36,21 +38,46 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     return true;
   }, []);
 
-  const open = useCallback(
-    (editor: Editor, request: ExternalEditorRequest<F>) => {
-      sessionRef.current = request;
-      setSession(request);
-      setSessionCount((count) => count + 1);
-      editor.view.dispatch(
-        setExternalEditorTarget(editor.state.tr, {
-          pos: request.pos,
-          filter: request.filter,
-          treeIndex: getTreeIndexAt(editor.state.doc, request.pos),
-          isLost: false,
-        }),
-      );
+  const runAfterExit = useCallback(
+    (
+      editor: Editor,
+      action: () => void,
+      { ask = true }: { ask?: boolean } = {},
+    ) => {
+      if (!sessionRef.current) {
+        action();
+        return;
+      }
+      const exit = () => {
+        close(editor, { refocus: false });
+        action();
+      };
+      const guard = exitGuardRef.current;
+      if (guard) {
+        guard(exit, { ask });
+      } else {
+        exit();
+      }
     },
-    [],
+    [close],
+  );
+
+  const open = useCallback(
+    (editor: Editor, request: ExternalEditorRequest<F>) =>
+      runAfterExit(editor, () => {
+        sessionRef.current = request;
+        setSession(request);
+        setSessionCount((count) => count + 1);
+        editor.view.dispatch(
+          setExternalEditorTarget(editor.state.tr, {
+            pos: request.pos,
+            filter: request.filter,
+            treeIndex: getTreeIndexAt(editor.state.doc, request.pos),
+            isLost: false,
+          }),
+        );
+      }),
+    [runAfterExit],
   );
 
   const returnToColumnList = (editor: Editor) => {
@@ -88,6 +115,7 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
       },
       onClose: () => close(editor),
       onBack: isFromColumnList ? () => returnToColumnList(editor) : undefined,
+      exitGuard: exitGuardRef,
     });
 
     return { content: createElement(Fragment, { key: sessionCount }, content) };
@@ -97,6 +125,7 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     isOpen: session !== null,
     open,
     close,
+    runAfterExit,
     render,
   };
 };

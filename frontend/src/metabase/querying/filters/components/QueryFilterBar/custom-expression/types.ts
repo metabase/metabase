@@ -1,4 +1,9 @@
-import type { ExternalEditorProps } from "metabase/filter-bar";
+import type { Ref } from "react";
+
+import type {
+  ExternalEditorExitGuard,
+  ExternalEditorProps,
+} from "metabase/filter-bar";
 import type {
   FormulaDraft,
   FormulaDraftQuery,
@@ -20,4 +25,5 @@ export type CustomExpressionEditorProps = {
   onApply: (clause: Lib.ExpressionClause) => void;
   onClose: ExternalEditorProps<Lib.FilterClause>["onClose"];
   onBack?: () => void;
+  exitGuard: Ref<ExternalEditorExitGuard>;
 };

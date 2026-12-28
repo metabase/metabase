@@ -10,6 +10,7 @@ import {
   createMockMetadataFromState,
 } from "__support__/metadata";
 import {
+  setupGetDatabaseEndpoint,
   setupListDatabaseSchemasEndpoint,
   setupTableEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -1405,6 +1406,7 @@ describe("View Header | Filter bar", () => {
 
   const getFilterButton = () =>
     screen.getByTestId("filters-visibility-control");
+  const getPills = () => screen.getAllByTestId("filter-pill");
   const clickFilterButton = () => userEvent.click(getFilterButton());
   const pressFilterKey = () => userEvent.keyboard("f");
 
@@ -1515,6 +1517,48 @@ describe("View Header | Filter bar", () => {
     expect(getFilterButton()).toHaveTextContent("Show filters");
     expect(getOpenedEvents(trackSimpleEvent)).toEqual([]);
   });
+
+  it.each([
+    {
+      name: "Shift+F",
+      hide: async () => {
+        await userEvent.tab();
+        await userEvent.keyboard("{Shift>}F{/Shift}");
+      },
+    },
+    { name: "the button", hide: clickFilterButton },
+  ])(
+    "asks before $name hides a bar with a changed formula",
+    async ({ hide }) => {
+      setupGetDatabaseEndpoint(createSampleDatabase());
+      await setupFilterBar({
+        card: getAdHocQuestionCard(FILTERED_GUI_QUESTION),
+      });
+      const [totalPill] = getPills();
+      await userEvent.click(within(totalPill).getByText("Total"));
+      await userEvent.click(await screen.findByText("Custom expression"));
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveTextContent("[Total] < 50"));
+      await userEvent.clear(input);
+      await userEvent.type(input, "[[Total] < 60");
+
+      await hide();
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Keep editing" }),
+      );
+      expect(getFilterButton()).toHaveTextContent("Hide filters");
+      expect(input).toHaveTextContent("[Total] < 60");
+      // Keep editing gives the focus back to the formula on the next frame
+      await waitFor(() => expect(input).toHaveFocus());
+
+      await hide();
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+      expect(getFilterButton()).toHaveTextContent("Show filters");
+      expect(getFilterButton()).toHaveFocus();
+    },
+  );
 
   it("collapses an open bar from the button", async () => {
     await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });

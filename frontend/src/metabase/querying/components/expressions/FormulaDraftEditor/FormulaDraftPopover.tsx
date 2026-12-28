@@ -1,11 +1,11 @@
-import { type KeyboardEvent, useCallback, useRef, useState } from "react";
+import { type Ref, useCallback, useState } from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
 import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpressionEditor/use-ai-formula-generation";
-import { CloseModal, useCloseModal } from "../Editor/CloseModal";
+import { CloseModal } from "../Editor/CloseModal";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
 import S from "./FormulaDraftEditor.module.css";
@@ -15,6 +15,7 @@ import {
   getUnchangedQuery,
   useFormulaDraft,
 } from "./use-formula-draft";
+import { type FormulaExitGuard, usePopoverExit } from "./use-popover-exit";
 
 type FormulaDraftOptions = Parameters<typeof useFormulaDraft>[0];
 
@@ -26,6 +27,7 @@ export type FormulaDraftPopoverProps = {
   clause: Lib.Expressionable | undefined;
   availableColumns: Lib.ColumnMetadata[];
   getDraftQuery?: FormulaDraftOptions["getDraftQuery"];
+  exitGuard?: Ref<FormulaExitGuard>;
   /** Adds the list of expressions and an Auto-format button */
   hasTools?: boolean;
   onBack: () => void;
@@ -45,6 +47,7 @@ export function FormulaDraftPopover({
   clause,
   availableColumns,
   getDraftQuery = getUnchangedQuery,
+  exitGuard,
   hasTools = false,
   onBack,
   onApply,
@@ -81,41 +84,17 @@ export function FormulaDraftPopover({
   const [hasPendingPrompt, setHasPendingPrompt] = useState(false);
   const hasUnappliedText =
     (draft.isDirty && draft.source.trim() !== "") || hasPendingPrompt;
-  const { showModal, openModal, closeModal } = useCloseModal({
-    allowPopoverExit: !hasUnappliedText,
-  });
-  const [isBackExit, setIsBackExit] = useState(false);
-  const rowRef = useRef<HTMLDivElement>(null);
+  const {
+    rowRef,
+    showModal,
+    handleBack,
+    handleKeepEditing,
+    handleKeyDown,
+    handleDiscard,
+  } = usePopoverExit({ hasUnappliedText, exitGuard, onBack, onClose });
   const [listContainer, setListContainer] = useState<HTMLDivElement | null>(
     null,
   );
-
-  const handleBack = () => {
-    if (hasUnappliedText) {
-      setIsBackExit(true);
-      openModal();
-    } else {
-      onBack();
-    }
-  };
-
-  const handleKeepEditing = () => {
-    setIsBackExit(false);
-    closeModal();
-  };
-
-  // Back sits outside the editor, so this handles the Escape that nothing else consumed
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const isUnhandledEscape =
-      event.key === "Escape" &&
-      !event.defaultPrevented &&
-      !event.nativeEvent.isComposing;
-    if (isUnhandledEscape && hasUnappliedText) {
-      event.preventDefault();
-      event.stopPropagation();
-      openModal();
-    }
-  };
 
   return (
     <>
@@ -147,7 +126,7 @@ export function FormulaDraftPopover({
       {showModal && (
         <CloseModal
           onKeepEditing={handleKeepEditing}
-          onDiscardChanges={isBackExit ? onBack : onClose}
+          onDiscardChanges={handleDiscard}
         />
       )}
     </>

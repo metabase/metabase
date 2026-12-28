@@ -8,6 +8,7 @@ import { P, match } from "ts-pattern";
 import { FixedSizeIcon, Flex } from "metabase/ui";
 
 import {
+  getContext,
   getNodeViewTreeIndex,
   getPillToken,
   hasErrorDecoration,
@@ -27,10 +28,11 @@ import { useNodeClick } from "./use-node-click";
 export const PillNodeView = (props: NodeViewProps) => {
   const { editor, node, decorations, deleteNode } = props;
   const nodeClick = useNodeClick(props);
-  const handleRemove = () => {
-    deleteNode();
-    editor.commands.focus();
-  };
+  const handleRemove = () =>
+    getContext(editor).runAfterExternalEditorExit(editor, () => {
+      deleteNode();
+      editor.commands.focus();
+    });
 
   if (isDraftNode(node)) {
     const isText = isTextDraft(node);

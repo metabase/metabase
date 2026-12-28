@@ -3,8 +3,10 @@ import { Extension } from "@tiptap/core";
 import { Plugin, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
+import { getContext } from "../context";
 import { findDraftAt } from "../draft/read";
 
+import { getExternalEditorTarget } from "./external-editor-target";
 import { POINTER_META } from "./selection";
 
 // A blank click should never edit a draft, so move past the end of it if needed
@@ -47,13 +49,28 @@ const placeCaretFromBlank = (view: EditorView, event: MouseEvent) => {
 export const createBlankClick = () =>
   Extension.create({
     name: "blankClick",
-    addProseMirrorPlugins: () => [
-      new Plugin({
-        props: {
-          handleDOMEvents: {
-            mousedown: placeCaretFromBlank,
+    addProseMirrorPlugins() {
+      const { editor } = this;
+      return [
+        new Plugin({
+          props: {
+            handleDOMEvents: {
+              mousedown: (view, event) => {
+                const isBlankPressDuringExternalEditor =
+                  event.target === view.dom &&
+                  getExternalEditorTarget(view.state) !== null;
+                if (!isBlankPressDuringExternalEditor) {
+                  return placeCaretFromBlank(view, event);
+                }
+                event.preventDefault();
+                getContext(editor).runAfterExternalEditorExit(editor, () =>
+                  placeCaretFromBlank(view, event),
+                );
+                return true;
+              },
+            },
           },
-        },
-      }),
-    ],
+        }),
+      ];
+    },
   });

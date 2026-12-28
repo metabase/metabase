@@ -5,6 +5,7 @@ import { Flex, Icon } from "metabase/ui";
 
 import {
   getConnectorToken,
+  getContext,
   hasErrorDecoration,
   hasSelectionDecoration,
 } from "../../editor";
@@ -39,10 +40,12 @@ export const ConnectorNodeView = ({
         data-selected={hasSelectionDecoration(decorations) || undefined}
         data-error={hasErrorDecoration(decorations) || undefined}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          deleteNode();
-          editor.commands.focus();
-        }}
+        onClick={() =>
+          getContext(editor).runAfterExternalEditorExit(editor, () => {
+            deleteNode();
+            editor.commands.focus();
+          })
+        }
       >
         <span className={S.label}>
           {match(type)

@@ -47,6 +47,7 @@ export const CustomExpression = ({
   onChange,
   onClose,
   onBack,
+  exitGuard,
   onCreate,
 }: CustomExpressionProps) => {
   // read once, because the query can lose a column that the open formula uses
@@ -94,6 +95,7 @@ export const CustomExpression = ({
       onApply={handleApply}
       onClose={onClose}
       onBack={onBack}
+      exitGuard={exitGuard}
     />
   );
 };

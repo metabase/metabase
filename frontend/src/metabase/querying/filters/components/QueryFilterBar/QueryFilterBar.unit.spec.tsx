@@ -2393,5 +2393,51 @@ describe("QueryFilterBar", () => {
       ).not.toBeInTheDocument();
       expect(onChange).not.toHaveBeenCalled();
     });
+
+    it("keeps the edited filter when the user keeps editing after a click on another filter", async () => {
+      const query = createOrdersQuery((findColumn) => [
+        greaterThan(findColumn("ORDERS", "TOTAL"), 5),
+        greaterThan(findColumn("ORDERS", "TAX"), 1),
+      ]);
+      const { getNewQuery } = await setup({ query });
+
+      await openFromColumnList(0, "Total");
+      const input = await getFormulaInput("[Total] > 5");
+      await replaceFormula(input, "[[Total] > 7");
+      await clickColumnPart(1, "Tax");
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Keep editing" }),
+      );
+      await clickDone();
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 7",
+        "Tax is greater than 1",
+      ]);
+    });
+
+    it("runs the clicked removal once after the changed formula is discarded", async () => {
+      const query = createOrdersQuery((findColumn) => [
+        greaterThan(findColumn("ORDERS", "TOTAL"), 5),
+        greaterThan(findColumn("ORDERS", "TAX"), 1),
+      ]);
+      const { getNewQuery, onChange } = await setup({ query });
+
+      await openFromColumnList(0, "Total");
+      const input = await getFormulaInput("[Total] > 5");
+      await replaceFormula(input, "[[Total] > 7");
+      const [, taxPill] = screen.getAllByTestId("filter-pill");
+      await userEvent.click(
+        within(taxPill).getByRole("button", { name: "Remove filter" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 5",
+      ]);
+    });
   });
 });
