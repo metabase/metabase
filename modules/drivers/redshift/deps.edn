@@ -5,7 +5,7 @@
  {"redshift" {:url "https://s3.amazonaws.com/redshift-maven-repository/release"}}
 
  :deps
- {com.amazon.redshift/redshift-jdbc42 {:mvn/version "2.2.5"}
+ {com.amazon.redshift/redshift-jdbc42 {:mvn/version "2.3.1"}
   ;; these two are optional dependencies only needed when using IAM
   software.amazon.awssdk/redshift     {:mvn/version "2.57.8"}
   software.amazon.awssdk/redshiftserverless {:mvn/version "2.57.8"}
