@@ -21,4 +21,9 @@
         (testing "a write of the schema that a workspace writes to does not"
           (database/update-databases! [{:id id :settings (assoc (t2/select-one-fn :settings :model/Database :id id)
                                                                 :database-workspace-schema "ws_schema")}])
+          (is (empty? @notified)))
+        (testing "a write of the table remapping settings does not"
+          (database/update-databases! [{:id id :settings (assoc (t2/select-one-fn :settings :model/Database :id id)
+                                                                :database-transform-table-remapping-enabled true
+                                                                :database-transform-table-remapping-schema  "dev")}])
           (is (empty? @notified)))))))

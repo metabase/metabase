@@ -4,6 +4,8 @@ import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder
 
 import { definePluginSlot } from "../slot";
 
+import type { WorkspaceDatabaseSectionProps } from "./workspaces";
+
 export type RemoteSyncSettingsModalProps = {
   opened: boolean;
   onClose: () => void;
@@ -19,6 +21,8 @@ export type RemoteSyncWorktreesNavItemProps = {
   isSelected: boolean;
 };
 
+export type RemoteSyncDatabaseSectionProps = WorkspaceDatabaseSectionProps;
+
 type PluginRemoteSync = {
   isEnabled: boolean;
   SettingsNavItem: ComponentType;
@@ -26,6 +30,7 @@ type PluginRemoteSync = {
   SettingsModal: ComponentType<RemoteSyncSettingsModalProps>;
   SetupMenuItem: ComponentType<RemoteSyncSetupMenuItemProps>;
   WorktreesNavItem: ComponentType<RemoteSyncWorktreesNavItemProps>;
+  DatabaseSection: ComponentType<RemoteSyncDatabaseSectionProps>;
   getDataStudioRoutes: () => ReactNode;
   AppBarControls: ComponentType;
 };
@@ -37,6 +42,7 @@ const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
   SettingsModal: PluginPlaceholder,
   SetupMenuItem: PluginPlaceholder,
   WorktreesNavItem: PluginPlaceholder,
+  DatabaseSection: PluginPlaceholder,
   getDataStudioRoutes: () => null,
   AppBarControls: PluginPlaceholder,
 });
