@@ -17,9 +17,10 @@ import type { MetabotTenantSettings, Tenant } from "metabase-types/api";
 
 const PAGE_SIZE = 25;
 
-type TenantSettingsColumn = {
-  key: string;
-  title: string;
+type TenantSettingsColumn = Pick<
+  AdminDataTableColumn<Tenant>,
+  "key" | "title" | "headerProps"
+> & {
   render: (
     tenant: Tenant,
     settings: MetabotTenantSettings | undefined,
@@ -70,9 +71,8 @@ export function TenantSettingsTable({
     );
     return [
       { key: "tenant", title: t`Tenant`, render: (tenant) => tenant.name },
-      ...columns.map(({ key, title, render }) => ({
-        key,
-        title,
+      ...columns.map(({ render, ...column }) => ({
+        ...column,
         render: (tenant: Tenant) =>
           render(tenant, settingsByTenantId.get(tenant.id)),
       })),

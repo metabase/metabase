@@ -22,3 +22,25 @@ export const setupMissingTenantEndpoint = (id: Tenant["id"]) => {
     body: "Not found.",
   });
 };
+
+/** Answer the tenant list the way the server does, with a search and pages. */
+export function setupPagedTenantsEndpoint(tenants: Tenant[]) {
+  setupTenantEntpoints(tenants);
+  fetchMock.modifyRoute("tenants", {
+    response: ({ url }) => {
+      const { searchParams } = new URL(url, "http://localhost");
+      const query = searchParams.get("query") ?? "";
+      const limit = Number(searchParams.get("limit"));
+      const offset = Number(searchParams.get("offset"));
+      const matches = tenants.filter((tenant) =>
+        tenant.name.toLowerCase().includes(query.toLowerCase()),
+      );
+      return {
+        data: matches.slice(offset, offset + limit),
+        total: matches.length,
+        limit,
+        offset,
+      };
+    },
+  });
+}

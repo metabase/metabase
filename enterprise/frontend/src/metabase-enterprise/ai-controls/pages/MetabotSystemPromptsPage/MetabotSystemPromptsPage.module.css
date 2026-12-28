@@ -7,3 +7,16 @@
   height: calc(100dvh - 8rem);
   overflow: hidden;
 }
+
+/*
+ * The tabs and the panel pass the height of .wrapper on to the editor. The
+ * `display` must stay in a class: the inline `display: none` of a hidden panel
+ * has to win.
+ */
+.tabs,
+.allUsersPanel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
