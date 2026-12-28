@@ -22,8 +22,9 @@
   `bedrock/global.anthropic.claude-opus-5-5` gives `claude-opus-5-5`."
   [model]
   ;; Only `/` and `.` end a prefix: `qwen3-14b-claude-opus-5.5-distill` is not a Claude model.
+  ;; Databricks names its own endpoints `databricks-claude-opus-5-5`.
   ;; The match is greedy because a gateway's own name can start with `claude-` too.
-  (str/replace (u/lower-case-en model) #"^.*[/.](?=claude-)" ""))
+  (str/replace (u/lower-case-en model) #"^(?:.*[/.])?(?:databricks-)?(?=claude-)" ""))
 
 (defn- rejects-forced-calls?
   "Whether `model` is a Claude model that rejects a forced tool call."
@@ -71,7 +72,7 @@
     :reasoning-as-text       #(tru "{0} writes its reasoning into its answers, where it would show up in Metabot''s replies. Use a model or server setting that returns reasoning separately." %)
     :invalid-tool-arguments  #(tru "{0} returned a tool call whose arguments are not valid JSON. Check that the server supports tool calling for this model." %)
     :answered-with-text      #(tru "{0} answered with text instead of calling a tool. Check that the server supports tool calling for this model." %)
-    :forced-call-ignored     #(tru "This is an Ollama server, which ignores a forced tool call. Add an Ollama provider instead.")
+    :forced-call-ignored     #(tru "This model runs on Ollama, which ignores a forced tool call. Add an Ollama provider instead.")
     :connection-test-timeout #(tru "The server did not answer the connection test within {0}ms. A server this slow to answer a short prompt can''t run Metabot." %)
     :request-timeout         #(tru "The server did not respond within {0}ms. Check that it is not overloaded." %)
     :stopped-responding      #(tru "The server stopped responding after {0}ms. Try again, or use a faster model." %)

@@ -710,7 +710,8 @@
         ;; asked with `auto` thinks before it calls the tool, and that counts against the cap.
         unforced?  (and (= "required" (:tool_choice body))
                         (or (rejects-forced-calls? model)
-                            (= "false" (:forced-tool-calls credentials))))]
+                            ;; a hand-written `llm-providers` can hold a JSON boolean instead of the stored string
+                            (contains? #{false "false"} (:forced-tool-calls credentials))))]
     (adapter/stream! provider opts
                      {:path             "/chat/completions"
                       :body             (cond-> body

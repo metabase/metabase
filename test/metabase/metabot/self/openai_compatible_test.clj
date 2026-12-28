@@ -100,7 +100,7 @@
   (testing "Ollama, which has a provider of its own"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
-         #"^This is an Ollama server, which ignores a forced tool call\. Add an Ollama provider instead\.$"
+         #"^This model runs on Ollama, which ignores a forced tool call\. Add an Ollama provider instead\.$"
          (connect! no-model-list as-if-auto :fingerprint "fp_ollama"))))
   (testing "a model ID the server doesn't serve keeps the server's own reason"
     (mt/with-dynamic-fn-redefs [http/request (fn [_]
@@ -274,6 +274,7 @@
                                  "vertex_ai/claude-sonnet-5-5@20261005"     "auto"
                                  "claude-gateway/anthropic/claude-opus-5-5" "auto"
                                  "my-claude-gateway/claude-opus-5-5"        "auto"
+                                 "databricks-claude-opus-5-5"               "auto"
                                  "anthropic/claude-opus-5"                  "required"
                                  "anthropic/claude-opus-5-20260801"         "required"
                                  "anthropic/claude-haiku-5-5"               "required"
@@ -286,7 +287,9 @@
 (deftest forced-calls-by-connection-test
   (testing "structured output follows what the connection's check recorded about forced calls"
     (doseq [[recorded tool-choice] {"false" "auto"
-                                    "true"  "required"}]
+                                    false   "auto"
+                                    "true"  "required"
+                                    true    "required"}]
       (testing recorded
         (is (= tool-choice
                (sent-tool-choice "prod-smart"
@@ -297,15 +300,20 @@
   (testing "on a model that rejects forced calls, a chat turn that requires a tool asks with auto, and `none` stays"
     (let [tools [(metabot.tu/get-time-tool)]]
       (is (= "auto" (sent-tool-choice "claude-opus-5-5" :tools tools :tool_choice "required")))
-      (is (= "none" (sent-tool-choice "claude-opus-5-5" :tools tools :tool_choice "none"))))))
+      (is (= "none" (sent-tool-choice "claude-opus-5-5" :tools tools :tool_choice "none")))
+      (testing "and so does one on a connection that recorded it"
+        (is (= "auto" (sent-tool-choice "prod-smart"
+                                        :tools       tools
+                                        :tool_choice "required"
+                                        :credentials (assoc credentials :forced-tool-calls "false"))))))))
 
-(deftest unforced-structured-output-keeps-token-floor-test
-  (testing "the model thinks before it answers, so a small cap is raised as it is for a forced call"
-    (is (= 2048
-           (:max_tokens (sent-body openai-compatible/openai-compatible
-                                   :model      "claude-opus-5-5"
-                                   :schema     answer-schema
-                                   :max-tokens 512))))))
+(deftest unforced-call-keeps-token-floor-test
+  (testing "the model thinks before it calls the tool, so a small cap is raised as it is for a forced call"
+    (doseq [opts [{:schema answer-schema}
+                  {:tools [(metabot.tu/get-time-tool)], :tool_choice "required"}]]
+      (is (= 2048
+             (:max_tokens (sent-body openai-compatible/openai-compatible
+                                     (assoc opts :model "claude-opus-5-5" :max-tokens 512))))))))
 
 (deftest chat-token-cap-test
   (testing "a chat turn on a Claude model sends the cap that Anthropic's API requires, and others send none"
