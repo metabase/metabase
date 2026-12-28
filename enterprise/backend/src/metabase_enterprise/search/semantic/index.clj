@@ -733,14 +733,15 @@
      :order-by [[:keyword_rank :asc]]
      :limit (semantic-settings/semantic-search-results-limit)}))
 
+;; The `:floor` rule was measured with this distance, so it does not follow a model's cutoff.
 (def ^:private ^:const weak-match-distance
   "The distance past which the `:floor` rule treats a vector hit as weak."
   0.7)
 
 (defn- distance-cutoff
   "The distance past which the vector arm drops a hit from `index` for `search-context`.
-  Nil when its `:vector-selection` keeps such hits, and [[select-vector-hits]] chooses among them after the permission
-  checks."
+  Nil when the context's `:vector-selection` keeps such hits; [[select-vector-hits]] then chooses among them after the
+  permission checks."
   [index search-context]
   (when (contains? #{nil :cutoff} (:vector-selection search-context))
     (embedding/max-cosine-distance (:embedding-model index))))
@@ -1111,10 +1112,10 @@
   [index search-context docs]
   (let [rule        (or (:vector-selection search-context) :cutoff)
         k           (vector-k search-context)
-        max-strong  (strong-distance index search-context)
+        max-dist    (strong-distance index search-context)
         doc-key     (juxt :model :id)
         vector-only (filter #(and (::distance %) (not (::keyword-match? %))) docs)
-        strong?     #(<= (::distance %) max-strong)
+        strong?     #(<= (::distance %) max-dist)
         weak-keys   (into #{} (comp (remove strong?) (map doc-key)) vector-only)
         by-distance (sort-by ::distance (filter ::distance docs))
         kept-keys   (case rule

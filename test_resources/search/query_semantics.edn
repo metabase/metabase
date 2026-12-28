@@ -1104,8 +1104,8 @@
   :focus  "the vector arm matches a query in another language"
   :note
   ["The query shares no word or stem with any card, so lexical engines find nothing. The vector arm"
-   "returns \"Monthly sales\" at about 0.46, and \"Sales by region\" at 0.68, inside the cutoff."
-   "\"Revenue by region\" is inside it too."]
+   "returns \"Monthly sales\" at about 0.46, \"Sales by region\" at 0.68 and \"Revenue by region\" at"
+   "0.79."]
   :config "simple"
   :query  "ventas mensuales"
   :docs   {:A {:name "Sales by region"}
@@ -1279,8 +1279,8 @@
  {:id     "cjk-exact"
   :focus  "closing quotes requires the complete Chinese token"
   :note
-  ["Closing quotes requires the entire token on appdb. The vector arm still retrieves longer titles"
-   "about orders."]
+  ["Closing quotes requires the entire token on appdb. The vector arm still retrieves every card,"
+   "including one about customers."]
   :config "simple"
   :query  "\"订单\""
   :docs   {:A {:name "订单状态"}

@@ -189,7 +189,7 @@
               ctx        {:search-string "quixotic"
                           :archived?     false
                           :vector-search {:strategy :brute-force}}
-              scored     (fn [rule & {:as model}]
+              scored     (fn [rule & [model]]
                            (let [query (#'semantic.index/scored-search-query
                                         (update @index :embedding-model merge model)
                                         embedding

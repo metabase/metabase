@@ -42,6 +42,7 @@
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz" :vector-selection :floor)
                                    "card" card-id))))
           (testing "the index's embedding model decides whether a hit at a distance between 0.7 and 0.8 is dropped"
+            ;; Chosen to sit between 0.7 and 0.8 from the embedding of "Dog Training Guide".
             (let [between [1.437 0.125 3.581 1.389]]
               (semantic.tu/with-mock-embeddings {"canine" between, "query: canine" between}
                 (are [expected index rule] (=? {:type expected, :details {:distance #(< 0.7 % 0.8)}}

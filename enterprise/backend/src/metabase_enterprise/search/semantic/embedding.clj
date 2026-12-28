@@ -749,15 +749,15 @@
   ;; Keep patterns narrow: a false positive is unfixable without a code change, since the
   ;; `ee-embedding-query-prefix` setting can only replace a matched prefix, never suppress it.
   ;; Hence the leading anchor, so an unrelated model that merely contains the family name is left alone.
-  ;; With its prefix, v2.0 puts relevant documents farther from a query, and a cutoff of 0.7 drops many of them.
-  ;; Set a cutoff for another family only after measuring it.
+  ;; The v2 prefix moves relevant documents farther from a query than they are without it, and a cutoff of 0.7
+  ;; drops many of them. Later versions keep the default cutoff until somebody measures them.
   [{:pattern             #"(?i)(?:^|/)snowflake-arctic-embed-\w+-v2(?!\d)"
     :query-prefix        "query: "
     :max-cosine-distance 0.8}
-   {:pattern      #"(?i)(?:^|/)snowflake-arctic-embed-\w+-v[2-9]"
-    :query-prefix "query: "}
-   {:pattern      #"(?i)(?:^|/)snowflake-arctic-embed(?:-|$)"
-    :query-prefix "Represent this sentence for searching relevant passages: "}])
+   {:pattern             #"(?i)(?:^|/)snowflake-arctic-embed-\w+-v[2-9]"
+    :query-prefix        "query: "}
+   {:pattern             #"(?i)(?:^|/)snowflake-arctic-embed(?:-|$)"
+    :query-prefix        "Represent this sentence for searching relevant passages: "}])
 
 (defn- model-family
   [model-name]

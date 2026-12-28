@@ -71,7 +71,7 @@
 ;;;; quality metrics
 
 (def ^:private cutoff
-  "The production cosine-distance cutoff; the dataset's bands are designed around it."
+  "The cosine-distance cutoff for the mock model; the dataset's bands are designed around it."
   (embedding/max-cosine-distance semantic.tu/mock-embedding-model))
 
 (defn- recall-at
