@@ -344,6 +344,7 @@
            :model/MeasureTest
            :model/MetabotGroupLimit
            :model/MetabotInstanceLimit
+           :model/RemoteSyncTableRemapping
            :model/Sandbox
            :model/SegmentTest
            :model/TableRemapping
@@ -421,7 +422,7 @@
                         :values}})
 
 (deftest read-only-mode-all-models-accounted-for-test
-  (let [copied     (into #{} (map t2/table-name) copy/entities)
+  (let [copied     (into #{} (map t2/table-name) (copy/entities))
         exceptions (set (keys @#'cloud-migration/read-only-mode-exceptions))
         blocked    (into #{} (map t2/table-name) read-only-mode-blocked-models)]
     (testing "Every copied table is an exception or blocked, and nothing else is listed"

@@ -50,10 +50,11 @@
   [msg & body]
   `(do-step ~msg (fn [] ~@body)))
 
-(def entities
+(mu/defn entities :- [:sequential :keyword]
   "Entities in the order they should be serialized/deserialized in `load-from-h2`. This is done so we make sure that
    we load instances of entities before others that might depend on them, e.g. `Databases` before `Tables` before
    `Fields`."
+  []
   (concat
    [:remote_sync_worktree
     :model/Channel
@@ -188,7 +189,8 @@
       :model/TestSuiteRun
       :model/Workspace
       :model/WorkspaceDatabase
-      :model/TableRemapping])))
+      :model/TableRemapping
+      :model/RemoteSyncTableRemapping])))
 
 (defn- objects->columns+values
   "Given a sequence of objects/rows fetched from the H2 DB, return a the `columns` that should be used in the `INSERT`
@@ -265,7 +267,7 @@
 
 (defn- copy-data! [^javax.sql.DataSource source-data-source target-db-type target-db-conn-spec]
   (with-open [source-conn (.getConnection source-data-source)]
-    (doseq [model entities
+    (doseq [model (entities)
             :let  [table-name (t2/table-name model)
                    sql        (sql-for-selecting-instances-from-source-db model)
                    results    (jdbc/reducible-query {:connection source-conn} sql)]]
@@ -401,7 +403,7 @@
             (letfn [(add-batch! [^String sql]
                       (.addBatch stmt sql))]
               ;; do these in reverse order so child rows get deleted before parents
-              (doseq [table-name (map t2/table-name (reverse entities))]
+              (doseq [table-name (map t2/table-name (reverse (entities)))]
                 (add-batch! (format (if (= target-db-type :postgres)
                                       "TRUNCATE TABLE %s CASCADE;"
                                       "TRUNCATE TABLE %s;")
@@ -442,7 +444,7 @@
   [_db-type data-source]
   (jdbc/with-db-transaction [target-db-conn {:datasource data-source}]
     (step (trs "Setting Postgres sequence ids to proper values...")
-      (doseq [model entities
+      (doseq [model (entities)
               :when (autoinc-id? model)
               :let  [sql-args (sql/format {:select [[[:setval
                                                       [:inline (postgres-id-sequence-name model)]
@@ -461,7 +463,7 @@
   [_db-type data-source]
   (jdbc/with-db-transaction [target-db-conn {:datasource data-source}]
     (step (trs "Setting H2 sequence ids to proper values...")
-      (doseq [e     entities
+      (doseq [e     (entities)
               :when (autoinc-id? e)
               :let  [table-name (name (t2/table-name e))
                      sql        (format "ALTER TABLE %s ALTER COLUMN ID RESTART WITH COALESCE((SELECT MAX(ID) + 1 FROM %s), 1)"

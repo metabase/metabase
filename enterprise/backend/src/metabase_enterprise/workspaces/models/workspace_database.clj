@@ -105,7 +105,7 @@
   "Whether a warehouse may resolve `schema-name` to a workspace output schema (`mb__isolation_*`): see
    [[schema-name-collation-key]]."
   [schema-name]
-  (driver.u/workspace-isolated-schema? (schema-name-collation-key schema-name)))
+  (driver.u/isolation-schema? (schema-name-collation-key schema-name)))
 
 (defn database-input-schemas
   "The distinct schema names of `database`'s active tables that a workspace may read, sorted. Leaves out blank names,

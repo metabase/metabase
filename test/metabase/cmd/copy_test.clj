@@ -21,10 +21,11 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest ^:parallel transform-testing-tables-are-ee-only-test
-  (let [entities (set copy/entities)]
+(deftest ^:parallel ee-tables-are-ee-only-test
+  (let [entities (set (copy/entities))]
     (doseq [model [:model/TransformTest :model/CardTest :model/SegmentTest :model/ActionTest :model/MeasureTest
-                   :model/DataTestRun :model/TestFixture :model/TestSuite :model/TestSuiteMember :model/TestSuiteRun]]
+                   :model/DataTestRun :model/TestFixture :model/TestSuite :model/TestSuiteMember :model/TestSuiteRun
+                   :model/RemoteSyncTableRemapping]]
       (is (= config/ee-available? (contains? entities model))))
     (is (not-any? entities [:transform_test :card_test :segment_test :action_test :measure_test :data_test_run
                             :test_fixture :test_suite :test_suite_member :test_suite_run]))))
@@ -185,11 +186,11 @@
           (is (nil? (me/humanize (mr/explain app-db-copy/schema (app-db-copy/spec model)))))))))
   (testing "copy/entities lists exactly the models whose copy spec does not skip them"
     (is (= (into (sorted-set) (remove (comp :skip? app-db-copy/spec)) (all-models))
-           (into (sorted-set) (filter #(= (namespace %) "model")) copy/entities))))
-  (is (apply distinct? (map t2/table-name copy/entities))))
+           (into (sorted-set) (filter #(= (namespace %) "model")) (copy/entities)))))
+  (is (apply distinct? (map t2/table-name (copy/entities)))))
 
 (deftest ^:parallel entities-are-not-skipped-test
-  (doseq [entity copy/entities]
+  (doseq [entity (copy/entities)]
     (testing (str entity)
       (is (false? (:skip? (#'copy/entity-spec entity)))))))
 
@@ -220,7 +221,7 @@
 (deftest copied-tables-include-foreign-key-targets-test
   (testing "every foreign key from a copied table references another copied table"
     (mt/with-empty-h2-app-db!
-      (let [copied   (into #{} (map (comp name t2/table-name)) copy/entities)
+      (let [copied   (into #{} (map (comp name t2/table-name)) (copy/entities))
             edges    (jdbc/query {:datasource (mdb/data-source)} [fk-graph-sql])
             dangling (for [{:keys [child_table parent_table] :as edge} edges
                            :when (and (copied child_table)
@@ -244,6 +245,6 @@
       (let [autoinc (into #{} (map :table_name) (jdbc/query {:datasource (mdb/data-source)} [autoinc-id-tables-sql]))]
         (testing "the metadata query includes app tables"
           (is (contains? autoinc "metabase_table")))
-        (is (= (into (sorted-set) (remove (comp autoinc name t2/table-name)) copy/entities)
-               (into (sorted-set) (remove #'copy/autoinc-id?) copy/entities))
+        (is (= (into (sorted-set) (remove (comp autoinc name t2/table-name)) (copy/entities))
+               (into (sorted-set) (remove #'copy/autoinc-id?) (copy/entities)))
             "the :sequence of a copy spec decides which tables get their id sequence reset after a load")))))

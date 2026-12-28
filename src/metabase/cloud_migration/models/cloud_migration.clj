@@ -42,7 +42,7 @@
   {:state mi/transform-keyword})
 
 (def ^:private read-only-mode-inclusions
-  (->> copy/entities (map t2/table-name) (into #{})))
+  (->> (copy/entities) (map t2/table-name) (into #{})))
 
 (def ^:private read-only-mode-exceptions
   (update-keys {;; Migrations need to update their own state
