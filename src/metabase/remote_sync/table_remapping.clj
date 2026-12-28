@@ -4,6 +4,24 @@
   (:require
    [metabase.premium-features.defenterprise :refer [defenterprise]]))
 
+(defenterprise remapped-tables
+  "The names of the Tables of the Database with `database-id` that have a replacement in the current worktree, each with
+  the names of its replacement, as JSON-encodable data, or nil when there are none. OSS has no replacements."
+  metabase-enterprise.remote-sync.table-remapping
+  [_database-id]
+  nil)
+
+(defenterprise remap-sql
+  "`sql`, to run on the Database with `database-id`, with the tables that have a replacement in the current worktree
+  replaced. SQL that is written or compiled in a worktree has the names of the originals, so call this right before a
+  driver runs it. Returns `sql` as given when it is not a string or can't name such a table; SQL that may name
+  one is written again by the rewriter, also when it then names none. Throws when it may name one and can't be parsed,
+  or when a table that it names without a schema may be one. A table that the parser doesn't see, as in
+  `EXPLAIN`, keeps its name. OSS has no replacements."
+  metabase-enterprise.remote-sync.table-remapping
+  [_database-id sql]
+  sql)
+
 (defenterprise replacement-table
   "The stored Table of the replacement that the current worktree has for the table `schema`.`table-name` of the Database
   with `database-id`, or nil. OSS has no replacements."

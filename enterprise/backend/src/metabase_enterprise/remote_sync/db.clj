@@ -277,6 +277,16 @@
   (t2/select-one :model/RemoteSyncTableRemapping
                  {:where (table-name-clause :from_schema :from_table_name [table-name])}))
 
+(mu/defn table-remappings-of-database :- [:sequential (ms/InstanceOf :model/RemoteSyncTableRemapping)]
+  "The RemoteSyncTableRemappings that the worktree with `worktree-id` has for the Database with `database-id`, by id."
+  [worktree-id :- ms/PositiveInt
+   database-id :- ::lib.schema.id/database]
+  (mdb/with-all-worktrees-scope
+    (t2/select :model/RemoteSyncTableRemapping
+               :worktree_id worktree-id
+               :database_id database-id
+               {:order-by [[:id :asc]]})))
+
 (mu/defn stored-table :- [:maybe ::warehouse-schema.schema/table]
   "The stored Table of the warehouse table `table-name`, active or not, or nil."
   [{database-id :database_id, :keys [schema], table-name :name} :- ::remote-sync.schema/table-name]

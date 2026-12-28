@@ -5,18 +5,22 @@
   that's not possible, our fallback `:default` implementation adds the equivalent of `LIMIT 1` to query and runs it."
   (:refer-clojure :exclude [mapv not-empty select-keys])
   (:require
+   [clojure.set :as set]
    [metabase.analyze.core :as analyze]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.util :as qp.util]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -67,6 +71,17 @@
           (log/errorf "Error running query to determine Card result metadata: %s" (ex-message e)))
         []))))
 
+(mu/defn- with-replacement-tables :- ::lib.schema/query
+  "`query` as a native query of its compiled form that reads the tables which replace others in the current worktree.
+  A driver that describes a query without running it would otherwise describe the original tables."
+  [query :- ::qp.schema/any-query]
+  (let [preprocessed (qp.preprocess/preprocess query)
+        stage        (-> (qp.compile/compile-preprocessed preprocessed)
+                         (set/rename-keys {:query :native})
+                         (update :native #(remote-sync/remap-sql (:database preprocessed) %))
+                         (assoc :lib/type :mbql.stage/native))]
+    (assoc preprocessed :stages [stage])))
+
 (mu/defn- metadata-from-driver :- [:sequential :map]
   "Get metadata from the driver's implementation of [[metabase.driver/query-result-metadata]]. For JDBC-based drivers
   this returns metadata without actually running queries; the default implementation will run the query with `LIMIT 1`
@@ -76,7 +91,8 @@
   (let [query  (cond-> query
                  current-user-id (assoc-in [:info :executed-by] current-user-id))
         driver (driver.u/database->driver (:database query))]
-    (driver/query-result-metadata driver query)))
+    (driver/query-result-metadata driver (cond-> query
+                                           (remote-sync/remapped-tables (:database query)) with-replacement-tables))))
 
 (mu/defn- add-extra-column-metadata :- :map
   [col           :- [:or ::lib.schema.metadata/column :metabase.legacy-mbql.schema/legacy-column-metadata]

@@ -7,17 +7,64 @@
    [metabase-enterprise.remote-sync.models.remote-sync-table-remapping :as remote-sync-table-remapping]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
+   [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
    [metabase.api.common :as api]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
    [metabase.driver.impl :as driver.impl]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
+
+;;; ---------------------------------------------------- Queries -----------------------------------------------------
+
+(mu/defn- remappings :- [:sequential ::remote-sync.schema/table-remapping]
+  "The remappings that the current worktree has for the Database with `database-id`, none in the default worktree."
+  [database-id :- ::lib.schema.id/database]
+  (if (mdb/non-default-worktree?)
+    (remote-sync.db/table-remappings-of-database (mdb/worktree-id) database-id)
+    []))
+
+(defenterprise remapped-tables
+  "The names of the tables of the Database with `database-id` that have a replacement in the current worktree, each with
+  the names of its replacement, as JSON-encodable data, or nil when there are none."
+  :feature :none
+  [database-id]
+  (not-empty (mapv (juxt :from_schema :from_table_name :to_schema :to_table_name) (remappings database-id))))
+
+(mu/defn- may-name? :- :boolean
+  "Whether `sql` may name the table `table-name`, in upper or lower case. Always true when the name has a character
+  other than an ASCII letter, a digit, an underscore, a space or a hyphen, and when `sql` has a name with Unicode
+  escapes (`U&\"...\"`), because the name can then be written in another way."
+  [sql        :- :string
+   table-name :- :string]
+  (or (not (re-matches #"[\w -]+" table-name))
+      (some? (re-find #"(?i)U&\"" sql))
+      (str/includes? (u/lower-case-en sql) (u/lower-case-en table-name))))
+
+(defenterprise remap-sql
+  "`sql` with the remapped tables of the Database with `database-id` that it names replaced."
+  :feature :none
+  [database-id sql]
+  (let [rows (when (string? sql)
+               (remappings database-id))]
+    ;; the rewriter writes the whole SQL again, which can change more than the names, so SQL that can't name such a
+    ;; table skips it
+    (if (some #(may-name? sql (:from_table_name %)) rows)
+      (let [{driver :engine :as database} (remote-sync.db/database database-id)
+            table-specs                   (into {}
+                                                (map (fn [row]
+                                                       [{:schema (:from_schema row), :table (:from_table_name row)}
+                                                        {:schema (:to_schema row), :table (:to_table_name row)}]))
+                                                rows)]
+        (table-remapping.sql/rewrite-sql driver sql
+                                         (table-remapping.sql/table-replacements driver database table-specs)))
+      sql)))
 
 ;;; ----------------------------------------------------- Names ------------------------------------------------------
 

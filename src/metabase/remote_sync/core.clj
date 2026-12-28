@@ -29,6 +29,8 @@
   transforms-writable?]
  [remote-sync.table-remapping
   ensure-replacement!
+  remap-sql
+  remapped-tables
   replaced-table?
   replacement-table]
  [remote-sync.worktrees

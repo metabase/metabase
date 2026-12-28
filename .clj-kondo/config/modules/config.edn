@@ -2583,6 +2583,7 @@
            query-permissions
            query-processor.cache-backend
            query-processor.pivot
+           remote-sync
            request
            serialization
            server
@@ -4924,6 +4925,7 @@
            enterprise/custom-viz-plugin
            enterprise/data-testing
            enterprise/dependencies
+           enterprise/table-remapping
            enterprise/transforms.python}
    :model-imports #{:model/Action
                     :model/Card
