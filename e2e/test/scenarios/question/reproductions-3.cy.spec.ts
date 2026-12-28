@@ -563,9 +563,8 @@ describe("issue 44415", () => {
       .findByTestId("filter-pill")
       .icon("close")
       .click();
-    H.getNotebookStep("filter").find(".ProseMirror").should("not.be.focused");
-
     H.getNotebookStep("filter").findByTestId("filter-pill").should("not.exist");
+    H.getNotebookStep("filter").find(".ProseMirror").should("not.be.focused");
 
     H.visualize();
 

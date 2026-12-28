@@ -61,6 +61,7 @@ describe("scenarios > question > custom column", () => {
     H.openNotebook();
     H.getNotebookStep("filter").within(() => {
       H.filterPill("If is Other").findByLabelText("Remove filter").click();
+      H.filterPill("If is Other").should("not.exist");
     });
     H.getNotebookStep("filter").find(".ProseMirror").should("not.be.focused");
     H.getNotebookStep("expression").findByText("If").icon("close").click();
@@ -78,6 +79,7 @@ describe("scenarios > question > custom column", () => {
     H.openNotebook();
     H.getNotebookStep("filter").within(() => {
       H.filterPill("If is equal to 2").findByLabelText("Remove filter").click();
+      H.filterPill("If is equal to 2").should("not.exist");
     });
     H.getNotebookStep("filter").find(".ProseMirror").should("not.be.focused");
 

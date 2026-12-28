@@ -1553,6 +1553,19 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("keeps the bar focused when the draft is removed", async () => {
+      await setup();
+      await openPicker();
+
+      await click(screen.getByLabelText("Remove filter"));
+
+      expect(
+        within(getEditor()).queryByText("Created At"),
+      ).not.toBeInTheDocument();
+      expect(queryRangeInput()).not.toBeInTheDocument();
+      await waitFor(() => expect(getEditor()).toHaveFocus());
+    });
+
     it("ignores text typed into the draft, as its value is edited in the picker", async () => {
       await setup();
       await openPicker();
