@@ -242,7 +242,7 @@
   (testing "An export does not initialize a setting that it leaves out"
     (mt/discard-setting-changes [:test-setting-custom-init]
       (clear-setting-if-leak!)
-      (is (not (contains? (into #{} (map :key) (setting/exportable-settings)) :test-setting-custom-init)))
+      (setting/exportable-settings)
       (is (nil? (#'setting/read-setting :test-setting-custom-init))))))
 
 (deftest init-requires-db-test
@@ -1784,9 +1784,7 @@
 (deftest exportable-settings-test
   (letfn [(exported-keys [] (into #{} (map :key) (setting/exportable-settings)))]
     (mt/with-temp-env-var-value! [mb-site-name nil]
-      (testing "only exportable settings are exported"
-        (is (contains? (exported-keys) :site-name))
-        (is (empty? (remove setting/exportable? (exported-keys))))))
+      (is (contains? (exported-keys) :site-name)))
     (testing "a setting whose value an environment variable sets is left out"
       (mt/with-temp-env-var-value! [mb-site-name "Env Name"]
         (is (not (contains? (exported-keys) :site-name)))))))

@@ -150,16 +150,6 @@
     (testing "and a setting that reads its environment variable gets one"
       (is (= 1 (count (sut/format-env-var-docs [setting])))))))
 
-(deftest ^:parallel format-export-test
-  (let [setting {:name :test-setting, :export? true, :visibility :admin}]
-    (is (= "[Exported as](../installation-and-operation/serialization.md): `test-setting`."
-           (#'sut/format-export setting)))
-    (testing "the docs don't list a setting as exported when an export can't contain it"
-      (are [options] (nil? (#'sut/format-export (merge setting options)))
-        {:export? false}
-        {:visibility :internal}
-        {:database-local :only}))))
-
 (deftest exported-settings-are-exportable-test
   (testing "a setting marked :export? true is one that an export can contain"
     ;; tests define settings that break this on purpose

@@ -1701,11 +1701,6 @@
       (not (:export? setting))                 "it is not exported"
       (not (allows-site-wide-values? setting)) "it has no site-wide value")))
 
-(defn exportable?
-  "Whether a serialization export can contain the setting. See [[unexportable-reason]]."
-  [setting-definition-or-name]
-  (nil? (unexportable-reason setting-definition-or-name)))
-
 (defn- user-facing-info
   [{:keys [default description], k :name, :as setting} & {:as options}]
   (let [[source-env-var] (env-var-source setting)
@@ -1776,8 +1771,8 @@
        options))))
 
 (defn exportable-settings
-  "The [[exportable?]] settings that serialization exports, as `{:key :value}` maps with string values.
-  Leaves out those whose value an environment variable sets."
+  "The settings that serialization exports, as `{:key :value}` maps with string values.
+  Leaves out those with an [[unexportable-reason]], and those whose value an environment variable sets."
   []
   ;; ignore User-local and Database-local values
   (binding [*user-local-values*     (delay (atom nil))
@@ -1785,7 +1780,7 @@
     (into []
           (comp (remove :is_env_setting)
                 (map #(select-keys % [:key :value])))
-          (user-facing-settings-matching exportable? {:getter (partial get-value-of-type :string)}))))
+          (user-facing-settings-matching (comp nil? unexportable-reason) {:getter (partial get-value-of-type :string)}))))
 
 (defn can-read-setting?
   "Returns true if a setting can be read according to the provided set of `allowed-visibilities`, and false otherwise.

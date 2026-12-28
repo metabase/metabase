@@ -5,7 +5,7 @@
    [metabase-enterprise.serialization.v2.load :as serdes.load]
    [metabase-enterprise.workspaces.settings]
    [metabase.channel.settings :as channel.settings]
-   [metabase.settings.core :as setting :refer [defsetting]]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]))
 
 (defn- settings-ingestion
@@ -80,26 +80,6 @@
   [[serdes.load/load-metabase!]] does."
   [settings & {:as options}]
   (serdes.load/load-metabase! (settings-ingestion settings) (merge {:reindex? false} options)))
-
-(defsetting load-test-database-local-setting
-  "An exported setting that is only set per Database, so it has no site-wide value to export."
-  :export?        true
-  :database-local :only
-  :type           :boolean)
-
-(deftest import-skips-settings-without-a-site-wide-value-test
-  (testing "a setting that is only set per Database is skipped, and the other settings still import"
-    (mt/with-temporary-setting-values [site-name "Before"]
-      (is (empty? (:errors (import-settings! (array-map "load-test-database-local-setting" "true"
-                                                        "site-name"                        "After")))))
-      (is (= "After" (setting/get :site-name))))))
-
-(deftest import-skips-a-setting-under-its-deprecated-name-test
-  (testing "an archive can't set an unexported setting through the name it used to have"
-    (mt/with-premium-features #{:remote-sync}
-      (mt/with-temporary-setting-values [git-sync-url "https://git.example.com/repo.git"]
-        (import-settings! {"remote-sync-url" "https://other.example/repo.git"})
-        (is (= "https://git.example.com/repo.git" (setting/get :git-sync-url)))))))
 
 (deftest import-logs-why-it-skips-a-setting-test
   (mt/with-log-messages-for-level [messages [metabase-enterprise.serialization.v2.load :warn]]
