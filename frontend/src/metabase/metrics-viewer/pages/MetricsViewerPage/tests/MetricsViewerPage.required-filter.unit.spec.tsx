@@ -190,6 +190,9 @@ const sentFilters = () =>
 const getFilterPills = () =>
   screen.queryAllByTestId("metrics-viewer-filter-pill");
 
+const getRequiredFilterPills = () =>
+  screen.queryAllByTestId("metrics-viewer-required-filter-pill");
+
 const queryPrompts = () =>
   screen.queryAllByTestId("metrics-viewer-required-filter-prompt");
 
@@ -250,7 +253,7 @@ describe("MetricsViewerPage > required filter", () => {
     expect(queryPrompts()).toHaveLength(0);
   });
 
-  it("asks for a filter when the rule has no default value, and sends the one a person adds", async () => {
+  it("asks for a filter when the rule has no default value, and opens the picker from the top-left required filter pill", async () => {
     setupPage({ rule: { ...RULE, required_filter_default: null } });
 
     const prompt = await findPrompt();
@@ -260,17 +263,116 @@ describe("MetricsViewerPage > required filter", () => {
     expect(getDatasetRequests()).toHaveLength(0);
     expect(screen.queryByTestId("visualization-root")).not.toBeInTheDocument();
 
+    const requiredPill = getRequiredFilterPills()[0];
+    expect(requiredPill).toHaveTextContent("Created At (required)");
+    expect(requiredPill).toHaveAttribute("aria-expanded", "false");
+
     await click(within(prompt).getByRole("button", { name: "Created At" }));
+    expect(requiredPill).toHaveAttribute("aria-expanded", "true");
     await pickPrevious30Days();
 
     await findChart();
     expect(sentFilters()).toContainEqual([DEFAULT_FILTER]);
     expect(queryPrompts()).toHaveLength(0);
+    expect(getRequiredFilterPills()).toHaveLength(0);
     expect(getFilterPills()).toHaveLength(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "metrics_viewer_filter_added",
       triggered_from: "metric_filter",
     });
+  });
+
+  it("adds the required filter directly from the top-left required filter pill", async () => {
+    setupPage({ rule: { ...RULE, required_filter_default: null } });
+
+    await findPrompt();
+    const requiredPill = getRequiredFilterPills()[0];
+    expect(requiredPill).toHaveTextContent("Created At (required)");
+
+    await click(requiredPill);
+    await pickPrevious30Days();
+
+    await findChart();
+    expect(sentFilters()).toContainEqual([DEFAULT_FILTER]);
+    expect(queryPrompts()).toHaveLength(0);
+    expect(getRequiredFilterPills()).toHaveLength(0);
+    expect(getFilterPills()).toHaveLength(1);
+  });
+
+  it("hides applied filters while keeping the missing required pill visible, then shows filters when satisfied", async () => {
+    const table = createOrdersTable({ ...RULE, required_filter_default: null });
+    setupTableQueryMetadataEndpoint(table);
+    const oldMeasure = createOrdersMeasure(OLD_ID, BEFORE_RULE, table);
+    const newMeasure = createOrdersMeasure(NEW_ID, AFTER_RULE, table);
+    const state = metricsState([
+      {
+        type: "measure",
+        id: OLD_ID,
+        filters: [
+          {
+            dimensionId: DIMENSION_ID,
+            value: {
+              type: "relative-date",
+              value: -30,
+              unit: "day",
+              offsetValue: null,
+              offsetUnit: null,
+              options: {},
+            },
+          },
+        ],
+      },
+      { type: "measure", id: NEW_ID },
+    ]);
+
+    setup({ state, measures: [oldMeasure, newMeasure] });
+    await findPrompt();
+
+    expect(getFilterPills()).toHaveLength(1);
+    expect(getRequiredFilterPills()).toHaveLength(1);
+
+    await click(screen.getByRole("button", { name: "Hide filters" }));
+    expect(getFilterPills()).toHaveLength(0);
+    expect(getRequiredFilterPills()).toHaveLength(1);
+
+    await click(getRequiredFilterPills()[0]);
+    await pickPrevious30Days();
+
+    await waitFor(() => expect(getFilterPills()).toHaveLength(2));
+    expect(getRequiredFilterPills()).toHaveLength(0);
+  });
+
+  it("closes an open required-filter picker when navigating through browser history", async () => {
+    const page = setupPage({
+      rule: { ...RULE, required_filter_default: null },
+    });
+    await findPrompt();
+
+    await click(getRequiredFilterPills()[0]);
+    await pickPrevious30Days();
+    await findChart();
+
+    await navigate("back", page);
+    await findPrompt();
+    expect(getRequiredFilterPills()[0]).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    await click(getRequiredFilterPills()[0]);
+    expect(getRequiredFilterPills()[0]).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    await navigate("forward", page);
+    await findChart();
+    await navigate("back", page);
+    await findPrompt();
+    expect(getRequiredFilterPills()[0]).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("locks the sole required filter pill so it cannot be removed", async () => {
@@ -444,6 +546,10 @@ describe("MetricsViewerPage > required filter", () => {
       "Add a filter on Created At to show Measure 101",
     );
     expect(queryPrompts()).toHaveLength(1);
+    expect(getRequiredFilterPills()).toHaveLength(1);
+    expect(getRequiredFilterPills()[0]).toHaveTextContent(
+      "Measure 101, Created At (required)",
+    );
     expect(getDatasetRequests()).toHaveLength(0);
   });
 
@@ -560,6 +666,7 @@ describe("MetricsViewerPage > required filter", () => {
       "Add a filter on Created At to show Measure 101",
     );
     expect(within(prompt).queryByRole("button")).not.toBeInTheDocument();
+    expect(getRequiredFilterPills()).toHaveLength(0);
   });
 
   it("does not request the Table metadata for a Table with no rule", async () => {

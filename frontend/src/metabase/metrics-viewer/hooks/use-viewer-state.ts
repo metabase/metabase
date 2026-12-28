@@ -113,6 +113,8 @@ export function useViewerState(): UseViewerStateResult {
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
   const [isSidebarOpen, { open: openSidebar, close: closeSidebar }] =
     useDisclosure(false);
+  const [openRequiredFilterSourceIndex, setOpenRequiredFilterSourceIndex] =
+    useState<number | null>(null);
 
   const initialize: (newState: MetricsViewerPageState) => void = setState;
 
@@ -773,6 +775,10 @@ export function useViewerState(): UseViewerStateResult {
     setState((prev) => ({ ...prev, showColumnLabels }));
   }, []);
 
+  useEffect(() => {
+    setOpenRequiredFilterSourceIndex(null);
+  }, [state.formulaEntities, derivedData.modifiedDefinitionsBySlotIndex]);
+
   return useMemo(
     () => ({
       definitions: state.definitions,
@@ -783,6 +789,8 @@ export function useViewerState(): UseViewerStateResult {
       isSidebarOpen,
       openSidebar,
       closeSidebar,
+      openRequiredFilterSourceIndex,
+      setOpenRequiredFilterSourceIndex,
 
       addMetric,
       swapMetric,
@@ -802,6 +810,7 @@ export function useViewerState(): UseViewerStateResult {
       isSidebarOpen,
       openSidebar,
       closeSidebar,
+      openRequiredFilterSourceIndex,
       addMetric,
       swapMetric,
       removeMetric,

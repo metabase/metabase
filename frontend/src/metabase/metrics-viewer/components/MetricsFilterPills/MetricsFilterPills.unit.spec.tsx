@@ -58,6 +58,11 @@ jest.mock("./MetricsFilterPillPopover", () => ({
   ),
 }));
 
+jest.mock("./MissingRequiredFilterPillPopover", () => ({
+  __esModule: true,
+  MissingRequiredFilterPillPopover: () => null,
+}));
+
 // Same: avoid pulling FilterPopoverContent into the unit test —
 // behavior of the segment popover is covered by its own spec.
 jest.mock("./MetricsSegmentFilterPillPopover", () => ({

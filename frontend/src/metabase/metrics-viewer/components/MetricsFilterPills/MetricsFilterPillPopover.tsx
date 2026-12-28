@@ -5,11 +5,12 @@ import {
   trackMetricsViewerFilterEdited,
   trackMetricsViewerFilterRemoved,
 } from "metabase/metrics-viewer/analytics";
-import { Badge, Flex, Popover, Text } from "metabase/ui";
+import { Flex, Popover, Text } from "metabase/ui";
 import * as LibMetric from "metabase-lib/metric";
 import type { IconName } from "metabase-types/api";
 
 import { MetricsFilterPill } from "./MetricsFilterPill";
+import { MetricsFilterPillMetricPrefix } from "./MetricsFilterPillMetricPrefix";
 import { getFilterDisplayParts } from "./utils";
 
 interface MetricsFilterPillPopoverProps {
@@ -70,27 +71,10 @@ export function MetricsFilterPillPopover({
           onRemoveClick={onRemove ? handleRemove : undefined}
         >
           <Flex align="center" gap="xxs">
-            {metricName && (
-              <Flex align="center">
-                <Text component="span" fw={700} c="inherit" fz="inherit" lh="1">
-                  {metricName}
-                </Text>
-                {(metricCount ?? 0) > 1 && (
-                  <Badge
-                    circle
-                    c="core-filter"
-                    bg="button-light-filter-default"
-                    ml="xxs"
-                    variant="light"
-                  >
-                    {metricCount}
-                  </Badge>
-                )}
-                <Text component="span" fw={700} c="inherit" fz="inherit" lh="1">
-                  {", "}
-                </Text>
-              </Flex>
-            )}
+            <MetricsFilterPillMetricPrefix
+              metricName={metricName}
+              metricCount={metricCount}
+            />
             {displayParts.label}
             {displayParts.value && (
               <Text component="span" fw={700} c="inherit" fz="inherit" lh="1">

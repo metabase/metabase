@@ -2,15 +2,29 @@ import * as Lib from "metabase-lib";
 import type { MetricDefinition } from "metabase-lib/metric";
 import * as LibMetric from "metabase-lib/metric";
 
+import type { DefinitionSource } from "./definition-sources";
 import {
   type DimensionFilterValue,
   buildDimensionFilterClause,
   parseFilter,
 } from "./dimension-filters";
+import { type MetricSlot, findSourceSlot } from "./metric-slots";
 
 export type MeasureRequiredFilterViolation = {
   query: Lib.Query;
   violation: Lib.RequiredFilterViolation;
+};
+
+export type MissingRequiredFilter = MeasureRequiredFilterViolation & {
+  source: DefinitionSource;
+  dimension: LibMetric.DimensionMetadata | null;
+};
+
+export type ActionableMissingRequiredFilter = Omit<
+  MissingRequiredFilter,
+  "dimension"
+> & {
+  dimension: LibMetric.DimensionMetadata;
 };
 
 /**
@@ -32,6 +46,32 @@ export function getRequiredFilterViolation(
     return null;
   }
   return { query, violation };
+}
+
+/**
+ * Required filter violations across `sources` after applying any active
+ * dimension filter (`modifiedDefinitionsBySlotIndex`), paired with the
+ * source's matching filterable dimension (or null when none exists).
+ */
+export function getMissingRequiredFilters(
+  sources: DefinitionSource[],
+  metricSlots: MetricSlot[],
+  modifiedDefinitionsBySlotIndex: Map<number, MetricDefinition>,
+): MissingRequiredFilter[] {
+  return sources.flatMap((source) => {
+    const slot = findSourceSlot(metricSlots, source);
+    const definition =
+      slot && modifiedDefinitionsBySlotIndex.get(slot.slotIndex);
+    const found = definition && getRequiredFilterViolation(definition);
+    if (!found) {
+      return [];
+    }
+    const dimension = LibMetric.dimensionForColumn(
+      source.definition,
+      found.violation.column,
+    );
+    return [{ source, ...found, dimension }];
+  });
 }
 
 /**

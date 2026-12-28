@@ -2,21 +2,13 @@ import { c } from "ttag";
 
 import { RequiredFilterPrompt } from "metabase/querying/required-filter";
 import { Box, Icon, Stack } from "metabase/ui";
-import type * as Lib from "metabase-lib";
-import * as LibMetric from "metabase-lib/metric";
 
-import { trackMetricsViewerFilterAdded } from "../../analytics";
 import { useMetricsViewerContext } from "../../context";
 import {
-  applyDefinitionToFormulaEntities,
   getDefinitionSourceName,
   getDefinitionSources,
 } from "../../utils/definition-sources";
-import { findSourceSlot } from "../../utils/metric-slots";
-import {
-  addRequiredFilter,
-  getRequiredFilterViolation,
-} from "../../utils/required-filter";
+import { getMissingRequiredFilters } from "../../utils/required-filter";
 
 type RequiredFilterPromptsProps = {
   /** Shows the prompts centred, with a filter icon, when there is no chart. */
@@ -32,17 +24,13 @@ export function RequiredFilterPrompts({
     formulaEntities,
     metricSlots,
     modifiedDefinitionsBySlotIndex,
-    setFormulaEntities,
+    setOpenRequiredFilterSourceIndex,
   } = useMetricsViewerContext();
 
-  const prompts = getDefinitionSources(formulaEntities, definitions).flatMap(
-    (source) => {
-      const slot = findSourceSlot(metricSlots, source);
-      const definition =
-        slot && modifiedDefinitionsBySlotIndex.get(slot.slotIndex);
-      const found = definition && getRequiredFilterViolation(definition);
-      return found ? [{ source, ...found }] : [];
-    },
+  const prompts = getMissingRequiredFilters(
+    getDefinitionSources(formulaEntities, definitions),
+    metricSlots,
+    modifiedDefinitionsBySlotIndex,
   );
 
   if (prompts.length === 0) {
@@ -57,29 +45,8 @@ export function RequiredFilterPrompts({
       h={isInPlaceOfChart ? "100%" : undefined}
     >
       {isInPlaceOfChart && <Icon name="filter" size={32} c="text-secondary" />}
-      {prompts.map(({ source, query, violation }) => {
+      {prompts.map(({ source, query, violation, dimension }) => {
         const name = getDefinitionSourceName(source);
-        const canAddFilter =
-          LibMetric.dimensionForColumn(source.definition, violation.column) !=
-          null;
-        const handleAddFilter = (filter: Lib.Filterable) => {
-          const definition = addRequiredFilter(
-            source.definition,
-            query,
-            violation.column,
-            filter,
-          );
-          if (definition) {
-            trackMetricsViewerFilterAdded("metric_filter");
-            setFormulaEntities(
-              applyDefinitionToFormulaEntities(
-                formulaEntities,
-                source,
-                definition,
-              ),
-            );
-          }
-        };
 
         return (
           <Box
@@ -89,7 +56,11 @@ export function RequiredFilterPrompts({
             <RequiredFilterPrompt
               query={query}
               violation={violation}
-              onAddFilter={canAddFilter ? handleAddFilter : undefined}
+              onTriggerClick={
+                dimension
+                  ? () => setOpenRequiredFilterSourceIndex(source.index)
+                  : undefined
+              }
               message={(trigger) =>
                 c("{0} is a column name, {1} is the name of a measure")
                   .jt`Add a filter on ${trigger} to show ${name}`

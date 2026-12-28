@@ -12,14 +12,23 @@ import {
   getDefinitionSourceIcon,
   getDefinitionSourceName,
 } from "../../utils/definition-sources";
-import { isLockedRequiredFilter } from "../../utils/required-filter";
+import {
+  type ActionableMissingRequiredFilter,
+  isLockedRequiredFilter,
+} from "../../utils/required-filter";
 
 import { MetricsFilterPillPopover } from "./MetricsFilterPillPopover";
 import { MetricsSegmentFilterPillPopover } from "./MetricsSegmentFilterPillPopover";
+import { MissingRequiredFilterPillPopover } from "./MissingRequiredFilterPillPopover";
 
 interface MetricsFilterPillsProps {
   definitionSources: DefinitionSource[];
   sourceColors: SourceColorMap;
+  showAppliedFilters?: boolean;
+  missingRequiredFilters?: ActionableMissingRequiredFilter[];
+  openRequiredFilterSourceIndex?: number | null;
+  onOpenRequiredFilterChange?: (sourceIndex: number | null) => void;
+  onRequiredFilterAdded?: () => void;
   onSourceDefinitionChange: (
     source: DefinitionSource,
     definition: MetricDefinition,
@@ -42,12 +51,28 @@ type FlattenedFilter = {
 export function MetricsFilterPills({
   definitionSources,
   sourceColors,
+  showAppliedFilters = true,
+  missingRequiredFilters = [],
+  openRequiredFilterSourceIndex = null,
+  onOpenRequiredFilterChange,
+  onRequiredFilterAdded,
   onSourceDefinitionChange,
 }: MetricsFilterPillsProps) {
   const flatFilters = useMemo(
     () => getFlatFilters(definitionSources, sourceColors),
     [definitionSources, sourceColors],
   );
+
+  const handleAdd = (
+    source: DefinitionSource,
+    newFilter: LibMetric.FilterClause,
+  ) => {
+    onRequiredFilterAdded?.();
+    onSourceDefinitionChange(
+      source,
+      LibMetric.filter(source.definition, newFilter),
+    );
+  };
 
   const handleUpdate = useCallback(
     (
@@ -73,13 +98,39 @@ export function MetricsFilterPills({
     [onSourceDefinitionChange],
   );
 
-  if (flatFilters.length === 0) {
+  const visibleAppliedFilters = showAppliedFilters ? flatFilters : [];
+
+  if (
+    visibleAppliedFilters.length === 0 &&
+    missingRequiredFilters.length === 0
+  ) {
     return null;
   }
 
   return (
     <Group gap="sm">
-      {flatFilters.map((item) =>
+      {missingRequiredFilters.map(({ source, dimension, query, violation }) => {
+        const meta = getSourcePillMeta(source, sourceColors);
+        return (
+          <MissingRequiredFilterPillPopover
+            key={`required-${source.index}`}
+            definition={source.definition}
+            dimension={dimension}
+            query={query}
+            violation={violation}
+            colors={meta.colors}
+            icon={meta.icon}
+            metricName={meta.metricName}
+            metricCount={meta.metricCount}
+            opened={openRequiredFilterSourceIndex === source.index}
+            onOpenChange={(opened) =>
+              onOpenRequiredFilterChange?.(opened ? source.index : null)
+            }
+            onAddFilter={(newFilter) => handleAdd(source, newFilter)}
+          />
+        );
+      })}
+      {visibleAppliedFilters.map((item) =>
         item.isSegment ? (
           <MetricsSegmentFilterPillPopover
             key={item.key}
@@ -117,19 +168,33 @@ export function MetricsFilterPills({
   );
 }
 
+function getSourcePillMeta(
+  source: DefinitionSource,
+  sourceColors: SourceColorMap,
+) {
+  const colors = sourceColors[source.entityIndex] ?? [
+    "var(--mb-color-text-primary)",
+  ];
+  const icon = getDefinitionSourceIcon(source);
+  const shouldDisplayMetricName =
+    isExpressionEntry(source.entity) &&
+    source.entity.tokens.filter((token) => token.type === "metric").length > 1;
+  return {
+    colors,
+    icon,
+    metricName: shouldDisplayMetricName
+      ? getDefinitionSourceName(source)
+      : undefined,
+    metricCount: source.token?.occurrenceCount,
+  };
+}
+
 function getFlatFilters(
   sources: DefinitionSource[],
   sourceColors: SourceColorMap,
 ): FlattenedFilter[] {
   return sources.flatMap((source) => {
-    const colors = sourceColors[source.entityIndex] ?? [
-      "var(--mb-color-text-primary)",
-    ];
-    const icon = getDefinitionSourceIcon(source);
-    const shouldDisplayMetricName =
-      isExpressionEntry(source.entity) &&
-      source.entity.tokens.filter((token) => token.type === "metric").length >
-        1;
+    const meta = getSourcePillMeta(source, sourceColors);
     return LibMetric.filters(source.definition).map((filter, filterIndex) => {
       const isSegment = LibMetric.isSegmentFilter(filter);
       let segmentName: string | undefined;
@@ -148,13 +213,8 @@ function getFlatFilters(
       return {
         source,
         filter,
-        colors,
-        icon,
+        ...meta,
         key: `${source.index}-${filterIndex}`,
-        metricName: shouldDisplayMetricName
-          ? getDefinitionSourceName(source)
-          : undefined,
-        metricCount: source.token?.occurrenceCount,
         isSegment,
         isLocked:
           !isSegment && isLockedRequiredFilter(source.definition, filter),

@@ -1,1 +1,1 @@
-export { MetricsFilterPills } from "./MetricsFilterPills";
+export * from "./MetricsFilterPills";
