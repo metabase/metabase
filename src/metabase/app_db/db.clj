@@ -1,11 +1,11 @@
 (ns ^{:instrument/args true} metabase.app-db.db
   "Application database queries for the app-db module: the generic query, batched-write and upsert helpers that
   [[metabase.app-db.core]] re-exports, the Liquibase bookkeeping, and the encryption and setting storage. Every function
-  here but [[execute-batch!]] runs its query through Toucan 2, so no other namespace in the module runs a query itself
-  -- except the custom migrations, which keep their own, frozen at the version they shipped in. Every setting write is
-  a plain `t2/query` rather than a Toucan DML statement: the cloud-migration guard on Toucan DML reads
-  `read-only-mode` through the Setting model first, and while rows are being re-encrypted a setting row can be
-  plaintext under a key, or ciphertext under a key not yet in effect, which that model's strict read rejects."
+  here runs its query through Toucan 2, so no other namespace in the module runs a query itself -- except the custom
+  migrations, which keep their own, frozen at the version they shipped in. Every setting write is a plain `t2/query`
+  rather than a Toucan DML statement: the cloud-migration guard on Toucan DML reads `read-only-mode` through the
+  Setting model first, and while rows are being re-encrypted a setting row can be plaintext under a key, or ciphertext
+  under a key not yet in effect, which that model's strict read rejects."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -15,7 +15,6 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]
    [toucan2.jdbc.options :as t2.jdbc.options])
   (:import
@@ -74,17 +73,6 @@
                            :args       (rest sql-args)
                            :uncompiled sql-args-or-honey-sql-map}
                           e)))))))
-
-(mu/defn execute-batch!
-  "Run the Honey SQL statements `queries` in order on `conn`, or on the current connection when it is nil.
-  Consecutive ones that compile to the same SQL go to the server as one JDBC batch, which saves a round trip for each.
-  Bind their values with `[:lift value]` so that they do, since nil, numbers and booleans otherwise become SQL text.
-  Call this in a transaction: when a statement fails, others of its batch may have run."
-  [conn    :- [:maybe (ms/InstanceOfClass Connection)]
-   queries :- [:sequential :map]]
-  (t2/with-connection [^Connection conn conn]
-    (doseq [batch (partition-by first (map mdb.query/compile queries))]
-      (next.jdbc/execute-batch! conn (ffirst batch) (mapv rest batch) {}))))
 
 (defn- set-mysql-session-timeouts!
   [conn row-lock-seconds metadata-lock-seconds select-millis]

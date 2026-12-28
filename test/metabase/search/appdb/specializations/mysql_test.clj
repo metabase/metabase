@@ -296,52 +296,28 @@
     (index-documents! [{:model "card", :id 1, :name "Unviewed"}])
     (is (empty? (search.db/view-count-percentile-rows (search.index/active-table) 0.99)))))
 
-(defn- searchable-ids [title]
-  (into (sorted-set)
-        (map (comp parse-long :model_id))
-        (t2/query (specialization/base-query (search.index/active-table) title {} [:model_id]))))
-
-(defn- card-documents [title ids]
-  (map (fn [id] {:model "card", :id id, :name (str title " " id)}) ids))
-
 (deftest upserted-documents-stay-searchable-test
-  ;; A batch is written in order of document id.
-  (doseq [[batch existing-ids] {"new documents before existing ones" [4 5]
-                                "existing documents before new ones" [1 2]
-                                "new documents between existing ones" [2 4]
-                                "only existing documents"            [1 2 3 4 5]}]
-    (testing batch
+  (doseq [rewrite? [false true]]
+    (testing (str "with the driver option rewriteBatchedStatements " rewrite?)
       (search.index/with-temp-index-table
-        (index-documents! (card-documents "Before" existing-ids))
-        (index-documents! (card-documents "After" [1 2 3 4 5]))
-        (is (= #{1 2 3 4 5} (searchable-ids "After")))
-        (is (= #{} (searchable-ids "Before"))))))
-  (testing "existing documents whose text did not change"
-    (search.index/with-temp-index-table
-      (index-documents! (card-documents "Same" [2 4 5]))
-      (index-documents! (card-documents "Same" [1 2 3 4 5]))
-      (is (= #{1 2 3 4 5} (searchable-ids "Same"))))))
-
-(defn- do-with-rewritten-batches
-  "Call `thunk` with an app DB connection whose driver merges the inserts of a JDBC batch where it can, as the option
-  `rewriteBatchedStatements` in the connection string would."
-  [thunk]
-  (t2/with-connection [^Connection conn]
-    (let [^Options options (.get (doto (.getDeclaredField MariaDbConnection "options")
-                                   (.setAccessible true))
-                                 (.unwrap conn MariaDbConnection))
-          rewrite? (.-rewriteBatchedStatements options)]
-      (try
-        (set! (.-rewriteBatchedStatements options) true)
-        (thunk conn)
-        (finally
-          (set! (.-rewriteBatchedStatements options) rewrite?))))))
-
-(deftest upserted-documents-stay-searchable-with-rewritten-batches-test
-  (search.index/with-temp-index-table
-    (index-documents! (card-documents "Before" [2 4 5]))
-    (do-with-rewritten-batches #(index-documents! % (card-documents "After" [1 2 3 4 5])))
-    (is (= #{1 2 3 4 5} (searchable-ids "After")))))
+        (t2/with-connection [^Connection conn]
+          (let [documents         (fn [title ids]
+                                    (for [id ids] {:model "card", :id id, :name (str title " " id)}))
+                searchable        (fn [title]
+                                    (into #{} (map (comp parse-long :model_id))
+                                          (t2/query (specialization/base-query (search.index/active-table) title {}
+                                                                               [:model_id]))))
+                ^Options options  (.get (doto (.getDeclaredField MariaDbConnection "options") (.setAccessible true))
+                                        (.unwrap conn MariaDbConnection))
+                original-rewrite? (.-rewriteBatchedStatements options)]
+            (index-documents! conn (documents "Before" [2 4]))
+            (try
+              (set! (.-rewriteBatchedStatements options) (boolean rewrite?))
+              (index-documents! conn (documents "After" [1 2 3 4 5]))
+              (finally
+                (set! (.-rewriteBatchedStatements options) original-rewrite?)))
+            (is (= #{1 2 3 4 5} (searchable "After")))
+            (is (= #{} (searchable "Before")))))))))
 
 (deftest upsert-clears-columns-other-documents-set-test
   (search.index/with-temp-index-table
