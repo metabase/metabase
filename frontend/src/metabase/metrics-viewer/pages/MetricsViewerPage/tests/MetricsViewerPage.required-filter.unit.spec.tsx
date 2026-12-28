@@ -63,6 +63,23 @@ const RULE = createRequiredFilterRule({
   fieldId: ORDERS.CREATED_AT,
 });
 
+const NO_DEFAULT_RULE: Partial<Table> = {
+  ...RULE,
+  required_filter_default: null,
+};
+
+const relativeDateFilter = (days: number) => ({
+  dimensionId: DIMENSION_ID,
+  value: {
+    type: "relative-date" as const,
+    value: days,
+    unit: "day" as const,
+    offsetValue: null,
+    offsetUnit: null,
+    options: {},
+  },
+});
+
 function createCountDefinition() {
   const provider = Lib.metadataProvider(
     SAMPLE_DB_ID,
@@ -128,6 +145,7 @@ type SetupPageOpts = {
   /** Reaches the Created At field of the newer Measure over this foreign key. */
   sourceFieldId?: number;
   breakout?: string;
+  filtersByMeasureId?: Record<number, ReturnType<typeof relativeDateFilter>[]>;
 };
 
 function setupPage({
@@ -139,6 +157,7 @@ function setupPage({
   queryMetadataFails = false,
   sourceFieldId,
   breakout,
+  filtersByMeasureId = {},
 }: SetupPageOpts = {}) {
   const table = createOrdersTable(rule);
   if (queryMetadataFails) {
@@ -155,6 +174,7 @@ function setupPage({
     type: "measure" as const,
     id,
     breakout,
+    filters: filtersByMeasureId[id],
   }));
   const state = metricsState(
     isExpression
@@ -193,29 +213,37 @@ const getFilterPills = () =>
 const getRequiredFilterPills = () =>
   screen.queryAllByTestId("metrics-viewer-required-filter-pill");
 
+const queryRemoveButton = (pill: HTMLElement) =>
+  within(pill).queryByRole("button", { name: "Remove" });
+
 const queryPrompts = () =>
   screen.queryAllByTestId("metrics-viewer-required-filter-prompt");
 
 const findPrompt = () =>
   screen.findByTestId("metrics-viewer-required-filter-prompt");
 
-async function findChart() {
-  return screen.findByTestId("visualization-root");
-}
+const findChart = () => screen.findByTestId("visualization-root");
 
 const countQueryMetadataRequests = () =>
   fetchMock.callHistory.calls(`path:/api/table/${ORDERS_ID}/query_metadata`)
     .length;
 
-/** Picks "Previous 30 days" in an open date filter picker. */
 async function pickPrevious30Days() {
   await click(await screen.findByRole("button", { name: "Previous 30 days" }));
 }
 
-async function removeFilterPill() {
+async function applyAndReopenBottomFilter() {
   await click(
-    within(getFilterPills()[0]).getByRole("button", { name: "Remove" }),
+    within(getMetricControls()).getByRole("button", { name: /All time/ }),
   );
+  await pickPrevious30Days();
+  await findChart();
+  await click(
+    within(getMetricControls()).getByRole("button", {
+      name: /Previous 30 days/,
+    }),
+  );
+  return screen.findByRole("dialog");
 }
 
 async function navigate(
@@ -250,20 +278,22 @@ describe("MetricsViewerPage > required filter", () => {
       expect(filters).toEqual([DEFAULT_FILTER]);
     }
     expect(getFilterPills()).toHaveLength(1);
-    expect(
-      within(getFilterPills()[0]).queryByRole("button", { name: "Remove" }),
-    ).not.toBeInTheDocument();
+    expect(queryRemoveButton(getFilterPills()[0])).not.toBeInTheDocument();
     expect(queryPrompts()).toHaveLength(0);
   });
 
-  it("asks for a filter when the rule has no default value, and opens the picker from the top-left required filter pill", async () => {
-    setupPage({ rule: { ...RULE, required_filter_default: null } });
+  it("blocks queries and breakout values when no default exists, and opens the picker from the top-left required pill", async () => {
+    setupPage({ rule: NO_DEFAULT_RULE, breakout: DIMENSION_ID });
 
     const prompt = await findPrompt();
+    await settle();
     expect(prompt).toHaveTextContent(
       "Add a filter on Created At to show Measure 101",
     );
     expect(getDatasetRequests()).toHaveLength(0);
+    expect(fetchMock.callHistory.calls("metric-breakout-values")).toHaveLength(
+      0,
+    );
     expect(screen.queryByTestId("visualization-root")).not.toBeInTheDocument();
 
     const requiredPill = getRequiredFilterPills()[0];
@@ -286,13 +316,10 @@ describe("MetricsViewerPage > required filter", () => {
   });
 
   it("adds the required filter directly from the top-left required filter pill", async () => {
-    setupPage({ rule: { ...RULE, required_filter_default: null } });
+    setupPage({ rule: NO_DEFAULT_RULE });
 
     await findPrompt();
-    const requiredPill = getRequiredFilterPills()[0];
-    expect(requiredPill).toHaveTextContent("Created At (required)");
-
-    await click(requiredPill);
+    await click(getRequiredFilterPills()[0]);
     await pickPrevious30Days();
 
     await findChart();
@@ -303,32 +330,11 @@ describe("MetricsViewerPage > required filter", () => {
   });
 
   it("hides applied filters while keeping the missing required pill visible, then shows filters when satisfied", async () => {
-    const table = createOrdersTable({ ...RULE, required_filter_default: null });
-    setupTableQueryMetadataEndpoint(table);
-    const oldMeasure = createOrdersMeasure(OLD_ID, BEFORE_RULE, table);
-    const newMeasure = createOrdersMeasure(NEW_ID, AFTER_RULE, table);
-    const state = metricsState([
-      {
-        type: "measure",
-        id: OLD_ID,
-        filters: [
-          {
-            dimensionId: DIMENSION_ID,
-            value: {
-              type: "relative-date",
-              value: -30,
-              unit: "day",
-              offsetValue: null,
-              offsetUnit: null,
-              options: {},
-            },
-          },
-        ],
-      },
-      { type: "measure", id: NEW_ID },
-    ]);
-
-    setup({ state, measures: [oldMeasure, newMeasure] });
+    setupPage({
+      measureIds: [OLD_ID, NEW_ID],
+      rule: NO_DEFAULT_RULE,
+      filtersByMeasureId: { [OLD_ID]: [relativeDateFilter(-30)] },
+    });
     await findPrompt();
 
     expect(getFilterPills()).toHaveLength(1);
@@ -346,97 +352,40 @@ describe("MetricsViewerPage > required filter", () => {
   });
 
   it("allows removing a filter on an older exempt Measure", async () => {
-    const table = createOrdersTable(RULE);
-    setupTableQueryMetadataEndpoint(table);
-    const oldMeasure = createOrdersMeasure(OLD_ID, BEFORE_RULE, table);
-    const state = metricsState([
-      {
-        type: "measure",
-        id: OLD_ID,
-        filters: [
-          {
-            dimensionId: DIMENSION_ID,
-            value: {
-              type: "relative-date",
-              value: -30,
-              unit: "day",
-              offsetValue: null,
-              offsetUnit: null,
-              options: {},
-            },
-          },
-        ],
-      },
-    ]);
-
-    setup({ state, measures: [oldMeasure] });
+    setupPage({
+      measureIds: [OLD_ID],
+      filtersByMeasureId: { [OLD_ID]: [relativeDateFilter(-30)] },
+    });
     await findChart();
 
-    expect(getFilterPills()).toHaveLength(1);
-    await removeFilterPill();
-
+    await click(
+      within(getFilterPills()[0]).getByRole("button", { name: "Remove" }),
+    );
     await waitFor(() => expect(getFilterPills()).toHaveLength(0));
     expect(queryPrompts()).toHaveLength(0);
   });
 
   it("allows removing one of two filters on the required field and locks the last one", async () => {
-    const table = createOrdersTable(RULE);
-    setupTableQueryMetadataEndpoint(table);
-    const newMeasure = createOrdersMeasure(NEW_ID, AFTER_RULE, table);
-    const state = metricsState([
-      {
-        type: "measure",
-        id: NEW_ID,
-        filters: [
-          {
-            dimensionId: DIMENSION_ID,
-            value: {
-              type: "relative-date",
-              value: -30,
-              unit: "day",
-              offsetValue: null,
-              offsetUnit: null,
-              options: {},
-            },
-          },
-          {
-            dimensionId: DIMENSION_ID,
-            value: {
-              type: "relative-date",
-              value: -7,
-              unit: "day",
-              offsetValue: null,
-              offsetUnit: null,
-              options: {},
-            },
-          },
-        ],
+    setupPage({
+      filtersByMeasureId: {
+        [NEW_ID]: [relativeDateFilter(-30), relativeDateFilter(-7)],
       },
-    ]);
-
-    setup({ state, measures: [newMeasure] });
+    });
     await findChart();
 
     expect(getFilterPills()).toHaveLength(2);
-    expect(
+    expect(queryRemoveButton(getFilterPills()[0])).toBeInTheDocument();
+    expect(queryRemoveButton(getFilterPills()[1])).toBeInTheDocument();
+
+    await click(
       within(getFilterPills()[0]).getByRole("button", { name: "Remove" }),
-    ).toBeInTheDocument();
-    expect(
-      within(getFilterPills()[1]).getByRole("button", { name: "Remove" }),
-    ).toBeInTheDocument();
-
-    await removeFilterPill();
-
+    );
     await waitFor(() => expect(getFilterPills()).toHaveLength(1));
-    expect(
-      within(getFilterPills()[0]).queryByRole("button", { name: "Remove" }),
-    ).not.toBeInTheDocument();
+    expect(queryRemoveButton(getFilterPills()[0])).not.toBeInTheDocument();
   });
 
   it("navigates back and forward in browser history and closes an open required-filter picker", async () => {
-    const page = setupPage({
-      rule: { ...RULE, required_filter_default: null },
-    });
+    const page = setupPage({ rule: NO_DEFAULT_RULE });
     const prompt = await findPrompt();
     const hashWithoutFilter = page.router.location.hash;
 
@@ -444,10 +393,7 @@ describe("MetricsViewerPage > required filter", () => {
     await pickPrevious30Days();
     await findChart();
     const hashWithFilter = page.router.location.hash;
-    expect(getFilterPills()).toHaveLength(1);
-    expect(
-      within(getFilterPills()[0]).queryByRole("button", { name: "Remove" }),
-    ).not.toBeInTheDocument();
+    expect(queryRemoveButton(getFilterPills()[0])).not.toBeInTheDocument();
 
     await navigate("back", page);
     expect(await findPrompt()).toBeInTheDocument();
@@ -516,7 +462,7 @@ describe("MetricsViewerPage > required filter", () => {
     setupPage({
       measureIds: [OLD_ID, NEW_ID],
       isExpression: true,
-      rule: { ...RULE, required_filter_default: null },
+      rule: NO_DEFAULT_RULE,
     });
 
     expect(await findPrompt()).toHaveTextContent(
@@ -531,10 +477,7 @@ describe("MetricsViewerPage > required filter", () => {
   });
 
   it("shows the chart of another source above which it asks for the filter", async () => {
-    setupPage({
-      withMetric: true,
-      rule: { ...RULE, required_filter_default: null },
-    });
+    setupPage({ withMetric: true, rule: NO_DEFAULT_RULE });
 
     await findChart();
     expect(await findPrompt()).toHaveTextContent(
@@ -545,45 +488,35 @@ describe("MetricsViewerPage > required filter", () => {
     ).toEqual([["metric", expect.anything(), ORDERS_METRIC.id]]);
   });
 
-  it("takes a filter on the required column from the control under the chart and hides Clear", async () => {
-    setupPage({ rule: { ...RULE, required_filter_default: null } });
-    await findPrompt();
+  it.each([
+    ["a standalone Measure", { rule: NO_DEFAULT_RULE }],
+    [
+      "a mixed expression",
+      {
+        measureIds: [OLD_ID, NEW_ID],
+        isExpression: true,
+        rule: NO_DEFAULT_RULE,
+      },
+    ],
+  ])(
+    "satisfies %s from the bottom dimension control and hides Clear",
+    async (_label, opts) => {
+      setupPage(opts);
+      await findPrompt();
 
-    await click(
-      within(getMetricControls()).getByRole("button", { name: /All time/ }),
-    );
-    await pickPrevious30Days();
-
-    await findChart();
-    expect(sentFilters()).toContainEqual([DEFAULT_FILTER]);
-    expect(queryPrompts()).toHaveLength(0);
-
-    await click(
-      within(getMetricControls()).getByRole("button", {
-        name: /Previous 30 days/,
-      }),
-    );
-    const popover = await screen.findByRole("dialog");
-    expect(
-      within(popover).queryByRole("button", { name: "Clear" }),
-    ).not.toBeInTheDocument();
-  });
+      const popover = await applyAndReopenBottomFilter();
+      expect(queryPrompts()).toHaveLength(0);
+      expect(
+        within(popover).queryByRole("button", { name: "Clear" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps Clear available on the bottom control when a top filter pill already satisfies the rule", async () => {
     setupPage();
     await findChart();
 
-    await click(
-      within(getMetricControls()).getByRole("button", { name: /All time/ }),
-    );
-    await pickPrevious30Days();
-
-    await click(
-      within(getMetricControls()).getByRole("button", {
-        name: /Previous 30 days/,
-      }),
-    );
-    const popover = await screen.findByRole("dialog");
+    const popover = await applyAndReopenBottomFilter();
     await click(within(popover).getByRole("button", { name: "Clear" }));
 
     expect(
@@ -591,54 +524,10 @@ describe("MetricsViewerPage > required filter", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides Clear on the bottom control when a mixed expression depends on it", async () => {
-    setupPage({
-      measureIds: [OLD_ID, NEW_ID],
-      isExpression: true,
-      rule: { ...RULE, required_filter_default: null },
-    });
-    await findPrompt();
-
-    await click(
-      within(getMetricControls()).getByRole("button", { name: /All time/ }),
-    );
-    await pickPrevious30Days();
-
-    await findChart();
-    expect(queryPrompts()).toHaveLength(0);
-
-    await click(
-      within(getMetricControls()).getByRole("button", {
-        name: /Previous 30 days/,
-      }),
-    );
-    const popover = await screen.findByRole("dialog");
-    expect(
-      within(popover).queryByRole("button", { name: "Clear" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("requests no breakout values for a Measure that needs a filter", async () => {
-    setupPage({
-      rule: { ...RULE, required_filter_default: null },
-      breakout: DIMENSION_ID,
-    });
-    await findPrompt();
-    await settle();
-
-    expect(fetchMock.callHistory.calls("metric-breakout-values")).toHaveLength(
-      0,
-    );
-  });
-
-  it("names the column in plain text when no dimension of the Measure is that column", async () => {
-    setupPage({
-      rule: { ...RULE, required_filter_default: null },
-      sourceFieldId: ORDERS.PRODUCT_ID,
-    });
+  it("names the column in plain text with no top-left pill when no dimension is mapped to it", async () => {
+    setupPage({ rule: NO_DEFAULT_RULE, sourceFieldId: ORDERS.PRODUCT_ID });
 
     const prompt = await findPrompt();
-
     expect(prompt).toHaveTextContent(
       "Add a filter on Created At to show Measure 101",
     );

@@ -1,50 +1,26 @@
 import { c } from "ttag";
 
 import { RequiredFilterPrompt } from "metabase/querying/required-filter";
-import { Box, Icon, Stack } from "metabase/ui";
+import { Box, Stack } from "metabase/ui";
 
 import { useMetricsViewerContext } from "../../context";
-import {
-  getDefinitionSourceName,
-  getDefinitionSources,
-} from "../../utils/definition-sources";
-import { getMissingRequiredFilters } from "../../utils/required-filter";
+import { getDefinitionSourceName } from "../../utils/definition-sources";
+import type { MissingRequiredFilter } from "../../utils/required-filter";
 
 type RequiredFilterPromptsProps = {
-  /** Shows the prompts centred, with a filter icon, when there is no chart. */
-  isInPlaceOfChart?: boolean;
+  prompts: MissingRequiredFilter[];
 };
 
 /** Asks for a filter for each source that is not queried without one. */
-export function RequiredFilterPrompts({
-  isInPlaceOfChart = false,
-}: RequiredFilterPromptsProps) {
-  const {
-    definitions,
-    formulaEntities,
-    metricSlots,
-    modifiedDefinitionsBySlotIndex,
-    setOpenRequiredFilterSourceIndex,
-  } = useMetricsViewerContext();
-
-  const prompts = getMissingRequiredFilters(
-    getDefinitionSources(formulaEntities, definitions),
-    metricSlots,
-    modifiedDefinitionsBySlotIndex,
-  );
+export function RequiredFilterPrompts({ prompts }: RequiredFilterPromptsProps) {
+  const { setOpenRequiredFilterSourceIndex } = useMetricsViewerContext();
 
   if (prompts.length === 0) {
     return null;
   }
 
   return (
-    <Stack
-      align="center"
-      justify="center"
-      gap="sm"
-      h={isInPlaceOfChart ? "100%" : undefined}
-    >
-      {isInPlaceOfChart && <Icon name="filter" size={32} c="text-secondary" />}
+    <Stack align="center" justify="center" gap="sm">
       {prompts.map(({ source, query, violation, dimension }) => {
         const name = getDefinitionSourceName(source);
 
