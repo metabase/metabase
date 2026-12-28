@@ -289,10 +289,7 @@ describe("scenarios > filters", () => {
 
     H.getNotebookStep("filter").find(".ProseMirror").focus();
     H.popover().findByText("Custom expression").click();
-    H.CustomExpressionEditor.type("[Total] < [Product → Price]", {
-      allowFastSet: true,
-    }).blur();
-    H.expressionEditorWidget().button("Done").click();
+    H.applyNotebookExpression({ formula: "[Total] < [Product → Price]" });
     H.blurFilterBar();
 
     H.getNotebookStep("filter").icon("play").click();
@@ -671,7 +668,11 @@ describe("scenarios > filters", () => {
     H.popover().findByText("Custom expression").click();
 
     cy.log("Enter does not submit an invalid expression");
-    H.enterCustomColumnDetails({ formula: "[Rating] > 2E{enter}" });
+    H.enterCustomColumnDetails({
+      formula: "[Rating] > 2E{enter}",
+      blur: false,
+    });
+    H.expressionEditorWidget().button("Run").click();
     H.expressionEditorWidget()
       .findByText("Missing exponent")
       .should("be.visible");
@@ -680,16 +681,13 @@ describe("scenarios > filters", () => {
     cy.log("arrow keys move the highlighted suggestion");
     H.enterCustomColumnDetails({ formula: "c", blur: false });
     H.CustomExpressionEditor.readyCompletion("case");
-    H.CustomExpressionEditor.completion("case")
-      .parent()
-      .should("have.attr", "aria-selected", "true");
+    H.CustomExpressionEditor.completions()
+      .findByRole("option", { selected: true })
+      .should("contain.text", "case");
     cy.realPress("ArrowDown");
-    H.CustomExpressionEditor.completion("ceil")
-      .parent()
-      .should("have.attr", "aria-selected", "true");
-    H.CustomExpressionEditor.completion("case")
-      .parent()
-      .should("have.attr", "aria-selected", "false");
+    H.CustomExpressionEditor.completions()
+      .findByRole("option", { selected: true })
+      .should("contain.text", "ceil");
 
     cy.log("suggestions highlight the matching characters");
     H.enterCustomColumnDetails({ formula: "[B", blur: false });
@@ -702,7 +700,7 @@ describe("scenarios > filters", () => {
       .findByText("roduct ID")
       .should("be.visible");
 
-    cy.log("Tab accepts a suggestion and then indents");
+    cy.log("Tab accepts a suggestion and then leaves the formula");
     H.openOrdersTable({ mode: "notebook" });
     H.filter({ mode: "notebook" });
     H.popover().findByText("Custom expression").click();
@@ -710,12 +708,14 @@ describe("scenarios > filters", () => {
     H.CustomExpressionEditor.focus().type("[Ta");
     H.CustomExpressionEditor.readyCompletion("Tax");
     cy.realPress("Tab");
-    H.CustomExpressionEditor.value().should("equal", "[Tax]");
+    H.CustomExpressionEditor.value().should("equal", "=[Tax]");
     cy.focused().should("have.attr", "role", "textbox");
     H.CustomExpressionEditor.type("> 42");
     cy.realPress("Tab");
-    cy.focused().should("have.attr", "role", "textbox");
-    H.CustomExpressionEditor.value().should("equal", "[Tax]> 42  ");
+    H.expressionEditorWidget()
+      .button("Open list of expressions")
+      .should("be.focused");
+    H.CustomExpressionEditor.value().should("equal", "=[Tax]> 42");
   });
 
   it("should handle the keyboard in the inline and chart filter editors (metabase#16210)", () => {

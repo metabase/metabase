@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -37,6 +37,8 @@ type CustomExpressionProps = ExternalEditorProps<Lib.FilterClause> & {
   query: Lib.Query;
   stageIndex: number;
   onCreate?: () => void;
+  /** Shows the editor outside the Bar's popover, e.g. with a portal */
+  renderEditor?: (props: CustomExpressionEditorProps) => ReactNode;
 };
 
 export const CustomExpression = ({
@@ -49,6 +51,7 @@ export const CustomExpression = ({
   onBack,
   exitGuard,
   onCreate,
+  renderEditor,
 }: CustomExpressionProps) => {
   // read once, because the query can lose a column that the open formula uses
   const [clause] = useState(() =>
@@ -86,16 +89,19 @@ export const CustomExpression = ({
     }
   };
 
-  return (
-    <CustomExpressionPopover
-      query={query}
-      stageIndex={stageIndex}
-      clause={clause}
-      getDraftQuery={getDraftQuery}
-      onApply={handleApply}
-      onClose={onClose}
-      onBack={onBack}
-      exitGuard={exitGuard}
-    />
+  const editorProps: CustomExpressionEditorProps = {
+    query,
+    stageIndex,
+    clause,
+    getDraftQuery,
+    onApply: handleApply,
+    onClose,
+    onBack,
+    exitGuard,
+  };
+  return renderEditor ? (
+    renderEditor(editorProps)
+  ) : (
+    <CustomExpressionPopover {...editorProps} />
   );
 };

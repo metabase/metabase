@@ -86,7 +86,7 @@ export function CustomColumnEditor({
       draftPreview={draftPreview}
       previewClauseType="expressions"
       getDraftQuery={getDraftQuery}
-      updateQuery={updateQuery}
+      onApply={(_draft, { query }) => updateQuery(query)}
       onDraftNameChange={onDraftNameChange}
     />
   );

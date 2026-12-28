@@ -571,6 +571,40 @@ describe("QueryFilterBar", () => {
     expect(getPillTexts()).toEqual([]);
   });
 
+  describe("first stage with only a filter", () => {
+    const createLaterLimitQuery = (limit: number) => {
+      const { query } = createQueryWithNumberFilter({
+        operator: ">",
+        values: [5],
+      });
+      return Lib.limit(Lib.appendStage(query), 1, limit);
+    };
+
+    it("keeps the filter when the limit of a later stage changes", async () => {
+      const { onChange, sendQuery } = await setup({
+        query: createLaterLimitQuery(10),
+      });
+
+      await sendQuery(createLaterLimitQuery(20));
+
+      expect(getPillTexts()).toEqual(["Total>5"]);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("removes the filter and keeps the later stage", async () => {
+      const { getNewQuery } = await setup({ query: createLaterLimitQuery(10) });
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Remove filter" }),
+      );
+
+      expect(getPillTexts()).toEqual([]);
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([]);
+      expect(Lib.currentLimit(getNewQuery(), 0)).toBeNull();
+      expect(Lib.currentLimit(getNewQuery(), 1)).toBe(10);
+    });
+  });
+
   it("keeps the typed parentheses after its own change", async () => {
     const { query } = createQueryWithNumberFilter({
       operator: ">",

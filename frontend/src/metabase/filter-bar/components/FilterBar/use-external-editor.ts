@@ -113,12 +113,15 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
         }
         close(editor);
       },
-      onClose: () => close(editor),
+      onClose: (options) => close(editor, options),
       onBack: isFromColumnList ? () => returnToColumnList(editor) : undefined,
       exitGuard: exitGuardRef,
     });
 
-    return { content: createElement(Fragment, { key: sessionCount }, content) };
+    return {
+      content: createElement(Fragment, { key: sessionCount }, content),
+      isDetached: adapter.detachedEditors?.includes(request.editor) ?? false,
+    };
   };
 
   return {

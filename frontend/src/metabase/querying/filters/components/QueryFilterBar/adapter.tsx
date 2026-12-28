@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { match } from "ts-pattern";
 
 import type {
@@ -24,7 +25,10 @@ import {
   getColumnGroups,
   toFilterColumn,
 } from "./columns";
-import { CustomExpression } from "./custom-expression";
+import {
+  CustomExpression,
+  type CustomExpressionEditorProps,
+} from "./custom-expression";
 import { buildDateFilterClause, readDateParts } from "./dates";
 import {
   buildFilterClause,
@@ -174,15 +178,22 @@ const toPill = (
       };
 };
 
-type QueryAdapterCallbacks = {
+export type QueryAdapterOptions = {
   onCustomExpressionCreate?: () => void;
+  /** Shows custom expressions outside the Bar's popover, e.g. with a portal */
+  renderCustomExpressionEditor?: (
+    props: CustomExpressionEditorProps,
+  ) => ReactNode;
 };
 
 const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
   props: ExternalEditorProps<Lib.FilterClause>,
-  { onCustomExpressionCreate }: QueryAdapterCallbacks,
+  {
+    onCustomExpressionCreate,
+    renderCustomExpressionEditor,
+  }: QueryAdapterOptions,
 ) => {
   const { editor, filter, column: filterColumn, onChange, onClose } = props;
   const handleChange = (filter: Lib.Filterable) =>
@@ -194,6 +205,7 @@ const renderExternalEditor = (
         query={query}
         stageIndex={stageIndex}
         onCreate={onCustomExpressionCreate}
+        renderEditor={renderCustomExpressionEditor}
       />
     ))
     .with(FILTER_PICKER_EDITOR_KEY, () => {
@@ -218,9 +230,12 @@ export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
-  options: QueryAdapterCallbacks = {},
+  options: QueryAdapterOptions = {},
 ): FilterBarAdapter<Lib.FilterClause> => ({
   PopoverContext: StatsContextProvider,
+  detachedEditors: options.renderCustomExpressionEditor
+    ? [CUSTOM_EXPRESSION_EDITOR_KEY]
+    : undefined,
   tree: (treeIndex) => {
     const stageIndex = stageIndexes[treeIndex];
     return {

@@ -44,15 +44,23 @@ export function NotebookEditorProvider({
   sidePanelContainer = null,
   children,
 }: NotebookEditorProviderProps) {
-  const [activeEditor, setActiveEditor] = useState<NotebookEditor | null>(null);
+  const [activeEditor, setActiveEditorState] = useState<NotebookEditor | null>(
+    null,
+  );
   const [isDirty, setIsDirtyState] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const [focusRequest, setFocusRequest] = useState<EditorFocusRequest | null>(
     null,
   );
-  // event handlers read the latest value before React renders again
+  // event handlers and effects read the latest value before React renders again
+  const activeEditorRef = useRef<NotebookEditor | null>(null);
   const isDirtyRef = useRef(false);
   const sessionRef = useRef(0);
+
+  const setActiveEditor = useCallback((editor: NotebookEditor | null) => {
+    activeEditorRef.current = editor;
+    setActiveEditorState(editor);
+  }, []);
 
   const setIsDirty = useCallback((isDirty: boolean) => {
     isDirtyRef.current = isDirty;
@@ -62,7 +70,7 @@ export function NotebookEditorProvider({
   const closeEditor = useCallback(() => {
     setIsDirty(false);
     setActiveEditor(null);
-  }, [setIsDirty]);
+  }, [setIsDirty, setActiveEditor]);
 
   const runAfterDiscard = useCallback((action: () => void) => {
     if (isDirtyRef.current) {
@@ -74,7 +82,8 @@ export function NotebookEditorProvider({
 
   const openEditor = useCallback(
     (stepId: string, target: NotebookEditorTarget) => {
-      if (activeEditor && isSameEditor(activeEditor, stepId, target)) {
+      const currentEditor = activeEditorRef.current;
+      if (currentEditor && isSameEditor(currentEditor, stepId, target)) {
         return;
       }
       runAfterDiscard(() => {
@@ -83,7 +92,7 @@ export function NotebookEditorProvider({
         setActiveEditor({ stepId, target, session: sessionRef.current });
       });
     },
-    [activeEditor, runAfterDiscard, setIsDirty],
+    [runAfterDiscard, setIsDirty, setActiveEditor],
   );
 
   const focusActiveEditor = useCallback(

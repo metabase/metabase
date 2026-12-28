@@ -19,6 +19,7 @@ export const CustomExpressionPopover = ({
     () => Lib.expressionableColumns(query, stageIndex),
     [query, stageIndex],
   );
+  const close = () => onClose();
   return (
     <FormulaDraftPopover
       query={query}
@@ -29,10 +30,10 @@ export const CustomExpressionPopover = ({
       getDraftQuery={getDraftQuery}
       exitGuard={exitGuard}
       hasTools
-      onBack={onBack ?? onClose}
+      onBack={onBack ?? close}
       onApply={onApply}
-      onCancel={onClose}
-      onClose={onClose}
+      onCancel={close}
+      onClose={close}
     />
   );
 };

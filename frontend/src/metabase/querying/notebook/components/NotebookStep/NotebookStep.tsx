@@ -12,7 +12,7 @@ import type {
   NotebookStepAction,
   NotebookStepType,
 } from "../../types";
-import { hasEditableClause } from "../ExpressionStep/removed-dependents";
+import { removesEditorTarget } from "../ExpressionStep/removed-dependents";
 import { useNotebookContext } from "../Notebook/context";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
@@ -106,10 +106,10 @@ export function NotebookStep({
       step.itemIndex ?? undefined,
     );
     const removeStep = () => updateQuery(nextQuery);
-    const removesActiveEditTarget =
-      activeEditor?.target.type === "edit" &&
-      !hasEditableClause(nextQuery, activeEditor.target.clause);
-    if (hasActiveEditor || removesActiveEditTarget) {
+    const closesActiveEditor =
+      activeEditor !== null &&
+      (hasActiveEditor || removesEditorTarget(nextQuery, activeEditor.target));
+    if (closesActiveEditor) {
       runAfterDiscard(() => {
         closeEditor();
         removeStep();

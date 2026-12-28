@@ -4,7 +4,7 @@ import type { FilterBarHandle, FilterTrees } from "metabase/filter-bar";
 import { useSetting } from "metabase/settings";
 import * as Lib from "metabase-lib";
 
-import { createQueryAdapter } from "./adapter";
+import { type QueryAdapterOptions, createQueryAdapter } from "./adapter";
 import {
   type FilterBarLocation,
   trackFilterBarChange,
@@ -18,6 +18,7 @@ type UseQueryFilterBarProps = {
   query: Lib.Query;
   stageIndex?: number;
   location: FilterBarLocation;
+  renderCustomExpressionEditor?: QueryAdapterOptions["renderCustomExpressionEditor"];
   onChange: (query: Lib.Query) => void;
 };
 
@@ -25,6 +26,7 @@ export const useQueryFilterBar = ({
   query,
   stageIndex,
   location,
+  renderCustomExpressionEditor,
   onChange,
 }: UseQueryFilterBarProps) => {
   const stageIndexes = useMemo(
@@ -41,13 +43,27 @@ export const useQueryFilterBar = ({
       createQueryAdapter(query, stageIndexes, dateFormatting, {
         onCustomExpressionCreate: () =>
           trackFilterBarCustomExpressionCreated(location),
+        renderCustomExpressionEditor,
       }),
-    [query, stageIndexes, dateFormatting, location],
+    [
+      query,
+      stageIndexes,
+      dateFormatting,
+      location,
+      renderCustomExpressionEditor,
+    ],
   );
 
   useEffect(() => {
-    if (!isSameQuery(query, syncedQueryRef.current)) {
-      syncedQueryRef.current = query;
+    if (isSameQuery(query, syncedQueryRef.current)) {
+      return;
+    }
+    syncedQueryRef.current = query;
+    // a change elsewhere in the query keeps the Bar's filters, and so an open editor's target
+    const hasSameFilters =
+      treesRef.current.length <= stageIndexes.length &&
+      isSameQuery(treesToQuery(query, stageIndexes, treesRef.current), query);
+    if (!hasSameFilters) {
       treesRef.current = queryToTrees(query, stageIndexes);
       ref.current?.setValue(treesRef.current);
     }

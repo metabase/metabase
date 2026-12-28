@@ -8,7 +8,7 @@ import {
   type useStepEditor,
 } from "../NotebookEditorProvider";
 
-import { hasEditableClause, removesDependents } from "./removed-dependents";
+import { removesDependents, removesEditorTarget } from "./removed-dependents";
 
 type UseRemoveExpressionOptions = {
   stageIndex: number;
@@ -42,10 +42,6 @@ export function useRemoveExpression({
     editor?.target.type === "edit" &&
     !Lib.expressions(nextQuery, stageIndex).some(stepEditor.isEdited);
 
-  const removesActiveEditTarget = (nextQuery: Lib.Query) =>
-    activeEditor?.target.type === "edit" &&
-    !hasEditableClause(nextQuery, activeEditor.target.clause);
-
   const removeExpression = (query: Lib.Query, index: number) => {
     const expressions = Lib.expressions(query, stageIndex);
     const clause = expressions[index];
@@ -65,7 +61,9 @@ export function useRemoveExpression({
     }
 
     const closesActiveEditor =
-      (editor !== null && closesEditor) || removesActiveEditTarget(nextQuery);
+      (editor !== null && closesEditor) ||
+      (activeEditor !== null &&
+        removesEditorTarget(nextQuery, activeEditor.target));
     const { displayName } = Lib.displayInfo(query, stageIndex, clause);
     const messages = [
       t`Other columns, filters, or aggregations use this column. If you remove it, they are removed too.`,

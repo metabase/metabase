@@ -70,10 +70,9 @@ describe("scenarios > question > custom column", () => {
     cy.log("filters");
     H.getNotebookStep("filter").find(".ProseMirror").focus();
     H.popover().findByText("Custom expression").click();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       formula: 'if([Category] = "Gadget", 1, [Category] = "Widget", 2) = 2',
     });
-    H.expressionEditorWidget().button("Done").click();
     H.blurFilterBar();
     H.visualize();
     H.assertQueryBuilderRowCount(54);
