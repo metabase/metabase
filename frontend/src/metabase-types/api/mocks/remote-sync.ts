@@ -31,6 +31,7 @@ import type {
   RemoteSyncPythonLibraryData,
   RemoteSyncSegmentData,
   RemoteSyncSegmentTestData,
+  RemoteSyncTableRemapping,
   RemoteSyncTableUserSettingsData,
   RemoteSyncTask,
   RemoteSyncTimelineData,
@@ -39,6 +40,7 @@ import type {
   RemoteSyncTransformTestData,
   RemoteSyncUnsyncedDependenciesErrorData,
   RemoteSyncWorktree,
+  RemoteSyncWorktreeUser,
   StashChangesResponse,
   TestRemoteSyncConnectionResponse,
   UpdateRemoteSyncSettingsResponse,
@@ -54,6 +56,35 @@ export function createMockRemoteSyncWorktree(
     creator_id: 1,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
+    ...opts,
+  };
+}
+
+export function createMockRemoteSyncWorktreeUser(
+  opts?: Partial<RemoteSyncWorktreeUser>,
+): RemoteSyncWorktreeUser {
+  return {
+    id: 1,
+    email: "user@metabase.test",
+    first_name: "Testy",
+    last_name: "Tableton",
+    common_name: "Testy Tableton",
+    ...opts,
+  };
+}
+
+export function createMockRemoteSyncTableRemapping(
+  opts?: Partial<RemoteSyncTableRemapping>,
+): RemoteSyncTableRemapping {
+  return {
+    id: 1,
+    database_id: 1,
+    from_schema: "public",
+    from_table_name: "orders",
+    to_schema: "staging",
+    to_table_name: "feature_branch_public_orders_1a2b3c4d",
+    creator: createMockRemoteSyncWorktreeUser(),
+    created_at: "2026-01-01T00:00:00Z",
     ...opts,
   };
 }

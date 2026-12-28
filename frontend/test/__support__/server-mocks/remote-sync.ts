@@ -7,6 +7,8 @@ import type {
   RemoteSyncDirtyItem,
   RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
+  RemoteSyncTableRemapping,
+  RemoteSyncTableRemappingId,
   RemoteSyncTask,
   RemoteSyncUnsyncedDependenciesErrorData,
   RemoteSyncWorktree,
@@ -156,6 +158,37 @@ export function setupRemoteSyncWorktreesEndpoint(
   fetchMock.get("path:/api/ee/remote-sync/worktree", worktrees);
 }
 
+export function setupCheckoutRemoteSyncWorktreeEndpoint() {
+  fetchMock.put("path:/api/ee/remote-sync/checkout", 204);
+}
+
 export function setupRemoteSyncWorktreesEndpointError() {
   fetchMock.get("path:/api/ee/remote-sync/worktree", 500);
+}
+
+export function setupRemoteSyncTableRemappingsEndpoint(
+  remappings: RemoteSyncTableRemapping[],
+) {
+  fetchMock.get("path:/api/ee/remote-sync/table-remapping", remappings, {
+    name: "remote-sync-table-remappings",
+  });
+}
+
+export function setupRemoteSyncTableRemappingsEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/table-remapping", 500);
+}
+
+export function setupDeleteRemoteSyncTableRemappingEndpoint(
+  id: RemoteSyncTableRemappingId,
+) {
+  fetchMock.delete(`path:/api/ee/remote-sync/table-remapping/${id}`, 204);
+}
+
+export function setupDeleteRemoteSyncTableRemappingEndpointError(
+  id: RemoteSyncTableRemappingId,
+) {
+  fetchMock.delete(`path:/api/ee/remote-sync/table-remapping/${id}`, {
+    status: 404,
+    body: "Not found.",
+  });
 }

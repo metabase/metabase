@@ -9,6 +9,7 @@ import {
 import getApplicationPermissionsRoutes from "metabase-enterprise/application_permissions/routes";
 import { getRoutes as getDataAppRoutes } from "metabase-enterprise/data-apps/host/routes";
 import { getDataStudioDependencyRoutes } from "metabase-enterprise/dependencies/routes";
+import { getTransformRoutes as getTableRemappingRoutes } from "metabase-enterprise/remote_sync/routes";
 import { getTransformToolsRoutes } from "metabase-enterprise/replacement/routes";
 import { getDataStudioSchemaViewerRoutes } from "metabase-enterprise/schema_viewer/routes";
 import { getRoutes as getTableEditingRoutes } from "metabase-enterprise/table-editing/routes";
@@ -51,6 +52,7 @@ const FACTORIES: [string, ReactNode, number][] = [
   ["table editing", getTableEditingRoutes(), 1],
   ["python transforms", getPythonTransformsRoutes(), 2],
   ["model replacement", getTransformToolsRoutes(), 1],
+  ["table remapping", getTableRemappingRoutes(), 1],
   ["data studio dependencies", getDataStudioDependencyRoutes(), 1],
   ["data apps", getDataAppRoutes(Outlet), 4],
 ];

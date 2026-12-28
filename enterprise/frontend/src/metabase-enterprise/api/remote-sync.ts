@@ -14,6 +14,8 @@ import type {
   RemoteSyncChangesResponse,
   RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
+  RemoteSyncTableRemapping,
+  RemoteSyncTableRemappingId,
   RemoteSyncTask,
   RemoteSyncWorktree,
   RemoteSyncWorktreeId,
@@ -213,6 +215,22 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
           ...invalidateEnterpriseRemoteSyncContentTags(),
         ]),
     }),
+    listTableRemappings: builder.query<RemoteSyncTableRemapping[], void>({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/remote-sync/table-remapping",
+      }),
+      providesTags: () => [listTag("remote-sync-table-remapping")],
+    }),
+    deleteTableRemapping: builder.mutation<void, RemoteSyncTableRemappingId>({
+      query: (id) => ({
+        method: "DELETE",
+        url: `/api/ee/remote-sync/table-remapping/${id}`,
+      }),
+      // the content of the worktree gets the ids of the original table again
+      invalidatesTags: (_result, error) =>
+        invalidateTags(error, invalidateEnterpriseRemoteSyncContentTags()),
+    }),
     createBranch: builder.mutation<CreateBranchResponse, CreateBranchRequest>({
       query: (body) => ({
         method: "POST",
@@ -254,5 +272,7 @@ export const {
   useCreateWorktreeMutation,
   useDeleteWorktreeMutation,
   useCheckoutWorktreeMutation,
+  useListTableRemappingsQuery,
+  useDeleteTableRemappingMutation,
   useCreateBranchMutation,
 } = remoteSyncApi;
