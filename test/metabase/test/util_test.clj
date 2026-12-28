@@ -2,6 +2,7 @@
   "Tests for the test utils!"
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.data :as data]
@@ -42,6 +43,17 @@
       (test-util-test-setting))
     (is (= ["A" "B" "C"]
            (test-util-test-setting)))))
+
+(deftest with-model-cleanup-keeps-test-data-test
+  (doseq [model [:model/Database :model/Table :model/Field]]
+    (testing (str "Cleaning up " model " keeps test-data when the body is the first to use it")
+      ;; no test has used `test-data` in a new app DB
+      (mt/with-temp-empty-app-db [_conn :h2]
+        (mdb/setup-db! :create-sample-content? false)
+        (mt/with-model-cleanup [model]
+          (mt/id))
+        (is (t2/exists? :model/Database :id (mt/id)))
+        (is (t2/exists? :model/Field :id (mt/id :venues :price)))))))
 
 (deftest ^:parallel ordered-subset?-test
   (is (mt/ordered-subset? [1 2 3] [1 2 3]))

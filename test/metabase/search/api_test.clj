@@ -235,9 +235,7 @@
                    (default-search-results)))
 
 (defn- do-with-search-items! [search-string in-root-collection? f]
-  (let [;; Create the shared test database before the cleanup scope for temporary databases.
-        database-id   (mt/id)
-        data-map      (fn [instance-name]
+  (let [data-map      (fn [instance-name]
                         {:name (format instance-name search-string)})
         coll-data-map (fn [instance-name collection]
                         (merge (data-map instance-name)
@@ -246,7 +244,8 @@
     (search.tu/with-temp-index-table
       (mt/with-model-cleanup [:model/Action :model/Dashboard :model/Segment :model/Measure :model/Table :model/Database
                               :model/Card :model/Collection]
-        (let [[coll]                         (collection/create-collections! [(data-map "collection %s collection")])
+        (let [database-id                    (mt/id)
+              [coll]                         (collection/create-collections! [(data-map "collection %s collection")])
               query                          (lib/native-query (mt/metadata-provider) "SELECT 1")
               card-row                       {:creator_id             (mt/user->id :rasta)
                                               :database_id            database-id
