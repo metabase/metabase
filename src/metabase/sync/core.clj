@@ -143,6 +143,14 @@
   (mdb/with-default-worktree-scope
     (sync-metadata.tables/create-table! database table)))
 
+(mu/defn ensure-table! :- ::warehouse-schema.schema/table
+  "The Table of `database` with the schema and name of `table`, created inactive when there is none. A nil schema also
+  finds the Table in the default schema of `database`."
+  [database :- ::lib.schema.metadata/database
+   table    :- ::sync.schema/table-metadata]
+  (mdb/with-default-worktree-scope
+    (sync-metadata.tables/ensure-table! database table)))
+
 (mu/defn schedule-database-sync!
   "Request a sync and analysis of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]

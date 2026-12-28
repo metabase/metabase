@@ -660,6 +660,28 @@
       (assoc target :db db :schema schema :name name)
       target)))
 
+(mu/defn- table-metadata
+  "What sync needs to create the Table of `target`."
+  [target :- ::transforms-base.schema/synced-target]
+  (select-keys target [:schema :name :data_source :data_authority :is_writable]))
+
+(mu/defn- computed-target :- ::transforms-base.schema/synced-target
+  "`target` with the columns that mark its Table as one that a transform writes."
+  [target :- ::transforms-base.schema/transform-target]
+  (assoc target
+         :data_authority :computed
+         :data_source :metabase-transform
+         :is_writable false))
+
+(mu/defn ensure-target-table! :- :nil
+  "Create an inactive Table for the target of `transform` when it has none, so that the Table exists before the first
+  run writes to it. A no-op for a target that [[resolve-workspace-target]] rewrote."
+  [{:keys [target] :as transform} :- ::transforms-base.schema/transform]
+  (when-let [db-id (and (not (:workspace-canonical-target transform))
+                        (transforms-base.i/target-db-id transform))]
+    (sync/ensure-table! (driver.u/lib-database db-id) (table-metadata (computed-target target))))
+  nil)
+
 (mu/defn- sync-table!
   ([database :- ::lib.schema.metadata/database
     target   :- ::transforms-base.schema/synced-target]
@@ -668,9 +690,9 @@
     target            :- ::transforms-base.schema/synced-target
     {:keys [create?]} :- [:maybe [:map {:closed true} [:create? {:optional true} :boolean]]]]
    (let [target (canonicalize-target (:id database) target)]
-     (when-let [table (or (target-table (:id database) target)
-                          (when create?
-                            (sync/create-table! database (select-keys target [:schema :name :data_source :data_authority :is_writable]))))]
+     (when-let [table (if create?
+                        (sync/ensure-table! database (table-metadata target))
+                        (target-table (:id database) target))]
        ;; If the table has nil schema, check if the physical table actually lives under
        ;; the driver's default schema. If so, fix the Table record before syncing.
        (let [table (if (nil? (:schema table))
@@ -687,11 +709,7 @@
   "Activate table for `target` in `database` in the app db."
   [database :- ::lib.schema.metadata/database
    target   :- ::transforms-base.schema/transform-target]
-  (when-let [table (sync-table! database (assoc target
-                                                :data_authority :computed
-                                                :data_source :metabase-transform
-                                                :is_writable false)
-                                {:create? true})]
+  (when-let [table (sync-table! database (computed-target target) {:create? true})]
     (when-not (:active table)
       (table/update-tables! [{:id (:id table) :active true}]))
     table))

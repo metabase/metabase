@@ -176,6 +176,22 @@
    table    :- ::sync.schema/table-metadata]
   (insert-table! database table {:sample? (sync.db/database-sample? (:id database))}))
 
+(mu/defn ensure-table! :- ::warehouse-schema.schema/table
+  "The Table of `database` with the schema and name of `table`, active or not. Creates it when there is none, as an
+  inactive Table, which a sync activates once the warehouse has the table. A nil schema also finds the Table in the
+  default schema of `database`, where the sync after a transform run moves it."
+  [database :- ::lib.schema.metadata/database
+   {:keys [schema], table-name :name, :as table} :- ::sync.schema/table-metadata]
+  (let [schemas  (distinct [schema (or schema (:default-schema database))])
+        existing #(some (fn [s] (sync.db/table-by-schema-and-name (:id database) s table-name)) schemas)]
+    (or (existing)
+        (try
+          (first (table/create-tables! [(assoc (new-table-row database table {:sample? (sync.db/database-sample? (:id database))})
+                                               :active false)]))
+          (catch Throwable e
+            ;; another thread can have created it meanwhile
+            (or (existing) (throw e)))))))
+
 (mu/defn- reactivation-changes :- :map
   "The changes that mark `existing`, an inactive Table instance we already hold, active again and refresh its
   cruft-dependent columns, where `:sample?` is whether `database` is the Sample Database."
