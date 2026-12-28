@@ -25,7 +25,10 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
-(use-fixtures :once (fixtures/initialize :db :test-users :test-users-personal-collections))
+(use-fixtures :once
+  (fixtures/initialize :db :test-users :test-users-personal-collections)
+  ;; `with-model-cleanup` deletes `test-data` if a test inside it is the first to load it.
+  (fn [thunk] (mt/id) (thunk)))
 
 (use-fixtures :each (fn [thunk] (binding [search.ingestion/*force-sync* true]
                                   (search.tu/with-appdb-search-if-available-otherwise-legacy (thunk)))))
