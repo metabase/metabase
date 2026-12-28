@@ -131,6 +131,8 @@ If people usually filter by the same few columns together, try one index that co
 
 Each index takes up space and slows down writes, so add indexes for the queries that matter, and check that the queries got faster. Your database can tell you which queries take the most time. In PostgreSQL, for example, use [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html).
 
+To see whether a query uses your index, run the query with `EXPLAIN`. For a walkthrough, see [SQL performance tuning](https://www.metabase.com/learn/grow-your-data-skills/data-landscape/sql-performance-tuning).
+
 If you're indexing a table that a transform created, [add the index in Metabase](../../data-modeling/transforms/transforms-overview.md#add-indexes-to-a-transforms-table). Otherwise, you'll lose the index the next time the transform rebuilds the table.
 
 Many data warehouses don't use this kind of index. Look for their equivalent, like partitions and clustering in BigQuery, or sort keys in Redshift.
@@ -163,4 +165,5 @@ If you've tried everything else and your questions still take too long, see [Whi
 - [Troubleshooting database performance](../../troubleshooting-guide/db-performance.md)
 - [Caching query results](../../configuring-metabase/caching.md)
 - [Metabase at scale](./metabase-at-scale.md)
+- [SQL performance tuning](https://www.metabase.com/learn/grow-your-data-skills/data-landscape/sql-performance-tuning)
 - [BI dashboard best practices](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/dashboards/bi-dashboard-best-practices)
