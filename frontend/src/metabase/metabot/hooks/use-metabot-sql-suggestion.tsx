@@ -10,6 +10,7 @@ import {
   type MetabotAgentTurnDisplayError,
   addDeveloperMessage,
   getMetabotConversation,
+  getMetabotConversationId,
   getMetabotSuggestedCodeEdit,
   removeSuggestedCodeEdit,
   startNewConversation,
@@ -44,15 +45,12 @@ const responseHasCodeEdit = (action: SubmitInputResult) => {
 const getClosingText = (
   messages: ReturnType<typeof getMetabotConversation>["messages"],
 ) => {
-  const lastUserIndex = messages.findLastIndex(
-    (message) => message.role === "user",
+  const parts = messages.flatMap((message) => message.parts);
+  const lastBoundaryIndex = parts.findLastIndex(
+    (part) => part.role === "user" || part.type === "tool_call",
   );
-  const parts = messages
-    .slice(lastUserIndex + 1)
-    .flatMap((message) => message.parts);
-  const lastNonTextIndex = parts.findLastIndex((part) => part.type !== "text");
   return parts
-    .slice(lastNonTextIndex + 1)
+    .slice(lastBoundaryIndex + 1)
     .flatMap((part) => (part.type === "text" ? [part.message] : []))
     .join("\n\n")
     .trim();
@@ -66,6 +64,25 @@ const getClarification = (toolCalls: ProcessedChatResponse["toolCalls"]) => {
     ? call.value.trim()
     : "";
 };
+
+// The model's text is unfinished. A turn that reached its step limit is not here,
+// because the agent loop ends it with an explanation.
+const isCutOff = ({ finishReason }: ProcessedChatResponse) =>
+  finishReason === "length" ||
+  finishReason === "content-filter" ||
+  finishReason === "other";
+
+// A tool that fails in the same step as a question adds a notice, so show both.
+const getReply = (
+  response: ProcessedChatResponse,
+  messages: ReturnType<typeof getMetabotConversation>["messages"],
+) =>
+  [
+    getClarification(response.toolCalls),
+    isCutOff(response) ? "" : getClosingText(messages),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
 export function useMetabotSQLSuggestion({
   bufferId,
@@ -104,6 +121,13 @@ export function useMetabotSQLSuggestion({
         (isFulfilled(action) && !action.payload?.success) ||
         !responseHasCodeEdit(action)
       ) {
+        // The user can start a new conversation while this turn runs, by changing
+        // the database. A reply to the old one would have lost its context.
+        const state = store.getState();
+        if (getMetabotConversationId(state, "sql") !== conversationId) {
+          return;
+        }
+
         // A failed turn can leave partial text, and a slash command sends no
         // request, so only a turn that returned data has a reply to show.
         const response = isFulfilled(action)
@@ -111,10 +135,7 @@ export function useMetabotSQLSuggestion({
           : undefined;
         const reply =
           response &&
-          (getClarification(response.toolCalls) ||
-            getClosingText(
-              getMetabotConversation(store.getState(), "sql").messages,
-            ));
+          getReply(response, getMetabotConversation(state, "sql").messages);
         const error = nextError || {
           type: "message",
           message: reply || METABOT_ERR_MSG.default,
@@ -125,7 +146,7 @@ export function useMetabotSQLSuggestion({
         onGenerated?.();
       }
     },
-    [submitInput, onGenerated, store],
+    [submitInput, onGenerated, store, conversationId],
   );
 
   const reject = useCallback(() => {
@@ -142,6 +163,7 @@ export function useMetabotSQLSuggestion({
   }, [dispatch, bufferId]);
 
   const reset = useCallback(() => {
+    setError(undefined);
     dispatch(removeSuggestedCodeEdit(bufferId));
     dispatch(startNewConversation({ agentId: "sql" }));
   }, [dispatch, bufferId]);
