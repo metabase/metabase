@@ -29,6 +29,7 @@ export type DeletableItem =
   | Deletable<"card", CardId>
   | Deletable<"dataset", CardId>
   | Deletable<"metric", CardId>
+  | Deletable<"product-analysis", CardId>
   | Deletable<"dashboard", DashboardId>
   | Deletable<"collection", RegularCollectionId>
   | Deletable<"document", DocumentId>
@@ -65,6 +66,7 @@ export function useDeleteItem() {
           { model: "card" },
           { model: "dataset" },
           { model: "metric" },
+          { model: "product-analysis" },
           ({ id }) => deleteCard(id).unwrap(),
         )
         .with({ model: "dashboard" }, ({ id }) => deleteDashboard(id).unwrap())

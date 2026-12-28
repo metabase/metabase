@@ -655,20 +655,6 @@
 ;; This wrapping can cause problems if there is an ambiguous column reference in the nested query (i.e. two columns
 ;; with the same alias name). To ensure that doesn't happen, those column references need to be disambiguated first
 ;;
-;; To do an offset we have to do something like:
-;;
-;; SELECT *
-;; FROM (
-;;     SELECT __table__.*, ROWNUM AS __rownum__
-;;     FROM (
-;;         SELECT *
-;;         FROM employees
-;;         ORDER BY employee_id
-;;     ) __table__
-;;     WHERE ROWNUM <= 150
-;; )
-;; WHERE __rownum__ >= 100;
-;;
 ;; See metabase#3568 and the Oracle documentation for more details:
 ;; http://docs.oracle.com/cd/B19306_01/server.102/b14200/pseudocolumns009.htm
 (defmethod sql.qp/apply-top-level-clause [:oracle :limit]
@@ -683,20 +669,14 @@
    :where  [:<= [:raw "rownum"] [:inline value]]})
 
 (defmethod sql.qp/apply-top-level-clause [:oracle :page]
-  [driver _ honeysql-query {{:keys [items page]} :page}]
+  [_driver _clause honeysql-query {{:keys [items page]} :page}]
   {:pre [(number? items) (number? page)]}
-  (let [offset (* (dec page) items)]
-    (if (zero? offset)
-      ;; if there's no offset we can use use the single-nesting implementation for `apply-limit`
-      (sql.qp/apply-top-level-clause driver :limit honeysql-query {:limit items})
-      ;; if we need to do an offset we have to do double-nesting
-      {:select [:*]
-       :from   [{:select [:__table__.* [[:raw "rownum"] :__rownum__]]
-                 :from   [[(merge {:select [:*]}
-                                  honeysql-query)
-                           :__table__]]
-                 :where  [:<= [:raw "rownum"] [:inline (+ offset items)]]}]
-       :where  [:> :__rownum__ offset]})))
+  (-> (merge {:select [:*]}
+             honeysql-query)
+      ;; like a subselect, `FETCH` is invalid when two columns have the same name
+      (update :select sql.u/select-clause-deduplicate-aliases)
+      (assoc :offset (sql.qp/inline-num (* items (dec page)))
+             :fetch  (sql.qp/inline-num items))))
 
 ;; Prior to version 23, Oracle does not have a separate boolean type and instead uses 0/1 which are mapped to
 ;; :database-type "NUMBER" and :base-type :type/Decimal.
@@ -754,25 +734,6 @@
     (if (str/includes? message "(or sid service-name)")
       "You must specify the SID and/or the Service Name."
       message)))
-
-(defn- remove-rownum-column
-  "Remove the `:__rownum__` column from results, if present."
-  [respond {:keys [cols], :as metadata} rows]
-  (if-not (contains? (set (map :name cols)) "__rownum__")
-    (respond metadata rows)
-    ;; if we added __rownum__ it will always be the last column and value so we can just remove that
-    (respond (update metadata :cols butlast)
-             (eduction
-              (fn [rf]
-                (fn
-                  ([]        (rf))
-                  ([acc]     (rf acc))
-                  ([acc row] (rf acc (butlast row)))))
-              rows))))
-
-(defmethod driver/execute-reducible-query :oracle
-  [driver query context respond]
-  ((get-method driver/execute-reducible-query :sql-jdbc) driver query context (partial remove-rownum-column respond)))
 
 (defmethod driver/db-default-timezone :oracle
   [driver database]

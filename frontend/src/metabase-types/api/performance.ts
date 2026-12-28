@@ -2,13 +2,17 @@ import type { CollectionEssentials } from "metabase-types/api/search";
 
 import type { SortDirection } from "./sorting";
 
-/** 'Model' as in 'type of object' */
+/**
+ * 'Model' as in 'type of object'. Metrics and product analyses are cards, which
+ * the API calls `question`.
+ */
 export type CacheableModel =
   | "root"
   | "database"
   | "dashboard"
   | "question"
-  | "metric";
+  | "metric"
+  | "product-analysis";
 
 export type CacheStrategyType =
   | "nocache"

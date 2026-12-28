@@ -21,12 +21,14 @@ const MODEL_BY_CARD_TYPE = {
   question: "card",
   model: "dataset",
   metric: "metric",
+  "product-analysis": "product-analysis",
 } as const satisfies Record<CardType, string>;
 
 const CARD_TYPE_RANK: Record<CardType, number> = {
   question: 0,
-  model: 1,
-  metric: 2,
+  "product-analysis": 1,
+  model: 2,
+  metric: 3,
 };
 
 const byTypeThenName = (a: Card, b: Card) =>

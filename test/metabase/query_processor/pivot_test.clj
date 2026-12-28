@@ -1609,7 +1609,7 @@
         (mt/with-temporary-setting-values [qp.settings/pivot-max-result-rows 20
                                            qp.settings/unaggregated-query-row-limit 15]
           (let [query   (-> (qp.pivot.test-util/pivot-query)
-                            (assoc :constraints (qp.constraints/default-query-constraints)))
+                            (assoc :constraints (qp.constraints/default-query-constraints nil)))
                 results (qp.pivot/run-pivot-query query)]
             (is (<= 2 (count (get-in query [:query :aggregation])))
                 "Sanity check: pivot-query should have at least 2 aggregations")
@@ -1635,7 +1635,7 @@
       (mt/test-drivers (mt/normal-drivers-with-feature :native-pivot-tables)
         ;; `orders` has 18,760 rows, 18,076 unique `(product_id, user_id)` tuples. Add rollups + grand total
         ;; and we're well past the plain aggregated cap of 10,000.
-        (let [default-aggregated-max (:max-results (qp.constraints/default-query-constraints))
+        (let [default-aggregated-max (:max-results (qp.constraints/default-query-constraints nil))
               query                  (-> (native-pivot-two-breakout-query)
                                          (merge {:pivot_rows [0] :pivot_cols [1]}))
               results                (qp.pivot/run-pivot-query query)]

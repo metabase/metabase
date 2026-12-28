@@ -1,5 +1,7 @@
-import { getDateFilterDisplayName } from "metabase/querying/filters/utils/dates";
-import { deserializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
+import {
+  deserializeDateParameterValue,
+  getDateFilterDisplayName,
+} from "metabase/date-filters";
 import { Text } from "metabase/ui";
 
 export type SearchFilterDateDisplayProps = {

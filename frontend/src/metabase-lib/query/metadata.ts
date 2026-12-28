@@ -32,6 +32,7 @@ import type {
   ColumnGroupDisplayInfo,
   ColumnMetadata,
   ColumnPickerInfo,
+  ColumnUniqueKey,
   DatabaseDisplayInfo,
   DatabaseMetadata,
   DependentItem,
@@ -290,7 +291,7 @@ export function columnKey(column: ColumnMetadata): string {
   return ML.column_key(column);
 }
 
-export function columnUniqueKey(column: ColumnMetadata): string {
+export function columnUniqueKey(column: ColumnMetadata): ColumnUniqueKey {
   return ML.column_unique_key(column);
 }
 

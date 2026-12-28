@@ -1,6 +1,7 @@
 (ns metabase.lib.util-test
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
+   [clojure.set :as set]
    [clojure.test :refer [are deftest is testing]]
    [metabase.lib.core :as lib]
    [metabase.lib.test-metadata :as meta]
@@ -256,6 +257,12 @@
               "United States"]
              "Country")))))
 
+(deftest ^:parallel fresh-uuids-keeps-order-test
+  (testing "fresh-uuids keeps the order of a list or a lazy sequence"
+    (is (= [1 2 3]
+           (lib.util/fresh-uuids '(1 2 3))
+           (lib.util/fresh-uuids (map inc [0 1 2]))))))
+
 (deftest ^:parallel fresh-uuids-test
   (is (=? [:=
            {:lib/uuid (partial not= "8044c5a1-10ab-4122-8663-aa544074c082")}
@@ -266,6 +273,27 @@
             {:lib/uuid "8044c5a1-10ab-4122-8663-aa544074c082"}
             [:field {:lib/uuid "36a2abff-e4ae-4752-b232-4885e08f52ea"} 5]
             "abc"]))))
+
+(deftest ^:parallel fresh-uuids-preserving-refs-ctes-test
+  (let [query     (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "b"])
+        refreshed (lib.util/fresh-uuids-preserving-refs query)
+        [a b]     (lib/ctes refreshed)]
+    (testing "a reference to a CTE declared in the query changes to the new uuid of that CTE"
+      (is (empty? (set/intersection (set (map :lib/uuid (lib/ctes query)))
+                                    (set (map :lib/uuid (lib/ctes refreshed))))))
+      (is (= (:lib/uuid b) (-> refreshed :stages first :source-cte)))
+      (is (= (:lib/uuid a) (-> b :query :stages first :source-cte))))
+    (testing "a reference to a CTE declared outside of the refreshed stages does not change"
+      (let [stages (:stages query)]
+        (is (= (map :source-cte stages)
+               (map :source-cte (lib.util/fresh-uuids-preserving-refs stages))))))
+    (testing "an aggregation ref in a stage that reads a CTE changes to the new uuid of the aggregation"
+      (let [query                          (lib/aggregate query (lib/count))
+            query                          (lib/order-by query (lib/aggregation-ref query 0))
+            {:keys [aggregation order-by]} (first (:stages (lib.util/fresh-uuids-preserving-refs query)))
+            [[_count {ag-uuid :lib/uuid}]] aggregation
+            [[_asc _opts [_ag _ag-opts ref-uuid]]] order-by]
+        (is (= ag-uuid ref-uuid))))))
 
 (def ^:private single-stage-query
   (lib.tu/venues-query))
@@ -400,3 +428,26 @@
          #(LinkageError.)
          #(ThreadDeath.)
          #(Error. "generic")))))
+
+(deftest ^:parallel primary-source-stage-test
+  (let [venues (lib/query meta/metadata-provider (meta/table-metadata :venues))
+        orders (lib/query meta/metadata-provider (meta/table-metadata :orders))
+        model  (lib.tu/query-with-source-card)
+        union  (lib/union-all [(lib/with-fields orders [(meta/field-metadata :orders :id)])
+                               (lib/with-fields venues [(meta/field-metadata :venues :id)])])]
+    (testing "a query that starts at a table or a card is its own primary source"
+      (is (=? {:source-table (meta/id :venues)} (lib.util/primary-source-stage venues)))
+      (is (=? {:source-card 1} (lib.util/primary-source-stage model))))
+    (testing "a query that reads a CTE comes from the CTE's primary source"
+      (is (=? {:source-table (meta/id :venues)} (lib.util/primary-source-stage (lib/wrap-as-cte venues "v"))))
+      (is (=? {:source-card 1} (lib.util/primary-source-stage (lib/wrap-as-cte model "m"))))
+      (is (=? {:source-table (meta/id :venues)}
+              (lib.util/primary-source-stage (-> venues (lib/wrap-as-cte "inner") (lib/wrap-as-cte "outer"))))))
+    (testing "a set operation comes from its first branch"
+      (is (=? {:source-table (meta/id :orders)}
+              (lib.util/primary-source-stage union)))
+      (is (=? {:source-table (meta/id :orders)}
+              (lib.util/primary-source-stage (lib/wrap-as-cte union "u")))))
+    (testing "a query that starts elsewhere has none"
+      (is (nil? (lib.util/primary-source-stage (lib/sequence-query meta/metadata-provider 3))))
+      (is (nil? (lib.util/primary-source-stage (lib/native-query meta/metadata-provider "SELECT 1")))))))

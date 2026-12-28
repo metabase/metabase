@@ -11,6 +11,7 @@ import {
   getCacheStrategySelect,
   selectCacheStrategy,
 } from "metabase/admin/performance/components/test-utils";
+import type { MetricCachingModalProps } from "metabase/plugins";
 import { Route } from "metabase/router";
 import {
   createMockSettings,
@@ -22,9 +23,14 @@ import { MetricCachingModal } from "./MetricCachingModal";
 interface SetupOpts {
   cardId?: number;
   cardName?: string;
+  targetModel?: MetricCachingModalProps["targetModel"];
 }
 
-function setup({ cardId = 19, cardName = "Number of Orders" }: SetupOpts = {}) {
+function setup({
+  cardId = 19,
+  cardName = "Number of Orders",
+  targetModel,
+}: SetupOpts = {}) {
   const settings = mockSettings(
     createMockSettings({
       "token-features": createMockTokenFeatures({
@@ -48,6 +54,7 @@ function setup({ cardId = 19, cardName = "Number of Orders" }: SetupOpts = {}) {
         <MetricCachingModal
           cardId={cardId}
           cardName={cardName}
+          targetModel={targetModel}
           onClose={onClose}
         />
       }
@@ -176,5 +183,35 @@ describe("MetricCachingModal", () => {
     expect(
       await screen.findByText("Clear cache for this metric"),
     ).toBeInTheDocument();
+  });
+
+  it("names a product analysis, and saves its policy as a question's", async () => {
+    setup({ targetModel: "product-analysis" });
+
+    expect(
+      await screen.findByText("Clear cache for this analysis"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Clear cache for this metric"),
+    ).not.toBeInTheDocument();
+
+    await selectCacheStrategy(/^Duration/i);
+    await changeInput(/Cache duration/, 0, 24);
+    await userEvent.click(screen.getByTestId("strategy-form-submit-button"));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/cache", { method: "PUT" }),
+      ).toHaveLength(1);
+    });
+    const putBody: unknown = JSON.parse(
+      String(
+        fetchMock.callHistory.lastCall("path:/api/cache", { method: "PUT" })
+          ?.options.body,
+      ),
+    );
+    expect(putBody).toEqual(
+      expect.objectContaining({ model: "question", model_id: 19 }),
+    );
   });
 });

@@ -50,6 +50,7 @@ import type {
   VirtualCard,
   VisualizationSettings,
 } from "metabase-types/api";
+import { isProductAnalysisCard } from "metabase-types/guards";
 import {
   isDashCardDataSeries,
   isVisualizerDashboardCard,
@@ -308,6 +309,14 @@ function DashCardInner({
     showClickBehaviorSidebar(dashcard.id);
   }, [dashcard.id, showClickBehaviorSidebar]);
 
+  const isInteractive = navigateToNewCardFromDashboard != null;
+  // The SDK has no page to open an analysis on.
+  const isSdkAnalysis =
+    isEmbeddingSdk() &&
+    isQuestionDashCard(dashcard) &&
+    isProductAnalysisCard(dashcard.card);
+  const canOpenCard = isInteractive && !isSdkAnalysis;
+
   const changeCardAndRunHandler =
     useCallback<DashCardOnChangeCardAndRunHandler>(
       ({ nextCard, previousCard, objectId }) => {
@@ -431,10 +440,8 @@ function DashCardInner({
             headerIcon={headerIcon}
             expectedDuration={expectedDuration}
             error={error}
-            getHref={navigateToNewCardFromDashboard ? getHref : undefined}
-            getCardHref={
-              navigateToNewCardFromDashboard ? getCardHref : undefined
-            }
+            getHref={canOpenCard ? getHref : undefined}
+            getCardHref={canOpenCard ? getCardHref : undefined}
             isAction={isAction}
             isEditingDashCardClickBehavior={isEditingDashCardClickBehavior}
             isEditingDashboardLayout={isEditingDashboardLayout}
@@ -444,9 +451,8 @@ function DashCardInner({
             isMobile={isMobile}
             showClickBehaviorSidebar={showClickBehaviorSidebar}
             onUpdateVisualizationSettings={onUpdateVisualizationSettings}
-            onChangeCardAndRun={
-              navigateToNewCardFromDashboard ? changeCardAndRunHandler : null
-            }
+            onChangeCardAndRun={canOpenCard ? changeCardAndRunHandler : null}
+            showClickActionsPopover={isInteractive}
             onTogglePreviewing={handlePreviewToggle}
             onEditVisualization={
               isVisualizerDashboardCard(dashcard)

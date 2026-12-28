@@ -282,6 +282,42 @@ describe("useGetPathFromValue", () => {
       expectPathToMatch(path, [{ id: "root" }, { id: card.id, model: "card" }]);
     });
 
+    it("should return a path for a product analysis in our analytics", async () => {
+      const card = createMockCard({
+        id: 133,
+        name: "Weekly habit",
+        type: "product-analysis",
+        collection_id: null,
+      });
+      const value: OmniPickerValue = {
+        model: "product-analysis",
+        id: 133,
+        namespace: null,
+      };
+
+      setupCollectionItemsEndpoint({
+        collection: { id: "root" },
+        collectionItems: [
+          createMockCollectionItem({
+            id: card.id,
+            model: "product-analysis",
+          }),
+        ],
+      });
+
+      setupCardEndpoints(card);
+
+      const { result } = setup({ value });
+
+      await waitForPathLength(result, 2);
+
+      const [path] = result.current;
+      expectPathToMatch(path, [
+        { id: "root" },
+        { id: card.id, model: "product-analysis" },
+      ]);
+    });
+
     it("should return path for root snippet collection", async () => {
       const value: OmniPickerValue = {
         model: "collection",

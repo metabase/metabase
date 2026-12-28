@@ -72,50 +72,53 @@
   [_ native-form]
   (sql.u/format-sql-and-fix-params :mysql native-form))
 
-(doseq [[feature supported?] {:actions                          false
-                              :convert-timezone                 false
-                              :database-routing                 false
-                              :datetime-diff                    true
-                              :describe-default-expr            true
+(doseq [[feature supported?] {:actions                            false
+                              :convert-timezone                   false
+                              :database-routing                   false
+                              :date-arithmetics/expression-amount true
+                              :datetime-diff                      true
+                              :describe-default-expr              true
                               ;; JDBC driver always provides "NO" for the IS_GENERATEDCOLUMN JDBC metadata
-                              :describe-is-generated            false
-                              :describe-is-nullable             true
-                              :workspace                        true
-                              :expression-literals              true
-                              :expressions/date                 true
-                              :expressions/float                true
-                              :expressions/integer              true
-                              :expressions/text                 true
-                              :describe-fields                  true
+                              :describe-is-generated              false
+                              :describe-is-nullable               true
+                              :workspace                          true
+                              :expression-literals                true
+                              :expressions/date                   true
+                              :expressions/float                  true
+                              :expressions/integer                true
+                              :expressions/text                   true
+                              :describe-fields                    true
                               ;; ClickHouse uses both index lifecycles: ORDER BY is inlined into the MergeTree engine
                               ;; clause at creation, while data-skipping indexes are added as separate statements after.
-                              :index/fetch                      true
-                              :index/inline-create              true
-                              :index/standalone-create          true
+                              :index/fetch                        true
+                              :index/inline-create                true
+                              :index/standalone-create            true
                               ;; The JDBC driver sends the query timeout as the `max_execution_time` server setting,
                               ;; which fails for users with `readonly = 1` (#85850). Long running queries will still
                               ;; be cancelled by `schedule-query-timeout-cancel!`.
-                              :jdbc/set-query-timeout           false
-                              :left-join                        true
-                              :metadata/key-constraints         false
-                              :native-pivot-tables              true
-                              :now                              true
-                              :regex/lookaheads-and-lookbehinds false
-                              :rename                           true
-                              :schemas                          true
-                              :set-timezone                     true
-                              :split-part                       true
-                              :stage-ctes                       true
-                              :standard-deviation-aggregations  true
-                              :test/date-time-type              false
-                              :test/jvm-timezone-setting        false
-                              :test/time-type                   false
-                              :transforms/python                true
-                              :transforms/table                 true
-                              :transforms/testing               true
-                              :upload-with-auto-pk              false
-                              :window-functions/cumulative      (not driver-api/is-test?)
-                              :window-functions/offset          true}]
+                              :jdbc/set-query-timeout             false
+                              :left-join                          true
+                              :metadata/key-constraints           false
+                              :native-pivot-tables                true
+                              :now                                true
+                              :regex/lookaheads-and-lookbehinds   false
+                              :rename                             true
+                              :row-generators                     true
+                              :schemas                            true
+                              :set-timezone                       true
+                              :split-part                         true
+                              :stage-ctes                         true
+                              :standard-deviation-aggregations    true
+                              :test/date-time-type                false
+                              :test/jvm-timezone-setting          false
+                              :test/time-type                     false
+                              :transforms/python                  true
+                              :transforms/table                   true
+                              :transforms/testing                 true
+                              :upload-with-auto-pk                false
+                              :window-functions/ntile             false
+                              :window-functions/cumulative        (not driver-api/is-test?)
+                              :window-functions/offset            true}]
   (defmethod driver/database-supports? [:clickhouse feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :clickhouse

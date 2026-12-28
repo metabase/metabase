@@ -381,7 +381,7 @@ export function TestWrapper({
  * router.
  */
 export type TestRouter = {
-  navigate(to: string, options?: { replace?: boolean }): void;
+  navigate(to: string, options?: { replace?: boolean; state?: unknown }): void;
   back(): void;
   forward(): void;
   readonly location: Location;

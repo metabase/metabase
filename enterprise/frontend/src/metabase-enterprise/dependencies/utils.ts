@@ -143,6 +143,8 @@ function getCardLinkLabel(cardType: CardType): string {
       return t`View this model`;
     case "metric":
       return t`View this metric`;
+    case "product-analysis":
+      return t`View this product analysis`;
   }
 }
 
@@ -642,7 +644,9 @@ export function getDependencyGroupType(
 ): DependencyGroupType {
   switch (node.type) {
     case "card":
-      return node.data.type;
+      return node.data.type === "product-analysis"
+        ? "question"
+        : node.data.type;
     case "table":
       return "table";
     case "transform":

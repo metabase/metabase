@@ -5,12 +5,10 @@ import { renderWithProviders, screen, within } from "__support__/ui";
 import {
   DATE_PICKER_OPERATORS,
   DATE_PICKER_UNITS,
-} from "metabase/querying/common/constants";
-import type {
-  DatePickerOperator,
-  DatePickerUnit,
-  SpecificDatePickerValue,
-} from "metabase/querying/common/types";
+  type DatePickerOperator,
+  type DatePickerUnit,
+  type SpecificDatePickerValue,
+} from "metabase/date-filters";
 
 import type { DatePickerSubmitButtonProps } from "../types";
 

@@ -18,7 +18,6 @@
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.db :as query-processor.db]
    [metabase.query-processor.error-type :as qp.error-type]
-   [metabase.query-processor.middleware.constraints :as qp.constraints]
    [metabase.query-processor.parameters.operators :as params.ops]
    [metabase.users.models.user-parameter-value :as user-parameter-value]
    [metabase.util :as u]
@@ -256,7 +255,6 @@
                                                       (boolean save-last-used-parameters?))
             options         (merge
                              {:ignore-cache false
-                              :constraints  (qp.constraints/default-query-constraints)
                               :context      :dashboard}
                              (dissoc options :dashboard :card :export-format :save-last-used-parameters?)
                              {:parameters   resolved-params

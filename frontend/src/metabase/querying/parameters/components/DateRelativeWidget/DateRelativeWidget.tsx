@@ -1,12 +1,12 @@
 import { useMemo } from "react";
 import { match } from "ts-pattern";
 
-import { RelativeDateShortcutPicker } from "metabase/querying/common/components/RelativeDateShortcutPicker";
-import type { RelativeDatePickerValue } from "metabase/querying/common/types";
 import {
+  type RelativeDatePickerValue,
   deserializeDateParameterValue,
   serializeDateParameterValue,
-} from "metabase/querying/parameters/utils/parsing";
+} from "metabase/date-filters";
+import { RelativeDateShortcutPicker } from "metabase/querying/common/components/RelativeDateShortcutPicker";
 import type { ParameterValueOrArray } from "metabase-types/api";
 
 type DateRelativePickerProps = {

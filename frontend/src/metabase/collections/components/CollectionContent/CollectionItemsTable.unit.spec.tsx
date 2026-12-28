@@ -754,6 +754,23 @@ describe("CollectionItemsTable", () => {
     expect(await screen.findByText("Revenue overview")).toBeInTheDocument();
   });
 
+  it("lists a product analysis with a link to its page", async () => {
+    setup({
+      collectionItems: [
+        createMockCollectionItem({
+          id: 7,
+          collection_id: collection.id,
+          model: "product-analysis",
+          name: "Weekly habit",
+        }),
+      ],
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /Weekly habit/ }),
+    ).toHaveAttribute("href", "/product-analysis/7");
+  });
+
   it("shows filter options for the available item types", async () => {
     setup();
 

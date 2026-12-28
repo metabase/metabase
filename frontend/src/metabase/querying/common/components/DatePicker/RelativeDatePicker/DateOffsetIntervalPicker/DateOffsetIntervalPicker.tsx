@@ -4,7 +4,7 @@ import { t } from "ttag";
 import type {
   DatePickerUnit,
   RelativeDatePickerValue,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import {
   ActionIcon,
   Box,

@@ -35,6 +35,7 @@ const getIcon = (card: Card): IconName => {
     .with("question", () => "table")
     .with("model", () => "model")
     .with("metric", () => "metric")
+    .with("product-analysis", () => "funnel")
     .exhaustive();
 };
 

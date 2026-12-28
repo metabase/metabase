@@ -261,7 +261,7 @@
                                                                               :multiplier      10
                                                                               :min_duration_ms 0})]
                 (let [card-query-hash (qp.util/query-hash
-                                       (qp.card/query-for-card card nil (qp.constraints/default-query-constraints) nil))]
+                                       (qp.card/query-for-card card nil (qp.constraints/default-query-constraints nil) nil))]
                   (t2/delete! :model/Query :query_hash card-query-hash)
                   (binding [qp.util/*execute-async?*     false
                             qp.pivot/*check-pivot-parity?* false]
@@ -275,7 +275,7 @@
                   (is (some? (queries/average-execution-time-ms card-query-hash)))
                   (is (=? {:type :ttl, :avg-execution-ms (queries/average-execution-time-ms card-query-hash)}
                           (:cache-strategy
-                           (qp.card/query-for-card card nil (qp.constraints/default-query-constraints) nil)))))))))))))
+                           (qp.card/query-for-card card nil (qp.constraints/default-query-constraints nil) nil)))))))))))))
 
 (deftest nested-query-permissions-test
   (testing "Reading a Card is not enough to run it when its source query is a Card we cannot read"

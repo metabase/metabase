@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import type { RelativeDatePickerValue } from "metabase/querying/common/types";
+import type { RelativeDatePickerValue } from "metabase/date-filters";
 import { Switch } from "metabase/ui";
 
 import {

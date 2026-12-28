@@ -6,6 +6,7 @@ import {
   resolveSvgVarPaint,
   restoreNestedSvgOverflow,
   runWithinExportGrant,
+  waitForStylesheets,
 } from "metabase/viz-core";
 
 import {
@@ -16,6 +17,9 @@ import {
 
 export const SAVING_DOM_IMAGE_CLASS = "saving-dom-image";
 export const SAVING_DOM_IMAGE_HIDDEN_CLASS = "saving-dom-image-hidden";
+// Marks a container that fills the chart and scrolls. The image shows all of
+// its content, not only the part scrolled into view.
+export const SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE = "data-saving-dom-image-scroll";
 
 interface RenderOpts {
   selector: string;
@@ -24,6 +28,72 @@ interface RenderOpts {
 
 type Opts = RenderOpts & {
   fileName: string;
+};
+
+interface ScrollContent {
+  hiddenWidth: number;
+  hiddenHeight: number;
+  childHeights: number[];
+}
+
+interface Size {
+  width: number;
+  height: number;
+}
+
+export const measureScrollContent = (
+  node: HTMLElement,
+): ScrollContent | null => {
+  const container = node.querySelector(
+    `[${SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE}]`,
+  );
+  if (container === null) {
+    return null;
+  }
+  const hiddenWidth = Math.max(
+    container.scrollWidth - container.clientWidth,
+    0,
+  );
+  const hiddenHeight = Math.max(
+    container.scrollHeight - container.clientHeight,
+    0,
+  );
+  if (hiddenWidth === 0 && hiddenHeight === 0) {
+    return null;
+  }
+  return {
+    hiddenWidth,
+    hiddenHeight,
+    childHeights: Array.from(
+      container.children,
+      (child) => child.getBoundingClientRect().height,
+    ),
+  };
+};
+
+export const showScrollContent = (
+  node: HTMLElement,
+  { width, height }: Size,
+  { hiddenWidth, childHeights }: ScrollContent,
+) => {
+  // A chart that fills a flex container takes its size from its flex basis,
+  // which would win over the size set here.
+  node.style.flex = "none";
+  if (hiddenWidth > 0) {
+    node.style.width = `${width}px`;
+  }
+  node.style.height = `${height}px`;
+  // The branding is placed below the chart's bottom edge. Once the chart is
+  // taller than the ancestor that positions it, that edge has to be its own.
+  if (getComputedStyle(node).position === "static") {
+    node.style.position = "relative";
+  }
+  // A child sized by the container's height would grow with the container.
+  node
+    .querySelectorAll<HTMLElement>(`[${SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE}] > *`)
+    .forEach((child, index) => {
+      child.style.flex = `0 0 ${childHeights[index]}px`;
+    });
 };
 
 const renderChartCanvas = async ({
@@ -36,8 +106,11 @@ const renderChartCanvas = async ({
     return null;
   }
 
-  const contentHeight = node.getBoundingClientRect().height;
-  const contentWidth = node.getBoundingClientRect().width;
+  const scrollContent = measureScrollContent(node);
+  const nodeRect = node.getBoundingClientRect();
+  const hiddenWidth = scrollContent?.hiddenWidth ?? 0;
+  const contentWidth = nodeRect.width + hiddenWidth;
+  const contentHeight = nodeRect.height + (scrollContent?.hiddenHeight ?? 0);
 
   const size = getBrandingSize(contentWidth);
   const brandingHeight = getBrandingConfig(size).h;
@@ -56,13 +129,25 @@ const renderChartCanvas = async ({
       scale: 2,
       useCORS: true,
       cspNonce: window.MetabaseNonce,
+      // The copy of the page can be narrower than the page, by a scrollbar.
+      // Unless the chart is given a width, the image takes the copy's.
+      width: hiddenWidth > 0 ? contentWidth : undefined,
       height: canvasHeight,
-      onclone: (_doc: Document, node: HTMLElement) => {
+      onclone: async (doc: Document, node: HTMLElement) => {
+        await waitForStylesheets(doc);
+
         node.classList.add(SAVING_DOM_IMAGE_CLASS);
         node.classList.add(EmbedFrameS.WithThemeBackground);
 
         node.style.borderRadius = "0px";
         node.style.border = "none";
+        if (scrollContent !== null) {
+          showScrollContent(
+            node,
+            { width: contentWidth, height: contentHeight },
+            scrollContent,
+          );
+        }
 
         if (includeBranding) {
           const branding = createBrandingElement(size);

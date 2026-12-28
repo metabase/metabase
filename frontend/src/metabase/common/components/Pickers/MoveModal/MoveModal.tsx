@@ -11,6 +11,7 @@ import type {
 import {
   canPlaceEntityInCollection,
   canPlaceEntityInCollectionOrDescendants,
+  canSaveToDashboard,
   isItemCollection,
 } from "metabase/common/collections/utils";
 import {
@@ -317,8 +318,8 @@ export const BulkMoveModal = ({
       ? t`Move ${selectedItems.length} items?`
       : t`Move "${selectedItems[0].name}"?`;
 
-  const canMoveToDashboard = selectedItems.every(
-    (item) => item.model === "card",
+  const canMoveToDashboard = selectedItems.every((item) =>
+    canSaveToDashboard(item.model),
   );
 
   const models: EntityPickerModalProps["models"] = canMoveToDashboard

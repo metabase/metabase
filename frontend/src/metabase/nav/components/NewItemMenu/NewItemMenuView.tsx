@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { ForwardRefLink } from "metabase/common/components/Link";
@@ -7,15 +7,21 @@ import { getUserCanWriteToCollections } from "metabase/current-user";
 import { NewMenuItemAIExploration } from "metabase/metabot/components/NewMenuItemAIExploration";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
+import {
+  AnalysisKindMenuItem,
+  getAnalysisKinds,
+} from "metabase/product-analytics-core";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setOpenModal } from "metabase/redux/ui";
 import { getSetting } from "metabase/settings";
 import { Box, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { hasModifierKeys } from "metabase/utils/keyboard";
-import type { CollectionId } from "metabase-types/api";
+import type { CollectionId, ProductAnalyticsKind } from "metabase-types/api";
 
 import { trackNewMenuItemClicked } from "./analytics";
+
+const focusElement = (element: HTMLElement | null) => element?.focus();
 
 export interface NewItemMenuProps {
   className?: string;
@@ -26,6 +32,7 @@ export interface NewItemMenuProps {
   hasDataAccess: boolean;
   hasNativeWrite: boolean;
   hasDatabaseWithJsonEngine: boolean;
+  unsupportedAnalysisKinds: readonly ProductAnalyticsKind[];
   onCloseNavbar: () => void;
 }
 
@@ -35,9 +42,12 @@ export const NewItemMenuView = ({
   hasDataAccess,
   hasNativeWrite,
   hasDatabaseWithJsonEngine,
+  unsupportedAnalysisKinds,
   onCloseNavbar,
 }: NewItemMenuProps) => {
   const dispatch = useDispatch();
+  // "Product analysis" swaps the menu's items for the kinds of analysis.
+  const [isPickingAnalysisKind, setIsPickingAnalysisKind] = useState(false);
   const buildQuestion = useQuestionFromOptsBuilder();
 
   const lastUsedDatabaseId = useSelector((state) =>
@@ -103,6 +113,19 @@ export const NewItemMenuView = ({
       );
     }
 
+    if (hasDataAccess) {
+      items.push(
+        <Menu.Item
+          key="product-analysis"
+          closeMenuOnClick={false}
+          onClick={() => setIsPickingAnalysisKind(true)}
+          leftSection={<Icon name="funnel" />}
+        >
+          {t`Product analysis`}
+        </Menu.Item>,
+      );
+    }
+
     if (canWriteToCollections) {
       items.push(
         <Menu.Item
@@ -149,11 +172,30 @@ export const NewItemMenuView = ({
   }
 
   return (
-    <Menu position="bottom-end">
+    <Menu position="bottom-end" onOpen={() => setIsPickingAnalysisKind(false)}>
       <Menu.Target>
         <Box>{trigger}</Box>
       </Menu.Target>
-      <Menu.Dropdown>{menuItems}</Menu.Dropdown>
+      <Menu.Dropdown>
+        {isPickingAnalysisKind
+          ? getAnalysisKinds().map((kindInfo, index) => (
+              <AnalysisKindMenuItem
+                key={kindInfo.kind}
+                kindInfo={kindInfo}
+                to={Urls.newProductAnalysis(kindInfo.kind)}
+                unavailableReason={
+                  unsupportedAnalysisKinds.includes(kindInfo.kind)
+                    ? t`None of your databases support this kind of analysis.`
+                    : undefined
+                }
+                // The swap unmounts the focused item, so focus moves to the
+                // first kind instead of the page.
+                itemRef={index === 0 ? focusElement : undefined}
+                onClick={handleLinkClick}
+              />
+            ))
+          : menuItems}
+      </Menu.Dropdown>
     </Menu>
   );
 };

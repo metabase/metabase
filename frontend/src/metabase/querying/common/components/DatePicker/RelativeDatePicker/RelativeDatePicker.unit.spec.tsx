@@ -5,12 +5,10 @@ import { renderWithProviders, screen } from "__support__/ui";
 import {
   DATE_PICKER_DIRECTIONS,
   DATE_PICKER_UNITS,
-} from "metabase/querying/common/constants";
-import type {
-  DatePickerUnit,
-  RelativeDatePickerValue,
-  RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+  type DatePickerUnit,
+  type RelativeDatePickerValue,
+  type RelativeIntervalDirection,
+} from "metabase/date-filters";
 
 import { RelativeDatePicker } from "./RelativeDatePicker";
 

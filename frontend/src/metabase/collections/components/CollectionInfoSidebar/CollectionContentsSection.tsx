@@ -28,6 +28,7 @@ const PLURAL_LABEL_BY_MODEL: Record<CollectionTypeFilterModel, () => string> = {
   dataset: () => t`Models`,
   card: () => t`Questions`,
   metric: () => t`Metrics`,
+  "product-analysis": () => t`Product analyses`,
   document: () => t`Documents`,
   exploration: () => t`Research`,
   table: () => t`Tables`,

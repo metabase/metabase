@@ -35,6 +35,7 @@ import { isUrlString } from "./utils";
 const MODELS_TO_SEARCH: SearchModel[] = [
   "card",
   "dataset",
+  "product-analysis",
   "dashboard",
   "collection",
   "database",

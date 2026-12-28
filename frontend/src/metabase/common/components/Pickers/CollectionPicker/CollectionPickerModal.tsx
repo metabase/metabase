@@ -5,6 +5,7 @@ import {
   type EntityType,
   canPlaceEntityInCollection,
   canPlaceEntityInCollectionOrDescendants,
+  canSaveToDashboard,
 } from "metabase/common/collections/utils";
 import { PLUGIN_TENANTS } from "metabase/plugins/oss/tenants";
 
@@ -69,9 +70,11 @@ export const CollectionPickerModal = ({
     return isDisabledItemProp || entityTypeCheck;
   }, [isDisabledItemProp, entityType]);
 
-  // dashboards act as collections for cards
+  // dashboards act as collections for questions and analyses
   const models: EntityPickerModalProps["models"] =
-    entityType === "card" ? ["dashboard", "collection"] : ["collection"];
+    entityType !== undefined && canSaveToDashboard(entityType)
+      ? ["dashboard", "collection"]
+      : ["collection"];
 
   // canSelectItem determines if the Confirm button should be enabled
   // Namespace roots can be navigated into but not selected as final destinations

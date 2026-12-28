@@ -1,0 +1,23 @@
+/*
+ * Something a dragged segment can land on: outlined while a segment is in the
+ * air, filled while one is over it. An outline rather than a border, so it
+ * doesn't move what's inside, and covers the target's own border. The fill is
+ * !important to win over the target's own hover and pressed backgrounds, which
+ * apply because the pointer is over it.
+ */
+.target {
+  transition:
+    outline-color 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.target[data-drop-active="true"] {
+  outline: 1px dashed var(--mb-color-border-highlight);
+  outline-offset: -1px;
+}
+
+.target[data-drop-over="true"] {
+  outline-style: solid;
+  background-color: var(--mb-color-background_surface-brand-subtle) !important;
+}

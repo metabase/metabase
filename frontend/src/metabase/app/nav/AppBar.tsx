@@ -1,4 +1,4 @@
-import { skipToken, useGetDashboardQuery } from "metabase/api";
+import { skipToken, useGetCardQuery, useGetDashboardQuery } from "metabase/api";
 import { QuestionLineage } from "metabase/app/nav/QuestionLineage";
 import {
   getCollectionId,
@@ -10,6 +10,7 @@ import {
   getIsNewButtonVisible,
   getIsQuestionLineageVisible,
   getIsSearchVisible,
+  getProductAnalysisId,
 } from "metabase/app/nav/selectors";
 import { useInitialCollectionId } from "metabase/common/collections/hooks";
 import { getUser } from "metabase/current-user";
@@ -91,9 +92,18 @@ export function AppBarContainer() {
   // app tier, so the app-tier AppBar resolves it and passes it down.
   const breadcrumbCollectionId = useSelector(getCollectionId);
 
+  const productAnalysisId = useSelector((state) =>
+    getProductAnalysisId(state, routerProps),
+  );
+  const { currentData: productAnalysis } = useGetCardQuery(
+    productAnalysisId !== undefined ? { id: productAnalysisId } : skipToken,
+  );
+
   const { pathname } = location;
   const isOnQuestionPage = pathname && isQuestionPath(pathname);
-  const dashboardId = isOnQuestionPage ? question?.dashboard()?.id : undefined;
+  const dashboardId = isOnQuestionPage
+    ? question?.dashboard()?.id
+    : (productAnalysis?.dashboard_id ?? undefined);
   const { data: dashboard } = useGetDashboardQuery(
     dashboardId != null ? { id: dashboardId } : skipToken,
   );

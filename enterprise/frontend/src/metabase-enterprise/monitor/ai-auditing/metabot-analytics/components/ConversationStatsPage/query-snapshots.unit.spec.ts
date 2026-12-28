@@ -1,5 +1,5 @@
 /* eslint-disable jest/expect-expect -- snapshotQuery() asserts via toMatchSnapshot */
-import type { DateFilterValue } from "metabase/querying/common/types";
+import type { DateFilterValue } from "metabase/date-filters";
 import type { Query } from "metabase-lib";
 
 import { buildTimeseriesBreakoutQuery } from "./ConversationsByDayChart";

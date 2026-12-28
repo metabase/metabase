@@ -52,6 +52,7 @@ import {
   isBreakoutSeries,
   isLineXBrushRange,
   isNumericAxis,
+  isProductAnalysisSeries,
   isQuarterInterval,
   isRemappedToString,
   isTimeSeriesAxis,
@@ -337,6 +338,10 @@ export const canBrush = (
     return true;
   }
 
+  if (isProductAnalysisSeries(series)) {
+    return false;
+  }
+
   // Can't filter an aggregation in the stage that produces it (metabase#71073).
   if (dimensionColumn?.source === "aggregation") {
     return false;
@@ -400,9 +405,11 @@ const getAdditionalTooltipRowsData = (
         entry.col != null && additionalColumns.has(getColumnKey(entry.col)),
     )
     .map((data) => {
+      const columnTitle =
+        data.col != null ? settings.column?.(data.col)?.column_title : null;
       return {
         isSecondary: true,
-        name: data.key,
+        name: columnTitle || data.key,
         values: [
           formatValueForTooltip({
             value: data.value,

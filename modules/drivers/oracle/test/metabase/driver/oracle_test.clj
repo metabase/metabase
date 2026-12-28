@@ -446,6 +446,21 @@
   [[username-binding & [username]] & body]
   `(do-with-temp-user ~username (fn [~username-binding] ~@body)))
 
+(deftest ^:parallel page-adds-no-column-test
+  (mt/test-driver :oracle
+    (testing "a page has only the columns of the query, even when their names are not known"
+      (let [mp     (mt/metadata-provider)
+            page-2 (fn [condition]
+                     (-> (lib/native-query mp (format "SELECT \"id\" FROM \"%s\".\"test_data_venues\" WHERE %s"
+                                                      oracle.tx/session-schema condition))
+                         lib/append-stage
+                         (lib/with-page {:page 2, :items 2})))
+            query  (-> (lib/union [(page-2 "\"id\" < 9 ORDER BY \"id\" ASC")
+                                   (page-2 "\"id\" < 7 ORDER BY \"id\" DESC")])
+                       (lib/wrap-as-cte "both"))]
+        (is (= [[3] [4]]
+               (sort (mt/formatted-rows [int] (qp/process-query query)))))))))
+
 (deftest ^:parallel subselect-test
   (testing "Don't try to generate queries with SELECT (...) AS source, Oracle hates `AS`"
     ;; TODO -- seems WACK that we actually have to create objects for this to work and can't just stick them in the QP

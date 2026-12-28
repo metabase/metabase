@@ -2,6 +2,7 @@ import { parse } from "url";
 
 import { createMockMetadata } from "__support__/metadata";
 import { deserializeCardFromUrl } from "metabase/common/utils/card";
+import { Mode } from "metabase/querying/click-actions/Mode";
 import type { ClickObject } from "metabase/visualizations/types";
 import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
@@ -14,6 +15,7 @@ import {
   createMockCard,
   createMockColumn,
   createMockDashboard,
+  createMockProductAnalysis,
 } from "metabase-types/api/mocks";
 import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
 import {
@@ -23,7 +25,10 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { getClickBehaviorTarget } from "./EmbeddingSdkMode";
+import {
+  createEmbeddingSdkProductAnalysisMode,
+  getClickBehaviorTarget,
+} from "./EmbeddingSdkMode";
 
 const metadata = createMockMetadata({
   databases: [createSampleDatabase()],
@@ -181,5 +186,56 @@ describe("getClickBehaviorTarget", () => {
 
     expect(target.id).toBe(7);
     expect(target.entityId).toBe("dashboard-target-entity-id");
+  });
+});
+
+describe("createEmbeddingSdkProductAnalysisMode", () => {
+  const analysis = new Question(
+    createMockCard({
+      type: "product-analysis",
+      product_analysis: createMockProductAnalysis(),
+    }),
+    metadata,
+  );
+
+  const setup = () => {
+    const pushNavigation = jest.fn();
+    const mode = new Mode(() =>
+      createEmbeddingSdkProductAnalysisMode({ pushNavigation }),
+    );
+    return { mode, pushNavigation };
+  };
+
+  it("should offer no actions for a click without click behavior", () => {
+    const { mode } = setup();
+    const clicked: ClickObject = { column: categoryColumn, value: "Gizmo" };
+
+    expect(mode.actionsForClick(clicked, { question: analysis })).toEqual([]);
+  });
+
+  it("should navigate to a click behavior's target", () => {
+    const { mode, pushNavigation } = setup();
+    const clicked: ClickObject = {
+      settings: {
+        click_behavior: {
+          type: "link",
+          linkType: "dashboard",
+          targetId: 7,
+          parameterMapping: {},
+        },
+      },
+      dimensions: [{ column: categoryColumn, value: "Gizmo" }],
+      extraData: { dashboards: { 7: createMockDashboard({ id: 7 }) } },
+    };
+
+    const [action] = mode.actionsForClick(clicked, { question: analysis });
+    if (!action || !("onClick" in action) || !action.onClick) {
+      throw new Error("expected a click behavior action");
+    }
+    action.onClick({ dispatch: jest.fn(), closePopover: jest.fn() });
+
+    expect(pushNavigation).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "dashboard", id: 7 }),
+    );
   });
 });

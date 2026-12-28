@@ -1,14 +1,14 @@
 import { t } from "ttag";
 import _ from "underscore";
 
-import { dayjs } from "metabase/dayjs";
 import type {
   DatePickerExtractionUnit,
   DatePickerOperator,
   DatePickerUnit,
   ExcludeDatePickerOperator,
   ExcludeDatePickerValue,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
+import { dayjs } from "metabase/dayjs";
 import type { DateFormattingSettings } from "metabase-types/api/settings";
 
 import { EXCLUDE_OPERATOR_OPTIONS, EXCLUDE_UNIT_OPTIONS } from "./constants";

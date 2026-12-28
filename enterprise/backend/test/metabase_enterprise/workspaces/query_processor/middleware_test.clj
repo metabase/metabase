@@ -691,6 +691,31 @@
                        (get-in @called-with [:stages 0 :joins 0 :stages 0 :native]))
               "native SQL nested inside a join is rewritten"))))))
 
+(deftest phase-2-set-operation-does-not-set-empty-stages-test
+  (testing "Phase 2 on a set-operation query (no `:stages`) must not set `:stages []`"
+    (mt/with-premium-features #{:workspaces}
+      (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
+                                                {synthetic-db-id
+                                                 {{:db "" :schema "PUBLIC" :table "VENUES"} {:db "" :schema "ws_alice" :table "venues"}}})
+                driver/*driver*                :h2]
+        (let [called-with (atom nil)
+              mock-qp     (fn [query _rff] (reset! called-with query) :ok)
+              wrapped     (#'ws.middleware/apply-workspace-sql-remapping mock-qp)
+              branch      {:lib/type :mbql/query
+                           :stages   [{:lib/type :mbql.stage/native
+                                       :native   "SELECT * FROM PUBLIC.VENUES"}]}
+              query       {:lib/type      :mbql/query
+                           :database      synthetic-db-id
+                           :set-operation {:op :union-all :branches [branch branch]}}]
+          (wrapped query identity)
+          (testing "no `:stages` key is set on the query"
+            (is (not (contains? @called-with :stages))))
+          (testing "`:set-operation` is preserved"
+            (is (= :union-all (-> @called-with :set-operation :op))))
+          (testing "native SQL inside each branch is still rewritten"
+            (is (every? #(re-find #"(?i)ws_alice" (get-in % [:stages 0 :native]))
+                        (-> @called-with :set-operation :branches)))))))))
+
 (deftest phase-2-idempotent-test
   (testing "Phase 2 running twice is a no-op on the second pass"
     (mt/with-premium-features #{:workspaces}

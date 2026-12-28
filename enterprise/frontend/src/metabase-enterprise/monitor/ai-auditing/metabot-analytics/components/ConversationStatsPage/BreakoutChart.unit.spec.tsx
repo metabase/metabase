@@ -1,7 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { renderWithProviders, screen } from "__support__/ui";
-import type { DateFilterValue } from "metabase/querying/common/types";
+import type { DateFilterValue } from "metabase/date-filters";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { Dataset } from "metabase-types/api";
 import {

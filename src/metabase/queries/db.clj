@@ -730,6 +730,7 @@
                        [[:literal (case card-type
                                     :model "dataset"
                                     :metric  "metric"
+                                    :product-analysis "product-analysis"
                                     "card")]
                         :model]
                        [:u.id :last_edit_user]
@@ -771,6 +772,9 @@
                  :metric
                  [:= :c.type [:literal "metric"]]
 
+                 :product-analysis
+                 [:= :c.type [:literal "product-analysis"]]
+
                  [:= :c.type [:literal "question"]])
                (collections.listing/pinned-state->clause pinned-state)]})
 
@@ -791,6 +795,13 @@
   [collection :- :map
    opts       :- :map]
   (collection-card-items :metric collection opts))
+
+(mu/defn collection-product-analysis-items :- :map
+  "The query of the saved product analyses in `collection` that the collection
+   items listing of `opts` holds."
+  [collection :- :map
+   opts       :- :map]
+  (collection-card-items :product-analysis collection opts))
 
 (mu/defn recent-view-cards
   "The Cards with `card-ids` with their Dashboard, Collection, and moderation status."

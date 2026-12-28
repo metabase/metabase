@@ -1,0 +1,149 @@
+/* Keeps the sticky header and columns below what the host puts over the
+   chart, like its warning icon. */
+.container {
+  isolation: isolate;
+}
+
+.root {
+  --cohort-cell-min-width: 4.5rem;
+
+  display: grid;
+  align-content: start;
+  gap: 0.125rem;
+  min-width: max-content;
+  padding: 0.25rem;
+}
+
+/* Rows are subgrids, so their cells line up with the columns of the root
+   grid. The header row sticks to the top, and each row's cohort label and
+   initial count stick to the left. Their shadows fill the grid gap next to
+   them, so scrolled cells don't show through it. */
+.row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+}
+
+.headerRow {
+  composes: row;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--mb-color-background_page-primary);
+  box-shadow: 0 0.125rem 0 var(--mb-color-background_page-primary);
+}
+
+.frozen {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: subgrid;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--mb-color-background_page-primary);
+  box-shadow: 0.125rem 0 0 var(--mb-color-background_page-primary);
+}
+
+.root[data-show-initial-count="false"] .frozen {
+  grid-column: span 1;
+}
+
+.header {
+  padding: 0.5rem 0.75rem;
+  font-weight: bold;
+  color: var(--mb-color-text-secondary);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.headerLabel {
+  composes: header;
+  text-align: left;
+}
+
+.label {
+  padding: 0.5rem 0.75rem;
+  color: var(--mb-color-text-secondary);
+  align-self: center;
+  white-space: nowrap;
+}
+
+.initialCount {
+  composes: label;
+  text-align: center;
+}
+
+.cell {
+  min-width: var(--cohort-cell-min-width);
+  min-height: 3rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  border-radius: 0.125rem;
+  font-weight: 500;
+}
+
+.clickable {
+  padding: 0;
+
+  &:hover {
+    filter: brightness(0.95);
+  }
+}
+
+.cellButton {
+  align-self: stretch;
+  flex: 1;
+  padding: 0.5rem;
+  border-radius: inherit;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--mb-color-input-focus);
+    outline-offset: -2px;
+  }
+}
+
+/* Compact follows the pivot table's sizing: 12px text, 30px rows and 8px of
+   horizontal cell padding, with hairline gaps where it has borders. */
+.root[data-density="compact"] {
+  --cohort-cell-min-width: 3.5rem;
+
+  gap: 1px;
+  font-size: 12px;
+
+  .headerRow {
+    box-shadow: 0 1px 0 var(--mb-color-background_page-primary);
+  }
+
+  .frozen {
+    box-shadow: 1px 0 0 var(--mb-color-background_page-primary);
+  }
+
+  .header,
+  .label {
+    padding-block: 0;
+    padding-inline: 0.5rem;
+    line-height: 30px;
+  }
+
+  .headerLabel,
+  .label {
+    padding-left: 0.75rem;
+  }
+
+  .cell {
+    min-height: 30px;
+    border-radius: 0;
+    font-weight: normal;
+  }
+
+  .cell:not(.clickable),
+  .cellButton {
+    padding: 0 0.5rem;
+  }
+}

@@ -207,6 +207,17 @@ describe("SaveQuestionForm utils", () => {
       expect(result.saveType).toBe("overwrite");
     });
 
+    it("should replace an existing product analysis by default", () => {
+      const original = new Question(
+        createMockCard({ ...mockOriginalCard, type: "product-analysis" }),
+        createMockMetadata(),
+      );
+
+      const result = getInitialValues(original, mockQuestion, 1, null);
+
+      expect(result.saveType).toBe("overwrite");
+    });
+
     it("should keep the question's own collection over a suggested dashboard (#51851)", () => {
       const question = new Question(
         createMockCard({ collection_id: 7, dashboard_id: undefined }),
@@ -269,6 +280,19 @@ describe("SaveQuestionForm utils", () => {
       expect(getTitle("metric", true, true)).toBe("First, save your metric");
       expect(getTitle("metric", false, true)).toBe("First, save your metric");
     });
+
+    it("should return correct title for product analysis single step", () => {
+      expect(getTitle("product-analysis", true, false)).toBe("Save analysis");
+      expect(getTitle("product-analysis", false, false)).toBe(
+        "Save new analysis",
+      );
+    });
+
+    it("should return correct title for product analysis multi step", () => {
+      expect(getTitle("product-analysis", true, true)).toBe(
+        "First, save your analysis",
+      );
+    });
   });
 
   describe("getPlaceholder", () => {
@@ -284,6 +308,12 @@ describe("SaveQuestionForm utils", () => {
 
     it("should return correct placeholder for metric", () => {
       expect(getPlaceholder("metric")).toBe("What is the name of your metric?");
+    });
+
+    it("should return correct placeholder for product analysis", () => {
+      expect(getPlaceholder("product-analysis")).toBe(
+        "What is the name of your analysis?",
+      );
     });
   });
 });

@@ -1,4 +1,4 @@
-import type { RelativeDatePickerValue } from "metabase/querying/common/types";
+import type { RelativeDatePickerValue } from "metabase/date-filters";
 
 export type ShortcutGroup = {
   label?: string;

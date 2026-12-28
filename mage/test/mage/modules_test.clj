@@ -407,7 +407,8 @@
           ;; 2026-10-01 Bumped to 48: parameters.schema is carved out of parameters, which already triggers driver tests
           ;; 2026-10-15 49 after merging master's 48 into Dynamic goals (+1 visualization-settings)
           ;; 2026-11-20 50 after merging master's 48 into Dynamic goals (+1 visualization-settings, +1 dynamic-goals)
-          max-allowed-count 50]
+          ;; 2026-12-22 Bumped to 51: lib.analysis builds the product-analysis queries whose SQL differs by driver
+          max-allowed-count 51]
       (is (<= (count modules-triggering-drivers) max-allowed-count)
           (format "Too many modules trigger driver tests! Expected <= %d, got %d.
                    Modules triggering driver tests: %s

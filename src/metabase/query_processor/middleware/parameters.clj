@@ -14,6 +14,7 @@
    [metabase.query-processor.middleware.parameters.mbql :as qp.mbql]
    [metabase.query-processor.middleware.parameters.native :as qp.native]
    [metabase.util :as u]
+   [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [mapv some]]))
@@ -126,6 +127,9 @@
 (mu/defn- move-top-level-params-to-stage :- ::lib.schema/query
   "Move any top-level parameters to the stage they affect."
   [{:keys [info parameters], :as query} :- ::lib.schema/query]
+  (when (and (seq parameters) (contains? query :set-operation))
+    (throw (ex-info (i18n/tru "Can''t apply parameters to a set-operation query. Wrap it as a CTE first.")
+                    {:query query})))
   ;; TODO (Cam 8/8/25) -- as far as I can tell the only reason why we keep parameters around is that `:user-parameters`
   ;; is used in one single place, by [[metabase.driver.redshift/field->parameter-value]] for some nefarious purposes.
   ;; Seems icky to have a driver be digging into the query like that. Maybe we can fix that usage and remove this.

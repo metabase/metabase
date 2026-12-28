@@ -1,4 +1,4 @@
-import type { SpecificDatePickerOperator } from "metabase/querying/common/types";
+import type { SpecificDatePickerOperator } from "metabase/date-filters";
 
 export interface Tab {
   label: string;

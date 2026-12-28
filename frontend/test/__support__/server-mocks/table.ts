@@ -2,6 +2,7 @@ import fetchMock from "fetch-mock";
 
 import type { ForeignKey, Table, TableId } from "metabase-types/api";
 
+import { PERMISSION_ERROR } from "./constants";
 import { setupFieldEndpoints } from "./field";
 import type { MockResponse } from "./types";
 import { getRouteRequestBodies, parseObjectRequestBody } from "./util";
@@ -73,6 +74,14 @@ export function setupTableQueryMetadataEndpointError(
   fetchMock.get(`path:/api/table/${tableId}/query_metadata`, {
     status: 500,
     body: message,
+  });
+}
+
+/** The metadata of a table the current user can't query. */
+export function setupTableQueryMetadataForbiddenEndpoint(tableId: TableId) {
+  fetchMock.get(`path:/api/table/${tableId}/query_metadata`, {
+    status: 403,
+    body: PERMISSION_ERROR,
   });
 }
 

@@ -186,7 +186,8 @@
                                         (throw (ex-info (format "Resolved metadata is missing ::escaped-join-alias for %s" (pr-str (:lib/join-alias col)))
                                                         {:col col}))))
     (:source/previous-stage
-     :source/card)                ::source
+     :source/card
+     :source/sequence)            ::source
     (:source/expressions
      :source/aggregations
      :source/native
@@ -456,7 +457,9 @@
                              (add-alias-info-to-stage query path stage-or-join)
 
                              :lib.walk/join
-                             (add-alias-info-to-join-conditions query path stage-or-join))))
+                             (add-alias-info-to-join-conditions query path stage-or-join)
+
+                             nil)))
     (lib.walk/walk query (fn [query path-type path join]
                            (when (= path-type :lib.walk/join)
                              (add-escaped-alises-to-join query path join))))))

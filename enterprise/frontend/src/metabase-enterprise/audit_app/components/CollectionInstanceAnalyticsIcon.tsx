@@ -11,6 +11,7 @@ const getCollectionIconTooltipNames = () => ({
   model: t`model`,
   dashboard: t`dashboard`,
   metric: t`metric`,
+  "product-analysis": t`product analysis`,
 });
 
 export function CollectionInstanceAnalyticsIcon({

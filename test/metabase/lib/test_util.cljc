@@ -42,6 +42,15 @@
  [providers.mock              mock-metadata-provider]
  [providers.remap             remap-metadata-provider])
 
+(defn cte-by-name
+  "The one CTE declared on `query` that is named `cte-name`."
+  [query cte-name]
+  (let [[cte & more] (filter #(= (:cte-name %) cte-name) (lib/ctes query))]
+    (when (or (nil? cte) more)
+      (throw (ex-info (str "Expected exactly one CTE named " (pr-str cte-name))
+                      {:cte-names (mapv :cte-name (lib/ctes query))})))
+    cte))
+
 (defn venues-query
   "Returns a mock query against the `VENUES` test data table."
   []

@@ -270,6 +270,7 @@ describe("SlowContentPage", () => {
           "question",
           "model",
           "metric",
+          "product-analysis",
           "document",
           "transform",
         ],
@@ -279,6 +280,7 @@ describe("SlowContentPage", () => {
       "question",
       "model",
       "metric",
+      "product-analysis",
       "document",
       "transform",
     ]);

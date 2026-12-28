@@ -1,0 +1,6 @@
+/* Room for a drop target's outline and fill, without moving the pills. */
+.pills {
+  margin: -0.25rem;
+  padding: 0.25rem;
+  border-radius: var(--mantine-radius-sm);
+}

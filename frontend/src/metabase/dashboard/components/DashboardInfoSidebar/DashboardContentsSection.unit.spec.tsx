@@ -7,6 +7,7 @@ import {
   createMockDashboard,
   createMockDashboardCard,
   createMockDashboardTab,
+  createMockProductAnalysis,
   createMockTextDashboardCard,
 } from "metabase-types/api/mocks";
 
@@ -52,6 +53,12 @@ describe("DashboardContentsSection", () => {
     const anotherQuestion = createMockCard({ id: 2, name: "Alpha question" });
     const model = createMockCard({ id: 3, name: "A model", type: "model" });
     const metric = createMockCard({ id: 4, name: "A metric", type: "metric" });
+    const analysis = createMockCard({
+      id: 5,
+      name: "An analysis",
+      type: "product-analysis",
+      product_analysis: createMockProductAnalysis(),
+    });
     const tabs = [
       createMockDashboardTab({ id: 1 }),
       createMockDashboardTab({ id: 2 }),
@@ -91,6 +98,12 @@ describe("DashboardContentsSection", () => {
             card: anotherQuestion,
           }),
           createMockTextDashboardCard({ id: 6, text: "ignored" }),
+          createMockDashboardCard({
+            id: 7,
+            dashboard_tab_id: 1,
+            card_id: analysis.id,
+            card: analysis,
+          }),
         ],
       }),
     });
@@ -98,6 +111,7 @@ describe("DashboardContentsSection", () => {
     expect(getRows().map((row) => row.textContent)).toEqual([
       "Alpha questionQuestion",
       "Zeta questionQuestion",
+      "An analysisProduct analysis",
       "A modelModel",
       "A metricMetric",
     ]);
@@ -165,6 +179,12 @@ describe("DashboardContentsSection", () => {
   it("links each row to its card", () => {
     const question = createMockCard({ id: 1, name: "My question" });
     const model = createMockCard({ id: 3, name: "My model", type: "model" });
+    const analysis = createMockCard({
+      id: 5,
+      name: "My analysis",
+      type: "product-analysis",
+      product_analysis: createMockProductAnalysis(),
+    });
     setup({
       dashboard: createMockDashboard({
         dashcards: [
@@ -174,6 +194,11 @@ describe("DashboardContentsSection", () => {
             card: question,
           }),
           createMockDashboardCard({ id: 2, card_id: model.id, card: model }),
+          createMockDashboardCard({
+            id: 3,
+            card_id: analysis.id,
+            card: analysis,
+          }),
         ],
       }),
     });
@@ -185,6 +210,10 @@ describe("DashboardContentsSection", () => {
     expect(screen.getByRole("link", { name: /My model/ })).toHaveAttribute(
       "href",
       Urls.card(model),
+    );
+    expect(screen.getByRole("link", { name: /My analysis/ })).toHaveAttribute(
+      "href",
+      "/product-analysis/5-my-analysis",
     );
   });
 });

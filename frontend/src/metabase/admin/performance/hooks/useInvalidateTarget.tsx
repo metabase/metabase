@@ -6,7 +6,7 @@ import { useDispatch } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import type { CacheableModel } from "metabase-types/api";
 
-import { resolveSmoothly } from "../utils";
+import { getApiCacheableModel, resolveSmoothly } from "../utils";
 
 export const useInvalidateTarget = (
   targetId: number | null,
@@ -19,7 +19,7 @@ export const useInvalidateTarget = (
     if (targetId === null) {
       return;
     }
-    const apiModel = targetModel === "metric" ? "question" : targetModel;
+    const apiModel = getApiCacheableModel(targetModel);
     try {
       const invalidate = invalidateCacheConfigs({
         include: "overrides",

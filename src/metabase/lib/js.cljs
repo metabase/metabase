@@ -66,6 +66,7 @@
    ;; the FE still hands this entry point legacy MBQL; it must normalize before converting to MBQL 5
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.normalize :as mbql.normalize]
    [metabase.lib.aggregation :as lib.aggregation]
+   [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.binning :as lib.binning]
    [metabase.lib.cache :as lib.cache]
    [metabase.lib.convert :as lib.convert]
@@ -88,12 +89,16 @@
    [metabase.lib.options :as lib.options]
    [metabase.lib.order-by :as lib.order-by]
    [metabase.lib.query.test-spec :as lib.query.test-spec]
+   [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
+   [metabase.lib.walk.util :as lib.walk.util]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
    [metabase.util.performance :as perf]
@@ -844,7 +849,9 @@
                         ;; in such a clause are not equal.
                         (lib.convert/without-cleaning #(lib.convert/->mbql5 normalized-query))
                         normalized-query)]
-      (cond-> (dissoc mbql5-query :info) ; `:info` once held a random `:card-entity-id`, and says nothing about the query.
+      (cond-> (-> (dissoc mbql5-query :info) ; `:info` once held a random `:card-entity-id`, and says nothing about the query.
+                  ;; A `:source-cte` holds the random uuid of a CTE as a value, so two builds of one query differ in it.
+                  lib.walk.util/indexed-source-ctes)
         (seq (:stages mbql5-query))
         (update :stages (fn [stages]
                           (-> (mapv prep-stage-for-equals stages)
@@ -1607,6 +1614,13 @@
   > **Code health:** Healthy. Prefer this over [[ref]] for identifying columns in UI state."
   [column]
   (lib.metadata.column/column-unique-key column))
+
+(defn ^:export column-unique-key?
+  "Whether `x` is a key that [[column-unique-key]] returns, like one read back from a URL.
+
+  > **Code health:** Healthy."
+  [x]
+  (mr/validate ::lib.schema/column-unique-key x))
 
 (defn ^:export legacy-ref
   "Given a column metadata from eg. [[fieldable-columns]], return it as a legacy JSON field ref.
@@ -2915,3 +2929,119 @@
   "Generates an expression name that's unique in the query."
   [the-query stage-number suggested-name]
   (lib.expression/unique-expression-name the-query stage-number suggested-name))
+
+(defn ^:export analysis-compile-to-query
+  "Use the planner to compile the analysis state to a query."
+  [analysis]
+  (lib.analysis/->mbql analysis))
+
+(defn ^:export analysis-from-js-analysis
+  "Take a JS analysis object and turn it into an analysis state, with defaults for the settings it lacks. Throws when the
+  result doesn't match the schema."
+  [metadata-provider js-analysis]
+  (let [analysis (lib.normalize/normalize :metabase.lib.analysis/analysis
+                                          (js->clj js-analysis))
+        analysis (merge (lib.analysis/defaults (:kind analysis)) analysis)]
+    (-> analysis
+        (update :base-query (partial lib.core/query metadata-provider))
+        lib.analysis/with-typed-date-range
+        lib.analysis/validate!)))
+
+(defn ^:export analysis-to-js-analysis
+  "Turn an analysis into a plain JS object, without the base query's metadata provider. Equal date ranges give equal
+  JSON, whichever call built them."
+  [analysis]
+  (->> (update analysis :date-range lib.core/remove-lib-uuids)
+       (lib.core/prepare-for-serialization :metabase.lib.analysis/analysis)
+       u/snake-keys
+       mbql5->js))
+
+(defn ^:export analysis-from-table-metadata
+  "A new analysis of an event table, with default values. The table's event settings name its role columns."
+  [metadata-provider {:keys [event-settings] :as table} kind]
+  (let [base-query   (lib.core/query metadata-provider table)
+        columns      (lib.core/returned-columns base-query)
+        role->column (fn [role]
+                       (let [column-name (get (js->clj event-settings) role)]
+                         (or (m/find-first #(= (:name %) column-name) columns)
+                             (throw (ex-info (str "No column for " role " in the event table") {:role role})))))
+        timestamp    (role->column "columns.timestamp")]
+    (doto (merge (lib.analysis/defaults (keyword kind))
+                 {:columns.person    (lib.metadata.column/column-unique-key (role->column "columns.person"))
+                  :columns.timestamp (lib.metadata.column/column-unique-key timestamp)
+                  ;; The previous 90 days.
+                  :date-range        (lib.core/relative-date-filter-clause timestamp -90 :day nil nil nil)
+                  :base-query        base-query})
+      (lib.analysis/validate!))))
+
+(defn- event-display-info [{event-name :name, :keys [conditions] :as event}]
+  (when event
+    #js {"name"       event-name
+         "conditions" (to-array conditions)})) ; opaque conditions
+
+(defn- kind-display-info
+  "The display info of the settings that only the kind of `analysis` has."
+  [analysis]
+  (case (:kind analysis)
+    :habit   #js {"habit.active" (event-display-info (:habit.active analysis))
+                  "habit.values" (name (:habit.values analysis))}
+    :cohorts #js {"cohorts.start"              (event-display-info (:cohorts.start analysis))
+                  "cohorts.return"             (event-display-info (:cohorts.return analysis))
+                  "cohorts.return_rule"        (name (:cohorts.return-rule analysis))
+                  "cohorts.show_empty_periods" (boolean (:cohorts.show-empty-periods analysis))
+                  "cohorts.view"               (name (:cohorts.view analysis))
+                  ;; nil for a setting that doesn't apply to the rest of the analysis.
+                  "cohorts.lines"              (some-> (lib.analysis/cohorts-lines analysis) name)
+                  "cohorts.x_axis"             (some-> (lib.analysis/cohorts-x-axis analysis) name)
+                  "cohorts.values"             (name (:cohorts.values analysis))}))
+
+(defn ^:export analysis-display-info
+  "Return display info for analysis."
+  [analysis]
+  (js/Object.assign
+   #js {"kind" (name (:kind analysis))
+        "date_range" (:date-range analysis)
+        "counting" (name (:counting analysis))
+        "granularity" (name (:granularity analysis))
+        "columns.person" (:columns.person analysis)
+        "columns.timestamp" (:columns.timestamp analysis)
+        "breakout" (:breakout analysis) ; opaque
+        "drill" (clj->js (:drill analysis))
+        "display.settings" (clj->js (:display.settings analysis))
+        "display.colors" (clj->js (:display.colors analysis))}
+   (kind-display-info analysis)))
+
+(defn- remove-filters [a-query]
+  (lib.util/update-query-stage a-query -1 dissoc :filters))
+
+(defn ^:export analysis-update
+  "Merge fields into the analysis state and validate the result. `filters` replaces every filter of the base query."
+  [{:keys [base-query] :as analysis} js-changes]
+  (let [{new-filters :filters :as changes} (lib.schema.common/normalize-map (js->clj js-changes))
+        base-query (if new-filters
+                     (reduce lib.core/filter (remove-filters base-query) new-filters)
+                     base-query)]
+    (doto (lib.normalize/normalize :metabase.lib.analysis/analysis
+                                   (merge analysis (dissoc changes :filters) {:base-query base-query}))
+      (lib.analysis/validate!))))
+
+;; for the time being these just return the base query; may change in the future
+(defn ^:export analysis-filter-query
+  "Return the query used for filters."
+  [analysis]
+  (:base-query analysis))
+
+(defn ^:export analysis-breakout-query
+  "Return the query used for breakouts."
+  [analysis]
+  (:base-query analysis))
+
+(defn ^:export analysis-event-query
+  "Return the query used for events."
+  [analysis]
+  (remove-filters (:base-query analysis)))
+
+(defn ^:export analysis-required-features
+  "The database features an analysis of `kind` needs, as an array of feature names."
+  [kind]
+  (to-array (map u/qualified-name (lib.analysis/required-features (keyword kind)))))

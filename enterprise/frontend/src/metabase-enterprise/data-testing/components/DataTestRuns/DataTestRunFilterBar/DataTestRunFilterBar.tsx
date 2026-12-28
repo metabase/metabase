@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import type { RelativeIntervalDirection } from "metabase/querying/common/types";
+import type { RelativeIntervalDirection } from "metabase/date-filters";
 import { StatusFilterWidget } from "metabase/transforms/components/StatusFilterWidget";
 import { TimeFilterWidget } from "metabase/transforms/components/TimeFilterWidget";
 import { Group } from "metabase/ui";

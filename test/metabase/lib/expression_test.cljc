@@ -139,6 +139,30 @@
     (is (= "Date - 1 day"
            (lib/display-name (lib.tu/venues-query) -1 clause)))))
 
+(deftest ^:parallel datetime-arithmetic-expression-amount-names-test
+  (let [created-at (meta/field-metadata :orders :created-at)
+        quantity   (meta/field-metadata :orders :quantity)
+        query      (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                       (lib/expression "Delay" (lib/- quantity 1)))]
+    (are [clause display-name column-name] (= [display-name column-name]
+                                              [(lib/display-name query -1 clause)
+                                               (lib/column-name query -1 clause)])
+      (lib/datetime-add created-at quantity :day)
+      "Created At + Quantity days"
+      "CREATED_AT_plus_QUANTITY_days"
+
+      (lib/datetime-subtract created-at quantity :month)
+      "Created At - Quantity months"
+      "CREATED_AT_minus_QUANTITY_months"
+
+      (lib/datetime-add created-at (lib/- quantity 1) :day)
+      "Created At + (Quantity - 1) days"
+      "CREATED_AT_plus_expression_days"
+
+      (lib/datetime-add created-at (lib/expression-ref query "Delay") :day)
+      "Created At + Delay days"
+      "CREATED_AT_plus_Delay_days")))
+
 (deftest ^:parallel expression-reference-names-test
   (let [query (-> (lib.tu/venues-query)
                   (lib/expression "double-price"

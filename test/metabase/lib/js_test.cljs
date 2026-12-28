@@ -104,6 +104,16 @@
                    (lib/breakout (meta/field-metadata :products :category)))]
         (is (lib.js/query= q1 q2))))))
 
+(deftest ^:parallel query=-cte-test
+  (letfn [(count-of [table]
+            (-> (lib/query meta/metadata-provider (meta/table-metadata table))
+                (lib/wrap-as-cte "source")
+                (lib/aggregate (lib/count))))]
+    (testing "the uuid of a CTE is ignored where a stage names it, like every other uuid"
+      (is (lib.js/query= (count-of :orders) (count-of :orders))))
+    (testing "queries that read different CTEs are not equal"
+      (is (not (lib.js/query= (count-of :orders) (count-of :venues)))))))
+
 (deftype FakeJoin [guts]
   Object
   (raw [_this] guts))

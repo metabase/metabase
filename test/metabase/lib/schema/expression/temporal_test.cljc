@@ -169,3 +169,21 @@
     "08:00"
     #?@(:clj [#t "08:00"
               #t "08:00+05:30"])))
+
+(deftest ^:parallel datetime-arithmetic-amount-test
+  (let [temporal     [:field (assoc default-options :base-type :type/DateTime) 1]
+        integer      [:field (assoc default-options :base-type :type/Integer) 2]
+        valid-amount (fn [op amount]
+                       (mr/validate :metabase.lib.schema.mbql-clause/clause [op default-options temporal amount :day]))]
+    (doseq [op [:datetime-add :datetime-subtract]]
+      (testing (str op " takes an integer or an expression as its amount")
+        (are [amount] (valid-amount op amount)
+          2
+          -2
+          integer
+          [:- default-options integer 2]))
+      (testing (str op " takes no other literal")
+        (are [amount] (not (valid-amount op amount))
+          1.5
+          "2"
+          nil)))))

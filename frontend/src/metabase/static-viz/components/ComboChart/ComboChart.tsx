@@ -43,6 +43,7 @@ export const ComboChart = ({
   hasDevWatermark = false,
   fitWithinBounds = false,
   gridSize,
+  hideLegend = false,
 }: StaticChartProps) => {
   const renderingContext = withCartesianChartSize(originalRenderingContext, {
     width,
@@ -66,7 +67,7 @@ export const ComboChart = ({
     legend,
     layout: { chartModel, chartLayout },
   } = layoutChartWithBottomLegend({
-    items: getLegendItems(baseChartModel.seriesModels),
+    items: hideLegend ? [] : getLegendItems(baseChartModel.seriesModels),
     chartWidth: width,
     height,
     fitWithinBounds,

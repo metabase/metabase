@@ -5,7 +5,7 @@ import type {
   DatePickerTruncationUnit,
   DatePickerUnit,
   RelativeDatePickerValue,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import { Box, Chip, Group, Stack, Tooltip } from "metabase/ui";
 import * as Lib from "metabase-lib";
 

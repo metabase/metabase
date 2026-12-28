@@ -353,6 +353,46 @@ describe("MoveCardModal", () => {
     });
   });
 
+  describe("moving an analysis to another dashboard", () => {
+    it("moves it on confirm and names it an analysis", async () => {
+      setup({
+        card: {
+          ...createDashboardQuestion(BLUE_DASHBOARD),
+          name: "Blue Analysis",
+          type: "product-analysis",
+        },
+      });
+
+      await chooseDestination(PURPLE_DASHBOARD.name);
+      const confirmModal = await screen.findByTestId(
+        "dashboard-to-dashboard-move-confirmation",
+      );
+      await waitFor(() =>
+        expect(
+          within(confirmModal).getByRole("heading", { level: 1 }),
+        ).toHaveTextContent(
+          "Moving this analysis to another dashboard will remove it from Blue Dashboard",
+        ),
+      );
+      await userEvent.click(
+        within(confirmModal).getByRole("button", { name: "Okay" }),
+      );
+
+      await waitFor(() => expect(getCardPutCalls()).toHaveLength(1));
+      expect(getCardPutRequests()).toEqual([
+        {
+          body: expect.objectContaining({ dashboard_id: PURPLE_DASHBOARD.id }),
+          deleteOldDashcards: "true",
+        },
+      ]);
+      await waitFor(() =>
+        expect(screen.getByTestId("move-card-toast")).toHaveTextContent(
+          "Analysis moved to Purple Dashboard",
+        ),
+      );
+    });
+  });
+
   describe("moving a collection question to a collection", () => {
     it("shows failed move's error when confirming with Enter", async () => {
       const { onClose } = setup({

@@ -2,7 +2,7 @@ import type {
   DatePickerTruncationUnit,
   RelativeDatePickerValue,
   RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import type { TimeConfig } from "metabase-lib";
 
 import { CURRENT_TAB, LAST_TAB, NEXT_TAB } from "./constants";

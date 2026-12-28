@@ -8,6 +8,7 @@ import { AddFilterParameterMenu } from "metabase/dashboard/components/AddFilterP
 import {
   isHeadingDashCard,
   isLinkDashCard,
+  isProductAnalysisDashCard,
   supportsInlineParameters,
 } from "metabase/dashboard/utils";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
@@ -145,6 +146,8 @@ function DashCardActionsPanelInner({
     );
   }
 
+  const isAnalysis = dashcard != null && isProductAnalysisDashCard(dashcard);
+
   const canAddFilter = useMemo(() => {
     if (!dashcard || !supportsInlineParameters(dashcard)) {
       return false;
@@ -185,6 +188,7 @@ function DashCardActionsPanelInner({
     if (
       (isVisualizerDashboardCard(dashcard) ||
         isVisualizerSupportedVisualization(dashcard?.card.display)) &&
+      !isAnalysis &&
       onEditVisualization
     ) {
       const label = isVisualizerDashboardCard(dashcard)
@@ -206,7 +210,8 @@ function DashCardActionsPanelInner({
     if (
       !disableSettingsConfig &&
       !isVisualizerDashboardCard(dashcard) &&
-      !isVisualizerSupportedVisualization(dashcard?.card.display)
+      (isAnalysis ||
+        !isVisualizerSupportedVisualization(dashcard?.card.display))
     ) {
       buttons.push(
         <ChartSettingsButton
@@ -226,6 +231,7 @@ function DashCardActionsPanelInner({
       !isVisualizerSupportedVisualization(dashcard?.card.display) &&
       !isVirtualDashCard(dashcard) &&
       !isDisabledForVisualizer(dashcard?.card.display) &&
+      !isAnalysis &&
       onEditVisualization
     ) {
       buttons.push(

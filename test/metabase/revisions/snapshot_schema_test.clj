@@ -63,6 +63,14 @@
         (is (= 400 (refused-status! :model/Card card-id revision-id)))
         (is (= "Current" (t2/select-one-fn :name :model/Card :id card-id)))))))
 
+(deftest revert-card-to-garbage-analysis-snapshot-test
+  (mt/with-model-cleanup [:model/Revision]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Current"}]
+      (let [revision-id (insert-revision! "Card" card-id {:name             "Older"
+                                                          :product_analysis {:kind "not a kind"}})]
+        (is (= 400 (refused-status! :model/Card card-id revision-id)))
+        (is (= "Current" (t2/select-one-fn :name :model/Card :id card-id)))))))
+
 (deftest undecodable-card-snapshot-is-not-revertible-test
   (mt/with-model-cleanup [:model/Revision]
     (mt/with-temp [:model/Card {card-id :id} {:name "Current"}]

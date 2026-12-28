@@ -1,7 +1,7 @@
 import type {
   DatePickerExtractionUnit,
   ExcludeDatePickerOperator,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 
 export interface ExcludeUnitOption {
   unit: DatePickerExtractionUnit;

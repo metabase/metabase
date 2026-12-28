@@ -26,6 +26,20 @@
     the primary key of the parent, `key-fn` sorts the children nested in its entity, and with `:import-only?` the
     children export as entities of their own and load nested only from older exports.
 
+  A JSON column that holds MBQL, whole queries or only refs and expressions, can't be in `:copy`: its ids would point
+  at other objects on the importing instance. It needs a transform that exports references in place of ids:
+
+  - A column that is one query, like the `dataset_query` of a Card, takes
+    [[metabase.serialization.mbql/mbql-transform]].
+  - A column that holds queries and other MBQL takes a transform of its own, like the one of the `product_analysis` of
+    a Card in [[metabase.queries.serialization]]. Its export walks the whole value with
+    [[metabase.serialization.mbql/walk-export]]. Its import walks each query in the value with
+    [[metabase.serialization.mbql/walk-import]] and the rest with [[metabase.serialization.mbql/walk-import-refs]],
+    then normalizes and validates the value against its schema.
+  - The `:export-dependencies` and `:import-dependencies` of the model walk the column too, with the MBQL walkers of
+    [[metabase.serialization.dependencies]], which find references in any form.
+  - The `:schema` of the spec describes the column with references, under the external registry.
+
   And, all optional, the fns a model needs beyond the columns, each a default when absent:
 
   - `:storage-paths`, `(fn [entities ctx])`, the storage path of each of `entities` (see

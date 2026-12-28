@@ -1,7 +1,7 @@
 import type {
   DatePickerOperator,
   DatePickerValue,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 
 import { getExcludeOperatorValue } from "../ExcludeDatePicker/utils";
 import {

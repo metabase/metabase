@@ -401,11 +401,11 @@
   [card :- ::queries.schema/card
    export-format :- ::qp.schema/export-format
    & {:keys [parameters constraints context dashboard-id dashcard middleware qp make-run ignore-cache card-transform]
-      :or   {constraints (qp.constraints/default-query-constraints)
-             context     :question
+      :or   {context     :question
              ;; param `make-run` can be used to control how the query is ran, e.g. if you need to customize the `context`
              ;; passed to the QP
-             make-run    process-query-for-card-default-run-fn}}
+             make-run    process-query-for-card-default-run-fn}
+      :as   options}
    :- [:maybe [:map {:closed true}
                [:parameters     {:optional true} [:maybe ::parameters.schema/parameters-with-optional-types]]
                [:constraints    {:optional true} [:maybe ::lib.schema.constraints/constraints]]
@@ -421,6 +421,10 @@
   (let [card        (api/read-check card)
         stored-query (:dataset_query card)
         card        ((or card-transform identity) card)
+        ;; `nil` constraints, like a download's, stay
+        constraints (if (contains? options :constraints)
+                      constraints
+                      (qp.constraints/default-query-constraints (:dataset_query card)))
         middleware  (cond-> middleware
                       (not= stored-query (:dataset_query card))
                       (assoc :skip-result-metadata-persistence? true))

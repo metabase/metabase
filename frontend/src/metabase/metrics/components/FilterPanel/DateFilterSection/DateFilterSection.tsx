@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { getDatePickerValue } from "metabase/common/metrics/utils/dates";
-import { getDateFilterDisplayName } from "metabase/querying/common/utils/dates";
+import { getDateFilterDisplayName } from "metabase/date-filters";
 import * as LibMetric from "metabase-lib/metric";
 
 import { FilterSectionLayout } from "../FilterSectionLayout";

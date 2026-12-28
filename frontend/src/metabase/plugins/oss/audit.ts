@@ -36,7 +36,13 @@ export type CollectionInstanceAnalyticsIconProps = Omit<
   "name" | "tooltip"
 > & {
   collection: Collection;
-  entity: "collection" | "question" | "model" | "dashboard" | "metric";
+  entity:
+    | "collection"
+    | "question"
+    | "model"
+    | "dashboard"
+    | "metric"
+    | "product-analysis";
 };
 
 type UseGetDefaultCollectionId = (

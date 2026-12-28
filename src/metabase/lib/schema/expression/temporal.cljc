@@ -38,11 +38,19 @@
 ;; are identical. They only differ when there's a set of possibilities in `lib.schema.expression/type-of`.
 (lib.hierarchy/derive :lib.type-of/type-is-temporal-type-of-first-arg :lib.type-of/type-is-type-of-first-arg)
 
+(mr/def ::arithmetic-amount
+  "How many units `:datetime-add` or `:datetime-subtract` shifts a temporal value by: an integer, or an expression that
+  returns one. Only databases with the `:date-arithmetics/expression-amount` feature can run the latter."
+  [:multi
+   {:dispatch sequential?}
+   [true  [:ref ::expression/integer]]
+   [false :int]])
+
 ;;; TODO -- we should constrain this so that you can only use a Date unit if expr is a date, etc.
 (doseq [op [:datetime-add :datetime-subtract]]
   (mbql-clause/define-tuple-mbql-clause op
     #_expr   [:ref ::expression/temporal]
-    #_amount :int
+    #_amount [:ref ::arithmetic-amount]
     #_unit   [:ref ::temporal-bucketing/unit.date-time.interval])
   (lib.hierarchy/derive op :lib.type-of/type-is-temporal-type-of-first-arg))
 

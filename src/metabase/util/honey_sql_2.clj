@@ -574,8 +574,12 @@
 
 (sql/register-fn! ::postgres-interval #'format-postgres-interval)
 
-(defn- pg-interval [amount unit]
-  (with-database-type-info [::postgres-interval amount unit] "interval"))
+(defn- pg-interval
+  "The interval of `amount` `unit`s. `amount` is a number or a HoneySQL form that returns one."
+  [amount unit]
+  (if (number? amount)
+    (with-database-type-info [::postgres-interval amount unit] "interval")
+    (* (pg-interval 1 unit) amount)))
 
 (defn ->pg-timestamp
   "Cast to timestamp, preserving timestamptz if present."
@@ -601,7 +605,7 @@
   ;; Postgres doesn't support quarter in intervals (#20683)
   (cond
     (= unit :quarter)
-    (recur db-type hsql-form (clojure.core/* 3 amount) :month)
+    (recur db-type hsql-form (if (number? amount) (clojure.core/* 3 amount) (* 3 amount)) :month)
 
     ;; date + interval -> timestamp, so cast the expression back to date
     (is-of-type? hsql-form "date")

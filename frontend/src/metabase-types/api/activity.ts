@@ -9,6 +9,7 @@ export const ACTIVITY_MODELS = [
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "dashboard",
   "collection",
   "document",
@@ -55,6 +56,7 @@ export type RecentCollectionItem = BaseRecentItem & {
     | "card"
     | "dataset"
     | "metric"
+    | "product-analysis"
     | "document";
   can_write: boolean;
   database_id?: DatabaseId; // for models and questions

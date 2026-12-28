@@ -301,6 +301,20 @@
                 :order-by     [[:asc $name]]
                 :limit        3}))))))
 
+(deftest ^:parallel add-implicit-fields-for-chain-of-ctes-inside-join-test
+  (testing "Should add implicit `:fields` in a join that reads a chain of CTEs that it declares"
+    (let [venues (lib/query meta/metadata-provider (meta/table-metadata :venues))
+          chain  (reduce lib/wrap-as-cte venues ["a" "b"])
+          id     (comp first lib/returned-columns)
+          query  (lib/join venues (lib/join-clause chain [(lib/= (id venues) (id chain))]))]
+      (is (=? {:stages [{:joins [{:stages [{:fields [[:field {} "ID"]
+                                                     [:field {} "NAME"]
+                                                     [:field {} "CATEGORY_ID"]
+                                                     [:field {} "LATITUDE"]
+                                                     [:field {} "LONGITUDE"]
+                                                     [:field {} "PRICE"]]}]}]}]}
+              (add-implicit-clauses query))))))
+
 ;;; These are Libor's original notes about the code in the middleware that was needed to make this test pass. With
 ;;; various Lib and QP improvements this just works automatically, so I moved the notes here next to the test. -- Cam
 ;;;

@@ -40,7 +40,9 @@
                               :expression-aggregations true
                               :expression-literals     true
                               :native-pivot-tables     true
-                              :stage-ctes              true}]
+                              :stage-ctes              true
+                              ;; Druid SQL rejects a distinct `UNION`; `UNION ALL` works.
+                              :set-operations/union    false}]
   (defmethod driver/database-supports? [:druid-jdbc feature] [_driver _feature _db] supported?))
 
 (defn- checked-connect-string-part

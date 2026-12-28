@@ -8,6 +8,7 @@ import { Mode } from "../Mode";
 import { ArchivedMode } from "../modes/ArchivedMode";
 import { DefaultMode } from "../modes/DefaultMode";
 import { ListMode } from "../modes/ListMode";
+import { ProductAnalysisMode } from "../modes/ProductAnalysisMode";
 import type { QueryClickActionsMode } from "../types";
 
 import { getQueryMode } from "./modes";
@@ -25,6 +26,12 @@ describe("getQueryMode", () => {
 
   it("should return ListMode for a list question", () => {
     expect(getQueryMode(createQuestion({ display: "list" }))).toBe(ListMode);
+  });
+
+  it("should return ProductAnalysisMode for a product analysis", () => {
+    expect(getQueryMode(createQuestion({ type: "product-analysis" }))).toBe(
+      ProductAnalysisMode,
+    );
   });
 
   it("should return DefaultMode for other questions", () => {

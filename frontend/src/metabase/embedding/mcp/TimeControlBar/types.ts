@@ -1,7 +1,4 @@
-import type {
-  DatePickerUnit,
-  DatePickerValue,
-} from "metabase/querying/common/types";
+import type { DatePickerUnit, DatePickerValue } from "metabase/date-filters";
 import type * as Lib from "metabase-lib";
 import type { TemporalUnit } from "metabase-types/api";
 

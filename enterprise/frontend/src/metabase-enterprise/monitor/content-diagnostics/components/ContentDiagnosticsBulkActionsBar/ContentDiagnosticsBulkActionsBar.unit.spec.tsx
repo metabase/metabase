@@ -181,7 +181,7 @@ describe("ContentDiagnosticsBulkActionsBar", () => {
     expect(hasUndo(store, "Moved 1 item to the trash")).toBe(true);
   });
 
-  it.each(["model", "metric"] as const)(
+  it.each(["model", "metric", "product-analysis"] as const)(
     "tracks a trashed %s as its card subtype",
     async (cardType) => {
       setupCardEndpoints(createMockCard({ id: 1 }));

@@ -1,6 +1,7 @@
 import type { EditorState, SelectionRange } from "@codemirror/state";
 import { createSelector } from "@reduxjs/toolkit";
 import { shallowEqual } from "react-redux";
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { getEngineNativeType } from "metabase/databases/utils/engine";
@@ -46,19 +47,12 @@ export const getCardAutocompleteResultMeta = (
   collectionName: string | null,
 ) => {
   const collection = collectionName ?? t`Our analytics`;
-  if (type === "question") {
-    return t`Question in ${collection}`;
-  }
-
-  if (type === "model") {
-    return t`Model in ${collection}`;
-  }
-
-  if (type === "metric") {
-    return t`Metric in ${collection}`;
-  }
-
-  throw new Error(`Unknown question.type(): ${type}`);
+  return match(type)
+    .with("question", () => t`Question in ${collection}`)
+    .with("model", () => t`Model in ${collection}`)
+    .with("metric", () => t`Metric in ${collection}`)
+    .with("product-analysis", () => t`Product analysis in ${collection}`)
+    .exhaustive();
 };
 
 export type TagMatch = {

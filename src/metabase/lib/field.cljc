@@ -669,6 +669,7 @@
           (:source/table-defaults
            :source/card
            :source/previous-stage
+           :source/sequence
            :source/expressions
            :source/aggregations)      (cond-> query
                                         (contains? stage :fields) (include-field stage-number column))
@@ -740,6 +741,7 @@
           (:source/table-defaults
            :source/card
            :source/previous-stage
+           :source/sequence
            :source/expressions
            :source/implicitly-joinable) (exclude-field query stage-number column)
           :source/joins                 (remove-field-from-join query stage-number column)

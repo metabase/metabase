@@ -13,6 +13,7 @@ const MODEL_TYPE_DISPLAY_NAMES: Record<EnabledSearchModel, string> = {
   dataset: "Model",
   measure: "Measure",
   metric: "Metric",
+  "product-analysis": "Product analysis",
   table: "Table",
   "indexed-entity": "Indexed record",
   document: "Document",

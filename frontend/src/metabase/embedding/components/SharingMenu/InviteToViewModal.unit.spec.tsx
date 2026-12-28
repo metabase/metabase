@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import type { ComponentProps } from "react";
 
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -60,6 +61,9 @@ interface SetupOpts {
   groupsError?: boolean;
   accessGroupIdsError?: boolean;
   inviteTarget?: InviteTarget;
+  inviteTargetAccessCopy?: ComponentProps<
+    typeof InviteToViewModal
+  >["inviteTargetAccessCopy"];
 }
 
 const setup = ({
@@ -73,6 +77,7 @@ const setup = ({
   groupsError = false,
   accessGroupIdsError = false,
   inviteTarget = INVITE_TARGET,
+  inviteTargetAccessCopy,
 }: SetupOpts = {}) => {
   const onClose = jest.fn();
 
@@ -111,6 +116,7 @@ const setup = ({
       shareUrl={SHARE_URL}
       triggeredFrom="dashboard"
       inviteTarget={inviteTarget}
+      inviteTargetAccessCopy={inviteTargetAccessCopy}
       onClose={onClose}
     />,
     { storeInitialState: state },
@@ -260,6 +266,27 @@ describe("InviteToViewModal", () => {
       expect(
         await screen.findByText("Can view this question"),
       ).toBeInTheDocument();
+    });
+
+    it("labels the access section with the wording it's given", async () => {
+      setup({
+        inviteTarget: { type: "question", id: 7, name: "Weekly habit" },
+        inviteTargetAccessCopy: {
+          sectionLabel: "Can view this analysis",
+          warningMessage: "No group can view this analysis",
+        },
+      });
+
+      await userEvent.click(
+        await screen.findByRole("combobox", { name: "Groups" }),
+      );
+
+      expect(
+        await screen.findByText("Can view this analysis"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("Can view this question"),
+      ).not.toBeInTheDocument();
     });
 
     it("preselects All Users as a locked membership and leaves the rest to the admin", async () => {

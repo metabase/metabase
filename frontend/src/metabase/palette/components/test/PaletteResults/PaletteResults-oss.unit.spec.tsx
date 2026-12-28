@@ -282,6 +282,29 @@ describe("PaletteResults", () => {
     );
   });
 
+  it("should label a product analysis search result with its dashboard, not its collection", async () => {
+    setup({
+      query: "Weekly",
+      searchItems: [
+        createMockSearchResult({
+          id: 9,
+          model: "product-analysis",
+          name: "Weekly habit",
+          collection: createMockCollection({ name: "Shorebirds" }),
+          dashboard: {
+            id: 5,
+            name: "Orders in a dashboard",
+            moderation_status: null,
+          },
+        }),
+      ],
+    });
+
+    const option = await screen.findByRole("option", { name: "Weekly habit" });
+    expect(option).toHaveTextContent("Orders in a dashboard");
+    expect(option).not.toHaveTextContent("Shorebirds");
+  });
+
   it("should display collections that search results are from", async () => {
     setup({
       query: "ques",

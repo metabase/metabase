@@ -6,6 +6,7 @@ import type {
   CollectionItem,
   CreateCardFromCsvRequest,
   CreateCardRequest,
+  CreateProductAnalysisCardRequest,
   DashboardId,
   Dataset,
   FieldValue,
@@ -159,7 +160,10 @@ export const cardApi = Api.injectEndpoints({
         providesTags: (_response, _error, { paramId }) =>
           provideParameterValuesTags(paramId),
       }),
-      createCard: builder.mutation<Card, CreateCardRequest>({
+      createCard: builder.mutation<
+        Card,
+        CreateCardRequest | CreateProductAnalysisCardRequest
+      >({
         query: (body) => ({
           method: "POST",
           url: "/api/card",
@@ -334,6 +338,7 @@ export const cardApi = Api.injectEndpoints({
           invalidateTags(error, [
             listTag("public-card"),
             idTag("public-card", id),
+            idTag("card", id),
           ]),
       }),
       createCardPublicLink: builder.mutation<
@@ -346,8 +351,8 @@ export const cardApi = Api.injectEndpoints({
           method: "POST",
           url: `/api/card/${id}/public_link`,
         }),
-        invalidatesTags: (_, error) =>
-          invalidateTags(error, [listTag("public-card")]),
+        invalidatesTags: (_, error, { id }) =>
+          invalidateTags(error, [listTag("public-card"), idTag("card", id)]),
       }),
       updateCardEnableEmbedding: updateCardPropertiesMutation<
         "enable_embedding" | "embedding_type"

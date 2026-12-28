@@ -452,6 +452,107 @@ describe("ActionMenu", () => {
     });
   });
 
+  describe("product analyses", () => {
+    const ANALYSIS_ID = 7;
+
+    const createAnalysisItem = (opts?: Partial<CollectionItem>) =>
+      createMockCollectionItem({
+        id: ANALYSIS_ID,
+        name: "Weekly habit",
+        model: "product-analysis",
+        can_write: true,
+        ...opts,
+      });
+
+    const getCardRequestBodies = (method: "PUT" | "DELETE"): unknown[] =>
+      fetchMock.callHistory
+        .calls(`path:/api/card/${ANALYSIS_ID}`, { method })
+        .map((call): unknown =>
+          call.options.body ? JSON.parse(String(call.options.body)) : null,
+        );
+
+    it("bookmarks an analysis as a card", async () => {
+      const { createBookmark } = setup({
+        item: createAnalysisItem(),
+        withBookmarks: true,
+      });
+
+      await userEvent.click(getIcon("ellipsis"));
+      await userEvent.click(await screen.findByText("Bookmark"));
+
+      expect(createBookmark).toHaveBeenCalledWith({
+        id: ANALYSIS_ID,
+        type: "card",
+      });
+    });
+
+    it("pins an analysis", async () => {
+      fetchMock.put(`path:/api/card/${ANALYSIS_ID}`, {});
+      setup({ item: createAnalysisItem({ collection_position: null }) });
+
+      await userEvent.click(getIcon("ellipsis"));
+      await userEvent.click(await screen.findByText("Pin this"));
+
+      await waitFor(() =>
+        expect(getCardRequestBodies("PUT")).toEqual([
+          expect.objectContaining({ collection_position: 1 }),
+        ]),
+      );
+    });
+
+    it("moves an analysis to the trash", async () => {
+      fetchMock.put(`path:/api/card/${ANALYSIS_ID}`, {});
+      setup({ item: createAnalysisItem() });
+
+      await userEvent.click(getIcon("ellipsis"));
+      await userEvent.click(await screen.findByText("Move to trash"));
+
+      await waitFor(() =>
+        expect(getCardRequestBodies("PUT")).toEqual([
+          expect.objectContaining({ archived: true }),
+        ]),
+      );
+    });
+
+    it("restores a trashed analysis", async () => {
+      fetchMock.put(`path:/api/card/${ANALYSIS_ID}`, {
+        id: ANALYSIS_ID,
+        name: "Weekly habit",
+        archived: false,
+        collection: null,
+      });
+      setup({
+        item: createAnalysisItem({ archived: true, can_restore: true }),
+      });
+
+      await userEvent.click(getIcon("ellipsis"));
+      await userEvent.click(await screen.findByText("Restore"));
+
+      await waitFor(() =>
+        expect(getCardRequestBodies("PUT")).toEqual([
+          expect.objectContaining({ archived: false }),
+        ]),
+      );
+    });
+
+    it("permanently deletes a trashed analysis", async () => {
+      fetchMock.delete(`path:/api/card/${ANALYSIS_ID}`, 204);
+      setup({
+        item: createAnalysisItem({ archived: true, can_delete: true }),
+      });
+
+      await userEvent.click(getIcon("ellipsis"));
+      await userEvent.click(await screen.findByText("Delete permanently"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Delete permanently" }),
+      );
+
+      await waitFor(() =>
+        expect(getCardRequestBodies("DELETE")).toHaveLength(1),
+      );
+    });
+  });
+
   describe("tables", () => {
     it("should not allow actions on a table", () => {
       const item = createMockCollectionItem({

@@ -76,6 +76,7 @@ export type PreemptiveCachingSwitchProps = {
 export interface MetricCachingModalProps {
   cardId: CardId;
   cardName: string;
+  targetModel?: Extract<CacheableModel, "metric" | "product-analysis">;
   onClose: () => void;
 }
 
@@ -126,6 +127,7 @@ export const strategies = {
           return t`Each question will use its own policy or the database policy`;
         case "question":
         case "metric":
+        case "product-analysis":
           return t`Use the database or dashboard policy`;
         default:
           return undefined;

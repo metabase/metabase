@@ -67,6 +67,7 @@
    [metabase.api.common :as api]
    [metabase.driver :as driver]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.walk :as lib.walk]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
@@ -188,32 +189,24 @@
         rewritten (ws.table-remapping/rewrite-sql driver sql remappings)]
     (assoc compiled-map :query rewritten)))
 
-(defn- rewrite-stages
-  "Recursively walk an MBQL 5 query's `:stages` and rewrite the `:native` SQL on every native
-   stage, descending into each join's own `:stages` as well.
-
-   The stage's `:native` is the **source of truth** for native-origin SQL.
-   `[[metabase.query-processor.execute/run]]` hands a native-only query to the driver
-   immediately before driver dispatch: as it is for drivers that support
-   `:mbql-5-native-query-execution`, or converted with `[[lib/->legacy-native-query]]` otherwise,
-   which rebuilds the legacy top-level `:native` from `(get-in query [:stages -1 :native])`.
-   Either way, patching the stage is what reaches the driver."
+(defn- rewrite-native-in-stages
+  "Rewrite each stage's `:native` SQL (for native stages)."
   [driver stages remappings]
   (mapv (fn [stage]
           (cond-> stage
             (and (= :mbql.stage/native (:lib/type stage))
                  (string? (:native stage)))
-            (update :native #(ws.table-remapping/rewrite-sql driver % remappings))
-
-            (seq (:joins stage))
-            (update :joins
-                    (fn [joins]
-                      (mapv (fn [join]
-                              (cond-> join
-                                (seq (:stages join))
-                                (update :stages #(rewrite-stages driver % remappings))))
-                            joins)))))
+            (update :native #(ws.table-remapping/rewrite-sql driver % remappings))))
         stages))
+
+(defn- rewrite-query-like
+  "Rewrite `:native` SQL on every native stage of `query-like` (see [[lib.walk/walk-query-likes]])."
+  [driver query-like remappings]
+  (lib.walk/walk-query-likes
+   query-like
+   (fn [q _path]
+     (when (seq (:stages q))
+       (update q :stages #(rewrite-native-in-stages driver % remappings))))))
 
 (defenterprise apply-workspace-sql-remapping
   "**Phase 2 — execute (post-compilation).** The authoritative SQL rewriter and the security
@@ -300,24 +293,28 @@
       (let [remappings (ws.remapping/remappings-for-db database)]
         (if (empty? remappings)
           (qp query rff)
-          (let [driver  driver/*driver*
-                rewrite #(rewrite-compiled-map driver % remappings)
-                query   (cond-> query
-                          ;; Stage `:native` is the source of truth for native-origin
-                          ;; SQL. `qp.execute/run` hands the native stage to the driver
-                          ;; (as is, or converted to legacy `:native`), so this is the
-                          ;; patch that actually reaches the warehouse.
-                          (:lib/type query)
-                          (update :stages #(rewrite-stages driver % remappings))
+          (let [driver     driver/*driver*
+                rewrite    #(rewrite-compiled-map driver % remappings)
+                rewrite-ql #(rewrite-query-like driver % remappings)
+                query      (cond-> query
+                             ;; Stage `:native` is the source of truth for native-origin
+                             ;; SQL. `qp.execute/run` hands the native stage to the driver
+                             ;; (as is, or converted to legacy `:native`), so this is the
+                             ;; patch that actually reaches the warehouse. `rewrite-query-like`
+                             ;; descends into CTE bodies and set-operation branches too, and
+                             ;; guards each container on presence so a set-operation outer
+                             ;; doesn't end up with an empty `:stages []`.
+                             (:lib/type query)
+                             rewrite-ql
 
-                          ;; `:qp/compiled` is a compile-time snapshot, not re-derived
-                          ;; at execute time. Read by `add-native-form-to-result-metadata`
-                          ;; for the user-facing `:native_form`, and by `qp.execute/run`
-                          ;; to build what the driver executes when the stage isn't
-                          ;; native (MBQL-origin).
-                          (:qp/compiled query)
-                          (update :qp/compiled rewrite)
+                             ;; `:qp/compiled` is a compile-time snapshot, not re-derived
+                             ;; at execute time. Read by `add-native-form-to-result-metadata`
+                             ;; for the user-facing `:native_form`, and by `qp.execute/run`
+                             ;; to build what the driver executes when the stage isn't
+                             ;; native (MBQL-origin).
+                             (:qp/compiled query)
+                             (update :qp/compiled rewrite)
 
-                          (:qp/compiled-inline query)
-                          (update :qp/compiled-inline rewrite))]
+                             (:qp/compiled-inline query)
+                             (update :qp/compiled-inline rewrite))]
             (qp query rff)))))))

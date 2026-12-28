@@ -163,6 +163,7 @@ interface DashCardVisualizationProps {
     settings: VisualizationSettings,
   ) => void;
   onChangeCardAndRun: DashCardOnChangeCardAndRunHandler | null;
+  showClickActionsPopover?: boolean;
   showClickBehaviorSidebar: (dashCardId: DashCardId | null) => void;
   onTogglePreviewing: () => void;
 
@@ -194,6 +195,7 @@ export function DashCardVisualization({
   isEditingDashCardClickBehavior,
   isMobile = false,
   onChangeCardAndRun,
+  showClickActionsPopover,
   onTogglePreviewing,
   showClickBehaviorSidebar,
   onUpdateVisualizationSettings,
@@ -716,6 +718,7 @@ export function DashCardVisualization({
           onChangeCardAndRun={
             onChangeCardAndRun ? handleChangeCardAndRun : null
           }
+          showClickActionsPopover={showClickActionsPopover}
           onChangeLocation={onChangeLocation}
           renderLoadingView={renderLoadingView}
           titleMenuItems={titleMenuItems}

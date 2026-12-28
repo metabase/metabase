@@ -16,11 +16,13 @@
    [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
+   [metabase.lib.set-operation :as lib.set-operation]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
@@ -39,7 +41,9 @@
 
 (defmethod lib.metadata.calculation/returned-columns-method :mbql/query
   [query stage-number a-query options]
-  (lib.metadata.calculation/returned-columns query stage-number (lib.util/query-stage a-query stage-number) options))
+  (if (lib.set-operation/set-operation? a-query)
+    (lib.set-operation/returned-columns a-query)
+    (lib.metadata.calculation/returned-columns query stage-number (lib.util/query-stage a-query stage-number) options)))
 
 (defmethod lib.metadata.calculation/display-name-method :mbql/query
   [query stage-number x style]
@@ -166,6 +170,21 @@
          (when database-id
            {:database database-id}))
         (lib.normalize/normalize ::lib.schema/query))))
+
+(mu/defn sequence-query :- ::lib.schema/query
+  "A query of the integers 0, 1, ..., `row-count` - 1, in one integer column named `column-name`, or `n`. The rows
+  come in no particular order. Only a database with the `:row-generators` feature can run it."
+  ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+    row-count             :- pos-int?]
+   (sequence-query metadata-providerable row-count nil))
+
+  ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+    row-count             :- pos-int?
+    {:keys [column-name]} :- [:maybe [:map [:column-name {:optional true} ::lib.schema.common/non-blank-string]]]]
+   (query-with-stages metadata-providerable
+                      [{:lib/type        :mbql.stage/mbql
+                        :source-sequence (-> {:count row-count}
+                                             (m/assoc-some :column-name column-name))}])))
 
 (defn- query-from-legacy-query
   [metadata-providerable legacy-query]
