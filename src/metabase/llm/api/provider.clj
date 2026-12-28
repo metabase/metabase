@@ -136,7 +136,8 @@
    :usable     (llm.provider/config-complete? type config)
    :env_vars   (vec env-vars)
    :env_fields (mapv name (sort env-fields))
-   :config     (u/update-if-exists (or (:config (llm.provider/redact conn)) {})
+   ;; a hand-written connection can hold a boolean where the API stores a string
+   :config     (u/update-if-exists (update-vals (:config (llm.provider/redact conn)) #(some-> % str))
                                    :probed-model #(llm.provider/current-model type %))})
 
 ;;; ------------------------------------------------ Model listing -------------------------------------------------
@@ -281,7 +282,8 @@
   Google's authentication method blanks the credential the other method used — and a blank left in the stored config
   would read as present to everything that checks with `some?` rather than `non-blank`."
   [config]
-  (into {} (remove (fn [[_ v]] (str/blank? v))) config))
+  ;; a hand-written connection can hold a boolean
+  (into {} (remove (fn [[_ v]] (str/blank? (str v)))) config))
 
 (defn- verify-credentials!
   "Confirm `config` can actually reach `conn`'s provider before anything is persisted, by listing its models — and,
