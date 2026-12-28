@@ -16,28 +16,15 @@ import {
 import { PluginMessages } from "./plugin-messages";
 import { PluginNodes } from "./plugin-nodes";
 
-// A custom visualization is a chart: it never needs the `message` events that
-// the host page receives. On the window it gets its own instead, from
-// `PluginMessages`.
+// A chart never needs the `message` events that the host page receives.
 const CUSTOM_VIZ_BLOCKED_EVENT_TYPES: ReadonlySet<string> = new Set([
   ...GLOBAL_BLOCKED_EVENT_TYPES,
   "message",
 ]);
 
 /**
- * Custom-viz Near Membrane distortion callback.
- *
- * Composes, in the order the callback tries them:
- *   1. Custom-viz-only DOM scoping (`getSafeSandboxDomNode`,
- *      `activeElementDistortion`) keyed on `data-plugin-sandbox=<pluginId>`.
- *   2. The block on global event listeners: the shared event types, and
- *      `message`. On the window, `PluginMessages` stands in for `message`.
- *   3. The shared sandbox callback from `utils/scripts-sandbox`, which blocks
- *      network egress, sanitizes DOM mutations, and blocks dangerous element
- *      creates and the handler properties of the shared event types.
- *   4. The record of the plugin's own nodes, so that a node that is off the page
- *      is real only when the plugin made it, and the plugin can't move the host's
- *      nodes into its own.
+ * Custom-viz Near Membrane distortion callback: the shared sandbox rules, and
+ * the ones that keep a plugin away from the host's nodes and messages.
  */
 export function makeDistortionCallback(pluginId: CustomVizPluginId) {
   const sharedDistortion = makeSandboxDistortionCallback(`plugin ${pluginId}`);

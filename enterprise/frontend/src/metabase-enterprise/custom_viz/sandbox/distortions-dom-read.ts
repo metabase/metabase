@@ -13,21 +13,19 @@ const NODE_TYPE_GETTER = getter(Node.prototype, "nodeType");
 // DOM scoping is custom-viz-specific: each custom-viz plugin renders inside
 // its own `<div data-plugin-sandbox="<id>">…</div>` container, and every Node
 // on the page that crosses the membrane, except `document`, is filtered against
-// that selector. Nodes inside the
-// plugin's container pass through real; nodes outside (sibling cards, the
-// dashboard's chrome, anywhere in the host DOM) are replaced with detached
-// decoys of the same kind so the plugin can't read or mutate host UI.
+// that selector. Nodes inside the plugin's container pass through real; nodes
+// outside (sibling cards, the dashboard's chrome, anywhere in the host DOM) are
+// replaced with detached decoys of the same kind so the plugin can't read or
+// mutate host UI.
 //
 // Why this filters on Node, not just Element:
 //
-// `document` itself passes through real, so `createTreeWalker(document, …)`,
-// `createNodeIterator(document, …)`, `MutationObserver.observe(document, …)`,
-// and `Range.setStart(document, 0)` can start from it. Each node that the
-// plugin reaches through them is filtered on its own. An Element-only filter
-// would hand over the host's Text and Comment nodes unreplaced.
+// `document` itself passes through real, so a plugin can walk the whole page
+// from it. An Element-only filter would hand over the host's Text and Comment
+// nodes unreplaced.
 //
-// A node that is off the page is real only when the plugin made it: the host's
-// nodes can be off the page too.
+// The host's nodes can be off the page too, so a node there is real only when
+// it belongs to the plugin.
 
 const PLUGIN_SANDBOX_ATTR = "data-plugin-sandbox";
 

@@ -22,9 +22,9 @@ const ON_MESSAGE_SETTERS = new Set<unknown>(
 );
 
 /**
- * Stands in for the `message` events of the window. Common libraries post
- * messages to their own window to run code later. The plugin gets the messages
- * that it posts itself, and never the ones that the host page receives.
+ * Common libraries post messages to their own window to run code later. The
+ * plugin gets the messages that it posts itself, and never the ones that the
+ * host page receives.
  */
 export class PluginMessages {
   private readonly target = new EventTarget();
@@ -32,7 +32,8 @@ export class PluginMessages {
   private onmessage: EventListener | null = null;
 
   constructor() {
-    // one listener for the handler, as the same function can also be a listener
+    // an `EventTarget` drops a listener that is added twice, but in the browser a
+    // function that is both the handler and a listener runs twice
     this.target.addEventListener("message", (event) =>
       this.onmessage?.call(window, event),
     );
@@ -47,7 +48,7 @@ export class PluginMessages {
 
   /**
    * Returns the function that the plugin gets instead of `native`, or
-   * `undefined` when `native` has nothing to do with messages of the window.
+   * `undefined` when this class doesn't replace it.
    */
   distort(native: object): object | undefined {
     if (native === POST_MESSAGE) {

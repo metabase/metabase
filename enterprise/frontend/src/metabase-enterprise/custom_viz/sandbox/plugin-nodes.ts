@@ -5,19 +5,15 @@ type NativeFunction = (...args: unknown[]) => unknown;
 const PARENT_NODE_GETTER = getter(Node.prototype, "parentNode");
 const IS_CONNECTED_GETTER = getter(Node.prototype, "isConnected");
 
-/**
- * Reads the parent with the browser's own function. A custom element has the
- * plugin's class as its prototype, so `node.parentNode` can run the plugin's
- * code.
- */
+/** On a custom element, `node.parentNode` can run the plugin's code. */
 export function getParentNode(node: Node): Node | null {
   const parent = PARENT_NODE_GETTER?.call(node);
   return parent instanceof Node ? parent : null;
 }
 
-// Every way to get a node that is not inside another node yet, apart from the
-// ones that the sandbox blocks. Nodes made inside one of the plugin's nodes need
-// no entry.
+// If a way to make a node is missing here, the plugin gets an empty replacement
+// for its own node. What the sandbox blocks, and nodes made inside one of the
+// plugin's nodes, need no entry.
 const NODE_CREATORS = new Set<unknown>([
   Document.prototype.createElement,
   Document.prototype.createElementNS,
@@ -39,8 +35,8 @@ const NODE_CREATORS = new Set<unknown>([
   Image,
   Option,
   Text,
-  // `HTMLElement` and the others that the class of a custom element extends: they
-  // return the element before `createElement` or `new` does
+  // the class of a custom element extends one of these, and its constructor gets
+  // the element before anything else returns it
   ...Object.getOwnPropertyNames(window)
     .filter((name) => /^HTML\w*Element$/.test(name))
     .map((name): unknown => Reflect.get(window, name)),
@@ -84,9 +80,7 @@ export class PluginNodes {
     return NODE_CREATORS.has(native) ? this.trackResult(distorted) : distorted;
   }
 
-  // `Range.surroundContents` moves what the range selects into the given node.
-  // With a range over the page, that would put the host's nodes inside one of the
-  // plugin's.
+  // A range over the page would move the host's nodes into one of the plugin's.
   private guardSurroundContents() {
     const isPluginNode = (node: Node) => this.has(node);
 
@@ -120,7 +114,8 @@ export class PluginNodes {
     });
   }
 
-  // The plugin gets the real document, and can make a range over the whole page
+  // The plugin can read every node it owns, so owning a copy of the host's page
+  // would leak the page to it.
   private isFromHost(creator: object, source: unknown) {
     return (
       (creator === Node.prototype.cloneNode && source === document) ||
