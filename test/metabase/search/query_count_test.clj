@@ -25,12 +25,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
-(use-fixtures :once
-  (fixtures/initialize :db :test-users :test-users-personal-collections)
-  ;; The first call of `(mt/id)` creates the `test-data` Database and caches its id, so make that call before any test.
-  ;; Otherwise the first call happens inside a test's `with-model-cleanup`, which deletes every Database created in it.
-  ;; That delete is raw SQL, which does not reset the cache, so later tests would get the id of a deleted Database.
-  (fn [thunk] (mt/id) (thunk)))
+(use-fixtures :once (fixtures/initialize :db :test-users :test-users-personal-collections))
 
 (use-fixtures :each (fn [thunk] (binding [search.ingestion/*force-sync* true]
                                   (search.tu/with-appdb-search-if-available-otherwise-legacy (thunk)))))
