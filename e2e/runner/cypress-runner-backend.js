@@ -27,6 +27,49 @@ function getJvmOptsFromDepsEdn(alias = "e2e") {
   return jvmOpts.join(" ");
 }
 
+/**
+ * Starts Metabase so that .github/scripts/e2e-crac.sh can save the process as an image: it does so once it reads a line
+ * from the named pipe `stdin` in `dir`. The app DB is in memory, and thus part of the image.
+ */
+function spawnForCheckpoint(jarPath, dir) {
+  const output = fs.openSync(path.join(dir, "original.log"), "a");
+  const backend = spawn(
+    "bash",
+    [
+      "-c",
+      // Opened for reading and writing, since opening it only for reading waits for a writer.
+      '"$@" 0<>"$METABASE_CRAC_DIR/stdin"; echo $? > "$METABASE_CRAC_DIR/exit-code"',
+      "bash",
+      "java",
+      `-XX:CRaCCheckpointTo=${path.join(dir, "image")}`,
+      // The default for a runner with 16 GB, which today's jobs use. An image cannot be restored with another size.
+      "-Xmx4g",
+      "--add-opens",
+      "java.desktop/sun.font=ALL-UNNAMED",
+      // the uberjar's manifest has this one, but only `-jar` reads it
+      "--add-opens",
+      "java.base/java.nio=ALL-UNNAMED",
+      "-cp",
+      `${jarPath}${path.delimiter}.github/crac/src`,
+      "clojure.main",
+      "-m",
+      "metabase-crac.launcher",
+    ],
+    {
+      env: {
+        ...process.env,
+        MB_DB_IN_MEMORY: "true",
+        // The launcher goes on only when Metabase's own main function returns.
+        MB_JETTY_JOIN: "false",
+      },
+      stdio: ["ignore", output, output],
+      detached: true,
+    },
+  );
+  fs.writeFileSync(path.join(dir, "pid"), String(backend.pid));
+  return backend;
+}
+
 // Ensure that the only two required env vars have values
 process.env.MB_DB_FILE = process.env.MB_DB_FILE || tempDbPath;
 process.env.MB_JETTY_PORT = process.env.MB_JETTY_PORT || 4000;
@@ -73,11 +116,13 @@ const CypressBackend = {
     }
     if (!this.server.process) {
       process.env.JDK_JAVA_OPTIONS = getJvmOptsFromDepsEdn();
-      this.server.process = spawn("java", ["-jar", jarPath], {
-        env: process.env,
-        stdio: process.env.CI ? "ignore" : "inherit",
-        detached: true,
-      });
+      this.server.process = process.env.METABASE_CRAC_DIR
+        ? spawnForCheckpoint(jarPath, process.env.METABASE_CRAC_DIR)
+        : spawn("java", ["-jar", jarPath], {
+            env: process.env,
+            stdio: process.env.CI ? "ignore" : "inherit",
+            detached: true,
+          });
       await waitUntilReady(this.server);
       if (process.env.CI) {
         this.server.process.unref(); // detach console

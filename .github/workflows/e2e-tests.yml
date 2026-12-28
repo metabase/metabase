@@ -161,7 +161,7 @@ jobs:
     # with it. Each shard waits briefly for the snapshots artifact and generates the snapshots itself
     # when it is not ready (or e2e-snapshots failed). The matrix builder must succeed, because the
     # strategy below cannot parse a matrix it never produced.
-    needs: e2e-matrix-builder
+    needs: [gate, e2e-matrix-builder]
     if: ${{ !cancelled() && needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.hasTests == 'true' }}
     strategy:
       fail-fast: false
@@ -176,6 +176,8 @@ jobs:
       total_chunks: ${{ fromJson(needs.e2e-matrix-builder.outputs.regularChunks) }}
       split_index: ${{ strategy.job-index }}
       tags: ${{ matrix.tags }}
+      # The first shard, which always has auto-split specs. mb-3nt.10 converts the others.
+      crac: ${{ needs.gate.outputs.crac == 'true' && strategy.job-index == 0 }}
       runner: ${{ matrix.runner }}
 
   collect-timings:
