@@ -1909,7 +1909,7 @@
 
 (deftest ^:parallel rewrite-order-by-compares-options-test
   (let [orders      (fn [column opts] ["field" opts ["Sample" "PUBLIC" "ORDERS" column]])
-        distinct-of (fn [unit] ["distinct" {} (orders "CREATED_AT" {"temporal-unit" unit})])
+        distinct-of (fn [unit] ["distinct" {} (orders "CREATED_AT" (if unit {"temporal-unit" unit} {}))])
         max-via     (fn [fk] ["max" {} ["field"
                                         (if fk {"source-field" ["Sample" "PUBLIC" "ORDERS" fk]} {})
                                         ["Sample" "PUBLIC" "PEOPLE" "AGE"]]])
@@ -1932,6 +1932,12 @@
       (is (= 0 (sorted-by [(max-via "OWNER_ID")] (max-via nil))))
       (is (= 0 (sorted-by [(max-via nil)] (max-via "OWNER_ID"))))
       (is (nil? (sorted-by [(max-via "OWNER_ID") (max-via "REVIEWER_ID")] (max-via nil)))))
+    (testing "a sort that leaves out the unit still matches, unless two aggregations fit"
+      (is (= 0 (sorted-by [(distinct-of "month")] (distinct-of nil))))
+      (is (= 1 (sorted-by [(distinct-of "month") (distinct-of nil)] (distinct-of nil))))
+      (is (nil? (sorted-by [(distinct-of "month") (distinct-of "day-of-week")] (distinct-of nil)))))
+    (testing "a sort by a unit that the aggregation does not have stays inline"
+      (is (nil? (sorted-by [(distinct-of nil)] (distinct-of "month")))))
     (testing "names and types do not count"
       (is (= 0 (sorted-by [["sum" {"name" "revenue", "display-name" "Revenue"} (orders "TOTAL" {"base-type" "type/Float"})]]
                           ["sum" {} (orders "TOTAL" {})]))))

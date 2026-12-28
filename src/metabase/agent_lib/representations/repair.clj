@@ -1693,23 +1693,25 @@
   [form]
   (perf/postwalk #(cond-> % (map? %) (as-> opts (apply dissoc opts bookkeeping-options))) form))
 
-(defn- same-except-missing-joins?
-  "Whether `x` and `y` are equal, where one of [[join-options]] that only one side has is not a difference."
-  [x y]
+(defn- same-except-omissions?
+  "Whether `sort-form` equals `agg-form`, apart from options that the LLM may leave out: one of [[join-options]] on
+  either side, or `temporal-unit` in the sort."
+  [sort-form agg-form]
   (cond
-    (and (map? x) (map? y))
+    (and (map? sort-form) (map? agg-form))
     (every? (fn [k]
-              (if (and (contains? x k) (contains? y k))
-                (same-except-missing-joins? (get x k) (get y k))
-                (contains? join-options k)))
-            (into (set (keys x)) (keys y)))
+              (if (and (contains? sort-form k) (contains? agg-form k))
+                (same-except-omissions? (get sort-form k) (get agg-form k))
+                (or (contains? join-options k)
+                    (and (= k "temporal-unit") (contains? agg-form k)))))
+            (into (set (keys sort-form)) (keys agg-form)))
 
-    (and (sequential? x) (sequential? y))
-    (and (= (count x) (count y))
-         (every? true? (map same-except-missing-joins? x y)))
+    (and (sequential? sort-form) (sequential? agg-form))
+    (and (= (count sort-form) (count agg-form))
+         (every? true? (map same-except-omissions? sort-form agg-form)))
 
     :else
-    (= x y)))
+    (= sort-form agg-form)))
 
 (defn- matching-aggregation-index
   "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear."
@@ -1718,7 +1720,7 @@
         candidates (map-indexed (fn [i agg] [i (without-bookkeeping agg)]) aggs)
         exact      (filter #(= target (second %)) candidates)
         matches    (or (not-empty exact)
-                       (filter #(same-except-missing-joins? target (second %)) candidates))]
+                       (filter #(same-except-omissions? target (second %)) candidates))]
     ;; Equal aggregations have equal values, so any of them will do.
     (when (= 1 (count (distinct (map second matches))))
       (ffirst matches))))
