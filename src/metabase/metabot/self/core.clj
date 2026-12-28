@@ -440,8 +440,8 @@
 (defn- decode-tool-input
   "Decode `raw`, the JSON that a model wrote as a tool's arguments. When the JSON of a notebook `query` lacks one closing
   bracket, and it is certain where that goes, it is decoded with the bracket added (see
-  [[json-repair/add-missing-bracket]]). Throws for any other malformed JSON."
-  [raw]
+  [[json-repair/add-missing-bracket]]). Throws for any other malformed JSON. `tool-call-id` is for the log."
+  [raw tool-call-id]
   (try
     (json/decode raw)
     (catch Exception e
@@ -449,7 +449,9 @@
       ;; call, and it can make the same mistake again.
       (if-let [repaired (json-repair/add-missing-bracket raw)]
         (u/prog1 (json/decode repaired)
-          (log/info "Added a missing closing bracket to tool arguments" {:raw-len (count raw)}))
+          (log/info "Added a missing closing bracket to tool arguments"
+                    {:tool-call-id tool-call-id
+                     :raw-len      (count raw)}))
         (throw e)))))
 
 (defn- parse-tool-arguments
@@ -462,19 +464,20 @@
   `{::non-object-arguments decoded}` for valid JSON that isn't an object, e.g. `[\"orders\"]`. The keys are
   namespaced so they don't clash with a tool's argument names."
   [chunks]
-  (let [raw (->> (map :inputTextDelta chunks)
-                 (str/join ""))]
+  (let [raw          (->> (map :inputTextDelta chunks)
+                          (str/join ""))
+        tool-call-id (:toolCallId (first chunks))]
     (try
       ;; Keywordize only the top-level argument names. Nested objects are data the model wrote and stay string-keyed
       ;; JSON. The executor and title-fn keywordize the full arguments themselves.
-      (let [arguments (decode-tool-input raw)]
+      (let [arguments (decode-tool-input raw tool-call-id)]
         (cond
           (map? arguments) (update-keys arguments keyword)
           (nil? arguments) nil
           :else            {::non-object-arguments arguments}))
       (catch Exception e
         (log/debug "Failed to parse tool arguments as JSON, passing raw string"
-                   {:tool-call-id (:toolCallId (first chunks))
+                   {:tool-call-id tool-call-id
                     :error        (.getMessage e)
                     :raw-len      (count raw)})
         ;; Return a sentinel map so the model gets a repair message from [[reject-unparsed-arguments!]]
