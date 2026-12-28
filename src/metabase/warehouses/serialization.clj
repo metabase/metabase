@@ -27,10 +27,12 @@
   (mapv (constantly false) values))
 
 (def ^:private instance-local-settings
-  "Database-local settings that hold names in this instance's warehouse, not content: an export leaves them out, and an
+  "Database-local settings that are about this instance's warehouse, not content: an export leaves them out, and an
   import keeps the values of the database it updates. A copied workspace schema would point the target's transforms
   at another schema while its remap rows still point at the old one."
-  [:database-workspace-schema])
+  [:database-workspace-schema
+   :database-transform-table-remapping-enabled
+   :database-transform-table-remapping-schema])
 
 (defn- export-settings
   "Exports the `:settings` of Databases without [[instance-local-settings]]."
@@ -46,7 +48,8 @@
             (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)
                   target   (name->target db-name)
                   kept     (when (map? target) (select-keys target instance-local-settings))]
-              (if (map? settings)
+              ;; nil when the exported Database had only instance-local settings
+              (if (or (map? settings) (nil? settings))
                 (not-empty (merge (apply dissoc settings instance-local-settings) kept))
                 settings)))
           entities values)))
