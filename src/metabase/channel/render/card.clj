@@ -170,6 +170,7 @@
            :progress
            :sankey
            :treemap
+           :cohort
            :scalar
            :pie
            :scatter

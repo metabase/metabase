@@ -310,6 +310,18 @@
                                                     :rows [["apple" "fuji" 3]
                                                            ["banana" "cavendish" 4]]})))))
 
+(deftest ^:parallel detect-pulse-chart-type-cohort-test
+  (testing "A cohort table is drawn by static viz, not as a plain table of its long-form rows."
+    (is (= :javascript_visualization
+           (channel.render/detect-pulse-chart-type {:display :cohort}
+                                                   nil
+                                                   {:cols [{:base_type :type/DateTime}
+                                                           {:base_type :type/Integer}
+                                                           {:base_type :type/Integer}
+                                                           {:base_type :type/Integer}]
+                                                    :rows [["2026-01-04T00:00:00Z" 0 400 400]
+                                                           ["2026-01-04T00:00:00Z" 1 400 250]]})))))
+
 (deftest ^:parallel detect-pulse-chart-type-test-9
   (testing "Dashboard Cards can return `:multiple`."
     (is (= :javascript_visualization

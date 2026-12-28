@@ -1,6 +1,7 @@
 import { AREA_CHART_DEFINITION } from "metabase/visualizations/visualizations/AreaChart/definition";
 import { BAR_CHART_DEFINITION } from "metabase/visualizations/visualizations/BarChart/definition";
 import { BOXPLOT_CHART_DEFINITION } from "metabase/visualizations/visualizations/BoxPlot/definition";
+import { COHORT_TABLE_DEFINITION } from "metabase/visualizations/visualizations/CohortTable/definition";
 import { COMBO_CHART_DEFINITION } from "metabase/visualizations/visualizations/ComboChart/definition";
 import { FUNNEL_CHART_DEFINITION } from "metabase/visualizations/visualizations/Funnel/definition";
 import { LINE_CHART_DEFINITION } from "metabase/visualizations/visualizations/LineChart/definition";
@@ -34,6 +35,7 @@ const STATIC_CHART_DEFINITIONS = [
   ROW_CHART_DEFINITION,
   PROGRESS_CHART_DEFINITION,
   TREEMAP_CHART_DEFINITION,
+  COHORT_TABLE_DEFINITION,
 ];
 
 export const registerStaticVisualizations = () => {
