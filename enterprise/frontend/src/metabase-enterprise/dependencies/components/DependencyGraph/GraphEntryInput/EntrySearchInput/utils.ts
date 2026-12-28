@@ -108,13 +108,21 @@ function getSearchErrorOption(searchError: unknown): EntrySelectOption {
   };
 }
 
-export function getSelectOptions(
-  searchResults: SearchResult[],
-  searchError: unknown,
-  recentItems: RecentItem[],
-  searchModels: SearchModel[],
-  isSearchEnabled: boolean,
-): EntrySelectOption[] {
+type SelectOptionsOpts = {
+  searchResults: SearchResult[];
+  searchError: unknown;
+  recentItems: RecentItem[];
+  searchModels: SearchModel[];
+  isSearchEnabled: boolean;
+};
+
+export function getSelectOptions({
+  searchResults,
+  searchError,
+  recentItems,
+  searchModels,
+  isSearchEnabled,
+}: SelectOptionsOpts): EntrySelectOption[] {
   if (!isSearchEnabled) {
     return [...getRecentOptions(recentItems, searchModels), getBrowseOption()];
   }

@@ -10,12 +10,12 @@ import {
   useListDatabaseSchemaTablesQuery,
   useListDatabaseSchemasQuery,
   useListDatabasesQuery,
-  useSearchQuery,
 } from "metabase/api";
 import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { getCollectionItemsOptions } from "metabase/common/components/Pickers/utils";
 import { VirtualizedList } from "metabase/common/components/VirtualizedList";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
+import { useSettledSearch } from "metabase/common/hooks/use-settled-search";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import type { LibrarySubCollectionType } from "metabase/plugins/oss/library";
 import { useSelector } from "metabase/redux";
@@ -536,18 +536,14 @@ function SearchItemList({ query: externalQuery }: { query: string }) {
     data: searchResponse,
     error,
     isFetching,
-  } = useSearchQuery(searchQueryArgs);
+  } = useSettledSearch(searchQueryArgs);
 
   const isSearching =
     isFetching || (!hasCachedResults && query !== debouncedQuery);
 
   const searchResults: MiniPickerPickableItem[] = useMemo(() => {
-    // After a failed search, `data` still holds the results of an earlier one.
-    if (error != null) {
-      return [];
-    }
     return (searchResponse?.data ?? []).filter((i) => !isHidden(i));
-  }, [searchResponse, error, isHidden]);
+  }, [searchResponse, isHidden]);
 
   useEffect(() => {
     onSearchResults?.(searchResults);

@@ -17,6 +17,7 @@ import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
 import {
   CreateNewQuestionFooter,
   MenuItemComponent,
+  MenuMessage,
   SearchResultsFooter,
 } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import {
@@ -443,6 +444,14 @@ export const CommandSuggestion = forwardRef<
           {commandOptions.length > 0 ||
           (query && searchMenuItems.length > 0) ? (
             <>
+              {searchError != null && (
+                <>
+                  <MenuMessage>
+                    {getSearchErrorMessage(searchError)}
+                  </MenuMessage>
+                  <Divider my="sm" mx="sm" />
+                </>
+              )}
               {query && searchMenuItems.length > 0 ? (
                 // When searching, show question search results first, then matching commands
                 <>
@@ -521,13 +530,11 @@ export const CommandSuggestion = forwardRef<
             </>
           ) : (
             <>
-              <Box p="sm" ta="center">
-                <Text size="md" c="text-secondary">
-                  {searchError != null
-                    ? getSearchErrorMessage(searchError)
-                    : t`No results found`}
-                </Text>
-              </Box>
+              <MenuMessage>
+                {searchError != null
+                  ? getSearchErrorMessage(searchError)
+                  : t`No results found`}
+              </MenuMessage>
               {query && (
                 <>
                   {(canCreateNewQuestion || canBrowseAll) && (

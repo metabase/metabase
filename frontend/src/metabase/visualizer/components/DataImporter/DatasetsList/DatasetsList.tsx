@@ -2,9 +2,10 @@
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
-import { useListRecentsQuery, useSearchQuery } from "metabase/api";
+import { useListRecentsQuery } from "metabase/api";
 import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
+import { useSettledSearch } from "metabase/common/hooks/use-settled-search";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Box, Flex, Skeleton } from "metabase/ui";
 import {
@@ -122,7 +123,7 @@ export function DatasetsList({
     data: visualizationSearchResult,
     error: searchError,
     isFetching: isSearchFetching,
-  } = useSearchQuery(
+  } = useSettledSearch(
     {
       q: search.length > 0 ? search : undefined,
       limit: search.length > 0 ? SEARCH_LIMIT : NO_QUERY_SEARCH_LIMIT,
@@ -156,7 +157,6 @@ export function DatasetsList({
   );
 
   const isShowingRecents = !search && dataSources.length === 0;
-  const hasSearchError = !isShowingRecents && searchError != null;
 
   const items: Item[] | undefined = useMemo(() => {
     if (isShowingRecents) {
@@ -178,8 +178,7 @@ export function DatasetsList({
         }));
     }
 
-    // After a failed search, `data` still holds the results of an earlier one.
-    if (hasSearchError || !visualizationSearchResult?.data) {
+    if (!visualizationSearchResult?.data) {
       return;
     }
 
@@ -237,7 +236,6 @@ export function DatasetsList({
     allRecents,
     search,
     isShowingRecents,
-    hasSearchError,
   ]);
 
   if (muted) {
@@ -260,7 +258,7 @@ export function DatasetsList({
           <Skeleton height={30} mt={6} radius="xs" />
         </>
       )}
-      {hasSearchError && !debouncedIsFetching && (
+      {!isShowingRecents && searchError != null && !debouncedIsFetching && (
         <Box m="auto">{getSearchErrorMessage(searchError)}</Box>
       )}
       {items && items.length === 0 && (

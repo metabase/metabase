@@ -690,6 +690,23 @@ describe("CommandSuggestion", () => {
       expect(screen.queryByText("No results found")).not.toBeInTheDocument();
     });
 
+    it("shows why a command search failed next to the commands that match", async () => {
+      const { command, pressKey } = setup();
+      setupSearchErrorEndpoint({
+        status: 503,
+        message: "Search is unavailable in this worktree.",
+      });
+      await userEvent.type(getQueryInput(), "quo");
+
+      expect(
+        await screen.findByText("Search is unavailable in this worktree."),
+      ).toBeInTheDocument();
+      expectOnlyOptionActive(/Quote/);
+
+      pressKey("Enter");
+      expect(command).toHaveBeenCalledWith({ command: "blockquote" });
+    });
+
     it("opens the new question type menu on Enter when a command search has no results", async () => {
       const { pressKey } = setup({
         query: "asdfsdaf",

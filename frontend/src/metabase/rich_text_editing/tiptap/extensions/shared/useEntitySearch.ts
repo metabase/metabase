@@ -1,11 +1,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useMemo } from "react";
 
-import {
-  useListMentionsQuery,
-  useListRecentsQuery,
-  useSearchQuery,
-} from "metabase/api";
+import { useListMentionsQuery, useListRecentsQuery } from "metabase/api";
+import { useSettledSearch } from "metabase/common/hooks/use-settled-search";
 import type { MenuItem } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import type {
   MentionableUser,
@@ -47,7 +44,6 @@ interface UseEntitySearchOptions {
 interface UseEntitySearchResult {
   menuItems: MenuItem[];
   isLoading: boolean;
-  /** Why the latest search failed, or `undefined` if it didn't. */
   searchError: unknown;
   searchResults: SearchResult[];
 }
@@ -82,9 +78,9 @@ export function useEntitySearch({
 
   const {
     data: searchResponse,
-    error,
-    isFetching: isSearchFetching,
-  } = useSearchQuery(
+    error: searchError,
+    isLoading: isSearchLoading,
+  } = useSettledSearch(
     {
       q: query,
       models: searchModels.filter(
@@ -98,12 +94,6 @@ export function useEntitySearch({
       skip: !enabled || shouldFetchRecents,
     },
   );
-
-  // A retry keeps the error of the failed attempt until it settles, and the
-  // query only reports `isLoading` for its first ever request.
-  const isSearchLoading =
-    isSearchFetching && (searchResponse === undefined || error != null);
-  const searchError = isSearchFetching ? undefined : error;
 
   const { data: usersResponse, isLoading: isUsersLoading } =
     useListMentionsQuery(undefined, {
@@ -119,9 +109,8 @@ export function useEntitySearch({
   }, [usersResponse, query]);
 
   const searchResults = useMemo(
-    // After a failed search, `data` still holds the results of an earlier one.
-    () => (error != null ? [] : (searchResponse?.data ?? [])),
-    [searchResponse, error],
+    () => searchResponse?.data ?? [],
+    [searchResponse],
   );
 
   const menuItems = useMemo(() => {

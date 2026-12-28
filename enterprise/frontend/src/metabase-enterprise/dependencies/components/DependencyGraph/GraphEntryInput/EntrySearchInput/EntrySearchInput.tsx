@@ -2,11 +2,8 @@ import { useDebouncedValue } from "@mantine/hooks";
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
-import {
-  useListRecentsQuery,
-  useLogRecentItemMutation,
-  useSearchQuery,
-} from "metabase/api";
+import { useListRecentsQuery, useLogRecentItemMutation } from "metabase/api";
+import { useSettledSearch } from "metabase/common/hooks/use-settled-search";
 import { DefaultSelectItem, FixedSizeIcon, Loader, Select } from "metabase/ui";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import {
@@ -54,7 +51,7 @@ export function EntrySearchInput({
     data: searchResponse,
     error: searchError,
     isFetching: isSearchFetching,
-  } = useSearchQuery(
+  } = useSettledSearch(
     {
       q: searchQuery,
       models: searchModels,
@@ -69,13 +66,13 @@ export function EntrySearchInput({
 
   const searchOptions = useMemo(
     () =>
-      getSelectOptions(
-        searchResponse?.data ?? [],
+      getSelectOptions({
+        searchResults: searchResponse?.data ?? [],
         searchError,
-        recentItems ?? [],
+        recentItems: recentItems ?? [],
         searchModels,
         isSearchEnabled,
-      ),
+      }),
     [searchResponse, searchError, recentItems, searchModels, isSearchEnabled],
   );
 

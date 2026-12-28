@@ -163,6 +163,16 @@ describe("SearchResults", () => {
     await userEvent.keyboard("{arrowdown}{enter}");
 
     expect(onEntitySelect).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText("Search"), "{backspace}");
+    await waitForLoaderToBeRemoved();
+    expect(
+      screen.getByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+
+    await userEvent.keyboard("{arrowdown}{enter}");
+
+    expect(onEntitySelect).not.toHaveBeenCalled();
   });
 
   it("should display results when results are found", async () => {

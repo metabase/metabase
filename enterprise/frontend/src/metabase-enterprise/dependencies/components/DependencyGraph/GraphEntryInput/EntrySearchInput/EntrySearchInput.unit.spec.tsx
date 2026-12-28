@@ -75,8 +75,8 @@ describe("EntrySearchInput", () => {
     expect(onEntryChange).toHaveBeenCalledWith({ id: 7, type: "data-app" });
   });
 
-  it("shows why a search failed, and doesn't let it be picked", async () => {
-    const { onEntryChange } = setup({
+  it("shows why a search failed, in an option that can't be picked", async () => {
+    setup({
       searchErrorMessage: "Search is unavailable in this worktree.",
     });
 
@@ -87,10 +87,8 @@ describe("EntrySearchInput", () => {
     const errorOption = await screen.findByRole("option", {
       name: /Search is unavailable in this worktree/,
     });
+    expect(errorOption).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("option", { name: /Browse all/ })).toBeVisible();
-
-    await userEvent.click(errorOption, { pointerEventsCheck: 0 });
-    expect(onEntryChange).not.toHaveBeenCalled();
   });
 
   it("offers a data apps filter when the search finds data apps", async () => {

@@ -1,6 +1,9 @@
+import { NetworkError } from "metabase/api/client";
+
 import {
   findErrorMessage,
   getErrorMessage,
+  getSearchErrorMessage,
   isEmailAlreadyInUse,
 } from "./errors";
 
@@ -130,6 +133,27 @@ describe("findErrorMessage", () => {
 
   it("should return the message of a thrown Error", () => {
     expect(findErrorMessage(new Error("Boom"))).toEqual("Boom");
+  });
+});
+
+describe("getSearchErrorMessage", () => {
+  const FALLBACK = "Search is unavailable. Try again shortly.";
+
+  it("should return the message the API sent", () => {
+    expect(
+      getSearchErrorMessage({ status: 503, data: "The index is being built." }),
+    ).toEqual("The index is being built.");
+  });
+
+  it.each([
+    ["the connection dropped", new NetworkError("Failed to fetch")],
+    [
+      "a proxy answered with a page",
+      { status: 502, data: "\n<html><title>502 Bad Gateway</title></html>" },
+    ],
+    ["the error has no message", { status: 500 }],
+  ])("should return a generic message when %s", (_case, error) => {
+    expect(getSearchErrorMessage(error)).toEqual(FALLBACK);
   });
 });
 

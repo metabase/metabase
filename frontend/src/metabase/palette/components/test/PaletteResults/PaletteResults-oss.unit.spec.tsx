@@ -47,7 +47,7 @@ const setup = (props: CommonSetupProps = {}) =>
 
 // The search section always shows one of these once the request is done.
 const waitForSearchToSettle = () =>
-  screen.findByText(/View and filter|No results for|Could not load/);
+  screen.findByText(/View and filter|No results for|Search is unavailable/);
 
 describe("PaletteResults", () => {
   beforeEach(() => {

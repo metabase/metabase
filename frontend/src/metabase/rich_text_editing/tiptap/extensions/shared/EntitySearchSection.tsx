@@ -6,6 +6,7 @@ import type { MenuItem } from "metabase/rich_text_editing/tiptap/extensions/shar
 import {
   CreateNewQuestionFooter,
   MenuItemComponent,
+  MenuMessage,
   SearchResultsFooter,
 } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import type {
@@ -93,17 +94,11 @@ export function EntitySearchSection({
       ))}
 
       {hasSearchError ? (
-        <Box p="sm" ta="center">
-          <Text size="md" c="text-secondary">
-            {getSearchErrorMessage(searchError)}
-          </Text>
-        </Box>
+        <MenuMessage>{getSearchErrorMessage(searchError)}</MenuMessage>
       ) : null}
 
       {shouldShowNoResults ? (
-        <Box p="sm" ta="center">
-          <Text size="md" c="text-secondary">{t`No results found`}</Text>
-        </Box>
+        <MenuMessage>{t`No results found`}</MenuMessage>
       ) : null}
 
       {(hasSearchError || shouldShowNoResults || !hasNoItems) &&
