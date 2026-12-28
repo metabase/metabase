@@ -1153,7 +1153,9 @@ describe("SaveQuestionModal", () => {
       const picker = await screen.findByRole("dialog", {
         name: /Select a collection/,
       });
-      expect(await within(picker).findByText("Collections")).toBeVisible();
+      await waitFor(() =>
+        expect(within(picker).getByText("Collections")).toBeVisible(),
+      );
       expect(
         within(picker).queryByText("Our analytics"),
       ).not.toBeInTheDocument();

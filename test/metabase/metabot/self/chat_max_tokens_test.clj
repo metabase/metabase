@@ -227,6 +227,8 @@
                        "openai/gpt-5.4"                   32000
                        "openai/gpt-5.4-mini"              32000
                        "openai/gpt-5.4-pro"               32000
+                       "mistralai/mistral-5-flash"        32000
+                       "mistralai/mistral-large-4-0"      32000
                        "mistralai/mistral-medium-3-5"     32000
                        "moonshotai/kimi-k3"               32000
                        ;; ids no catalog names get the default too

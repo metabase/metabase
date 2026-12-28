@@ -4,17 +4,18 @@ import fetchMock from "fetch-mock";
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupCardEndpoints,
+  setupCardsByTypeEndpoint,
   setupCollectionByIdEndpoint,
   setupDatabaseEndpoints,
   setupListGraphNodeDependentsEndpoint,
   setupListSourceReplacementRunsEndpoint,
   setupListTransformTagsEndpoint,
   setupReplaceModelWithTransformEndpoint,
-  setupSearchEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -22,12 +23,12 @@ import {
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
-import type { Card, Database } from "metabase-types/api";
+import * as Urls from "metabase/urls";
+import { checkNotNull } from "metabase/utils/types";
 import {
   createMockCard,
   createMockCollection,
   createMockDatabase,
-  createMockSearchResult,
   createMockTable,
   createMockTokenFeatures,
   createMockUser,
@@ -53,6 +54,13 @@ const WRITABLE_DATABASE = createMockDatabase({
   tables: [createMockTable({ id: 20, db_id: 2, schema: "public" })],
 });
 
+const AUDIT_DATABASE = createMockDatabase({
+  id: 3,
+  name: "Internal Metabase Database",
+  is_audit: true,
+  features: ["transforms/table", "schemas"],
+});
+
 const SAMPLE_DB_MODEL = createMockCard({
   id: 101,
   name: "Sample DB model",
@@ -68,25 +76,36 @@ const TARGET_MODEL = createMockCard({
   collection: ROOT_COLLECTION,
 });
 
-function createModelSearchResult(card: Card, database: Database) {
-  return createMockSearchResult({
-    id: card.id,
-    model: "dataset",
-    name: card.name,
-    database_id: database.id,
-    collection: ROOT_COLLECTION,
-  });
-}
+const ANALYTICS_MODEL = createMockCard({
+  id: 103,
+  name: "Analytics model",
+  type: "model",
+  database_id: AUDIT_DATABASE.id,
+  collection: createMockCollection({
+    id: 10,
+    name: "Usage analytics",
+    namespace: "analytics",
+  }),
+});
 
-function setup() {
-  setupSearchEndpoints([
-    createModelSearchResult(SAMPLE_DB_MODEL, SAMPLE_DATABASE),
-    createModelSearchResult(TARGET_MODEL, WRITABLE_DATABASE),
+const PAGE_URL = Urls.transformMigrateModels();
+
+type SetupOpts = {
+  initialRoute?: string;
+};
+
+function setup({ initialRoute = PAGE_URL }: SetupOpts = {}) {
+  setupCardsByTypeEndpoint("model", [
+    SAMPLE_DB_MODEL,
+    TARGET_MODEL,
+    ANALYTICS_MODEL,
   ]);
   setupCardEndpoints(SAMPLE_DB_MODEL);
   setupCardEndpoints(TARGET_MODEL);
+  setupCardEndpoints(ANALYTICS_MODEL);
   setupDatabaseEndpoints(SAMPLE_DATABASE);
   setupDatabaseEndpoints(WRITABLE_DATABASE);
+  setupDatabaseEndpoints(AUDIT_DATABASE);
   setupCollectionByIdEndpoint({ collections: [ROOT_COLLECTION] });
   setupListGraphNodeDependentsEndpoint([]);
   setupListSourceReplacementRunsEndpoint([]);
@@ -102,10 +121,16 @@ function setup() {
   setupEnterprisePlugins();
   mockGetBoundingClientRect();
 
-  renderWithProviders(<Route path="/" element={<MigrateModelsPage />} />, {
-    storeInitialState: state,
-    withRouter: true,
-  });
+  const { router } = renderWithProviders(
+    <Route path={PAGE_URL} element={<MigrateModelsPage />} />,
+    {
+      storeInitialState: state,
+      withRouter: true,
+      initialRoute,
+    },
+  );
+
+  return { router: checkNotNull(router) };
 }
 
 async function selectModel(name: string) {
@@ -122,36 +147,55 @@ async function selectModel(name: string) {
 }
 
 describe("MigrateModelsPage", () => {
-  it("disables the conversion of a model in the Sample Database", async () => {
-    setup();
+  it.each([
+    {
+      modelName: "Sample DB model",
+      message: "Transforms can't be enabled on the Sample Database.",
+    },
+    {
+      modelName: "Analytics model",
+      message: "Transforms can't be enabled on the Usage Analytics database.",
+    },
+  ])(
+    "disables the conversion of $modelName",
+    async ({ modelName, message }) => {
+      setup();
 
-    expect(
-      await screen.findByText("Pick a model to convert"),
-    ).toBeInTheDocument();
-
-    // positive control first: the button is also disabled while the list of
-    // active replacement runs loads, so wait for it to be enabled
-    const targetSidebar = await selectModel("Target model");
-    await waitFor(() => {
       expect(
-        within(targetSidebar).getByRole("button", {
-          name: /Convert to a transform/,
-        }),
-      ).toBeEnabled();
-    });
+        await screen.findByText("Pick a model to convert"),
+      ).toBeInTheDocument();
 
-    // the runs have loaded, so only the Sample Database can disable it now.
-    // Until the database of the selected model loads, the sidebar still has
-    // the database of the previous model, so wait for the settled state.
-    await selectModel("Sample DB model");
-    await waitFor(() => {
-      expect(
+      // positive control first: the button is also disabled while the list of
+      // active replacement runs loads, so wait for it to be enabled
+      const targetSidebar = await selectModel("Target model");
+      await waitFor(() => {
+        expect(
+          within(targetSidebar).getByRole("button", {
+            name: /Convert to a transform/,
+          }),
+        ).toBeEnabled();
+      });
+
+      // the runs have loaded, so only the database of the model can disable it now.
+      // Until the database of the selected model loads, the sidebar still has
+      // the database of the previous model, so wait for the settled state.
+      await selectModel(modelName);
+      await waitFor(() => {
+        expect(
+          within(screen.getByTestId("model-sidebar")).getByRole("button", {
+            name: /Convert to a transform/,
+          }),
+        ).toBeDisabled();
+      });
+
+      await userEvent.hover(
         within(screen.getByTestId("model-sidebar")).getByRole("button", {
           name: /Convert to a transform/,
         }),
-      ).toBeDisabled();
-    });
-  });
+      );
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(message);
+    },
+  );
 
   it("converts a model to a transform with the table name the user typed", async () => {
     setup();
@@ -199,5 +243,65 @@ describe("MigrateModelsPage", () => {
       target_collection_id: null,
       transform_tag_ids: [],
     });
+  });
+
+  it("opens model in model-id URL parameter", async () => {
+    setup({
+      initialRoute: Urls.transformMigrateModels({ modelId: TARGET_MODEL.id }),
+    });
+
+    expect(
+      await within(
+        await screen.findByTestId("model-sidebar-header"),
+      ).findByText("Target model"),
+    ).toBeInTheDocument();
+  });
+
+  it("puts selected model in model-id URL parameter", async () => {
+    const { router } = setup();
+
+    await selectModel("Target model");
+    expect(router.location.search).toBe(`?model-id=${TARGET_MODEL.id}`);
+
+    await userEvent.click(
+      within(screen.getByTestId("model-sidebar-header")).getByRole("button", {
+        name: "Close",
+      }),
+    );
+    expect(router.location.search).toBe("");
+    expect(screen.queryByTestId("model-sidebar")).not.toBeInTheDocument();
+  });
+
+  it("opens other model when model-id URL parameter changes", async () => {
+    const { router } = setup({
+      initialRoute: Urls.transformMigrateModels({ modelId: TARGET_MODEL.id }),
+    });
+    expect(
+      await within(
+        await screen.findByTestId("model-sidebar-header"),
+      ).findByText("Target model"),
+    ).toBeInTheDocument();
+
+    act(() =>
+      router.navigate(
+        Urls.transformMigrateModels({ modelId: SAMPLE_DB_MODEL.id }),
+      ),
+    );
+
+    expect(
+      await within(
+        await screen.findByTestId("model-sidebar-header"),
+      ).findByText("Sample DB model"),
+    ).toBeInTheDocument();
+  });
+
+  it("does not open card that is not listed model", async () => {
+    setup({ initialRoute: Urls.transformMigrateModels({ modelId: 999 }) });
+
+    expect(
+      await screen.findByRole("row", { name: /Target model/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("model-sidebar")).not.toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("path:/api/card/999")).toHaveLength(0);
   });
 });

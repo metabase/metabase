@@ -334,7 +334,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
         visualization_settings: GAUGE_SETTINGS,
       });
       // a token request has no card id; the guest embed middleware, absent here, routes it by token
-      fetchMock.post("path:/api/card/undefined/query", createMockDataset());
+      fetchMock.post("path:/api/card//query", createMockDataset());
 
       await runQuestionQuery(question, {
         dispatch: getRtkStore().dispatch,

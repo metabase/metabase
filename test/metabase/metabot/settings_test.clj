@@ -274,6 +274,8 @@
                "openrouter/z-ai/glm-5.2"                    true
                "openrouter/z-ai/glm-5.3-flash"              true
                "openrouter/google/gemini-3.8-flash"         true
+               "openrouter/mistralai/mistral-5-flash"       true
+               "openrouter/mistralai/mistral-large-4-0"     true
                ;; streams reasoning summaries under the server default
                "openrouter/openai/gpt-5.5"                  true
                ;; re-probed 2026-09-04: streams summaries under the explicit enable

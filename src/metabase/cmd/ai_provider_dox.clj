@@ -25,7 +25,8 @@
    "bedrock"           "metabase/cmd/resources/ai-provider-bedrock.md"
    "google"            "metabase/cmd/resources/ai-provider-google.md"
    "ollama"            "metabase/cmd/resources/ai-provider-ollama.md"
-   "openai-compatible" "metabase/cmd/resources/ai-provider-openai-compatible.md"})
+   "openai-compatible" "metabase/cmd/resources/ai-provider-openai-compatible.md"
+   "openrouter"        "metabase/cmd/resources/ai-provider-openrouter.md"})
 
 (def ^:private dynamic-catalog-types
   "Provider types that serve whatever models the operator loaded, so there is no list to publish."

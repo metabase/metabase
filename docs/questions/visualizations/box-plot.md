@@ -114,3 +114,11 @@ The x-axis on a box plots always uses the ordinal scale, with one box for each g
 ![Box plot settings](https://cdn.metabase.com/docs/60a57219b2f5d0df3c40fee055c3ab36ba4851a52685cbd666bf3bb7a76e4b65/box-plot-second-breakout.png)
 
 You can add more metrics to display side-by-side box plots, or use a second dimension as a breakout to create a colored series for each category. When you have multiple series, you can rename, recolor, and hide them, and assign each to the left or right y-axis. See [Series on box plots](./visualization-settings/series.md#series-on-box-plots).
+
+## Further reading
+
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Scatterplots and bubble charts](./scatterplot-or-bubble-chart.md)
+- [Chart axes](./visualization-settings/axes.md)
+- [Series and display settings](./visualization-settings/series.md)
+- [Summarizing and grouping](../query-builder/summarizing-and-grouping.md)
