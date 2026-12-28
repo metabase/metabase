@@ -1119,14 +1119,16 @@
 (defn- in-memory-scheduler
   "A Quartz scheduler of its own, under the name `scheduler-name`, that keeps its jobs in memory."
   ^Scheduler [scheduler-name]
-  (.getScheduler (StdSchedulerFactory. (doto (Properties.)
-                                         (.putAll {"org.quartz.scheduler.instanceName" scheduler-name
-                                                   "org.quartz.threadPool.threadCount" "1"
-                                                   "org.quartz.jobStore.class"         "org.quartz.simpl.RAMJobStore"})))))
+  (let [properties (doto (Properties.)
+                     (.putAll {"org.quartz.scheduler.instanceName" scheduler-name
+                               "org.quartz.threadPool.threadCount" "1"
+                               "org.quartz.jobStore.class"         "org.quartz.simpl.RAMJobStore"}))]
+    (.getScheduler (StdSchedulerFactory. properties))))
 
 (deftest resume-scheduler-test
   (doseq [started? [true false]]
-    (testing (format "a scheduler that was %s resumes as it was, with its listeners" (if started? "started" "in standby"))
+    (testing (format "a scheduler that was %s resumes as it was, with its listeners"
+                     (if started? "started" "in standby"))
       (let [stopped  (in-memory-scheduler (str "stopped-" started?))
             resumed  (in-memory-scheduler (str "resumed-" started?))
             listener (reify JobListener

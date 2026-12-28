@@ -159,8 +159,8 @@
         (throw e)))))
 
 (mu/defn start-web-server!
-  "Start the embedded Jetty web server, on `:port` of the settings if a [[system/resume!]] starts it again with one,
-  and otherwise as the environment configures it. Returns `:started` if a new server was started; `nil` if there was already a
+  "Start the embedded Jetty web server, on another `:port` if a [[system/resume!]] gives one.
+  Returns `:started` if a new server was started; `nil` if there was already a
   running server.
 
     (let [server-routes (metabase.server.core/make-routes

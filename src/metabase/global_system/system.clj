@@ -10,7 +10,7 @@
    A component can also be started on first use with [[ensure-started!]], which records how to stop it.
    A halt with [[halt!]] stops components that finished starting before the halt's wait ends.
    It stops each component before the components it uses, and otherwise stops the most recently started ones first.
-   A [[suspend!]] stops them in the same order, and remembers them for [[resume!]] to start again."
+   A [[suspend!]] stops them in the same order, and [[resume!]] starts them again."
   (:require
    [clojure.pprint :as pprint]
    [metabase.global-system.mutable-component :as mc]
@@ -146,8 +146,8 @@
 ;;; ------------------------------------------------ Lifecycle ------------------------------------------------
 
 ;; Keyed by component key, not handle, since reloading a namespace makes a new handle for the same key.
-(defonce ^{:doc "Component key -> `{:handle h, :start f, :stop f}`, plus the options [[start!]] was given, for each
-             component [[start!]] started that is still running."
+(defonce ^{:doc "Component key -> `{:handle h, :start f, :stop f, :opts m}` for each component [[start!]] started that
+             is still running."
            :private true}
   started-components
   (atom {}))
@@ -163,10 +163,7 @@
   stopping
   (atom #{}))
 
-(def ^{:doc "The value of [[admissions]] when every start is admitted and none is in flight."
-       :private true}
-  open
-  {:closed nil, :starting {}})
+(def ^:private open {:closed nil, :starting {}})
 
 ;; One atom, so a start's check that no halt has begun and its mark as in flight are a single step, and a halt that
 ;; sets `:closed` sees every start that passed the check.
@@ -179,11 +176,12 @@
   admissions
   (atom open))
 
-(defonce ^{:doc "The entries of [[started-components]] that [[resume!]] has yet to start, in the order they stopped.
-             Each also has its `:key`, and if it has a `:resume` function, the `:value` it was suspended with."
+(defonce ^{:doc "Under `:entries`, the values of [[started-components]] that [[resume!]] has yet to start, in the order
+             they stopped, each with its `:key`, and with the `:value` it was suspended with if it has a `:resume`.
+             Under `:graph`, the dependency graph they stopped by."
            :private true}
   suspended
-  (atom []))
+  (atom {:entries []}))
 
 ;; Asked of the protocol, not read from a `ComponentHandle` field: reloading this namespace makes a new class of that
 ;; name, while the registries above and the namespaces that use components keep handles of the old one.
@@ -257,7 +255,7 @@
                      ;; anything that starts after seeing it, and so may depend on it, comes after it in
                      ;; [[start-order]]. Components `start` itself started come before it, for the same reason.
                      (swap! start-order (fn [ks] (cond-> ks (not (some #{k} ks)) (conj k))))
-                     (swap! started-components assoc k (assoc opts :handle handle, :start start, :stop stop))
+                     (swap! started-components assoc k {:handle handle, :start start, :stop stop, :opts opts})
                      (mc/reset! handle started)
                      [started true])
                    (finally
@@ -281,16 +279,15 @@
    It must not wait for another thread that writes or starts this component, block for long, or exit the JVM.
 
    Throws if `start` returns nil, if the component is being stopped, if `start` starts the component it is starting,
-   once [[halt!]] has begun, until [[reopen!]], or once [[suspend!]] has begun, until [[resume!]].
+   or once [[halt!]] or [[suspend!]] has begun, until [[reopen!]] or [[resume!]].
    The component's root must already be installed, usually as nil by [[mutable-component-handle]].
 
    Options:
-   - `:resume` is what [[resume!]] calls in place of `start`, under the same rules.
-     It takes the value the component was suspended with, already stopped, and the settings passed to [[resume!]] for
-     this component, or nil if there were none.
-   - `:lazy?` says that the component starts again on its next use, so [[resume!]] leaves it stopped.
+   - `:resume` is what [[resume!]] calls in place of `start`, with the stopped value and this component's settings,
+     or nil if there are none.
+   - `:lazy?` makes [[resume!]] leave the component stopped until its next use.
      It is for a `start` that closes over something a resume can replace, such as the app DB.
-   - `:suspend-only?` says that [[halt!]] leaves the component running, and only [[suspend!]] stops it."
+   - `:suspend-only?` makes [[halt!]] leave the component running."
   ([handle start stop]
    (ensure-started! handle start stop nil))
   ([handle start stop opts]
@@ -387,7 +384,21 @@
 (defn- halt-order
   "The handles of the running components [[halt!]] stops, in [[stop-order]]."
   [graph]
-  (stop-order graph (into {} (remove (comp :suspend-only? val)) @started-components)))
+  (stop-order graph (into {} (remove (comp :suspend-only? :opts val)) @started-components)))
+
+(defn- check-not-halted [{:keys [closed]}]
+  (when (= :halted closed)
+    (throw (ex-info "The system has halted, so it cannot be suspended" {}))))
+
+(defn- check-not-in-start [verb]
+  (when (some #(= (Thread/currentThread) (:thread %)) (vals (:starting @admissions)))
+    (throw (ex-info (format "A component's start cannot %s the system" verb) {}))))
+
+(defn check-can-suspend!
+  "Throw if [[suspend!]] would refuse to run: the system has halted, or this is a component's start."
+  []
+  (check-not-in-start "suspend")
+  (check-not-halted @admissions))
 
 (defn- close-admission!
   "Refuse every later start, because the system is `reason`, either `:halted` or `:suspended`.
@@ -395,9 +406,9 @@
   ([]
    (close-admission! :halted))
   ([reason]
-   (swap! admissions (fn [{:keys [closed] :as state}]
-                       (when (and (= :suspended reason) (= :halted closed))
-                         (throw (ex-info "The system has halted, so it cannot be suspended" {})))
+   (swap! admissions (fn [state]
+                       (when (= :suspended reason)
+                         (check-not-halted state))
                        (assoc state :closed reason)))
    nil))
 
@@ -427,19 +438,19 @@
   ([start-timeout-ms]
    (begin-halt! start-timeout-ms :halted))
   ([start-timeout-ms reason]
-   (when (some #(= (Thread/currentThread) (:thread %)) (vals (:starting @admissions)))
-     (throw (ex-info "A component's start cannot halt the system" {})))
+   (check-not-in-start (if (= :suspended reason) "suspend" "halt"))
    (close-admission! reason)
    (let [{:keys [starting interrupted?]} (await-starts start-timeout-ms)]
      (when (seq starting)
-       (log/warnf "Halting while %d components are still starting, which this halt will not stop: %s"
+       (log/warnf "%s while %d components are still starting, which this %s will not stop: %s"
+                  (if (= :suspended reason) "Suspending" "Halting")
                   (count starting)
+                  (if (= :suspended reason) "suspend" "halt")
                   (pr-str (sort-by str starting))))
      interrupted?)))
 
 (defn- close-and-stop!
-  "Refuse every later start for `reason`, wait for the starts in flight, then stop the handles `handles-fn` returns.
-   Clears any pending interrupt before running stops and restores the interrupt flag afterward."
+  "[[begin-halt!]], then stop the handles `handles-fn` returns."
   [reason start-timeout-ms handles-fn]
   (let [interrupted? (begin-halt! start-timeout-ms reason)
         pending?     (Thread/interrupted)]
@@ -474,61 +485,62 @@
      (close-and-stop! :halted start-timeout-ms #(halt-order graph)))))
 
 (defn reopen!
-  "Let components start again after [[halt!]], for a REPL that halts the system and starts it again in one JVM."
+  "Let components start again after [[halt!]], for a REPL that halts the system and starts it again in one JVM.
+   After [[suspend!]], call [[resume!]] instead, which this makes throw."
   []
   (swap! admissions assoc :closed nil)
   nil)
 
 (defn- remember-running!
-  "Add every running component to [[suspended]], in [[stop-order]], and return their handles in that order.
-   They go after what an earlier resume has yet to start, since what it did start came first."
+  "Add every running component but the `:lazy?` ones to [[suspended]], and return the handles of all, in [[stop-order]].
+   They go after what a failed resume has yet to start, since what it did start came first."
   [graph]
   (let [running @started-components
         handles (stop-order graph running)
         entries (for [handle handles
                       :let   [k                        (handle-key handle)
-                              {:keys [resume] :as entry} (get running k)]
-                      :when  (not (:lazy? entry))]
+                              {:keys [opts] :as entry} (get running k)]
+                      :when  (not (:lazy? opts))]
                   ;; the value only where a resume reads it, so a stopped component can otherwise be collected
                   (cond-> (assoc entry :key k)
-                    resume (assoc :value (some-> (mc/root-entry handle) val))))]
-    (swap! suspended (fn [pending]
-                       (into (vec (remove (comp (set (map :key entries)) :key) pending)) entries)))
+                    (:resume opts) (assoc :value (some-> (mc/root-entry handle) val))))]
+    (swap! suspended (fn [{pending :entries}]
+                       {:graph   graph
+                        :entries (into (vec (remove (comp (set (map :key entries)) :key) pending)) entries)}))
     handles))
 
+(defn- suspend-by! [graph]
+  (close-and-stop! :suspended Long/MAX_VALUE #(remember-running! graph)))
+
 (defn suspend!
-  "Stop every running component [[start!]] started, and remember them for [[resume!]].
-   Everything else in the process stays as it is, such as loaded code, caches, and components that were never started.
+  "Stop every running component [[start!]] started, until [[resume!]] starts all but the `:lazy?` ones again.
    The `dependencies`, the order, and what happens when a stop throws are as for [[halt!]].
    From the moment it begins, every start throws until [[resume!]].
    It waits for the starts already running, without a limit.
-
-   If a stop throws, the system still counts as suspended, so [[resume!]] can start everything again.
-   Throws before stopping anything if the system has halted, if `dependencies` has a cycle, or if called from a
-   component's start.
+   If a stop throws, the system still counts as suspended.
+   Throws before stopping anything if `dependencies` has a cycle, or for what [[check-can-suspend!]] refuses.
    Call this and [[resume!]] from one thread at a time."
   ([]
    (suspend! {}))
   ([dependencies]
-   (let [graph (dependency-graph dependencies)]
-     (close-and-stop! :suspended Long/MAX_VALUE #(remember-running! graph)))))
+   (suspend-by! (dependency-graph dependencies))))
 
 (defn- resume-component!
-  [{:keys [handle start stop resume value] :as entry} settings]
+  [{:keys [handle start stop opts value]} settings]
   (start! handle
-          (if resume #(resume value settings) start)
+          (if-let [resume (:resume opts)]
+            #(resume value settings)
+            start)
           stop
-          (select-keys entry [:resume :suspend-only?])))
+          opts))
 
 (defn resume!
-  "Let components start again after [[suspend!]], and start those it stopped, in the reverse of the order they stopped.
+  "Start what [[suspend!]] stopped, in the reverse of the order it stopped, and let components start again.
    The `settings` map takes a component key to what that component's `:resume` function gets as its settings.
    A component without a `:resume` function starts as it first did, and a `:lazy?` one stays stopped.
 
-   If a start throws, the components after it are not started and the system is suspended again, with those already
-   started left running.
-   Throws an ex-info whose `:component` is the key of the one that failed.
-   The next [[resume!]] then goes on from that component, and a [[suspend!]] stops the ones left running.
+   If a start throws, everything running is stopped, so the system is suspended as before and can be resumed again.
+   Then throws an ex-info whose `:component` is the key of the one that failed.
    Throws before starting anything if the system is not suspended, or if a key of `settings` is not that of a
    suspended component with a `:resume` function."
   ([]
@@ -536,18 +548,24 @@
   ([settings]
    (when-not (= :suspended (:closed @admissions))
      (throw (ex-info "The system is not suspended" {})))
-   (when-let [unread (seq (remove (into #{} (comp (filter :resume) (map :key)) @suspended) (keys settings)))]
+   (when-let [unread (seq (remove (into #{} (comp (filter (comp :resume :opts)) (map :key))
+                                         (:entries @suspended))
+                                   (keys settings)))]
      (let [ks (vec (sort-by str unread))]
        (throw (ex-info (str "No suspended component takes these settings: " (pr-str ks)) {:components ks}))))
    (reopen!)
    ;; the roots are what was suspended, whatever this thread has bound
    (clojure.core/binding [*bound-boxes* {}]
-     (while (seq @suspended)
-       (let [{k :key, :as entry} (peek @suspended)]
+     (while (seq (:entries @suspended))
+       (let [{k :key, :as entry} (peek (:entries @suspended))]
          (try
            (resume-component! entry (get settings k))
            (catch Throwable e
-             (close-admission! :suspended)
-             (throw (ex-info (str "Failed to resume component: " k) {:component k} e))))
-         (swap! suspended pop))))
+             (let [failure (ex-info (str "Failed to resume component: " k) {:component k} e)]
+               (try
+                 (suspend-by! (:graph @suspended))
+                 (catch Throwable stop-e
+                   (.addSuppressed failure stop-e)))
+               (throw failure))))
+         (swap! suspended update :entries pop))))
    nil))

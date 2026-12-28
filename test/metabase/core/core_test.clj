@@ -7,6 +7,7 @@
    [metabase.global-system.system :as global-system]
    [metabase.sample-data.impl :as sample-data.impl]
    [metabase.sync.core :as sync]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -83,13 +84,13 @@
 
 (deftest suspend-order-test
   (testing "a suspend stops the web server before all it uses, and the app DB after everything"
-    ;; the order in which a boot first starts them
-    (let [boot-order [:metabase.app-db.connection/application-db
-                      :metabase.server.instance/server
+    (let [boot-order [:metabase.server.instance/server
                       :metabase.analytics.prometheus/system
                       :metabase.task.impl/scheduler
                       :metabase.driver.sql-jdbc.connection/pools
-                      :metabase.queue-listener.core/listeners]]
+                      :metabase.queue-listener.core/listeners
+                      ;; it starts first, but the order must not depend on that
+                      :metabase.app-db.connection/application-db]]
       ;; private registry of the shared JVM's components
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
       (with-redefs [global-system/start-order (atom boot-order)]
@@ -101,6 +102,14 @@
                 :metabase.app-db.connection/application-db]
                (#'global-system/stop-order (#'global-system/dependency-graph @#'core/system-dependencies)
                                            (into {} (map (juxt identity #(hash-map :handle %))) boot-order))))))))
+
+(deftest refused-suspend-leaves-the-scheduler-running-test
+  (testing "a suspend that the global system refuses does not put the scheduler in standby"
+    (let [standby? (atom false)]
+      (mt/with-dynamic-fn-redefs [global-system/check-can-suspend! #(throw (ex-info "refused" {}))
+                                  task/standby-scheduler!          #(reset! standby? true)]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"refused" (core/suspend!)))
+        (is (false? @standby?))))))
 
 (deftest reconcile-sample-database-keeps-deleted-database-deleted-test
   (testing "On an existing install with no sample database the bundled one is not added back"

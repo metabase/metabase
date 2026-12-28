@@ -6,7 +6,11 @@
    [metabase.util.log :as log]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData Statement)))
+   (com.mchange.v2.c3p0 PoolBackedDataSource WrapperConnectionPoolDataSource)
+   (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData Statement)
+   (java.util Collections Set WeakHashMap)
+   (java.util.concurrent.atomic AtomicInteger)
+   (javax.sql DataSource)))
 
 (set! *warn-on-reflection* true)
 
@@ -30,6 +34,80 @@
   `Class/forName` can't see classes defined in Clojure's dynamic class loader."
   [^Class klass]
   (seed-c3p0-registry-cache! "classNamesToConnectionTesters" klass))
+
+;;; ------------------------------------------ waiting for a pool to close ------------------------------------------
+
+;; `connecting` counts the calls to `getConnection` in progress, since a pool can close while it is still connecting.
+;; `connections` holds each connection weakly, so one the pool has dropped can be collected.
+(deftype ^:private TrackingDataSource [^DataSource data-source ^AtomicInteger connecting ^Set connections]
+  DataSource
+  (getConnection [_]
+    (.incrementAndGet connecting)
+    (try
+      (u/prog1 (.getConnection data-source)
+        (.add connections <>))
+      (finally
+        (.decrementAndGet connecting))))
+  (getConnection [_ user password]
+    (.incrementAndGet connecting)
+    (try
+      (u/prog1 (.getConnection data-source user password)
+        (.add connections <>))
+      (finally
+        (.decrementAndGet connecting)))))
+
+(defn- nested-data-source
+  ^DataSource [^PoolBackedDataSource pool]
+  (.getNestedDataSource ^WrapperConnectionPoolDataSource (.getConnectionPoolDataSource pool)))
+
+(defn unpooled-data-source
+  "The data source that the c3p0 `pool` gets its connections from."
+  ^DataSource [pool]
+  (let [data-source (nested-data-source pool)]
+    (if (instance? TrackingDataSource data-source)
+      (.-data_source ^TrackingDataSource data-source)
+      data-source)))
+
+(defn track-connections!
+  "Make [[await-connections-closed!]] work for the c3p0 `pool`, which must not have been used yet. Returns `pool`."
+  [^PoolBackedDataSource pool]
+  (.setNestedDataSource ^WrapperConnectionPoolDataSource (.getConnectionPoolDataSource pool)
+                        (->TrackingDataSource (unpooled-data-source pool)
+                                              (AtomicInteger.)
+                                              (Collections/synchronizedSet
+                                               (Collections/newSetFromMap (WeakHashMap.)))))
+  pool)
+
+(defn- open-connection-count [^TrackingDataSource data-source]
+  (let [connections (.-connections data-source)]
+    (+ (.get ^AtomicInteger (.-connecting data-source))
+       (count (remove #(.isClosed ^Connection %)
+                      (locking connections
+                        (vec connections)))))))
+
+(defn- closing-pools?
+  "Whether a c3p0 thread that closes a pool's connections is running."
+  []
+  (boolean (some #(= "Resource Destroyer in BasicResourcePool.close()" (.getName ^Thread %))
+                 (keys (Thread/getAllStackTraces)))))
+
+(defn await-connections-closed!
+  "Wait until every connection of the c3p0 `pool` is closed, once it has been destroyed.
+  Destroying a pool returns at once and closes its connections on another thread.
+  Throws if some are still open after `timeout-ms`, or if [[track-connections!]] was not called for `pool`."
+  [^PoolBackedDataSource pool timeout-ms]
+  (let [data-source (nested-data-source pool)]
+    (when-not (instance? TrackingDataSource data-source)
+      (throw (ex-info "This pool's connections are not tracked" {:pool (.getDataSourceName pool)})))
+    (when-not (u/poll {;; a driver can report a connection closed just before it closes the socket
+                       :thunk       #(and (zero? (open-connection-count data-source))
+                                          (not (closing-pools?)))
+                       :done?       true?
+                       :timeout-ms  timeout-ms
+                       :interval-ms 5})
+      (throw (ex-info (format "Pool %s still had open connections %d ms after it was destroyed"
+                              (.getDataSourceName pool) timeout-ms)
+                      {:pool (.getDataSourceName pool), :open (open-connection-count data-source)})))))
 
 (defn- consume-rset [^ResultSet rset cb]
   (into {} (iteration

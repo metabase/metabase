@@ -23,7 +23,6 @@
    [toucan2.connection :as t2.conn]
    [toucan2.core :as t2])
   (:import
-   (com.mchange.v2.c3p0 DataSources PoolBackedDataSource)
    (java.sql Connection)
    (java.util.concurrent TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
@@ -57,9 +56,8 @@
 (def ^:private coordination-pool
   (system/mutable-component-handle ::coordination-pool (constantly nil)))
 
-(defn- close-coordination-pool! [{:keys [^PoolBackedDataSource pool]}]
-  (locking mdb/c3p0-pool-monitor
-    (DataSources/destroy pool)))
+(defn- close-coordination-pool! [{:keys [pool]}]
+  (mdb/destroy-pools! [pool]))
 
 (defn- configured-site-locale []
   (binding [i18n/*site-locale-override* nil]
@@ -89,7 +87,7 @@
                       coordination-pool
                       (fn [] {:app-db-id app-db-id, :pool (mdb/single-connection-pool-data-source db-type data-source)})
                       close-coordination-pool!
-                      ;; the next use must read the app DB again, since a resume can move it to another database
+                      ;; a resume can move the app DB, which `data-source` would not follow
                       {:lazy? true})
         cached      (start!)]
     (if (= (:app-db-id cached) app-db-id)

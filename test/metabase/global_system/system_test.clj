@@ -1010,7 +1010,7 @@
                 system/start-order        (atom [])
                 system/stopping           (atom #{})
                 system/admissions         (atom @#'system/open)
-                system/suspended          (atom [])]
+                system/suspended          (atom {:entries []})]
     (thunk)))
 
 (defn- start-recorded!
@@ -1136,7 +1136,7 @@
              (cleanup! [a fails]))))))))
 
 (deftest ^:synchronized resume-with-a-failing-start-test
-  (testing "a start that throws ends the resume and leaves the system suspended, and the next resume goes on from it"
+  (testing "a start that throws leaves everything suspended, so the next resume can take the same settings"
     (let [events  (atom [])
           works?  (atom true)
           a       (system/mutable-component-handle ::resumes-first (constantly nil))
@@ -1147,7 +1147,7 @@
       (do-with-empty-system!
        (fn []
          (try
-           (start-recorded! events a)
+           (start-recorded! events a {:resume (fn [_ settings] settings)})
            (system/start! fails #(if @works? :running (throw (ex-info "start failed" {}))) (constantly nil))
            (start-recorded! events c)
            (system/suspend!)
@@ -1155,19 +1155,17 @@
            (is (= {:message (str "Failed to resume component: " ::fails-to-resume)
                    :data    {:component ::fails-to-resume}
                    :cause   "start failed"}
-                  (exception system/resume!)))
-           (is (= [:running nil nil] (values)))
+                  (exception #(system/resume! {::resumes-first :settings}))))
+           (is (= [nil nil nil] (values)))
            (is (=? {:message #"The system is suspended.*"}
                    (exception #(start-recorded! events other))))
-           (testing "a suspend then stops what did resume, and forgets nothing"
-             (system/suspend!)
-             (is (= [nil nil nil] (values))))
            (reset! works? true)
-           (reset! events [])
-           (system/resume!)
-           (is (= {:values [:running :running :running]
-                   :events [[:start ::resumes-first] [:start ::resumes-last]]}
-                  {:values (values), :events @events}))
+           (system/resume! {::resumes-first :settings})
+           (is (= [:settings :running :running] (values)))
+           (testing "and the order is kept"
+             (reset! events [])
+             (system/suspend!)
+             (is (= [[:stop ::resumes-last] [:stop ::resumes-first]] @events)))
            (finally
              (system/reopen!)
              (cleanup! [a fails c other]))))))))

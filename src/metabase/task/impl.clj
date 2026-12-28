@@ -308,9 +308,7 @@
               (.addSuppressed e shutdown-error))))
         (throw e)))))
 
-(defn- copy-listeners!
-  "Add the job and trigger listeners of the scheduler `from` to `to`, replacing any of the same name."
-  [^Scheduler from ^Scheduler to]
+(defn- copy-listeners! [^Scheduler from ^Scheduler to]
   (let [from (.getListenerManager from)
         to   (.getListenerManager to)]
     (doseq [^JobListener listener (.getJobListeners from)]
@@ -319,8 +317,8 @@
       (.addTriggerListener to listener ^List (vec (.getTriggerListenerMatchers from (.getName listener)))))))
 
 (defn- resume-scheduler
-  "A new scheduler in place of `stopped`, with its listeners, and running if `stopped` had been started.
-  Defines no task and repairs no job, since the app DB has what the stopped scheduler left in it."
+  "A new scheduler with the listeners of `stopped`, running if `stopped` had been started.
+  The app DB still has its jobs, so there is no task to define."
   ^Scheduler [^Scheduler stopped _settings]
   (let [resumed (new-scheduler)]
     (try
@@ -329,7 +327,10 @@
         (qs/start resumed))
       resumed
       (catch Throwable e
-        (qs/shutdown resumed)
+        (try
+          (qs/shutdown resumed)
+          (catch Throwable shutdown-error
+            (.addSuppressed e shutdown-error)))
         (throw e)))))
 
 (defonce ^:private ^{:doc "Held for the whole of [[init-scheduler!]]."} init-lock (Object.))
@@ -338,7 +339,7 @@
   "Initialize our Quartzite scheduler which allows jobs to be submitted and triggers to scheduled. Puts scheduler in
   standby mode. Call [[start-scheduler!]] to begin running scheduled tasks.
   The scheduler is a global-system component, so halting the system stops it too.
-  Throws if there is no scheduler and the global system has halted, until [[system/reopen!]]."
+  Throws if there is no scheduler and the global system has halted or is suspended."
   []
   (classloader/the-classloader)
   ;; one start at a time, which [[system/start!]] ensures: Quartz hands every caller the same default scheduler, so two
@@ -381,7 +382,7 @@
   []
   (some-> (scheduler) .standby))
 
-(defn await-running-jobs!
+(defn await-running-jobs
   "Wait up to `timeout-ms` for the jobs already running on this node to finish, and return whether they did."
   [timeout-ms]
   (boolean (u/poll {:thunk       #(if-let [scheduler (scheduler)]

@@ -1,9 +1,13 @@
 (ns metabase.util.connection-test
   (:require
    [clojure.test :refer :all]
+   [metabase.connection-pool :as connection-pool]
    [metabase.util.connection :as u.connection])
   (:import
-   (java.sql Connection DatabaseMetaData Statement)))
+   (com.mchange.v2.c3p0 DataSources)
+   (java.lang.reflect InvocationHandler InvocationTargetException Method Proxy)
+   (java.sql Connection DatabaseMetaData DriverManager Statement)
+   (javax.sql DataSource)))
 
 (set! *warn-on-reflection* true)
 
@@ -59,3 +63,74 @@
           stmt     (recording-statement (fake-connection "MariaDB Connector/J" "26.7.0" 26) timeouts)]
       (is (false? (u.connection/set-query-timeout! stmt 7)))
       (is (= [] @timeouts)))))
+
+(defn- slow-to-close!
+  "`conn`, taking `close-ms` to close. Like some drivers, it reports that it is closed before it is.
+  `sockets` is an atom of how many such connections are really open."
+  ^Connection [^Connection conn close-ms sockets]
+  (let [closed? (atom false)]
+    (swap! sockets inc)
+    (Proxy/newProxyInstance
+     (.getClassLoader Connection)
+     (into-array Class [Connection])
+     (reify InvocationHandler
+       (invoke [_ _ method args]
+         (case (.getName ^Method method)
+           "isClosed" @closed?
+           "close"    (when (compare-and-set! closed? false true)
+                        (Thread/sleep (long close-ms))
+                        (.close conn)
+                        (swap! sockets dec)
+                        nil)
+           (try
+             (.invoke ^Method method conn args)
+             (catch InvocationTargetException e
+               (throw (.getCause e))))))))))
+
+(defn- slow-data-source! ^DataSource [close-ms sockets]
+  (reify DataSource
+    (getConnection [_]
+      (slow-to-close! (DriverManager/getConnection "jdbc:h2:mem:slow-to-close") close-ms sockets))))
+
+(defn- used-pool!
+  "A tracked pool over `data-source` that has had three connections, one of them still checked out."
+  [data-source]
+  (let [pool (u.connection/track-connections!
+              (DataSources/pooledDataSource ^DataSource data-source
+                                            (connection-pool/map->properties {"initialPoolSize" 3, "maxPoolSize" 3})))
+        [a b _] (vec (repeatedly 3 #(.getConnection ^DataSource pool)))]
+    (.close ^Connection a)
+    (.close ^Connection b)
+    pool))
+
+(deftest await-connections-closed-test
+  (testing "the wait ends once every connection has really closed, those checked out included"
+    (let [sockets (atom 0)
+          pool    (used-pool! (slow-data-source! 100 sockets))]
+      (is (= 3 @sockets))
+      (DataSources/destroy pool)
+      (is (pos? @sockets) "destroying the pool does not wait by itself")
+      (u.connection/await-connections-closed! pool 10000)
+      (is (= 0 @sockets))))
+  (testing "a connection that is not closed in time is an error"
+    (let [sockets (atom 0)
+          pool    (used-pool! (slow-data-source! 500 sockets))]
+      (DataSources/destroy pool)
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"still had open connections 100 ms after"
+                            (u.connection/await-connections-closed! pool 100)))
+      ;; leaves no closing thread for another test to wait for
+      (u.connection/await-connections-closed! pool 10000)))
+  (testing "a pool made from a spec, as the warehouse ones are, can be tracked too"
+    (let [{pool :datasource} (connection-pool/connection-pool-spec
+                              {:subprotocol "h2", :subname "mem:tracked-spec", :classname "org.h2.Driver"}
+                              {"initialPoolSize" 1})
+          conn               (.getConnection ^DataSource (u.connection/track-connections! pool))
+          physical           (.unwrap conn org.h2.jdbc.JdbcConnection)]
+      (DataSources/destroy pool)
+      (u.connection/await-connections-closed! pool 10000)
+      (is (.isClosed ^Connection physical))))
+  (testing "a pool that is not tracked is refused"
+    (let [pool (DataSources/pooledDataSource (slow-data-source! 0 (atom 0)))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not tracked"
+                            (u.connection/await-connections-closed! pool 0)))
+      (DataSources/destroy pool))))

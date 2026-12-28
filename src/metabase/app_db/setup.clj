@@ -141,7 +141,7 @@
   (or (when (instance? PoolBackedDataSource data-source)
         (let [pooled (.getConnectionPoolDataSource ^PoolBackedDataSource data-source)]
           (when (instance? WrapperConnectionPoolDataSource pooled)
-            (.getNestedDataSource ^WrapperConnectionPoolDataSource pooled))))
+            (u.connection/unpooled-data-source data-source))))
       data-source))
 
 (defn- load-supported-db-versions

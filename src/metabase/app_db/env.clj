@@ -217,19 +217,22 @@
   "A [[javax.sql.DataSource]] ultimately derived from the environment variables."
   (env->DataSource db-type env))
 
+(def ^:private ignored-with-connection-string
+  #{:mb-db-in-memory :mb-db-file :mb-db-host :mb-db-port :mb-db-dbname :mb-db-ssl-cert})
+
 (defn data-source-with
   "Like [[data-source]], but with `overrides`, a map like [[env]], in place of some of the environment variables.
-  Throws if `overrides` has a key [[env]] does not, if they name another type of database, or if they would have no
-  effect because the environment has a connection string and they do not."
+  Throws if `overrides` changes the type of the database, or has a key that is unknown or that a connection string, in
+  `overrides` or the environment, would leave without effect."
   ^javax.sql.DataSource [overrides]
   (when-let [unknown (seq (remove #(contains? env %) (keys overrides)))]
     (throw (ex-info (str "Unknown application DB settings: " (pr-str (sort unknown))) {:unknown unknown})))
-  (when (and (seq overrides)
-             (:mb-db-connection-uri env)
-             (not (:mb-db-connection-uri overrides)))
-    (throw (ex-info "The application DB is configured with a connection string, so :mb-db-connection-uri is required"
-                    {:settings (keys overrides)})))
   (let [env-vars (merge env overrides)]
+    (when-let [ignored (and (:mb-db-connection-uri env-vars)
+                            (seq (filter ignored-with-connection-string (keys overrides))))]
+      (throw (ex-info (str "The application DB has a connection string, so these settings would have no effect: "
+                           (pr-str (sort ignored)))
+                      {:ignored ignored})))
     (when-not (= db-type (env->db-type env-vars))
       (throw (ex-info "The application DB cannot change to another type of database"
                       {:from db-type, :to (env->db-type env-vars)})))

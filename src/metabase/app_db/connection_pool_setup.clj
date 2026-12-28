@@ -214,9 +214,10 @@
                              {"dataSourceName" ds-name}
                              props-overrides)
            build      (fn [] (locking c3p0-pool-monitor
-                               (DataSources/pooledDataSource
-                                data-source
-                                (connection-pool/map->properties pool-props))))
+                               (u.connection/track-connections!
+                                (DataSources/pooledDataSource
+                                 data-source
+                                 (connection-pool/map->properties pool-props)))))
            pool       (build)]
        (if (prime-pool! pool prime-timeout-ms)
          pool
@@ -277,7 +278,7 @@
         unpooled   (if (instance? PoolBackedDataSource data-source)
                      (let [connection-pool-data-source (.getConnectionPoolDataSource ^PoolBackedDataSource data-source)]
                        (if (instance? WrapperConnectionPoolDataSource connection-pool-data-source)
-                         (.getNestedDataSource ^WrapperConnectionPoolDataSource connection-pool-data-source)
+                         (u.connection/unpooled-data-source data-source)
                          (throw (ex-info "Cannot create an isolated app-db pool from this pooled data source"
                                          {:connection-pool-data-source (class connection-pool-data-source)}))))
                      data-source)
@@ -288,4 +289,17 @@
                           "maxPoolSize" 1
                           "acquireIncrement" 1)]
     (locking c3p0-pool-monitor
-      (DataSources/pooledDataSource unpooled (connection-pool/map->properties pool-props)))))
+      (u.connection/track-connections!
+       (DataSources/pooledDataSource unpooled (connection-pool/map->properties pool-props))))))
+
+(def ^:private close-timeout-ms 10000)
+
+(defn destroy-pools!
+  "Destroy the app DB `pools`, which this namespace made, and wait until their connections are closed.
+  Throws if some are still open after ten seconds."
+  [pools]
+  (locking c3p0-pool-monitor
+    (doseq [pool pools]
+      (DataSources/destroy pool)))
+  (doseq [pool pools]
+    (u.connection/await-connections-closed! pool close-timeout-ms)))

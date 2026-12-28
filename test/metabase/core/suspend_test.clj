@@ -11,10 +11,11 @@
    [metabase.app-db.core :as mdb]
    [metabase.core.suspend-test-process :as process]
    [metabase.test.embedded-postgres.core :as embedded-postgres]
+   [metabase.test.util :as tu]
    [metabase.util :as u])
   (:import
    (java.io BufferedReader File)
-   (java.net ConnectException ServerSocket)
+   (java.net ConnectException InetAddress ServerSocket)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)
    (java.util List)
@@ -24,10 +25,6 @@
 
 (def ^:private boot-timeout-ms (u/minutes->ms 8))
 (def ^:private command-timeout-ms (u/minutes->ms 2))
-
-(defn- free-port []
-  (with-open [socket (ServerSocket. 0)]
-    (.getLocalPort socket)))
 
 (defn- classpath []
   ;; without the dev sources, whose `user` namespace would load the developer's own environment over the test's
@@ -94,7 +91,6 @@
         (run! io/delete-file (reverse (file-seq dir)))))))
 
 (defn- request
-  "Call the API of the Metabase on `port`, and return the body of its response."
   [port method path & [{:keys [body session]}]]
   (:body (http/request (cond-> {:method method, :url (format "http://localhost:%d/api/%s" port path), :as :json}
                          body    (assoc :form-params body, :content-type :json)
@@ -153,8 +149,8 @@
       (let [db-port (get-in system [::embedded-postgres/db-server ::embedded-postgres/port])
             db      #(hash-map :connection-uri (format "jdbc:postgresql://localhost:%d/%s?user=postgres" db-port %))
             server  (db "postgres")
-            port-1  (free-port)
-            port-2  (free-port)]
+            port-1  (tu/find-free-port)
+            port-2  (tu/find-free-port)]
         (jdbc/execute! server ["CREATE DATABASE original"] {:transaction? false})
         (do-with-metabase!
          {"MB_JETTY_PORT" (str port-1)
@@ -163,11 +159,11 @@
           "MB_DB_PORT"    (str db-port)
           "MB_DB_DBNAME"  "original"
           "MB_DB_USER"    "postgres"}
-         (fn [run!]
+         (fn [command!]
            (set-up-admin! port-1)
            (is (= "Original" (log-in port-1)))
            (is (pos? (connection-count server "original")))
-           (is (= :ok (run! :suspend)))
+           (is (= :ok (command! :suspend)))
            (testing "a suspended Metabase has no listening port and no connection to its app DB"
              (is (= {:listening? false, :connections 0}
                     {:listening? (listening? port-1), :connections (connection-count server "original")})))
@@ -175,18 +171,23 @@
              (is (= {:error (str "The system is suspended, so a component cannot start until `resume!` is called: "
                                  ":metabase.task.impl/scheduler")
                      :cause nil}
-                    (run! :start-scheduler))))
+                    (command! :start-scheduler))))
            (jdbc/execute! server ["CREATE DATABASE copy TEMPLATE original"] {:transaction? false})
            (jdbc/execute! (db "copy") ["UPDATE core_user SET first_name = 'Copied' WHERE email = ?"
                                        (:username credentials)])
+           (testing "a resume on a port in use fails, and closes the app DB again"
+             (with-open [_ (ServerSocket. port-2 1 (InetAddress/getByName "localhost"))]
+               (is (=? {:error "Failed to resume component: :metabase.server.instance/server"}
+                       (command! :resume {:web-server {:port port-2}, :app-db {:mb-db-dbname "copy"}}))))
+             (is (= 0 (connection-count server "copy"))))
            (testing "a resume on an app DB that cannot be reached fails, and leaves it suspended"
              (is (=? {:error "Failed to resume component: :metabase.app-db.connection/application-db"
                       :cause #".*\"missing\" does not exist.*"}
-                     (run! :resume {:web-server {:port port-2}, :app-db {:mb-db-dbname "missing"}})))
+                     (command! :resume {:web-server {:port port-2}, :app-db {:mb-db-dbname "missing"}})))
              (is (false? (listening? port-2))))
            (schedule-session-cleanup! (db "copy"))
            (is (pos? (unrecorded-session-count (db "copy"))))
-           (is (= :ok (run! :resume {:web-server {:port port-2}, :app-db {:mb-db-dbname "copy"}})))
+           (is (= :ok (command! :resume {:web-server {:port port-2}, :app-db {:mb-db-dbname "copy"}})))
            (testing "it resumes on the new port and the new app DB, and leaves the old ones alone"
              (is (= {:user "Copied", :old-port? false, :old-connections 0}
                     {:user            (log-in port-2)
@@ -198,20 +199,20 @@
                                :timeout-ms  60000
                                :interval-ms 250}))))
            (testing "it can be suspended again"
-             (is (= :ok (run! :suspend)))
+             (is (= :ok (command! :suspend)))
              (is (= {:listening? false, :connections 0}
                     {:listening? (listening? port-2), :connections (connection-count server "copy")})))))))))
 
 (deftest ^:synchronized suspend-and-resume-in-memory-app-db-test
   (when (run-here?)
     (testing "an in-memory app DB keeps its contents through a suspend and a resume"
-      (let [port-1 (free-port)
-            port-2 (free-port)]
+      (let [port-1 (tu/find-free-port)
+            port-2 (tu/find-free-port)]
         (do-with-metabase!
          {"MB_JETTY_PORT" (str port-1), "MB_DB_TYPE" "h2", "MB_DB_IN_MEMORY" "true"}
-         (fn [run!]
+         (fn [command!]
            (set-up-admin! port-1)
-           (is (= :ok (run! :suspend)))
+           (is (= :ok (command! :suspend)))
            (is (false? (listening? port-1)))
-           (is (= :ok (run! :resume {:web-server {:port port-2}})))
+           (is (= :ok (command! :resume {:web-server {:port port-2}})))
            (is (= "Original" (log-in port-2)))))))))

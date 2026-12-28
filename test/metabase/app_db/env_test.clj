@@ -67,8 +67,13 @@
              (data-source pg-env {:mb-db-dbname "copy"})))
       (is (= (#'mdb.env/env->DataSource :postgres pg-env)
              (data-source pg-env nil))))
+    (testing "with a connection string, the user and password can still be overridden"
+      (is (= (#'mdb.env/env->DataSource :postgres (assoc uri-env :mb-db-user "someone"))
+             (data-source uri-env {:mb-db-user "someone"}))))
     (testing "overrides that would be ignored, or that change the type, are refused"
       (are [env overrides message] (thrown-with-msg? clojure.lang.ExceptionInfo message (data-source env overrides))
         pg-env  {:dbname "copy"}                      #"Unknown application DB settings"
-        uri-env {:mb-db-dbname "copy"}                #":mb-db-connection-uri is required"
+        uri-env {:mb-db-dbname "copy"}                #"would have no effect: \(:mb-db-dbname\)"
+        pg-env  {:mb-db-connection-uri "postgres://localhost/copy"
+                 :mb-db-dbname         "copy"}        #"would have no effect: \(:mb-db-dbname\)"
         pg-env  {:mb-db-connection-uri "h2:mem:copy"} #"cannot change to another type"))))
