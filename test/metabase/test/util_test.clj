@@ -46,7 +46,7 @@
 
 (deftest with-model-cleanup-keeps-test-data-test
   (testing "A cleanup keeps test-data when its body is the first to use it"
-    ;; no test has used `test-data` in a new app DB
+    ;; a new app DB has no `test-data` yet, and this helper turns off creating it early
     (mt/with-empty-h2-app-db!
       (binding [data.impl/*skip-dataset-prewarm?* false]
         (mt/with-model-cleanup [:model/Field]

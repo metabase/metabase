@@ -33,7 +33,7 @@
 (def ^:dynamic *skip-dataset-prewarm?*
   "Whether [[prewarm!]] should do nothing.
 
-  Bind this in helpers whose app DB must remain empty. See [[metabase.test.data/with-empty-h2-app-db!]]."
+  Bind it to true in helpers whose app DB must stay empty, such as [[metabase.test.data/with-empty-h2-app-db!]]."
   false)
 
 (defmulti get-or-create-database!
@@ -117,17 +117,17 @@
   (atom #{}))
 
 (defn prewarm!
-  "Calls `f` to create `what` before opening a scope that removes the rows created in it, such as a `with-temp`.
-  Does nothing when [[*skip-dataset-prewarm?*]] is true, and only logs a failure."
+  "Calls `f` to create rows that tests share, ahead of a scope that removes the rows created in it.
+  Logs a failure instead of throwing it, naming the rows with the string `what`, such as \"the test dataset\".
+  Does nothing when [[*skip-dataset-prewarm?*]] is true."
   [what f]
-  ;; Created inside such a scope, the test-data Database and its Tables would be removed while their memoized IDs
-  ;; survive and refer to missing rows. A failure must not fail a test that does not use `what`.
+  ;; The IDs of `test-data` are cached, so if such a scope removed it, later tests would get the IDs of missing rows.
   (when-not *skip-dataset-prewarm?*
     (try
       (f)
       (catch Throwable e
-        ;; A failed prewarm resurfaces much later as a row that does not exist. Log each message once, since a
-        ;; warehouse that is down would otherwise produce a warning for every top-level `with-temp`.
+        ;; The test may not use these rows, so do not fail it. One that does will fail later on a missing row, and
+        ;; this warning says why. Log each message once, or a warehouse that is down would log it for every `with-temp`.
         (let [message (ex-message e)]
           (when-not (contains? (first (swap-vals! prewarm-failures-logged conj message)) message)
             (log/warnf "Could not materialize %s: %s" what message)))))))

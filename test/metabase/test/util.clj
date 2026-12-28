@@ -1079,7 +1079,8 @@
                                models)]}
   (mb.hawk.parallel/assert-test-is-not-parallel "with-model-cleanup")
   (initialize/initialize-if-needed! :db)
-  ;; Create `test-data` before reading the maximum IDs, or the cleanup would delete it when `f` is the first to use it.
+  ;; The first use of `test-data` creates it. If that happened in `f`, the cleanup would delete it as new rows, so
+  ;; create it before reading the maximum IDs.
   (when (some #{:model/Database :model/Table :model/Field} (flatten models))
     (data.impl/prewarm! "the test dataset" data.impl/db-id))
   (let [models (map model->model&pk models)
