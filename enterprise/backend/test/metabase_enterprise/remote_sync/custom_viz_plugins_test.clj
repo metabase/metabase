@@ -49,10 +49,10 @@
   (t2/select-one-pk :model/CustomVizPlugin :identifier identifier))
 
 (defn- stored-js [identifier]
-  (-> (t2/select-one-fn :bundle [:model/CustomVizPlugin :bundle] :identifier identifier)
-      cache/bundle->files
-      (get "dist/index.js")
-      (String. "UTF-8")))
+  (let [^bytes js (-> (t2/select-one-fn :bundle [:model/CustomVizPlugin :bundle] :identifier identifier)
+                      cache/bundle->files
+                      (get "dist/index.js"))]
+    (String. js "UTF-8")))
 
 (defn- pull-ok! [url base-version]
   (let [result (remote-sync.tu/pull! url base-version)]

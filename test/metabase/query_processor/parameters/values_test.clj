@@ -459,11 +459,11 @@
 (defn- referenced-card-compiles
   "Calls `thunk`, returning a map of Card ID to the number of times its query was compiled."
   [thunk]
-  (let [compiled (atom [])
-        compile  (mt/original-fn #'qp.compile/compile)]
+  (let [compiled         (atom [])
+        original-compile (mt/original-fn #'qp.compile/compile)]
     (mt/with-dynamic-fn-redefs [qp.compile/compile (fn [query]
                                                      (swap! compiled conj (get-in query [:info :card-id]))
-                                                     (compile query))]
+                                                     (original-compile query))]
       (thunk))
     (frequencies @compiled)))
 
