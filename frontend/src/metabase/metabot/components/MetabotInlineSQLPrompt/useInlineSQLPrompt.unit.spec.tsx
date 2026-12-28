@@ -105,16 +105,17 @@ const textBlock = (text: string): SSEEvent[] => [
 const toolCall = (
   toolName: string,
   result: { output: string } | { errorText: string },
+  toolCallId = toolName,
 ): SSEEvent[] => [
   {
     type: "tool-input-available",
-    toolCallId: toolName,
+    toolCallId,
     toolName,
     input: {},
   },
   "output" in result
-    ? { type: "tool-output-available", toolCallId: toolName, ...result }
-    : { type: "tool-output-error", toolCallId: toolName, ...result },
+    ? { type: "tool-output-available", toolCallId, ...result }
+    : { type: "tool-output-error", toolCallId, ...result },
 ];
 
 const NARRATION = textBlock("I'll look up the tables.");
@@ -580,6 +581,18 @@ describe("useInlineSQLPrompt", () => {
       name: "the question and the notice when another tool fails",
       events: [...CLARIFICATION, ...FAILED_SEARCH, ...NOTICE],
       message: /^Which date column\? I stopped\.$/,
+    },
+    {
+      name: "the question when a later clarification call fails",
+      events: [
+        ...CLARIFICATION,
+        ...toolCall(
+          "ask_for_sql_clarification",
+          { errorText: "No question" },
+          "second-question",
+        ),
+      ],
+      message: /^Which date column\?$/,
     },
     {
       name: "the closing text when the clarification call fails",

@@ -43,14 +43,16 @@ const getClosingText = (
     .trim();
 };
 
-const getClarification = (toolCalls: ProcessedChatResponse["toolCalls"]) => {
-  const call = toolCalls.findLast(
-    (call) => call.toolName === "ask_for_sql_clarification",
-  );
-  return call?.state === "result" && typeof call.value === "string"
-    ? call.value.trim()
-    : "";
-};
+const getClarification = (toolCalls: ProcessedChatResponse["toolCalls"]) =>
+  toolCalls
+    .flatMap((call) =>
+      call.toolName === "ask_for_sql_clarification" &&
+      call.state === "result" &&
+      typeof call.value === "string"
+        ? [call.value.trim()]
+        : [],
+    )
+    .at(-1);
 
 // The model's text is unfinished. A turn that reached its step limit is not here,
 // because the agent loop ends it with an explanation.
