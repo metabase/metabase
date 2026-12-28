@@ -1,6 +1,8 @@
 (ns metabase.search.appdb.specialization.api
   (:require
-   [metabase.app-db.core :as mdb]))
+   [metabase.app-db.core :as mdb]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (defn- db-type [& _] (mdb/db-type))
 
@@ -53,6 +55,20 @@
   "Insert or update multiple entries in the index table."
   {:arglists '([table-name entries])}
   db-type)
+
+(defmulti batch-delete!
+  "Delete one batch of model IDs and return the number of rows deleted. Call [[delete-rows!]] to handle batching."
+  {:arglists '([table model ids])}
+  db-type)
+
+(mu/defn delete-rows! :- nat-int?
+  "Delete the search index rows for `model` and `model-ids` and return the number deleted."
+  [table     :- [:or :keyword :string]
+   model     :- [:or :keyword :string]
+   model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   (partial batch-delete! (keyword table) (name model))
+                   (map str model-ids)))
 
 (defmulti extra-entry-fields
   "Populate additional fields only present for this database driver's index table"
