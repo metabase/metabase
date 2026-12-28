@@ -238,6 +238,13 @@
     (setting/validate-settings-formatting!)
     (is (= nil (#'setting/read-setting :test-setting-custom-init)))))
 
+(deftest export-without-initialization-test
+  (testing "An export does not initialize a setting that it leaves out"
+    (mt/discard-setting-changes [:test-setting-custom-init]
+      (clear-setting-if-leak!)
+      (is (not (contains? (into #{} (map :key) (setting/exportable-settings)) :test-setting-custom-init)))
+      (is (nil? (#'setting/read-setting :test-setting-custom-init))))))
+
 (deftest init-requires-db-test
   (testing "We will fail instead of implicitly initializing a setting if the db is not ready"
     (mt/discard-setting-changes [:test-setting-custom-init]
