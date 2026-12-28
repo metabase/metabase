@@ -600,7 +600,7 @@
         (when-not (mdb/in-transaction?)
           (drop-table! table-name))))))
 
-(defn- analyze-table!
+(defn analyze-table!
   "Refresh the table's statistics so size estimates are accurate as soon as it becomes active.
   Best-effort: a failure here must never block activation."
   [table-name]

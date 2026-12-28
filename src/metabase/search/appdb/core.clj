@@ -351,6 +351,9 @@
           (search.index/invalidate-completion! rebuild)
           (search.index/clear-active-table! table))
         (u/prog1 (populate-index! rebuild true)
+          (when activate-first?
+            ;; its activation analyzed an empty table
+            (search.index/analyze-table! table))
           (if (or in-place? activate-first?)
             (search.index/complete-rebuild! rebuild)
             (do
