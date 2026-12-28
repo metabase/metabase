@@ -206,9 +206,12 @@
        (testing "the remapping has the user who ran the transform"
          (is (=? [{:from_table_id (:id original) :to_table_id (:id replacement) :creator_id (mt/user->id :crowberto)}]
                  (t2/select :model/RemoteSyncTableRemapping))))
-       (testing "the next call finds it, also when remapping is off by then"
+       (testing "the next call finds it"
+         (is (= (:id replacement) (:id (table-remapping/ensure-replacement! original)))))
+       (testing "and is refused when table remapping is off by then"
          (mt/with-temp-vals-in-db :model/Database (:db_id original) {:settings (assoc remapping-settings :database-transform-table-remapping-enabled false)}
-           (is (= (:id replacement) (:id (table-remapping/ensure-replacement! original))))))
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"until table remapping is set up"
+                                 (table-remapping/ensure-replacement! original)))))
        (testing "the main app has no replacement"
          (mdb/with-default-worktree-scope
            (is (nil? (table-remapping/ensure-replacement! original)))

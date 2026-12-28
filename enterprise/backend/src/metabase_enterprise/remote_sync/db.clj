@@ -321,3 +321,8 @@
   "The Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id))
+
+(mu/defn databases :- [:sequential (ms/InstanceOf :model/Database)]
+  "The Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched #(t2/select :model/Database :id [:in %]) database-ids))

@@ -180,6 +180,28 @@
           (finally
             (canceling/chan-end-run! run-id)))))))
 
+(deftest heartbeat-cancels-a-run-whose-worktree-was-deleted-test
+  (when config/ee-available?
+    (testing "a run gets the cancel signal when its worktree is deleted, and not while that worktree exists"
+      (worktree.tu/with-worktree [worktree-id]
+        (let [transform-id (mdb/with-worktree-scope worktree-id
+                             (t2/insert-returning-pk! :model/Transform (mt/with-temp-defaults :model/Transform)))
+              run-id       (mdb/with-worktree-scope worktree-id
+                             (t2/insert-returning-pk! :model/TransformRun
+                                                      (assoc run-defaults :transform_id transform-id)))
+              cancel-chan  (a/promise-chan)
+              heartbeat!   #(mdb/with-default-worktree-scope (canceling/heartbeat-and-reconcile-runs!))]
+          (canceling/chan-start-run! run-id cancel-chan)
+          (try
+            (heartbeat!)
+            (is (nil? (a/poll! cancel-chan)))
+            (mdb/with-all-worktrees-scope
+              (t2/delete! :model/RemoteSyncWorktree :id worktree-id))
+            (heartbeat!)
+            (is (= :cancel! (a/poll! cancel-chan)))
+            (finally
+              (canceling/chan-end-run! run-id))))))))
+
 (deftest cancel-request-in-worktree-test
   (when config/ee-available?
     (testing "a cancelation request made in a worktree reaches the run"

@@ -22,9 +22,17 @@
   [_database-id sql]
   sql)
 
+(defenterprise replaceable-database-ids
+  "Those of `database-ids` whose settings let transforms write to replacement tables, as a set. OSS has no such
+  settings."
+  metabase-enterprise.remote-sync.table-remapping
+  [_database-ids]
+  #{})
+
 (defenterprise ensure-replacement!
   "The Table that runs in the current worktree write in place of `original`, a stored Table, as it is stored. The first
-  call creates it and makes the content of the worktree refer to it. Returns nil in the default worktree, and in OSS."
+  call creates it and makes the content of the worktree refer to it. Throws a 400 when the settings of the Database
+  don't allow replacement tables. Returns nil in the default worktree, and in OSS."
   metabase-enterprise.remote-sync.table-remapping
   [_original]
   nil)

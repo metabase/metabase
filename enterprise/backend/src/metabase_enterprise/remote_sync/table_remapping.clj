@@ -24,6 +24,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
@@ -111,10 +112,9 @@
         (str hash-part))))
 
 (mu/defn- replacement-schema :- [:maybe :string]
-  "The schema for new replacement tables in the Database with `database-id`, or nil when none is set or the Database has
-  table remapping off."
-  [database-id :- ::lib.schema.id/database]
-  (setting/with-database (remote-sync.db/database database-id)
+  "The schema for new replacement tables in `database`, or nil when none is set or `database` has table remapping off."
+  [database :- (ms/InstanceOf :model/Database)]
+  (setting/with-database database
     (when (remote-sync.settings/database-transform-table-remapping-enabled)
       (u/not-blank (remote-sync.settings/database-transform-table-remapping-schema)))))
 
@@ -186,16 +186,14 @@
                      known-ids))))))))
 
 (mu/defn- create-replacement! :- ::warehouse-schema.schema/table
-  "Create the replacement of the Table `original` in the current worktree, and make the content of the worktree refer to
-  it. Returns its Table as it is stored."
-  [{original-id :id, database-id :db_id, :keys [schema], table-name :name} :- ::warehouse-schema.schema/table]
+  "Create the replacement of the Table `original` in `to-schema` for the current worktree, and make the content of the
+  worktree refer to it. Returns its Table as it is stored."
+  [{original-id :id, database-id :db_id, :keys [schema], table-name :name} :- ::warehouse-schema.schema/table
+   to-schema                                                               :- :string]
   (when (remote-sync.db/replacement-table? original-id)
     (throw (ex-info (tru "The table \"{0}\" is the replacement of another table. Choose another target." table-name)
                     {:status-code 400})))
-  (let [to-schema (or (replacement-schema database-id)
-                      (throw (ex-info (tru "Transforms can''t run in worktrees until table remapping is set up for this database.")
-                                      {:status-code 400})))
-        branch    (:branch (remote-sync.db/worktree-by-id (mdb/worktree-id)))]
+  (let [branch (:branch (remote-sync.db/worktree-by-id (mdb/worktree-id)))]
     (replace-ids!
      original-id
      (fn []
@@ -214,13 +212,23 @@
            :creator_id    api/*current-user-id*})
          replacement)))))
 
+(defenterprise replaceable-database-ids
+  "Those of `database-ids` whose settings let transforms write to replacement tables, as a set."
+  :feature :remote-sync
+  [database-ids]
+  (into #{} (comp (filter replacement-schema) (map :id)) (remote-sync.db/databases database-ids)))
+
 (defenterprise ensure-replacement!
   "The Table that runs in the current worktree write in place of `original`, a stored Table, as it is stored. The first
-  call creates it and makes the content of the worktree refer to it. Returns nil in the default worktree."
+  call creates it and makes the content of the worktree refer to it. Throws a 400 when the settings of the Database
+  don't allow replacement tables. Returns nil in the default worktree."
   :feature :remote-sync
   [original]
   (when (mdb/non-default-worktree?)
-    (or (remote-sync.db/replacement-table (:id original))
-        (remote-sync.tasks/do-between-tasks
-         #(or (remote-sync.db/replacement-table (:id original))
-              (create-replacement! original))))))
+    (let [schema (or (replacement-schema (remote-sync.db/database (:db_id original)))
+                     (throw (ex-info (tru "Transforms can''t run in worktrees until table remapping is set up for this database.")
+                                     {:status-code 400})))]
+      (or (remote-sync.db/replacement-table (:id original))
+          (remote-sync.tasks/do-between-tasks
+           #(or (remote-sync.db/replacement-table (:id original))
+                (create-replacement! original schema)))))))

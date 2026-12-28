@@ -7,9 +7,11 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.impl :as driver.impl]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.indexes.models.table-index :as table-index]
@@ -607,14 +609,22 @@
         {driver :engine :as database} (driver.u/lib-database db-id)]
     (driver/table-exists? driver database target)))
 
+(defn- target-table-active?
+  "Whether the current worktree has an active Table for the target of `transform`, which can be a replacement."
+  [db-id {{:keys [schema], table-name :name} :target}]
+  (some? (transforms-base.db/target-table db-id schema table-name :active true)))
+
 (defn planned-target-table-exists?
   "Test if the table `transform` would write to already exists. For a transform that hasn't
    been resolved for execution yet: on a workspaced database it writes to the workspace's
    remapped copy of its target, so that is the table checked, not the canonical one. Throws a
-   400 on a workspace instance when the target database has no workspace schema."
+   400 on a workspace instance when the target database has no workspace schema.
+   In a remote sync worktree other than the default one, a replacement of the target counts too."
   [transform]
   (if-let [db-id (transforms-base.i/target-db-id transform)]
-    (target-table-exists? (update transform :target #(transforms-base.workspace-hooks/workspace-transform-target db-id %)))
+    (or (and (mdb/non-default-worktree?)
+             (target-table-active? db-id transform))
+        (target-table-exists? (update transform :target #(transforms-base.workspace-hooks/workspace-transform-target db-id %))))
     (target-table-exists? transform)))
 
 (mu/defn resolve-workspace-target :- ::transforms-base.schema/transform
@@ -673,14 +683,13 @@
          :data_source :metabase-transform
          :is_writable false))
 
-(mu/defn ensure-target-table! :- :nil
-  "Create an inactive Table for the target of `transform` when it has none, so that the Table exists before the first
-  run writes to it. A no-op for a target that [[resolve-workspace-target]] rewrote."
+(mu/defn ensure-target-table! :- [:maybe :metabase.warehouse-schema.schema/table]
+  "The stored Table for the target of `transform`, created inactive when there is none, so that the Table exists before
+  the first run writes to it. A no-op, which returns nil, for a target that [[resolve-workspace-target]] rewrote."
   [{:keys [target] :as transform} :- ::transforms-base.schema/transform]
   (when-let [db-id (and (not (:workspace-canonical-target transform))
                         (transforms-base.i/target-db-id transform))]
-    (sync/ensure-table! (driver.u/lib-database db-id) (table-metadata (computed-target target))))
-  nil)
+    (sync/ensure-table! (driver.u/lib-database db-id) (table-metadata (computed-target target)))))
 
 (mu/defn- sync-table!
   ([database :- ::lib.schema.metadata/database
@@ -758,8 +767,8 @@
       (assoc target :schema (or (:schema copy) (:db copy)) :name (:name copy)))))
 
 (mu/defn delete-target-table! :- :nil
-  "Drop a transform's output table on the write connection, which only the default remote sync worktree has, and
-  deactivate its app-db Table row.
+  "Drop a transform's output table on the write connection, and deactivate its app-db Table row. Throws a 400 in a
+  remote sync worktree other than the default one, so a replacement of the table stays.
 
   [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
   `table_remapping` row for the target decides it whenever one exists, in workspace mode or
@@ -858,20 +867,40 @@
 
 ;;; ------------------------------------------------- Post-Execution Completion -------------------------------------------------
 
-(mu/defn- mark-index-failed! :- [:maybe :int]
-  "Best-effort: flag the request for `index` (located by its canonical name) failed, with the error message."
-  [transform-id :- [:maybe ::lib.schema.id/transform]
-   index        :- ::indexes.schema/index-structured
-   t            :- (ms/InstanceOfClass Throwable)]
+(mu/defn- physical-index-name :- [:maybe ::indexes.schema/index-name]
+  "The warehouse name of the index of `transform` called `index-name`. An index of a replacement table gets a hash of
+  the table in its name, because it can share a schema with the original and with the tables of other worktrees, and
+  some databases allow each name once per schema."
+  [{:keys [remapped-target? target]} :- ::transforms-base.schema/transform
+   index-name                        :- [:maybe ::indexes.schema/index-name]]
+  (if (and remapped-target? index-name)
+    (lib/truncate-alias (str index-name "_" (lib/crc32-checksum (pr-str [(:schema target) (:name target)])))
+                        driver.impl/default-alias-max-length-bytes)
+    index-name))
+
+(mu/defn physical-index :- ::indexes.schema/index-structured
+  "The declared index `structured` of `transform`, with the name that it has in the warehouse."
+  [transform  :- ::transforms-base.schema/transform
+   structured :- ::indexes.schema/index-structured]
+  (u/update-if-exists structured :name #(physical-index-name transform %)))
+
+(mu/defn- mark-index-failed! :- :nil
+  "Best-effort: flag the request of `transform` for `index`, which has its warehouse name, failed, with the error
+  message."
+  [{transform-id :id :as transform} :- ::transforms-base.schema/transform
+   index                            :- ::indexes.schema/index-structured
+   t                                :- (ms/InstanceOfClass Throwable)]
   (when transform-id
-    (table-index/mark-table-index-failed! transform-id (reconcile/index-name index) (ex-message t))))
+    (doseq [{index-name :index_name} (table-index/select-for-transform transform-id)
+            :when (= (physical-index-name transform index-name) (reconcile/index-name index))]
+      (table-index/mark-table-index-failed! transform-id index-name (ex-message t)))))
 
 (mu/defn- apply-standalone-indexes!
-  "Create the target's `:standalone` indexes as separate DDL, now that the table exists. `:inline` kinds render at
-  table creation, so they're filtered out here. Each create uses `:if-not-exists`, so re-applying is a no-op. On a
-  per-index DDL throw, marks the request failed (when `:transform-id` is set) and re-throws."
-  [database                                               :- ::lib.schema.metadata/database
-   {:keys [indexes schema transform-id] table-name :name} :- ::transforms-base.schema/indexed-target]
+  "Create the `:standalone` indexes of the target of `transform` as separate DDL, now that the table exists. `:inline`
+  kinds render at table creation, so they're filtered out here. Each create uses `:if-not-exists`, so re-applying is a
+  no-op. On a per-index DDL throw, marks the request failed (when the transform has an `:id`) and re-throws."
+  [database                                                           :- ::lib.schema.metadata/database
+   {{:keys [indexes schema] table-name :name} :target, :as transform} :- ::transforms-base.schema/transform]
   (let [driver     (:engine database)
         methods    (driver/supported-index-methods driver database)
         standalone (filter #(= :standalone (get-in methods [(:kind %) :lifecycle])) indexes)]
@@ -879,14 +908,14 @@
       (let [conn-spec (driver/connection-spec driver database)]
         (doseq [index standalone]
           (try
-            ;; Force the canonical name so the DDL matches the stored `index_name` / match key.
+            ;; Force the name that verification matches: the stored `index_name`, as [[physical-index-name]] gives it.
             (driver/execute-raw-queries! driver conn-spec
                                          (driver/compile-create-index driver schema table-name
                                                                       (assoc index
                                                                              :if-not-exists true
                                                                              :name (reconcile/index-name index))))
             (catch Throwable t
-              (mark-index-failed! transform-id index t)
+              (mark-index-failed! transform index t)
               (throw t))))))))
 
 (mu/defn apply-target-indexes! :- :nil
@@ -897,7 +926,7 @@
   (when (and (seq (:indexes (:target transform)))
              (full-create-run? transform))
     (let [database (driver.u/lib-database (transforms-base.i/target-db-id transform))]
-      (apply-standalone-indexes! database (assoc (:target transform) :transform-id (:id transform))))))
+      (apply-standalone-indexes! database transform))))
 
 (mu/defn- apply-index-outcomes! :- :nil
   "Write a [[reconcile/classify-index-outcomes]] result back: drop the removed rows, and move the rest to their new
@@ -945,7 +974,9 @@
                                             (mark-indexes-unverifiable! (:engine database) managed schema table-name e)
                                             nil))]
             (apply-index-outcomes!
-             (reconcile/classify-index-outcomes managed (reconcile/warehouse-key-set warehouse-indexes)))))))))
+             (reconcile/classify-index-outcomes
+              (map (fn [request] (update request :index_name #(physical-index-name transform %))) managed)
+              (reconcile/warehouse-key-set warehouse-indexes)))))))))
 
 (defn- canonical-sync-target
   "The target [[complete-execution!]] syncs. For a workspace-rewritten transform that is the canonical target the run
@@ -981,7 +1012,9 @@
         database (driver.u/lib-database db-id)
         ;; Sync the canonical target the run recorded at its start, not the workspace copy mapped back through the
         ;; remap row: a schema change may have deleted that row since the run recorded it.
-        table (sync-target! (canonical-sync-target db-id transform) database)]
+        ;; Sync works on the stored tables, which have other names than those in the worktree of the run.
+        table (mdb/with-default-worktree-scope
+                (sync-target! (canonical-sync-target db-id transform) database))]
     ;; Sync target table and set target_table_id on transform
     (when table
       (update-transform! (:id transform) {:target_table_id (:id table)}))
