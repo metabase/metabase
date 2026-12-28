@@ -1,0 +1,27 @@
+name: Prepare JDK
+description: Installs Temurin, or Azul Zulu with CRaC.
+inputs:
+  java-version:
+    description: Java version
+    default: "25"
+  crac-jdk:
+    description: "'true' to install Zulu with CRaC instead of Temurin."
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install Temurin
+      if: ${{ inputs.crac-jdk != 'true' }}
+      uses: actions/setup-java@v5.2.0
+      with:
+        java-version: ${{ inputs.java-version }}
+        distribution: "temurin"
+    # Version 5 cannot select a CRaC build.
+    - name: Install Zulu with CRaC
+      if: ${{ inputs.crac-jdk == 'true' }}
+      uses: actions/setup-java@v6.3.0
+      with:
+        java-version: ${{ inputs.java-version }}
+        distribution: "zulu"
+        java-package: "jdk+crac"

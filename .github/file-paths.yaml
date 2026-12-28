@@ -20,7 +20,7 @@ shared_specs: &shared_specs
 
 shared_ci: &shared_ci
   - ".github/actions/prepare-frontend/**"
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/workflows/run-tests.yml"
   # Every suite's gate calls it, so a change here can turn any suite off.
   - ".github/workflows/test.gate.yml"
@@ -225,7 +225,7 @@ cljfmt_config:
 # Changes to their shared CI entry points exercise every suite; otherwise each
 # suite follows only the files that can affect its result.
 project_tests_infra: &project_tests_infra
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/backend.yml"
   - ".github/workflows/run-tests.yml"
@@ -460,7 +460,7 @@ i18n:
   - *default
   - "locales/**"
   - ".github/actions/prepare-frontend/**"
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/workflows/lint.yml"
   - *sources
 
@@ -472,14 +472,14 @@ cljs:
 
 build_scripts:
   - "bin/app-db-snapshots/**"
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/build-scripts.yml"
   - "bin/**"
   - "deps.edn"
 
 embedder_plugin:
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/build-scripts.yml"
   - "bin/build-embedder-plugin.sh"
