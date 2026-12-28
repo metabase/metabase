@@ -15,6 +15,7 @@
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.lease :as search.lease]
    [metabase.search.permissions :as search.permissions]
    [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
@@ -319,6 +320,38 @@
             (is (not= english-index (search.index/active-table)))
             (is (= [["card" "Häuser"]] (search.index/search "haus")))))))))
 
+(deftest locale-change-discards-the-old-index-of-the-new-locale-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (binding [search.spec/*testing-only-index-version-hash* "locale-change-discard-test"
+              search.ingestion/*force-sync*                 true]
+      (mc/with-bindings {(search.index/indexes-handle) {}}
+        (with-redefs [search.engine/reindex!                (constantly nil)
+                      search.worktree/request-index-builds! (constantly nil)]
+          (let [index-in       (fn [locale]
+                                 (binding [i18n/*site-locale-override* locale]
+                                   (search.index/current-active-table)))
+                change-locale! (fn [previous-value new-value]
+                                 (binding [i18n/*site-locale-override* new-value]
+                                   (events/publish-event! :event/setting-update
+                                                          {:details {:key            :site-locale
+                                                                     :previous-value previous-value
+                                                                     :new-value      new-value}})))]
+            (try
+              (doseq [locale ["en_ZZ" "eo"]]
+                (binding [i18n/*site-locale-override* locale]
+                  (search.index/sync-tracking-atoms!)
+                  (search.index/reset-index!)))
+              (testing "setting the same locale again keeps its index"
+                (change-locale! "eo" "eo")
+                (is (some? (index-in "eo"))))
+              (testing "returning to a locale discards its index, which missed the writes made since"
+                (change-locale! "eo" "en_ZZ")
+                (is (=? {"en_ZZ" nil?, "eo" some?}
+                        {"en_ZZ" (index-in "en_ZZ"), "eo" (index-in "eo")})))
+              (finally
+                (t2/delete! :model/SearchIndexMetadata :version (search.index/index-version))
+                (search.index/delete-obsolete-tables!)))))))))
+
 (defn- timing-search-context []
   (search.impl/search-context {:current-user-id             (mt/user->id :crowberto)
                                :is-superuser?               true
@@ -330,6 +363,24 @@
                                :search-engine              "appdb"
                                :calculate-available-models? true
                                :limit-int                  2}))
+
+(deftest missing-active-table-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (binding [search.spec/*testing-only-index-version-hash* "missing-active-table-test"]
+      (mc/with-bindings {(search.index/indexes-handle) {}}
+        (try
+          (search.index/reset-index!)
+          (let [ctx (assoc (timing-search-context) :search-string nil)]
+            (search.lease/do-with-ddl-connection
+             #(search.db/drop-search-index-table! % (search.index/current-active-table)))
+            (testing "when the metadata names a table that is gone, the index has no models"
+              (is (= #{} (search.engine/model-set ctx))))
+            (testing "a diagnosis says that there is no index"
+              (is (= {:type :missing-from-index, :details {:reason :no-active-index}}
+                     (search.engine/diagnose ctx "card" 1)))))
+          (finally
+            (t2/delete! :model/SearchIndexMetadata :version (search.index/index-version))
+            (search.index/delete-obsolete-tables!)))))))
 
 (deftest indexed-keyword-table-permission-grant-sets-test
   (let [ctx        (assoc (timing-search-context) :is-superuser? false :models #{"table"})

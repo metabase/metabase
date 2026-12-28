@@ -533,6 +533,13 @@
   [version :- :string]
   (t2/delete! :model/SearchIndexMetadata :version version))
 
+(mu/defn delete-index-metadata-by-locale!
+  "Delete the SearchIndexMetadata rows of `engine` and `lang-code`, of every version and in every worktree."
+  [engine    :- :keyword
+   lang-code :- :string]
+  (mdb/with-all-worktrees-scope
+    (t2/delete! :model/SearchIndexMetadata :engine engine :lang_code lang-code)))
+
 (mu/defn delete-index-metadata-by-name!
   "Delete the SearchIndexMetadata rows named `index-name` using `conn`."
   [conn       :- (ms/InstanceOfClass java.sql.Connection)

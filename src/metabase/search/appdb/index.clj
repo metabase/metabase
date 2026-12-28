@@ -228,6 +228,38 @@
   (sync-tracking-atoms-if-stale!)
   (:active (tracked)))
 
+(defn current-active-table
+  "The active index table that the database names now, or nil when it names none.
+
+  Searches read this one. [[active-table]] can lag a rebuild on another node, or a change of the site locale, by
+  minutes, and the table it then returns gets no more writes.
+  The site locale comes from the settings cache, which can lag a change on another node by a minute."
+  []
+  ;; Called every time, since it also records that this node still uses its index.
+  (let [tracked-table (active-table)]
+    (if *mocking-tables*
+      tracked-table
+      ;; This does not sync the tracking state, since a sync waits for the slot lock that a rebuild can hold.
+      (some-> (with-index-worktree-scope
+                (search.db/active-index-name nil :appdb (index-version) (i18n/site-locale-string)))
+              keyword))))
+
+(defn existing-active-table
+  "The [[current-active-table]], or nil when the metadata names a table that is gone.
+  For callers that report no index rather than recover, as [[do-with-active-table]] does."
+  []
+  (when-let [table (current-active-table)]
+    (when (exists? table)
+      table)))
+
+(defn discard-locale-indexes!
+  "Forget every index in the current site locale, in every worktree. A later sweep drops their tables.
+
+  Call this when the site locale changes. An index kept from an earlier use of the locale missed the writes made since."
+  []
+  (when-not *mocking-tables*
+    (search-index-metadata/delete-search-index-metadata-for-locale! :appdb (i18n/site-locale-string))))
+
 (defn- pending-table
   "A partially populated table that will take over from [[active-table]] when it is done."
   []
@@ -392,15 +424,14 @@
 (defn do-with-active-table
   "Call `f` with the active index table and return its result.
 
-  The tracking state syncs only every few minutes, so it can track no table after another node built the index, or a
-  table that is gone. Then this syncs the tracking state and uses the table that the sync finds. In prod, a node that
-  tracks no table reads its name from the metadata instead of waiting for the sync. When there is no index, it throws an
-  ex-info with `:search/index-not-found?` in its ex-data.
+  The table is the [[current-active-table]]. When there is none, or it is gone, this syncs the tracking state and uses
+  the table that the sync finds. In prod, a node that tracks no table does not wait for that sync when there is none.
+  When there is no index, it throws an ex-info with `:search/index-not-found?` in its ex-data.
 
   Inside a transaction, each call of `f` runs in its own savepoint on PostgreSQL, so a query of a missing table does not
   abort the caller's transaction before the sync and the retry."
   [f]
-  (let [table (or (queryable-table)
+  (let [table (or (current-active-table)
                   (when (untracked-in-prod?)
                     (index-not-found! (tracked) nil))
                   (u/prog1 (synced-active-table! nil)
