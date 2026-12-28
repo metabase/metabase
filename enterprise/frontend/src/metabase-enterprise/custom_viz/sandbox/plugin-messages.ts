@@ -47,20 +47,20 @@ export class PluginMessages {
   }
 
   /**
-   * Returns the function that the plugin gets instead of `native`, or
+   * Returns the function that the plugin gets instead of `value`, or
    * `undefined` when this class doesn't replace it.
    */
-  distort(native: object): object | undefined {
-    if (native === POST_MESSAGE) {
+  distort(value: object): object | undefined {
+    if (value === POST_MESSAGE) {
       return this.distortPostMessage();
     }
-    if (native === REMOVE_EVENT_LISTENER) {
+    if (value === REMOVE_EVENT_LISTENER) {
       return this.distortRemoveEventListener();
     }
-    if (ON_MESSAGE_GETTERS.has(native)) {
+    if (ON_MESSAGE_GETTERS.has(value)) {
       return () => this.onmessage;
     }
-    if (ON_MESSAGE_SETTERS.has(native)) {
+    if (ON_MESSAGE_SETTERS.has(value)) {
       return (handler: unknown) => {
         this.onmessage = isEventListener(handler) ? handler : null;
       };

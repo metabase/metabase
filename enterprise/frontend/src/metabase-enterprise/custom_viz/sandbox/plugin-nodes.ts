@@ -70,14 +70,17 @@ export class PluginNodes {
   }
 
   /**
-   * Returns the function that the plugin gets instead of `native`.
+   * Returns what the plugin gets instead of `value`.
    * `distorted` is what the other sandbox rules made of it.
    */
-  distort(native: object, distorted: object): object {
-    if (native === SURROUND_CONTENTS) {
+  distort(value: object, distorted: object): object {
+    if (value === SURROUND_CONTENTS) {
       return this.guardSurroundContents();
     }
-    return NODE_CREATORS.has(native) ? this.trackResult(distorted) : distorted;
+    if (NODE_CREATORS.has(value)) {
+      return this.trackCreatedNodes(distorted);
+    }
+    return distorted;
   }
 
   // A range over the page would move the host's nodes into one of the plugin's.
@@ -93,7 +96,7 @@ export class PluginNodes {
   }
 
   // A proxy, as some of the creators are constructors with static properties
-  private trackResult(creator: object): object {
+  private trackCreatedNodes(creator: object): object {
     // only functions are in `NODE_CREATORS`
     return new Proxy(creator as NativeFunction, {
       apply: (target, thisArg: unknown, args: unknown[]) => {
