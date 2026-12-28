@@ -437,6 +437,8 @@ categories:
             url: "administration/guides/metabase-in-production"
           - name: "Metabase at scale"
             url: "administration/guides/metabase-at-scale"
+          - name: "Making dashboards faster"
+            url: "administration/guides/making-dashboards-faster"
           - name: "Metabase for data engineers"
             url: "administration/guides/data-engineering"
       - name: "Connect data"

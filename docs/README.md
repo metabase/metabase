@@ -263,6 +263,7 @@ Metabase's reference documentation.
 - Guides
   - [Metabase in production](./administration/guides/metabase-in-production.md)
   - [Metabase at scale](./administration/guides/metabase-at-scale.md)
+  - [Making dashboards faster](./administration/guides/making-dashboards-faster.md)
   - [Metabase for data engineers](./administration/guides/data-engineering.md)
 - [Connect data](./databases/start.md)
   - [Connecting a database](./databases/connecting.md)
