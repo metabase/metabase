@@ -2667,7 +2667,9 @@
           (let [moved (merge marker {:host "new" :password "mine"})
                 used  (fn []
                         (let [db (t2/select-one :model/Database :id id)]
-                          ((if (= k :admin_details) driver.conn/do-with-admin-connection driver.conn/do-with-write-connection)
+                          ((if (= k :admin_details)
+                             driver.conn/do-with-admin-connection
+                             (partial driver.conn/do-with-write-connection :connection-details))
                            #(connection-passwords (driver.conn/effective-details (driver.u/ensure-lib-database db))))))]
             (is (=? {:errors {:ssl-key-password-value string?}}
                     (api-update-database! 400 id {k (assoc moved :ssl-key-password-value secret/protected-password)})))

@@ -74,7 +74,7 @@
           (let [closed-conn (doto (.getConnection ^DataSource
                                    (orig-fn driver/*driver* test-db-id {}))
                               (.close))]
-            (driver.conn/with-write-connection
+            (driver.conn/with-write-connection :action
               (driver/do-with-resilient-connection
                driver/*driver*
                test-db-id
@@ -186,7 +186,7 @@
           (mt/test-drivers (descendants driver/hierarchy :sql-jdbc)
             (let [db (mt/db)]
               (mt/with-temp-vals-in-db :model/Database (:id db) {:write_data_details (:details db)}
-                (driver.conn/with-write-connection
+                (driver.conn/with-write-connection :action
                   (sql-jdbc.execute/do-with-connection-with-options
                    driver/*driver* (mt/id) nil
                    (fn [_conn] nil)))

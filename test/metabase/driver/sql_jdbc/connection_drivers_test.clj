@@ -223,7 +223,7 @@
                      (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) default-cache-key))
                      (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
                    (testing "getting a write connection creates a separate write pool"
-                     (driver.conn/with-write-connection
+                     (driver.conn/with-write-connection :action
                        (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database database)))
                      (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) default-cache-key))
                      (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key)))
@@ -250,7 +250,7 @@
             (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) default-cache-key)))
           (testing "with-write-connection reuses the default pool, no duplicate created"
             (let [default-pool (get (#'sql-jdbc.conn/pool-cache-key->connection-pool) default-cache-key)
-                  write-pool (driver.conn/with-write-connection
+                  write-pool (driver.conn/with-write-connection :action
                                (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database database)))]
               (is (identical? default-pool write-pool)
                   "Should return the exact same pool object")
@@ -274,7 +274,7 @@
                 (sql-jdbc.conn/invalidate-pool-for-db! (:id database))
                 (testing "jdbc-spec-hash differs between default and write connection types"
                   (let [default-hash (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database database))
-                        write-hash   (driver.conn/with-write-connection
+                        write-hash   (driver.conn/with-write-connection :action
                                        (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database database)))]
                     (is (integer? default-hash))
                     (is (integer? write-hash))
@@ -283,7 +283,7 @@
                 (testing "hash cache uses composite keys"
                   ;; Get both pools
                   (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database database))
-                  (driver.conn/with-write-connection
+                  (driver.conn/with-write-connection :action
                     (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database database)))
                   (let [default-cached-hash (cached-hash [db-id :default])
                         write-cached-hash   (cached-hash [db-id :write-data])]
@@ -311,7 +311,7 @@
                     write-cache-key   [db-id :write-data]
                     admin-cache-key   [db-id :admin]]
                 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database database))
-                (driver.conn/with-write-connection
+                (driver.conn/with-write-connection :action
                   (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database database)))
                 (driver.conn/with-admin-connection
                   (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database database)))
@@ -349,13 +349,13 @@
               (is (= (format "db-%d-h2-mem:pool_name_default_db" db-id)
                      (pool-name)))
               (is (= (format "db-%d-h2-mem:pool_name_write_db-write" db-id)
-                     (driver.conn/with-write-connection (pool-name)))))))
+                     (driver.conn/with-write-connection :action (pool-name)))))))
         (testing "a write connection without write details resolves to the default pool, so its name has no suffix"
           (mt/with-temp [:model/Database database {:engine :h2, :details {:db "mem:pool_name_default_only_db"}}]
             (let [pool-name #(get (sql-jdbc.conn/data-warehouse-connection-pool-properties :h2 (driver.u/ensure-lib-database database)) "dataSourceName")
                   db-id     (u/the-id database)]
               (is (= (format "db-%d-h2-mem:pool_name_default_only_db" db-id)
-                     (driver.conn/with-write-connection (pool-name))))
+                     (driver.conn/with-write-connection :action (pool-name))))
               (testing "but the transform pool is always separate, so its name always carries the suffix"
                 (is (= (format "db-%d-h2-mem:pool_name_default_only_db-transform" db-id)
                        (driver.conn/with-transform-connection (pool-name))))))))))))

@@ -4,11 +4,14 @@
    [clojure.test :refer :all]
    [metabase.actions.execution :as actions.execution]
    [metabase.actions.models :as action]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
    [metabase.queries.models.query-execution :as query-execution]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.process-userland-query-test :as process-userland-query-test]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.util.json :as json]
@@ -56,6 +59,25 @@
             (testing "numeric PK → :number/="
               (is (= :number/=
                      (:type (first prefetch-parameters)))))))))))
+
+(deftest actions-run-only-in-default-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-actions-test-data-and-actions-enabled
+        (doseq [[action-type options result] [["query" {:type :query} {:rows-affected 1}]
+                                              ["implicit" {:type :implicit :kind "row/update"} {:rows-updated 1}]]]
+          (testing (str action-type " action")
+            (let [run-action! (fn []
+                                (mt/with-actions [{:keys [action-id]} options]
+                                  (mt/with-test-user :crowberto
+                                    (actions.execution/execute-action! (action/select-action :id action-id)
+                                                                       {"id" 1 "name" "Books"}))))]
+              (testing "is refused in a worktree"
+                (mdb/with-worktree-scope worktree-id
+                  (is (thrown-with-msg? ExceptionInfo #"In a worktree, only transforms can write to databases"
+                                        (run-action!)))))
+              (testing "runs in the default worktree"
+                (is (= result (run-action!)))))))))))
 
 ;;; ------------------------------------------------ Audit trail ---------------------------------------------------
 

@@ -118,7 +118,7 @@
   "Executes `sql` on the current driver's test-data database, outside any data test, on its writable connection when
   one is configured, and returns its rows."
   [sql]
-  (driver.conn/with-write-connection
+  (driver.conn/with-write-connection :transform
     (sql-jdbc.execute/do-with-connection-with-options
      driver/*driver* (mt/id) nil
      (fn [^java.sql.Connection conn]

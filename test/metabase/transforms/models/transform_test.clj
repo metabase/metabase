@@ -765,10 +765,16 @@
             (testing "transform is queried and not run"
               (is (mi/can-query? (t2/hydrate transform :can_query)))
               (is (false? (:can_run (t2/hydrate transform :can_run)))))
-            (testing "run that reaches executor is refused"
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                    #"Databases can only be written to in the default worktree"
-                                    (transforms.core/execute! transform {:run-method :manual}))))))))))
+            (testing "a run is refused before it reaches an executor"
+              (let [start-promise (promise)]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                      #"Transforms can only run in the default worktree"
+                                      (transforms.core/execute! transform {:run-method    :manual
+                                                                           :start-promise start-promise})))
+                (testing "and a caller that waits for the start gets the error"
+                  (is (=? {:status-code 400} (ex-data (deref start-promise 0 nil)))))
+                (testing "and no run is recorded"
+                  (is (not (t2/exists? :model/TransformRun :transform_id (:id transform)))))))))))))
 
 (mt/when-ee-evailable
  (deftest can-run-hydration-skips-database-permission-prefetch-test

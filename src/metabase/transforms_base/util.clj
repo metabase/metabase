@@ -739,8 +739,9 @@
       (assoc target :schema (or (:schema copy) (:db copy)) :name (:name copy)))))
 
 (mu/defn delete-target-table! :- :nil
-  "Drop a transform's output table on the write connection, which only the default remote sync worktree has, and
-  deactivate its app-db Table row.
+  "Drop a transform's output table on the write connection, and deactivate its app-db Table row. Does nothing when the
+  transform has no target or its target database is gone. Otherwise, in a remote sync worktree other than the default
+  one, throws a 400 and drops nothing.
 
   [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
   `table_remapping` row for the target decides it whenever one exists, in workspace mode or
@@ -763,7 +764,7 @@
                                                  (driver.u/lib-database database-id))]
           (let [target      (update target :type keyword)
                 drop-target (isolated-drop-target database-id target)]
-            (driver.conn/with-write-connection
+            (driver.conn/with-write-connection :transform-target-deletion
               (driver/drop-transform-target! driver database drop-target))
             (if (or (= drop-target target)
                     (ws.table-remapping/workspace-remap-schema+name

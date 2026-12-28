@@ -10,6 +10,8 @@
    [flatland.ordered.map :as ordered-map]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
@@ -26,6 +28,7 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.queries.core :as queries]
    [metabase.query-processor.test :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
    [metabase.test.data.impl :as data.impl]
@@ -2538,6 +2541,31 @@
             (is (= [false] (mapv :active (t2/select :model/Table :id (:id table)))))
             (testing "We do not clean up any of the child resources synchronously (yet?)"
               (is (seq (t2/select :model/Field :table_id (:id table)))))))))))
+
+(deftest uploaded-table-changes-only-in-default-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (with-upload-table! [table (create-upload-table!)]
+          (let [append! #(update-csv! :metabase.upload/append {:file     (csv-file-with ["name" "Ann"])
+                                                               :table-id (:id table)})
+                rows    (rows-for-table table)]
+            (mdb/with-worktree-scope worktree-id
+              (testing "a worktree does not append to an uploaded table"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                      #"In a worktree, only transforms can write to databases"
+                                      (append!))))
+              (testing "a worktree does not delete an uploaded table"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                      #"In a worktree, only transforms can write to databases"
+                                      (upload/delete-upload! table)))))
+            (testing "the refused changes leave the rows as they were"
+              (is (= rows (rows-for-table table))))
+            (testing "the default worktree appends and deletes"
+              (append!)
+              (is (= (inc (count rows)) (count (rows-for-table table))))
+              (upload/delete-upload! table)
+              (is (not (upload-table-exists? table))))))))))
 
 (deftest create-csv-from-really-long-names-test
   (testing "Upload a CSV file with unique column names that get sanitized to the same string"

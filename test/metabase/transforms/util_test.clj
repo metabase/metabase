@@ -6,6 +6,8 @@
    [clojure.test :refer :all]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
@@ -626,6 +628,59 @@
                (reset! driver-observed-timeout-ms driver.settings/*query-timeout-ms*)
                {:status :succeeded})))))
       (is (= (u/minutes->ms 90) @driver-observed-timeout-ms)))))
+
+(deftest run-cancelable-transform!-writes-only-to-replacement-schemas-in-a-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
+      (let [warehouse-calls (atom [])
+            failed-runs     (atom [])
+            run-to-schema!  (fn [target-schema output-schema]
+                              (reset! warehouse-calls [])
+                              (reset! failed-runs [])
+                              (transforms.u/run-cancelable-transform!
+                               1
+                               (merge base-transform {:id 1 :target {:type "table" :schema target-schema :name "t"}})
+                               :h2
+                               {:db-id 1 :conn-spec {} :output-schema output-schema}
+                               (fn [_cancel-chan _range-params]
+                                 {:status :succeeded})))]
+        ;; with-dynamic-fn-redefs refuses multimethods
+        (with-redefs [driver/schema-exists?           (constantly false)
+                      driver/create-schema-if-needed! (fn [_driver _conn-spec schema]
+                                                        (swap! warehouse-calls conj [:create-schema schema]))]
+          (mt/with-dynamic-fn-redefs
+            [transforms-base.u/get-source-range-params        (fn [_transform]
+                                                                (swap! warehouse-calls conj [:read-source-range])
+                                                                nil)
+             transforms-base.u/save-run-checkpoint-range!     (constantly nil)
+             transforms-base.u/save-watermark!                (constantly nil)
+             transforms.canceling/chan-start-timeout-vthread! (constantly nil)
+             transforms.canceling/chan-start-run!             (constantly nil)
+             transforms.canceling/chan-end-run!               (constantly nil)
+             transform-run/fail-started-run!                  (fn [run-id _properties]
+                                                                (swap! failed-runs conj run-id))
+             transform-run/succeed-started-run!               (constantly nil)]
+            (mt/with-premium-features #{:transforms-basic}
+              (mdb/with-worktree-scope worktree-id
+                (doseq [[target-schema output-schema] [["public" "public"]
+                                                       ["mb__isolation" "public"]
+                                                       ["public" "mb__isolation"]
+                                                       [nil nil]]]
+                  (testing (str "target schema " (pr-str target-schema) ", output schema " (pr-str output-schema))
+                    (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                                  #"only write to a schema for replacement tables"
+                                                  (run-to-schema! target-schema output-schema)))]
+                      (is (=? {:status-code 400} (ex-data e))))
+                    (testing "is refused before any statement"
+                      (is (= [] @warehouse-calls)))
+                    (testing "marks the run failed"
+                      (is (= [1] @failed-runs)))))
+                (testing "a run that writes to a schema for replacement tables goes on"
+                  (is (=? {:status :succeeded} (run-to-schema! "mb__isolation" "mb__isolation")))
+                  (is (= [[:read-source-range] [:create-schema "mb__isolation"]] @warehouse-calls))
+                  (is (= [] @failed-runs))))
+              (testing "the default worktree writes to any schema"
+                (is (=? {:status :succeeded} (run-to-schema! "public" "public")))))))))))
 
 (defn- run-with-real-canceling!
   "Run `run-cancelable-transform!` for `run-id` with the real cancel registry and the lifecycle around it stubbed, and

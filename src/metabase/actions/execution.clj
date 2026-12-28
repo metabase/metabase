@@ -71,7 +71,7 @@
    request-parameters :- RequestParameters
    opts                :- [:maybe ExecuteActionOpts]]
   (log/tracef "Executing action %d" action-id)
-  (driver.conn/with-write-connection
+  (driver.conn/with-write-connection :action
     (try
       (let [substituted-query (query-with-parameter-values action request-parameters)
             parameters        (:parameters substituted-query)

@@ -83,37 +83,64 @@
    - `:transform` — same details as `:write-data` (transforms write, so `:write-data-details`
      are taken into account when configured), but resolved through a separate connection pool
      whose c3p0 leak-detector tolerates transform-length runtimes. Set by
-     [[with-transform-connection]] from the transform runner.
+     [[with-transform-connection]], which transform runs use.
 
    Bind via [[with-write-connection]], [[with-admin-connection]], or [[with-transform-connection]],
    not directly."
   :default)
 
-(defn- check-default-worktree
-  "Throws a 400 when this thread works in a remote sync worktree other than the default one, which writes to no
-  database."
-  []
-  (mdb/check-default-worktree (tru "Databases can only be written to in the default worktree.")))
+(def write-connection-kinds
+  "What [[with-write-connection]] can be used for."
+  [:action
+   :upload
+   :model-persistence
+   :transform
+   :transform-target-deletion
+   :replacement-table-deletion
+   ;; a read of the details for writes, as a driver does to compare them with the default ones
+   :connection-details])
 
-(defn do-with-write-connection
+(mr/def ::write-connection-kind
+  (into [:enum] write-connection-kinds))
+
+(def ^:private worktree-write-connection-kinds
+  "The kinds of write connection that a remote sync worktree other than the default one allows."
+  ;; the callers of the first two write only to replacement tables, which nothing here checks, and the third only reads
+  ;; the details; the other kinds write to tables of the main app
+  #{:transform :replacement-table-deletion :connection-details})
+
+(defn- check-default-worktree
+  "Throws a 400 when this thread works in a remote sync worktree other than the default one."
+  []
+  (mdb/check-default-worktree
+   (tru "In a worktree, only transforms can write to databases. To make this change, switch to the default worktree.")))
+
+(mu/defn do-with-write-connection :- :any
   "Functional core of [[with-write-connection]]. Public so the macro can delegate here instead of
    expanding `binding` at call sites — that keeps `*connection-type*` referenced only within this namespace."
-  [thunk]
-  (check-default-worktree)
+  [kind  :- ::write-connection-kind
+   thunk :- fn?]
+  (when-not (contains? worktree-write-connection-kinds kind)
+    (check-default-worktree))
   (binding [*connection-type* :write-data]
     (thunk)))
 
 (defmacro with-write-connection
-  "Establishes a write-connection context for body.
+  "Establishes a write-connection context for body, for a write of `kind`, one of [[write-connection-kinds]].
 
    [[effective-details]] calls within this scope resolve to take `:write-data-details`
-   into account (if configured) instead of only primary `:details`."
-  [& body]
-  `(do-with-write-connection (fn [] ~@body)))
+   into account (if configured) instead of only primary `:details`.
 
-(defn do-with-admin-connection
+   In a remote sync worktree other than the default one, throws a 400 unless `kind` is `:connection-details`,
+   `:transform` or `:replacement-table-deletion`. With the last two, the caller must write only to replacement tables
+   there."
+  [kind & body]
+  `(do-with-write-connection ~kind (fn [] ~@body)))
+
+(mu/defn do-with-admin-connection :- :any
   "Functional core of [[with-admin-connection]]."
-  [thunk]
+  [thunk :- fn?]
+  (check-default-worktree)
   (let [prior *connection-type*]
     (when (not= prior :admin)
       (log/infof "Entering :admin connection scope (from %s)" prior))
@@ -127,14 +154,15 @@
    into account (if configured) instead of only primary `:details`. The admin
    connection carries the highest-privilege credentials for a database (DDL,
    ownership, schema management). Code that needs admin access must opt in
-   explicitly."
+   explicitly.
+
+   Throws a 400 in a remote sync worktree other than the default one."
   [& body]
   `(do-with-admin-connection (fn [] ~@body)))
 
-(defn do-with-transform-connection
+(mu/defn do-with-transform-connection :- :any
   "Functional core of [[with-transform-connection]]."
-  [thunk]
-  (check-default-worktree)
+  [thunk :- fn?]
   (binding [*connection-type* :transform]
     (thunk)))
 
@@ -144,7 +172,10 @@
    Connection details resolve the same as `:write-data` (transforms write, so
    `:write-data-details` are taken into account when configured), but queries are routed
    through a separate connection pool keyed on `:transform` so the pool can carry its own
-   c3p0 properties. See [[*connection-type*]] for the rationale."
+   c3p0 properties. See [[*connection-type*]] for the rationale.
+
+   It never throws because of the remote sync worktree. In one other than the default one, the caller must write only
+   to replacement tables."
   [& body]
   `(do-with-transform-connection (fn [] ~@body)))
 
