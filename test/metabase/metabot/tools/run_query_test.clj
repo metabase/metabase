@@ -1794,6 +1794,24 @@
       (testing "and the text the model reads does not hold them"
         (is (not (str/includes? output "rewrite-operator-name-aliases")))))))
 
+(defn- later-fields-query
+  "A query whose second stage selects a column, which the notebook cannot show."
+  []
+  (let [table (get-in (orders-count-query) [:stages 0 :source-table])]
+    {:lib/type "mbql/query"
+     :stages   [{:lib/type "mbql.stage/mbql", :source-table table}
+                {:lib/type "mbql.stage/mbql", :fields [["field" {} (conj table "TOTAL")]]}]}))
+
+(deftest fresh-query-notebook-notes-test
+  (testing "the model reads the notes about the parts that the user cannot edit, with or without `chart`"
+    (doseq [args [{} {:chart (assoc line-chart :chart_type "table")}]]
+      (let [{:keys [output structured-output error]} (fresh-run! (assoc args :query (later-fields-query)))]
+        (is (nil? error))
+        (is (re-find #"Notebook editing notes\.[^\n]*\n[^\n]*stages\[1\]\.fields" output))
+        (is (not (contains? structured-output :notebook-warnings))))))
+  (testing "a query that the notebook can edit gets no notes"
+    (is (not (str/includes? (:output (fresh-run! {:query (orders-count-query)})) "Notebook editing notes")))))
+
 (deftest fresh-query-row-limit-test
   (with-built-query (venues-by-id)
     (fn []

@@ -1592,14 +1592,21 @@
        "query: do not rebuild it to address these notes. Tell the user which parts they cannot edit. Do not save a "
        "question to work around a limitation unless the user asks."))
 
+(defn notebook-notes
+  "The lines that tell the model which parts of a query the user can't edit in the notebook, for the
+  `:notebook-warnings` of [[execute-representations-query]]. Nil when there are none."
+  [warnings]
+  (when (seq warnings)
+    (cons notebook-warnings-lead (map llm-shape/escape-xml-content warnings))))
+
 (defn notebook-query-output
   "Wrap the rendered result and instructions for the model, including any XML-escaped notebook warnings."
   [result-xml instruction-text warnings]
   (str "<result>\n" result-xml "\n</result>\n"
        "<instructions>\n"
        (te/lines instruction-text
-                 (when (seq warnings)
-                   ["" notebook-warnings-lead (map llm-shape/escape-xml-content warnings)]))
+                 (when-let [notes (notebook-notes warnings)]
+                   (cons "" notes)))
        "\n</instructions>"))
 
 ;;; ---------------------------------------- Main tool ----------------------------------------

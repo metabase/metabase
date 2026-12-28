@@ -837,12 +837,13 @@
 
 (defn- build-query
   "Build the notebook `query` the model wrote through construct_notebook_query's pipeline, which checks it as that
-   tool does. Returns `{:query-id :query :repairs}`, where `:repairs` names the repairs the build made."
+   tool does. Returns `{:query-id :query :repairs}`, where `:repairs` names the repairs the build made, and
+   `:notebook-warnings` when the notebook can't show all of the query."
   [query]
   (-> (tools/with-pipeline-errors
         (construct/execute-representations-query query {:preprocess-check? true}))
       :structured-output
-      (select-keys [:query-id :query :repairs])))
+      (select-keys [:query-id :query :repairs :notebook-warnings])))
 
 (defn- build-chart
   "Make the chart that the `chart` argument asks for, of the new query that [[build-query]] returned. Throws when the
@@ -879,15 +880,17 @@
     (new-query-not-offered! {}))
   ;; Checked before the build, so a refused call builds nothing.
   (check-rows-may-reach-model!)
-  (let [{:keys [query-id] :as built} (build-query query)
+  (let [{:keys [query-id notebook-warnings] :as built} (build-query query)
         ;; Made before the run, so a chart type that can't show the columns costs no query.
-        built-chart                  (when chart (build-chart built chart))]
+        built-chart                                    (when chart (build-chart built chart))]
     (try
       (let [result (-> (run-checked! query-id (:query built) {:row-limit row_limit, :allow-non-sql? true})
-                       (update :structured-output merge built))]
-        (if built-chart
-          (with-chart result built chart built-chart)
-          (update result :output te/lines (chart-note query-id))))
+                       (update :structured-output merge (dissoc built :notebook-warnings)))]
+        (-> (if built-chart
+              (with-chart result built chart built-chart)
+              (update result :output te/lines (chart-note query-id)))
+            ;; Without `chart` too: the model can show the query later with create_chart, which gives no notes.
+            (update :output te/lines (construct/notebook-notes notebook-warnings))))
       (catch clojure.lang.ExceptionInfo e
         (throw (with-kept-query e built (some? chart)))))))
 
