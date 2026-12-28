@@ -318,7 +318,8 @@
   (search.index/tracks-a-table?))
 
 (defmethod search.engine/serves-worktree? :search.engine/appdb [_]
-  (search.index/has-active-table?))
+  ;; the same lookup as a search makes, so a search does not start on an index of the previous locale
+  (some? (search.index/existing-active-table)))
 
 (defmethod search.engine/sync-worktree-tracking! :search.engine/appdb [_]
   (search.index/sync-tracking-atoms!)

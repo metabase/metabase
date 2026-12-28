@@ -938,6 +938,23 @@
            (finally
              (mc/swap! handle assoc mdb/default-worktree-id main-state))))))))
 
+(deftest ^:synchronized worktree-search-after-locale-change-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (mt/user->id :rasta)
+    (do-with-worktree-index!
+     (fn [_worktree-id]
+       (binding [i18n/*site-locale-override* (if (= "de" (i18n/site-locale-string)) "fr" "de")]
+         (testing "this node still tracks the worktree's index of the old locale"
+           (is (some? (search.index/active-table))))
+         (testing "a search is unavailable until the worktree's index is built in the new locale"
+           (is (=? {:search/index-not-found? true, :status-code 503}
+                   (try
+                     (search.tu/search-results "orders" {:search-engine "appdb"})
+                     nil
+                     (catch Exception e
+                       (u/all-ex-data e)))))))))))
+
 (deftest ^:synchronized worktree-search-scores-on-one-scale-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
