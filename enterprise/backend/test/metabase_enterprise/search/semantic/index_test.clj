@@ -211,7 +211,7 @@
                    (map #(doc % "Unrelated"))
                    (range 1 1212))))
           (let [strong-ids  #{(str keyword-id) (str close-id)}
-                floor       (scored :floor)
+                floor       (scored :floor arctic-v2-model)
                 keyword-hit (u/seek #(= (str keyword-id) (:model_id %)) floor)]
             (is (= strong-ids (set (map :model_id (scored :cutoff)))))
             (is (= (conj strong-ids (str between-id)) (set (map :model_id (scored :cutoff arctic-v2-model)))))
