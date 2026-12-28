@@ -116,7 +116,7 @@ describe("getColumnSuggestions", () => {
     ).toEqual(["group Products", "Category"]);
     expect(
       describeGroups(getColumnSuggestions([ORDERS], "cat").groups),
-    ).toEqual(["group Orders", "label Dates", "Created At"]);
+    ).toEqual(["group Orders", "label Dates", "Created At", "Created"]);
   });
 
   it("puts a typed bool op first, in a group without a header", () => {

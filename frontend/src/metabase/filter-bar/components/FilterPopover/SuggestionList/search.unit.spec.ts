@@ -62,11 +62,13 @@ describe("findMatches", () => {
   it.each<[string, string]>([
     ["emial", "Email"],
     ["emial", "Customer Email"],
+    ["crated at", "Product Created At"],
     ["pirce", "Price"],
     ["adress", "Address"],
     ["catgory", "Category"],
+    ["catgry", "Category"],
     ["crated at", "Created At"],
-    ["lifetiem vlaue", "Lifetime Value"],
+    ["lifetime vlaue", "Lifetime Value"],
     ["adddresss", "Address"],
     ["sbscrption", "Subscription"],
   ])("finds %j as a typo of %j", (query, label) => {
@@ -77,13 +79,23 @@ describe("findMatches", () => {
     ["em", "Ean"],
     ["emial", "Lifetime Value"],
     ["xyz", "Tax"],
-    ["catgry", "Category"],
-    ["pid", "User ID"],
+    ["customer emial", "Customer Name"],
   ])("finds no typo %j of %j", (query, label) => {
     expect(find([label], query, true)).toEqual([]);
   });
 
+  it("puts the closest typo first", () => {
+    expect(find(["Created At", "Rating"], "rate", true)).toEqual([
+      "Rating",
+      "Created At",
+    ]);
+  });
+
   it("ranks abbreviations and then typos after other matches", () => {
+    expect(find(["User ID", "Product ID"], "pid", true)).toEqual([
+      "Product ID",
+      "User ID",
+    ]);
     expect(find(["Lifetime Value", "Saltv"], "ltv", true)).toEqual([
       "Saltv",
       "Lifetime Value",

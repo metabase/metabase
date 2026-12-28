@@ -1,3 +1,5 @@
+import Fuse from "fuse.js";
+
 type MatchOptions = {
   /** Also match abbreviations and typos. */
   isFuzzy?: boolean;
@@ -14,7 +16,8 @@ const MATCH_RANK = {
 
 const MIN_ABBREVIATION_LENGTH = 2;
 const MIN_TYPO_LENGTH = 3;
-const MIN_TWO_TYPOS_LENGTH = 8;
+const MAX_TYPO_THRESHOLD = 0.4;
+const MAX_TYPO_ERRORS = 3;
 
 const WORD = /[\p{L}\p{N}]+/gu;
 
@@ -70,50 +73,6 @@ const isAbbreviation = (query: string, words: readonly Word[]) => {
   return words.length > 1 && ends.has(queryLetters.length);
 };
 
-// Whether the text begins with the query with up to `maxEdits` edits: an
-// added, missing or changed letter, or two neighboring letters swapped. The
-// part of the text that matches has `MIN_TYPO_LENGTH` letters or more.
-const startsWithTypo = (query: string, text: string, maxEdits: number) => {
-  const width = Math.min(text.length, query.length + maxEdits);
-  let previousRow: number[] = [];
-  let row = Array.from({ length: width + 1 }, (_, j) => j);
-  for (let i = 1; i <= query.length; i++) {
-    const nextRow = [i];
-    for (let j = 1; j <= width; j++) {
-      const cost = query[i - 1] === text[j - 1] ? 0 : 1;
-      const isSwap =
-        i > 1 &&
-        j > 1 &&
-        query[i - 1] === text[j - 2] &&
-        query[i - 2] === text[j - 1];
-      nextRow[j] = Math.min(
-        row[j] + 1,
-        nextRow[j - 1] + 1,
-        row[j - 1] + cost,
-        isSwap ? previousRow[j - 2] + 1 : Infinity,
-      );
-    }
-    // No later row can get back under the limit.
-    if (Math.min(...nextRow) > maxEdits) {
-      return false;
-    }
-    previousRow = row;
-    row = nextRow;
-  }
-  return row.some(
-    (edits, length) => length >= MIN_TYPO_LENGTH && edits <= maxEdits,
-  );
-};
-
-// The label, from the start of one of its words on, begins with the query
-// with 1 edit, or 2 for a query of `MIN_TWO_TYPOS_LENGTH` letters or more.
-const hasTypo = (query: string, label: string, words: readonly Word[]) => {
-  const maxEdits = query.length < MIN_TWO_TYPOS_LENGTH ? 1 : 2;
-  return words.some(({ start }) =>
-    startsWithTypo(query, label.slice(start), maxEdits),
-  );
-};
-
 const getRank = (
   query: string,
   text: string,
@@ -143,17 +102,48 @@ const getRank = (
   ) {
     return MATCH_RANK.abbreviation;
   }
-  if (query.length >= MIN_TYPO_LENGTH && hasTypo(query, label, words)) {
-    return MATCH_RANK.typo;
-  }
   return null;
+};
+
+// The runs of `length` words in a row of the label: "created at" in
+// "Product Created At" for a query of 2 words.
+const getPhrases = (label: string, length: number) => {
+  const words = getWords(label).map(({ text }) => text);
+  return words
+    .slice(0, Math.max(words.length - length + 1, 0))
+    .map((_, index) => words.slice(index, index + length).join(" "));
+};
+
+// The scores, from 0 for the best, of the items whose label has the query
+// with a typo, by item index. Fuse
+// scores a typo worse the further it is from the start of the text, so it
+// searches each run of as many words as the query has on its own too.
+const findTypos = (
+  query: string,
+  termLists: readonly (readonly string[])[],
+) => {
+  const queryLength = getWords(query).length;
+  const documents = termLists.map((terms) => ({
+    terms,
+    phrases: terms.flatMap((term) => getPhrases(normalize(term), queryLength)),
+  }));
+  const fuse = new Fuse(documents, {
+    keys: ["terms", "phrases"],
+    includeScore: true,
+    // Fuse counts errors as a share of the query, which lets a long query
+    // match a label with a different word.
+    threshold: Math.min(MAX_TYPO_THRESHOLD, MAX_TYPO_ERRORS / query.length),
+  });
+  return new Map(
+    fuse.search(query).map(({ refIndex, score = 0 }) => [refIndex, score]),
+  );
 };
 
 /**
  * The items that match the query, best match first: the exact label, then a
  * label prefix, a word prefix, any other part of the label, and with
- * `isFuzzy` an abbreviation and then a typo. Each item is ranked by its best
- * term. Items of the same rank keep their order. An empty query keeps all
+ * `isFuzzy` an abbreviation and then a typo, closest typo first. Each item is
+ * ranked by its best term. Items of the same rank keep their order. An empty query keeps all
  * items.
  */
 export const findMatches = <T>(
@@ -166,12 +156,23 @@ export const findMatches = <T>(
   if (search === "") {
     return [...items];
   }
+  const termLists = items.map(getTerms);
+  const typos =
+    options.isFuzzy && search.length >= MIN_TYPO_LENGTH
+      ? findTypos(search, termLists)
+      : new Map<number, number>();
   return items
-    .flatMap((item) => {
-      const ranks = getTerms(item)
+    .flatMap((item, index) => {
+      const ranks = termLists[index]
         .map((term) => getRank(search, term, options))
         .filter((rank) => rank !== null);
-      return ranks.length > 0 ? [{ item, rank: Math.min(...ranks) }] : [];
+      if (ranks.length > 0) {
+        return [{ item, rank: Math.min(...ranks) }];
+      }
+      const typoScore = typos.get(index);
+      return typoScore !== undefined
+        ? [{ item, rank: MATCH_RANK.typo + typoScore }]
+        : [];
     })
     .sort((a, b) => a.rank - b.rank)
     .map(({ item }) => item);
