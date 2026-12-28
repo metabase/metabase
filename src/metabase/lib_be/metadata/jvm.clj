@@ -7,6 +7,7 @@
    [clojure.core.cache.wrapped :as cache.wrapped]
    [clojure.string :as str]
    [malli.core :as mc]
+   [metabase.app-db.core :as mdb]
    [metabase.lib-be.db :as lib-be.db]
    [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
    [metabase.lib.metadata.invocation-tracker :as lib.metadata.invocation-tracker]
@@ -601,7 +602,7 @@
 (def ^:dynamic *metadata-provider-cache*
   "Bind this to a `(atom (clojure.core.cache/basic-cache-factory {}))` or similar cache-atom, and
   [[application-database-metadata-provider]] will use it for caching the `MetadataProvider` for each `database-id`
-  over the lifespan of this binding.
+  and remote sync worktree scope over the lifespan of this binding.
 
   This is useful for an API request, or group for API requests like a dashboard load, to reduce appdb traffic."
   nil)
@@ -640,7 +641,10 @@
   if you need to."
   [database-id :- ::lib.schema.id/database]
   (if-let [cache-atom *metadata-provider-cache*]
-    (cache.wrapped/lookup-or-miss cache-atom database-id application-database-metadata-provider-factory)
+    ;; The same Table can have another name and other settings in another worktree.
+    (cache.wrapped/lookup-or-miss cache-atom
+                                  [(mdb/worktree-scope) database-id]
+                                  (fn [_key] (application-database-metadata-provider-factory database-id)))
     (application-database-metadata-provider-factory database-id)))
 
 ;;; do not encode MetadataProviders to JSON, just generate `nil` instead.

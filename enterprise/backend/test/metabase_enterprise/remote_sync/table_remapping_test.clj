@@ -3,6 +3,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.models.remote-sync-table-remapping :as remote-sync-table-remapping]
    [metabase.app-db.core :as mdb]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -56,6 +58,19 @@
             (mdb/with-worktree-scope other-worktree-id
               (is (= (dissoc stored new-orders) (tables)))
               (is (= #{orders-id item-order} (fields))))))))))
+
+(deftest ^:synchronized cached-metadata-is-kept-apart-test
+  (testing "a request that works in a worktree and in the main app, as one that starts a sync, caches the metadata of each"
+    (worktree.tu/with-worktree [worktree-id]
+      (let [venues     (mt/id :venues)
+            categories (mt/id :categories)
+            table-name #(:name (lib.metadata/table (lib-be/application-database-metadata-provider (mt/id)) categories))]
+        (mdb/with-worktree-scope worktree-id
+          (remote-sync-table-remapping/create-remote-sync-table-remapping!
+           {:from_table_id venues :to_table_id categories})
+          (lib-be/with-metadata-provider-cache
+            (is (= ["VENUES" "CATEGORIES" "VENUES"]
+                   [(table-name) (mdb/with-default-worktree-scope (table-name)) (table-name)]))))))))
 
 (deftest ^:synchronized sync-table-from-worktree-test
   (testing "a sync of a replacement that starts in a worktree reads the stored table, not the original that it shows"
