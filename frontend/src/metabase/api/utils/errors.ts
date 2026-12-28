@@ -66,6 +66,10 @@ export const getErrorMessage = (
   fallback: string = t`Something went wrong`,
 ): string => findErrorMessage(payload) ?? fallback;
 
+/** The message to show in place of search results when a search fails. */
+export const getSearchErrorMessage = (error: unknown): string =>
+  getErrorMessage(error, t`Search is unavailable. Try again shortly.`);
+
 type RequestError = {
   status?: number;
   data?: { error_code?: string; errors?: Record<string, unknown> };

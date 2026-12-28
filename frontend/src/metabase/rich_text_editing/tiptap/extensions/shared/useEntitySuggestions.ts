@@ -38,6 +38,7 @@ interface UseEntitySuggestionsOptions {
 interface UseEntitySuggestionsResult {
   menuItems: ReturnType<typeof useEntitySearch>["menuItems"];
   isLoading: boolean;
+  searchError: unknown;
   searchResults: SearchResult[];
   selectedIndex: number;
   modal: SuggestionPickerModalType;
@@ -195,6 +196,7 @@ export function useEntitySuggestions({
   const {
     menuItems: entityMenuItems,
     isLoading,
+    searchError,
     searchResults,
   } = useEntitySearch({
     query,
@@ -339,6 +341,7 @@ export function useEntitySuggestions({
 
   return {
     menuItems,
+    searchError,
     isLoading: isInModelSelectionMode ? false : isLoading,
     searchResults,
     selectedIndex,

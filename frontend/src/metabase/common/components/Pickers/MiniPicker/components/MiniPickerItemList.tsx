@@ -12,6 +12,7 @@ import {
   useListDatabasesQuery,
   useSearchQuery,
 } from "metabase/api";
+import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { getCollectionItemsOptions } from "metabase/common/components/Pickers/utils";
 import { VirtualizedList } from "metabase/common/components/VirtualizedList";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
@@ -531,14 +532,22 @@ function SearchItemList({ query: externalQuery }: { query: string }) {
     [effectiveQuery, models, searchParams],
   );
 
-  const { data: searchResponse, isFetching } = useSearchQuery(searchQueryArgs);
+  const {
+    data: searchResponse,
+    error,
+    isFetching,
+  } = useSearchQuery(searchQueryArgs);
 
   const isSearching =
     isFetching || (!hasCachedResults && query !== debouncedQuery);
 
   const searchResults: MiniPickerPickableItem[] = useMemo(() => {
+    // After a failed search, `data` still holds the results of an earlier one.
+    if (error != null) {
+      return [];
+    }
     return (searchResponse?.data ?? []).filter((i) => !isHidden(i));
-  }, [searchResponse, isHidden]);
+  }, [searchResponse, error, isHidden]);
 
   useEffect(() => {
     onSearchResults?.(searchResults);
@@ -563,11 +572,11 @@ function SearchItemList({ query: externalQuery }: { query: string }) {
       <ItemList>
         {!isSearching && searchResults.length === 0 && (
           <Box>
-            <Text
-              px="lg"
-              py="sm"
-              c="text-secondary"
-            >{t`No search results`}</Text>
+            <Text px="lg" py="sm" c="text-secondary">
+              {error != null
+                ? getSearchErrorMessage(error)
+                : t`No search results`}
+            </Text>
           </Box>
         )}
         {isSearching && <MiniPickerListLoader />}

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import {
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
 import type { DependencyEntry, SearchResult } from "metabase-types/api";
@@ -26,11 +27,18 @@ const BIRD_APP = createMockSearchResult({
 
 type SetupOpts = {
   searchResults?: SearchResult[];
+  searchErrorMessage?: string;
 };
 
-function setup({ searchResults = [BIRD_CARD, BIRD_APP] }: SetupOpts = {}) {
+function setup({
+  searchResults = [BIRD_CARD, BIRD_APP],
+  searchErrorMessage,
+}: SetupOpts = {}) {
   setupRecentViewsEndpoints([]);
   setupSearchEndpoints(searchResults);
+  if (searchErrorMessage !== undefined) {
+    setupSearchErrorEndpoint({ status: 503, message: searchErrorMessage });
+  }
   const onEntryChange = jest.fn<void, [DependencyEntry]>();
 
   renderWithProviders(
@@ -65,6 +73,24 @@ describe("EntrySearchInput", () => {
     );
     expect(onEntryChange).toHaveBeenCalledTimes(1);
     expect(onEntryChange).toHaveBeenCalledWith({ id: 7, type: "data-app" });
+  });
+
+  it("shows why a search failed, and doesn't let it be picked", async () => {
+    const { onEntryChange } = setup({
+      searchErrorMessage: "Search is unavailable in this worktree.",
+    });
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Pick an item to see its dependencies"),
+      "bird",
+    );
+    const errorOption = await screen.findByRole("option", {
+      name: /Search is unavailable in this worktree/,
+    });
+    expect(screen.getByRole("option", { name: /Browse all/ })).toBeVisible();
+
+    await userEvent.click(errorOption, { pointerEventsCheck: 0 });
+    expect(onEntryChange).not.toHaveBeenCalled();
   });
 
   it("offers a data apps filter when the search finds data apps", async () => {

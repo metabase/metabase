@@ -75,6 +75,7 @@ const MentionSuggestionComponent = forwardRef<
   const {
     menuItems,
     isLoading,
+    searchError,
     searchResults,
     selectedIndex,
     modal,
@@ -110,6 +111,7 @@ const MentionSuggestionComponent = forwardRef<
         onItemSelect={handlers.selectItem}
         onFooterClick={handlers.openModal}
         query={query}
+        searchError={searchError}
         searchResults={searchResults}
         modal={modal}
         viewMode="linkTo"

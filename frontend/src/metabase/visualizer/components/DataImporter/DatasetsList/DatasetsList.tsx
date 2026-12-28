@@ -3,6 +3,7 @@ import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { useListRecentsQuery, useSearchQuery } from "metabase/api";
+import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Box, Flex, Skeleton } from "metabase/ui";
@@ -117,21 +118,24 @@ export function DatasetsList({
       },
     );
 
-  const { data: visualizationSearchResult, isFetching: isSearchFetching } =
-    useSearchQuery(
-      {
-        q: search.length > 0 ? search : undefined,
-        limit: search.length > 0 ? SEARCH_LIMIT : NO_QUERY_SEARCH_LIMIT,
-        models: ["card", "dataset", "metric"],
-        include_dashboard_questions: true,
-        include_metadata: true,
-        context: "data-picker",
-      },
-      {
-        skip: muted,
-        refetchOnMountOrArgChange: true,
-      },
-    );
+  const {
+    data: visualizationSearchResult,
+    error: searchError,
+    isFetching: isSearchFetching,
+  } = useSearchQuery(
+    {
+      q: search.length > 0 ? search : undefined,
+      limit: search.length > 0 ? SEARCH_LIMIT : NO_QUERY_SEARCH_LIMIT,
+      models: ["card", "dataset", "metric"],
+      include_dashboard_questions: true,
+      include_metadata: true,
+      context: "data-picker",
+    },
+    {
+      skip: muted,
+      refetchOnMountOrArgChange: true,
+    },
+  );
 
   const debouncedIsFetching = useDebouncedValue(
     isSearchFetching || isListRecentsFetching,
@@ -151,8 +155,11 @@ export function DatasetsList({
     [dataSources, handleAddDataSource, handleRemoveDataSource],
   );
 
+  const isShowingRecents = !search && dataSources.length === 0;
+  const hasSearchError = !isShowingRecents && searchError != null;
+
   const items: Item[] | undefined = useMemo(() => {
-    if (!search && dataSources.length === 0) {
+    if (isShowingRecents) {
       if (!allRecents) {
         return;
       }
@@ -171,7 +178,8 @@ export function DatasetsList({
         }));
     }
 
-    if (!visualizationSearchResult?.data) {
+    // After a failed search, `data` still holds the results of an earlier one.
+    if (hasSearchError || !visualizationSearchResult?.data) {
       return;
     }
 
@@ -228,7 +236,8 @@ export function DatasetsList({
     datasets,
     allRecents,
     search,
-    dataSources.length,
+    isShowingRecents,
+    hasSearchError,
   ]);
 
   if (muted) {
@@ -250,6 +259,9 @@ export function DatasetsList({
           <Skeleton height={30} mt={6} radius="xs" />
           <Skeleton height={30} mt={6} radius="xs" />
         </>
+      )}
+      {hasSearchError && !debouncedIsFetching && (
+        <Box m="auto">{getSearchErrorMessage(searchError)}</Box>
       )}
       {items && items.length === 0 && (
         <Box m="auto">{t`No compatible results`}</Box>

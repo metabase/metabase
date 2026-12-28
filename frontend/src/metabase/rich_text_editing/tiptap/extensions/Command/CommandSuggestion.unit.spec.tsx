@@ -8,6 +8,7 @@ import {
   setupDatabasesEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -637,6 +638,56 @@ describe("CommandSuggestion", () => {
       ).toBeInTheDocument();
       expect(screen.getByRole("option", { name: /New chart/ })).toBeVisible();
       expect(screen.getByRole("option", { name: /Browse all/ })).toBeVisible();
+    });
+
+    it("shows why a Chart search failed instead of the results of an earlier one", async () => {
+      setup();
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Chart" }),
+      );
+      await userEvent.type(getQueryInput(), "o");
+      expect(
+        await screen.findByRole("option", { name: /Orders by product/ }),
+      ).toBeInTheDocument();
+
+      setupSearchErrorEndpoint({
+        status: 503,
+        message: "Search is unavailable in this worktree.",
+      });
+      await userEvent.type(getQueryInput(), "r");
+
+      expect(
+        await screen.findByText("Search is unavailable in this worktree."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("option", { name: /Orders by product/ }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /Browse all/ })).toBeVisible();
+
+      setupSearchEndpoints(SEARCH_ITEMS);
+      await userEvent.type(getQueryInput(), "d");
+
+      expect(
+        await screen.findByRole("option", { name: /Orders by product/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("Search is unavailable in this worktree."),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows why a command search failed when no command matches", async () => {
+      setup();
+      setupSearchErrorEndpoint({
+        status: 503,
+        message: "Search is unavailable in this worktree.",
+      });
+      await userEvent.type(getQueryInput(), "zzz");
+
+      expect(
+        await screen.findByText("Search is unavailable in this worktree."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("No results found")).not.toBeInTheDocument();
     });
 
     it("opens the new question type menu on Enter when a command search has no results", async () => {

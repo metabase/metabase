@@ -47,6 +47,8 @@ interface UseEntitySearchOptions {
 interface UseEntitySearchResult {
   menuItems: MenuItem[];
   isLoading: boolean;
+  /** Why the latest search failed, or `undefined` if it didn't. */
+  searchError: unknown;
   searchResults: SearchResult[];
 }
 
@@ -78,7 +80,11 @@ export function useEntitySearch({
     [recents, shouldFetchRecents, searchModels],
   );
 
-  const { data: searchResponse, isLoading: isSearchLoading } = useSearchQuery(
+  const {
+    data: searchResponse,
+    error,
+    isFetching: isSearchFetching,
+  } = useSearchQuery(
     {
       q: query,
       models: searchModels.filter(
@@ -92,6 +98,12 @@ export function useEntitySearch({
       skip: !enabled || shouldFetchRecents,
     },
   );
+
+  // A retry keeps the error of the failed attempt until it settles, and the
+  // query only reports `isLoading` for its first ever request.
+  const isSearchLoading =
+    isSearchFetching && (searchResponse === undefined || error != null);
+  const searchError = isSearchFetching ? undefined : error;
 
   const { data: usersResponse, isLoading: isUsersLoading } =
     useListMentionsQuery(undefined, {
@@ -107,8 +119,9 @@ export function useEntitySearch({
   }, [usersResponse, query]);
 
   const searchResults = useMemo(
-    () => searchResponse?.data ?? [],
-    [searchResponse],
+    // After a failed search, `data` still holds the results of an earlier one.
+    () => (error != null ? [] : (searchResponse?.data ?? [])),
+    [searchResponse, error],
   );
 
   const menuItems = useMemo(() => {
@@ -149,6 +162,7 @@ export function useEntitySearch({
   return {
     menuItems,
     isLoading: shouldFetchRecents ? isRecentsLoading : isSearchLoading,
+    searchError,
     searchResults,
   };
 }

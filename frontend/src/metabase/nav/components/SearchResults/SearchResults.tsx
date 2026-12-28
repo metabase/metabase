@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect } from "react";
 import { t } from "ttag";
 
-import { getErrorMessage } from "metabase/api/utils/errors";
+import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { SearchResult } from "metabase/common/components/SearchResult/SearchResult";
 import { useListKeyboardNavigation } from "metabase/common/hooks/use-list-keyboard-navigation";
 import { useNavigate } from "metabase/router";
@@ -86,10 +86,7 @@ export function SearchResults({
   if (error != null) {
     return (
       <SearchEmptyState
-        message={getErrorMessage(
-          error,
-          t`Search is unavailable. Try again shortly.`,
-        )}
+        message={getSearchErrorMessage(error)}
         icon="warning"
         data-testid="search-results-error-state"
       />

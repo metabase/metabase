@@ -50,7 +50,11 @@ export function EntrySearchInput({
     },
   );
 
-  const { data: searchResponse, isFetching: isSearchFetching } = useSearchQuery(
+  const {
+    data: searchResponse,
+    error: searchError,
+    isFetching: isSearchFetching,
+  } = useSearchQuery(
     {
       q: searchQuery,
       models: searchModels,
@@ -67,11 +71,12 @@ export function EntrySearchInput({
     () =>
       getSelectOptions(
         searchResponse?.data ?? [],
+        searchError,
         recentItems ?? [],
         searchModels,
         isSearchEnabled,
       ),
-    [searchResponse, recentItems, searchModels, isSearchEnabled],
+    [searchResponse, searchError, recentItems, searchModels, isSearchEnabled],
   );
 
   const handleChange = (value: string | null) => {

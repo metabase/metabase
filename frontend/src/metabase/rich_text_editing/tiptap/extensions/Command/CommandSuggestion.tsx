@@ -11,6 +11,7 @@ import {
 } from "react";
 import { t } from "ttag";
 
+import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { useSelector } from "metabase/redux";
 import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
 import {
@@ -226,6 +227,7 @@ export const CommandSuggestion = forwardRef<
   const {
     menuItems: searchMenuItems,
     isLoading: isSearchLoading,
+    searchError,
     searchResults,
     selectedIndex: entitySelectedIndex,
     modal: entityModal,
@@ -408,6 +410,7 @@ export const CommandSuggestion = forwardRef<
           onItemHover={entityHandlers.hoverHandler}
           onFooterClick={entityHandlers.openModal}
           query={query}
+          searchError={searchError}
           searchResults={searchResults}
           modal={entityModal}
           viewMode={viewMode}
@@ -519,7 +522,11 @@ export const CommandSuggestion = forwardRef<
           ) : (
             <>
               <Box p="sm" ta="center">
-                <Text size="md" c="text-secondary">{t`No results found`}</Text>
+                <Text size="md" c="text-secondary">
+                  {searchError != null
+                    ? getSearchErrorMessage(searchError)
+                    : t`No results found`}
+                </Text>
               </Box>
               {query && (
                 <>

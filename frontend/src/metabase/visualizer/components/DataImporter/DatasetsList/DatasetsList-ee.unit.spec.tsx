@@ -2,6 +2,7 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -20,9 +21,15 @@ type SetupOpts = {
   search: string;
   searchResults?: SearchResult[];
   recentItems?: RecentItem[];
+  searchErrorMessage?: string;
 };
 
-const setup = ({ search, searchResults = [], recentItems = [] }: SetupOpts) => {
+const setup = ({
+  search,
+  searchResults = [],
+  recentItems = [],
+  searchErrorMessage,
+}: SetupOpts) => {
   const storeInitialState = createMockState({
     settings: mockSettings({
       "token-features": createMockTokenFeatures({
@@ -32,6 +39,9 @@ const setup = ({ search, searchResults = [], recentItems = [] }: SetupOpts) => {
   });
   setupEnterpriseOnlyPlugin("content_verification");
   setupSearchEndpoints(searchResults);
+  if (searchErrorMessage !== undefined) {
+    setupSearchErrorEndpoint({ status: 503, message: searchErrorMessage });
+  }
   setupRecentViewsEndpoints(recentItems);
 
   renderWithProviders(
@@ -79,6 +89,37 @@ describe("DatasetsList (EE)", () => {
     ).toBeInTheDocument();
     expect(
       within(otherButton).queryByLabelText("verified_filled icon"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows why a search failed", async () => {
+    setup({
+      search: "Orders",
+      searchErrorMessage: "Search is unavailable in this worktree.",
+    });
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No compatible results")).not.toBeInTheDocument();
+  });
+
+  it("lists recent items when only the search behind them failed", async () => {
+    setup({
+      search: "",
+      recentItems: [
+        createMockRecentCollectionItem({
+          id: 1,
+          name: "Orders",
+          model: "card",
+        }),
+      ],
+      searchErrorMessage: "Search is unavailable in this worktree.",
+    });
+
+    expect(await findDatasetButton("Orders")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Search is unavailable in this worktree."),
     ).not.toBeInTheDocument();
   });
 
