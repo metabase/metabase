@@ -12,13 +12,10 @@ import { pillToken } from "../../model";
 import type { FilterBarAdapter } from "../../types";
 import type { ExternalEditorView } from "../FilterPopover/types";
 
-type ExternalEditorSession<F> = ExternalEditorRequest<F> & { key: number };
-
 export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
-  const [session, setSession] = useState<ExternalEditorSession<F> | null>(null);
-  // event handlers read the open session before React renders again
-  const sessionRef = useRef<ExternalEditorSession<F> | null>(null);
-  const sessionCountRef = useRef(0);
+  const [session, setSession] = useState<ExternalEditorRequest<F> | null>(null);
+  const sessionRef = useRef<ExternalEditorRequest<F> | null>(null);
+  const [sessionCount, setSessionCount] = useState(0);
 
   /** Returns whether there was an external editor to close */
   const close = useCallback((editor: Editor, { refocus = true } = {}) => {
@@ -38,9 +35,9 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
 
   const open = useCallback(
     (editor: Editor, request: ExternalEditorRequest<F>) => {
-      const nextSession = { ...request, key: ++sessionCountRef.current };
-      sessionRef.current = nextSession;
-      setSession(nextSession);
+      sessionRef.current = request;
+      setSession(request);
+      setSessionCount((count) => count + 1);
       editor.view.dispatch(
         setExternalEditorTarget(editor.state.tr, {
           pos: request.pos,
@@ -57,12 +54,11 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     if (!session) {
       return null;
     }
-    const { key, targetTree, ...request } = session;
+    const { targetTree, ...request } = session;
     const treeAdapter = adapter.tree(targetTree);
     const content = treeAdapter.renderExternalEditor?.({
       ...request,
       onChange: (filter) => {
-        // a filter whose pill or position is gone is never written somewhere else
         const range = getExternalEditorRange(editor.state);
         if (range) {
           const token = pillToken(filter, treeAdapter.toPill(filter));
@@ -72,8 +68,8 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
       },
       onClose: () => close(editor),
     });
-    // a new key starts a new editor, so a draft never moves to another pill
-    return { content: createElement(Fragment, { key }, content) };
+
+    return { content: createElement(Fragment, { key: sessionCount }, content) };
   };
 
   return {

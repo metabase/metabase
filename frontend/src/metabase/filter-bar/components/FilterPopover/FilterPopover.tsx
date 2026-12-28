@@ -165,7 +165,6 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
           getRect={() =>
             match(view)
               .with({ type: "externalEditor" }, () => {
-                // read on each measure: the edited pill can be gone since the last render
                 const range = getExternalEditorRange(editor.state);
                 return range
                   ? getRangeRect(editor, range)
