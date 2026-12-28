@@ -31,47 +31,44 @@ const getWords = (label: string): Word[] =>
     start: match.index,
   }));
 
-// The query position after the word when the word gives its first letter
-// and then as many of its other letters, in order, as it can. Any position
-// between `start + 1` and this one can follow the word as well.
-const getLastWordEnd = (
+// How many letters from the start of the query appear in the word, in the
+// same order: 2 for "ltv" and "lifetime" ("l", then "t").
+const countLettersInOrder = (
   query: readonly string[],
   word: readonly string[],
-  start: number,
-) => {
-  if (query[start] !== word[0]) {
-    return null;
+) =>
+  word.reduce(
+    (count, letter) => (query[count] === letter ? count + 1 : count),
+    0,
+  );
+
+// Whether the query is made of letters from each word, in order. Each word
+// gives its first letter and may give more: "ltv" is "Lifetime Value" ("lt"
+// from "lifetime", "v" from "value"), "pid" is "Product ID".
+const isAbbreviationOf = (
+  query: readonly string[],
+  words: readonly (readonly string[])[],
+): boolean => {
+  if (words.length === 0) {
+    return query.length === 0;
   }
-  let end = start + 1;
-  for (const letter of word.slice(1)) {
-    if (query[end] === letter) {
-      end++;
-    }
+  const [word, ...otherWords] = words;
+  if (query[0] !== word[0]) {
+    return false;
   }
-  return end;
+  const maxLength = 1 + countLettersInOrder(query.slice(1), word.slice(1));
+  return Array.from({ length: maxLength }, (_, index) => index + 1).some(
+    (length) => isAbbreviationOf(query.slice(length), otherWords),
+  );
 };
 
-// The label has 2 words or more, and each word, in order, gives its first
-// letter and then any of its other letters, in order: "ltv" is "Lifetime
-// Value" (l and t from "lifetime", v from "value"), "pid" is "Product ID".
-const isAbbreviation = (query: string, words: readonly Word[]) => {
-  const queryLetters = Array.from(query);
-  const ends = words.reduce(
-    (starts, word) => {
-      const wordLetters = Array.from(word.text);
-      const nextStarts = new Set<number>();
-      starts.forEach((start) => {
-        const lastEnd = getLastWordEnd(queryLetters, wordLetters, start);
-        for (let end = start + 1; lastEnd !== null && end <= lastEnd; end++) {
-          nextStarts.add(end);
-        }
-      });
-      return nextStarts;
-    },
-    new Set([0]),
+// A label of one word has no abbreviation.
+const isAbbreviation = (query: string, words: readonly Word[]) =>
+  words.length > 1 &&
+  isAbbreviationOf(
+    Array.from(query),
+    words.map(({ text }) => Array.from(text)),
   );
-  return words.length > 1 && ends.has(queryLetters.length);
-};
 
 const getRank = (
   query: string,
@@ -105,27 +102,30 @@ const getRank = (
   return null;
 };
 
-// The runs of `length` words in a row of the label: "created at" in
-// "Product Created At" for a query of 2 words.
-const getPhrases = (label: string, length: number) => {
+// Every group of `wordCount` words that follow each other in the label. For
+// "product created at" and 2 words: "product created" and "created at".
+const getPhrases = (label: string, wordCount: number) => {
   const words = getWords(label).map(({ text }) => text);
   return words
-    .slice(0, Math.max(words.length - length + 1, 0))
-    .map((_, index) => words.slice(index, index + length).join(" "));
+    .slice(0, Math.max(words.length - wordCount + 1, 0))
+    .map((_, index) => words.slice(index, index + wordCount).join(" "));
 };
 
-// The scores, from 0 for the best, of the items whose label has the query
-// with a typo, by item index. Fuse
-// scores a typo worse the further it is from the start of the text, so it
-// searches each run of as many words as the query has on its own too.
+// The items whose terms contain the query with a typo, as a map from item
+// index to Fuse score (0 is the best). Fuse scores a typo worse the further
+// it is from the start of the text, so it also searches the phrases of each
+// term that have as many words as the query: "emial" finds "Customer Email"
+// through its phrase "email".
 const findTypos = (
   query: string,
   termLists: readonly (readonly string[])[],
 ) => {
-  const queryLength = getWords(query).length;
+  const queryWordCount = getWords(query).length;
   const documents = termLists.map((terms) => ({
     terms,
-    phrases: terms.flatMap((term) => getPhrases(normalize(term), queryLength)),
+    phrases: terms.flatMap((term) =>
+      getPhrases(normalize(term), queryWordCount),
+    ),
   }));
   const fuse = new Fuse(documents, {
     keys: ["terms", "phrases"],
