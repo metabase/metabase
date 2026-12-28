@@ -11,14 +11,13 @@ import { createDraftTyping } from "./draft/plugins/typing";
 import { createDraftValuePicker } from "./draft/plugins/value-picker";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
+import { createBlockedActions } from "./plugins/blocked-actions";
 import { createCaret } from "./plugins/caret";
 import { createEditorContext } from "./plugins/context";
 import { createDeleteSelection } from "./plugins/delete-selection";
 import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
-import { createNoCut } from "./plugins/no-cut";
-import { createNoUndo } from "./plugins/no-undo";
 import { createParens } from "./plugins/parens";
 import { createPrompt } from "./plugins/prompt";
 import { createSelectionBounds } from "./plugins/selection";
@@ -43,8 +42,7 @@ export const createEditorExtensions = <F>({
   return [
     createEditorContext(context),
     ...createNodesDefinitions({ inputClassName, nodeViews }),
-    createNoUndo(),
-    createNoCut(),
+    createBlockedActions(),
     createDeleteSelection(),
     createFilterBarKeys(),
     createParens(),

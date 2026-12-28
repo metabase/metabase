@@ -4,6 +4,7 @@ import { fireEvent } from "__support__/ui";
 
 import type { Token } from "../../model";
 import {
+  AND,
   OR,
   createTestExtensions,
   findDraft,
@@ -31,12 +32,62 @@ const setup = ({ tokensByTree }: SetupOpts) => {
   return { editor };
 };
 
+const removeFirstPill = (editor: Editor) => {
+  editor.commands.setNodeSelection(0);
+  editor.commands.deleteSelection();
+};
+
+const pressUndo = (editor: Editor) =>
+  editor.view.dom.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "z",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+
+const fireHistoryInput = (editor: Editor, inputType: string) => {
+  const event = new InputEvent("beforeinput", {
+    inputType,
+    bubbles: true,
+    cancelable: true,
+  });
+  editor.view.dom.dispatchEvent(event);
+  return event;
+};
+
 const cut = (editor: Editor) =>
   fireEvent.cut(editor.view.dom, {
     clipboardData: { clearData: () => {}, setData: () => {} },
   });
 
-describe("no cut", () => {
+describe("undo", () => {
+  it("does not undo on Ctrl+Z", () => {
+    const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+    removeFirstPill(editor);
+    const tokens = getTokensByTree(editor);
+
+    pressUndo(editor);
+
+    expect(getTokensByTree(editor)).toEqual(tokens);
+  });
+
+  it.each(["historyUndo", "historyRedo"])(
+    "blocks the browser's %s",
+    (inputType) => {
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      expect(fireHistoryInput(editor, inputType).defaultPrevented).toBe(true);
+    },
+  );
+
+  it("lets other input through", () => {
+    const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+    expect(fireHistoryInput(editor, "insertText").defaultPrevented).toBe(false);
+  });
+});
+
+describe("cut", () => {
   it("keeps a selected pill on Cut", () => {
     const { editor } = setup({ tokensByTree: [[A, OR, B]] });
     editor.commands.setNodeSelection(0);
