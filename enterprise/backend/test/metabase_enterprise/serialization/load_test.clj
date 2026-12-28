@@ -45,9 +45,9 @@
               (is (= "After" (setting/get :site-name))))))))))
 
 (deftest import-never-sets-protected-settings-test
-  ;; changing the mail server would send the stored password to it, and turning workspaces off can delete table remappings
+  ;; a new mail server would get the stored password, and turning workspaces off can delete table remappings
   (testing "an archive can't change the mail server or workspaces"
-    (doseq [setting-key (concat [:workspaces-enabled]
+    (doseq [setting-key (concat [:smtp-override-enabled :workspaces-enabled]
                                 (keys channel.settings/smtp-setting-keys)
                                 (keys channel.settings/smtp-override-setting-keys))]
       (is (some? (setting/unexportable-reason setting-key))
