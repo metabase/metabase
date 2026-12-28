@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { getSearchErrorMessage } from "metabase/api/utils/errors";
@@ -47,37 +47,12 @@ export function SearchResults({
   onEntitySelect,
   onFooterSelect,
 }: SearchResultsProps) {
-  const navigate = useNavigate();
   const { results, total, isTotalCapped, isLoading, error } =
     useDebouncedSearch({
       searchText,
       models,
       context,
     });
-
-  const handleEnter = (item: ListItem) => {
-    if (item === FOOTER_ITEM) {
-      onFooterSelect?.();
-    } else if (onEntitySelect) {
-      onEntitySelect(item);
-    } else {
-      navigate(modelToUrl(item));
-    }
-  };
-
-  const { reset, getRef, selectedItem } = useListKeyboardNavigation<
-    ListItem,
-    HTMLElement
-  >({
-    list:
-      renderFooter && results.length > 0 ? [...results, FOOTER_ITEM] : results,
-    onEnter: handleEnter,
-    resetOnListChange: false,
-  });
-
-  useEffect(() => {
-    reset();
-  }, [searchText, reset]);
 
   if (isLoading) {
     return <SearchLoadingSpinner />;
@@ -102,6 +77,64 @@ export function SearchResults({
       />
     );
   }
+
+  return (
+    <SearchResultsList
+      results={results}
+      total={total}
+      isTotalCapped={isTotalCapped}
+      searchText={searchText}
+      context={context}
+      renderFooter={renderFooter}
+      forceEntitySelect={forceEntitySelect}
+      onEntitySelect={onEntitySelect}
+      onFooterSelect={onFooterSelect}
+    />
+  );
+}
+
+type SearchResultsListProps = Omit<SearchResultsProps, "models"> & {
+  results: SearchResultType[];
+  total: number;
+  isTotalCapped: boolean;
+};
+
+/**
+ * Owns the keyboard navigation, so that the keyboard can only select results
+ * that are on screen: it is not mounted while the search loads or fails.
+ */
+function SearchResultsList({
+  results,
+  total,
+  isTotalCapped,
+  searchText,
+  context,
+  renderFooter,
+  forceEntitySelect,
+  onEntitySelect,
+  onFooterSelect,
+}: SearchResultsListProps) {
+  const navigate = useNavigate();
+
+  const handleEnter = (item: ListItem) => {
+    if (item === FOOTER_ITEM) {
+      onFooterSelect?.();
+    } else if (onEntitySelect) {
+      onEntitySelect(item);
+    } else {
+      navigate(modelToUrl(item));
+    }
+  };
+
+  const { getRef, selectedItem } = useListKeyboardNavigation<
+    ListItem,
+    HTMLElement
+  >({
+    list: renderFooter ? [...results, FOOTER_ITEM] : results,
+    onEnter: handleEnter,
+    // The list is a new array on each render, which would reset the selection.
+    resetOnListChange: false,
+  });
 
   return (
     <Stack

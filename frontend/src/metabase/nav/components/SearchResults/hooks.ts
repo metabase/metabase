@@ -46,8 +46,7 @@ export function useDebouncedSearch({
   );
 
   return {
-    // A failed refetch of the same search keeps its earlier results.
-    results: error != null ? [] : (response?.data ?? []),
+    results: response?.data ?? [],
     total: response?.total ?? 0,
     isTotalCapped: response?.total_capped ?? false,
     error,

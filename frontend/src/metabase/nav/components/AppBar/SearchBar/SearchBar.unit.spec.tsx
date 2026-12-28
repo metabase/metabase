@@ -17,6 +17,7 @@ import {
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import * as constants from "metabase/utils/constants";
 import { checkNotNull } from "metabase/utils/types";
 import type { CollectionItem, RecentItem } from "metabase-types/api";
 import {
@@ -28,8 +29,10 @@ import {
 import { SearchBar } from "./SearchBar";
 
 // The search debounce is idle time in these tests: they assert what a search
-// returns, not that the input waits before it asks.
+// returns, not that the input waits before it asks. The test that needs the
+// debounce restores it.
 jest.mock("metabase/utils/constants", () => ({
+  __esModule: true,
   ...jest.requireActual("metabase/utils/constants"),
   SEARCH_DEBOUNCE_DURATION: 0,
 }));
@@ -104,6 +107,11 @@ const getFloatingContainer = () =>
   screen.getByTestId("search-results-floating-container");
 
 describe("SearchBar", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
   describe("typing a search query", () => {
     it("should change URL when user types a query and hits `Enter`", async () => {
       const { router } = setup();
@@ -113,6 +121,29 @@ describe("SearchBar", () => {
       const location = router.location;
       expect(location.pathname).toEqual("/search");
       expect(location.search).toEqual("?q=BC");
+    });
+
+    it("should ignore arrow keys pressed while the results are loading", async () => {
+      const { router } = setup();
+      await userEvent.type(getSearchBar(), "Card");
+      expect(await screen.findByText("Card ABC")).toBeInTheDocument();
+
+      // With the clock stopped, the debounce is pending until `findBy` waits.
+      jest.replaceProperty(constants, "SEARCH_DEBOUNCE_DURATION", 500);
+      jest.useFakeTimers();
+      const user = userEvent.setup({ delay: null });
+      await user.type(getSearchBar(), " B");
+      await user.keyboard("{arrowdown}");
+
+      expect(await screen.findByText("Card BCD")).toBeInTheDocument();
+      expect(screen.getByTestId("search-result-item")).toHaveAttribute(
+        "data-is-selected",
+        "false",
+      );
+      await user.keyboard("{enter}");
+
+      expect(router.location.pathname).toEqual("/search");
+      expect(router.location.search).toEqual("?q=Card+B");
     });
 
     it("should render 'No Results Found' when the query has no results", async () => {
