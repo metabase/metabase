@@ -333,9 +333,16 @@
       (search.index/ensure-ready!))
     (let [table (if in-place?
                   (search.index/active-table)
-                  (search.index/maybe-create-pending!))]
+                  (search.index/maybe-create-pending!))
+          ;; With no index to serve searches meanwhile, activate the table before filling it, so that they return what
+          ;; is indexed so far instead of failing. A failed build leaves the partial index active, with no completion
+          ;; time, and later rebuilds replace it once they are full.
+          activate-first? (and (not in-place?)
+                               (not (search.index/exists? (search.index/active-table))))]
       (when-not table
         (throw (ex-info "No destination for search rebuild" {})))
+      (when (and activate-first? (not (search.index/activate-table!)))
+        (throw (ex-info "Search rebuild destination could not be activated" {:table table})))
       ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.
       ;; Drop it before populating, so a node still writing to it finds it gone.
       (search.index/delete-obsolete-tables!)
@@ -344,7 +351,7 @@
           (search.index/invalidate-completion! rebuild)
           (search.index/clear-active-table! table))
         (u/prog1 (populate-index! rebuild true)
-          (if in-place?
+          (if (or in-place? activate-first?)
             (search.index/complete-rebuild! rebuild)
             (do
               (when-not (search.index/activate-table! rebuild)

@@ -1170,7 +1170,7 @@
               (is (t/before? completed-at (search.db/active-index-completion coordinate)))
               (is (some? (find-lease-test-collection collection-id))))))))))
 
-(deftest ^:synchronized first-build-publishes-only-a-complete-index-test
+(deftest ^:synchronized first-build-serves-searches-before-it-completes-test
   (when (search.engine/supported-engine? :search.engine/appdb)
     (let [handle (search.index/indexes-handle)]
       (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
@@ -1181,27 +1181,45 @@
                   collection-id (binding [search.ingestion/*disable-updates* true]
                                   (t2/insert-returning-pk! :model/Collection {:location "/", :name title}))]
               (try
-                (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
-                                            (fn [& _]
-                                              (is (nil? (search.index/active-table)))
-                                              (is (some? (#'search.index/pending-table)))
-                                              (throw (ex-info "First population interrupted" {})))]
-                  (is (thrown-with-msg? Exception #"First population interrupted" (search/init-index!))))
-                (is (nil? (search.index/active-table)))
                 (with-redefs [specialization/table-complete? (constantly false)]
                   (is (thrown-with-msg? Exception #"could not be activated" (search/init-index!))))
-                (is (nil? (search.index/active-table)))
-                (let [abandoned (#'search.index/pending-table)]
-                  (is (some? abandoned))
-                  (search/init-index!)
-                  (is (not (search.index/exists? abandoned))))
-                (let [active (search.index/active-table)
-                      {:keys [coordinate]} (search.index/rebuild-context active)
-                      response (mt/user-http-request :crowberto :get 200 "search"
-                                                     :q title :models ["collection"] :search_engine "appdb")]
-                  (is (some? (search.db/active-index-completion coordinate)))
-                  (is (= "search.engine/appdb" (:engine response)))
-                  (is (= [collection-id] (mapv :id (:data response)))))
+                (is (nil? (search.index/active-table)) "a table without its indexes is not activated")
+                (let [found       (fn []
+                                    (let [response (mt/user-http-request :crowberto :get 200 "search"
+                                                                         :q title :models ["collection"]
+                                                                         :search_engine "appdb")]
+                                      (is (= "search.engine/appdb" (:engine response)))
+                                      (mapv :id (:data response))))
+                      documents   (mt/original-fn #'search.ingestion/searchable-documents)
+                      ;; writes every document, then fails because too many others were left out
+                      fail-build! (fn [on-start]
+                                    (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
+                                                                (fn [build-failures]
+                                                                  (on-start)
+                                                                  (vswap! build-failures + 1000000)
+                                                                  (documents))]
+                                      (is (thrown-with-msg? Exception #"left out too many" (search/init-index!)))))
+                      completion  #(search.db/active-index-completion
+                                    (:coordinate (search.index/rebuild-context (search.index/active-table))))]
+                  (testing "searches succeed while the first build runs"
+                    (fail-build! #(is (= [] (found)))))
+                  (let [partial-index (search.index/active-table)]
+                    (testing "a failed first build leaves a partial index that serves searches"
+                      (is (some? partial-index))
+                      (is (nil? (completion)))
+                      (is (= [collection-id] (found))))
+                    (testing "a later failed build does not replace it"
+                      (fail-build! #(is (some? (#'search.index/pending-table))))
+                      (is (= partial-index (search.index/active-table)))
+                      (is (= [collection-id] (found))))
+                    (testing "the next successful build does"
+                      (let [abandoned (#'search.index/pending-table)]
+                        (is (some? abandoned))
+                        (search/init-index!)
+                        (is (not (search.index/exists? abandoned))))
+                      (is (not= partial-index (search.index/active-table)))
+                      (is (some? (completion)))
+                      (is (= [collection-id] (found))))))
                 (finally
                   (binding [search.ingestion/*disable-updates* true]
                     (t2/delete! :model/Collection :id collection-id))
