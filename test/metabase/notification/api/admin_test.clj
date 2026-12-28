@@ -335,7 +335,8 @@
                                                            :email "alice@example.com"}
                    :model/User             {bob :id}      {:first_name "Bob" :last_name "Jones"
                                                            :email "bob@example.com"}
-                   :model/Card             {card :id}     {}
+                   ;; The query also matches card names, and a random one can contain a search term.
+                   :model/Card             {card :id}     {:name "Weekly orders"}
                    :model/NotificationCard {nc-a :id}     {:card_id card}
                    :model/NotificationCard {nc-b :id}     {:card_id card}
                    :model/Notification     alice-n        {:payload_type :notification/card
