@@ -117,6 +117,7 @@
                       "Snowflake/snowflake-arctic-embed-m-v1.5" (str cqe "hello")
                       "Snowflake/snowflake-arctic-embed-l-v2.0" "query: hello"
                       "Snowflake/snowflake-arctic-embed-m-v2.0" "query: hello"
+                      "Snowflake/snowflake-arctic-embed-l-v3.0" "query: hello"
                       "text-embedding-3-small"                  "hello"
                       ;; merely containing the family name is not enough: the prefix would be unsuppressable
                       "acme/my-snowflake-arctic-embed-clone"    "hello"}]
@@ -135,6 +136,8 @@
     (are [expected model-name] (= expected (embedding/max-cosine-distance {:model-name model-name}))
       0.8 "Snowflake/snowflake-arctic-embed-l-v2.0"
       0.8 "Snowflake/snowflake-arctic-embed-m-v2.0"
+      0.8 "Snowflake/snowflake-arctic-embed-l-v2.0:latest"
+      0.7 "Snowflake/snowflake-arctic-embed-l-v3.0"
       0.7 "Snowflake/snowflake-arctic-embed-m-v1.5"
       0.7 "Snowflake/snowflake-arctic-embed-xs"
       0.7 "text-embedding-3-small"
