@@ -57,7 +57,12 @@ export const RoleColumnsWarning = ({
 
 const RoleColumnChangeText = ({ change }: { change: RoleColumnChange }) => {
   const role = getColumnRoleLabel(change.key);
-  const { analysisColumnName, tableColumnName } = change;
+  const { analysisColumnKey, analysisColumnName, tableColumnName } = change;
+  if (analysisColumnKey === null) {
+    return c(
+      "{0} is a column role, like Session. {1} is the column the event settings give it now. The analysis has none",
+    ).t`${role} column set to ${tableColumnName}`;
+  }
   return analysisColumnName !== null
     ? c(
         "{0} is a column role, like Person or Event time. {1} is the column an analysis uses for it, {2} is the column the event settings give it now",

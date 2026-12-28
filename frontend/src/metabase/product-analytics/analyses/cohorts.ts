@@ -22,17 +22,20 @@ import { getSeriesColorSlot, getSeriesSettings } from "./series-settings";
 import type { AnalysisConfig, ToolbarOptions } from "./types";
 
 /** The planner's result columns. */
-const COHORT_COLUMN = "cohort";
-const OFFSET_COLUMN = "offset";
-const DATE_COLUMN = "date";
-const COHORT_SIZE_COLUMN = "cohort_size";
-const RETAINED_COLUMN = "retained";
-const RETENTION_COLUMN = "retention";
-const AVG_EVENTS_COLUMN = "avg_events";
+/** A copy of the Person column, which the planner makes when its name isn't unique. */
+const PERSON_COPY_COLUMN = "__mb_person";
+const COHORT_COLUMN = "__mb_cohort";
+const OFFSET_COLUMN = "__mb_offset";
+const DATE_COLUMN = "__mb_date";
+const COHORT_SIZE_COLUMN = "__mb_cohort_size";
+const RETAINED_COLUMN = "__mb_retained";
+const RETENTION_COLUMN = "__mb_retention";
+const AVG_EVENTS_COLUMN = "__mb_avg_events";
 /** A column of the planner's drill result. */
-const EVENTS_COLUMN = "events";
+const EVENTS_COLUMN = "__mb_events";
 
 const COHORTS_OPTIONS: ToolbarOptions = {
+  counting: ["person"],
   granularity: ["day", "week", "month"],
 };
 
@@ -294,6 +297,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   options: COHORTS_OPTIONS,
   SetupSettings: CohortsSetupSettings,
   AdvancedSettings: CohortsAdvancedSettings,
+  getIncompleteMessage: () => null,
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: (info) => {
     if (!isCurves(info)) {
@@ -330,6 +334,9 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
         // starts with the name of its join.
         ...(personInfo !== null && {
           [getColumnKey({ name: personInfo.name })]: {
+            column_title: personInfo.displayName,
+          },
+          [getColumnKey({ name: PERSON_COPY_COLUMN })]: {
             column_title: personInfo.displayName,
           },
         }),

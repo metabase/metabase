@@ -133,6 +133,13 @@
   [_driver _seconds-or-milliseconds honeysql-expr]
   (h2x/with-database-type-info [:to_timestamp honeysql-expr] "timestamp"))
 
+(defmethod sql.qp/cast-temporal-string [:vertica :Coercion/ISO8601->DateTime]
+  [_driver _coercion-strategy expr]
+  ;; The JDBC driver converts a parameter that is cast to a timestamp itself, and can't when it has a `T` between the
+  ;; date and the time. The database can.
+  (h2x/->timestamp (cond->> expr
+                     (string? expr) (h2x/cast "varchar"))))
+
 (defmethod sql.qp/cast-temporal-string [:vertica :Coercion/YYYYMMDDHHMMSSString->Temporal]
   [_driver _coercion-strategy expr]
   [:to_timestamp expr (h2x/literal "YYYYMMDDHH24MISS")])

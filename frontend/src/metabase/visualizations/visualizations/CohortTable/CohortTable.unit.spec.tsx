@@ -28,16 +28,22 @@ registerVisualizations();
 
 const COLUMNS = [
   createMockColumn({
-    name: "cohort",
+    name: "__mb_cohort",
     display_name: "Cohort",
     base_type: "type/DateTime",
     effective_type: "type/DateTime",
     unit: "week",
   }),
-  createMockNumericColumn({ name: "offset", display_name: "Offset" }),
-  createMockNumericColumn({ name: "cohort_size", display_name: "Cohort size" }),
-  createMockNumericColumn({ name: "retained", display_name: "Retained" }),
-  createMockNumericColumn({ name: "avg_events", display_name: "Avg events" }),
+  createMockNumericColumn({ name: "__mb_offset", display_name: "Offset" }),
+  createMockNumericColumn({
+    name: "__mb_cohort_size",
+    display_name: "Cohort size",
+  }),
+  createMockNumericColumn({ name: "__mb_retained", display_name: "Retained" }),
+  createMockNumericColumn({
+    name: "__mb_avg_events",
+    display_name: "Avg events",
+  }),
 ];
 
 const JANUARY = "2026-01-04T00:00:00Z";
@@ -122,7 +128,7 @@ describe("CohortTable", () => {
     setup({
       cols: [
         createMockColumn({
-          name: "cohort",
+          name: "__mb_cohort",
           display_name: "Plan",
           base_type: "type/Text",
           effective_type: "type/Text",
@@ -295,9 +301,9 @@ describe("CohortTable", () => {
 
   describe("tooltip", () => {
     const TOOLTIP_SETTINGS = {
-      "cohort.tooltip_columns": ["avg_events"],
+      "cohort.tooltip_columns": ["__mb_avg_events"],
       column_settings: {
-        [getColumnKey({ name: "avg_events" })]: {
+        [getColumnKey({ name: "__mb_avg_events" })]: {
           column_title: "Events per returning person",
         },
       },

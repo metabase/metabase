@@ -158,6 +158,73 @@ describe("getSmallMultiples", () => {
     ]);
   });
 
+  describe("when the groups are the chart's series", () => {
+    const setupStates = (settings: VisualizationSettings = {}) =>
+      setup({
+        cols: [WEEK, STATE, PEOPLE],
+        rows: [
+          ["2026-01-05", "dormant", -1],
+          ["2026-01-05", "new", 3],
+          ["2026-01-05", "returning", 5],
+        ],
+        settings: {
+          ...SETTINGS,
+          "small_multiples.column": "state",
+          ...settings,
+        },
+      });
+
+    const SERIES_SETTINGS: VisualizationSettings = {
+      series_settings: { dormant: { title: "Went quiet" } },
+      "graph.series_order": [
+        { key: "new", name: "new", color: "", enabled: true },
+        { key: "returning", name: "returning", color: "", enabled: false },
+        { key: "dormant", name: "Went quiet", color: "", enabled: true },
+      ],
+    };
+
+    it("follows the order and names of the series, without the hidden ones", () => {
+      const multiples = setupStates(SERIES_SETTINGS);
+
+      expect(
+        multiples?.charts.map(({ value, label }) => [value, label]),
+      ).toEqual([
+        ["new", "new"],
+        ["dormant", "Went quiet"],
+      ]);
+      expect(multiples?.groupCount).toBe(2);
+    });
+
+    it("puts groups that the series order lacks last", () => {
+      const multiples = setupStates({
+        "graph.series_order": [
+          { key: "returning", name: "returning", color: "", enabled: true },
+        ],
+      });
+
+      expect(multiples?.charts.map(({ value }) => value)).toEqual([
+        "returning",
+        "dormant",
+        "new",
+      ]);
+    });
+
+    it("ignores the series settings for groups of another column", () => {
+      const multiples = setup({
+        rows: [
+          ["new", "2026-01-05", "new", 3],
+          ["returning", "2026-01-05", "new", 5],
+        ],
+        settings: { ...SETTINGS, ...SERIES_SETTINGS },
+      });
+
+      expect(multiples?.charts.map(({ value }) => value)).toEqual([
+        "new",
+        "returning",
+      ]);
+    });
+  });
+
   it("labels each chart as a legend would", () => {
     const multiples = setup({
       rows: [

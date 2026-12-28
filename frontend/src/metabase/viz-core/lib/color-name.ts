@@ -4,8 +4,9 @@ import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
 
 const ACCENT_COLOR_NAMES = new Set<string>(ALL_ACCENT_COLOR_NAMES);
 
-const isAccentColorName = (name: string): name is MetabaseAccentColorKey =>
-  ACCENT_COLOR_NAMES.has(name);
+export const isAccentColorName = (
+  name: string,
+): name is MetabaseAccentColorKey => ACCENT_COLOR_NAMES.has(name);
 
 /**
  * The color a chart should draw with: the palette color it was given when

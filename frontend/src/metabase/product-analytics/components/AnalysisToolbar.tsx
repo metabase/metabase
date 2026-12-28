@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { Button, Group, Icon, Tooltip } from "metabase/ui";
-import type * as Lib from "metabase-lib";
+import * as Lib from "metabase-lib";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   CardDisplayType,
@@ -13,6 +13,7 @@ import type {
 } from "metabase-types/api";
 
 import type { ToolbarOptions } from "../analyses/types";
+import { findTableRoleColumn } from "../columns";
 import type { RoleColumnChange } from "../role-column-changes";
 
 import { EventTablePicker } from "./EventTablePicker";
@@ -36,6 +37,7 @@ type AnalysisToolbarProps = {
   query: Lib.Query | undefined;
   filterQuery: Lib.Query | undefined;
   breakoutQuery: Lib.Query | undefined;
+  eventQuery: Lib.Query | undefined;
   areFiltersExpanded: boolean;
   isSegmentsOpen: boolean;
   isSetupOpen: boolean;
@@ -54,6 +56,60 @@ type AnalysisToolbarProps = {
   onUpdateRoleColumns: () => void;
 };
 
+/**
+ * The column an analysis counts sessions by. An analysis saved without a
+ * session column uses the table's, if the table has a session column now.
+ */
+const getSessionColumnKey = (
+  analysisInfo: LibAnalysis.AnalysisDisplayInfo,
+  table: Table | undefined,
+  eventQuery: Lib.Query | undefined,
+): Lib.ColumnUniqueKey | null => {
+  if (!("columns.session" in analysisInfo)) {
+    return null;
+  }
+  const tableColumn =
+    table !== undefined && eventQuery !== undefined
+      ? findTableRoleColumn(eventQuery, table, "columns.session")
+      : undefined;
+  return (
+    analysisInfo["columns.session"] ??
+    (tableColumn !== undefined ? Lib.columnUniqueKey(tableColumn) : null)
+  );
+};
+
+type AnalysisCountingMenuProps = Pick<
+  AnalysisToolbarProps,
+  "table" | "eventQuery" | "options" | "onChangeAnalysis"
+> & {
+  analysisInfo: LibAnalysis.AnalysisDisplayInfo;
+};
+
+const AnalysisCountingMenu = ({
+  analysisInfo,
+  table,
+  eventQuery,
+  options,
+  onChangeAnalysis,
+}: AnalysisCountingMenuProps) => {
+  const sessionColumnKey = getSessionColumnKey(analysisInfo, table, eventQuery);
+  return (
+    <CountingMenu
+      value={analysisInfo.counting}
+      options={options.counting.filter(
+        (option) => option !== "session" || sessionColumnKey !== null,
+      )}
+      onChange={(counting) =>
+        onChangeAnalysis(
+          counting === "session"
+            ? { counting, "columns.session": sessionColumnKey }
+            : { counting },
+        )
+      }
+    />
+  );
+};
+
 /** The controls every analysis shares. */
 export const AnalysisToolbar = ({
   kind,
@@ -67,6 +123,7 @@ export const AnalysisToolbar = ({
   query,
   filterQuery,
   breakoutQuery,
+  eventQuery,
   areFiltersExpanded,
   isSegmentsOpen,
   isSetupOpen,
@@ -126,7 +183,13 @@ export const AnalysisToolbar = ({
       </Button.Group>
       {analysisInfo !== undefined && (
         <Button.Group>
-          <CountingMenu value={analysisInfo.counting} />
+          <AnalysisCountingMenu
+            analysisInfo={analysisInfo}
+            table={table}
+            eventQuery={eventQuery}
+            options={options}
+            onChangeAnalysis={onChangeAnalysis}
+          />
           <BreakoutButton
             query={breakoutQuery}
             value={analysisInfo.breakout}

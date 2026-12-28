@@ -60,6 +60,7 @@ const createProvider = (segments: Segment[] = []) =>
               event_settings: {
                 "columns.person": "ID",
                 "columns.timestamp": "CREATED_AT",
+                "columns.session": "SOURCE",
               },
             }),
             createProductsTable(),
@@ -125,6 +126,13 @@ const PAST_90_DAYS: AnalysisDateRange = {
   options: {},
 };
 
+const PAST_13_WEEKS: AnalysisDateRange = {
+  type: "relative",
+  value: -13,
+  unit: "week",
+  options: {},
+};
+
 const ORDERS_QUERY = LibAnalysis.eventQuery(setup());
 const PEOPLE_QUERY = LibAnalysis.eventQuery(setup({ tableId: PEOPLE_ID }));
 
@@ -181,10 +189,13 @@ const getDrill = (
 ): AnalysisDrill => {
   const query = LibAnalysis.buildQuery(analysis);
   const dimensions = [
-    { column: getColumnKey(query, "periods"), value: periods },
+    { column: getColumnKey(query, "__mb_periods"), value: periods },
   ];
   if (group !== undefined) {
-    dimensions.push({ column: getColumnKey(query, "breakout"), value: group });
+    dimensions.push({
+      column: getColumnKey(query, "__mb_breakout"),
+      value: group,
+    });
   }
   return { type: "actors", dimensions };
 };
@@ -195,8 +206,11 @@ const getCohortDrill = (analysis: Analysis, offset = 2): AnalysisDrill => {
   return {
     type: "actors",
     dimensions: [
-      { column: getColumnKey(query, "cohort"), value: "2026-01-04T00:00:00Z" },
-      { column: getColumnKey(query, "offset"), value: offset },
+      {
+        column: getColumnKey(query, "__mb_cohort"),
+        value: "2026-01-04T00:00:00Z",
+      },
+      { column: getColumnKey(query, "__mb_offset"), value: offset },
     ],
   };
 };
@@ -266,7 +280,7 @@ describe("fromTableMetadata", () => {
   it("gives every Cohorts setting its default", () => {
     expect(LibAnalysis.displayInfo(setup({ kind: "cohorts" }))).toEqual({
       kind: "cohorts",
-      date_range: PAST_90_DAYS,
+      date_range: PAST_13_WEEKS,
       counting: "person",
       granularity: "week",
       "columns.person": getColumnKey(ORDERS_QUERY, "USER_ID"),
@@ -286,6 +300,32 @@ describe("fromTableMetadata", () => {
     });
   });
 
+  it("gives every Lifecycle setting its default, with the table's session column", () => {
+    expect(
+      LibAnalysis.displayInfo(setup({ kind: "lifecycle", tableId: PEOPLE_ID })),
+    ).toEqual({
+      kind: "lifecycle",
+      date_range: PAST_13_WEEKS,
+      counting: "person",
+      granularity: "week",
+      "columns.person": getColumnKey(PEOPLE_QUERY, "ID"),
+      "columns.timestamp": getColumnKey(PEOPLE_QUERY, "CREATED_AT"),
+      "columns.session": getColumnKey(PEOPLE_QUERY, "SOURCE"),
+      breakout: null,
+      drill: null,
+      "display.settings": {},
+      "display.colors": {},
+      "lifecycle.active": null,
+      "lifecycle.shown": ["new", "returning", "resurrected", "dormant"],
+    });
+  });
+
+  it("gives a Lifecycle analysis no session column when the table has none", () => {
+    expect(LibAnalysis.displayInfo(setup({ kind: "lifecycle" }))).toMatchObject(
+      { "columns.session": null },
+    );
+  });
+
   it("gives an analysis without filters", () => {
     expect(getFilterNames(LibAnalysis.filterQuery(setup()))).toEqual([]);
   });
@@ -301,7 +341,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         breakout: getBreakout("Product → Category"),
         "habit.active": getEvent(200),
         "habit.values": "percent",
-        "display.colors": { series: "#509EE3" },
+        "display.colors": { series: "accent1" },
       },
     });
     const withDrill = LibAnalysis.updateAnalysis(analysis, {
@@ -344,6 +384,35 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         LibAnalysis.fromJsAnalysis(PROVIDER, toJsonText(jsAnalysis)),
       ),
     ).toEqual(jsAnalysis);
+  });
+
+  it("keep every Lifecycle setting through JSON text", () => {
+    const jsAnalysis = LibAnalysis.toJsAnalysis(
+      setup({
+        kind: "lifecycle",
+        changes: {
+          counting: "session",
+          granularity: "month",
+          date_range: PAST_30_DAYS,
+          filters: [getFilter(100)],
+          breakout: getBreakout("Product → Category"),
+          "columns.session": getColumnKey(ORDERS_QUERY, "PRODUCT_ID"),
+          "lifecycle.active": getEvent(200),
+          "lifecycle.shown": ["new", "dormant"],
+          "display.colors": { "state.new": "accent1" },
+        },
+      }),
+    );
+    const analysis = LibAnalysis.fromJsAnalysis(
+      PROVIDER,
+      toJsonText(jsAnalysis),
+    );
+
+    expect(LibAnalysis.toJsAnalysis(analysis)).toEqual(jsAnalysis);
+    expect(LibAnalysis.displayInfo(analysis)).toMatchObject({
+      counting: "session",
+      "lifecycle.shown": ["new", "dormant"],
+    });
   });
 
   it("fill in the settings a saved Cohorts analysis can leave out", () => {
@@ -470,6 +539,17 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
 
     expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
       "A date range must be",
+    );
+  });
+
+  it("throw on JSON with a color that isn't in the palette", () => {
+    const jsAnalysis = {
+      ...LibAnalysis.toJsAnalysis(setup()),
+      "display.colors": { series: "#EF8C8C" },
+    };
+
+    expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
+      "must be the name of a palette color",
     );
   });
 
@@ -770,6 +850,28 @@ describe("updateAnalysis for Cohorts", () => {
   });
 });
 
+describe("updateAnalysis for Lifecycle", () => {
+  it("can show no states", () => {
+    expect(
+      LibAnalysis.displayInfo(
+        setup({ kind: "lifecycle", changes: { "lifecycle.shown": [] } }),
+      ),
+    ).toMatchObject({ "lifecycle.shown": [] });
+  });
+
+  it.each<[string, ProductAnalyticsKind, AnalysisChanges]>([
+    ["another kind's setting", "lifecycle", { "habit.values": "percent" }],
+    ["sessions to count for Habit", "habit", { counting: "session" }],
+    ["events to count for Cohorts", "cohorts", { counting: "event" }],
+  ])("throws when it's given %s", (_name, kind, changes) => {
+    const analysis = setup({ kind });
+
+    expect(() => LibAnalysis.updateAnalysis(analysis, changes)).toThrow(
+      "Invalid analysis",
+    );
+  });
+});
+
 describe("date range", () => {
   it.each<[string, AnalysisDateRange]>([
     ["relative dates", PAST_30_DAYS],
@@ -1010,7 +1112,7 @@ describe("buildQuery", () => {
         setup({
           changes: {
             "display.settings": { "graph.show_values": true },
-            "display.colors": { series: "#509EE3" },
+            "display.colors": { series: "accent1" },
           },
         }),
       ),
@@ -1054,7 +1156,7 @@ describe("buildQuery", () => {
       Lib.returnedColumns(query, STAGE_INDEX).map(
         (column) => Lib.displayInfo(query, STAGE_INDEX, column).name,
       ),
-    ).toEqual(["periods", "people"]);
+    ).toEqual(["__mb_periods", "__mb_people"]);
   });
 
   it("builds the date range on the Event time column it has when it's built", () => {
@@ -1131,12 +1233,12 @@ describe("buildQuery for Cohorts", () => {
     expect(
       getColumnNames(LibAnalysis.buildQuery(setup({ kind: "cohorts" }))),
     ).toEqual([
-      "cohort",
-      "offset",
-      "cohort_size",
-      "retained",
-      "avg_events",
-      "retention",
+      "__mb_cohort",
+      "__mb_offset",
+      "__mb_cohort_size",
+      "__mb_retained",
+      "__mb_avg_events",
+      "__mb_retention",
     ]);
   });
 
@@ -1147,11 +1249,11 @@ describe("buildQuery for Cohorts", () => {
     });
 
     expect(getColumnNames(LibAnalysis.buildQuery(average))).toEqual([
-      "offset",
-      "cohort_size",
-      "retained",
-      "avg_events",
-      "retention",
+      "__mb_offset",
+      "__mb_cohort_size",
+      "__mb_retained",
+      "__mb_avg_events",
+      "__mb_retention",
     ]);
   });
 
@@ -1168,13 +1270,13 @@ describe("buildQuery for Cohorts", () => {
       });
 
       expect(getColumnNames(LibAnalysis.buildQuery(byDate))).toEqual([
-        "cohort",
-        "date",
-        "offset",
-        "cohort_size",
-        "retained",
-        "avg_events",
-        "retention",
+        "__mb_cohort",
+        "__mb_date",
+        "__mb_offset",
+        "__mb_cohort_size",
+        "__mb_retained",
+        "__mb_avg_events",
+        "__mb_retention",
       ]);
     },
   );
@@ -1214,12 +1316,12 @@ describe("buildQuery for Cohorts", () => {
         LibAnalysis.buildQuery(setupGroups({ "cohorts.lines": "average" })),
       ),
     ).toEqual([
-      "cohort",
-      "offset",
-      "cohort_size",
-      "retained",
-      "avg_events",
-      "retention",
+      "__mb_cohort",
+      "__mb_offset",
+      "__mb_cohort_size",
+      "__mb_retained",
+      "__mb_avg_events",
+      "__mb_retention",
     ]);
     expect(
       areBuiltQueriesEqual(
@@ -1253,7 +1355,12 @@ describe("buildQuery for Cohorts", () => {
 
     const columnNames = getColumnNames(LibAnalysis.buildQuery(withDrill(2)));
     expect(columnNames).toEqual(
-      expect.arrayContaining(["USER_ID", "cohort", "offset", "events"]),
+      expect.arrayContaining([
+        "USER_ID",
+        "__mb_cohort",
+        "__mb_offset",
+        "__mb_events",
+      ]),
     );
     expect(columnNames).not.toContain("returned");
     expect(areBuiltQueriesEqual(withDrill(2), withDrill(2))).toBe(true);

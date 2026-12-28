@@ -1,14 +1,17 @@
+import Color from "color";
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { Flex, Text } from "metabase/ui";
+import { color } from "metabase/ui/colors";
+import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
 import {
   BaseChartSettings,
   useChartSettingsState,
   useSettingsWidgets,
 } from "metabase/visualizations/components/ChartSettings";
 import { ChartSettingColorPicker } from "metabase/visualizations/components/settings/ChartSettingColorPicker";
-import type { Widget } from "metabase/viz-core";
+import { type Widget, isAccentColorName } from "metabase/viz-core";
 import type { RawSeries, VisualizationSettings } from "metabase-types/api";
 
 import type { ColorSlot } from "../analyses/types";
@@ -36,7 +39,7 @@ type DisplayPanelProps = {
   chart: DisplayPanelChart | null;
   /** Gets only the display settings the user changed. */
   onChangeSettings: (displaySettings: VisualizationSettings) => void;
-  onChangeColor: (key: string, color: string) => void;
+  onChangeColor: (key: string, colorName: MetabaseAccentColorKey) => void;
   onClose: () => void;
 };
 
@@ -109,8 +112,14 @@ const DisplaySettings = ({
         inline: true,
         widget: ChartSettingColorPicker,
         props: {
-          value: slot.color,
-          onChange: (color: string) => onChangeColor(slot.key, color),
+          // Hex like the picker's own options, so it can mark the current one.
+          value: Color(color(slot.colorName)).hex(),
+          forwardColorName: true,
+          onChange: (_hexValue: string, colorName?: string) => {
+            if (colorName !== undefined && isAccentColorName(colorName)) {
+              onChangeColor(slot.key, colorName);
+            }
+          },
         },
       }),
     );

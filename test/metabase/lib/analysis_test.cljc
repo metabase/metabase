@@ -55,7 +55,7 @@
                :stages [{:lib/type :mbql.stage/mbql
                          :source-table (:id table)
                          :aggregation
-                         [[:distinct {:name "periods"}
+                         [[:distinct {:name "__mb_periods"}
                            [:field {:effective-type :type/DateTimeWithLocalTZ
                                     :base-type :type/DateTimeWithLocalTZ
                                     :temporal-unit :day}
@@ -64,15 +64,15 @@
                                              :base-type :type/Integer}
                                      (:id (columns "User ID"))]]}
                         {:lib/type :mbql.stage/mbql
-                         :aggregation [[:count {:name "people"}]]
+                         :aggregation [[:count {:name "__mb_people"}]]
                          :breakout [[:field {:effective-type :type/Integer
                                              :base-type :type/Integer}
-                                     "periods"]]}]}
+                                     "__mb_periods"]]}]}
               (analysis/->mbql analysis))))
     (testing "habit with percent"
       (let [analysis (assoc analysis :habit.values :percent)]
         (is (=? {:lib/type :mbql.stage/mbql
-                 :aggregation [[:/ {:name "people"}
+                 :aggregation [[:/ {:name "__mb_people"}
                                 [:count {}]
                                 [:window {}
                                  [:sum {} [:count {}]]
@@ -115,8 +115,8 @@
                   :habit.values      :count
                   :granularity       :day}]
     (testing "the active event filters the events, and its name is ignored"
-      (is (=? {:stages [{:expressions [[:= {:lib/expression-name "habit.active"} some? "Widget"]]
-                         :filters     [[:expression {} "habit.active"]]}
+      (is (=? {:stages [{:expressions [[:= {:lib/expression-name "__mb_habit.active"} some? "Widget"]]
+                         :filters     [[:expression {} "__mb_habit.active"]]}
                         {}]}
               (analysis/->mbql (assoc analysis :habit.active {:name "Bought a widget", :conditions (lib/filters widget)})))))
     (testing "the event's conditions can come in as stored, alongside keys the planner doesn't know"
@@ -129,8 +129,8 @@
                               :habit.unknown {:value 1})
                        ->json
                        (assoc "base_query" base))]
-        (is (=? {:stages [{:expressions [[:= {:lib/expression-name "habit.active"} some? "Widget"]]
-                           :filters     [[:expression {} "habit.active"]]}
+        (is (=? {:stages [{:expressions [[:= {:lib/expression-name "__mb_habit.active"} some? "Widget"]]
+                           :filters     [[:expression {} "__mb_habit.active"]]}
                           {}]}
                 (analysis/->mbql (lib.normalize/normalize ::analysis/analysis state))))))
     (testing "without an active event, every event counts"
@@ -149,20 +149,20 @@
                       :habit.values      :count
                       :granularity       :day}
         result-cols  (m/index-by :name (lib/returned-columns (analysis/->mbql analysis)))
-        periods-key  (column/column-unique-key (result-cols "periods"))
+        periods-key  (column/column-unique-key (result-cols "__mb_periods"))
         drill        (fn [dimensions] (assoc analysis :drill {:type :actors, :dimensions dimensions}))]
     (testing "an actors drill lists the people active on that many periods, instead of counting them"
       (let [query (analysis/->mbql (drill [{:column periods-key, :value 6}]))]
         (is (=? {:product-analysis (symbol "nil #_\"key is not present.\"")
-                 :stages [{:aggregation [[:distinct {:name "periods"} some?]]}
+                 :stages [{:aggregation [[:distinct {:name "__mb_periods"} some?]]}
                           {:aggregation (symbol "nil #_\"key is not present.\"")
                            :breakout    (symbol "nil #_\"key is not present.\"")
-                           :filters     [[:= {} [:field {} "periods"] 6]]}]}
+                           :filters     [[:= {} [:field {} "__mb_periods"] 6]]}]}
                 query))
         (testing "and includes the actor table's columns via the person FK, minus the FK's target"
           ;; USER_ID is an FK to PEOPLE.ID, so the drill projects the People row. PEOPLE.ID duplicates
           ;; USER_ID's value, so it's dropped.
-          (is (= ["USER_ID" "periods"
+          (is (= ["USER_ID" "__mb_periods"
                   "ADDRESS" "EMAIL" "PASSWORD" "NAME" "CITY" "LONGITUDE" "STATE"
                   "SOURCE" "BIRTH_DATE" "ZIP" "LATITUDE" "CREATED_AT"]
                  (map :name (lib/returned-columns query)))))))
@@ -173,11 +173,11 @@
                        (dissoc :base-query)
                        ->json
                        (assoc "base_query" base))]
-        (is (=? {:stages [{} {:filters [[:= {} [:field {} "periods"] 6]]}]}
+        (is (=? {:stages [{} {:filters [[:= {} [:field {} "__mb_periods"] 6]]}]}
                 (analysis/->mbql (lib.normalize/normalize ::analysis/analysis state))))))
     (testing "a drill whose column isn't one the actors have"
-      ;; "people" only exists in the chart's final stage, not in the actors-query's.
-      (let [people-key (column/column-unique-key (result-cols "people"))]
+      ;; "__mb_people" only exists in the chart's final stage, not in the actors-query's.
+      (let [people-key (column/column-unique-key (result-cols "__mb_people"))]
         (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"names a column the analysis doesn't have"
                               (analysis/->mbql (drill [{:column people-key, :value 6}]))))))
     (testing "an unknown drill type"
@@ -190,7 +190,7 @@
         analysis (assoc analysis :breakout (lib/ref (columns "DISCOUNT")))
         [stage0 stage1 stage2] (:stages (analysis/->mbql analysis))]
     (testing "window in stage 0, with nulls ordered last"
-      (is (=? [:window {:lib/expression-name "breakout"}
+      (is (=? [:window {:lib/expression-name "__mb_breakout"}
                [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
                {:partition-by [[:field {} (:id (columns "USER_ID"))]]
                 :order-by [[[:case {} [[[:is-null {} [:field {} (:id (columns "DISCOUNT"))]] 1]] 0] :asc]
@@ -198,12 +198,12 @@
                 :frame {:type :rows, :start :unbounded-preceding, :end :current-row}}]
               (-> stage0 :expressions first))))
     (testing "breakouts in stage 1"
-      (is (=? [:field {} "breakout"]
+      (is (=? [:field {} "__mb_breakout"]
               (-> stage1 :breakout second))))
     (testing "breakouts in stage 2, the group first: rows are ordered by their breakouts, and the chart orders its
               series by each group's first row, so the groups stay in order even when one has no row for a period"
-      (is (=? [[:field {} "breakout"]
-               [:field {} "periods"]]
+      (is (=? [[:field {} "__mb_breakout"]
+               [:field {} "__mb_periods"]]
               (:breakout stage2))))))
 
 (deftest ^:parallel binned-breakout-test
@@ -219,10 +219,10 @@
               (-> stage0 :expressions first)]
           (is (not (contains? opts :binning)))))
       (testing "the breakout in stage 1 carries the binning back"
-        (is (=? [:field {:binning binning} "breakout"]
+        (is (=? [:field {:binning binning} "__mb_breakout"]
                 (-> stage1 :breakout second))))
       (testing "the breakout in stage 2 carries the binning back"
-        (is (=? [:field {:binning binning} "breakout"]
+        (is (=? [:field {:binning binning} "__mb_breakout"]
                 (-> stage2 :breakout first)))))))
 
 (deftest ^:parallel percent-of-group-test
@@ -241,13 +241,13 @@
               {:binning {:strategy :num-bins, :num-bins 10}}]]]
       (testing (str "broken out by " description ", a percent is of the group, partitioned by what the stage groups by")
         (let [[_stage0 _stage1 stage2] (:stages (analysis/->mbql (assoc analysis :breakout breakout)))]
-          (is (=? {:aggregation [[:/ {:name "people"}
+          (is (=? {:aggregation [[:/ {:name "__mb_people"}
                                   [:count {}]
                                   [:window {}
                                    [:sum {} [:count {}]]
-                                   {:partition-by [[:field options "breakout"]]}]]]
-                   :breakout    [[:field options "breakout"]
-                                 [:field {} "periods"]]}
+                                   {:partition-by [[:field options "__mb_breakout"]]}]]]
+                   :breakout    [[:field options "__mb_breakout"]
+                                 [:field {} "__mb_periods"]]}
                   stage2)))))))
 
 (deftest ^:parallel extraction-breakout-test
@@ -259,12 +259,12 @@
           [_stage0 stage1 stage2] (:stages (analysis/->mbql (assoc analysis
                                                                    :breakout     breakout
                                                                    :habit.values :percent)))]
-      (is (=? [:field {:temporal-unit :day-of-week} "breakout"]
+      (is (=? [:field {:temporal-unit :day-of-week} "__mb_breakout"]
               (-> stage1 :breakout second)))
       (is (=? {:aggregation [[:/ {} [:count {}] [:window {} some? {:partition-by [[:field {:temporal-unit absent}
-                                                                                   "breakout"]]}]]]
-               :breakout    [[:field {:temporal-unit absent} "breakout"]
-                             [:field {} "periods"]]}
+                                                                                   "__mb_breakout"]]}]]]
+               :breakout    [[:field {:temporal-unit absent} "__mb_breakout"]
+                             [:field {} "__mb_periods"]]}
               stage2)))))
 
 (deftest ^:parallel breakout-column-inherits-fingerprint-test
@@ -277,7 +277,7 @@
           analysis    (assoc analysis :breakout (lib/with-binning (lib/ref discount) binning))
           mbql        (analysis/->mbql analysis)
           breakout-in (fn [stage-number]
-                        (m/find-first #(= "breakout" (:lib/original-name %))
+                        (m/find-first #(= "__mb_breakout" (:lib/original-name %))
                                       (lib/returned-columns mbql stage-number)))]
       (testing "on the stage that defines the window expression"
         (is (= (:fingerprint discount)
@@ -300,11 +300,11 @@
                     :breakout          (lib/ref (columns "DISCOUNT"))
                     :habit.active      {:name "Bought a widget", :conditions (lib/filters widget)}}
           [stage0] (:stages (analysis/->mbql analysis))]
-      (is (=? {:expressions [[:= {:lib/expression-name "habit.active"} some? "Widget"]
-                             [:window {:lib/expression-name "breakout"}
+      (is (=? {:expressions [[:= {:lib/expression-name "__mb_habit.active"} some? "Widget"]
+                             [:window {:lib/expression-name "__mb_breakout"}
                               [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
                               {}]]
-               :filters     [[:expression {} "habit.active"]]}
+               :filters     [[:expression {} "__mb_habit.active"]]}
               stage0)))))
 
 (def ^:private cohorts-metadata-provider
@@ -324,6 +324,22 @@
              :granularity         :week
              :cohorts.return-rule :exactly)))
 
+(def ^:private lifecycle-features
+  (set (analysis/required-features :lifecycle)))
+
+(def ^:private lifecycle-metadata-provider
+  "A database with the features a Lifecycle analysis needs."
+  (meta/updated-metadata-provider update :features into lifecycle-features))
+
+(defn- make-lifecycle-analysis []
+  (-> (make-analysis)
+      (select-keys [:columns.person :columns.timestamp])
+      (assoc :kind        :lifecycle
+             :base-query  (lib/query lifecycle-metadata-provider
+                                     (lib.metadata/table lifecycle-metadata-provider (meta/id :orders)))
+             :counting    :person
+             :granularity :week)))
+
 (def ^:private absent (symbol "nil #_\"key is not present.\""))
 
 (deftest ^:parallel cohorts-test
@@ -331,35 +347,35 @@
         [{activity-uuid :lib/uuid, :as activity}]   (:ctes query)
         [offsets grid joined cells]                 (:stages query)
         members                                     [[:not-null {} [:field {} "USER_ID"]]
-                                                     [:not-null {} [:field {} "cohort"]]]]
+                                                     [:not-null {} [:field {} "__mb_cohort"]]]]
     (is (mr/validate ::lib.schema/query query))
     (testing "the query is marked as a Cohorts analysis"
       (is (= :cohorts (:product-analysis query))))
     (testing "a CTE counts each person's events in each period, with their cohort and the last period of all"
       (is (= ["activity"] (map :cte-name (:ctes query))))
       (is (=? {:query {:stages [{:source-table (meta/id :orders)
-                                 :aggregation  [[:count {:name "events"}]]
+                                 :aggregation  [[:count {:name "__mb_events"}]]
                                  :breakout     [[:field {} (meta/id :orders :user-id)]
                                                 [:field {:temporal-unit :week} (meta/id :orders :created-at)]]}
-                                {:expressions [[:window {:lib/expression-name "cohort"}
+                                {:expressions [[:window {:lib/expression-name "__mb_cohort"}
                                                 [:min {} [:field {} "CREATED_AT"]]
                                                 {:partition-by [[:field {} "USER_ID"]]}]
-                                               [:window {:lib/expression-name "last"}
+                                               [:window {:lib/expression-name "__mb_last"}
                                                 [:max {} [:field {} "CREATED_AT"]]
                                                 {}]]}]}}
               activity)))
     (testing "the first stage is an offset per period from the first to the last one, so none is left out"
-      (is (=? {:source-sequence {:column-name "offset"}
+      (is (=? {:source-sequence {:column-name "__mb_offset"}
                :joins           [{:alias      "bounds"
                                   :strategy   :inner-join
                                   :stages     [{:source-cte  activity-uuid
-                                                :aggregation [[:min {:name "first"} [:field {} "CREATED_AT"]]
-                                                              [:max {:name "last"} [:field {} "CREATED_AT"]]]}]
+                                                :aggregation [[:min {:name "__mb_first"} [:field {} "CREATED_AT"]]
+                                                              [:max {:name "__mb_last"} [:field {} "CREATED_AT"]]]}]
                                   :conditions [[:<= {}
-                                                [:field {} "offset"]
+                                                [:field {} "__mb_offset"]
                                                 [:datetime-diff {}
-                                                 [:field {:join-alias "bounds"} "first"]
-                                                 [:field {:join-alias "bounds"} "last"]
+                                                 [:field {:join-alias "bounds"} "__mb_first"]
+                                                 [:field {:join-alias "bounds"} "__mb_last"]
                                                  :week]]]}]}
               offsets)))
     (testing "the second stage is a row per cohort and offset it can be observed at, not per person"
@@ -368,19 +384,19 @@
                               :ctes       absent
                               :stages     [{:source-cte  activity-uuid
                                             :filters     members
-                                            :aggregation [[:min {:name "cohort"} [:field {} "cohort"]]
-                                                          [:max {:name "last"} [:field {} "last"]]]
+                                            :aggregation [[:min {:name "__mb_cohort"} [:field {} "__mb_cohort"]]
+                                                          [:max {:name "__mb_last"} [:field {} "__mb_last"]]]
                                             :breakout    [[:field {} "USER_ID"]]}
-                                           {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
-                                                           [:field {} "cohort"] [:field {} "last"] :week]]}
-                                           {:aggregation [[:count {:name "cohort_size"}]
-                                                          [:max {:name "max_offset"} [:field {} "max_offset"]]]
-                                            :breakout    [[:field {} "cohort"]]}]
+                                           {:expressions [[:datetime-diff {:lib/expression-name "__mb_max_offset"}
+                                                           [:field {} "__mb_cohort"] [:field {} "__mb_last"] :week]]}
+                                           {:aggregation [[:count {:name "__mb_cohort_size"}]
+                                                          [:max {:name "__mb_max_offset"} [:field {} "__mb_max_offset"]]]
+                                            :breakout    [[:field {} "__mb_cohort"]]}]
                               :conditions [[:<= {}
-                                            [:field {} "offset"]
-                                            [:field {:join-alias "cohorts"} "max_offset"]]]}]
-               :expressions [[:field {:lib/expression-name "cohort"} "cohort"]
-                             [:field {:lib/expression-name "cohort_size"} "cohort_size"]]}
+                                            [:field {} "__mb_offset"]
+                                            [:field {:join-alias "cohorts"} "__mb_max_offset"]]]}]
+               :expressions [[:field {:lib/expression-name "__mb_cohort"} "__mb_cohort"]
+                             [:field {:lib/expression-name "__mb_cohort_size"} "__mb_cohort_size"]]}
               grid)))
     (testing "the third stage adds to each cohort and offset how many came back at it, and their events"
       (is (=? {:joins       [{:alias      "returns"
@@ -389,37 +405,37 @@
                               :stages     [{:source-cte  activity-uuid
                                             :joins       absent
                                             :filters     members
-                                            :expressions [[:datetime-diff {:lib/expression-name "offset"}
-                                                           [:field {} "cohort"]
+                                            :expressions [[:datetime-diff {:lib/expression-name "__mb_offset"}
+                                                           [:field {} "__mb_cohort"]
                                                            [:field {} "CREATED_AT"]
                                                            :week]]}
-                                           {:aggregation [[:sum {:name "returners"} [:case {} some? 0]]
-                                                          [:sum {:name "events"} [:field {} "events"]]]
-                                            :breakout    [[:field {} "cohort"] [:field {} "offset"]]}]
-                              :conditions [[:= {} [:field {} "cohort"] [:field {:join-alias "returns"} "cohort"]]
-                                           [:= {} [:field {} "offset"] [:field {:join-alias "returns"} "offset"]]]}]
-               :expressions [[:coalesce {:lib/expression-name "retained"}
-                              [:field {:join-alias "returns"} "returners"] 0]
-                             [:coalesce {:lib/expression-name "events"}
-                              [:field {:join-alias "returns"} "events"] 0]
-                             [:coalesce {:lib/expression-name "returners"}
-                              [:field {:join-alias "returns"} "returners"] 0]]}
+                                           {:aggregation [[:sum {:name "__mb_returners"} [:case {} some? 0]]
+                                                          [:sum {:name "__mb_events"} [:field {} "__mb_events"]]]
+                                            :breakout    [[:field {} "__mb_cohort"] [:field {} "__mb_offset"]]}]
+                              :conditions [[:= {} [:field {} "__mb_cohort"] [:field {:join-alias "returns"} "__mb_cohort"]]
+                                           [:= {} [:field {} "__mb_offset"] [:field {:join-alias "returns"} "__mb_offset"]]]}]
+               :expressions [[:coalesce {:lib/expression-name "__mb_retained"}
+                              [:field {:join-alias "returns"} "__mb_returners"] 0]
+                             [:coalesce {:lib/expression-name "__mb_events"}
+                              [:field {:join-alias "returns"} "__mb_events"] 0]
+                             [:coalesce {:lib/expression-name "__mb_returners"}
+                              [:field {:join-alias "returns"} "__mb_returners"] 0]]}
               joined)))
     (testing "the last stage counts the people of each cohort and offset, and those who came back, also as a share"
-      (is (=? {:aggregation [[:max {:name "cohort_size"} [:field {} "cohort_size"]]
-                             [:max {:name "retained"} [:field {} "retained"]]
-                             [:/ {:name "avg_events"}
-                              [:max {} [:field {} "events"]]
-                              [:max {} [:field {} "returners"]]]
-                             [:/ {:name "retention"}
-                              [:max {} [:field {} "retained"]]
-                              [:max {} [:field {} "cohort_size"]]]]
-               :breakout    [[:field {:temporal-unit :week} "cohort"]
-                             [:field {} "offset"]]}
+      (is (=? {:aggregation [[:max {:name "__mb_cohort_size"} [:field {} "__mb_cohort_size"]]
+                             [:max {:name "__mb_retained"} [:field {} "__mb_retained"]]
+                             [:/ {:name "__mb_avg_events"}
+                              [:max {} [:field {} "__mb_events"]]
+                              [:max {} [:field {} "__mb_returners"]]]
+                             [:/ {:name "__mb_retention"}
+                              [:max {} [:field {} "__mb_retained"]]
+                              [:max {} [:field {} "__mb_cohort_size"]]]]
+               :breakout    [[:field {:temporal-unit :week} "__mb_cohort"]
+                             [:field {} "__mb_offset"]]}
               cells))
       (testing "with the newest cohort first, so a row limit leaves out the oldest cohorts"
-        (is (=? {:order-by [[:desc {} [:field {:temporal-unit :week} "cohort"]]
-                            [:asc {} [:field {} "offset"]]]}
+        (is (=? {:order-by [[:desc {} [:field {:temporal-unit :week} "__mb_cohort"]]
+                            [:asc {} [:field {} "__mb_offset"]]]}
                 cells)))
       (testing "the curves keep the order of their breakouts, the oldest cohort first, which is the order of their lines"
         (doseq [x-axis [:since-start :date]]
@@ -430,7 +446,7 @@
                                               :cohorts.x-axis x-axis))
                       :stages
                       last)))))
-      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+      (is (= ["__mb_cohort" "__mb_offset" "__mb_cohort_size" "__mb_retained" "__mb_avg_events" "__mb_retention"]
              (map :name (lib/returned-columns query)))))))
 
 (defn- table-reads
@@ -465,19 +481,19 @@
         until      [:+ {} [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]] [:interval {} -1 :second]]]
     (testing (str "a range with bounds observes the cohorts to its end or to the last event, whichever is earlier, "
                   "and reads the events once less than without bounds")
-      (let [to-until [:datetime-diff {} [:field {} "cohort"] until :week]
-            to-last  [:datetime-diff {} [:field {} "cohort"] [:field {} "last"] :week]]
+      (let [to-until [:datetime-diff {} [:field {} "__mb_cohort"] until :week]
+            to-last  [:datetime-diff {} [:field {} "__mb_cohort"] [:field {} "__mb_last"] :week]]
         (is (=? {:valid?   true
                  :reads    2
-                 :activity [[:window {:lib/expression-name "cohort"} some? some?]
-                            [:window {:lib/expression-name "last"} some? {}]]
-                 :offsets  {:source-sequence {:column-name "offset"}
+                 :activity [[:window {:lib/expression-name "__mb_cohort"} some? some?]
+                            [:window {:lib/expression-name "__mb_last"} some? {}]]
+                 :offsets  {:source-sequence {:column-name "__mb_offset"}
                             :joins           absent
                             :filters         [[:<= {}
-                                               [:field {} "offset"]
+                                               [:field {} "__mb_offset"]
                                                [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
-                 :people   [{:aggregation [[:min {:name "cohort"} some?] [:max {:name "last"} some?]]}
-                            {:expressions [[:case {:lib/expression-name "max_offset"}
+                 :people   [{:aggregation [[:min {:name "__mb_cohort"} some?] [:max {:name "__mb_last"} some?]]}
+                            {:expressions [[:case {:lib/expression-name "__mb_max_offset"}
                                             [[[:< {} to-until to-last] to-until]]
                                             to-last]]}
                             some?]}
@@ -485,26 +501,26 @@
       (testing "or, with the empty periods shown, to its end"
         (is (=? {:valid?   true
                  :reads    2
-                 :activity [[:window {:lib/expression-name "cohort"} some? some?]]
-                 :offsets  {:source-sequence {:column-name "offset"}
+                 :activity [[:window {:lib/expression-name "__mb_cohort"} some? some?]]
+                 :offsets  {:source-sequence {:column-name "__mb_offset"}
                             :joins           absent
                             :filters         [[:<= {}
-                                               [:field {} "offset"]
+                                               [:field {} "__mb_offset"]
                                                [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
-                 :people   [{:aggregation [[:min {:name "cohort"} some?]]}
-                            {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
-                                            [:field {} "cohort"] until :week]]}
+                 :people   [{:aggregation [[:min {:name "__mb_cohort"} some?]]}
+                            {:expressions [[:datetime-diff {:lib/expression-name "__mb_max_offset"}
+                                            [:field {} "__mb_cohort"] until :week]]}
                             some?]}
                 (plan (lib/between created-at "2024-01-01" "2024-03-31") true)))))
     (testing "a range open at its end observes them up to the last event, also with the empty periods shown"
       (doseq [show-empty-periods? [false true]]
         (is (=? {:valid?   true
                  :reads    3
-                 :activity [some? [:window {:lib/expression-name "last"} some? {}]]
+                 :activity [some? [:window {:lib/expression-name "__mb_last"} some? {}]]
                  :offsets  {:joins [{:alias "bounds"}]}
-                 :people   [{:aggregation [some? [:max {:name "last"} some?]]}
-                            {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
-                                            [:field {} "cohort"] [:field {} "last"] :week]]}
+                 :people   [{:aggregation [some? [:max {:name "__mb_last"} some?]]}
+                            {:expressions [[:datetime-diff {:lib/expression-name "__mb_max_offset"}
+                                            [:field {} "__mb_cohort"] [:field {} "__mb_last"] :week]]}
                             some?]}
                 (plan (lib/> created-at "2024-01-01") show-empty-periods?)))))))
 
@@ -535,14 +551,6 @@
               (try (analysis/->mbql analysis) nil
                    (catch #?(:clj Exception :cljs js/Error) e (ex-data e))))))))
 
-(deftest ^:parallel required-features-test
-  (testing "Cohorts needs the features its plan is built on"
-    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :date-arithmetics/expression-amount}
-           (set (analysis/required-features :cohorts)))))
-  (testing "Habit needs its stages, its events and the windows of its percent and breakout"
-    (is (= #{:nested-queries :expressions :window-functions}
-           (set (analysis/required-features :habit))))))
-
 (deftest ^:parallel cohorts-events-test
   (let [base      (cohorts-orders-query)
         is-widget (lib/= (filterable-column base "CATEGORY") "Widget")
@@ -558,27 +566,27 @@
                                           :cohorts.start  {:name "Bought a widget", :conditions [is-widget]}
                                           :cohorts.return {:name nil, :conditions [over-ten]}))]
         (is (mr/validate ::lib.schema/query query))
-        (is (=? {:activity {:expressions [[:= {:lib/expression-name "cohorts.start"} some? "Widget"]
-                                          [:> {:lib/expression-name "cohorts.return"} some? 10]]
+        (is (=? {:activity {:expressions [[:= {:lib/expression-name "__mb_cohorts.start"} some? "Widget"]
+                                          [:> {:lib/expression-name "__mb_cohorts.return"} some? 10]]
                             :filters     absent
-                            :aggregation [[:count-where {:name "starts"} [:expression {} "cohorts.start"]]
-                                          [:count-where {:name "events"} [:expression {} "cohorts.return"]]]}
-                 :cohort   [:window {:lib/expression-name "cohort"}
-                            [:min {} [:case {} [[[:> {} [:field {} "starts"] 0] [:field {} "CREATED_AT"]]]]]
+                            :aggregation [[:count-where {:name "__mb_starts"} [:expression {} "__mb_cohorts.start"]]
+                                          [:count-where {:name "__mb_events"} [:expression {} "__mb_cohorts.return"]]]}
+                 :cohort   [:window {:lib/expression-name "__mb_cohort"}
+                            [:min {} [:case {} [[[:> {} [:field {} "__mb_starts"] 0] [:field {} "CREATED_AT"]]]]]
                             {:partition-by [[:field {} "USER_ID"]]}]
                  ;; Someone who never did the start event has no cohort.
-                 :people   {:filters [some? [:not-null {} [:field {} "cohort"]]]}}
+                 :people   {:filters [some? [:not-null {} [:field {} "__mb_cohort"]]]}}
                 (stages query)))))
     (testing "an event that isn't set is any event"
-      (is (=? {:activity {:expressions [[:= {:lib/expression-name "cohorts.start"} some? "Widget"]]
-                          :aggregation [[:count-where {:name "starts"} [:expression {} "cohorts.start"]]
-                                        [:count {:name "events"}]]}}
+      (is (=? {:activity {:expressions [[:= {:lib/expression-name "__mb_cohorts.start"} some? "Widget"]]
+                          :aggregation [[:count-where {:name "__mb_starts"} [:expression {} "__mb_cohorts.start"]]
+                                        [:count {:name "__mb_events"}]]}}
               (stages (analysis/->mbql (assoc analysis
                                               :cohorts.start  {:conditions [is-widget]}
                                               :cohorts.return nil)))))
-      (is (=? {:activity {:expressions [[:> {:lib/expression-name "cohorts.return"} some? 10]]
-                          :aggregation [[:count-where {:name "events"} [:expression {} "cohorts.return"]]]}
-               :cohort   [:window {:lib/expression-name "cohort"} [:min {} [:field {} "CREATED_AT"]] some?]}
+      (is (=? {:activity {:expressions [[:> {:lib/expression-name "__mb_cohorts.return"} some? 10]]
+                          :aggregation [[:count-where {:name "__mb_events"} [:expression {} "__mb_cohorts.return"]]]}
+               :cohort   [:window {:lib/expression-name "__mb_cohort"} [:min {} [:field {} "CREATED_AT"]] some?]}
               (stages (analysis/->mbql (assoc analysis :cohorts.return {:conditions [over-ten]}))))))
     (testing "the base query's filters apply to the activity, which everything else reads"
       (let [query (analysis/->mbql (assoc analysis :base-query (lib/filter base is-widget)))]
@@ -594,38 +602,38 @@
                       :returns  (-> query :stages (nth 2) :joins first :stages)
                       :cells    (-> query :stages (nth 2) :expressions)}))
         or-later {:activity [some?
-                             [:window {:lib/expression-name "last_return"}
-                              [:max {} [:case {} [[[:> {} [:field {} "events"] 0] [:field {} "CREATED_AT"]]]]]
+                             [:window {:lib/expression-name "__mb_last_return"}
+                              [:max {} [:case {} [[[:> {} [:field {} "__mb_events"] 0] [:field {} "CREATED_AT"]]]]]
                               {:partition-by [[:field {} "USER_ID"]]}]
                              some?]
-                  :people   [{:aggregation [some? some? [:max {:name "last_return"} [:field {} "last_return"]]]}
-                             {:expressions [[:datetime-diff {:lib/expression-name "max_offset"} some? some? :week]
-                                            [:datetime-diff {:lib/expression-name "return_offset"}
-                                             [:field {} "cohort"] [:field {} "last_return"] :week]]}
+                  :people   [{:aggregation [some? some? [:max {:name "__mb_last_return"} [:field {} "__mb_last_return"]]]}
+                             {:expressions [[:datetime-diff {:lib/expression-name "__mb_max_offset"} some? some? :week]
+                                            [:datetime-diff {:lib/expression-name "__mb_return_offset"}
+                                             [:field {} "__mb_cohort"] [:field {} "__mb_last_return"] :week]]}
                              some?]
                   :returns  [{:expressions [some?
-                                            [:case {:lib/expression-name "last_returned"}
-                                             [[[:= {} [:field {} "CREATED_AT"] [:field {} "last_return"]] 1]]
+                                            [:case {:lib/expression-name "__mb_last_returned"}
+                                             [[[:= {} [:field {} "CREATED_AT"] [:field {} "__mb_last_return"]] 1]]
                                              0]]}
                              {:aggregation [some? some?
-                                            [:sum {:name "last_returners"} [:field {} "last_returned"]]]}]
-                  :cells    [[:window {:lib/expression-name "retained"}
-                              [:sum {} [:coalesce {} [:field {:join-alias "returns"} "last_returners"] 0]]
-                              {:partition-by [[:field {} "cohort"]]
-                               :order-by     [[[:field {} "offset"] :desc]]}]
+                                            [:sum {:name "__mb_last_returners"} [:field {} "__mb_last_returned"]]]}]
+                  :cells    [[:window {:lib/expression-name "__mb_retained"}
+                              [:sum {} [:coalesce {} [:field {:join-alias "returns"} "__mb_last_returners"] 0]]
+                              {:partition-by [[:field {} "__mb_cohort"]]
+                               :order-by     [[[:field {} "__mb_offset"] :desc]]}]
                              some?
                              some?]}]
     (testing "\"or later\" counts the people whose last return is at the offset or later"
       (is (=? or-later
               (plan (assoc (make-cohorts-analysis) :cohorts.return-rule :or-later)))))
     (testing "\"exactly\" doesn't need the last return"
-      (is (=? {:activity [some? [:window {:lib/expression-name "last"} some? {}]]
+      (is (=? {:activity [some? [:window {:lib/expression-name "__mb_last"} some? {}]]
                :people   [{:aggregation [some? some?]}
-                          {:expressions [[:datetime-diff {:lib/expression-name "max_offset"} some? some? :week]]}
+                          {:expressions [[:datetime-diff {:lib/expression-name "__mb_max_offset"} some? some? :week]]}
                           some?]
                :returns  [{:expressions [some?]}
                           {:aggregation [some? some?]}]
-               :cells    [[:coalesce {:lib/expression-name "retained"} some? 0] some? some?]}
+               :cells    [[:coalesce {:lib/expression-name "__mb_retained"} some? 0] some? some?]}
               (plan (make-cohorts-analysis)))))
     (testing "the rule can come in as JSON, under its API name"
       (let [->json (fn [x] (walk/postwalk #(cond-> % (keyword? %) u/qualified-name) x))
@@ -645,37 +653,37 @@
         query   (analysis/->mbql average)]
     (testing "the average of the curves pools the people of every cohort that can be observed at an offset"
       (is (mr/validate ::lib.schema/query query))
-      (is (=? {:aggregation [[:sum {:name "cohort_size"} [:field {} "cohort_size"]]
-                             [:sum {:name "retained"} [:field {} "retained"]]
-                             [:/ {:name "avg_events"}
-                              [:sum {} [:field {} "events"]]
-                              [:sum {} [:field {} "returners"]]]
-                             [:/ {:name "retention"}
-                              [:sum {} [:field {} "retained"]]
-                              [:sum {} [:field {} "cohort_size"]]]]
-               :breakout    [[:field {} "offset"]]}
+      (is (=? {:aggregation [[:sum {:name "__mb_cohort_size"} [:field {} "__mb_cohort_size"]]
+                             [:sum {:name "__mb_retained"} [:field {} "__mb_retained"]]
+                             [:/ {:name "__mb_avg_events"}
+                              [:sum {} [:field {} "__mb_events"]]
+                              [:sum {} [:field {} "__mb_returners"]]]
+                             [:/ {:name "__mb_retention"}
+                              [:sum {} [:field {} "__mb_retained"]]
+                              [:sum {} [:field {} "__mb_cohort_size"]]]]
+               :breakout    [[:field {} "__mb_offset"]]}
               (last (:stages query))))
-      (is (= ["offset" "cohort_size" "retained" "avg_events" "retention"]
+      (is (= ["__mb_offset" "__mb_cohort_size" "__mb_retained" "__mb_avg_events" "__mb_retention"]
              (map :name (lib/returned-columns query)))))
     (testing "\"or later\" still counts a cohort's people up to their last return before they are pooled"
-      (is (=? [[:window {:lib/expression-name "retained"} some? {:partition-by [[:field {} "cohort"]]}]
-               [:coalesce {:lib/expression-name "events"} some? 0]
-               [:coalesce {:lib/expression-name "returners"} some? 0]]
+      (is (=? [[:window {:lib/expression-name "__mb_retained"} some? {:partition-by [[:field {} "__mb_cohort"]]}]
+               [:coalesce {:lib/expression-name "__mb_events"} some? 0]
+               [:coalesce {:lib/expression-name "__mb_returners"} some? 0]]
               (-> (analysis/->mbql (assoc average :cohorts.return-rule :or-later)) :stages (nth 2) :expressions))))
     (testing "only the curves have an average: the table keeps a row per cohort"
       (doseq [view [:table nil]]
-        (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+        (is (= ["__mb_cohort" "__mb_offset" "__mb_cohort_size" "__mb_retained" "__mb_avg_events" "__mb_retention"]
                (map :name (lib/returned-columns (analysis/->mbql (assoc average :cohorts.view view))))))))
     (testing "a drill from the average names only the offset, and lists the people of every cohort who came back at it"
-      (let [offset (m/find-first (comp #{"offset"} :name) (lib/returned-columns query))
+      (let [offset (m/find-first (comp #{"__mb_offset"} :name) (lib/returned-columns query))
             drill  (analysis/->mbql (assoc average :drill {:type       :actors
                                                            :dimensions [{:column (column/column-unique-key offset)
                                                                          :value  2}]}))]
         (is (mr/validate ::lib.schema/query drill))
-        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
-                           [:= {} [:field {} "offset"] 2]]}
+        (is (=? {:filters [[:= {} [:field {} "__mb_returned"] 1]
+                           [:= {} [:field {} "__mb_offset"] 2]]}
                 (last (:stages drill))))
-        (is (= ["USER_ID" "cohort" "offset" "events"]
+        (is (= ["USER_ID" "__mb_cohort" "__mb_offset" "__mb_events"]
                (take 4 (map :name (lib/returned-columns drill)))))))))
 
 (defn- join-named
@@ -691,19 +699,19 @@
         query    (analysis/->mbql analysis)]
     (testing "a breakout gives a row per group and offset, with the group as the cohort"
       (is (mr/validate ::lib.schema/query query))
-      (is (=? {:aggregation [[:count {:name "cohort_size"}]
-                             [:sum {:name "retained"} [:field {} "returned"]]
-                             [:/ {:name "avg_events"}
-                              [:sum {} [:field {} "events"]]
-                              [:sum {} [:case {} [[[:> {} [:field {} "events"] 0] 1]] 0]]]
-                             [:/ {:name "retention"} [:sum {} [:field {} "returned"]] [:count {}]]]
-               :breakout    [[:field {} "cohort"] [:field {} "offset"]]}
+      (is (=? {:aggregation [[:count {:name "__mb_cohort_size"}]
+                             [:sum {:name "__mb_retained"} [:field {} "__mb_returned"]]
+                             [:/ {:name "__mb_avg_events"}
+                              [:sum {} [:field {} "__mb_events"]]
+                              [:sum {} [:case {} [[[:> {} [:field {} "__mb_events"] 0] 1]] 0]]]
+                             [:/ {:name "__mb_retention"} [:sum {} [:field {} "__mb_returned"]] [:count {}]]]
+               :breakout    [[:field {} "__mb_cohort"] [:field {} "__mb_offset"]]}
               (last (:stages query))))
-      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+      (is (= ["__mb_cohort" "__mb_offset" "__mb_cohort_size" "__mb_retained" "__mb_avg_events" "__mb_retention"]
              (map :name (lib/returned-columns query)))))
     (testing "a person's group is the value in the first of their start events that has one"
-      (is (=? {:stages [{:expressions [[:> {:lib/expression-name "cohorts.start"} some? 100]
-                                       [:window {:lib/expression-name "breakout"}
+      (is (=? {:stages [{:expressions [[:> {:lib/expression-name "__mb_cohorts.start"} some? 100]
+                                       [:window {:lib/expression-name "__mb_breakout"}
                                         [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
                                         {:partition-by [[:field {} (:id (columns "USER_ID"))]]
                                          :order-by     [[[:case {}
@@ -714,14 +722,14 @@
                                          :frame        {:type  :rows
                                                         :start :unbounded-preceding
                                                         :end   :current-row}}]]
-                         :filters     [[:expression {} "cohorts.start"]]}
-                        {:breakout [[:field {} (:id (columns "USER_ID"))]
-                                    [:field {} "breakout"]]}]}
+                         :filters     [[:expression {} "__mb_cohorts.start"]]}
+                        {:breakout [[:field {} "USER_ID"]
+                                    [:field {} "__mb_breakout"]]}]}
               (join-named (analysis/->mbql (assoc analysis :cohorts.start big)) "groups"))))
     (testing "the people carry their group, which the people in a cell are listed by"
-      (is (=? {:expressions [[:field {:lib/expression-name "group", :join-alias "groups"} "breakout"] some?]}
+      (is (=? {:expressions [[:field {:lib/expression-name "__mb_group", :join-alias "groups"} "__mb_breakout"] some?]}
               (-> (join-named query "people") :stages last)))
-      (is (=? [[:field {:lib/expression-name "cohort", :join-alias "people"} "group"] some? some?]
+      (is (=? [[:field {:lib/expression-name "__mb_cohort", :join-alias "people"} "__mb_group"] some? some?]
               (-> query :stages second :expressions))))
     (testing "a temporal bucket or a binning of the breakout is on the groups"
       (doseq [[description breakout on-groups on-cohort]
@@ -739,28 +747,28 @@
                 {:binning absent}]]
               :let [query (analysis/->mbql (assoc analysis :breakout breakout))]]
         (testing description
-          (is (=? [[:field {} (:id (columns "USER_ID"))] [:field on-groups "breakout"]]
+          (is (=? [[:field {} "USER_ID"] [:field on-groups "__mb_breakout"]]
                   (-> (join-named query "groups") :stages last :breakout)))
-          (is (=? [[:field on-cohort "cohort"] [:field {} "offset"]]
+          (is (=? [[:field on-cohort "__mb_cohort"] [:field {} "__mb_offset"]]
                   (:breakout (last (:stages query))))))))
     (testing "the groups have no average: a breakout keeps a row per group whatever the lines are"
-      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+      (is (= ["__mb_cohort" "__mb_offset" "__mb_cohort_size" "__mb_retained" "__mb_avg_events" "__mb_retention"]
              (map :name (lib/returned-columns
                          (analysis/->mbql (assoc analysis :cohorts.view :curves, :cohorts.lines :average)))))))
     (testing "a drill lists the people of the cell's group who came back at its offset"
       (let [result-cols (m/index-by :name (lib/returned-columns query))
             drill       (analysis/->mbql
                          (assoc analysis :drill {:type       :actors
-                                                 :dimensions [{:column (column/column-unique-key (result-cols "cohort"))
+                                                 :dimensions [{:column (column/column-unique-key (result-cols "__mb_cohort"))
                                                                :value  0.5}
-                                                              {:column (column/column-unique-key (result-cols "offset"))
+                                                              {:column (column/column-unique-key (result-cols "__mb_offset"))
                                                                :value  2}]}))]
         (is (mr/validate ::lib.schema/query drill))
-        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
-                           [:= {} [:field {} "cohort"] 0.5]
-                           [:= {} [:field {} "offset"] 2]]}
+        (is (=? {:filters [[:= {} [:field {} "__mb_returned"] 1]
+                           [:= {} [:field {} "__mb_cohort"] 0.5]
+                           [:= {} [:field {} "__mb_offset"] 2]]}
                 (last (:stages drill))))
-        (is (= ["USER_ID" "cohort" "offset" "events"]
+        (is (= ["USER_ID" "__mb_cohort" "__mb_offset" "__mb_events"]
                (take 4 (map :name (lib/returned-columns drill)))))))))
 
 (deftest ^:parallel cohorts-by-date-test
@@ -769,28 +777,28 @@
         columns (fn [analysis] (map :name (lib/returned-columns (analysis/->mbql analysis))))]
     (testing "the curves by date have a row per cohort and date, with the offset as a value"
       (is (mr/validate ::lib.schema/query query))
-      (is (=? {:aggregation [[:max {:name "offset"} [:field {} "offset"]]
-                             [:max {:name "cohort_size"} some?]
-                             [:max {:name "retained"} some?]
-                             [:/ {:name "avg_events"} some? some?]
-                             [:/ {:name "retention"} some? some?]]
-               :breakout    [[:field {:temporal-unit :week} "cohort"]
-                             [:field {:temporal-unit :week} "date"]]}
+      (is (=? {:aggregation [[:max {:name "__mb_offset"} [:field {} "__mb_offset"]]
+                             [:max {:name "__mb_cohort_size"} some?]
+                             [:max {:name "__mb_retained"} some?]
+                             [:/ {:name "__mb_avg_events"} some? some?]
+                             [:/ {:name "__mb_retention"} some? some?]]
+               :breakout    [[:field {:temporal-unit :week} "__mb_cohort"]
+                             [:field {:temporal-unit :week} "__mb_date"]]}
               (last (:stages query))))
-      (is (= ["cohort" "date" "offset" "cohort_size" "retained" "avg_events" "retention"]
+      (is (= ["__mb_cohort" "__mb_date" "__mb_offset" "__mb_cohort_size" "__mb_retained" "__mb_avg_events" "__mb_retention"]
              (columns by-date))))
     (testing "the dates are the cohort's offsets, so a period nobody did anything in has its cells too"
       (is (=? [{:source-sequence some?}
                {:joins       [{:alias      "cohorts"
                                :strategy   :inner-join
                                :conditions [[:<= {}
-                                             [:field {} "offset"]
-                                             [:field {:join-alias "cohorts"} "max_offset"]]]}]
-                :expressions [[:field {:lib/expression-name "cohort", :join-alias "cohorts"} "cohort"]
-                              [:field {:lib/expression-name "cohort_size", :join-alias "cohorts"} "cohort_size"]
-                              [:datetime-add {:lib/expression-name "date"}
-                               [:field {:join-alias "cohorts"} "cohort"]
-                               [:field {} "offset"]
+                                             [:field {} "__mb_offset"]
+                                             [:field {:join-alias "cohorts"} "__mb_max_offset"]]]}]
+                :expressions [[:field {:lib/expression-name "__mb_cohort", :join-alias "cohorts"} "__mb_cohort"]
+                              [:field {:lib/expression-name "__mb_cohort_size", :join-alias "cohorts"} "__mb_cohort_size"]
+                              [:datetime-add {:lib/expression-name "__mb_date"}
+                               [:field {:join-alias "cohorts"} "__mb_cohort"]
+                               [:field {} "__mb_offset"]
                                :week]]}]
               (take 2 (:stages query)))))
     (testing "the \"or later\" rule has the same columns"
@@ -802,21 +810,21 @@
                                      "the periods since" {:cohorts.x-axis :since-start}
                                      "a breakout"        {:breakout (lib/ref (meta/field-metadata :orders :discount))}}]
         (testing description
-          (is (not-any? #{"date"} (columns (merge by-date changes)))))))
+          (is (not-any? #{"__mb_date"} (columns (merge by-date changes)))))))
     (testing "a drill names the cohort and the date, and lists the people who came back in that period"
       (let [result-cols (m/index-by :name (lib/returned-columns query))
             drill       (analysis/->mbql
                          (assoc by-date :drill {:type       :actors
-                                                :dimensions [{:column (column/column-unique-key (result-cols "cohort"))
+                                                :dimensions [{:column (column/column-unique-key (result-cols "__mb_cohort"))
                                                               :value  "2026-01-05T00:00:00Z"}
-                                                             {:column (column/column-unique-key (result-cols "date"))
+                                                             {:column (column/column-unique-key (result-cols "__mb_date"))
                                                               :value  "2026-01-19T00:00:00Z"}]}))]
         (is (mr/validate ::lib.schema/query drill))
-        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
-                           [:= {} [:field {} "cohort"] "2026-01-05T00:00:00Z"]
-                           [:= {} [:field {} "date"] "2026-01-19T00:00:00Z"]]}
+        (is (=? {:filters [[:= {} [:field {} "__mb_returned"] 1]
+                           [:= {} [:field {} "__mb_cohort"] "2026-01-05T00:00:00Z"]
+                           [:= {} [:field {} "__mb_date"] "2026-01-19T00:00:00Z"]]}
                 (last (:stages drill))))
-        (is (= ["USER_ID" "cohort" "offset" "events" "date"]
+        (is (= ["USER_ID" "__mb_cohort" "__mb_offset" "__mb_events" "__mb_date"]
                (take 5 (map :name (lib/returned-columns drill)))))))))
 
 (deftest ^:parallel cohorts-lines-and-x-axis-test
@@ -840,9 +848,9 @@
   (let [analysis    (make-cohorts-analysis)
         result-cols (m/index-by :name (lib/returned-columns (analysis/->mbql analysis)))
         drill       (fn [dimensions] (assoc analysis :drill {:type :actors, :dimensions dimensions}))
-        query       (analysis/->mbql (drill [{:column (column/column-unique-key (result-cols "cohort"))
+        query       (analysis/->mbql (drill [{:column (column/column-unique-key (result-cols "__mb_cohort"))
                                               :value  "2026-01-05T00:00:00Z"}
-                                             {:column (column/column-unique-key (result-cols "offset"))
+                                             {:column (column/column-unique-key (result-cols "__mb_offset"))
                                               :value  2}]))]
     (testing "an actors drill lists the people of the cell's cohort who came back at its offset"
       (is (mr/validate ::lib.schema/query query))
@@ -850,18 +858,18 @@
       (is (= ["activity"] (map :cte-name (:ctes query))))
       (is (=? {:aggregation absent
                :breakout    absent
-               :filters     [[:= {} [:field {} "returned"] 1]
-                             [:= {} [:field {} "cohort"] "2026-01-05T00:00:00Z"]
-                             [:= {} [:field {} "offset"] 2]]}
+               :filters     [[:= {} [:field {} "__mb_returned"] 1]
+                             [:= {} [:field {} "__mb_cohort"] "2026-01-05T00:00:00Z"]
+                             [:= {} [:field {} "__mb_offset"] 2]]}
               (last (:stages query))))
       (testing "with the person first, then what the planner knows about them, then their row in the people table"
-        (is (= ["USER_ID" "cohort" "offset" "events"
+        (is (= ["USER_ID" "__mb_cohort" "__mb_offset" "__mb_events"
                 "ADDRESS" "EMAIL" "PASSWORD" "NAME" "CITY" "LONGITUDE" "STATE"
                 "SOURCE" "BIRTH_DATE" "ZIP" "LATITUDE" "CREATED_AT"]
                (map :name (lib/returned-columns query))))))
     (testing "a drill whose column isn't one the actors have"
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"names a column the analysis doesn't have"
-                            (analysis/->mbql (drill [{:column (column/column-unique-key (result-cols "retained"))
+                            (analysis/->mbql (drill [{:column (column/column-unique-key (result-cols "__mb_retained"))
                                                       :value  3}])))))))
 
 (deftest ^:parallel date-range-filter-test
@@ -1040,7 +1048,7 @@
                     (:date-range (analysis/with-typed-date-range analysis))))))))))
 
 (deftest ^:parallel role-columns-test
-  (doseq [analysis        [(make-analysis) (make-cohorts-analysis)]
+  (doseq [analysis        [(make-analysis) (make-cohorts-analysis) (make-lifecycle-analysis)]
           [role message] {:columns.timestamp #"Couldn't find the Event time column"
                           :columns.person    #"Couldn't find the Person column"}
           :let           [analysis (assoc analysis role "column-unique-key-v1$NOT_A_COLUMN")]]
@@ -1059,12 +1067,39 @@
          analysis))
 
 (deftest ^:parallel defaults-test
-  (doseq [{:keys [kind] :as analysis} [(complete (make-analysis)) (complete (make-cohorts-analysis))]]
+  (doseq [{:keys [kind] :as analysis} (map complete [(make-analysis)
+                                                     (make-lifecycle-analysis)
+                                                     (make-cohorts-analysis)])]
     (testing (str "the defaults of " kind " only lack what depends on the event table")
       (is (nil? (mr/explain ::analysis/analysis
                             (merge (analysis/defaults kind)
                                    (select-keys analysis [:base-query :date-range
                                                           :columns.person :columns.timestamp]))))))))
+
+(deftest ^:parallel default-date-range-test
+  (let [base-query (orders-query)
+        created-at (filterable-column base-query "CREATED_AT")]
+    (doseq [[kind parts] {:habit     {:value -90, :unit :day}
+                          :lifecycle {:value -13, :unit :week}
+                          :cohorts   {:value -13, :unit :week}}]
+      (testing kind
+        (is (=? parts
+                (lib/relative-date-filter-parts base-query -1 (analysis/default-date-range kind created-at))))))))
+
+(deftest ^:parallel lifecycle-schema-test
+  (let [normalize (fn [analysis] (lib.normalize/normalize ::analysis/analysis analysis))
+        error     (fn [analysis] (me/humanize (mr/explain ::analysis/analysis (normalize analysis))))
+        lifecycle (complete (make-lifecycle-analysis))]
+    (testing "its settings are read from JS"
+      (is (=? {:kind :lifecycle, :counting :session, :lifecycle.shown [:new :dormant]}
+              (normalize {"kind" "lifecycle", "counting" "session", "lifecycle.shown" ["new" "dormant"]}))))
+    (testing "it can count people, sessions and events"
+      (doseq [counting ["person" "session" "event"]]
+        (is (nil? (error (assoc lifecycle :counting counting)))))
+      (is (=? {:counting [some?]} (error (assoc lifecycle :counting "company")))))
+    (testing "it can show any of the states, or none"
+      (is (nil? (error (assoc lifecycle :lifecycle.shown []))))
+      (is (=? {:lifecycle.shown some?} (error (assoc lifecycle :lifecycle.shown ["asleep"])))))))
 
 (deftest ^:parallel kind-test
   (let [normalize (fn [analysis] (lib.normalize/normalize ::analysis/analysis analysis))
@@ -1114,4 +1149,186 @@
       (doseq [analysis [habit cohorts]]
         (is (nil? (error (assoc analysis
                                 :display.settings {:graph.show_values true}
-                                :display.colors   {"series" "#EF8C8C"}))))))))
+                                :display.colors   {"series" "accent3"}))))))
+    (testing "a picked color is the name of a palette color"
+      (doseq [color-name ["accent0" "accent7-dark" "accent-gray" "accent-gray-light"]]
+        (is (nil? (error (assoc habit :display.colors {"series" color-name})))))
+      (doseq [color-name ["#EF8C8C" "accent8" "core-brand"]]
+        (is (=? {:display.colors some?} (error (assoc habit :display.colors {"series" color-name}))))))))
+
+(deftest ^:parallel lifecycle-test
+  (let [{:keys [base-query] :as analysis} (make-lifecycle-analysis)
+        column      #(filterable-column base-query %)
+        past-weeks  (lib/time-interval (column "CREATED_AT") -13 :week)
+        big-order   {:name "Big order", :conditions [(lib/> (column "TOTAL") 100)]}
+        ;; The test tables have no sessions, so an order's product stands in for one.
+        session-key (column/column-unique-key (m/find-first #(= "PRODUCT_ID" (:name %))
+                                                            (lib/returned-columns base-query)))]
+    (doseq [[description settings] {"people"             {}
+                                    "events"             {:counting :event}
+                                    "sessions"           {:counting :session, :columns.session session-key}
+                                    "in a date range"    {:date-range past-weeks}
+                                    "of an active event" {:lifecycle.active big-order}
+                                    "with a breakout"    {:breakout   (lib/ref (column "DISCOUNT"))
+                                                          :date-range past-weeks}}
+            granularity            [:day :week :month]
+            :let                   [query (analysis/->mbql (merge analysis settings {:granularity granularity}))]]
+      (testing (str description ", by " (name granularity))
+        (is (mr/validate ::lib.schema/query query))
+        (testing "is marked as an analysis, which has a row limit of its own"
+          (is (= :lifecycle (:product-analysis query))))
+        (testing "reads the events twice when CTEs are inlined, as ClickHouse does"
+          (is (= 2 (table-reads query))))
+        (testing "returns the columns the chart looks up by name, with the unit of the period"
+          (is (=? (cond->> [{:name "__mb_period", :lib/temporal-unit granularity} {:name "__mb_state"} {:name "__mb_value"}]
+                    (:breakout settings) (cons {:name "__mb_breakout"}))
+                  (lib/returned-columns query))))))
+    (testing "sessions can't be counted without a session column"
+      (doseq [session-key [nil "column-unique-key-v1$NOT_A_COLUMN"]]
+        (is (=? {:status-code 400}
+                (try (analysis/->mbql (assoc analysis :counting :session, :columns.session session-key)) nil
+                     (catch #?(:clj Exception :cljs js/Error) e (ex-data e)))))))))
+
+(deftest ^:parallel custom-columns-test
+  (doseq [{:keys [kind base-query] :as analysis} [(make-analysis) (make-cohorts-analysis) (make-lifecycle-analysis)]
+          :let [columns  (m/index-by :name (lib/returned-columns base-query))
+                custom   (-> base-query
+                             (lib/expression "Who" (lib/+ (columns "USER_ID") 1))
+                             (lib/expression "When" (lib/datetime-add (columns "CREATED_AT") 1 :day))
+                             (lib/expression "Session" (lib/+ (columns "PRODUCT_ID") 1)))
+                key-of   (into {} (map (juxt :name column/column-unique-key)) (lib/returned-columns custom))
+                analysis (assoc analysis
+                                :base-query        custom
+                                :columns.person    (key-of "Who")
+                                :columns.timestamp (key-of "When")
+                                :columns.session   (key-of "Session"))]
+          breakout [nil (lib/ref (columns "DISCOUNT"))]
+          counting [:person :session]]
+    (testing (str kind " takes custom columns " (if breakout "with" "without") " a breakout, counting " counting)
+      (is (mr/validate ::lib.schema/query
+                       (analysis/->mbql (cond-> (assoc analysis :counting counting)
+                                          breakout (assoc :breakout breakout))))))))
+
+(defn- added-names
+  "The names of the columns that the stages of `query` define, without those that `base-query` has."
+  [query base-query]
+  (let [defined (fn [query]
+                  (into #{}
+                        (comp (filter map?)
+                              (mapcat (juxt :lib/expression-name :name :column-name))
+                              (remove nil?))
+                        (tree-seq coll? seq (:stages query))))]
+    (remove (defined base-query) (defined query))))
+
+(defn- column-titles [query]
+  (map :display-name (lib/returned-columns query)))
+
+(deftest ^:parallel planner-columns-test
+  (let [orders  (m/index-by :name (lib/returned-columns (orders-query)))
+        event   {:name "Big order", :conditions [(lib/> (orders "TOTAL") 100)]}
+        by-date {:cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date}]
+    (doseq [[analysis chart-titles dimensions drill-titles]
+            [[(assoc (make-analysis) :habit.active event)
+              ["Days active" "People"]
+              ["__mb_periods"]
+              ["User ID" "Days active"]]
+             [(assoc (make-cohorts-analysis) :cohorts.start event, :cohorts.return event)
+              ["Cohort: Week" "Weeks since start" "Cohort size" "Retained people" "Events per returning person"
+               "Retained"]
+              ["__mb_cohort" "__mb_offset"]
+              [some? "Cohort" "Weeks since start" "Return events"]]
+             [(merge (make-cohorts-analysis) by-date {:cohorts.return-rule :or-later})
+              ["Cohort: Week" "Date: Week" "Weeks since start" "Cohort size" "Retained people"
+               "Events per returning person" "Retained"]
+              ["__mb_cohort" "__mb_date"]
+              [some? "Cohort" "Weeks since start" "Return events" "Date"]]
+             [(assoc (make-lifecycle-analysis) :lifecycle.active event)
+              ["Period: Week" "State" "People"]
+              ["__mb_period" "__mb_state"]
+              ["User ID" "Period: Week" "State"]]
+             [(assoc (make-lifecycle-analysis) :counting :event)
+              ["Period: Week" "State" "Events"]
+              ["__mb_period" "__mb_state"]
+              ["User ID" "Period: Week" "State" "Events"]]]
+            [breakout breakout-title] [[nil nil]
+                                       [(lib/ref (orders "DISCOUNT")) "Discount"]
+                                       [(lib/with-temporal-bucket (lib/ref (orders "CREATED_AT")) :month)
+                                        "Created At: Month"]
+                                       [(lib/with-temporal-bucket (lib/ref (orders "CREATED_AT")) :day-of-week)
+                                        "Created At: Day of week"]]
+            ;; Broken out, a cohort is a group of the breakout, and there is no other column for it.
+            :let [cohorts?  (= :cohorts (:kind analysis))
+                  by-date?  (= :date (:cohorts.x-axis analysis))
+                  broken-out (fn [titles add]
+                               (cond
+                                 (not breakout) titles
+                                 cohorts?       (map #(if (#{"Cohort" "Cohort: Week"} %) breakout-title %) titles)
+                                 :else          (add breakout-title titles)))
+                  analysis  (cond-> analysis breakout (assoc :breakout breakout))]
+            :when (not (and by-date? breakout))]
+      (testing (str (:kind analysis) (when by-date? " by date") (when breakout-title (str " by " breakout-title)))
+        (let [chart (analysis/->mbql analysis)
+              cols  (m/index-by :name (lib/returned-columns chart))
+              drill (analysis/->mbql
+                     (assoc analysis :drill {:type       :actors
+                                             :dimensions (for [column-name dimensions]
+                                                           {:column (column/column-unique-key (cols column-name))
+                                                            :value  1})}))]
+          (testing "gives every column it adds a name users don't"
+            (is (empty? (remove #(re-find #"^__mb_" %)
+                                (mapcat #(added-names % (:base-query analysis)) [chart drill])))))
+          (testing "titles them for people, in the chart"
+            (is (= (broken-out chart-titles cons) (column-titles chart))))
+          (testing "and in the drill"
+            (is (=? (broken-out drill-titles (fn [title [person & more]] (list* person title more)))
+                    (take (cond-> (count drill-titles) (and breakout (not cohorts?)) inc) (column-titles drill))))))))))
+
+(deftest ^:parallel same-named-custom-column-test
+  (doseq [analysis [(make-analysis) (make-cohorts-analysis) (make-lifecycle-analysis)]
+          :let [columns (m/index-by :name (lib/returned-columns (:base-query analysis)))
+                custom  (lib/expression (:base-query analysis) "CREATED_AT" (lib/+ (columns "USER_ID") 1))
+                person  (last (lib/returned-columns custom))
+                query   (analysis/->mbql (assoc analysis
+                                                :base-query     custom
+                                                :columns.person (column/column-unique-key person)
+                                                :drill          {:type :actors, :dimensions []}))]]
+    (testing (str "a " (name (:kind analysis)) " drill titles a custom person column with a table column's name as such")
+      (is (mr/validate ::lib.schema/query query))
+      ;; Cohorts joins the people in, and the title of a joined column starts with the name of its join.
+      (is (contains? #{"CREATED_AT" "people → CREATED_AT"} (first (column-titles query)))))))
+
+(deftest ^:parallel lifecycle-drill-test
+  (let [{:keys [base-query] :as analysis} (make-lifecycle-analysis)
+        analysis    (assoc analysis :breakout (lib/ref (filterable-column base-query "DISCOUNT")))
+        result-key  (comp column/column-unique-key
+                          (m/index-by :name (lib/returned-columns (analysis/->mbql analysis))))
+        drill       (fn [dimensions] {:type :actors, :dimensions dimensions})
+        cell        (drill [{:column (result-key "__mb_breakout"), :value 5}
+                            {:column (result-key "__mb_period"), :value "2026-01-04T00:00:00Z"}
+                            {:column (result-key "__mb_state"), :value "dormant"}])
+        people-cols ["ADDRESS" "EMAIL" "PASSWORD" "NAME" "CITY" "LONGITUDE" "STATE"
+                     "SOURCE" "BIRTH_DATE" "ZIP" "LATITUDE" "CREATED_AT"]]
+    (testing (str "a drill returns the person first, then what the planner knows about them, "
+                  "then their row in the people table")
+      (let [query (analysis/->mbql (assoc analysis :drill cell))]
+        (is (mr/validate ::lib.schema/query query))
+        (is (= (into ["USER_ID" "__mb_breakout" "__mb_period" "__mb_state"] people-cols)
+               (map :name (lib/returned-columns query))))
+        (testing "and reads the events no more often than the chart"
+          (is (= 2 (table-reads query))))))
+    (testing "counting events, it also lists how many of them each person adds to the bar"
+      (is (= (into ["USER_ID" "__mb_breakout" "__mb_period" "__mb_state" "__mb_events"] people-cols)
+             (map :name (lib/returned-columns (analysis/->mbql (assoc analysis :counting :event, :drill cell)))))))
+    (testing "a drill whose column isn't one the people have throws an exception"
+      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"names a column the analysis doesn't have"
+                            (analysis/->mbql (assoc analysis :drill (drill [{:column (result-key "__mb_value"), :value 3}]))))))))
+
+(deftest ^:parallel lifecycle-unsupported-database-test
+  (doseq [features (cons #{} (map #(disj lifecycle-features %) lifecycle-features))
+          :let [mp       (meta/updated-metadata-provider assoc :features features)
+                analysis (assoc (make-lifecycle-analysis)
+                                :base-query (lib/query mp (lib.metadata/table mp (meta/id :orders))))]]
+    (testing (str "a database with only " features " refuses lifecycle")
+      (is (=? {:status-code 400, :missing-features seq}
+              (try (analysis/->mbql analysis) nil
+                   (catch #?(:clj Exception :cljs js/Error) e (ex-data e))))))))

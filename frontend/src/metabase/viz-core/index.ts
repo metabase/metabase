@@ -232,7 +232,7 @@ export {
   getLegendTitles,
   HEAT_MAP_ZERO_COLOR,
 } from "./lib/choropleth";
-export { withColorName } from "./lib/color-name";
+export { isAccentColorName, withColorName } from "./lib/color-name";
 export { getColorScale } from "./lib/color-scales";
 export {
   getCustomVizSettingKeyPrefix,
@@ -330,6 +330,7 @@ export {
 } from "./lib/small-multiples";
 export {
   SMALL_MULTIPLES_SETTINGS,
+  hasOneSeriesPerSmallMultiple,
   isProductAnalysisSeries,
 } from "./lib/settings/small-multiples";
 export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";

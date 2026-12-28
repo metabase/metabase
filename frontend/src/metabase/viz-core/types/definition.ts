@@ -278,6 +278,7 @@ export type VisualizationSettingsDefinitions = {
     ChartSettingSegmentedControlProps
   >;
   "graph.tooltip_columns"?: SeriesSettingDefinition<Value, Props>;
+  "graph.tooltip_show_stack_totals"?: SeriesSettingDefinition<Value, Props>;
   "graph.tooltip_type"?: SeriesSettingDefinition<Value, Props>;
   "graph.trendline_color"?: SeriesSettingDefinition<Value, Props>;
   "graph.trendline_style"?: SeriesSettingDefinition<

@@ -816,7 +816,9 @@ export const getStackedTooltipModel = (
     );
 
   const rowsTotal = getTotalValue(stackSeriesRows);
-  const isShowingTotalSensible = stackSeriesRows.length > 1;
+  const isShowingTotalSensible =
+    settings["graph.tooltip_show_stack_totals"] !== false &&
+    stackSeriesRows.length > 1;
   const header = String(
     formatValueForTooltip({
       value: datum[X_AXIS_DATA_KEY],
@@ -844,15 +846,19 @@ export const getStackedTooltipModel = (
                 : undefined,
               values: [
                 formatter(tooltipRow.value),
-                formatPercent(
-                  slice.total
-                    ? (getPercent(slice.total, tooltipRow.value) ?? 0)
-                    : 0,
-                ),
+                ...(isShowingTotalSensible
+                  ? [
+                      formatPercent(
+                        slice.total
+                          ? (getPercent(slice.total, tooltipRow.value) ?? 0)
+                          : 0,
+                      ),
+                    ]
+                  : []),
               ],
             };
           }),
-        ...(hasPositivesAndNegatives
+        ...(isShowingTotalSensible && hasPositivesAndNegatives
           ? [
               {
                 name: sign === "-" ? t`Total negative` : t`Total positive`,

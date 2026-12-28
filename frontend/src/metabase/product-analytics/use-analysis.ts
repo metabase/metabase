@@ -163,6 +163,8 @@ type UseAnalysisResult = {
   isRunning: boolean;
   /** Why a query couldn't be built, or why its run failed. */
   error: string | undefined;
+  /** What's left to set up. `null` if nothing is, or if there's no analysis. */
+  incompleteMessage: string | null;
 };
 
 /**
@@ -242,5 +244,11 @@ export const useAnalysis = ({
     dataset: rawSeries !== null ? dataset : undefined,
     isRunning,
     error: error !== undefined ? getErrorMessage(error) : undefined,
+    incompleteMessage:
+      analysisInfo !== undefined
+        ? getAnalysisConfig(analysisInfo.kind).getIncompleteMessage(
+            analysisInfo,
+          )
+        : null,
   };
 };

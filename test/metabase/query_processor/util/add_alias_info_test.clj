@@ -1500,3 +1500,24 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo
                             #"Column \"foo\" in the condition of join \"Card 1\" does not exist in the joined source\. It may have been renamed or removed\. Available columns: bar\."
                             (add-alias-info query))))))
+
+(deftest ^:parallel escaped-cte-column-test
+  (testing "a stage that reads a CTE refers to its columns by their escaped aliases"
+    (let [products  (as-> (lib/query meta/metadata-provider (meta/table-metadata :products)) $q
+                      (lib/expression $q "Custom rating" (lib/+ (meta/field-metadata :products :rating) 1))
+                      (lib/with-fields $q [(lib/expression-ref $q "Custom rating")]))
+          escape    (fn [_driver s] (str/replace s " " "_"))
+          filtered  (fn [query]
+                      (lib/filter query (lib/> (first (lib/returned-columns query)) 1)))
+          aliases   (fn [query]
+                      (binding [add/*escape-alias-fn* escape]
+                        (match/match-many (:filters (last (:stages (add-alias-info query))))
+                          [:field opts _id-or-name] (select-keys opts [::add/source-table ::add/source-alias]))))]
+      (doseq [[description body] {"stages"                       products
+                                  "a set operation"              (lib/union-all [products products])
+                                  "a set operation inside a set operation"
+                                  (lib/union-all [(lib/union [products products]) products])
+                                  "a stage that reads a CTE too" (lib/wrap-as-cte products "inner")}]
+        (testing (str "with a body of " description)
+          (is (= [{::add/source-table ::add/source, ::add/source-alias "Custom_rating"}]
+                 (aliases (filtered (lib/wrap-as-cte body "outer"))))))))))

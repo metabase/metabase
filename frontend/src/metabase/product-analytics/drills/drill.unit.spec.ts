@@ -36,16 +36,16 @@ describe("getClickedDrill", () => {
   it("drills to the clicked cell's values, naming each column by its key in the query", () => {
     expect(
       getClickedDrill(HABIT_QUERY, {
-        column: createMockColumn({ name: "people" }),
+        column: createMockColumn({ name: "__mb_people" }),
         value: 120,
         dimensions: [
-          { column: createMockColumn({ name: "periods" }), value: 6 },
+          { column: createMockColumn({ name: "__mb_periods" }), value: 6 },
         ],
       }),
     ).toEqual({
       type: "actors",
       dimensions: [
-        { column: getColumnUniqueKey(HABIT_QUERY, "periods"), value: 6 },
+        { column: getColumnUniqueKey(HABIT_QUERY, "__mb_periods"), value: 6 },
       ],
     });
   });
@@ -53,7 +53,7 @@ describe("getClickedDrill", () => {
   it("doesn't drill from a click without a cell's values", () => {
     expect(
       getClickedDrill(HABIT_QUERY, {
-        column: createMockColumn({ name: "people" }),
+        column: createMockColumn({ name: "__mb_people" }),
         value: 120,
       }),
     ).toBeNull();
@@ -64,7 +64,10 @@ describe("getClickedDrill", () => {
     expect(
       getClickedDrill(BROKEN_OUT_HABIT_QUERY, {
         dimensions: [
-          { column: createMockColumn({ name: "breakout" }), value: "Gadget" },
+          {
+            column: createMockColumn({ name: "__mb_breakout" }),
+            value: "Gadget",
+          },
         ],
       }),
     ).toBeNull();
@@ -82,15 +85,15 @@ describe("getClickedDrill", () => {
 });
 
 const PERIODS_COLUMN = createMockColumn({
-  name: "periods",
+  name: "__mb_periods",
   base_type: "type/Integer",
 });
 const BREAKOUT_COLUMN = createMockColumn({
-  name: "breakout",
+  name: "__mb_breakout",
   base_type: "type/Text",
 });
 const PEOPLE_COLUMN = createMockColumn({
-  name: "people",
+  name: "__mb_people",
   base_type: "type/Integer",
 });
 
@@ -107,8 +110,10 @@ const getSeries = ({
     card: createMockCard({
       display: "bar",
       visualization_settings: {
-        "graph.dimensions": hasBreakout ? ["periods", "breakout"] : ["periods"],
-        "graph.metrics": ["people"],
+        "graph.dimensions": hasBreakout
+          ? ["__mb_periods", "__mb_breakout"]
+          : ["__mb_periods"],
+        "graph.metrics": ["__mb_people"],
         ...vizSettings,
       },
     }),
@@ -136,8 +141,8 @@ describe("getDrillValues", () => {
     );
 
     expect(Object.fromEntries(values)).toEqual({
-      periods: { value: 6, displayValue: "6" },
-      breakout: {
+      __mb_periods: { value: 6, displayValue: "6" },
+      __mb_breakout: {
         value: "Gadget",
         displayValue: "Gadget",
       },
@@ -151,7 +156,7 @@ describe("getDrillValues", () => {
       getHabitDrill(BROKEN_OUT_HABIT_QUERY, 6, group),
     );
 
-    expect(values.get("breakout")).toEqual({
+    expect(values.get("__mb_breakout")).toEqual({
       value: group,
       displayValue: "(empty)",
     });
@@ -161,7 +166,7 @@ describe("getDrillValues", () => {
     const series = getSeries({
       vizSettings: {
         column_settings: {
-          [getColumnKey({ name: "periods" })]: {
+          [getColumnKey({ name: "__mb_periods" })]: {
             suffix: " days",
           },
         },
@@ -174,7 +179,7 @@ describe("getDrillValues", () => {
       getHabitDrill(BROKEN_OUT_HABIT_QUERY, 6, "Gadget"),
     );
 
-    expect(values.get("periods")?.displayValue).toBe("6 days");
+    expect(values.get("__mb_periods")?.displayValue).toBe("6 days");
   });
 
   it("leaves out a value whose column the chart doesn't have", () => {
@@ -184,6 +189,6 @@ describe("getDrillValues", () => {
       getHabitDrill(BROKEN_OUT_HABIT_QUERY, 6, "Gadget"),
     );
 
-    expect([...values.keys()]).toEqual(["periods"]);
+    expect([...values.keys()]).toEqual(["__mb_periods"]);
   });
 });

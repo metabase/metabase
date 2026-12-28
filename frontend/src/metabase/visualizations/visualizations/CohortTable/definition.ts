@@ -21,13 +21,15 @@ import {
 } from "./types";
 
 const FORMATTED_COLUMN_NAMES: readonly string[] = [
-  "cohort",
-  "cohort_size",
-  "retained",
+  COHORT_COLUMN_NAMES.cohort,
+  COHORT_COLUMN_NAMES.cohort_size,
+  COHORT_COLUMN_NAMES.retained,
 ];
 
 const findMissingColumns = (cols: readonly DatasetColumn[]) =>
-  COHORT_COLUMN_NAMES.filter((name) => !cols.some((col) => col.name === name));
+  Object.values(COHORT_COLUMN_NAMES).filter(
+    (name) => !cols.some((col) => col.name === name),
+  );
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");

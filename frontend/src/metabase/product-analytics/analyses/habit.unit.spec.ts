@@ -1,4 +1,5 @@
 import { color } from "metabase/ui/colors";
+import { ALL_ACCENT_COLOR_NAMES } from "metabase/ui/colors/constants/accents";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
@@ -25,9 +26,9 @@ const INFO = getHabitInfo(
   createHabitAnalysis(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER),
 );
 
-const PICKED_COLOR = "#EF8C8C";
+const PICKED_COLOR = "accent5-dark";
 
-const PEOPLE_KEY = getColumnKey({ name: "people" });
+const PEOPLE_KEY = getColumnKey({ name: "__mb_people" });
 
 describe("HABIT_CONFIG.getVizSettings", () => {
   it("shows how many people showed up", () => {
@@ -70,19 +71,19 @@ describe("HABIT_CONFIG.getVizSettings", () => {
 
   it("shows a series per group of a breakout", () => {
     expect(HABIT_CONFIG.getVizSettings(INFO)["graph.dimensions"]).toEqual([
-      "periods",
+      "__mb_periods",
     ]);
     expect(
       HABIT_CONFIG.getVizSettings({ ...INFO, breakout: BY_CATEGORY })[
         "graph.dimensions"
       ],
-    ).toEqual(["periods", "breakout"]);
+    ).toEqual(["__mb_periods", "__mb_breakout"]);
   });
 
   it("shows people in the shared color, which follows the palette", () => {
     const vizSettings = HABIT_CONFIG.getVizSettings(INFO);
 
-    expect(vizSettings.series_settings?.people).toEqual({
+    expect(vizSettings.series_settings?.__mb_people).toEqual({
       title: "People",
       color: color("accent0"),
       color_name: "accent0",
@@ -95,9 +96,10 @@ describe("HABIT_CONFIG.getVizSettings", () => {
       "display.colors": { series: PICKED_COLOR },
     });
 
-    expect(vizSettings.series_settings?.people).toEqual({
+    expect(vizSettings.series_settings?.__mb_people).toEqual({
       title: "People",
-      color: PICKED_COLOR,
+      color: color(PICKED_COLOR),
+      color_name: PICKED_COLOR,
     });
   });
 });
@@ -109,7 +111,7 @@ describe("HABIT_CONFIG.getDefaultDisplaySettings", () => {
         ...INFO,
         breakout: BY_CATEGORY,
       }),
-    ).toEqual({ "small_multiples.column": "breakout" });
+    ).toEqual({ "small_multiples.column": "__mb_breakout" });
   });
 
   it("starts with one chart without a breakout", () => {
@@ -120,7 +122,7 @@ describe("HABIT_CONFIG.getDefaultDisplaySettings", () => {
 describe("HABIT_CONFIG.getColorSlots", () => {
   it("offers the chart's one color, which starts as the shared color", () => {
     expect(HABIT_CONFIG.getColorSlots(INFO)).toEqual([
-      { key: "series", label: "Color", color: color("accent0") },
+      { key: "series", label: "Color", colorName: "accent0" },
     ]);
   });
 
@@ -130,8 +132,23 @@ describe("HABIT_CONFIG.getColorSlots", () => {
         ...INFO,
         "display.colors": { series: PICKED_COLOR },
       }),
-    ).toEqual([{ key: "series", label: "Color", color: PICKED_COLOR }]);
+    ).toEqual([{ key: "series", label: "Color", colorName: PICKED_COLOR }]);
   });
+
+  it.each(ALL_ACCENT_COLOR_NAMES)(
+    "can pick every color of the palette: %s",
+    (colorName) => {
+      const info = getHabitInfo(
+        createHabitAnalysis(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER, {
+          "display.colors": { series: colorName },
+        }),
+      );
+
+      expect(HABIT_CONFIG.getColorSlots(info)).toEqual([
+        { key: "series", label: "Color", colorName },
+      ]);
+    },
+  );
 
   it("offers no color for a breakout, whose groups take the palette's", () => {
     expect(
@@ -160,7 +177,9 @@ describe("HABIT_CONFIG.getDrillVizSettings", () => {
   ] as const)(
     "titles the periods column by $granularity",
     ({ granularity, title }) => {
-      expect(getColumnTitle({ ...INFO, granularity }, "periods")).toBe(title);
+      expect(getColumnTitle({ ...INFO, granularity }, "__mb_periods")).toBe(
+        title,
+      );
     },
   );
 
@@ -168,16 +187,16 @@ describe("HABIT_CONFIG.getDrillVizSettings", () => {
     { breakout: BY_CATEGORY, title: "Product → Category" },
     { breakout: BY_MONTH, title: "Created At: Month" },
   ])("titles the breakout column $title", ({ breakout, title }) => {
-    expect(getColumnTitle({ ...INFO, breakout }, "breakout")).toBe(title);
+    expect(getColumnTitle({ ...INFO, breakout }, "__mb_breakout")).toBe(title);
   });
 
   it("doesn't title a breakout column without a breakout", () => {
-    expect(getColumnTitle(INFO, "breakout")).toBeUndefined();
+    expect(getColumnTitle(INFO, "__mb_breakout")).toBeUndefined();
   });
 });
 
 const getPeriodsValue = (periods: RowValue): [string, DrillValue] => [
-  "periods",
+  "__mb_periods",
   { value: periods, displayValue: String(periods) },
 ];
 
@@ -203,7 +222,7 @@ describe("HABIT_CONFIG.describeDrill", () => {
     const values = new Map([
       getPeriodsValue(6),
       [
-        "breakout",
+        "__mb_breakout",
         {
           value: "2026-10-01",
           displayValue: "October 2026",

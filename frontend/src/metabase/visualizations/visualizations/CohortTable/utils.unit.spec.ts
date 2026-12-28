@@ -28,11 +28,11 @@ import {
 } from "./utils";
 
 const COLUMN_NAMES = [
-  "cohort",
-  "offset",
-  "cohort_size",
-  "retained",
-  "avg_events",
+  "__mb_cohort",
+  "__mb_offset",
+  "__mb_cohort_size",
+  "__mb_retained",
+  "__mb_avg_events",
 ];
 
 const createData = (
@@ -55,7 +55,7 @@ const TRIANGLE = createData([
   [FEBRUARY, 1, 20, 4, 1],
 ]);
 
-const EVENTS_TOOLTIP = "avg_events";
+const EVENTS_TOOLTIP = "__mb_avg_events";
 
 const createCell = (opts: Partial<CohortCell> = {}): CohortCell => ({
   offset: 0,
@@ -156,7 +156,7 @@ describe("pivotCohorts", () => {
   it("gives nothing when a column is missing", () => {
     const data = createData(
       [[JANUARY, 0, 10]],
-      ["cohort", "offset", "cohort_size"],
+      ["__mb_cohort", "__mb_offset", "__mb_cohort_size"],
     );
 
     expect(pivotCohorts(data, [])).toEqual({ rows: [], offsets: [] });
@@ -341,17 +341,17 @@ describe("getCellColors", () => {
 describe("formatting and cell data", () => {
   const COLUMNS: CohortColumns = {
     cohort: createMockColumn({
-      name: "cohort",
+      name: "__mb_cohort",
       base_type: "type/DateTime",
       effective_type: "type/DateTime",
       unit: "month",
     }),
-    offset: createMockNumericColumn({ name: "offset" }),
-    cohort_size: createMockNumericColumn({ name: "cohort_size" }),
-    retained: createMockNumericColumn({ name: "retained" }),
+    offset: createMockNumericColumn({ name: "__mb_offset" }),
+    cohort_size: createMockNumericColumn({ name: "__mb_cohort_size" }),
+    retained: createMockNumericColumn({ name: "__mb_retained" }),
   };
   const EVENTS_COLUMN = createMockColumn({
-    name: "avg_events",
+    name: "__mb_avg_events",
     display_name: "Avg events",
   });
 
@@ -379,7 +379,13 @@ describe("formatting and cell data", () => {
     it("gives the columns by name, wherever they are", () => {
       const { cols } = createData(
         [],
-        ["retained", "extra", "cohort", "cohort_size", "offset"],
+        [
+          "__mb_retained",
+          "extra",
+          "__mb_cohort",
+          "__mb_cohort_size",
+          "__mb_offset",
+        ],
       );
 
       expect(getCohortColumns(cols)).toEqual({
@@ -391,7 +397,7 @@ describe("formatting and cell data", () => {
     });
 
     it("gives nothing when a column is missing", () => {
-      const { cols } = createData([], ["cohort", "offset"]);
+      const { cols } = createData([], ["__mb_cohort", "__mb_offset"]);
 
       expect(getCohortColumns(cols)).toBeNull();
     });
@@ -418,7 +424,7 @@ describe("formatting and cell data", () => {
     it("shows a cohort that isn't a date as it is", () => {
       const columns = {
         ...COLUMNS,
-        cohort: createMockColumn({ name: "cohort" }),
+        cohort: createMockColumn({ name: "__mb_cohort" }),
       };
 
       expect(
@@ -433,7 +439,7 @@ describe("formatting and cell data", () => {
     it("names a cohort without a value, like a group of people who lack the property", () => {
       const columns = {
         ...COLUMNS,
-        cohort: createMockColumn({ name: "cohort" }),
+        cohort: createMockColumn({ name: "__mb_cohort" }),
       };
 
       expect(
@@ -469,7 +475,10 @@ describe("formatting and cell data", () => {
     it("names the period by the unit it's given, whatever the cohort column's is", () => {
       const columns = {
         ...COLUMNS,
-        cohort: createMockColumn({ name: "cohort", base_type: "type/Text" }),
+        cohort: createMockColumn({
+          name: "__mb_cohort",
+          base_type: "type/Text",
+        }),
       };
 
       expect(formatPeriodHeader(COLUMNS, 3, "week")).toBe("Week 3");
@@ -479,7 +488,10 @@ describe("formatting and cell data", () => {
     it("names a period of a unit it has no phrase for by the unit's own name", () => {
       const columns = {
         ...COLUMNS,
-        cohort: createMockColumn({ name: "cohort", unit: "quarter-of-year" }),
+        cohort: createMockColumn({
+          name: "__mb_cohort",
+          unit: "quarter-of-year",
+        }),
       };
 
       expect(formatPeriodHeader(columns, 3, null)).toBe("Quarter of year 3");
@@ -488,7 +500,7 @@ describe("formatting and cell data", () => {
     it("gives the number alone when the cohort has no unit", () => {
       const columns = {
         ...COLUMNS,
-        cohort: createMockColumn({ name: "cohort" }),
+        cohort: createMockColumn({ name: "__mb_cohort" }),
       };
 
       expect(formatPeriodHeader(columns, 3, null)).toBe("3");

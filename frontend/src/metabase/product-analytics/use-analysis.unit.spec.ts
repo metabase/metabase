@@ -338,7 +338,7 @@ describe("useAnalysis", () => {
           "graph.show_values": true,
           // Settings the analysis derives, as a crafted link could give them.
           "graph.y_axis.title_text": "Users",
-          series_settings: { people: { color: "#000000" } },
+          series_settings: { __mb_people: { color: "#000000" } },
         },
       },
     });
@@ -347,7 +347,7 @@ describe("useAnalysis", () => {
       result.current.analysisVizSettings,
     );
     expect(derivedSettings).toMatchObject({
-      "graph.metrics": ["people"],
+      "graph.metrics": ["__mb_people"],
       "graph.y_axis.title_text": "People",
     });
     expect(derivedSettings).not.toHaveProperty("graph.show_values");
@@ -360,7 +360,7 @@ describe("useAnalysis", () => {
   });
 
   it.each([
-    { name: "a chart per group", displaySettings: {}, column: "breakout" },
+    { name: "a chart per group", displaySettings: {}, column: "__mb_breakout" },
     {
       name: "one chart when the user turns that off",
       displaySettings: { "small_multiples.column": null },
@@ -381,25 +381,27 @@ describe("useAnalysis", () => {
     expect(
       result.current.rawSeries?.[0].card.visualization_settings,
     ).toMatchObject({
-      "graph.dimensions": ["periods", "breakout"],
+      "graph.dimensions": ["__mb_periods", "__mb_breakout"],
       "small_multiples.column": column,
     });
   });
 
   it("derives the chart settings with the picked colors, and gives the color slots", () => {
     const { result } = setup({
-      changes: { "display.colors": { series: "#EF8C8C" } },
+      changes: { "display.colors": { series: "accent3" } },
     });
 
     expect(
       result.current.analysisVizSettings?.derivedSettings.series_settings
-        ?.people,
-    ).toMatchObject({ color: "#EF8C8C" });
-    expect(result.current.vizSettings?.series_settings?.people).toMatchObject({
-      color: "#EF8C8C",
+        ?.__mb_people,
+    ).toMatchObject({ color_name: "accent3" });
+    expect(
+      result.current.vizSettings?.series_settings?.__mb_people,
+    ).toMatchObject({
+      color_name: "accent3",
     });
     expect(result.current.colorSlots).toEqual([
-      { key: "series", label: "Color", color: "#EF8C8C" },
+      { key: "series", label: "Color", colorName: "accent3" },
     ]);
   });
 

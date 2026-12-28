@@ -35,14 +35,12 @@ const MIN_TINT = 0.06;
 const getCohortColumnIndexes = (cols: readonly DatasetColumn[]) => {
   const indexOf = (name: string) => cols.findIndex((col) => col.name === name);
   const indexes = {
-    cohort: indexOf("cohort"),
-    offset: indexOf("offset"),
-    cohort_size: indexOf("cohort_size"),
-    retained: indexOf("retained"),
+    cohort: indexOf(COHORT_COLUMN_NAMES.cohort),
+    offset: indexOf(COHORT_COLUMN_NAMES.offset),
+    cohort_size: indexOf(COHORT_COLUMN_NAMES.cohort_size),
+    retained: indexOf(COHORT_COLUMN_NAMES.retained),
   };
-  return COHORT_COLUMN_NAMES.every((name) => indexes[name] !== -1)
-    ? indexes
-    : null;
+  return Object.values(indexes).every((index) => index !== -1) ? indexes : null;
 };
 
 export const getCohortColumns = (

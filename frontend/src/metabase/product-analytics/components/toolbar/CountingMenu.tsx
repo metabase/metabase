@@ -1,20 +1,24 @@
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { Button, Icon } from "metabase/ui";
+import { Button, Icon, Menu } from "metabase/ui";
 import type { IconName, ProductAnalysisCounting } from "metabase-types/api";
 
 import S from "./CountingMenu.module.css";
 
-const getLabel = (counting: ProductAnalysisCounting): string => {
-  switch (counting) {
-    case "person":
-      return t`Count people`;
-    case "session":
-      return t`Count sessions`;
-    case "event":
-      return t`Count events`;
-  }
-};
+const getButtonLabel = (counting: ProductAnalysisCounting): string =>
+  match(counting)
+    .with("person", () => t`Count people`)
+    .with("session", () => t`Count sessions`)
+    .with("event", () => t`Count events`)
+    .exhaustive();
+
+export const getCountingName = (counting: ProductAnalysisCounting): string =>
+  match(counting)
+    .with("person", () => t`People`)
+    .with("session", () => t`Sessions`)
+    .with("event", () => t`Events`)
+    .exhaustive();
 
 const COUNTING_ICONS: Record<ProductAnalysisCounting, IconName> = {
   person: "person",
@@ -24,16 +28,49 @@ const COUNTING_ICONS: Record<ProductAnalysisCounting, IconName> = {
 
 type CountingMenuProps = {
   value: ProductAnalysisCounting;
+  options: readonly ProductAnalysisCounting[];
+  onChange: (value: ProductAnalysisCounting) => void;
 };
 
-/** What the analysis counts. It's the only option, so it can't be changed. */
-export const CountingMenu = ({ value }: CountingMenuProps) => (
-  <Button
-    className={S.static}
-    component="div"
-    variant="default"
-    leftSection={<Icon name={COUNTING_ICONS[value]} />}
-  >
-    {getLabel(value)}
-  </Button>
-);
+/** What the analysis counts. With one option, it can't be changed. */
+export const CountingMenu = ({
+  value,
+  options,
+  onChange,
+}: CountingMenuProps) => {
+  const label = getButtonLabel(value);
+  const icon = <Icon name={COUNTING_ICONS[value]} aria-hidden />;
+
+  if (options.length <= 1) {
+    return (
+      <Button
+        className={S.static}
+        component="div"
+        variant="default"
+        leftSection={icon}
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <Menu>
+      <Menu.Target>
+        <Button variant="default" leftSection={icon}>
+          {label}
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        {options.map((option) => (
+          <Menu.Item
+            key={option}
+            leftSection={<Icon name={COUNTING_ICONS[option]} aria-hidden />}
+            onClick={() => onChange(option)}
+          >
+            {getCountingName(option)}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  );
+};

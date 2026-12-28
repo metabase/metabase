@@ -34,8 +34,8 @@ export const createMockHabitDatasetData = (
 ): DatasetData =>
   createMockDatasetData({
     cols: [
-      createMockColumn({ name: "periods", base_type: "type/Integer" }),
-      createMockColumn({ name: "people", base_type: "type/Integer" }),
+      createMockColumn({ name: "__mb_periods", base_type: "type/Integer" }),
+      createMockColumn({ name: "__mb_people", base_type: "type/Integer" }),
     ],
     rows,
   });

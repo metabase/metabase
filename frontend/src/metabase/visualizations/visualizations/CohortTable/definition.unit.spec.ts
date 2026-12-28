@@ -16,7 +16,12 @@ import { COHORT_TABLE_DEFINITION } from "./definition";
 
 registerVisualizations();
 
-const COLUMN_NAMES = ["cohort", "offset", "cohort_size", "retained"];
+const COLUMN_NAMES = [
+  "__mb_cohort",
+  "__mb_offset",
+  "__mb_cohort_size",
+  "__mb_retained",
+];
 
 type CreateSeriesOpts = {
   columnNames?: string[];
@@ -50,10 +55,12 @@ describe("COHORT_TABLE_DEFINITION", () => {
     });
 
     it("names the columns a result is missing", () => {
-      const series = createSeries({ columnNames: ["cohort", "retained"] });
+      const series = createSeries({
+        columnNames: ["__mb_cohort", "__mb_retained"],
+      });
 
       expect(() => COHORT_TABLE_DEFINITION.checkRenderable(series, {})).toThrow(
-        "The cohort table needs these columns: offset, cohort_size",
+        "The cohort table needs these columns: __mb_offset, __mb_cohort_size",
       );
     });
   });
@@ -77,7 +84,7 @@ describe("COHORT_TABLE_DEFINITION", () => {
     it("keeps stored values it knows", () => {
       const settings = {
         "cohort.value_format": "counts",
-        "cohort.tooltip_columns": ["avg_events"],
+        "cohort.tooltip_columns": ["__mb_avg_events"],
         "cohort.color": "#F9D45C",
         "cohort.color_scale": "column",
         "cohort.show_initial_count": false,
@@ -93,7 +100,7 @@ describe("COHORT_TABLE_DEFINITION", () => {
     it("uses the default in place of a stored value it doesn't know", () => {
       const settings = {
         "cohort.value_format": "ratio",
-        "cohort.tooltip_columns": [{ name: "avg_events" }],
+        "cohort.tooltip_columns": [{ name: "__mb_avg_events" }],
         "cohort.color": "banana",
         "cohort.color_scale": "row",
         "cohort.show_initial_count": "hide",
