@@ -176,8 +176,7 @@
   [{:id      "orders-without-tests"
     :kind    :exclusion
     :note
-    ["Spelling out the exclusion does not help the vector arm: \"orders, not test data\" makes"
-     "\"Test orders\" its closest card and adds \"Test dashboard\", so semantic keeps the scenario query."]
+    ["Spelling out the exclusion does not help the vector arm, so semantic keeps the scenario query."]
     :focus   "orders, excluding test cards"
     :correct [:A]
     :alternatives

@@ -132,7 +132,7 @@
   It keeps every strong hit and tops them up to `metabot-search-vector-k` with the nearest weak ones.
   Keyword hits stay strong at any distance.
   A keyword hit among the nearest vector hits counts toward `metabot-search-vector-k`.
-  The `cutoff` rule is kept as a way back, and for evals to compare against."
+  The `cutoff` rule selects hits as the search bar does, for evals to compare against."
   :type       :keyword
   :visibility :internal
   :doc        false
