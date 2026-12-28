@@ -281,5 +281,5 @@
   (mt/with-premium-features #{:whitelabel}
     (mt/with-temporary-setting-values [show-metabase-links false]
       (let [prompt (render!)]
-        (is (str/includes? prompt "Say that you don't have the documentation."))
+        (is (str/includes? prompt "instance. Say that you don't have the documentation.\n- **Personality:**"))
         (is (not (str/includes? prompt "metabase.com")))))))
