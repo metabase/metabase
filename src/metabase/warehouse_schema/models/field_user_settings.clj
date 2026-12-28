@@ -195,11 +195,11 @@
 (mu/defn- check-required-filter-visibility :- :nil
   "Throws a 400 when `settings` sets a `:visibility_type` that would hide a `field` currently configured as its
   Table's required filter."
-  [{:keys [id], table-id :table_id} :- ::warehouse-schema.schema/field
-   settings                         :- (mut/dissoc ::warehouse-schema.schema/field.update :id)]
+  [{:keys [id]} :- ::warehouse-schema.schema/field
+   settings     :- (mut/dissoc ::warehouse-schema.schema/field.update :id)]
   (when (and (contains? disallowed-required-filter-visibility-types
                         (some-> (:visibility_type settings) keyword))
-             (= id (warehouse-schema.db/table-required-filter-field-id table-id)))
+             (seq (warehouse-schema.db/table-ids-requiring-filters-on-fields [id])))
     (throw (ex-info
             (tru "This field is a required filter and cannot be hidden. Remove it as the required filter first.")
             {:status-code 400}))))

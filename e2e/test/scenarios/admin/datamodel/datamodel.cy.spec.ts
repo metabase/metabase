@@ -604,7 +604,7 @@ describe("scenarios > admin > datamodel", () => {
         "not.have.text",
         "Sync options",
       );
-      TableSection.getSortButton().should("not.have.text", "Sorting").click();
+      TableSection.getSortButton().should("have.text", "Sorting").click();
       TableSection.getSortDoneButton().should("not.have.text", "Done").click();
       FieldSection.getPreviewButton().should("not.have.text", "Preview");
       FieldSection.getFieldValuesButton().should(
@@ -617,11 +617,6 @@ describe("scenarios > admin > datamodel", () => {
         scrollBehavior: "center",
       });
       H.tooltip().should("be.visible").and("have.text", "Sync options");
-
-      TableSection.getSortButton().realHover({
-        scrollBehavior: "center",
-      });
-      H.tooltip().should("be.visible").and("have.text", "Sorting");
 
       TableSection.getSortButton().click();
       TableSection.getSortDoneButton().realHover({
