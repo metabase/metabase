@@ -985,10 +985,11 @@
   {:pattern "^(?!.*-test(?:\\..*)?$)(?!.*test-util)(?!^metabase\\.test.*).*$"
    :name    source-namespaces}
   ;;
-  ;; namespaces that may use raw JDBC: drivers and warehouse connections, the app DB's H2 upgrade and result-set
-  ;; protocols, commands, the semantic search DB, partition DDL, the testing API, and the exception middleware's SQL chain.
+  ;; namespaces that may use raw JDBC: drivers and warehouse connections, the app DB's batched statements, H2 upgrade
+  ;; and result-set protocols, commands, the semantic search DB, partition DDL, the testing API, and the exception
+  ;; middleware's SQL chain.
   ;;
-  {:pattern "^(?:metabase\\.driver(?:\\..*)?|metabase\\.app-db\\.(?:update-h2|jdbc-protocols)|metabase\\.cmd\\..*|metabase-enterprise\\.search\\.(?:semantic|entity-retrieval)\\..*|metabase\\.audit-app\\.task\\.partitions|metabase\\.testing-api\\..*|metabase\\.server\\.middleware\\.exceptions)$"
+  {:pattern "^(?:metabase\\.driver(?:\\..*)?|metabase\\.app-db\\.(?:db|update-h2|jdbc-protocols)|metabase\\.cmd\\..*|metabase-enterprise\\.search\\.(?:semantic|entity-retrieval)\\..*|metabase\\.audit-app\\.task\\.partitions|metabase\\.testing-api\\..*|metabase\\.server\\.middleware\\.exceptions)$"
    :name    jdbc-namespaces}
   {:pattern "(?:(?:^metabase\\.cmd.*)|(?:^build.*)|(?:^metabuild-common.*)|(?:^release.*)|(?:^i18n.*)|(?:^lint-migrations-file$))|(?:^mage.*)|(?:^load-namespaces.*)|(?:^dev\\..*)"
    :name    printable-namespaces}

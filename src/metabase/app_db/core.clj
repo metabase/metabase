@@ -112,6 +112,7 @@
   delete-batched!
   delete-oldest-rows!
   do-with-lock-timeout
+  execute-batch!
   increment-counts!
   insert-returning-instances!
   quartz-table
