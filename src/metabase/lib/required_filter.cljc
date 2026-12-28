@@ -187,7 +187,7 @@
    (perf/some (fn [clause]
                 (and (lib.util/clause-of-type? clause :segment)
                      (= segment-id (nth clause 2 nil))))
-              (lib.filter/filters query 0))))
+              (lib.filter/atomic-filters query 0))))
 
 (mu/defn apply-new-query-defaults :- ::defaults-result
   "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts

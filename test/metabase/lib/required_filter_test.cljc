@@ -221,16 +221,40 @@
                 (lib/apply-new-query-defaults (orders-query mp))))))
     (testing "a query that already has the default segment on stage 0 does not get a duplicate segment"
       (let [mp (provider)]
-        (doseq [[desc query]
+        (doseq [[desc query expected-filters]
                 [["plain segment ref"
-                  (lib/filter (orders-query mp) (lib.metadata/segment mp segment-id))]
+                  (lib/filter (orders-query mp) (lib.metadata/segment mp segment-id))
+                  [[:segment {} segment-id]
+                   [:time-interval {} created-at-ref -30 :day]]]
                  ["segment ref with options"
                   (lib/filter (orders-query mp)
-                              [:segment {:lib/uuid (str (random-uuid)), :display-name "Since 2000"} segment-id])]]]
+                              [:segment {:lib/uuid (str (random-uuid)), :display-name "Since 2000"} segment-id])
+                  [[:segment {} segment-id]
+                   [:time-interval {} created-at-ref -30 :day]]]
+                 ["segment ref inside top-level :and"
+                  (lib/filter (orders-query mp)
+                              (lib/and (lib.metadata/segment mp segment-id)
+                                       (lib/> (field mp :orders :total) 10)))
+                  [[:and {}
+                    [:segment {} segment-id]
+                    [:> {} [:field {} (meta/id :orders :total)] 10]]
+                   [:time-interval {} created-at-ref -30 :day]]]]]
           (testing desc
             (let [result  (lib/apply-new-query-defaults query)
                   filters (lib/filters (:query result) 0)]
-              (is (=? [[:segment {} segment-id]
+              (is (=? expected-filters filters)))))))
+    (testing "a default segment nested under :or or :not still gets the default segment added"
+      (let [mp (provider)]
+        (doseq [[desc clause]
+                [[":or" (lib/or (lib.metadata/segment mp segment-id)
+                                (lib/> (field mp :orders :total) 10))]
+                 [":not" (lib/not (lib.metadata/segment mp segment-id))]]]
+          (testing desc
+            (let [query   (lib/filter (orders-query mp) clause)
+                  result  (lib/apply-new-query-defaults query)
+                  filters (lib/filters (:query result) 0)]
+              (is (=? [clause
+                       [:segment {} segment-id]
                        [:time-interval {} created-at-ref -30 :day]]
                       filters)))))))
     (testing "a query that already has a different segment on stage 0 still gets the default segment alongside it"
