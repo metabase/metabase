@@ -7,6 +7,7 @@ import {
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -468,6 +469,20 @@ describe("Notebook > custom column editor", () => {
     expect(
       within(getExpressionStep()).queryByText("Untitled"),
     ).not.toBeInTheDocument();
+  });
+
+  it("should give the focus to the formula when the user keeps editing after Escape on a button", async () => {
+    setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    act(() => screen.getByRole("button", { name: "Run" }).focus());
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    await waitFor(() => expect(input).toHaveFocus());
   });
 
   it("should leave the editor open after a click outside", async () => {

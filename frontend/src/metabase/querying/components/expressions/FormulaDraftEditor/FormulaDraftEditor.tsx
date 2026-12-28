@@ -1,8 +1,10 @@
 import { closeCompletion } from "@codemirror/autocomplete";
+import { useMergedRef } from "@mantine/hooks";
 import cx from "classnames";
 import {
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useRef,
@@ -59,6 +61,8 @@ const BASIC_SETUP = {
 };
 
 export type FormulaDraftEditorProps = {
+  /** The row with the Ask AI prompt and the formula */
+  ref?: Ref<HTMLDivElement>;
   draft: FormulaDraftState;
   query: Lib.Query;
   stageIndex: number;
@@ -77,6 +81,7 @@ export type FormulaDraftEditorProps = {
 };
 
 export function FormulaDraftEditor({
+  ref,
   draft,
   query,
   stageIndex,
@@ -100,6 +105,7 @@ export function FormulaDraftEditor({
   const insertInitialClause = useInitialClause({ initialExpressionClause });
 
   const rowRef = useRef<HTMLDivElement>(null);
+  const mergedRowRef = useMergedRef(rowRef, ref);
 
   const moveFocusToCodeEnd = useCallback(() => {
     // the code shows on the next render
@@ -321,7 +327,7 @@ export function FormulaDraftEditor({
       onKeyDown={handleKeyDown}
     >
       <Flex
-        ref={rowRef}
+        ref={mergedRowRef}
         align="flex-start"
         gap="md"
         pl={ai.isAvailable ? 0 : "xl"}
