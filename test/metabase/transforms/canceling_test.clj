@@ -4,10 +4,12 @@
    [clojure.test :refer :all]
    [metabase.analytics.prometheus :as prometheus]
    [metabase.analytics.prometheus-test :as prometheus-test]
+   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.run-tracking.core :as rt]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.transforms.canceling :as canceling]
    [metabase.transforms.models.transform-run-cancelation :as trc]
@@ -15,6 +17,7 @@
   (:import
    (java.time OffsetDateTime)
    (java.util.concurrent Future)
+   (metabase.transforms.canceling CancelOldTransformRuns)
    (org.quartz JobExecutionContext)))
 
 (set! *warn-on-reflection* true)
@@ -176,3 +179,72 @@
           (is (= :cancel! (a/poll! cancel-chan)))
           (finally
             (canceling/chan-end-run! run-id)))))))
+
+(deftest cancel-requested-runs-idle-test
+  (testing "the loop makes no app DB call while this process executes no run"
+    (with-redefs [canceling/connections (atom {})]
+      (t2/with-call-count [call-count]
+        (#'canceling/cancel-requested-runs!)
+        (is (zero? (call-count)))))))
+
+(deftest cancel-request-in-worktree-test
+  (when config/ee-available?
+    (testing "a cancelation request made in a worktree reaches the run"
+      (worktree.tu/with-worktree [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Transform    {transform-id :id} {}
+                         :model/TransformRun {run-id :id}       (assoc run-defaults :transform_id transform-id)]
+            (let [cancel-chan (a/promise-chan)]
+              (canceling/chan-start-run! run-id cancel-chan)
+              (try
+                (trc/mark-cancel-started-run! run-id)
+                (mdb/with-default-worktree-scope
+                  (@#'canceling/cancel-requested-runs!))
+                (is (= :cancel! (a/poll! cancel-chan)))
+                (is (= :canceled (t2/select-one-fn :status :model/TransformRun :id run-id)))
+                (finally
+                  (canceling/chan-end-run! run-id))))))))))
+
+(deftest cancel-old-runs-in-worktree-test
+  (when config/ee-available?
+    (testing "the job ends a run of a worktree that has been canceling for more than two minutes"
+      (worktree.tu/with-worktree [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Transform    {transform-id :id} {}
+                         :model/TransformRun {run-id :id}       (assoc run-defaults
+                                                                       :transform_id transform-id
+                                                                       :status       "canceling")]
+            (t2/insert! :model/TransformRunCancelation {:run_id run-id
+                                                        :time   (.minusMinutes (OffsetDateTime/now) 5)})
+            (mdb/with-default-worktree-scope
+              (task.tu/execute-job! (CancelOldTransformRuns.)))
+            (is (= :canceled (t2/select-one-fn :status :model/TransformRun :id run-id)))))))))
+
+(deftest cancel-request-in-default-worktree-when-worktree-exists-test
+  (when config/ee-available?
+    (testing "a cancelation request made in the default worktree reaches the run when another worktree exists"
+      (worktree.tu/with-worktree [_worktree-id]
+        (mt/with-temp [:model/Transform    {transform-id :id} {}
+                       :model/TransformRun {run-id :id}       (assoc run-defaults :transform_id transform-id)]
+          (let [cancel-chan (a/promise-chan)]
+            (canceling/chan-start-run! run-id cancel-chan)
+            (try
+              (trc/mark-cancel-started-run! run-id)
+              (@#'canceling/cancel-requested-runs!)
+              (is (= :cancel! (a/poll! cancel-chan)))
+              (is (= :canceled (t2/select-one-fn :status :model/TransformRun :id run-id)))
+              (finally
+                (canceling/chan-end-run! run-id)))))))))
+
+(deftest cancel-old-runs-in-default-worktree-when-worktree-exists-test
+  (when config/ee-available?
+    (testing "the job ends a run of the default worktree that has been canceling for more than two minutes"
+      (worktree.tu/with-worktree [_worktree-id]
+        (mt/with-temp [:model/Transform    {transform-id :id} {}
+                       :model/TransformRun {run-id :id}       (assoc run-defaults
+                                                                     :transform_id transform-id
+                                                                     :status       "canceling")]
+          (t2/insert! :model/TransformRunCancelation {:run_id run-id
+                                                      :time   (.minusMinutes (OffsetDateTime/now) 5)})
+          (task.tu/execute-job! (CancelOldTransformRuns.))
+          (is (= :canceled (t2/select-one-fn :status :model/TransformRun :id run-id))))))))

@@ -108,7 +108,7 @@
        (task/delete-trigger! (-> job-id-or-trigger :key triggers/key))))))
 
 (task/defjob RunTransforms
-  "Run transforms, which only the default remote sync worktree allows."
+  "Run the transforms of a scheduled job, in the default remote sync worktree only."
   {:saved-class    "metabase.transforms.schedule.RunTransforms"
    :concurrent?    false
    :worktree-scope :main}

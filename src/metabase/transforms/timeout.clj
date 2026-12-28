@@ -25,10 +25,10 @@
   nil)
 
 (task/defjob TimeoutTransforms
-  "Timeout long-running tasks that have been lost by a worker."
+  "Times out the runs that started longer ago than the transform timeout, in each remote sync worktree."
   {:saved-class "metabase.transforms.timeout.TimeoutTransforms"
    :concurrent? false
-   :worktree-scope :main}
+   :worktree-scope :each}
   [ctx]
   (timeout-transform-runs! ctx))
 

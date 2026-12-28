@@ -4,15 +4,21 @@
    [clojure.test :refer :all]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.prometheus :as prometheus]
+   [metabase.app-db.core :as mdb]
    [metabase.audit-app.models.audit-log :as audit-log]
+   [metabase.config.core :as config]
    [metabase.events.test-util :as events.tu]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.job-run :as transforms.job-run]
    [metabase.transforms.models.transform-run :as transform-run]
+   [metabase.transforms.timeout]
    [toucan2.core :as t2])
   (:import
-   (java.time OffsetDateTime ZoneOffset)))
+   (java.time OffsetDateTime ZoneOffset)
+   (metabase.transforms.timeout TimeoutTransforms)))
 
 (set! *warn-on-reflection* true)
 
@@ -198,3 +204,33 @@
                  (thunk))))]
         (is (= #{:timeout} statuses))
         (is (= (disj (set run-ids) (second run-ids)) audited))))))
+
+(deftest timeout-runs-in-worktree-test
+  (when config/ee-available?
+    (testing "the job times out a run of a worktree"
+      (worktree.tu/with-worktree [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Transform    {transform-id :id} {}
+                         :model/TransformRun {run-id :id}       {:transform_id   transform-id
+                                                                 :status         :started
+                                                                 :is_active      true
+                                                                 :run_method     :manual
+                                                                 :start_time     (minutes-ago (* 7 24 60))
+                                                                 :last_heartbeat (minutes-ago 1)}]
+            (mdb/with-default-worktree-scope
+              (task.tu/execute-job! (TimeoutTransforms.)))
+            (is (= :timeout (t2/select-one-fn :status :model/TransformRun :id run-id)))))))))
+
+(deftest timeout-runs-in-default-worktree-when-worktree-exists-test
+  (when config/ee-available?
+    (testing "the job times out a run of the default worktree when another worktree exists"
+      (worktree.tu/with-worktree [_worktree-id]
+        (mt/with-temp [:model/Transform    {transform-id :id} {}
+                       :model/TransformRun {run-id :id}       {:transform_id   transform-id
+                                                               :status         :started
+                                                               :is_active      true
+                                                               :run_method     :manual
+                                                               :start_time     (minutes-ago (* 7 24 60))
+                                                               :last_heartbeat (minutes-ago 1)}]
+          (task.tu/execute-job! (TimeoutTransforms.))
+          (is (= :timeout (t2/select-one-fn :status :model/TransformRun :id run-id))))))))
