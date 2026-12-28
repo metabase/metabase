@@ -539,7 +539,7 @@ describe("SavedAnalysisPage", () => {
             product_analysis: productAnalysis,
             // What a dashboard draws the card with.
             visualization_settings: expect.objectContaining({
-              "graph.metrics": ["people"],
+              "graph.metrics": ["__mb_people"],
               ...displaySettings,
             }),
           }),
@@ -808,7 +808,9 @@ describe("SavedAnalysisPage", () => {
     const VIEW_ONLY_CARD: Card = { ...CARD, display: "scalar" };
     const VIEW_ONLY_DATASET = createMockDataset({
       data: createMockDatasetData({
-        cols: [createMockColumn({ name: "people", base_type: "type/Integer" })],
+        cols: [
+          createMockColumn({ name: "__mb_people", base_type: "type/Integer" }),
+        ],
         rows: [[123]],
       }),
     });

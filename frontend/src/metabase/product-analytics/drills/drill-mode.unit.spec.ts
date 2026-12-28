@@ -17,12 +17,14 @@ import { getDrillMode } from "./drill-mode";
 
 const QUERY = getHabitQuery(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER);
 
-const PEOPLE_COLUMN = createMockColumn({ name: "people" });
+const PEOPLE_COLUMN = createMockColumn({ name: "__mb_people" });
 
 const BAR_CLICK: ClickObject = {
   column: PEOPLE_COLUMN,
   value: 120,
-  dimensions: [{ column: createMockColumn({ name: "periods" }), value: 6 }],
+  dimensions: [
+    { column: createMockColumn({ name: "__mb_periods" }), value: 6 },
+  ],
 };
 
 const BAR_DRILL = getHabitDrill(QUERY, 6);

@@ -7,13 +7,13 @@ import {
 } from "./display-settings";
 
 const DERIVED: VisualizationSettings = {
-  "graph.dimensions": ["periods"],
-  "graph.metrics": ["people"],
+  "graph.dimensions": ["__mb_periods"],
+  "graph.metrics": ["__mb_people"],
   "graph.y_axis.title_text": "People",
 };
 
 const DEFAULTS: VisualizationSettings = {
-  "small_multiples.column": "breakout",
+  "small_multiples.column": "__mb_breakout",
 };
 
 const ANALYSIS_SETTINGS: AnalysisChartSettings = {
@@ -34,7 +34,7 @@ describe("applyDisplaySettings", () => {
     expect(
       applyDisplaySettings(ANALYSIS_SETTINGS, {
         "graph.show_values": true,
-        "graph.metrics": ["periods"],
+        "graph.metrics": ["__mb_periods"],
         "graph.y_axis.title_text": "Users",
       }),
     ).toEqual({ ...CHART_SETTINGS, "graph.show_values": true });

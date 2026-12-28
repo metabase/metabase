@@ -765,7 +765,7 @@ describe("NewAnalysisPage", () => {
     // The modal's title reads the clicked value from the chart's result, and
     // the page answers every query with the same result.
     const PERIODS_COLUMN = createMockColumn({
-      name: "periods",
+      name: "__mb_periods",
       base_type: "type/Integer",
     });
     const DRILL_DATASET = createMockDataset({
@@ -1113,15 +1113,24 @@ describe("NewAnalysisPage", () => {
       data: createMockDatasetData({
         cols: [
           createMockColumn({
-            name: "cohort",
+            name: "__mb_cohort",
             base_type: "type/DateTime",
             effective_type: "type/DateTime",
             unit: "week",
           }),
-          createMockColumn({ name: "offset", base_type: "type/Integer" }),
-          createMockColumn({ name: "cohort_size", base_type: "type/Integer" }),
-          createMockColumn({ name: "retained", base_type: "type/Integer" }),
-          createMockColumn({ name: "avg_events", base_type: "type/Float" }),
+          createMockColumn({ name: "__mb_offset", base_type: "type/Integer" }),
+          createMockColumn({
+            name: "__mb_cohort_size",
+            base_type: "type/Integer",
+          }),
+          createMockColumn({
+            name: "__mb_retained",
+            base_type: "type/Integer",
+          }),
+          createMockColumn({
+            name: "__mb_avg_events",
+            base_type: "type/Float",
+          }),
         ],
         rows: [
           ["2026-01-04T00:00:00Z", 0, 10, 10, 3],

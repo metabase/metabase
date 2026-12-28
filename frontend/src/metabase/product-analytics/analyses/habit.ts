@@ -18,9 +18,9 @@ import {
 import type { AnalysisConfig, ToolbarOptions } from "./types";
 
 /** The planner's result columns. */
-const PERIODS_COLUMN = "periods";
-const PEOPLE_COLUMN = "people";
-const BREAKOUT_COLUMN = "breakout";
+const PERIODS_COLUMN = "__mb_periods";
+const PEOPLE_COLUMN = "__mb_people";
+const BREAKOUT_COLUMN = "__mb_breakout";
 
 const HABIT_OPTIONS: ToolbarOptions = {
   counting: ["person"],

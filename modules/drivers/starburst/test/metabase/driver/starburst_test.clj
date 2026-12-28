@@ -14,7 +14,9 @@
    [metabase.driver.starburst :as starburst]
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.query-processor.compile :as qp.compile]
+   [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.timezones-test :as timezones-test]
    [metabase.sync.core :as sync]
@@ -22,6 +24,7 @@
    [metabase.test.data.interface :as tx]
    [metabase.test.data.sql-jdbc :as sql-jdbc.tx]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.honey-sql-2 :as h2x]
    [metabase.warehouses.core :as warehouses]
    [toucan2.core :as t2]
    [toucan2.tools.with-temp :as t2.with-temp])
@@ -336,6 +339,19 @@
           (testing (name unit)
             (testing description
               (is (= [expected (- expected)] (query x y unit))))))))))
+
+(deftest ^:parallel add-interval-to-date-test
+  (testing "a part of a day can't be added to a DATE, which bucketing by day gives"
+    (qp.store/with-metadata-provider meta/metadata-provider
+      (let [next-day (->> (h2x/with-database-type-info :created_at "timestamp(3)")
+                          (sql.qp/date :starburst :day)
+                          (#(sql.qp/add-interval-honeysql-form :starburst % 1 :day)))]
+        (are [unit expected] (= [expected]
+                                (sql.qp/format-honeysql
+                                 :starburst
+                                 (sql.qp/add-interval-honeysql-form :starburst next-day -1 unit)))
+          :second "DATE_ADD('second', -1, CAST(DATE_ADD('day', 1, DATE(\"created_at\")) AS timestamp))"
+          :month  "DATE_ADD('month', -1, DATE_ADD('day', 1, DATE(\"created_at\")))")))))
 
 (defn prepared-statements-helper
   [prepared-optimized]

@@ -71,10 +71,13 @@ const getDrillValues = (
   new Map(
     [
       cohort !== undefined
-        ? ["cohort", { value: "2026-01-04T00:00:00Z", displayValue: cohort }]
+        ? [
+            "__mb_cohort",
+            { value: "2026-01-04T00:00:00Z", displayValue: cohort },
+          ]
         : undefined,
       offset !== undefined
-        ? ["offset", { value: offset, displayValue: String(offset) }]
+        ? ["__mb_offset", { value: offset, displayValue: String(offset) }]
         : undefined,
     ].filter((entry): entry is [string, DrillValue] => entry !== undefined),
   );
@@ -118,9 +121,9 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
   it("names the table's periods, with the events per returning person in a cell's tooltip", () => {
     expect(COHORTS_CONFIG.getVizSettings(INFO)).toEqual({
       "cohort.period_unit": "week",
-      "cohort.tooltip_columns": ["avg_events"],
+      "cohort.tooltip_columns": ["__mb_avg_events"],
       column_settings: {
-        [getColumnKey({ name: "avg_events" })]: {
+        [getColumnKey({ name: "__mb_avg_events" })]: {
           column_title: "Events per returning person",
         },
       },
@@ -139,8 +142,8 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
 
   it("draws a line per cohort over the periods since its start", () => {
     expect(COHORTS_CONFIG.getVizSettings(CURVES)).toMatchObject({
-      "graph.dimensions": ["offset", "cohort"],
-      "graph.metrics": ["retention"],
+      "graph.dimensions": ["__mb_offset", "__mb_cohort"],
+      "graph.metrics": ["__mb_retention"],
       "graph.x_axis.scale": "ordinal",
       "graph.x_axis.title_text": "Weeks since start",
       "graph.y_axis.title_text": "Retained",
@@ -149,11 +152,13 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
 
   it("titles the tooltip's columns, and leaves the cohort as it is: it can be a breakout's value", () => {
     const columnSettings = {
-      [getColumnKey({ name: "cohort_size" })]: { column_title: "Cohort size" },
-      [getColumnKey({ name: "retained" })]: {
+      [getColumnKey({ name: "__mb_cohort_size" })]: {
+        column_title: "Cohort size",
+      },
+      [getColumnKey({ name: "__mb_retained" })]: {
         column_title: "Retained people",
       },
-      [getColumnKey({ name: "retention" })]: {
+      [getColumnKey({ name: "__mb_retention" })]: {
         column_title: "Retained",
         number_style: "percent",
       },
@@ -173,7 +178,7 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
     expect(
       COHORTS_CONFIG.getVizSettings({ ...CURVES, "cohorts.values": "count" }),
     ).toMatchObject({
-      "graph.metrics": ["retained"],
+      "graph.metrics": ["__mb_retained"],
       "graph.y_axis.title_text": "Retained people",
     });
   });
@@ -185,10 +190,10 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
     });
 
     expect(vizSettings).toMatchObject({
-      "graph.dimensions": ["offset"],
-      "graph.metrics": ["retention"],
+      "graph.dimensions": ["__mb_offset"],
+      "graph.metrics": ["__mb_retention"],
       series_settings: {
-        retention: {
+        __mb_retention: {
           title: "All cohorts",
           color: color(PICKED_COLOR),
           color_name: PICKED_COLOR,
@@ -199,7 +204,7 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
 
   it("draws a line per cohort along the dates, without an x-axis title", () => {
     expect(COHORTS_CONFIG.getVizSettings(BY_DATE)).toMatchObject({
-      "graph.dimensions": ["date", "cohort"],
+      "graph.dimensions": ["__mb_date", "__mb_cohort"],
       "graph.x_axis.scale": "timeseries",
       "graph.x_axis.labels_enabled": false,
       "graph.y_axis.title_text": "Retained",
@@ -216,7 +221,7 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
     );
 
     expect(vizSettings).toMatchObject({
-      "graph.dimensions": ["offset", "cohort"],
+      "graph.dimensions": ["__mb_offset", "__mb_cohort"],
       "graph.x_axis.scale": "ordinal",
     });
     expect(vizSettings.series_settings).toBeUndefined();
@@ -233,7 +238,7 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
 });
 
 describe("COHORTS_CONFIG.getDefaultDisplaySettings", () => {
-  const COHORT_SIZE = getColumnKey({ name: "cohort_size" });
+  const COHORT_SIZE = getColumnKey({ name: "__mb_cohort_size" });
 
   it.each<[string, CohortsAnalysisDisplayInfo, VisualizationSettings]>([
     ["percentages", INFO, { "cohort.value_format": "percent" }],
@@ -253,7 +258,7 @@ describe("COHORTS_CONFIG.getDefaultDisplaySettings", () => {
       {
         "graph.tooltip_columns": [
           COHORT_SIZE,
-          getColumnKey({ name: "retained" }),
+          getColumnKey({ name: "__mb_retained" }),
         ],
       },
     ],
@@ -263,7 +268,7 @@ describe("COHORTS_CONFIG.getDefaultDisplaySettings", () => {
       {
         "graph.tooltip_columns": [
           COHORT_SIZE,
-          getColumnKey({ name: "retention" }),
+          getColumnKey({ name: "__mb_retention" }),
         ],
       },
     ],
@@ -273,7 +278,7 @@ describe("COHORTS_CONFIG.getDefaultDisplaySettings", () => {
       {
         "graph.tooltip_columns": [
           COHORT_SIZE,
-          getColumnKey({ name: "retention" }),
+          getColumnKey({ name: "__mb_retention" }),
         ],
         "stackable.stack_type": "stacked",
       },
@@ -315,13 +320,16 @@ describe("COHORTS_CONFIG.getDrillVizSettings", () => {
       ).toEqual({
         column_settings: {
           [getColumnKey({ name: "USER_ID" })]: { column_title: "User ID" },
-          [getColumnKey({ name: "cohort" })]: {
+          [getColumnKey({ name: "__mb_person" })]: { column_title: "User ID" },
+          [getColumnKey({ name: "__mb_cohort" })]: {
             column_title: "Cohort",
             time_enabled: null,
           },
-          [getColumnKey({ name: "offset" })]: { column_title: title },
-          [getColumnKey({ name: "events" })]: { column_title: "Return events" },
-          [getColumnKey({ name: "date" })]: {
+          [getColumnKey({ name: "__mb_offset" })]: { column_title: title },
+          [getColumnKey({ name: "__mb_events" })]: {
+            column_title: "Return events",
+          },
+          [getColumnKey({ name: "__mb_date" })]: {
             column_title: "Came back",
             time_enabled: null,
           },
@@ -335,7 +343,7 @@ describe("COHORTS_CONFIG.getDrillVizSettings", () => {
       COHORTS_CONFIG.getDrillVizSettings(
         { ...BY_DATE, "cohorts.return_rule": "or-later" },
         { breakoutQuery: TABLE_QUERY, eventQuery: TABLE_QUERY },
-      ).column_settings?.[getColumnKey({ name: "date" })],
+      ).column_settings?.[getColumnKey({ name: "__mb_date" })],
     ).toEqual({ column_title: "Came back on or after", time_enabled: null });
   });
 
@@ -344,7 +352,7 @@ describe("COHORTS_CONFIG.getDrillVizSettings", () => {
       COHORTS_CONFIG.getDrillVizSettings(
         { ...INFO, breakout: BY_CATEGORY },
         { breakoutQuery: TABLE_QUERY, eventQuery: TABLE_QUERY },
-      ).column_settings?.[getColumnKey({ name: "cohort" })],
+      ).column_settings?.[getColumnKey({ name: "__mb_cohort" })],
     ).toEqual({ column_title: "Product → Category" });
   });
 });
@@ -476,8 +484,11 @@ describe("COHORTS_CONFIG.describeDrill", () => {
     "names the cohort and the date of a point by date: %s, %s",
     (granularity, returnRule, cohort, date, title) => {
       const values = new Map<string, DrillValue>([
-        ["cohort", { value: "2026-01-04T00:00:00Z", displayValue: cohort }],
-        ["date", { value: "2026-01-18T00:00:00Z", displayValue: date }],
+        [
+          "__mb_cohort",
+          { value: "2026-01-04T00:00:00Z", displayValue: cohort },
+        ],
+        ["__mb_date", { value: "2026-01-18T00:00:00Z", displayValue: date }],
       ]);
 
       expect(
@@ -505,14 +516,25 @@ describe("a click on the chart of a Cohorts analysis", () => {
     base_type: "type/DateTime",
     effective_type: "type/DateTime",
   };
-  const COHORT = createMockColumn({ ...PERIOD, name: "cohort", unit: "week" });
-  const DATE = createMockColumn({ ...PERIOD, name: "date", unit: "week" });
+  const COHORT = createMockColumn({
+    ...PERIOD,
+    name: "__mb_cohort",
+    unit: "week",
+  });
+  const DATE = createMockColumn({ ...PERIOD, name: "__mb_date", unit: "week" });
   const OFFSET = createMockColumn({
-    name: "offset",
+    name: "__mb_offset",
     base_type: "type/Integer",
   });
-  const GROUP = createMockColumn({ name: "cohort", base_type: "type/Text" });
-  const HOUR = createMockColumn({ ...PERIOD, name: "cohort", unit: "hour" });
+  const GROUP = createMockColumn({
+    name: "__mb_cohort",
+    base_type: "type/Text",
+  });
+  const HOUR = createMockColumn({
+    ...PERIOD,
+    name: "__mb_cohort",
+    unit: "hour",
+  });
 
   const BREAKOUT_QUERY = LibAnalysis.breakoutQuery(
     createCohortsAnalysis(ORDERS_ID, COHORTS_EVENTS_PROVIDER),

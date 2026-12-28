@@ -54,7 +54,7 @@ const CARD = {
   name: "Habit analysis on Orders",
   type: "product-analysis",
   display: "bar",
-  visualization_settings: { "graph.dimensions": ["periods"] },
+  visualization_settings: { "graph.dimensions": ["__mb_periods"] },
   product_analysis: LibAnalysis.toJsAnalysis(ANALYSIS),
 } as const;
 
@@ -91,7 +91,7 @@ const setup = ({
         isIncomplete,
         datasetQuery: DATASET_QUERY,
         display: CARD.display,
-        vizSettings: { "graph.dimensions": ["periods"] },
+        vizSettings: { "graph.dimensions": ["__mb_periods"] },
         hasUnsavedChanges,
         createdState: JUST_CREATED_STATE,
       }),

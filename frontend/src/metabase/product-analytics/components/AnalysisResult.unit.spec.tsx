@@ -22,8 +22,8 @@ const RAW_SERIES: RawSeries = [
     card: createMockCard({
       display: "bar",
       visualization_settings: {
-        "graph.dimensions": ["periods"],
-        "graph.metrics": ["people"],
+        "graph.dimensions": ["__mb_periods"],
+        "graph.metrics": ["__mb_people"],
       },
     }),
     data: createMockHabitDatasetData(),
@@ -35,7 +35,9 @@ const createScalarSeries = (value: number): RawSeries => [
   {
     card: createMockCard({ display: "scalar" }),
     data: createMockDatasetData({
-      cols: [createMockColumn({ name: "people", base_type: "type/Integer" })],
+      cols: [
+        createMockColumn({ name: "__mb_people", base_type: "type/Integer" }),
+      ],
       rows: [[value]],
     }),
   },
@@ -49,9 +51,12 @@ const COHORTS_SERIES: RawSeries = [
   {
     card: createMockCard({ display: "cohort" }),
     data: createMockDatasetData({
-      cols: ["cohort", "offset", "cohort_size", "retained"].map((name) =>
-        createMockColumn({ name, base_type: "type/Integer" }),
-      ),
+      cols: [
+        "__mb_cohort",
+        "__mb_offset",
+        "__mb_cohort_size",
+        "__mb_retained",
+      ].map((name) => createMockColumn({ name, base_type: "type/Integer" })),
       rows: [
         [1, 0, 10, 10],
         [1, 1, 10, 5],

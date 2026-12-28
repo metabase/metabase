@@ -30,8 +30,8 @@ import { DisplayPanel, type DisplayPanelChart } from "./DisplayPanel";
 registerVisualizations();
 
 const DERIVED_SETTINGS: VisualizationSettings = {
-  "graph.dimensions": ["periods"],
-  "graph.metrics": ["people"],
+  "graph.dimensions": ["__mb_periods"],
+  "graph.metrics": ["__mb_people"],
   "graph.y_axis.title_text": "People",
 };
 
@@ -69,14 +69,14 @@ const createChart = ({
 
 const BROKEN_OUT_DERIVED_SETTINGS: VisualizationSettings = {
   ...DERIVED_SETTINGS,
-  "graph.dimensions": ["periods", "breakout"],
+  "graph.dimensions": ["__mb_periods", "__mb_breakout"],
 };
 
 const createBrokenOutChart = (
   displaySettings: VisualizationSettings = {},
 ): DisplayPanelChart => {
   const analysisSettings = {
-    defaultSettings: { "small_multiples.column": "breakout" },
+    defaultSettings: { "small_multiples.column": "__mb_breakout" },
     derivedSettings: BROKEN_OUT_DERIVED_SETTINGS,
   };
   const settings = applyDisplaySettings(analysisSettings, displaySettings);
@@ -90,9 +90,15 @@ const createBrokenOutChart = (
         }),
         data: createMockDatasetData({
           cols: [
-            createMockColumn({ name: "breakout", base_type: "type/Text" }),
-            createMockColumn({ name: "periods", base_type: "type/Integer" }),
-            createMockColumn({ name: "people", base_type: "type/Integer" }),
+            createMockColumn({ name: "__mb_breakout", base_type: "type/Text" }),
+            createMockColumn({
+              name: "__mb_periods",
+              base_type: "type/Integer",
+            }),
+            createMockColumn({
+              name: "__mb_people",
+              base_type: "type/Integer",
+            }),
           ],
           rows: [
             ["Free", 1, 10],
@@ -135,10 +141,13 @@ const createLifecycleChart = ({
         }),
         data: createMockDatasetData({
           cols: [
-            createMockColumn({ name: "breakout", base_type: "type/Text" }),
-            createMockColumn({ name: "period", base_type: "type/DateTime" }),
-            createMockColumn({ name: "state", base_type: "type/Text" }),
-            createMockColumn({ name: "value", base_type: "type/Integer" }),
+            createMockColumn({ name: "__mb_breakout", base_type: "type/Text" }),
+            createMockColumn({
+              name: "__mb_period",
+              base_type: "type/DateTime",
+            }),
+            createMockColumn({ name: "__mb_state", base_type: "type/Text" }),
+            createMockColumn({ name: "__mb_value", base_type: "type/Integer" }),
           ],
           rows: [
             ["Gadget", "2026-01-05T00:00:00Z", "new", 10],

@@ -84,7 +84,7 @@ describe("LIFECYCLE_CONFIG.getVizSettings", () => {
       LIFECYCLE_CONFIG.getVizSettings({ ...INFO, breakout: BY_CATEGORY })[
         "small_multiples.column"
       ],
-    ).toBe("breakout");
+    ).toBe("__mb_breakout");
   });
 
   it.each([
@@ -138,8 +138,8 @@ describe("LIFECYCLE_CONFIG.getDrillVizSettings", () => {
       ),
     ).toEqual({
       column_settings: {
-        [getColumnKey({ name: "period" })]: { column_title: "Month" },
-        [getColumnKey({ name: "breakout" })]: {
+        [getColumnKey({ name: "__mb_period" })]: { column_title: "Month" },
+        [getColumnKey({ name: "__mb_breakout" })]: {
           column_title: "Product → Category",
         },
       },
@@ -157,16 +157,16 @@ describe("LIFECYCLE_CONFIG.describeDrill", () => {
   const getDrillValues = ({ state, period, group }: DrillOpts) => {
     const values = new Map<string, DrillValue>();
     if (state !== undefined) {
-      values.set("state", { value: state, displayValue: String(state) });
+      values.set("__mb_state", { value: state, displayValue: String(state) });
     }
     if (period !== undefined) {
-      values.set("period", {
+      values.set("__mb_period", {
         value: "2026-03-01T00:00:00Z",
         displayValue: period,
       });
     }
     if (group !== undefined) {
-      values.set("breakout", { value: group, displayValue: group });
+      values.set("__mb_breakout", { value: group, displayValue: group });
     }
     return values;
   };

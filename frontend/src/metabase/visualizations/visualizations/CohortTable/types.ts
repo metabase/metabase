@@ -1,13 +1,14 @@
 import type { DatasetColumn, DatetimeUnit, RowValue } from "metabase-types/api";
 
-export const COHORT_COLUMN_NAMES = [
-  "cohort",
-  "offset",
-  "cohort_size",
-  "retained",
-] as const;
+/** The names of the result's columns that the table reads. */
+export const COHORT_COLUMN_NAMES = {
+  cohort: "__mb_cohort",
+  offset: "__mb_offset",
+  cohort_size: "__mb_cohort_size",
+  retained: "__mb_retained",
+} as const;
 
-type CohortColumnName = (typeof COHORT_COLUMN_NAMES)[number];
+type CohortColumnName = keyof typeof COHORT_COLUMN_NAMES;
 
 export const COHORT_VALUE_FORMATS = ["percent", "counts"] as const;
 

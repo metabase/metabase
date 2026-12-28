@@ -269,11 +269,11 @@ export function getHabitDrill(
   group?: RowValue,
 ): LibAnalysis.AnalysisDrill {
   const dimensions = [
-    { column: createMockColumn({ name: "periods" }), value: periods },
+    { column: createMockColumn({ name: "__mb_periods" }), value: periods },
   ];
   if (group !== undefined) {
     dimensions.push({
-      column: createMockColumn({ name: "breakout" }),
+      column: createMockColumn({ name: "__mb_breakout" }),
       value: group,
     });
   }

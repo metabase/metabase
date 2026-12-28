@@ -136,8 +136,13 @@
 
 (defmethod sql.qp/add-interval-honeysql-form :starburst
   [_ hsql-form amount unit]
-  (let [type-info   (h2x/type-info hsql-form)
-        out-form [:date_add (h2x/literal unit) [:inline amount] hsql-form]]
+  (let [;; `date_add()` can't add a part of a day to a `date`.
+        hsql-form (cond-> hsql-form
+                    (and (h2x/is-of-type? hsql-form "date")
+                         (contains? #{:millisecond :second :minute :hour} unit))
+                    h2x/->timestamp)
+        type-info (h2x/type-info hsql-form)
+        out-form  [:date_add (h2x/literal unit) [:inline amount] hsql-form]]
     (if (some? type-info)
       (h2x/with-type-info out-form type-info)
       out-form)))
@@ -233,7 +238,7 @@
 
 (defmethod sql.qp/date [:starburst :day]
   [_ _ expr]
-  [:date (in-report-zone expr)])
+  (h2x/with-database-type-info [:date (in-report-zone expr)] "date"))
 
 (defmethod sql.qp/date [:starburst :day-of-week]
   [_ _ expr]

@@ -21,10 +21,10 @@ import { getAxisTitleSettings, getColorSettings } from "./series-settings";
 import type { AnalysisConfig, ToolbarOptions } from "./types";
 
 /** The planner's result columns. */
-const PERIOD_COLUMN = "period";
-const STATE_COLUMN = "state";
-const VALUE_COLUMN = "value";
-const BREAKOUT_COLUMN = "breakout";
+const PERIOD_COLUMN = "__mb_period";
+const STATE_COLUMN = "__mb_state";
+const VALUE_COLUMN = "__mb_value";
+const BREAKOUT_COLUMN = "__mb_breakout";
 
 const LIFECYCLE_OPTIONS: ToolbarOptions = {
   counting: ["person", "session", "event"],

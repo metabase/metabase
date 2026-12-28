@@ -189,10 +189,13 @@ const getDrill = (
 ): AnalysisDrill => {
   const query = LibAnalysis.buildQuery(analysis);
   const dimensions = [
-    { column: getColumnKey(query, "periods"), value: periods },
+    { column: getColumnKey(query, "__mb_periods"), value: periods },
   ];
   if (group !== undefined) {
-    dimensions.push({ column: getColumnKey(query, "breakout"), value: group });
+    dimensions.push({
+      column: getColumnKey(query, "__mb_breakout"),
+      value: group,
+    });
   }
   return { type: "actors", dimensions };
 };
@@ -203,8 +206,11 @@ const getCohortDrill = (analysis: Analysis, offset = 2): AnalysisDrill => {
   return {
     type: "actors",
     dimensions: [
-      { column: getColumnKey(query, "cohort"), value: "2026-01-04T00:00:00Z" },
-      { column: getColumnKey(query, "offset"), value: offset },
+      {
+        column: getColumnKey(query, "__mb_cohort"),
+        value: "2026-01-04T00:00:00Z",
+      },
+      { column: getColumnKey(query, "__mb_offset"), value: offset },
     ],
   };
 };
@@ -1150,7 +1156,7 @@ describe("buildQuery", () => {
       Lib.returnedColumns(query, STAGE_INDEX).map(
         (column) => Lib.displayInfo(query, STAGE_INDEX, column).name,
       ),
-    ).toEqual(["periods", "people"]);
+    ).toEqual(["__mb_periods", "__mb_people"]);
   });
 
   it("builds the date range on the Event time column it has when it's built", () => {
@@ -1227,12 +1233,12 @@ describe("buildQuery for Cohorts", () => {
     expect(
       getColumnNames(LibAnalysis.buildQuery(setup({ kind: "cohorts" }))),
     ).toEqual([
-      "cohort",
-      "offset",
-      "cohort_size",
-      "retained",
-      "avg_events",
-      "retention",
+      "__mb_cohort",
+      "__mb_offset",
+      "__mb_cohort_size",
+      "__mb_retained",
+      "__mb_avg_events",
+      "__mb_retention",
     ]);
   });
 
@@ -1243,11 +1249,11 @@ describe("buildQuery for Cohorts", () => {
     });
 
     expect(getColumnNames(LibAnalysis.buildQuery(average))).toEqual([
-      "offset",
-      "cohort_size",
-      "retained",
-      "avg_events",
-      "retention",
+      "__mb_offset",
+      "__mb_cohort_size",
+      "__mb_retained",
+      "__mb_avg_events",
+      "__mb_retention",
     ]);
   });
 
@@ -1264,13 +1270,13 @@ describe("buildQuery for Cohorts", () => {
       });
 
       expect(getColumnNames(LibAnalysis.buildQuery(byDate))).toEqual([
-        "cohort",
-        "date",
-        "offset",
-        "cohort_size",
-        "retained",
-        "avg_events",
-        "retention",
+        "__mb_cohort",
+        "__mb_date",
+        "__mb_offset",
+        "__mb_cohort_size",
+        "__mb_retained",
+        "__mb_avg_events",
+        "__mb_retention",
       ]);
     },
   );
@@ -1310,12 +1316,12 @@ describe("buildQuery for Cohorts", () => {
         LibAnalysis.buildQuery(setupGroups({ "cohorts.lines": "average" })),
       ),
     ).toEqual([
-      "cohort",
-      "offset",
-      "cohort_size",
-      "retained",
-      "avg_events",
-      "retention",
+      "__mb_cohort",
+      "__mb_offset",
+      "__mb_cohort_size",
+      "__mb_retained",
+      "__mb_avg_events",
+      "__mb_retention",
     ]);
     expect(
       areBuiltQueriesEqual(
@@ -1349,7 +1355,12 @@ describe("buildQuery for Cohorts", () => {
 
     const columnNames = getColumnNames(LibAnalysis.buildQuery(withDrill(2)));
     expect(columnNames).toEqual(
-      expect.arrayContaining(["USER_ID", "cohort", "offset", "events"]),
+      expect.arrayContaining([
+        "USER_ID",
+        "__mb_cohort",
+        "__mb_offset",
+        "__mb_events",
+      ]),
     );
     expect(columnNames).not.toContain("returned");
     expect(areBuiltQueriesEqual(withDrill(2), withDrill(2))).toBe(true);

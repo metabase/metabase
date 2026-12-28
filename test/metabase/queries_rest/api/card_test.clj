@@ -6770,9 +6770,9 @@
                       response (mt/user-http-request :crowberto :put 200
                                                      (str "card/" (:id response)) card2)
                       db-card3 (t2/select-one :model/Card :id id)]
-                  (is (=? ["expression" {:effective-type "type/Boolean"} "habit.active"]
+                  (is (=? ["expression" {:effective-type "type/Boolean"} "__mb_habit.active"]
                           (-> (:dataset_query response) :stages first :filters second)))
-                  (is (=? [:expression {:effective-type :type/Boolean} "habit.active"]
+                  (is (=? [:expression {:effective-type :type/Boolean} "__mb_habit.active"]
                           (-> (:dataset_query db-card3) :stages first :filters second)))
                   (testing "without a name"
                     (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
@@ -7329,8 +7329,8 @@
                              (state return-rule
                                     date-range
                                     {:type       :actors
-                                     :dimensions [{:column (column-key cells-query "cohort"), :value cohort}
-                                                  {:column (column-key cells-query "offset"), :value offset}]}))
+                                     :dimensions [{:column (column-key cells-query "__mb_cohort"), :value cohort}
+                                                  {:column (column-key cells-query "__mb_offset"), :value offset}]}))
                 result      (qp/process-query drill-query)
                 people      (mt/rows result)
                 person-idx  (u/index-of #(= "USER_ID" (u/upper-case-en (:name %))) (mt/cols result))]
@@ -7350,7 +7350,7 @@
                 people      (mt/rows (qp/process-query
                                       (lib.analysis/->mbql
                                        (average {:type       :actors
-                                                 :dimensions [{:column (column-key cells-query "offset")
+                                                 :dimensions [{:column (column-key cells-query "__mb_offset")
                                                                :value  offset}]}))))]
             (is (pos? retained))
             (is (== retained (count people)))))
@@ -7366,9 +7366,9 @@
                 people      (mt/rows (qp/process-query
                                       (lib.analysis/->mbql
                                        (by-date {:type       :actors
-                                                 :dimensions [{:column (column-key cells-query "cohort")
+                                                 :dimensions [{:column (column-key cells-query "__mb_cohort")
                                                                :value  cohort}
-                                                              {:column (column-key cells-query "date")
+                                                              {:column (column-key cells-query "__mb_date")
                                                                :value  date}]}))))]
             (is (pos? retained))
             (is (== retained (count people)))))))))
@@ -7408,8 +7408,8 @@
                     people (mt/rows (qp/process-query
                                      (lib.analysis/->mbql
                                       (by-date {:type       :actors
-                                                :dimensions [{:column (column-key cells-query "cohort"), :value cohort}
-                                                             {:column (column-key cells-query "date")
+                                                :dimensions [{:column (column-key cells-query "__mb_cohort"), :value cohort}
+                                                             {:column (column-key cells-query "__mb_date")
                                                               :value  date}]}))))]
                 (is (pos? retained))
                 (is (== retained (count people)))))))))))
@@ -7484,8 +7484,8 @@
                                       (lib.analysis/->mbql
                                        (state return-rule (lib/ref (column "QUANTITY"))
                                               {:type       :actors
-                                               :dimensions [{:column (column-key cells-query "cohort"), :value group}
-                                                            {:column (column-key cells-query "offset")
+                                               :dimensions [{:column (column-key cells-query "__mb_cohort"), :value group}
+                                                            {:column (column-key cells-query "__mb_offset")
                                                              :value  offset}]}))))]
                 (is (some? group))
                 (is (== retained (count drilled))))))))
@@ -7542,24 +7542,34 @@
       (let [{:keys [base_query] :as analysis} (orders-habit-analysis)
             column   (fn [column-name] (returned-column base_query column-name))
             orders   (mt/rows (qp/process-query
-                               (lib/with-fields base_query (map column ["USER_ID" "CREATED_AT" "DISCOUNT"]))))
-            expected (frequencies (for [[_person events] (group-by first orders)]
-                                    (->> events (sort-by second) (keep #(nth % 2)) first rounded)))
-            rows     (mt/rows (qp/process-query
-                               (lib.analysis/->mbql
-                                {:kind              :habit
-                                 :base-query        base_query
-                                 :columns.person    (:columns.person analysis)
-                                 :columns.timestamp (:columns.timestamp analysis)
-                                 :granularity       :day
-                                 :habit.values      :count
-                                 :breakout          (lib/ref (column "DISCOUNT"))})))]
-        (is (pos? (get expected nil 0)))
-        (is (= expected
-               (reduce (fn [sizes [group _periods people]]
-                         (update sizes (rounded group) (fnil + 0) (long people)))
-                       {}
-                       rows)))))))
+                               (lib/with-fields base_query
+                                 (map column ["USER_ID" "CREATED_AT" "DISCOUNT" "QUANTITY"]))))
+            expected (fn [orders]
+                       (frequencies (for [[_person events] (group-by first orders)]
+                                      (->> events (sort-by second) (keep #(nth % 2)) first rounded))))
+            sizes    (fn [settings]
+                       (reduce (fn [sizes [group _periods people]]
+                                 (update sizes (rounded group) (fnil + 0) (long people)))
+                               {}
+                               (mt/rows (qp/process-query
+                                         (lib.analysis/->mbql
+                                          (merge {:kind              :habit
+                                                  :base-query        base_query
+                                                  :columns.person    (:columns.person analysis)
+                                                  :columns.timestamp (:columns.timestamp analysis)
+                                                  :granularity       :day
+                                                  :habit.values      :count
+                                                  :breakout          (lib/ref (column "DISCOUNT"))}
+                                                 settings))))))]
+        (is (pos? (get (expected orders) nil 0)))
+        (is (= (expected orders)
+               (sizes {})))
+        (testing "among those that match the active event"
+          (is (= (expected (filter #(> (nth % 3) 4) orders))
+                 (sizes {:habit.active {:name "Big order", :conditions [(lib/> (column "QUANTITY") 4)]}}))))
+        (testing "with a custom column that is a condition, which Oracle can't select"
+          (is (= (expected orders)
+                 (sizes {:base-query (lib/expression base_query "Big order" (lib/> (column "QUANTITY") 4))}))))))))
 
 (defn- orders-lifecycle-analysis
   "A Lifecycle analysis of the orders table by month, as a request sends it."
@@ -7656,9 +7666,9 @@
                        (result {:granularity (name granularity)
                                 :date_range  (lib/between created-at "2018-02-14" "2018-07-18")}))))
               (testing "the period tells its unit, which the chart steps by"
-                (is (=? [{:name #"(?i)period", :unit (name granularity)}
-                         {:name #"(?i)state"}
-                         {:name #"(?i)value"}]
+                (is (=? [{:name #"(?i)__mb_period", :unit (name granularity)}
+                         {:name #"(?i)__mb_state"}
+                         {:name #"(?i)__mb_value"}]
                         (:cols (run {:granularity (name granularity)})))))))
           (testing "the rows are in the order of their period"
             (let [periods (map first (:rows (run {})))]
@@ -7670,7 +7680,7 @@
                    (result {:date_range (lib/< created-at "2018-02-15")})))
             (testing "at a time of day"
               (is (= (expected-lifecycle orders :month {:start (t/local-date "2018-02-28")})
-                     (result {:date_range (lib/> (lib/with-temporal-bucket created-at :minute) "2018-02-28T10:30")})))))
+                     (result {:date_range (lib/> (lib/with-temporal-bucket created-at :minute) "2018-02-28T10:30:00")})))))
           (testing "the states the chart hides are in the result too"
             (is (= (expected-lifecycle orders :month {})
                    (result {:lifecycle.shown ["new"]}))))
@@ -7770,7 +7780,73 @@
       (testing "only the active event gives a person their group"
         (is (= (expected-lifecycle (in-groups discount (filter #(> (nth % 3) 4) all-orders)) :month {:group? true})
                (comparable-lifecycle
-                (result {:lifecycle.active {:name "Big order", :conditions [(lib/> (column "QUANTITY") 4)]}}))))))))
+                (result {:lifecycle.active {:name "Big order", :conditions [(lib/> (column "QUANTITY") 4)]}})))))
+      (testing "with a custom column that is a condition, which Oracle can't select"
+        (is (= (expected-lifecycle orders :month {:group? true})
+               (comparable-lifecycle
+                (result {:base-query (lib/expression base_query "Big order" (lib/> (column "QUANTITY") 4))}))))))))
+
+(deftest product-analysis-custom-columns-test
+  (doseq [[kind clashing-names] {:habit     [["periods" "breakout" "people"]]
+                                 :cohorts   [["return_offset" "last_return" "breakout"]
+                                             ["last_returned" "last" "breakout"]
+                                             ["group" "events" "breakout"]
+                                             ["offset" "cohort" "breakout"]]
+                                 :lifecycle [["period" "breakout" "sessions"]
+                                             ["breakout" "sessions" "state"]]}]
+    (mt/test-drivers (analysis-drivers kind)
+      (let [{:keys [base_query]} (orders-habit-analysis)
+            column       (fn [column-name] (returned-column base_query column-name))
+            person       (column "USER_ID")
+            timestamp    (column "CREATED_AT")
+            session      (column "PRODUCT_ID")
+            result       (fn [base-query columns breakout]
+                           (let [[person-key timestamp-key session-key] (map lib.metadata.column/column-unique-key columns)
+                                 result (qp/process-query
+                                         (lib.analysis/->mbql
+                                          (cond-> {:kind                kind
+                                                   :base-query          base-query
+                                                   :columns.person      person-key
+                                                   :columns.timestamp   timestamp-key
+                                                   :columns.session     session-key
+                                                   :granularity         :month
+                                                   :counting            :session
+                                                   :habit.values        :count
+                                                   :cohorts.return-rule :or-later}
+                                            breakout (assoc :breakout breakout))))]
+                             {:columns (map :name (mt/cols result))
+                              :rows    (frequencies (mt/rows result))}))
+            custom-names (concat [["Custom person" "Custom event time" "Custom session"]
+                                  ;; Each has the name of another one's column in the table.
+                                  [(:name session) (:name person) (:name timestamp)]]
+                                 clashing-names)]
+        (doseq [breakout [nil (lib/ref (column "QUANTITY"))]
+                :let     [expected (result base_query [person timestamp session] breakout)]
+                [person-name timestamp-name session-name :as names] custom-names
+                :let     [custom (-> base_query
+                                     (lib/expression person-name (lib/+ person 1))
+                                     (lib/expression timestamp-name (lib/datetime-add timestamp 0 :day))
+                                     (lib/expression session-name (lib/+ session 1)))]]
+          (testing (str "a " (name kind) " analysis " (when breakout "with a breakout ")
+                        "is the same with custom columns named " (pr-str names))
+            (is (= expected
+                   (result custom (take-last 3 (lib/returned-columns custom)) breakout)))))
+        (testing (str "a " (name kind) " analysis tells the person from a custom session of the same name")
+          (let [breakout  (lib/ref (column "QUANTITY"))
+                same-name (lib/expression base_query (:name person) (lib/+ session 1))]
+            (is (= (result base_query [person timestamp session] breakout)
+                   (result same-name [person timestamp (last (lib/returned-columns same-name))] breakout)))))
+        (doseq [breakout-name     ["Custom breakout" "breakout"]
+                [source add bucket] [;; Not `+`, which makes a decimal of an integer in ClickHouse.
+                                     ["QUANTITY" #(lib/coalesce % 0) nil]
+                                     ["CREATED_AT" #(lib/datetime-add % 0 :day) :year]]
+                :let [custom (lib/expression base_query breakout-name (add (column source)))]]
+          (testing (str "a " (name kind) " analysis can break out by " source " as a custom column named " breakout-name)
+            (is (= (result base_query [person timestamp session]
+                           (cond-> (lib/ref (column source)) bucket (lib/with-temporal-bucket bucket)))
+                   (result custom [person timestamp session]
+                           (cond-> (lib/expression-ref custom breakout-name)
+                             bucket (lib/with-temporal-bucket bucket)))))))))))
 
 (deftest product-analysis-lifecycle-drill-test
   (mt/test-drivers (analysis-drivers :lifecycle)
@@ -7807,17 +7883,29 @@
           (is (some? cell))
           (is (apply distinct? (column-of "USER_ID")))
           (if (= (:counting settings) :event)
-            (is (== (last cell) (reduce + (column-of "EVENTS"))))
+            (is (== (last cell) (reduce + (column-of "__MB_EVENTS"))))
             (is (== (abs (last cell)) (count (mt/rows result))))))))))
 
+(defn- report-timezone-bug?
+  "Whether bucketing by `granularity` in the report timezone `timezone` is known to be broken in the current driver."
+  [timezone granularity]
+  (case driver/*driver*
+    ;; It truncates to a `Date`, which the driver then tries to convert to the timezone (QUE-1441).
+    :clickhouse (contains? #{:week :month} granularity)
+    ;; It truncates in UTC (QUE-1530).
+    :oracle     true
+    ;; The week in which the clocks change starts a day early (QUE-1533).
+    :redshift   (and (= granularity :week) (= timezone "America/Los_Angeles"))
+    ;; It truncates to a `DATE`, which the driver then tries to convert to the timezone (QUE-1532).
+    :starburst  (= granularity :day)
+    false))
+
 (deftest product-analysis-lifecycle-timezone-test
-  (mt/test-drivers (disj (analysis-drivers :lifecycle)
-                         ;; It can't run an analysis by week or month in a report timezone: it truncates to a `Date`,
-                         ;; which the driver then tries to convert to that timezone.
-                         :clickhouse)
+  (mt/test-drivers (analysis-drivers :lifecycle)
     (let [{:keys [base_query] :as analysis} (orders-lifecycle-analysis)]
       (doseq [timezone    ["America/Los_Angeles" "Asia/Tokyo"]
-              granularity [:day :week :month]]
+              granularity [:day :week :month]
+              :when       (not (report-timezone-bug? timezone granularity))]
         (testing (str "by " (name granularity) " in " timezone)
           (mt/with-report-timezone-id! timezone
             (let [orders (mt/rows (qp/process-query
