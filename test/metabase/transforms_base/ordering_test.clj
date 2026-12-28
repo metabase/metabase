@@ -65,6 +65,20 @@
             child  #{parent}}
            (:dependencies (ordering/transform-ordering #{parent child} (t2/select :model/Transform :id [:in [parent child]])))))))
 
+(deftest ^:parallel never-run-transform-with-target-table-test
+  (testing "a transform that never ran has no target_table_id, and still comes before one that reads its target table"
+    (mt/with-temp [:model/Table {table :id} {:db_id  (mt/id)
+                                             :schema (default-schema-or-public)
+                                             :name   "never_run_parent"
+                                             :active false}
+                   :model/Field _ {:table_id table
+                                   :name     "foo"}
+                   :model/Transform {parent :id} (make-transform (table-query (mt/id :orders)) "never_run_parent")
+                   :model/Transform {child :id} (make-transform (table-query table) "never_run_child")]
+      (is (= {parent #{}
+              child  #{parent}}
+             (:dependencies (ordering/transform-ordering #{child} (t2/select :model/Transform :id [:in [parent child]]))))))))
+
 (defn- transform-deps-for-db [transform]
   (mt/with-metadata-provider (mt/id)
     (transforms-base.i/table-dependencies transform)))
@@ -251,6 +265,19 @@
       (is (= {:cycle-str "transform_table_2 -> transform_table_1",
               :cycle     [t1 t2]}
              (ordering/get-transform-cycle (t2/select-one :model/Transform :id t1)))))))
+
+(deftest get-transform-cycle-never-run-test
+  (testing "cycle is caught in 2 transforms that never ran, which have no target_table_id"
+    (mt/with-temp [:model/Table {table1 :id} {:schema (default-schema-or-public), :name "table_1"}
+                   :model/Field _ {:table_id table1
+                                   :name     "foo"}
+                   :model/Table {table2 :id} {:schema (default-schema-or-public), :name "table_2"}
+                   :model/Field _ {:table_id table2
+                                   :name     "foo"}
+                   :model/Transform {t1 :id} (make-transform (table-query table1) "table_2")
+                   :model/Transform {t2 :id} (make-transform (table-query table2) "table_1")]
+      (is (=? {:cycle [t1 t2]}
+              (ordering/get-transform-cycle (t2/select-one :model/Transform :id t1)))))))
 
 (deftest get-transform-cycle-test-3
   (testing "cycle is detected in 3 transforms referencing each other"
