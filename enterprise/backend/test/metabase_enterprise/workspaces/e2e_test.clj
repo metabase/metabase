@@ -29,6 +29,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.advanced-config.file :as advanced-config.file]
+   [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
    [metabase-enterprise.workspaces.config :as ws.config]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
@@ -819,7 +820,7 @@
                                                                :from_schema     from-schema
                                                                :from_table_name from-table)
                                           b-to-table  (:to_table_name b-row)
-                                          b-iso-spec  (ws.table-remapping/prune-no-level
+                                          b-iso-spec  (table-remapping.sql/prune-no-level
                                                        {:db     (:to_db b-row)
                                                         :schema (:to_schema b-row)})
                                           iso-namespace (or (:schema b-iso-spec) (:db b-iso-spec))
