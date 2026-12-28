@@ -3,9 +3,12 @@ import { Fragment, createElement, useCallback, useRef, useState } from "react";
 
 import {
   type ExternalEditorRequest,
+  editPill,
   getExternalEditorRange,
+  getExternalEditorTarget,
   getTreeIndexAt,
   placePill,
+  previewExternalEditorChange,
   setExternalEditorTarget,
 } from "../../editor";
 import { pillToken } from "../../model";
@@ -50,23 +53,41 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     [],
   );
 
+  const returnToColumnList = (editor: Editor) => {
+    const target = getExternalEditorTarget(editor.state);
+    const range = getExternalEditorRange(editor.state);
+    close(editor, { refocus: false });
+    editor.view.focus();
+    if (target && range) {
+      if (target.filter === undefined) {
+        editor.commands.setTextSelection(range.from);
+      } else {
+        editPill(editor, range.from, "column");
+      }
+    }
+  };
+
   const render = (editor: Editor): ExternalEditorView | null => {
     if (!session) {
       return null;
     }
-    const { targetTree, ...request } = session;
+    const { isFromColumnList, targetTree, ...request } = session;
     const treeAdapter = adapter.tree(targetTree);
+    const toToken = (filter: F) =>
+      pillToken(filter, treeAdapter.toPill(filter));
     const content = treeAdapter.renderExternalEditor?.({
       ...request,
+      previewChange: (filter) =>
+        previewExternalEditorChange(editor.state, toToken(filter), targetTree),
       onChange: (filter) => {
         const range = getExternalEditorRange(editor.state);
         if (range) {
-          const token = pillToken(filter, treeAdapter.toPill(filter));
-          placePill(editor, range, token, targetTree);
+          placePill(editor, range, toToken(filter), targetTree);
         }
         close(editor);
       },
       onClose: () => close(editor),
+      onBack: isFromColumnList ? () => returnToColumnList(editor) : undefined,
     });
 
     return { content: createElement(Fragment, { key: sessionCount }, content) };

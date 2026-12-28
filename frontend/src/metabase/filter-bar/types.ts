@@ -78,12 +78,21 @@ export type ColumnGroup<F> = {
   sections: readonly ColumnSection<F>[];
 };
 
+export type ExternalEditorPreview<F> =
+  | { type: "ok"; tree: FilterTree<F> }
+  | { type: "target-lost" }
+  | { type: "invalid" };
+
 export type ExternalEditorProps<F> = {
   editor: string;
   filter?: F;
   column?: FilterColumn;
+  /** The filters of the edited tree with `filter` in place, without changing the Bar */
+  previewChange: (filter: F) => ExternalEditorPreview<F>;
   onChange: (filter: F) => void;
   onClose: () => void;
+  /** Set when the editor was picked from the column list, to return to it */
+  onBack?: () => void;
 };
 
 export type KeyHandler = (event: KeyboardEvent) => boolean;

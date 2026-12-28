@@ -8,6 +8,7 @@ import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpre
 import { CloseModal, useCloseModal } from "../Editor/CloseModal";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
+import S from "./FormulaDraftEditor.module.css";
 import { FormulaPopoverLayout } from "./FormulaPopoverLayout";
 import {
   type FormulaDraft,
@@ -15,12 +16,18 @@ import {
   useFormulaDraft,
 } from "./use-formula-draft";
 
+type FormulaDraftOptions = Parameters<typeof useFormulaDraft>[0];
+
 export type FormulaDraftPopoverProps = {
   query: Lib.Query;
   stageIndex: number;
   expressionMode: Lib.ExpressionMode;
-  clause: Lib.Expressionable;
+  /** The clause to edit; none for a new one */
+  clause: Lib.Expressionable | undefined;
   availableColumns: Lib.ColumnMetadata[];
+  getDraftQuery?: FormulaDraftOptions["getDraftQuery"];
+  /** Adds the list of expressions and an Auto-format button */
+  hasTools?: boolean;
   onBack: () => void;
   onApply: (clause: Lib.ExpressionClause) => void;
   onCancel: () => void;
@@ -37,6 +44,8 @@ export function FormulaDraftPopover({
   expressionMode,
   clause,
   availableColumns,
+  getDraftQuery = getUnchangedQuery,
+  hasTools = false,
   onBack,
   onApply,
   onCancel,
@@ -58,7 +67,7 @@ export function FormulaDraftPopover({
     initialClause: clause,
     availableColumns,
     database,
-    getDraftQuery: getUnchangedQuery,
+    getDraftQuery,
     hasRunStep: false,
     onApply: handleApply,
     onClose,
@@ -77,6 +86,9 @@ export function FormulaDraftPopover({
   });
   const [isBackExit, setIsBackExit] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
+  const [listContainer, setListContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
 
   const handleBack = () => {
     if (hasUnappliedText) {
@@ -117,11 +129,19 @@ export function FormulaDraftPopover({
             expressionMode={expressionMode}
             availableColumns={availableColumns}
             database={database}
-            askAi={{ generation: aiGeneration, isNewClause: false }}
+            askAi={{
+              generation: aiGeneration,
+              isNewClause: clause === undefined,
+            }}
             variant="popover"
+            expressionListContainer={hasTools ? listContainer : null}
+            hasFormatButton={hasTools}
             onCancel={onCancel}
             setHasPendingPrompt={setHasPendingPrompt}
           />
+          {hasTools && (
+            <Box ref={setListContainer} className={S.popoverExpressionList} />
+          )}
         </FormulaPopoverLayout>
       </Box>
       {showModal && (

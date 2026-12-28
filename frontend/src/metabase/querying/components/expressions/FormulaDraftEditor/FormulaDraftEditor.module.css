@@ -23,6 +23,13 @@
   margin: -0.5px 20px -0.5px -0.5px;
 }
 
+.popoverExpressionList:not(:empty) {
+  display: flex;
+  flex-direction: column;
+  height: 20rem;
+  border-top: 1px solid var(--mb-color-border-neutral);
+}
+
 .popoverFrame .modeSwitch {
   margin: 0 1.25rem 0 0;
 }

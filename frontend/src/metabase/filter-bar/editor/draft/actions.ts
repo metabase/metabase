@@ -151,7 +151,10 @@ export const pickColumn = (
 export const pickExternalEditor = <F>(
   editor: Editor,
   range: Range,
-  request: Omit<ExternalEditorRequest<F>, "pos" | "filter">,
+  request: Omit<
+    ExternalEditorRequest<F>,
+    "pos" | "filter" | "isFromColumnList"
+  >,
   { editsDraftPill = false }: { editsDraftPill?: boolean } = {},
 ) => {
   const { tr } = editor.state;
@@ -171,6 +174,7 @@ export const pickExternalEditor = <F>(
     ...request,
     filter: editedPill?.filter,
     pos,
+    isFromColumnList: true,
   });
 };
 
