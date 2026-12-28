@@ -194,6 +194,38 @@ describe("MetabotNavPane", () => {
     ).toHaveAttribute("href", "/admin/metabot/system-prompts/sql-generation");
   });
 
+  it.each([
+    {
+      search: "?tab=specific-tenants&query=ac&page=1",
+      expected: "?tab=specific-tenants&query=ac&page=1",
+    },
+    { search: "", expected: "?tab=specific-tenants" },
+  ])(
+    "highlights the prompt of a tenant's page and links it to the list, from the query string '$search'",
+    async ({ search, expected }) => {
+      setup({
+        aiControlsEnabled: true,
+        initialRoute: `/admin/metabot/system-prompts/natural-language-queries/tenants/5${search}`,
+      });
+
+      const openPrompt = await screen.findByRole("link", {
+        name: "Natural language queries",
+      });
+      const otherPrompt = screen.getByRole("link", { name: "AI chat" });
+
+      expect(openPrompt).toHaveAttribute("data-active", "true");
+      expect(openPrompt).toHaveAttribute(
+        "href",
+        `/admin/metabot/system-prompts/natural-language-queries${expected}`,
+      );
+      expect(otherPrompt).not.toHaveAttribute("data-active");
+      expect(otherPrompt).toHaveAttribute(
+        "href",
+        "/admin/metabot/system-prompts/metabot-chat",
+      );
+    },
+  );
+
   it("no longer exposes the Auditing folder or CLI analytics with audit_app", async () => {
     setup({ aiControlsEnabled: true, auditAppEnabled: true });
 

@@ -1,0 +1,39 @@
+databaseChangeLog:
+  - changeSet:
+      id: pgxds6
+      author: lbrdnk
+      comment: Add chat_system_prompt to metabot_tenant_settings
+      changes:
+        - addColumn:
+            tableName: metabot_tenant_settings
+            columns:
+              - column:
+                  name: chat_system_prompt
+                  type: ${text.type}
+                  remarks: Encrypted instructions of the tenant for the AI chat. In the prompt they follow the metabot-chat-system-prompt setting
+
+  - changeSet:
+      id: tq4n8c
+      author: lbrdnk
+      comment: Add nlq_system_prompt to metabot_tenant_settings
+      changes:
+        - addColumn:
+            tableName: metabot_tenant_settings
+            columns:
+              - column:
+                  name: nlq_system_prompt
+                  type: ${text.type}
+                  remarks: Encrypted instructions of the tenant for natural language queries. In the prompt they follow the metabot-nlq-system-prompt setting
+
+  - changeSet:
+      id: h9xw2p
+      author: lbrdnk
+      comment: Add sql_system_prompt to metabot_tenant_settings
+      changes:
+        - addColumn:
+            tableName: metabot_tenant_settings
+            columns:
+              - column:
+                  name: sql_system_prompt
+                  type: ${text.type}
+                  remarks: Encrypted instructions of the tenant for SQL generation. In the prompt they follow the metabot-sql-system-prompt setting

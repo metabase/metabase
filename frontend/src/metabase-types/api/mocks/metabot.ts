@@ -10,6 +10,7 @@ import {
   type MetabotConversation,
   type MetabotGroupPermission,
   type MetabotInfo,
+  type MetabotTenantSettings,
   type UserMetabotPermissions,
   type UserMetabotPermissionsResponse,
 } from "../metabot";
@@ -262,5 +263,17 @@ export const createMockMcpAppsBootstrapResponse = (
 ): McpAppsBootstrapResponse => ({
   user: createMockMcpAppsBootstrapUser(),
   settings: createMockMcpAppsBootstrapSettings(),
+  ...opts,
+});
+
+export const createMockMetabotTenantSettings = (
+  opts?: Partial<MetabotTenantSettings>,
+): MetabotTenantSettings => ({
+  tenant_id: 1,
+  default_model: null,
+  mini_model: null,
+  chat_system_prompt: null,
+  nlq_system_prompt: null,
+  sql_system_prompt: null,
   ...opts,
 });

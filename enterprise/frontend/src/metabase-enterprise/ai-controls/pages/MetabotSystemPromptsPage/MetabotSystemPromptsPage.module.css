@@ -8,13 +8,15 @@
   overflow: hidden;
 }
 
-.editor {
+/*
+ * The tabs and the panel pass the height of .wrapper on to the editor. The
+ * `display` must stay in a class: the inline `display: none` of a hidden panel
+ * has to win.
+ */
+.tabs,
+.allUsersPanel {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
-  /* Keeps the editor's internal scroller inside the rounded border */
-  overflow: hidden;
-  padding: 1rem;
-  background-color: var(--mb-color-background_surface-primary);
-  border: 1px solid var(--mb-color-border-neutral);
-  border-radius: 0.5rem;
 }

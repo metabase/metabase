@@ -1,0 +1,10 @@
+.instructionsHeader {
+  width: 70%;
+}
+
+/* Takes the width of its cell. Otherwise a long text would widen the table. */
+.instructions {
+  width: 0;
+  /* over the inline min-width of Ellipsified */
+  min-width: 100% !important;
+}

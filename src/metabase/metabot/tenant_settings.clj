@@ -11,3 +11,11 @@
   metabase-enterprise.metabot.tenant-settings
   []
   nil)
+
+(defenterprise current-tenant-prompts
+  "The prompt instructions of the current user's tenant, a map of `:chat_system_prompt`, `:nlq_system_prompt` and
+  `:sql_system_prompt`, or nil when there are none. A nil value means that the tenant has not set it.
+  Always nil on OSS, which has no tenants."
+  metabase-enterprise.metabot.tenant-settings
+  []
+  nil)

@@ -1,15 +1,15 @@
 import { Route, registerPagePrefetch } from "metabase/router";
-import * as Urls from "metabase/urls";
 
 import {
   RequireMcpEnabled,
   RequireMetabotConfigured,
 } from "./components/RequireMetabotConfigured";
+import { PATHS, adminAiPath, tenantPromptPath } from "./paths";
 
 /**
  * The AI settings pages, each in its own chunk.
  *
- * The ten loaders below resolve to five page modules, and those five share
+ * The thirteen loaders below resolve to five page modules, and those five share
  * under a tenth of their weight, so one chunk for the section would make a
  * visit to any single tab pay for all of them.
  *
@@ -73,31 +73,33 @@ const sqlGenerationPromptPage = () =>
     Component: SqlGenerationPromptPage,
   }));
 
+const tenantChatPromptPage = () =>
+  import(
+    /* webpackChunkName: "metabot-system-prompts" */ "./pages/MetabotSystemPromptsPage"
+  ).then(({ TenantChatPromptPage }) => ({
+    Component: TenantChatPromptPage,
+  }));
+
+const tenantNaturalLanguagePromptPage = () =>
+  import(
+    /* webpackChunkName: "metabot-system-prompts" */ "./pages/MetabotSystemPromptsPage"
+  ).then(({ TenantNaturalLanguagePromptPage }) => ({
+    Component: TenantNaturalLanguagePromptPage,
+  }));
+
+const tenantSqlGenerationPromptPage = () =>
+  import(
+    /* webpackChunkName: "metabot-system-prompts" */ "./pages/MetabotSystemPromptsPage"
+  ).then(({ TenantSqlGenerationPromptPage }) => ({
+    Component: TenantSqlGenerationPromptPage,
+  }));
+
 const metabotSystemPromptsUpsellPage = () =>
   import(
     /* webpackChunkName: "metabot-system-prompts" */ "./pages/MetabotSystemPromptsPage"
   ).then(({ MetabotSystemPromptsUpsellPage }) => ({
     Component: MetabotSystemPromptsUpsellPage,
   }));
-
-/**
- * One spelling of each path, used by the routes below and by the prefetch
- * registrations. The registry matches a hovered link against a literal prefix,
- * so a segment renamed in only one of the two places would stop prefetching
- * without failing anything.
- */
-const PATHS = {
-  featureAccess: "usage-controls/ai-feature-access",
-  mcpToolsAccess: "usage-controls/mcp-tools-access",
-  usageLimits: "usage-controls/ai-usage-limits",
-  customization: "customization",
-  systemPrompts: "system-prompts",
-  chatPrompt: "system-prompts/metabot-chat",
-  naturalLanguagePrompt: "system-prompts/natural-language-queries",
-  sqlGenerationPrompt: "system-prompts/sql-generation",
-} as const;
-
-const adminAiPath = (path: string) => `${Urls.adminAiSettings()}/${path}`;
 
 /**
  * Hovering an AI settings tab starts its fetch, so the chunk is usually in hand
@@ -164,14 +166,29 @@ export function getAiControlsRoutes() {
         lazy={metabotChatPromptPage}
       />
       <Route
+        key="system-prompts-metabot-chat-tenant"
+        path={tenantPromptPath(PATHS.chatPrompt, ":tenantId")}
+        lazy={tenantChatPromptPage}
+      />
+      <Route
         key="system-prompts-natural-language-queries"
         path={PATHS.naturalLanguagePrompt}
         lazy={naturalLanguagePromptPage}
       />
       <Route
+        key="system-prompts-natural-language-queries-tenant"
+        path={tenantPromptPath(PATHS.naturalLanguagePrompt, ":tenantId")}
+        lazy={tenantNaturalLanguagePromptPage}
+      />
+      <Route
         key="system-prompts-sql-generation"
         path={PATHS.sqlGenerationPrompt}
         lazy={sqlGenerationPromptPage}
+      />
+      <Route
+        key="system-prompts-sql-generation-tenant"
+        path={tenantPromptPath(PATHS.sqlGenerationPrompt, ":tenantId")}
+        lazy={tenantSqlGenerationPromptPage}
       />
     </Route>
   );
