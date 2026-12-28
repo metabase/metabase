@@ -83,7 +83,10 @@ async function loadMeasureDefinition(
   if (table?.required_filter_field_id != null) {
     // Lib finds no violation of the rule without the fields of the Table.
     await dispatch(
-      tableApi.endpoints.getTableQueryMetadata.initiate({ id: table.id }),
+      tableApi.endpoints.getTableQueryMetadata.initiate(
+        { id: table.id },
+        { subscribe: false },
+      ),
     );
   }
   const provider = selectMetricMetadataProvider(getState());

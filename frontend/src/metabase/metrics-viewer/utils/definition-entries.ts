@@ -24,6 +24,8 @@ export function entryHasBreakout(entry: MetricsViewerDefinitionEntry): boolean {
 /**
  * Returns a definition entry with the "effective" definition for a formula entity.
  * If the entity has a per-instance definition (e.g. with breakout applied), uses that.
+ * While serialized URL overrides are still pending, returns null so queries do not
+ * execute against the pristine starting definition before restoration finishes.
  * Otherwise falls back to the pristine definition from the shared definitions map.
  */
 export function getEffectiveDefinitionEntry(
@@ -32,7 +34,11 @@ export function getEffectiveDefinitionEntry(
 ): MetricDefinitionEntry {
   return {
     ...entity,
-    definition: entity.definition ?? definitions[entity.id]?.definition ?? null,
+    definition:
+      entity.definition ??
+      (entity.serializedDefinitionInfo
+        ? null
+        : (definitions[entity.id]?.definition ?? null)),
   };
 }
 
@@ -43,7 +49,10 @@ export function getEffectiveTokenDefinitionEntry(
   return {
     id: token.sourceId,
     definition:
-      token.definition ?? definitions[token.sourceId]?.definition ?? null,
+      token.definition ??
+      (token.serializedDefinitionInfo
+        ? null
+        : (definitions[token.sourceId]?.definition ?? null)),
   };
 }
 

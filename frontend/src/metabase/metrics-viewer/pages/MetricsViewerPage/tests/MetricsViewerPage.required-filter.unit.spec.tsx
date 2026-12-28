@@ -14,7 +14,7 @@ import {
   createRequiredFilterRule,
 } from "metabase/querying/required-filter/test-utils";
 import * as Lib from "metabase-lib";
-import type { Measure, Table } from "metabase-types/api";
+import type { FieldId, Measure, Table } from "metabase-types/api";
 import { createMockMeasure } from "metabase-types/api/mocks";
 import {
   ORDERS,
@@ -29,8 +29,10 @@ import {
   cleanupPage,
   click,
   getDatasetRequests,
+  getLegendColors,
   getMetricControls,
   metricsState,
+  numberDimension,
   reloadPage,
   settle,
   setup,
@@ -47,6 +49,7 @@ const { trackSimpleEvent } =
   jest.requireMock<typeof Analytics>("metabase/analytics");
 
 const DIMENSION_ID = "measure-created-at";
+const QUANTITY_DIMENSION_ID = "measure-quantity";
 const OLD_ID = 100;
 const NEW_ID = 101;
 
@@ -101,8 +104,30 @@ function createOrdersMeasure(
   id: number,
   createdAt: string,
   table: Table,
-  { sourceFieldId }: { sourceFieldId?: number } = {},
+  {
+    sourceFieldId,
+    withQuantityDimension = false,
+  }: { sourceFieldId?: FieldId; withQuantityDimension?: boolean } = {},
 ): Measure {
+  const dimensionMappings: NonNullable<Measure["dimension_mappings"]> = [
+    {
+      table_id: ORDERS_ID,
+      dimension_id: DIMENSION_ID,
+      target: [
+        "field",
+        sourceFieldId ? { "source-field": sourceFieldId } : {},
+        ORDERS.CREATED_AT,
+      ],
+    },
+  ];
+  if (withQuantityDimension) {
+    dimensionMappings.push({
+      table_id: ORDERS_ID,
+      dimension_id: QUANTITY_DIMENSION_ID,
+      target: ["field", {}, ORDERS.QUANTITY],
+    });
+  }
+
   return createMockMeasure({
     id,
     name: `Measure ${id}`,
@@ -118,22 +143,23 @@ function createOrdersMeasure(
         ORDERS.CREATED_AT,
         { default_temporal_unit: "month" },
       ),
+      ...(withQuantityDimension
+        ? [
+            numberDimension(
+              QUANTITY_DIMENSION_ID,
+              "QUANTITY",
+              "Quantity",
+              "type/Quantity",
+              ORDERS.QUANTITY,
+            ),
+          ]
+        : []),
     ],
-    dimension_mappings: [
-      {
-        table_id: ORDERS_ID,
-        dimension_id: DIMENSION_ID,
-        target: [
-          "field",
-          sourceFieldId ? { "source-field": sourceFieldId } : {},
-          ORDERS.CREATED_AT,
-        ],
-      },
-    ],
+    dimension_mappings: dimensionMappings,
   });
 }
 
-type SetupPageOpts = {
+type SetupOpts = {
   measureIds?: number[];
   isExpression?: boolean;
   withMetric?: boolean;
@@ -143,9 +169,12 @@ type SetupPageOpts = {
   queryMetadata?: Table;
   queryMetadataFails?: boolean;
   /** Reaches the Created At field of the newer Measure over this foreign key. */
-  sourceFieldId?: number;
+  sourceFieldId?: FieldId;
+  withQuantityDimension?: boolean;
   breakout?: string;
   filtersByMeasureId?: Record<number, ReturnType<typeof relativeDateFilter>[]>;
+  dimensionBreakouts?: ReturnType<typeof metricsState>["dimensionBreakouts"];
+  selectedDimensionBreakoutId?: string | null;
 };
 
 function setupPage({
@@ -156,9 +185,12 @@ function setupPage({
   queryMetadata,
   queryMetadataFails = false,
   sourceFieldId,
+  withQuantityDimension = false,
   breakout,
   filtersByMeasureId = {},
-}: SetupPageOpts = {}) {
+  dimensionBreakouts,
+  selectedDimensionBreakoutId,
+}: SetupOpts = {}) {
   const table = createOrdersTable(rule);
   if (queryMetadataFails) {
     setupTableQueryMetadataEndpointError(ORDERS_ID);
@@ -166,8 +198,11 @@ function setupPage({
     setupTableQueryMetadataEndpoint(queryMetadata ?? table);
   }
   const measures = [
-    createOrdersMeasure(OLD_ID, BEFORE_RULE, table),
-    createOrdersMeasure(NEW_ID, AFTER_RULE, table, { sourceFieldId }),
+    createOrdersMeasure(OLD_ID, BEFORE_RULE, table, { withQuantityDimension }),
+    createOrdersMeasure(NEW_ID, AFTER_RULE, table, {
+      sourceFieldId,
+      withQuantityDimension,
+    }),
   ];
 
   const sources = measureIds.map((id) => ({
@@ -176,28 +211,38 @@ function setupPage({
     breakout,
     filters: filtersByMeasureId[id],
   }));
-  const state = metricsState(
-    isExpression
-      ? [
-          {
-            type: "expression",
-            id: "expression:1",
-            name: "Difference",
-            tokens: measureIds.flatMap((id, index) => [
-              ...(index > 0
-                ? [{ type: "operator" as const, op: "-" as const }]
-                : []),
-              { type: "metric" as const, sourceId: `measure:${id}` },
-            ]),
-          },
-        ]
-      : [
-          ...(withMetric
-            ? [{ type: "metric" as const, id: ORDERS_METRIC.id }]
-            : []),
-          ...sources,
-        ],
-  );
+  const state = {
+    ...metricsState(
+      isExpression
+        ? [
+            {
+              type: "expression",
+              id: "expression:1",
+              name: "Difference",
+              tokens: measureIds.flatMap((id, index) => [
+                ...(index > 0
+                  ? [{ type: "operator" as const, op: "-" as const }]
+                  : []),
+                {
+                  type: "metric" as const,
+                  sourceId: `measure:${id}`,
+                  filters: filtersByMeasureId[id],
+                },
+              ]),
+            },
+          ]
+        : [
+            ...(withMetric
+              ? [{ type: "metric" as const, id: ORDERS_METRIC.id }]
+              : []),
+            ...sources,
+          ],
+    ),
+    ...(dimensionBreakouts ? { dimensionBreakouts } : {}),
+    ...(selectedDimensionBreakoutId !== undefined
+      ? { selectedDimensionBreakoutId }
+      : {}),
+  };
 
   return setup({ state, measures });
 }
@@ -206,6 +251,11 @@ const sentFilters = () =>
   getDatasetRequests().map(({ definition }) =>
     (definition.filters ?? []).map(({ filter }) => filter),
   );
+
+const getBreakoutValuesRequests = (): unknown[] =>
+  fetchMock.callHistory
+    .calls("metric-breakout-values")
+    .map((call): unknown => JSON.parse(String(call.options.body)));
 
 const getFilterPills = () =>
   screen.queryAllByTestId("metrics-viewer-filter-pill");
@@ -441,11 +491,32 @@ describe("MetricsViewerPage > required filter", () => {
     await reloadPage(page);
     await findChart();
     expect(getFilterPills()).toHaveLength(1);
-    await waitFor(() => expect(sentFilters().at(-1)).toEqual([changedFilter]));
-    for (const filters of sentFilters()) {
-      expect(filters).toHaveLength(1);
-    }
+    await waitFor(() => expect(sentFilters()).toEqual([[changedFilter]]));
   });
+
+  it.each([
+    [
+      "a standalone Measure",
+      { rule: RULE, filtersByMeasureId: { [NEW_ID]: [] } },
+    ],
+    [
+      "an expression with an emptied non-exempt Measure",
+      {
+        measureIds: [OLD_ID, NEW_ID],
+        isExpression: true,
+        rule: RULE,
+        filtersByMeasureId: { [NEW_ID]: [] },
+      },
+    ],
+  ])(
+    "does not execute the starting default before restoring explicit empty filters for %s",
+    async (_label, opts) => {
+      setupPage(opts);
+
+      expect(await findPrompt()).toBeInTheDocument();
+      expect(getDatasetRequests()).toHaveLength(0);
+    },
+  );
 
   it("adds the default only to the newer Measure of an expression", async () => {
     setupPage({ measureIds: [OLD_ID, NEW_ID], isExpression: true });
@@ -522,6 +593,67 @@ describe("MetricsViewerPage > required filter", () => {
     expect(
       within(getMetricControls()).getByRole("button", { name: /All time/ }),
     ).toBeInTheDocument();
+  });
+
+  it("requests breakout values with the bottom filter when only the bottom control satisfies the rule", async () => {
+    setupPage({
+      rule: NO_DEFAULT_RULE,
+      withQuantityDimension: true,
+      breakout: QUANTITY_DIMENSION_ID,
+    });
+
+    await findPrompt();
+    expect(getDatasetRequests()).toHaveLength(0);
+    expect(getBreakoutValuesRequests()).toHaveLength(0);
+
+    await applyAndReopenBottomFilter();
+    await waitFor(() =>
+      expect(getBreakoutValuesRequests().length).toBeGreaterThan(0),
+    );
+    expect(getBreakoutValuesRequests()).toContainEqual({
+      definition: expect.objectContaining({
+        filters: [expect.objectContaining({ filter: DEFAULT_FILTER })],
+        projections: [
+          expect.objectContaining({
+            projection: [
+              ["dimension", expect.anything(), QUANTITY_DIMENSION_ID],
+            ],
+          }),
+        ],
+      }),
+    });
+    await waitFor(() =>
+      expect(Object.keys(getLegendColors()).length).toBeGreaterThan(0),
+    );
+  });
+
+  it("keeps breakout and dataset requests blocked when only an unrelated bottom dimension is filtered", async () => {
+    setupPage({
+      rule: NO_DEFAULT_RULE,
+      withQuantityDimension: true,
+      breakout: QUANTITY_DIMENSION_ID,
+      dimensionBreakouts: [
+        {
+          id: "numeric:quantity",
+          type: "numeric",
+          label: "Quantity",
+          display: "bar",
+          definitions: [{ slotIndex: 0, dimensionId: QUANTITY_DIMENSION_ID }],
+          projectionConfig: {
+            dimensionFilter: {
+              type: "number",
+              operator: ">",
+              values: [1],
+            },
+          },
+        },
+      ],
+      selectedDimensionBreakoutId: "numeric:quantity",
+    });
+
+    await findPrompt();
+    expect(getDatasetRequests()).toHaveLength(0);
+    expect(getBreakoutValuesRequests()).toHaveLength(0);
   });
 
   it("names the column in plain text with no top-left pill when no dimension is mapped to it", async () => {

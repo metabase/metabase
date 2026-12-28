@@ -36,6 +36,11 @@ import {
   getEffectiveTokenDefinitionEntry,
 } from "../utils/definition-entries";
 import { getDimensionBreakoutConfig } from "../utils/dimension-breakout-config";
+import { buildDimensionFilterClause } from "../utils/dimension-filters";
+import {
+  findDimensionById,
+  findFilterDimensionById,
+} from "../utils/dimension-lookup";
 import type { MetricSlot } from "../utils/metric-slots";
 import {
   computeMetricSlots,
@@ -76,6 +81,35 @@ function getModifiedDefinitionForDimensionBreakout(
     dimensionId,
     dimensionBreakout.projectionConfig,
   );
+}
+
+function getBreakoutValuesDefinition(
+  definition: MetricDefinition,
+  slotIndex: number,
+  dimensionBreakout: MetricsViewerDimensionBreakoutState | null,
+): MetricDefinition | null {
+  if (!getRequiredFilterViolation(definition)) {
+    return definition;
+  }
+
+  const dimensionFilter = dimensionBreakout?.projectionConfig.dimensionFilter;
+  const dimensionId = dimensionBreakout?.dimensionMapping[slotIndex];
+  if (!dimensionFilter || !dimensionId) {
+    return null;
+  }
+
+  const filterDimension =
+    findFilterDimensionById(definition, dimensionId) ??
+    findDimensionById(definition, dimensionId);
+  if (!filterDimension) {
+    return null;
+  }
+
+  const withBottomFilter = LibMetric.filter(
+    definition,
+    buildDimensionFilterClause(filterDimension, dimensionFilter),
+  );
+  return getRequiredFilterViolation(withBottomFilter) ? null : withBottomFilter;
 }
 
 function buildArithmeticRequest(
@@ -265,20 +299,29 @@ export function useDefinitionQueries(
   );
 
   const breakoutRequests = useMemo(() => {
+    const metricSlots = computeMetricSlots(formulaEntities);
     return formulaEntities.flatMap((entity, entityIndex) => {
       if (!isMetricEntry(entity)) {
         return [];
       }
       const effectiveEntry = getEffectiveDefinitionEntry(entity, definitions);
-      if (
-        !effectiveEntry.definition ||
-        !entryHasBreakout(effectiveEntry) ||
-        getRequiredFilterViolation(effectiveEntry.definition)
-      ) {
+      if (!effectiveEntry.definition || !entryHasBreakout(effectiveEntry)) {
+        return [];
+      }
+      const slot = findStandaloneSlot(metricSlots, entityIndex);
+      if (!slot) {
+        return [];
+      }
+      const breakoutDefinition = getBreakoutValuesDefinition(
+        effectiveEntry.definition,
+        slot.slotIndex,
+        dimensionBreakout,
+      );
+      if (!breakoutDefinition) {
         return [];
       }
 
-      const jsDefinition = toJsDefinition(effectiveEntry.definition);
+      const jsDefinition = toJsDefinition(breakoutDefinition);
 
       return [
         {
@@ -287,7 +330,7 @@ export function useDefinitionQueries(
         },
       ];
     });
-  }, [formulaEntities, definitions]);
+  }, [formulaEntities, definitions, dimensionBreakout]);
 
   useListSegmentsQuery(); // FIXME segments don't have any filters yet. We should load only segments that are related to the formula
 
