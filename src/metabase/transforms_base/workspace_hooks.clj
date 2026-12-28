@@ -29,7 +29,7 @@
   target)
 
 (defenterprise record-workspace-target-remapping!
-  "Record the `TableRemapping` from the canonical `target` on `db-id` to the workspace copy
+  "Record the `WorkspaceTableRemapping` from the canonical `target` on `db-id` to the workspace copy
   [[workspace-transform-target]] resolves it to. Idempotent.
 
   OSS / no-workspace fallback: no-op."

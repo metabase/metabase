@@ -11,7 +11,7 @@
       database-local setting. The `(ws/db-workspace-namespace db-id)` predicate (EE only).
 
    3. **Table remapping engaged** — a *query-time data state*. True iff
-      `:model/TableRemapping` rows exist for the database. The
+      `:model/WorkspaceTableRemapping` rows exist for the database. The
       `(ws.remapping/enabled-for-db? db-id)` predicate. Transforms create the
       rows only while the database is workspace-managed, but rows can outlive
       that state. The rewriting responds to row existence alone; it does not

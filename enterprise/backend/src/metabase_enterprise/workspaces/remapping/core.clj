@@ -2,7 +2,7 @@
   "Data-access layer for workspace table remappings.
 
    Access methods are defined as a protocol ([[RemappingStore]]). The default implementation
-   reads from the `table_remapping` app-DB table via Toucan2. Tests can bind
+   reads from the `workspace_table_remapping` app-DB table via Toucan2. Tests can bind
    [[*remapping-store*]] with a simple map-backed implementation to avoid DB access."
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
@@ -55,13 +55,13 @@
 ;;; -------------------------------------------- App-DB Implementation ---------------------------------------------
 
 (defn- row->spec-pair
-  "Project a `:model/TableRemapping` row into a `[from-spec to-spec]` pair."
+  "Project a `:model/WorkspaceTableRemapping` row into a `[from-spec to-spec]` pair."
   [row]
   [{:db (:from_db row) :schema (:from_schema row) :table (:from_table_name row)}
    {:db (:to_db row)   :schema (:to_schema row)   :table (:to_table_name row)}])
 
 (defn- may-have-remappings?
-  "False when `db-id` has no TableRemapping as far as this process's cache of the Database ids with remappings
+  "False when `db-id` has no WorkspaceTableRemapping as far as this process's cache of the Database ids with remappings
   knows. Every QP run and every synced table asks, so on an instance without remappings the answer must usually cost
   no query; see [[table-remapping/database-ids-with-remappings]] for when it queries.
 
@@ -100,7 +100,7 @@
     (long (table-remapping/delete-table-remappings-of-database! db-id))))
 
 (def app-db-store
-  "Default remapping store backed by the `table_remapping` app-DB table."
+  "Default remapping store backed by the `workspace_table_remapping` app-DB table."
   (->AppDBRemappingStore))
 
 ;;; ----------------------------------------- Map-backed Implementation --------------------------------------------

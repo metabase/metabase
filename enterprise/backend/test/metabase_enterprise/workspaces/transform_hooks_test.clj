@@ -77,10 +77,10 @@
             (testing "the rewrite gives the workspace schema and the collision-resistant name, and records nothing"
               (is (= {:db nil :schema "ws_test_schema" :name "PUBLIC__ORDERS" :type :table}
                      (ws.transform-hooks/workspace-transform-target (mt/id) target)))
-              (is (zero? (t2/count :model/TableRemapping :database_id (mt/id)))))
+              (is (zero? (t2/count :model/WorkspaceTableRemapping :database_id (mt/id)))))
             (testing "recording inserts the row the rewrite pointed at, with the canonical (schema, name) on the from-side"
               (ws.transform-hooks/record-workspace-target-remapping! (mt/id) target)
-              (let [row (t2/select-one :model/TableRemapping
+              (let [row (t2/select-one :model/WorkspaceTableRemapping
                                        :database_id     (mt/id)
                                        :from_schema     "PUBLIC"
                                        :from_table_name "ORDERS")]
@@ -93,7 +93,7 @@
 (defn- recorded-copy
   "The `[schema table]` that the test database's remapping of `canonical` points at, or nil."
   [canonical]
-  (t2/select-one-fn (juxt :to_schema :to_table_name) :model/TableRemapping
+  (t2/select-one-fn (juxt :to_schema :to_table_name) :model/WorkspaceTableRemapping
                     :database_id     (mt/id)
                     :from_schema     (:schema canonical)
                     :from_table_name (:name canonical)))
@@ -214,7 +214,7 @@
                       "a run of the second target fails with the 409")))
               (is (nil? @captured)
                   "the run is refused before the executor writes"))
-            (is (= 1 (t2/count :model/TableRemapping :database_id (mt/id)))
+            (is (= 1 (t2/count :model/WorkspaceTableRemapping :database_id (mt/id)))
                 "nothing was recorded for the second target"))
           (finally
             (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))
@@ -243,7 +243,7 @@
             (is (= {:database (mt/id) :schema "PUBLIC" :name "FOO" :type "table"}
                    (:workspace-canonical-target @captured))
                 "the canonical target travels with the transform so the executor can record its remapping")
-            (is (zero? (t2/count :model/TableRemapping :database_id (mt/id)))
+            (is (zero? (t2/count :model/WorkspaceTableRemapping :database_id (mt/id)))
                 "the rewrite itself records nothing; the executor records after the run succeeds"))
           (finally
             (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))
@@ -254,7 +254,7 @@
   [target-name]
   (let [rows-mid-run (atom nil)]
     (with-redefs [transforms.i/execute! (fn [_transform _opts]
-                                          (reset! rows-mid-run (t2/count :model/TableRemapping :database_id (mt/id)))
+                                          (reset! rows-mid-run (t2/count :model/WorkspaceTableRemapping :database_id (mt/id)))
                                           (throw (ex-info "Transform failed mid-run" {})))]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Transform failed mid-run"
                             (transforms.execute/execute!
@@ -271,7 +271,7 @@
           (ws.table-remapping/clear-mappings-for-db! (mt/id))
           (is (zero? (execute-failing-mid-run! "FAILS"))
               "nothing is recorded before the run succeeds")
-          (is (empty? (t2/select :model/TableRemapping :database_id (mt/id)))
+          (is (empty? (t2/select :model/WorkspaceTableRemapping :database_id (mt/id)))
               "the failed run left no remapping row")
           (finally
             (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))
@@ -283,10 +283,10 @@
         (try
           (ws.table-remapping/clear-mappings-for-db! (mt/id))
           (ws.table-remapping/add-transform-target-mapping! (mt/id) {:schema "PUBLIC" :name "SUCCEEDED"})
-          (let [before (t2/select :model/TableRemapping :database_id (mt/id))]
+          (let [before (t2/select :model/WorkspaceTableRemapping :database_id (mt/id))]
             (is (= 1 (count before)))
             (execute-failing-mid-run! "SUCCEEDED")
-            (is (= before (t2/select :model/TableRemapping :database_id (mt/id)))
+            (is (= before (t2/select :model/WorkspaceTableRemapping :database_id (mt/id)))
                 "the earlier row survives the failed run unchanged, id included"))
           (finally
             (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))
@@ -333,7 +333,7 @@
                                       (transforms.execute/execute! transform {:run-method :manual})))))
             (is (= :succeeded (t2/select-one-fn :status :model/TransformRun :transform_id (:id transform))))
             (is (= [{:from_schema "public" :from_table_name "ws_post_success"}]
-                   (t2/select [:model/TableRemapping :from_schema :from_table_name] :database_id (mt/id))))))))))
+                   (t2/select [:model/WorkspaceTableRemapping :from_schema :from_table_name] :database_id (mt/id))))))))))
 
 (deftest record-failure-fails-the-run-test
   (testing "a run whose remapping can't be recorded is marked failed, not succeeded without a remapping"
@@ -346,7 +346,7 @@
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"record failed"
                                     (transforms.execute/execute! transform {:run-method :manual}))))
             (is (= :failed (t2/select-one-fn :status :model/TransformRun :transform_id (:id transform))))
-            (is (empty? (t2/select :model/TableRemapping :database_id (mt/id))))))))))
+            (is (empty? (t2/select :model/WorkspaceTableRemapping :database_id (mt/id))))))))))
 
 (deftest delete-after-failed-first-run-drops-the-workspace-copy-test
   (testing "deleting the output table (the function behind DELETE /api/transform/:id/table) of a transform whose only run failed drops its workspace copy, not the canonical table"
@@ -367,7 +367,7 @@
                                             (fn [_] (throw (ex-info "record failed" {})))]
                   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"record failed"
                                         (transforms.execute/execute! transform {:run-method :manual}))))
-                (is (empty? (t2/select :model/TableRemapping :database_id (mt/id))))
+                (is (empty? (t2/select :model/WorkspaceTableRemapping :database_id (mt/id))))
                 (is (exists? "ws_drop_failed_iso" "public__ws_drop_failed")
                     "the failed run left its workspace copy behind")
                 (transforms-base.u/delete-target-table! transform)
@@ -571,7 +571,7 @@
                   (is (= :already-running (deref refused 60000 ::timeout)))
                   (is (nil? (deref running 60000 ::timeout)))))
               (is (= [{:from_schema "public" :from_table_name "ws_overlap"}]
-                     (t2/select [:model/TableRemapping :from_schema :from_table_name] :database_id (mt/id)))
+                     (t2/select [:model/WorkspaceTableRemapping :from_schema :from_table_name] :database_id (mt/id)))
                   "the run that succeeded keeps its remapping"))))))))
 
 (deftest no-workspace-target-handling-makes-no-app-db-calls-test
@@ -602,11 +602,11 @@
           ":schema is unchanged when DB is not workspaced")
       (is (not (contains? @captured :workspace-canonical-target))
           "no canonical target travels with the transform, so the record step has nothing to do")
-      (is (nil? (t2/select-one :model/TableRemapping
+      (is (nil? (t2/select-one :model/WorkspaceTableRemapping
                                :database_id     (mt/id)
                                :from_schema     "PUBLIC"
                                :from_table_name "BAR"))
-          "no TableRemapping row recorded for a non-workspaced DB"))))
+          "no WorkspaceTableRemapping row recorded for a non-workspaced DB"))))
 
 (deftest transform-api-checks-the-workspace-target-for-existence-test
   (testing "in a workspace, POST/PUT /api/transform check the remapped target, not the canonical one"
@@ -625,8 +625,8 @@
               (try
                 (testing "create targeting an existing canonical table succeeds"
                   (create! 200 "orders")
-                  (testing "and the check records no TableRemapping"
-                    (is (zero? (t2/count :model/TableRemapping :database_id (mt/id))))))
+                  (testing "and the check records no WorkspaceTableRemapping"
+                    (is (zero? (t2/count :model/WorkspaceTableRemapping :database_id (mt/id))))))
                 (testing "update retargeting to an existing canonical table succeeds"
                   (let [{id :id} (create! 200 "ws_target_check_new")]
                     (mt/user-http-request :crowberto :put 200 (str "transform/" id)
@@ -655,14 +655,14 @@
             (mt/with-premium-features #{:workspaces :transforms-basic}
               (with-redefs [driver/schema-exists?             (constantly true)
                             transforms-base.i/execute-base!   (fn [& _]
-                                                                (reset! rows-at-write (t2/count :model/TableRemapping :database_id (mt/id)))
+                                                                (reset! rows-at-write (t2/count :model/WorkspaceTableRemapping :database_id (mt/id)))
                                                                 {:status :succeeded})
                             transforms-base.u/complete-execution! (constantly nil)]
                 (transforms.execute/execute! @transform {:run-method :manual})))
             (is (zero? @rows-at-write)
                 "nothing is recorded before the write")
             (is (= [{:from_schema "PUBLIC" :from_table_name "RECORDED" :to_schema "ws_test_schema" :to_table_name "PUBLIC__RECORDED"}]
-                   (t2/select [:model/TableRemapping :from_schema :from_table_name :to_schema :to_table_name] :database_id (mt/id)))
+                   (t2/select [:model/WorkspaceTableRemapping :from_schema :from_table_name :to_schema :to_table_name] :database_id (mt/id)))
                 "the remapping is recorded after the write")
             (is (= :succeeded (t2/select-one-fn :status :model/TransformRun :transform_id (:id @transform))))
             (finally
@@ -692,7 +692,7 @@
                                       (transforms.execute/execute! @transform {:run-method :manual})))))
             (is (= :failed (t2/select-one-fn :status :model/TransformRun :transform_id (:id @transform))))
             (is (= [{:from_schema "PUBLIC" :from_table_name "INDEX_FAILS" :to_schema "ws_test_schema" :to_table_name "PUBLIC__INDEX_FAILS"}]
-                   (t2/select [:model/TableRemapping :from_schema :from_table_name :to_schema :to_table_name] :database_id (mt/id)))
+                   (t2/select [:model/WorkspaceTableRemapping :from_schema :from_table_name :to_schema :to_table_name] :database_id (mt/id)))
                 "the copy was written, so its remapping stays")
             (finally
               (when-let [{transform-id :id} @transform]
@@ -767,9 +767,9 @@
                 (mt/with-temp [:model/Transform transform {:name "t3a stale row" :source {:type :query :query query} :target target}]
                   (try
                     (ws.table-remapping/clear-mappings-for-db! (mt/id))
-                    (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC"
-                                                       :from_table_name "t3a_stale_row"
-                                                       :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__t3a_stale_row"})
+                    (t2/insert! :model/WorkspaceTableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC"
+                                                                :from_table_name "t3a_stale_row"
+                                                                :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__t3a_stale_row"})
                     (is (= 204 (:status (delete (:id transform)))))
                     (is (= [{:schema "ws_old" :name "PUBLIC__t3a_stale_row"}] @drops))
                     (finally
@@ -802,9 +802,9 @@
         (mt/with-temp [:model/Transform transform {:name "t3a leftover row" :source {:type :query :query query} :target target}]
           (try
             (ws.table-remapping/clear-mappings-for-db! (mt/id))
-            (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC"
-                                               :from_table_name "t3a_leftover_row"
-                                               :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__t3a_leftover_row"})
+            (t2/insert! :model/WorkspaceTableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC"
+                                                        :from_table_name "t3a_leftover_row"
+                                                        :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__t3a_leftover_row"})
             (is (false? (ws/workspace-mode?)))
             (with-redefs [driver/drop-transform-target! (fn [_driver _database target]
                                                           (swap! drops conj (select-keys target [:schema :name])))]
@@ -879,7 +879,7 @@
                                                   (mt/user-http-request :crowberto :put 200 (str "database/" (mt/id))
                                                                         {:settings {:database-workspace-schema "ws_sync_race_b"}})))]
                     (run!)))
-                (is (zero? (t2/count :model/TableRemapping :database_id (mt/id)))
+                (is (zero? (t2/count :model/WorkspaceTableRemapping :database_id (mt/id)))
                     "premise: the schema change deleted the remap rows")
                 (is (= #{"PUBLIC"} (table-rows))
                     "no Table row is registered for the workspace copy")

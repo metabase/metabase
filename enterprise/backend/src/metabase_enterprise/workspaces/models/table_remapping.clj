@@ -1,5 +1,5 @@
 (ns metabase-enterprise.workspaces.models.table-remapping
-  "Toucan 2 model for the `table_remapping` table.
+  "Toucan 2 model for the `workspace_table_remapping` table.
 
    `from_db` / `from_schema` / `to_db` / `to_schema` use `\"\"` as a storage
    sentinel for an absent AST level — Postgres/MySQL/H2 treat NULL as
@@ -26,9 +26,9 @@
 
 (set! *warn-on-reflection* true)
 
-(methodical/defmethod t2/table-name :model/TableRemapping [_model] :table_remapping)
+(methodical/defmethod t2/table-name :model/WorkspaceTableRemapping [_model] :workspace_table_remapping)
 
-(doto :model/TableRemapping
+(doto :model/WorkspaceTableRemapping
   (derive :metabase/model)
   (derive :hook/created-at-timestamped?))
 
@@ -51,9 +51,9 @@
           m
           sentinel-columns))
 
-(t2/define-before-insert :model/TableRemapping [row]    (coerce-sentinels true  row))
-(t2/define-before-update :model/TableRemapping [row]    (coerce-sentinels true  row))
-(t2/define-before-select :model/TableRemapping [query]  (update query :kv-args #(coerce-sentinels false %)))
+(t2/define-before-insert :model/WorkspaceTableRemapping [row]    (coerce-sentinels true  row))
+(t2/define-before-update :model/WorkspaceTableRemapping [row]    (coerce-sentinels true  row))
+(t2/define-before-select :model/WorkspaceTableRemapping [query]  (update query :kv-args #(coerce-sentinels false %)))
 
 ;; `:generation` counts invalidations, so a read that raced a write never caches what it read. `:read-at` is the
 ;; `System/nanoTime` of the read, so a cached value expires after [[database-ids-max-age-ns]].
@@ -69,9 +69,9 @@
   (swap! database-ids-cache (fn [{:keys [generation]}] {:generation (inc generation), :database-ids nil, :read-at 0})))
 
 (defn database-ids-with-remappings
-  "The set of Database ids that have a TableRemapping, as this process last read it. Queries the app DB on first use,
-  inside an app-DB transaction, at most once a minute, and after this process commits an insert or a delete or sees
-  the `workspaces-enabled` setting change. Other calls cost no query.
+  "The set of Database ids that have a WorkspaceTableRemapping, as this process last read it. Queries the app DB on
+  first use, inside an app-DB transaction, at most once a minute, and after this process commits an insert or a delete
+  or sees the `workspaces-enabled` setting change. Other calls cost no query.
 
   Inside a transaction it queries and leaves the cache alone: that transaction may have written rows it later rolls
   back, and a rollback runs no hook to drop what it cached.
@@ -105,7 +105,7 @@
     (app-db/do-after-commit invalidate-database-ids!)))
 
 (mu/defn upsert-table-remapping!
-  "Make the TableRemapping of the Database with `database-id` from `from-spec` point at `to-spec`."
+  "Make the WorkspaceTableRemapping of the Database with `database-id` from `from-spec` point at `to-spec`."
   [database-id :- ms/PositiveInt
    from-spec   :- ::ws.db/table-spec
    to-spec     :- ::ws.db/table-spec]
@@ -114,9 +114,9 @@
       (invalidate! [database-id]))))
 
 (mu/defn set-source-database!
-  "Set the source database of the TableRemappings of the Database with `database-id` that were stored without one to
-  `source-database`. One that repeats a TableRemapping stored with it is deleted. A MySQL app DB ignores case in the
-  unique index of the sources, so there one that repeats it in another case is too."
+  "Set the source database of the WorkspaceTableRemappings of the Database with `database-id` that were stored without
+  one to `source-database`. One that repeats a WorkspaceTableRemapping stored with it is deleted. A MySQL app DB
+  ignores case in the unique index of the sources, so there one that repeats it in another case is too."
   [database-id     :- ms/PositiveInt
    source-database :- :string]
   (t2/with-transaction [_conn]
@@ -132,8 +132,8 @@
         (invalidate! [database-id])))))
 
 (mu/defn delete-table-remapping!
-  "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`, returning the number of
-  rows deleted."
+  "Delete the WorkspaceTableRemapping of the Database with `database-id` whose source is `from-spec`, returning the
+  number of rows deleted."
   [database-id :- ms/PositiveInt
    from-spec   :- ::ws.db/table-spec]
   (t2/with-transaction [_conn]
@@ -141,22 +141,22 @@
       (when (pos? <>) (invalidate! [database-id])))))
 
 (mu/defn delete-table-remappings-of-database!
-  "Delete the TableRemappings of the Database with `database-id`, returning the number of rows deleted."
+  "Delete the WorkspaceTableRemappings of the Database with `database-id`, returning the number of rows deleted."
   [database-id :- ms/PositiveInt]
   (t2/with-transaction [_conn]
     (u/prog1 (ws.db/delete-table-remappings-of-database! database-id)
       (when (pos? <>) (invalidate! [database-id])))))
 
 (mu/defn delete-table-remappings-of-databases!
-  "Delete the TableRemappings of the Databases with `database-ids` in one statement, returning the number of rows
-  deleted."
+  "Delete the WorkspaceTableRemappings of the Databases with `database-ids` in one statement, returning the number of
+  rows deleted."
   [database-ids :- [:sequential {:min 1} ms/PositiveInt]]
   (t2/with-transaction [_conn]
     (u/prog1 (ws.db/delete-table-remappings-of-databases! database-ids)
       (when (pos? <>) (invalidate! database-ids)))))
 
 (mu/defn delete-table-remappings-into!
-  "Delete the TableRemappings of the Database with `database-id` whose target is in the `(to-db, to-schema)`
+  "Delete the WorkspaceTableRemappings of the Database with `database-id` whose target is in the `(to-db, to-schema)`
   namespace, returning the number of rows deleted."
   [database-id :- ms/PositiveInt
    to-db       :- :string
@@ -166,7 +166,7 @@
       (when (pos? <>) (invalidate! [database-id])))))
 
 (mu/defn delete-all-table-remappings!
-  "Delete every TableRemapping."
+  "Delete every WorkspaceTableRemapping."
   []
   (t2/with-transaction [_conn]
     (let [database-ids (ws.db/table-remapping-database-ids)]
@@ -175,5 +175,5 @@
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
-(defmethod app-db-copy/spec :model/TableRemapping [_model]
+(defmethod app-db-copy/spec :model/WorkspaceTableRemapping [_model]
   {:skip? false})

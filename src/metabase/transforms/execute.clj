@@ -14,7 +14,7 @@
   "Apply the workspace target-rewrite hook before dispatch. On a workspaced child
   instance for `(:database target)`, the hook rewrites `:db`, `:schema` and `:name` to the
   workspace copy, and the canonical target is stashed as `:workspace-canonical-target`.
-  Nothing is recorded here: the run records the TableRemapping only once its write has
+  Nothing is recorded here: the run records the WorkspaceTableRemapping only once its write has
   returned (see [[transforms-base.u/record-workspace-target-remapping!]]).
   Off-workspace and OSS: no-op pass-through.
 

@@ -1199,8 +1199,8 @@
                           :from_db     "" :from_schema "public"         :from_table_name "birds"
                           :to_db       "" :to_schema   output-namespace :to_table_name   "birds"})
              calls     (atom [])]
-         (t2/insert! :model/TableRemapping [(remapping db1-id (:output_namespace row1))
-                                            (remapping db2-id (:output_namespace row2))])
+         (t2/insert! :model/WorkspaceTableRemapping [(remapping db1-id (:output_namespace row1))
+                                                     (remapping db2-id (:output_namespace row2))])
          (try
            (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
              (is (nil? (remove-database! 204 ws-id db2-id))))
@@ -1216,7 +1216,7 @@
                (is (= (get-in config [:connections db1-name]) (get-in config-after [:connections db1-name])))
                (is (=? {:is_stub true} (get-in config-after [:connections db2-name])))))
            (testing "only the removed database's table remappings are deleted"
-             (is (= [db1-id] (t2/select-fn-vec :database_id :model/TableRemapping
+             (is (= [db1-id] (t2/select-fn-vec :database_id :model/WorkspaceTableRemapping
                                                :database_id [:in [db1-id db2-id]]))))
            (testing "a repeated remove is a 404, and so is a database the workspace never had"
              (is (= "This database is not attached to the workspace." (remove-database! 404 ws-id db2-id)))
@@ -1224,7 +1224,7 @@
              (remove-database! 404 Integer/MAX_VALUE db1-id))
            (is (= [[:destroy db2-id]] @calls))
            (finally
-             (t2/delete! :model/TableRemapping :database_id [:in [db1-id db2-id]]))))))))
+             (t2/delete! :model/WorkspaceTableRemapping :database_id [:in [db1-id db2-id]]))))))))
 
 (deftest remove-last-database-test
   (testing "DELETE /:id/database/:database-id refuses the only database of a workspace"

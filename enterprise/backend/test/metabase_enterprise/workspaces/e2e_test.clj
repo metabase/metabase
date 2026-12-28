@@ -288,7 +288,7 @@
 
 (defmacro ^:private with-committed-app-db-rows
   "Run `body` with the test helpers committing what they write to the app DB, where a top-level `mt/with-temp` would
-  hold it in a rollback-only transaction. A workspace teardown deletes the workspace's TableRemapping rows on a
+  hold it in a rollback-only transaction. A workspace teardown deletes the workspace's WorkspaceTableRemapping rows on a
   connection of its own (see [[provisioning/teardown-workspace-database!]]). On MySQL and MariaDB that delete waits
   for a row that an open transaction inserted, and gives up only when the lock wait times out, after 50 seconds.
 
@@ -546,7 +546,7 @@
                                                  :from_db         (or input-ns-db "")
                                                  :to_db           to-db-stored
                                                  :database_id     (:id ws-db)}]
-                                               (for [r (t2/select :model/TableRemapping :database_id (:id ws-db))]
+                                               (for [r (t2/select :model/WorkspaceTableRemapping :database_id (:id ws-db))]
                                                  (select-keys r [:to_schema :from_schema :from_table_name :from_db :to_db :database_id]))))))
                                     ;; --- Assertion: describe-database stays in main ------
                                     ;; describe-database reads JDBC's TABLE_SCHEM into `:schema`. For MySQL
@@ -582,7 +582,7 @@
                                                                      :db_id  (:id ws-db)
                                                                      :schema tbl-schema
                                                                      :name   output-table-name)
-                                            {:keys [to_table_name]} (t2/select-one :model/TableRemapping
+                                            {:keys [to_table_name]} (t2/select-one :model/WorkspaceTableRemapping
                                                                                    :database_id     (:id ws-db)
                                                                                    :from_table_name output-table-name)]
                                         (is (some? out-table)
@@ -768,7 +768,7 @@
                                 mp        (mt/metadata-provider)
                                 mbql-q    (lib/query mp (lib.metadata/table mp (:id src-table)))]
                             ;; Transform A: MBQL -> writes to canonical (main_schema, t_a).
-                            ;; Hook redirects target to iso.<derived> and records a TableRemapping
+                            ;; Hook redirects target to iso.<derived> and records a WorkspaceTableRemapping
                             ;; for the canonical (main_schema, t_a) pair.
                             (mt/with-temp [:model/Transform transform-a
                                            {:name   (str "transform-a-" run-id)
@@ -781,7 +781,7 @@
                                 (let [{from-db :db from-schema :schema from-table :table}
                                       (ws.table-remapping/spec-for-table
                                        ws-db {:name tgt-a-name :schema main-schema})]
-                                  (is (some? (t2/select-one :model/TableRemapping
+                                  (is (some? (t2/select-one :model/WorkspaceTableRemapping
                                                             :database_id     (:id ws-db)
                                                             :from_db         from-db
                                                             :from_schema     from-schema
@@ -813,7 +813,7 @@
                                     (let [{from-db :db from-schema :schema from-table :table}
                                           (ws.table-remapping/spec-for-table
                                            ws-db {:name tgt-b-name :schema main-schema})
-                                          b-row (t2/select-one :model/TableRemapping
+                                          b-row (t2/select-one :model/WorkspaceTableRemapping
                                                                :database_id     (:id ws-db)
                                                                :from_db         from-db
                                                                :from_schema     from-schema
@@ -846,7 +846,7 @@
   (mt/test-drivers #{:postgres :mysql}
     (with-committed-app-db-rows
       (mt/with-premium-features #{:workspaces :config-text-file}
-        (testing "a transform run that fails at the warehouse leaves the TableRemapping rows as they were"
+        (testing "a transform run that fails at the warehouse leaves the WorkspaceTableRemapping rows as they were"
           (let [admin-driver  driver/*driver*
                 admin-db      (mt/db)
                 admin-details (:details admin-db)
@@ -878,7 +878,7 @@
                               failing-q   (lib/native-query mp (format "SELECT * FROM %s"
                                                                        (qualified-table-sql admin-driver admin-details
                                                                                             main-schema (str "missing_" run-id))))
-                              remap-rows  #(t2/select :model/TableRemapping :database_id (:id ws-db))
+                              remap-rows  #(t2/select :model/WorkspaceTableRemapping :database_id (:id ws-db))
                               run-failed? (fn [transform]
                                             (try (transforms.execute/execute! transform {:run-method :manual})
                                                  false

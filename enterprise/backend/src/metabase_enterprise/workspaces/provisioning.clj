@@ -225,7 +225,7 @@
           (try
             (destroy! provisioner driver db workspace)
             (finally
-              ;; Clear `TableRemapping` rows whose `to_*` matches this workspace's
+              ;; Clear `WorkspaceTableRemapping` rows whose `to_*` matches this workspace's
               ;; iso namespace. Runs in `finally` so a partial warehouse teardown
               ;; (e.g. BQ dataset deleted, SA delete throws) still leaves app-DB
               ;; in a "workspace no longer routes queries" state. Without this,
@@ -334,7 +334,7 @@
   stays. The row is the durable record that warehouse resources may exist — it
   must survive instance crashes and disappear only once the warehouse footprint
   is confirmed gone. On success the WorkspaceDatabase row is DELETED and the
-  app-DB `TableRemapping` rows for the iso namespace are cleared — stale
+  app-DB `WorkspaceTableRemapping` rows for the iso namespace are cleared — stale
   remappings would rewrite queries to a dropped schema and 500 the QP.
 
   Throws on failure. When the destroy itself fails, the row bookkeeping runs
@@ -406,7 +406,7 @@
   `:teardown_failed`. Use it only when the warehouse is gone for good. Its objects
   may remain, so the identifiers are logged at WARN for manual cleanup.
   Rows in any other state are left alone. The failed teardown already cleared the
-  `TableRemapping` rows. Returns nil."
+  `WorkspaceTableRemapping` rows. Returns nil."
   [wsd]
   (with-workspace-database-lock (:id wsd)
     (when-let [wsd (ws.db/workspace-database (:id wsd))]

@@ -331,8 +331,8 @@
           (mt/with-temp [:model/Database {db-id :id db-name :name} {:engine :h2 :details (:details (mt/db))}]
             (workspaces.tu/with-workspace-db! db-id "ws_old"
               (fn []
-                (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC" :from_table_name "VENUES"
-                                                   :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__VENUES"})
+                (t2/insert! :model/WorkspaceTableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC" :from_table_name "VENUES"
+                                                            :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__VENUES"})
                 (let [initialize! (fn [schema]
                                     (advanced-config.file/initialize!
                                      {:version 1
@@ -342,10 +342,10 @@
                                                              :settings {:database-workspace-schema schema}}]}}))]
                   (testing "unchanged schema keeps the rows"
                     (initialize! "ws_old")
-                    (is (= 1 (t2/count :model/TableRemapping :database_id db-id))))
+                    (is (= 1 (t2/count :model/WorkspaceTableRemapping :database_id db-id))))
                   (testing "changed schema deletes them"
                     (initialize! "ws_new")
-                    (is (zero? (t2/count :model/TableRemapping :database_id db-id)))))))))))))
+                    (is (zero? (t2/count :model/WorkspaceTableRemapping :database_id db-id)))))))))))))
 
 (deftest config-file-sets-workspace-schema-under-env-var-test
   (testing "while MB_WORKSPACES_ENABLED is set, config.yml still sets database-workspace-schema"
@@ -408,36 +408,36 @@
                                                         :value_with_aad (encryption/maybe-encrypt
                                                                          json {:aad (mdb.setting/setting-aad "instance-workspace")})})
             (setting/restore-cache!)
-            (t2/insert! :model/TableRemapping row)
+            (t2/insert! :model/WorkspaceTableRemapping row)
             (boot!)
             (is (true? (ws/workspace-mode?)))
             (is (= {:schema "ws_old"} (ws/db-workspace-namespace db-id)))
-            (is (= ["ws_old"] (t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id)))
+            (is (= ["ws_old"] (t2/select-fn-vec :to_schema :model/WorkspaceTableRemapping :database_id db-id)))
             (testing "control: a later boot of the same config keeps a row"
-              (when-not (t2/exists? :model/TableRemapping :database_id db-id)
-                (t2/insert! :model/TableRemapping row))
+              (when-not (t2/exists? :model/WorkspaceTableRemapping :database_id db-id)
+                (t2/insert! :model/WorkspaceTableRemapping row))
               (boot!)
-              (is (= ["ws_old"] (t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id))))
+              (is (= ["ws_old"] (t2/select-fn-vec :to_schema :model/WorkspaceTableRemapping :database_id db-id))))
             (finally
               (t2/delete! (t2/table-name :model/Setting) :key "instance-workspace")
               (setting/restore-cache!)
-              (t2/delete! :model/TableRemapping :database_id db-id))))))))
+              (t2/delete! :model/WorkspaceTableRemapping :database_id db-id))))))))
 
 (deftest boot-names-the-source-database-that-the-config-file-sets-test
   (testing "remappings stored without their source database get the one that the config file names at this boot"
     (mt/with-premium-features #{:config-text-file :workspaces}
       (mt/with-temp [:model/Database {db-id :id db-name :name} {:engine :mysql :details {}}]
-        (t2/insert! :model/TableRemapping {:database_id   db-id
-                                           :from_table_name "t"
-                                           :to_db         "ws"
-                                           :to_table_name "__t"})
+        (t2/insert! :model/WorkspaceTableRemapping {:database_id   db-id
+                                                    :from_table_name "t"
+                                                    :to_db         "ws"
+                                                    :to_table_name "__t"})
         (with-redefs-fn {#'advanced-config.file/config-from-disk
                          (constantly {:version 1
                                       :config  {:databases [{:name    db-name
                                                              :engine  "mysql"
                                                              :details {:host "localhost" :dbname "appdata"}}]}})}
           advanced-config.file/boot-initialize!)
-        (is (= ["appdata"] (t2/select-fn-vec :from_db :model/TableRemapping :database_id db-id)))))))
+        (is (= ["appdata"] (t2/select-fn-vec :from_db :model/WorkspaceTableRemapping :database_id db-id)))))))
 
 (deftest config-with-conflicting-schemas-is-refused-test
   (testing "a config whose databases[].settings and :workspace section name different schemas for one database is
@@ -457,16 +457,16 @@
                                       :workspace {:name      "W"
                                                   :databases {(keyword db-name) {:input_schemas ["PUBLIC"]
                                                                                  :output        {:schema "ws_l"}}}}}})]
-              (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC"
-                                                 :from_table_name "VENUES"
-                                                 :to_db "" :to_schema "ws_l" :to_table_name "PUBLIC__VENUES"})
+              (t2/insert! :model/WorkspaceTableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC"
+                                                          :from_table_name "VENUES"
+                                                          :to_db "" :to_schema "ws_l" :to_table_name "PUBLIC__VENUES"})
               (is (thrown-with-msg? ExceptionInfo #"two workspace schemas"
                                     (advanced-config.file/initialize! (config "ws_s"))))
-              (is (= ["ws_l"] (t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id)))
+              (is (= ["ws_l"] (t2/select-fn-vec :to_schema :model/WorkspaceTableRemapping :database_id db-id)))
               (is (= "ws_l" (get-in (t2/select-one :model/Database :id db-id) [:settings :database-workspace-schema])))
               (testing "control: a config whose two forms agree loads and keeps the row"
                 (is (= :ok (advanced-config.file/initialize! (config " ws_l "))))
-                (is (= ["ws_l"] (t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id)))))))))))
+                (is (= ["ws_l"] (t2/select-fn-vec :to_schema :model/WorkspaceTableRemapping :database_id db-id)))))))))))
 
 (deftest databases-settings-without-the-schema-keep-remappings-at-boot-test
   (testing "a config whose :workspace section names a database's schema, and whose databases[].settings for it has no
@@ -486,10 +486,10 @@
                                       :workspace {:name      "W"
                                                   :databases {(keyword db-name) {:input_schemas ["PUBLIC"]
                                                                                  :output        {:schema "ws_l"}}}}}})
-                  rows   #(t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id)]
-              (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC"
-                                                 :from_table_name "VENUES"
-                                                 :to_db "" :to_schema "ws_l" :to_table_name "PUBLIC__VENUES"})
+                  rows   #(t2/select-fn-vec :to_schema :model/WorkspaceTableRemapping :database_id db-id)]
+              (t2/insert! :model/WorkspaceTableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC"
+                                                          :from_table_name "VENUES"
+                                                          :to_db "" :to_schema "ws_l" :to_table_name "PUBLIC__VENUES"})
               (testing "control: settings that name the same schema keep the row"
                 (is (= :ok (advanced-config.file/initialize! (config {:database-workspace-schema "ws_l"}))))
                 (is (= ["ws_l"] (rows))))

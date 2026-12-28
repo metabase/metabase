@@ -481,7 +481,6 @@
     :model/StoredResultUse
     :model/SupportAccessGrantLog
     :model/TableIndex
-    :model/TableRemapping
     :model/TableUserSettings
     :model/TaskHistory
     :model/TaskRun
@@ -506,7 +505,8 @@
     :model/UserParameterValue
     :model/ViewLog
     :model/Workspace
-    :model/WorkspaceDatabase})
+    :model/WorkspaceDatabase
+    :model/WorkspaceTableRemapping})
 
 (deftest tracked-models-test
   (let [models (set (spec-test-util/load-models!))]

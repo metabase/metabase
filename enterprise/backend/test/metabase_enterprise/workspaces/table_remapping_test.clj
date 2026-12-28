@@ -174,14 +174,14 @@
                    (is (= "ws_alice" (:schema to-spec)))
                    (is (= "dbo__orders" (:name to-spec))
                        "table is renamed via remapped-table-name to avoid cross-schema collisions"))
-                 (testing "TableRemapping row stores both slots, source-side too"
+                 (testing "WorkspaceTableRemapping row stores both slots, source-side too"
                    (is (= {{:db "AnalyticsDB" :schema "dbo"      :table "orders"}
                            {:db "AnalyticsDB" :schema "ws_alice" :table "dbo__orders"}}
                           (ws.table-remapping/all-mappings-for-db (mt/id)))
                        "from_db and to_db are both AnalyticsDB (Database.details on :sqlserver)")))))))))))
 
 (deftest workspace-remap-schema+name-redirects-sync-fetch-test
-  (testing "sync's fetch-metadata hook returns [to-schema to-table-name] when a TableRemapping exists"
+  (testing "sync's fetch-metadata hook returns [to-schema to-table-name] when a WorkspaceTableRemapping exists"
     (let [db-id (mt/id)]
       (clean-db-fixture!
        db-id
@@ -221,7 +221,7 @@
 
 (defn- sync-fields-statement-count!
   "The number of app-DB statements of a Fields sync, the lower of two, over a fresh H2 warehouse of `n` Tables whose
-  Database has one TableRemapping row."
+  Database has one WorkspaceTableRemapping row."
   [n]
   (let [warehouse (str "ws_remap_sync_fields_" n)
         details   {:db (str "mem:" warehouse ";DB_CLOSE_DELAY=-1")}
@@ -557,7 +557,7 @@
 
 ;;; --------------------------- Pre-sync ordering: to-side has no :model/Table yet -------------------------------
 ;;;
-;;; A `TableRemapping` row can be inserted before sync has run on the workspace's destination schema, so the
+;;; A `WorkspaceTableRemapping` row can be inserted before sync has run on the workspace's destination schema, so the
 ;;; `(to_schema, to_table_name)` pair has no corresponding `:model/Table` row in the app DB yet. Every code path
 ;;; that consumes the remapping must operate on the schema/table strings alone — none should require a hydrated
 ;;; `:model/Table` for the to-side. These tests pin that contract so a future change that adds `:model/Table`
@@ -613,7 +613,7 @@
 ;; ----------------------------- spec-for-table -----------------------------
 ;;
 ;; Per-driver hierarchy resolution. Verifies the {db, schema, table} shape we'd
-;; persist in `:model/TableRemapping` rows for a given (database, table) pair.
+;; persist in `:model/WorkspaceTableRemapping` rows for a given (database, table) pair.
 
 (deftest ^:parallel spec-for-table-h2-test
   (testing "H2 (default test driver) populates :schema only"
@@ -737,7 +737,7 @@
 
 ;; ----------------------------- Cache invalidation hooks -----------------------------
 ;;
-;; Inserting or deleting a TableRemapping must invalidate the QP results cache for the
+;; Inserting or deleting a WorkspaceTableRemapping must invalidate the QP results cache for the
 ;; affected database. Otherwise a query cached *before* a remap was registered would
 ;; silently return canonical-table results forever — Phase 2's SQL rewriter never runs
 ;; on cache hits, so a stale entry leaks production data into the workspace.
@@ -765,7 +765,7 @@
       (t2/delete! :model/CacheConfig :model "database" :model_id db-id))))
 
 (deftest cache-invalidation-on-insert-test
-  (testing "inserting a TableRemapping bumps cache_config.invalidated_at for the database"
+  (testing "inserting a WorkspaceTableRemapping bumps cache_config.invalidated_at for the database"
     (clean-db-fixture!
      (mt/id)
      (fn []
@@ -782,7 +782,7 @@
                  "invalidated_at was bumped past its previous value"))))))))
 
 (deftest cache-invalidation-on-delete-test
-  (testing "deleting a TableRemapping bumps cache_config.invalidated_at for the database"
+  (testing "deleting a WorkspaceTableRemapping bumps cache_config.invalidated_at for the database"
     (clean-db-fixture!
      (mt/id)
      (fn []
