@@ -224,7 +224,7 @@ describe("draft actions", () => {
   });
 
   describe("commitDraft", () => {
-    it("leaves a range with an empty end to the adapter", () => {
+    it("commits a range with an empty end", () => {
       const { editor } = setup(SUBTOTAL, BETWEEN);
       type(editor, "10");
       press(editor, "Enter");
@@ -234,7 +234,7 @@ describe("draft actions", () => {
       ]);
     });
 
-    it("leaves a range with an empty start to the adapter", () => {
+    it("commits a range with an empty start", () => {
       const { editor, read } = setup(SUBTOTAL, BETWEEN);
       press(editor, ",");
       type(editor, "20");

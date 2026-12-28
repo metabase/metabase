@@ -177,7 +177,7 @@ export const isCaseSensitive = (
 ) =>
   PARTIAL_OPERATORS.includes(operator) && options["case-sensitive"] !== false;
 
-// "between 10 and" (an empty end) means ">= 10", as in the number filter picker
+// a range with one empty end is one-sided ("between 10 and" is ">= 10"), as in the number filter picker
 const toOneSidedRange = (key: string, values: readonly string[]) => {
   const [start = "", end = ""] = values;
   if (key !== "between") {
