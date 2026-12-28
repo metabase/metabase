@@ -15,8 +15,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.advanced-config.file.workspace :as advanced-config.file.workspace]
+   [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
    [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.driver :as driver]
    [metabase.sql-tools.core :as sql-tools]
@@ -170,8 +170,8 @@
           (rewrite-and-parse
            :mysql
            "SELECT `admin_assert`.`assert_id` FROM `admin_assert`"
-           {(ws.table-remapping/prune-no-level {:db "" :schema "" :table "admin_assert"})
-            (ws.table-remapping/prune-no-level {:db "" :schema "ws_alice" :table "admin_assert"})})]
+           {(table-remapping.sql/prune-no-level {:db "" :schema "" :table "admin_assert"})
+            (table-remapping.sql/prune-no-level {:db "" :schema "ws_alice" :table "admin_assert"})})]
       (is (contains? tables {:schema "ws_alice" :table "admin_assert"})
           (str "expected workspace-qualified ref in parsed tables; got: " tables
                "\n  rewritten SQL: " rewritten))
@@ -184,8 +184,8 @@
           (rewrite-and-parse
            :clickhouse
            "SELECT `db_c6633c128ed24e74`.`pa_events`.`tag` FROM `db_c6633c128ed24e74`.`pa_events`"
-           {(ws.table-remapping/prune-no-level {:db "" :schema "db_c6633c128ed24e74" :table "pa_events"})
-            (ws.table-remapping/prune-no-level {:db "" :schema "ws_alice" :table "pa_events"})})]
+           {(table-remapping.sql/prune-no-level {:db "" :schema "db_c6633c128ed24e74" :table "pa_events"})
+            (table-remapping.sql/prune-no-level {:db "" :schema "ws_alice" :table "pa_events"})})]
       (is (contains? tables {:schema "ws_alice" :table "pa_events"})
           (str "expected workspace db-as-schema ref in parsed tables; got: " tables
                "\n  rewritten SQL: " rewritten))
@@ -205,8 +205,10 @@
           (rewrite-and-parse
            :bigquery-cloud-sdk
            "SELECT `bigquery-public-data.census_bureau_usa.population_by_zip_2010`.`geo_id` FROM `bigquery-public-data.census_bureau_usa.population_by_zip_2010`"
-           {(ws.table-remapping/prune-no-level {:db "bigquery-public-data" :schema "census_bureau_usa" :table "population_by_zip_2010"})
-            (ws.table-remapping/prune-no-level {:db "ws-project" :schema "ws_alice" :table "population_by_zip_2010"})})]
+           {(table-remapping.sql/prune-no-level
+             {:db "bigquery-public-data" :schema "census_bureau_usa" :table "population_by_zip_2010"})
+            (table-remapping.sql/prune-no-level
+             {:db "ws-project" :schema "ws_alice" :table "population_by_zip_2010"})})]
       ;; parsed table refs (no :db slot from the parser) -- confirms dataset+table swapped:
       (is (contains? tables {:schema "ws_alice" :table "population_by_zip_2010"})
           (str "expected workspace dataset+table in parsed refs; got: " tables
@@ -316,8 +318,8 @@
                         to-spec    (merge from-spec ws-ns)
                         {:keys [tables rewritten]} (rewrite-and-parse
                                                     driver canonical-sql
-                                                    {(ws.table-remapping/prune-no-level from-spec)
-                                                     (ws.table-remapping/prune-no-level to-spec)})]
+                                                    {(table-remapping.sql/prune-no-level from-spec)
+                                                     (table-remapping.sql/prune-no-level to-spec)})]
                     (testing "db-workspace-namespace matches the fixture's expanded :output"
                       (is (= expected-output ws-ns)
                           "db-workspace-namespace must return the loader's expanded :output map"))

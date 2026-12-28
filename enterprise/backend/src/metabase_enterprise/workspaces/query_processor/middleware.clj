@@ -62,6 +62,7 @@
      - Phase 2: ~150ms per query when remappings exist (SQLGlot via GraalPy roundtrip).
        Amortized against query execution time, which is usually >150ms anyway."
   (:require
+   [metabase-enterprise.table-remapping.core :as table-remapping]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
@@ -108,11 +109,6 @@
       results)))
 
 ;;; ------------------------------------------------- Helpers --------------------------------------------------
-;;;
-;;; SQL-rewrite primitives (`rewrite-sql`, `build-table-replacements`,
-;;; `table-spec->sqlglot-key`) live in [[metabase-enterprise.workspaces.table-remapping]]
-;;; alongside the `::table-spec` shape they consume. The native-transform exec hook
-;;; needs the same primitives outside this QP middleware path.
 
 (defn- install-remapped-metadata-provider!
   "Override `:db`, `:schema`, and `:name` on table metadata in the CachedMetadataProvider
@@ -186,7 +182,7 @@
    complete SQL, replaces production schema/table refs with workspace equivalents, re-emits."
   [driver compiled-map replacements]
   (let [sql       (:query compiled-map)
-        rewritten (ws.table-remapping/rewrite-sql driver sql replacements)]
+        rewritten (table-remapping/rewrite-sql driver sql replacements)]
     (assoc compiled-map :query rewritten)))
 
 (defn- rewrite-stages
@@ -204,7 +200,7 @@
           (cond-> stage
             (and (= :mbql.stage/native (:lib/type stage))
                  (string? (:native stage)))
-            (update :native #(ws.table-remapping/rewrite-sql driver % replacements))
+            (update :native #(table-remapping/rewrite-sql driver % replacements))
 
             (seq (:joins stage))
             (update :joins
@@ -303,7 +299,7 @@
         (if (empty? remappings)
           (qp query rff)
           (let [driver  driver/*driver*
-                tables  (ws.table-remapping/table-replacements driver (ws.db/database database) remappings)
+                tables  (table-remapping/table-replacements driver (ws.db/database database) remappings)
                 rewrite #(rewrite-compiled-map driver % tables)
                 query   (cond-> query
                           ;; Stage `:native` is the source of truth for native-origin
