@@ -940,9 +940,10 @@
                              [[:v.semantic_rank :semantic_rank]
                               [:v.semantic_distance :semantic_distance]
                               [:t.keyword_rank :keyword_rank]])
+                    ;; No limit here: the join has no score to order by yet, so a limit would drop rows at random.
+                    ;; The scored query around it orders by score and applies the limit.
                     :from [[:vector_results :v]]
-                    :full-join [[:text_results :t] [:= :v.id :t.id]]
-                    :limit (semantic-settings/semantic-search-results-limit)}]
+                    :full-join [[:text_results :t] [:= :v.id :t.id]]}]
     full-query))
 
 (defn- scored-search-query
