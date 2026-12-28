@@ -1762,16 +1762,18 @@
 
 (defn- matching-aggregation-index
   "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear.
-  Prefers an equal aggregation, then one that differs only in a join to fill in, then one whose `temporal-unit` the
-  clause leaves out."
+  Prefers an equal aggregation, then one whose join `joins-fit?` allows, then one whose `temporal-unit` the clause
+  leaves out."
   [joins-fit? aggs clause]
   (let [target     (without-bookkeeping clause)
         candidates (map-indexed (fn [i agg] [i (without-bookkeeping agg)]) aggs)
-        matches    (some (fn [fits?]
-                           (not-empty (filter #(fits? target (second %)) candidates)))
-                         [=
-                          (partial repeats-aggregation? joins-fit? false)
-                          (partial repeats-aggregation? joins-fit? true)])]
+        fitting    (fn [fits?] (not-empty (filter #(fits? target (second %)) candidates)))
+        matches    (or (fitting =)
+                       (fitting (partial repeats-aggregation? joins-fit? false))
+                       ;; An aggregation that differs only in its join may turn out to be the one repeated, so the
+                       ;; clause may mean what it says about the unit.
+                       (when-not (fitting (partial repeats-aggregation? (constantly true) false))
+                         (fitting (partial repeats-aggregation? joins-fit? true))))]
     ;; Equal aggregations have equal values, so any of them will do.
     (when (= 1 (count (distinct (map second matches))))
       (ffirst matches))))

@@ -1959,9 +1959,9 @@
             (doseq [column [["Sample" "PUBLIC" "ORDERS" "DATA" "created"] 42]]
               (is (nil? (sorted-by [["distinct" {} ["field" (merge joined month) column]]]
                                    ["distinct" {} ["field" {} column]]))))))
-        (testing "prefers the same copy of a self-joined table to an aggregation without a unit"
-          (is (= 1 (sorted-by [(distinct-opts "ORDERS" {}) (distinct-opts "ORDERS" (merge joined month))]
-                              (distinct-opts "ORDERS" joined)))))
+        (testing "stays inline when an aggregation without a unit differs only in its join"
+          (is (nil? (sorted-by [(distinct-opts "ORDERS" {}) (distinct-opts "ORDERS" (merge joined month))]
+                               (distinct-opts "ORDERS" joined)))))
         (testing "matches when only the sort names the join to another table"
           (is (= 0 (sorted-by [(distinct-opts "PRODUCTS" month)] (distinct-opts "PRODUCTS" via-product)))))
         (testing "matches when it aggregates an expression"
@@ -2066,7 +2066,33 @@
         (is (= 0 (sorted-by mp-dated-products nil [(distinct-of 203 via-month)] (distinct-of 203 {}))))
         (is (= 0 (sorted-by mp-dated-products nil
                             [(distinct-of 203 (via "PRODUCT_ID")) (distinct-of 203 month)]
-                            (distinct-of 203 {}))))))))
+                            (distinct-of 203 {}))))
+        (testing "and is not tied to a monthly aggregation when the other one names its foreign key by id"
+          (is (= :inline (sorted-by mp-dated-products nil
+                                    [(distinct-of 203 {"source-field" 101}) (distinct-of 203 month)]
+                                    (distinct-of 203 {})))))))))
+
+(deftest ^:parallel repair-inline-sort-through-joined-foreign-key-test
+  (testing "a sort repeats the aggregation without a unit once the foreign key of the joined table is filled in"
+    (let [field   (fn [opts] ["field" opts ["Sample" "PUBLIC" "CATEGORIES" "NAME"]])
+          via-p   {"source-field" ["Sample" "PUBLIC" "PRODUCTS" "CATEGORY_ID"], "source-field-join-alias" "P"}
+          query   {"lib/type" "mbql/query"
+                   "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                                "joins"        [{"alias"      "P"
+                                                 "stages"     [{"lib/type"     "mbql.stage/mbql"
+                                                                "source-table" ["Sample" "PUBLIC" "PRODUCTS"]}]
+                                                 "conditions" [["=" {}
+                                                                ["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]
+                                                                ["field" {"join-alias" "P"}
+                                                                 ["Sample" "PUBLIC" "PRODUCTS" "ID"]]]]}]
+                                "aggregation"  [["distinct" {} (field via-p)]
+                                                ["distinct" {} (field {"temporal-unit" "month"})]]
+                                "breakout"     [["field" {} ["Sample" "PUBLIC" "ORDERS" "ID"]]]
+                                "order-by"     [["desc" {} ["distinct" {} (field {})]]]}]}
+          stage   (get-in (repair/repair mp-via-join query) ["stages" 0])]
+      (is (= ["aggregation" {} (get-in stage ["aggregation" 0 1 "lib/uuid"])]
+             (get-in stage ["order-by" 0 2]))))))
 
 (deftest ^:parallel rewrite-order-by-compares-literal-types-test
   (testing "aggregations that compare a field with the same string, read as another type, are told apart"
