@@ -25,7 +25,7 @@
    [:display_name ms/NonBlankString]
    [:bundle_url   ms/NonBlankString]
    [:bundle_hash  ms/NonBlankString]
-   ;; present to match the shape of `/api/ee/custom-viz-plugin/list`, but never disclosed to a guest
+   ;; the frontend reads the same fields for every plugin, but a guest has no session to fetch an icon with
    [:icon         :nil]
    [:warnings     [:= []]]])
 
@@ -117,8 +117,7 @@
                (str "/api/ee/custom-viz-plugin/guest/" token)))
 
 (api.macros/defendpoint :get "/:token/:id/bundle" :- :any
-  "The JS bundle of a plugin used by the question or dashboard signed in `token`, as plain text, the way GitHub serves
-  raw files. It is not `application/javascript`, and `nosniff` stops a browser from guessing it is, so that no page can
+  "The JS bundle of a plugin used by the question or dashboard signed in `token`, as plain text, so that no page can
   load this URL as a script."
   [{:keys [token id]} :- [:map {:closed true}
                           [:token embedding.jwt/EncodedToken]

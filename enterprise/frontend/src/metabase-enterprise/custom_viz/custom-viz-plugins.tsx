@@ -64,8 +64,8 @@ const failedPluginHashes = new Map<
   CustomVizPluginRuntime["bundle_hash"]
 >();
 
-// Monotonic per-plugin load counters for latest-wins ordering of overlapping
-// loads: dev reloads, or guest embeds whose lists name different bundles.
+// Overlapping loads of one plugin can finish out of order, and the latest one
+// must win.
 const loadStartedSeqByPluginId = new Map<CustomVizPluginId, number>();
 const loadAppliedSeqByPluginId = new Map<CustomVizPluginId, number>();
 
@@ -199,7 +199,8 @@ export function useAutoLoadCustomVizPlugin(
   const { sandboxMode = "hosted" } = options;
   const { token } = useEmbeddingEntityContext();
   const { plugins, isError, disabled } = useCustomVizPlugins({
-    // A guest embed that shows no custom visualization must not request the list.
+    // Guest tokens don't share a list, so each embed on a page would add a
+    // request, even one with no custom visualization to show.
     enabled: !token || isCustomVizDisplay(display),
   });
   const [sendToast] = useToast();
@@ -268,18 +269,14 @@ export function useAutoLoadCustomVizPlugin(
 
   const needsCustomViz = isCustomVizDisplay(display);
 
-  /**
-   * Short-circuit if custom-viz plugins are disabled (public links and static
-   * embeds), or if the list can't be loaded.
-   */
+  // No plugin list will arrive, so waiting for it would show the spinner
+  // forever.
   if (disabled || (isError && !plugins)) {
     return { loading: false };
   }
 
-  // Plugin list loaded but no matching plugin found. For a signed-in user the
-  // custom viz was disabled or removed, so drop the cached registration and
-  // questions using this display fall back to the default visualization on
-  // subsequent renders, even within the same SPA session.
+  // A custom visualization stays registered after an admin disables or removes
+  // it, so it would keep drawing until the page is reloaded.
   if (
     needsCustomViz &&
     plugins &&
@@ -297,10 +294,8 @@ export function useAutoLoadCustomVizPlugin(
     ? plugins?.find((p) => getCustomPluginIdentifier(p) === display)
     : undefined;
 
-  // A plugin is "ready" when we've either loaded its bundle or recorded a
-  // failure for the current bundle hash. Failed plugins resolve to
-  // loading: false so the visualization registry falls back to the default
-  // instead of spinning forever.
+  // A failed plugin counts as ready too, so that the default visualization
+  // shows instead of an endless spinner.
   const isReady = (() => {
     if (!matchedPlugin) {
       return false;
