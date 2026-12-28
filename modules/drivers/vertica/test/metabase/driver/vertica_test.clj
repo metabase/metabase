@@ -6,6 +6,7 @@
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.test :as mt]
@@ -108,3 +109,21 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel datetime-of-string-literal-test
+  (mt/test-driver :vertica
+    (testing "`datetime` takes a string literal with a `T` between the date and the time"
+      (let [mp    (mt/metadata-provider)
+            query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+        (are [literal expected] (= expected
+                                   (-> query
+                                       (lib/expression "parsed" (lib/datetime-add (lib/datetime literal) 1 :minute))
+                                       (lib/limit 1)
+                                       mt/process-query
+                                       mt/rows
+                                       first
+                                       last))
+          "2018-02-28T10:30:00" "2018-02-28T10:31:00Z"
+          "2018-02-28T10:30"    "2018-02-28T10:31:00Z"
+          "2018-02-28 10:30:00" "2018-02-28T10:31:00Z"
+          "2018-02-28"          "2018-02-28T00:01:00Z")))))

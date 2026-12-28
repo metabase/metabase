@@ -351,7 +351,21 @@
                                  :starburst
                                  (sql.qp/add-interval-honeysql-form :starburst next-day -1 unit)))
           :second "DATE_ADD('second', -1, CAST(DATE_ADD('day', 1, DATE(\"created_at\")) AS timestamp))"
-          :month  "DATE_ADD('month', -1, DATE_ADD('day', 1, DATE(\"created_at\")))")))))
+          :month  "DATE_ADD('month', -1, DATE_ADD('day', 1, DATE(\"created_at\")))"))))
+  (testing "a column of an earlier stage can be a DATE, whatever its effective type"
+    (are [effective-type unit expected] (= [expected]
+                                           (sql.qp/format-honeysql
+                                            :starburst
+                                            (sql.qp/add-interval-honeysql-form
+                                             :starburst
+                                             (h2x/with-type-info :period {:effective-type effective-type})
+                                             -1
+                                             unit)))
+      :type/Date               :second "DATE_ADD('second', -1, CAST(\"period\" AS timestamp))"
+      :type/DateTime           :second "DATE_ADD('second', -1, CAST(\"period\" AS timestamp(9)))"
+      :type/DateTimeWithTZ     :hour   "DATE_ADD('hour', -1, CAST(\"period\" AS timestamp(9) with time zone))"
+      :type/DateTimeWithTZ     :day    "DATE_ADD('day', -1, \"period\")"
+      :type/Time               :second "DATE_ADD('second', -1, \"period\")")))
 
 (defn prepared-statements-helper
   [prepared-optimized]

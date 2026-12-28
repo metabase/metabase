@@ -134,13 +134,26 @@
 
 (sql/register-fn! ::mod #'format-mod)
 
+(defn- date->timestamp
+  "`hsql-form` as a timestamp when it is a `date`, or could be one. A column of an earlier stage doesn't have its
+  database type any more, and is a `date` when that stage bucketed it by day, whatever its effective type."
+  [hsql-form]
+  (let [database-type  (h2x/database-type hsql-form)
+        effective-type (h2x/effective-type hsql-form)]
+    (cond
+      (h2x/is-of-type? hsql-form "date")           (h2x/->timestamp hsql-form)
+      database-type                                hsql-form
+      (isa? effective-type :type/Date)             (h2x/->timestamp hsql-form)
+      ;; The precision is that of the values Java has. The default one, milliseconds, would round a timestamp.
+      (isa? effective-type :type/DateTimeWithTZ)   (h2x/cast "timestamp(9) with time zone" hsql-form)
+      (isa? effective-type :type/DateTime)         (h2x/cast "timestamp(9)" hsql-form)
+      :else                                        hsql-form)))
+
 (defmethod sql.qp/add-interval-honeysql-form :starburst
   [_ hsql-form amount unit]
   (let [;; `date_add()` can't add a part of a day to a `date`.
         hsql-form (cond-> hsql-form
-                    (and (h2x/is-of-type? hsql-form "date")
-                         (contains? #{:millisecond :second :minute :hour} unit))
-                    h2x/->timestamp)
+                    (contains? #{:millisecond :second :minute :hour} unit) date->timestamp)
         type-info (h2x/type-info hsql-form)
         out-form  [:date_add (h2x/literal unit) [:inline amount] hsql-form]]
     (if (some? type-info)

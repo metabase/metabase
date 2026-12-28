@@ -47,6 +47,7 @@
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
+   [metabase.lib.cte :as lib.cte]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
@@ -130,15 +131,30 @@
                                  returned-columns)]
       (assoc stage ::desired-alias->escaped escaped-aliases))))
 
+(defn- naming-stage
+  "The stage that names the columns `query-like` returns: its last one, or for a set operation, that of its first
+  branch."
+  [query-like]
+  (if-let [branch (first (get-in query-like [:set-operation :branches]))]
+    (recur branch)
+    (last (:stages query-like))))
+
+(defn- source-stage
+  "The stage whose columns the stage at `stage-path` reads: the one before it, or that of the CTE it reads. nil when it
+  reads neither."
+  [query stage-path]
+  (if-let [previous-stage-path (lib.walk/previous-path stage-path)]
+    (get-in query previous-stage-path)
+    (when-let [cte-uuid (:source-cte (get-in query stage-path))]
+      (naming-stage (:query (lib.cte/find-cte query cte-uuid))))))
+
 (defn- escaped-source-alias [query stage-path join-alias source-column-alias]
   (or (if join-alias
         (when-let [join (m/find-first #(= (:alias %) join-alias)
                                       (:joins (get-in query stage-path)))]
           (let [join-last-stage (last (:stages join))]
             (get-in join-last-stage [::desired-alias->escaped source-column-alias])))
-        (when-let [previous-stage-path (lib.walk/previous-path stage-path)]
-          (let [previous-stage (get-in query previous-stage-path)]
-            (get-in previous-stage [::desired-alias->escaped source-column-alias]))))
+        (get-in (source-stage query stage-path) [::desired-alias->escaped source-column-alias]))
       source-column-alias))
 
 (defn- escaped-desired-alias
