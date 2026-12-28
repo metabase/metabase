@@ -11,6 +11,7 @@
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
+   [metabase-enterprise.remote-sync.table-remapping :as table-remapping]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
@@ -455,6 +456,34 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (remote-sync-worktree/delete-remote-sync-worktrees! [(:id (api/write-check (remote-sync.db/worktree-by-id id)))])
   (analytics/track-event! :snowplow/simple_event {:event "remote_sync_worktree_deleted" :target_id id})
+  api/generic-204-no-content)
+
+(api.macros/defendpoint :get "/table-remapping" :- [:sequential ::remote-sync.schema/table-remapping.listed]
+  "The table remappings of the worktree the request works in, none in the main app. Runs of transforms write to the
+  replacement of a remapped table, and the content of the worktree refers to it."
+  []
+  (api/check-superuser)
+  (let [remappings (t2/hydrate (remote-sync.db/table-remappings) :creator)
+        tables     (remote-sync.db/stored-tables (into [] (mapcat (juxt :from_table_id :to_table_id)) remappings))]
+    (for [{:keys [from_table_id to_table_id creator] :as remapping} remappings
+          :let [original    (tables from_table_id)
+                replacement (tables to_table_id)]]
+      {:id              (:id remapping)
+       :database_id     (:db_id original)
+       :from_schema     (:schema original)
+       :from_table_name (:name original)
+       :to_schema       (:schema replacement)
+       :to_table_name   (:name replacement)
+       :creator         (present-user creator)
+       :created_at      (:created_at remapping)})))
+
+(api.macros/defendpoint :delete "/table-remapping/:id" :- ::api/generic-204-no-content
+  "Delete the table remapping with `id` of the worktree the request works in. The content of the worktree refers to the
+  original table again, and the replacement stays in the warehouse. Returns a 409 while a transform or remote sync runs
+  in the worktree."
+  [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (table-remapping/delete-replacement! (api/check-404 (remote-sync.db/table-remapping id)))
   api/generic-204-no-content)
 
 (api.macros/defendpoint :put "/checkout" :- ::api/generic-204-no-content

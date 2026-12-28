@@ -277,6 +277,36 @@
   (t2/delete! :model/RemoteSyncTableRemapping :id remapping-id)
   nil)
 
+(mu/defn table-remapping :- [:maybe (ms/InstanceOf :model/RemoteSyncTableRemapping)]
+  "The RemoteSyncTableRemapping of the current worktree with `remapping-id`, or nil."
+  [remapping-id :- ms/PositiveInt]
+  (t2/select-one :model/RemoteSyncTableRemapping :id remapping-id))
+
+(mu/defn table-remappings :- [:sequential (ms/InstanceOf :model/RemoteSyncTableRemapping)]
+  "The RemoteSyncTableRemappings of the current worktree, by id."
+  []
+  (t2/select :model/RemoteSyncTableRemapping {:order-by [[:id :asc]]}))
+
+(mu/defn stored-tables :- [:map-of ::lib.schema.id/table (ms/InstanceOf :model/Table)]
+  "The Tables with `table-ids` as they are stored, by id."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/with-default-worktree-scope
+    (mdb/select-batched-map #(t2/select-pk->fn identity :model/Table :id [:in %]) table-ids)))
+
+(mu/defn active-transform-run-exists? :- :boolean
+  "Whether a transform is running in the current worktree."
+  []
+  (t2/exists? :model/TransformRun :is_active true))
+
+(mu/defn forget-target-table! :- :nil
+  "Clear what the last runs of the Transforms that wrote to the Table with `table-id` stored on them, as if they had
+  never run, with a statement that publishes no event."
+  [table-id :- ::lib.schema.id/table]
+  (t2/update! (t2/table-name :model/Transform)
+              {:target_table_id table-id}
+              {:target_table_id nil, :last_checkpoint_value nil})
+  nil)
+
 (mu/defn replacement-table :- [:maybe ::warehouse-schema.schema/table]
   "The stored Table that replaces the Table with `original-id` in the current worktree, or nil."
   [original-id :- ::lib.schema.id/table]

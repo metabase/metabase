@@ -298,6 +298,49 @@
              (mdb/with-default-worktree-scope
                (is (= table-id (t2/select-one-fn :table_id :model/Card :id main-card)))))))))))
 
+(deftest ^:synchronized delete-replacement-test
+  (do-with-original!
+   (fn [original]
+     (let [remapping    #(t2/select-one :model/RemoteSyncTableRemapping)
+           price-id     #(:id ((stored-fields %) ["price"]))
+           replacement  (table-remapping/ensure-replacement! original)
+           new-table-id (:id replacement)]
+       (mt/with-temp [:model/Field {extra-id :id} {:table_id new-table-id :name "extra" :base_type :type/Integer}]
+         (let [mp    (lib-be/application-database-metadata-provider (:db_id original))
+               query (lib/query mp (lib.metadata/table mp new-table-id))
+               over  #(lib/filter query (lib/= (lib.metadata/field mp %) 1))]
+           (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (over (price-id new-table-id))}
+                          :model/Card      {extra-card :id}   {:dataset_query (over extra-id)}
+                          :model/Transform {transform-id :id} {:source {:type :query :query (lib/native-query mp "SELECT 1")}
+                                                               :target {:type "table" :database (:db_id original) :schema "public" :name "orders"}}]
+             (t2/update! :model/Transform :id transform-id {:target_table_id new-table-id :last_checkpoint_value "7"})
+             (t2/insert! :model/TableUserSettings {:table_id new-table-id :description "Ours" :description_set true})
+             (testing "is refused while a transform runs, or remote sync"
+               (let [status #(try (table-remapping/delete-replacement! (remapping)) nil
+                                  (catch clojure.lang.ExceptionInfo e (:status-code (ex-data e))))]
+                 (mt/with-temp [:model/TransformRun _ {:transform_id transform-id :status :started :is_active true :run_method :manual}]
+                   (is (= 409 (status))))
+                 (mt/with-dynamic-fn-redefs [remote-sync.task/current-task (constantly {:id 1})]
+                   (is (= 409 (status))))
+                 (is (some? (remapping)))))
+             (table-remapping/delete-replacement! (remapping))
+             (is (nil? (remapping)))
+             (testing "the content refers to the original again"
+               (is (= {card-id (:id original), extra-card (:id original)}
+                      (t2/select-pk->fn :table_id :model/Card :id [:in [card-id extra-card]])))
+               (is (= #{(price-id (:id original))}
+                      (lib/all-field-ids (t2/select-one-fn :dataset_query :model/Card :id card-id))))
+               (is (= {(:id original) "Ours"} (t2/select-fn->fn :table_id :description :model/TableUserSettings))))
+             (testing "a column that only the replacement has becomes an inactive field of the original"
+               (is (=? {:id     (first (lib/all-field-ids (t2/select-one-fn :dataset_query :model/Card :id extra-card)))
+                        :active false}
+                       ((stored-fields (:id original)) ["extra"]))))
+             (testing "the transform is as if it had never run"
+               (is (=? {:target_table_id nil :last_checkpoint_value nil} (t2/select-one :model/Transform :id transform-id))))
+             (testing "the worktree has both tables under their own names"
+               (is (= {(:id original) "orders", new-table-id (:name replacement)}
+                      (t2/select-pk->fn :name :model/Table :id [:in [(:id original) new-table-id]])))))))))))
+
 (deftest ^:synchronized ensure-replacement-keeps-nothing-on-failure-test
   (do-with-original!
    (fn [original]

@@ -3,6 +3,7 @@
   {:clj-kondo/config '{:lint-as {metabase-enterprise.remote-sync.table-remapping-runs-test/with-worktree! clojure.core/let}}}
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.table-remapping :as table-remapping]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.sql.util :as sql.u]
@@ -143,7 +144,12 @@
               ;; as if 10 rows had been added since
               (t2/update! :model/Transform :id transform-id {:last_checkpoint_value "90"})
               (run-transform! {:id transform-id})
-              (is (= 110 (count (rows target)))))))))))
+              (is (= 110 (count (rows target))))
+              (testing "after its remapping is deleted, the transform writes every row again"
+                (table-remapping/delete-replacement! (t2/select-one :model/RemoteSyncTableRemapping))
+                (is (= [] (replacements)))
+                (run-transform! {:id transform-id})
+                (is (= 100 (count (rows target))))))))))))
 
 (deftest dag-run-in-worktree-test
   (testing "a run with its dependents follows the ids that the first run replaces"

@@ -4947,6 +4947,7 @@
                     :model/TableUserSettings
                     :model/Timeline
                     :model/Transform
+                    :model/TransformRun
                     :model/User}
    :model-exports #{:model/RemoteSyncTask}}
 

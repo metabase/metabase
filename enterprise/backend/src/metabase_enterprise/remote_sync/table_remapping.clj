@@ -232,3 +232,18 @@
           (remote-sync.tasks/do-between-tasks
            #(or (remote-sync.db/replacement-table (:id original))
                 (create-replacement! original schema)))))))
+
+(mu/defn delete-replacement! :- :nil
+  "Delete `remapping`, one of the current worktree, and make the content of the worktree refer to the original Table
+  again. The replacement stays in the warehouse. Throws a 409 while a transform runs in the worktree."
+  [{remapping-id :id, replacement-id :to_table_id} :- ::remote-sync.schema/table-remapping]
+  (remote-sync.tasks/do-between-tasks
+   (fn []
+     (when (remote-sync.db/active-transform-run-exists?)
+       (throw (ex-info (tru "A transform is running. Try again when it has finished.") {:status-code 409})))
+     (replace-ids!
+      replacement-id
+      (fn []
+        (remote-sync-table-remapping/delete-remote-sync-table-remapping! remapping-id)
+        (remote-sync.db/forget-target-table! replacement-id)
+        nil)))))

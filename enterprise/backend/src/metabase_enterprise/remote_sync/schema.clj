@@ -268,3 +268,16 @@
    [:creator_id    [:maybe ::lib.schema.id/user]]
    [:created_at    ms/TemporalInstant]
    [:updated_at    ms/TemporalInstant]])
+
+(mr/def ::table-remapping.listed
+  "A RemoteSyncTableRemapping as the API lists it: with the stored schemas and names of its Tables, and the user who
+  created it, nil when not known."
+  [:map {:closed true}
+   [:id              ms/PositiveInt]
+   [:database_id     ::lib.schema.id/database]
+   [:from_schema     [:maybe :string]]
+   [:from_table_name :string]
+   [:to_schema       :string]
+   [:to_table_name   :string]
+   [:creator         [:maybe ::worktree-user]]
+   [:created_at      ms/TemporalInstant]])
