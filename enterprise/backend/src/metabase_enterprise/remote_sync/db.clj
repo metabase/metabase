@@ -10,6 +10,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
@@ -250,3 +251,21 @@
   [user-id     :- ms/PositiveInt
    worktree-id :- ms/PositiveInt]
   (t2/insert! :model/RemoteSyncWorktreeUser {:user_id user-id :worktree_id worktree-id}))
+
+(mr/def ::table-ref
+  "The Database, schema and name of a warehouse table."
+  [:map {:closed true}
+   [:database_id ::lib.schema.id/database]
+   [:schema      :string]
+   [:name        :string]])
+
+(mu/defn table-remapping-of-original :- [:maybe ::remote-sync.schema/table-remapping]
+  "The RemoteSyncTableRemapping of the current worktree whose original is the table that the ref names, or nil."
+  [{database-id :database_id, :keys [schema], table-name :name} :- ::table-ref]
+  (t2/select-one :model/RemoteSyncTableRemapping
+                 :database_id database-id, :from_schema schema, :from_table_name table-name))
+
+(mu/defn database :- (ms/InstanceOf :model/Database)
+  "The Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select-one :model/Database :id database-id))

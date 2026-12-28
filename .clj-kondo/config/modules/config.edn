@@ -4929,6 +4929,7 @@
                     :model/CustomVizPlugin
                     :model/Dashboard
                     :model/DataApp
+                    :model/Database
                     :model/Document
                     :model/FieldUserSettings
                     :model/Glossary
