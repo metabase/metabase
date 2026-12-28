@@ -1756,6 +1756,9 @@
       (mt/with-dynamic-fn-redefs [query-execution/execute-page! (fn [& _] (swap! runs inc))]
         (let [result (fresh-run! {:query (orders-count-query), :chart (assoc line-chart :chart_type "pie")})]
           (is (=? {:error {:class :recoverable, :code ::fit/incompatible-chart-type}} result))
+          (testing "and the next step does not send the model to a tool that returns no rows"
+            (is (str/ends-with? (:output result)
+                                "\nTo keep this chart type, use a query that returns the columns it needs.")))
           (is (empty? (:data-parts result)))
           (is (zero? @runs)))))))
 
