@@ -52,7 +52,6 @@
   construct-notebook-query-tool]
  [tools.shared
   with-required-show-chart
-  without-new-query
   without-show-chart]
  [tools.run-query
   run-query-tool

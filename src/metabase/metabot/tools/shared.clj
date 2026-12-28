@@ -34,12 +34,6 @@
   [tool]
   (update-args-schema tool #(mut/dissoc % :show_chart)))
 
-(defn without-new-query
-  "Returns the tool definition `tool` with `query` and its `chart` left out of its `:schema`, so the model is not told
-   about them. For `run_query` in a turn without the notebook query builder, where it builds no new query."
-  [tool]
-  (update-args-schema tool #(-> % (mut/dissoc :query) (mut/dissoc :chart))))
-
 (defn with-required-show-chart
   "Returns the tool definition `tool` with `show_chart` required and non-null in its `:schema`, so the model decides
    for each query it builds whether the user sees it. Only what the model is told changes: a call is still checked

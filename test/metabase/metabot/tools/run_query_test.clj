@@ -1787,11 +1787,7 @@
       (is (=? {:type       "object"
                :required   [:chart_type :title :description]
                :properties {:chart_type {:type "string", :enum shared/chart-types}}}
-              (get-in (self.schema/tool-function entry) [:parameters :properties :chart]))))
-    (testing "without the notebook builder, run_query declares neither `query` nor `chart`"
-      (is (= #{:query_id :row_limit}
-             (set (keys (get-in (self.schema/tool-function (shared/without-new-query entry))
-                                [:parameters :properties]))))))))
+              (get-in (self.schema/tool-function entry) [:parameters :properties :chart]))))))
 
 (deftest fresh-query-keeps-repairs-test
   (testing "a new query keeps the names of the repairs that its build made, for the agent_used_tool event"
