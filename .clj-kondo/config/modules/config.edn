@@ -5177,6 +5177,12 @@
            util}
    :model-imports #{:model/AuthIdentity :model/Session :model/User}}
 
+  enterprise/table-remapping
+  {:team "Data Apps"
+   :api  #{metabase-enterprise.table-remapping.sql}
+   :uses #{app-db driver lib.schema query-processor sql-tools util}
+   :model-imports #{:model/Table}}
+
   enterprise/tenants
   {:team "Embedding"
    :codeowners true
@@ -5306,12 +5312,12 @@
            request
            sample-data
            settings
-           sql-tools
            transforms
            util
            warehouses
            warehouses.secrets
-           workspaces}
+           workspaces
+           enterprise/table-remapping}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
                     :model/Table

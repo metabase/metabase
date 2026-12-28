@@ -77,15 +77,6 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-fn-set :schema :model/Table :db_id database-id :active true))
 
-(mu/defn active-table-names-in-schema
-  "The set of those of `table-names` that name an active Table of the Database with `database-id` in `schema`."
-  [database-id :- ::lib.schema.id/database
-   schema      :- :string
-   table-names :- [:sequential :string]]
-  (set (app-db/select-batched-set #(t2/select-fn-set :name :model/Table
-                                                     :db_id database-id :schema schema :active true :name [:in %])
-                                  table-names)))
-
 (mu/defn sample-database-exists?
   "Whether the sample Database exists."
   []
