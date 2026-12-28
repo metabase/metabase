@@ -83,7 +83,7 @@
    - `:transform` — same details as `:write-data` (transforms write, so `:write-data-details`
      are taken into account when configured), but resolved through a separate connection pool
      whose c3p0 leak-detector tolerates transform-length runtimes. Set by
-     [[with-transform-connection]] from the transform runner.
+     [[with-transform-connection]], which transform runs use.
 
    Bind via [[with-write-connection]], [[with-admin-connection]], or [[with-transform-connection]],
    not directly."
@@ -134,7 +134,6 @@
 (defn do-with-transform-connection
   "Functional core of [[with-transform-connection]]."
   [thunk]
-  (check-default-worktree)
   (binding [*connection-type* :transform]
     (thunk)))
 
@@ -144,7 +143,10 @@
    Connection details resolve the same as `:write-data` (transforms write, so
    `:write-data-details` are taken into account when configured), but queries are routed
    through a separate connection pool keyed on `:transform` so the pool can carry its own
-   c3p0 properties. See [[*connection-type*]] for the rationale."
+   c3p0 properties. See [[*connection-type*]] for the rationale.
+
+   Unlike [[with-write-connection]], it is allowed in every remote sync worktree, so the caller must make sure of
+   what it writes there."
   [& body]
   `(do-with-transform-connection (fn [] ~@body)))
 

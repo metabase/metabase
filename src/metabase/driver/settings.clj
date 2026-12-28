@@ -273,7 +273,7 @@
   "Kill data-warehouse connections that have been checked out but not returned to the pool after this many seconds.
   Acts as a leak-detector safety net — per-query timeouts are enforced separately via `Statement.setQueryTimeout`.
   Defaults to the current `*query-timeout-ms*` in seconds, which is `MB_DB_QUERY_TIMEOUT_MINUTES` outside transforms
-  and `MB_TRANSFORM_TIMEOUT` inside [[metabase.driver.connection/with-transform-connection]] — so the transform pool
+  and `MB_TRANSFORM_TIMEOUT` inside a transform run, which binds it — so the transform pool
   (a separate c3p0 pool keyed on `:transform`) gets a leak-detector tuned to transform-length runtimes without
   weakening the leak-detector on the default pool used by ad-hoc queries."
   :visibility :internal

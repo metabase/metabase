@@ -1,10 +1,12 @@
 (ns metabase.transforms.execute
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.indexes.models.table-index :as table-index]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.interface :as transforms.i]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]))
 
@@ -43,7 +45,9 @@
   Executes synchronously, but the start is observable: once the run row is booked in the database,
   `:on-start` is called with the transform run id and `:start-promise` (if any) is delivered
   `[:started run-id]`. A throw before that point delivers the throwable to the promise instead, so
-  callers awaiting the start never hang."
+  callers awaiting the start never hang.
+
+  Throws a 400 outside the default worktree."
   ([transform :- ::transforms.schema/transform]
    (execute! transform nil))
   ([transform :- ::transforms.schema/transform
@@ -55,6 +59,7 @@
                                   (when on-start
                                     (on-start run-id)))})]
      (try
+       (mdb/check-default-worktree (tru "Transforms can only run in the default worktree."))
        ;; the executors log their own failures at ERROR; this one happens before any executor runs
        (transforms.i/execute! (try (resolve-target transform)
                                    (catch Throwable t

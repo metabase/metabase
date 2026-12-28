@@ -1,7 +1,11 @@
 (ns ^:mb/driver-tests metabase.driver.bigquery-cloud-sdk.common-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver.bigquery-cloud-sdk.common :as bigquery.common]
+   [metabase.driver.util :as driver.u]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt])
   (:import
    (com.google.auth.oauth2 AccessToken #_ExternalAccountCredentials GoogleCredentials)))
@@ -85,3 +89,16 @@
       (is (= "data" (bigquery.common/get-billing-project-id {:project-id "data"}))))
     (testing "blank values count as unset"
       (is (= "data" (bigquery.common/get-billing-project-id {:project-id "data", :billing-project-id ""}))))))
+
+(deftest populate-project-id-from-credentials-in-worktree-test
+  (when config/ee-available?
+    (testing "a worktree can find the project of a Database that has details of its own for writes"
+      (mt/with-temp [:model/Database {database-id :id} {:engine             :bigquery-cloud-sdk
+                                                        :details            {:billing-project-id "billing"}
+                                                        :write_data_details {:billing-project-id "billing"}}]
+        (worktree.tu/with-worktree [worktree-id]
+          ;; write details are used only with this feature
+          (mt/with-additional-premium-features #{:writable-connection}
+            (mdb/with-worktree-scope worktree-id
+              (is (= "billing" (bigquery.common/populate-project-id-from-credentials!
+                                (driver.u/lib-database database-id)))))))))))

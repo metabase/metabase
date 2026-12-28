@@ -777,9 +777,9 @@
             (testing "transform is queried and not run"
               (is (mi/can-query? (t2/hydrate transform :can_query)))
               (is (false? (:can_run (t2/hydrate transform :can_run)))))
-            (testing "run that reaches executor is refused"
+            (testing "a run is refused before it reaches an executor"
               (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                    #"Databases can only be written to in the default worktree"
+                                    #"Transforms can only run in the default worktree"
                                     (transforms.core/execute! transform {:run-method :manual}))))))))))
 
 (mt/when-ee-evailable

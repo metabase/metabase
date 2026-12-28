@@ -254,6 +254,20 @@
                           e))
           (throw e))))))
 
+(defn do-with-run-connection
+  "Functional core of [[with-run-connection]]."
+  [thunk]
+  (let [transform-timeout-ms (u/minutes->ms (transforms.settings/transform-timeout))]
+    (binding [driver.settings/*query-timeout-ms*   transform-timeout-ms
+              ;; a statement that the query timeout allows must not be cut off by a shorter network timeout
+              driver.settings/*network-timeout-ms* (max driver.settings/*network-timeout-ms* transform-timeout-ms)]
+      (driver.conn/with-transform-connection (thunk)))))
+
+(defmacro with-run-connection
+  "Runs `body`, all the statements of a transform run, on a transform connection with the timeout of transforms."
+  [& body]
+  `(do-with-run-connection (fn [] ~@body)))
+
 (mu/defn run-cancelable-transform! :- ::transforms-base.schema/execute-base-result
   "Execute a transform with cancellation support and proper error handling.
 
@@ -298,9 +312,10 @@
                                        (and reliable-row-count? rows-available)
                                        (assoc :transform/rows-available rows-available))))
           (let [ret (driver.conn/with-transform-connection
-                      ;; Route through the `:transform` JDBC pool, whose `unreturnedConnectionTimeout` will be set
-                      ;; from the `*query-timeout-ms*` binding below at pool-creation time. This keeps the default
-                      ;; pool's leak-detector at `MB_DB_QUERY_TIMEOUT_MINUTES` for all non-transform traffic.
+                      ;; Route through the `:transform` JDBC pool, whose `unreturnedConnectionTimeout` is set from
+                      ;; `*query-timeout-ms*` at pool-creation time: from the binding of [[with-run-connection]]
+                      ;; in a run, else from the one below. This keeps the default pool's leak-detector at
+                      ;; `MB_DB_QUERY_TIMEOUT_MINUTES` for all non-transform traffic.
                       (binding [qp.pipeline/*canceled-chan*          cancel-chan
                                 driver.settings/*query-timeout-ms*   transform-timeout-ms
                                 ;; Match the query timeout so a single slow socket read (or a driver that waits for

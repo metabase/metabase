@@ -6,7 +6,6 @@
    [metabase-enterprise.transforms-python.python-runner :as python-runner]
    [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
-   [metabase.driver.connection :as driver.conn]
    [metabase.driver.util :as driver.u]
    [metabase.tracing.core :as tracing]
    [metabase.transforms-base.interface :as transforms-base.i]
@@ -116,7 +115,7 @@
                                                                                                                     :parent-run parent-run)]
       (when on-start (on-start run-id))
       (with-open [_ (open-python-message-update-future! run-id message-log)]
-        (driver.conn/with-write-connection
+        (transforms.u/with-run-connection
           (let [target-type (keyword (:type target))]
             (tracing/with-span :tasks "task.transform.python"
               {:transform/id                   transform-id

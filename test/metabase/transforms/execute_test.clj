@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -618,3 +619,29 @@
                   (run-and-wait! t))
                 (is (zero? (analyzed-column-count (:name target)))
                     "a freshly materialized table has no planner stats until something analyzes it")))))))))
+
+(deftest transform-run-takes-no-write-connection-test
+  (testing "a query transform run takes no write connection, which a remote sync worktree refuses"
+    (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
+      (mt/dataset transforms-dataset/transforms-test
+        (let [schema            (t2/select-one-fn :schema :model/Table :id (mt/id :transforms_products))
+              source-name       (t2/select-one-fn :name :model/Table :id (mt/id :transforms_products))
+              write-connections (atom 0)]
+          (with-transform-cleanup! [target {:type "table" :schema schema :name "plain_products"}]
+            (mt/with-temp [:model/Transform transform {:name   "copy"
+                                                       :source {:type :query :query (make-query source-name)}
+                                                       :target target}]
+              ;; the redefinition ends before the cleanup, which drops the target table on a write connection
+              (mt/with-dynamic-fn-redefs [driver.conn/do-with-write-connection
+                                          (let [do-with-write-connection
+                                                (mt/original-fn #'driver.conn/do-with-write-connection)]
+                                            (fn [thunk]
+                                              (swap! write-connections inc)
+                                              (do-with-write-connection thunk)))]
+                (transforms.execute/execute! transform {:run-method :manual})
+                (transforms.tu/wait-for-table (:name target) 10000))
+              (testing "the run succeeded, so its statements were made"
+                (is (= :succeeded
+                       (t2/select-one-fn :status :model/TransformRun :transform_id (:id transform)))))
+              (testing "no statement of the run entered a write connection"
+                (is (zero? @write-connections))))))))))

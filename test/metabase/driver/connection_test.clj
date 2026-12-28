@@ -321,15 +321,15 @@
            (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "write-data"})))))))))
 
-(deftest write-connections-only-in-default-worktree-test
+(deftest write-connections-in-worktree-test
   (when config/ee-available?
     (worktree.tu/with-worktree [worktree-id]
       (testing "default worktree writes"
         (is (= :written (driver.conn/with-write-connection :written)))
         (is (= :written (driver.conn/with-transform-connection :written))))
       (mdb/with-worktree-scope worktree-id
-        (testing "worktree is refused write and transform connections"
+        (testing "worktree is refused write connections"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                                (driver.conn/with-write-connection :written)))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                                (driver.conn/with-transform-connection :written))))))))
+                                (driver.conn/with-write-connection :written))))
+        (testing "worktree is allowed transform connections"
+          (is (= :written (driver.conn/with-transform-connection :written))))))))
