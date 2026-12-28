@@ -1,6 +1,7 @@
 (ns metabase-enterprise.serialization.load-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.settings]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
    [metabase-enterprise.serialization.v2.load :as serdes.load]
    [metabase-enterprise.workspaces.settings]
@@ -45,9 +46,10 @@
               (is (= "After" (setting/get :site-name))))))))))
 
 (deftest import-never-sets-protected-settings-test
-  ;; a new mail server would get the stored password, and turning workspaces off can delete table remappings
-  (testing "an archive can't change the mail server or workspaces"
-    (doseq [setting-key (concat [:smtp-override-enabled :workspaces-enabled]
+  ;; a new mail server or Git repository would get the stored credential, and turning workspaces off can delete table
+  ;; remappings
+  (testing "an archive can't change the mail server, the Git repository or workspaces"
+    (doseq [setting-key (concat [:git-sync-url :smtp-override-enabled :workspaces-enabled]
                                 (keys channel.settings/smtp-setting-keys)
                                 (keys channel.settings/smtp-override-setting-keys))]
       (is (some? (setting/unexportable-reason setting-key))

@@ -1784,7 +1784,8 @@
 (deftest exportable-settings-test
   (letfn [(exported-keys [] (into #{} (map :key) (setting/exportable-settings)))]
     (mt/with-temp-env-var-value! [mb-site-name nil]
-      (is (contains? (exported-keys) :site-name)))
+      (is (contains? (exported-keys) :site-name))
+      (is (not (contains? (exported-keys) :exported-setting))))
     (testing "a setting whose value an environment variable sets is left out"
       (mt/with-temp-env-var-value! [mb-site-name "Env Name"]
         (is (not (contains? (exported-keys) :site-name)))))))
