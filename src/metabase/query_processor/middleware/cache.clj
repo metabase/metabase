@@ -1,8 +1,9 @@
 (ns metabase.query-processor.middleware.cache
   "Middleware that returns cached results for queries when applicable.
 
-  If query caching is enabled, cache strategy has been passed and it's not a `{:type :nocache}`, THEN cached results
-  will be returned for Cards if available or stored if applicable. For all other queries, caching is skipped.
+  If query caching is enabled, a cache strategy other than `{:type :nocache}` has been passed, and the query does not
+  run in a remote sync worktree other than the default one, then cached results are returned for Cards if available or
+  stored if applicable. For all other queries, caching is skipped.
 
   The default backend is `db`, which uses the application database; this value can be changed by setting the env var
   `MB_QP_CACHE_BACKEND`. Refer to [[metabase.query-processor.middleware.cache-backend.interface]] for more details
@@ -13,6 +14,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
    [metabase.cache.core :as cache]
    [metabase.config.core :as config]
@@ -413,10 +415,12 @@
         query processor pipeline, the ad-hoc permissions-checking middleware isn't applied for cached results.
         (The various `/api/card/` endpoints that make use of caching do `can-read?` checks for the Card *before*
         running the query, satisfying this requirement.)
-     *  The result *rows* of the query must be less than `query-caching-max-kb` when serialized (before compression)."
+     *  The result *rows* of the query must be less than `query-caching-max-kb` when serialized (before compression).
+     *  The query must not run in a remote sync worktree other than the default one, where it can read other tables
+        than in the main app, which shares the cache."
   [qp :- ::qp.schema/qp]
   (fn maybe-return-cached-results* [query rff]
-    (let [cacheable? (is-cacheable? query)]
+    (let [cacheable? (and (is-cacheable? query) (not (mdb/non-default-worktree?)))]
       (log/tracef "Query is %scacheable: %s" (if-not cacheable? "not " "") (get-cache-eligibility-description query))
       (if cacheable?
         (tracing/with-span :qp "qp.cache" {:cache/eligible true}

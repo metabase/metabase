@@ -1,3 +1,4 @@
+import bisect
 import json
 import logging
 import re
@@ -648,10 +649,8 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
     Replace schema, table, and column names in a SQL query.
 
-    SECURITY NOTE: Replacement values are injected into the SQL AST without sanitization.
-    This is safe because the only caller (workspaces/execute.clj) passes system-generated
-    values: isolation schema names (mb__isolation_<slug>_<id>) and table names from
-    database metadata. User input never flows into replacement values.
+    SECURITY NOTE: Replacement values are injected into the SQL AST without validation. Callers must check any value
+    that a user can choose.
 
     Args:
         sql: SQL query string
@@ -803,6 +802,12 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     return "; ".join(rewritten) if rewritten else sql
 
 
+def _given_offset(split_offset, added):
+    """The offset in SQL of the character at `split_offset` of the same SQL after `_split_quoted_paths` added a
+    backtick at each offset of `added`, which are offsets in the split SQL, ascending."""
+    return split_offset - bisect.bisect_left(added, split_offset)
+
+
 class _NotLocated(Exception):
     """A name `swap_tables` cannot find exactly in the text it was given."""
 
@@ -813,15 +818,54 @@ def _original_offset(split_offset, inserts):
     return split_offset - sum(1 for k, at in enumerate(inserts) if at + k < split_offset)
 
 
-def _located(identifier, sql, tokens_by_start, inserts):
+def _split_quoted_paths(sql, dialect):
+    """`(split, added)`: `sql` for BigQuery with each `` `dataset.table` `` written as `` `dataset`.`table` ``, and the
+    offsets in `split` of the backticks this added, ascending. SQLGlot reads both forms as one table, and records where
+    each part is only for the second. A name after AS is an alias, and stays as written. For any other dialect, `sql`
+    and no offsets."""
+    if dialect != "bigquery" or "`" not in sql:
+        return sql, []
+    tokens = sqlglot.tokenize(sql, read=dialect)
+    parts, added, last = [], [], 0
+    for previous, token in zip([None, *tokens], tokens):
+        if (
+            token.token_type != sqlglot.TokenType.IDENTIFIER
+            or "." not in token.text
+            or not all(token.text.split("."))
+            or sql[token.start + 1 : token.end] != token.text
+            or (previous is not None and previous.token_type == sqlglot.TokenType.ALIAS)
+        ):
+            continue
+        for dot in (match.start() + token.start + 1 for match in re.finditer(r"\.", token.text)):
+            # The backticks around this dot come after those already added.
+            added.extend((dot + len(added), dot + len(added) + 2))
+            parts.extend((sql[last:dot], "`.`"))
+            last = dot + 1
+    parts.append(sql[last:])
+    return "".join(parts), added
+
+
+def _located(identifier, sql, tokens_by_start, inserts, previous=None):
     """`(start, end)` of the text of `identifier` in `sql`, `end` exclusive. Raises `_NotLocated` unless the parser
-    recorded where it read `identifier` and `sql` holds one token there with the identifier's name."""
+    recorded where it read `identifier` and `sql` holds one token there with the identifier's name, or, for a
+    BigQuery name such as `my-project`, several tokens that spell it. `previous` is the span of the name part before
+    `identifier`."""
     meta = identifier.meta if isinstance(identifier, exp.Identifier) else {}
     if "start" not in meta or "end" not in meta:
         raise _NotLocated()
     start = _original_offset(meta["start"], inserts)
     end = _original_offset(meta["end"], inserts)
+    if previous is not None and start == previous[0]:
+        # The tokenizer reads the `1.` of BigQuery's `my-project-1.dataset` as a number, and the parser then gives the
+        # dataset the place of the project.
+        start = previous[1] + 1
+        token = tokens_by_start.get(start)
+        if token is None or token.text != identifier.this:
+            raise _NotLocated()
+        return (start, token.end + 1)
     token = tokens_by_start.get(start)
+    if token is not None and "-" in identifier.this and sql.startswith(identifier.this, start):
+        return (start, start + len(identifier.this))
     if token is None or token.end != end or token.text != identifier.this:
         raise _NotLocated()
     return (start, end + 1)
@@ -834,7 +878,10 @@ def _located_parts(node, args, sql, tokens_by_start, inserts):
     """`(start, end)` of each name part that `node` holds under `args`, in the order of `args`. Raises `_NotLocated`
     unless each is located (see `_located`), they follow one another in `sql`, and only a dot and whitespace stand
     between two of them."""
-    spans = [_located(node.args[arg], sql, tokens_by_start, inserts) for arg in args if node.args.get(arg) is not None]
+    spans = []
+    for arg in args:
+        if node.args.get(arg) is not None:
+            spans.append(_located(node.args[arg], sql, tokens_by_start, inserts, spans[-1] if spans else None))
     for (_, previous_end), (next_start, _) in zip(spans, spans[1:]):
         if next_start < previous_end or not _DOT_BETWEEN_NAME_PARTS.fullmatch(sql, previous_end, next_start):
             raise _NotLocated()
@@ -968,13 +1015,13 @@ _LOWER_FOLDING_DIALECTS = frozenset({"postgres", "redshift"})
 
 def _table_alias(identifier, written, dialect):
     """The alias that names what the table name `identifier` names, written in the SQL as `written`: `written`, or,
-    when `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
-    unquoted name to."""
+    when `identifier` is an unquoted word that `dialect` reserves, or an unquoted BigQuery name with a dash, which only
+    a table's own name may have, the word quoted, in the case the database folds an unquoted name to."""
     if identifier.quoted:
         return written
     name = identifier.this
     folded = name.lower() if dialect in _LOWER_FOLDING_DIALECTS else name
-    reserved = name.lower() in _RESERVED_WORDS.get(dialect, ())
+    reserved = "-" in name or name.lower() in _RESERVED_WORDS.get(dialect, ())
     # The generator also quotes a word its own dialect reserves.
     alias = exp.Identifier(this=folded, quoted=reserved).sql(dialect=dialect)
     return written if alias == folded else alias
@@ -982,8 +1029,8 @@ def _table_alias(identifier, written, dialect):
 
 def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
-    `sql` with each table reference that `replace_names` would replace under the `tables` of `replacements_json`
-    written as its replacement, and every other character as given.
+    `sql` with each table reference that `replace_names` would replace under the `tables` and `unquoted_case` of
+    `replacements_json` written as its replacement, and every other character as given.
 
     Returns JSON: `{"sql": ...}`, or `{"reason": ..., "reason_detail": ...}` when a reference cannot be replaced in
     the text. Nothing in `sql` is reconstructed from the parsed tree: the tree only says where each name is.
@@ -1016,6 +1063,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
     A renamed name there becomes the replacement's name, as a column qualifier does.
 
+    A BigQuery name in one pair of backticks, `` `dataset.orders` ``, is replaced as `` `dataset`.`orders` `` is.
+
     Reasons:
       - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
         position for one of the reference's name parts, the text at that position is not that name, something other
@@ -1033,6 +1082,10 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         raise ValueError("swap_tables replaces tables only")
     table_map = _table_map(replacements)
     aliasing = replacements.get("alias?", True)
+    unquoted_case = replacements.get("unquoted_case")
+    # Every offset below is one in the split SQL, until the edits are applied to the SQL as given.
+    given = sql
+    sql, added = _split_quoted_paths(sql, dialect)
     inserts = _placeholder_cast_offsets(sql, dialect)
     tokens = list(sqlglot.tokenize(sql, read=dialect))
     tokens_by_start = {token.start: token for token in tokens}
@@ -1049,7 +1102,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         replaced = []
         for table in table_references(ast, dialect):
             replacement = _find_table_replacement(
-                table_map, table.catalog or None, table.db, table.name, _quoted_parts(table, "this")
+                table_map, table.catalog or None, table.db, table.name, _quoted_parts(table, "this"), unquoted_case
             )
             if replacement:
                 replaced.append((table, replacement))
@@ -1106,7 +1159,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             name = column.table.lower()
             if column.db:
                 replacement = _find_table_replacement(
-                    table_map, column.catalog or None, column.db, column.table, _quoted_parts(column, "table")
+                    table_map, column.catalog or None, column.db, column.table, _quoted_parts(column, "table"),
+                    unquoted_case
                 )
                 if not replacement:
                     continue
@@ -1127,12 +1181,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
                 edits.append((spans[0][0], name_end, _swapped_name(column, "table", replacement, dialect)))
             else:
                 # The reference took the table's name as its alias, and an alias has no schema.
-                written = sql[name_start:name_end]
-                alias = _table_alias(column.args["table"], written, dialect)
-                if alias == written:
-                    edits.append((spans[0][0], name_start, ""))
-                else:
-                    edits.append((spans[0][0], name_end, alias))
+                alias = _table_alias(column.args["table"], sql[name_start:name_end], dialect)
+                edits.append((spans[0][0], name_end, alias))
         # A lock target names a table as its query's FROM shows it. A renamed table has no alias there.
         for lock in ast.find_all(exp.Lock):
             for target in lock.expressions:
@@ -1152,11 +1202,12 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     edits.sort()
     parts, last = [], 0
     for start, end, text in edits:
-        if start < last:
+        # An edit from or to an added backtick would take a part of a name in one pair of backticks.
+        if start < last or start in added or end - 1 in added:
             return _swap_refusal("reference-not-located", None)
-        parts.extend((sql[last:start], text))
+        parts.extend((given[_given_offset(last, added):_given_offset(start, added)], text))
         last = end
-    parts.append(sql[last:])
+    parts.append(given[_given_offset(last, added):])
     return json.dumps({"sql": "".join(parts)})
 
 

@@ -444,16 +444,61 @@
   (- split-offset
      (count (filter true? (map-indexed (fn [k at] (< (+ (long at) (long k)) split-offset)) inserts)))))
 
+(defn- split-quoted-paths
+  "`[split added]`: `sql` for BigQuery with each `` `dataset.table` `` written as `` `dataset`.`table` ``, and the
+  offsets in `split` of the backticks this added, ascending. The parser reads both forms as one table, and records
+  where each part is only for the second. A name after AS is an alias, and stays as written. For any other dialect,
+  `sql` and no offsets. Port of `_split_quoted_paths`."
+  [^String sql dialect]
+  (if-not (and (= dialect "bigquery") (str/includes? sql "`"))
+    [sql []]
+    (let [tokens (ast/tokenize sql dialect)
+          dots   (vec (for [[[previous-type] [token-type text start end]] (map vector (cons nil tokens) tokens)
+                            :when (and (= "IDENTIFIER" token-type)
+                                       (str/includes? text ".")
+                                       (every? seq (str/split text #"\." -1))
+                                       (= text (subs sql (inc start) (dec end)))
+                                       (not= "ALIAS" previous-type))
+                            [i c] (map-indexed vector text)
+                            :when (= \. c)]
+                        (+ start 1 i)))
+          sb     (StringBuilder. sql)]
+      ;; Right to left, so the earlier offsets stay valid.
+      (doseq [dot (rseq dots)]
+        (.replace sb (int dot) (int (inc dot)) "`.`"))
+      [(str sb) (into [] (comp (map-indexed (fn [i dot] [(+ dot (* 2 i)) (+ dot (* 2 i) 2)])) cat) dots)])))
+
+(defn- given-offset
+  "The offset in SQL of the character at `split-offset` of the same SQL after [[split-quoted-paths]] added a backtick
+  at each offset of `added`. Port of `_given_offset`."
+  [split-offset added]
+  (- split-offset (count (take-while #(< % split-offset) added))))
+
 (defn- located
-  "`[start end]` of the text of `identifier` in the SQL whose tokens are `token-spans`, `end` exclusive. Nil unless
-  the parser recorded where it read `identifier` and the SQL holds one token there with the identifier's name.
-  Port of `_located`."
-  [identifier token-spans inserts]
+  "`[start end]` of the text of `identifier` in `sql`, whose tokens are `token-spans`, `end` exclusive. Nil unless the
+  parser recorded where it read `identifier` and `sql` holds one token there with the identifier's name, or, for a
+  BigQuery name such as `my-project`, several tokens that spell it. `previous` is the span of the name part before
+  `identifier`, or nil. Port of `_located`."
+  [identifier ^String sql token-spans inserts previous]
   (when (instance? Expressions$Identifier identifier)
     (when-let [[start end] (ast/position identifier)]
       (let [start (original-offset start inserts)
-            end   (original-offset end inserts)]
-        (when (= [(ast/node-name identifier) end] (get token-spans start))
+            end   (original-offset end inserts)
+            token (get token-spans start)
+            ident (ast/node-name identifier)]
+        (cond
+          ;; The tokenizer reads the `1.` of BigQuery's `my-project-1.dataset` as a number, and the parser then gives
+          ;; the dataset the place of the project.
+          (and previous (= start (first previous)))
+          (let [start            (inc (second previous))
+                [text token-end] (get token-spans start)]
+            (when (and text (= text ident))
+              [start (inc token-end)]))
+
+          (and token (str/includes? ident "-") (.startsWith sql ident (int start)))
+          [start (+ start (count ident))]
+
+          (= [ident end] token)
           [start (inc end)])))))
 
 (defn- located-parts
@@ -461,8 +506,10 @@
   (see [[located]]), they follow one another in `sql`, and only a dot and whitespace stand between two of them.
   Port of `_located_parts`."
   [node args ^String sql token-spans inserts]
-  (let [spans (mapv #(located (ast/arg node %) token-spans inserts)
-                    (filter #(some? (ast/arg node %)) args))]
+  (let [spans (reduce (fn [spans arg]
+                        (conj spans (located (ast/arg node arg) sql token-spans inserts (peek spans))))
+                      []
+                      (filter #(some? (ast/arg node %)) args))]
     (when (and (every? some? spans)
                (every? (fn [[[_ previous-end] [next-start _]]]
                          (and (<= previous-end next-start)
@@ -565,14 +612,16 @@
 
 (defn- table-alias
   "The alias that names what the table name `identifier` names, which the SQL holds as `written`: `written`, or, when
-  `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
-  unquoted name to. Port of `_table_alias`."
+  `identifier` is an unquoted word that `dialect` reserves, or an unquoted BigQuery name with a dash, which only a
+  table's own name may have, the word quoted, in the case the database folds an unquoted name to.
+  Port of `_table_alias`."
   [identifier written dialect]
   (if (ast/quoted? identifier)
     written
     (let [ident-name (ast/node-name identifier)
           folded     (cond-> ident-name (lower-folding-dialects dialect) ast/lower)
-          reserved?  (contains? (get reserved-words dialect #{}) (ast/lower ident-name))
+          reserved?  (or (str/includes? ident-name "-")
+                         (contains? (get reserved-words dialect #{}) (ast/lower ident-name)))
           ;; The generator also quotes a word its own dialect reserves.
           alias      (ast/sql (ast/identifier folded reserved?) dialect)]
       (if (= alias folded) written alias))))
@@ -612,24 +661,24 @@
     (let [[name-start name-end] (peek spans)]
       {:edit (if renamed?
                [(ffirst spans) name-end (swapped-name column "table" replacement dialect)]
-               (let [written (subs sql name-start name-end)
-                     alias   (table-alias (ast/arg column "table") written dialect)]
-                 (if (= alias written)
-                   [(ffirst spans) name-start ""]
-                   [(ffirst spans) name-end alias])))})
+               [(ffirst spans)
+                name-end
+                (table-alias (ast/arg column "table") (subs sql name-start name-end) dialect)])})
     (not-located (str/join "." (filter seq (map #(ast/text column %) ["catalog" "db" "table"]))))))
 
 (defn- statement-edits
   "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`, and an edit or a refusal for
-  each lock target with a renamed name. `suffix-end` is as for [[table-edit]]."
-  [stmt table-map ^String sql token-spans inserts dialect suffix-end aliasing?]
+  each lock target with a renamed name. `suffix-end` is as for [[table-edit]], and `unquoted-case` as for
+  [[find-table-replacement]]."
+  [stmt table-map unquoted-case ^String sql token-spans inserts dialect suffix-end aliasing?]
   (let [replaced    (vec (for [table (references/table-references stmt dialect)
                                :let  [replacement (usable (find-table-replacement
                                                            table-map
                                                            (not-empty (ast/text table "catalog"))
                                                            (ast/text table "db")
                                                            (ast/node-name table)
-                                                           (quoted-parts table "this")))]
+                                                           (quoted-parts table "this")
+                                                           unquoted-case))]
                                :when replacement]
                            [table replacement]))
         table-name  #(ast/lower (ast/node-name %))
@@ -678,7 +727,8 @@
                                                                (not-empty (ast/text column "catalog"))
                                                                (ast/text column "db")
                                                                (ast/text column "table")
-                                                               (quoted-parts column "table")))]
+                                                               (quoted-parts column "table")
+                                                               unquoted-case))]
                                  (qualifier-edit column replacement (or renamed? (not aliasing?))
                                                  sql token-spans inserts dialect))
 
@@ -705,8 +755,8 @@
                          (not-located (ast/node-name target)))))))))
 
 (defn swap-tables
-  "`sql` with each table reference that [[replace-names]] would replace under the `tables` of `replacements` written
-  as its replacement, and every other character as given: `{:sql ...}`, or
+  "`sql` with each table reference that [[replace-names]] would replace under the `tables` and `unquoted_case` of
+  `replacements` written as its replacement, and every other character as given: `{:sql ...}`, or
   `{:reason ... :reason_detail ...}` when a reference cannot be replaced in the text. Nothing in `sql` is
   reconstructed from the parsed tree: the tree only says where each name is.
 
@@ -731,6 +781,8 @@
   A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
   A renamed name there becomes the replacement's name, as a column qualifier does.
 
+  A BigQuery name in one pair of backticks, `` `dataset.orders` ``, is replaced as `` `dataset`.`orders` `` is.
+
   Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
   no position for a name part, the text there is not that name, something other than a dot stands between two parts,
   or the reference is a T-SQL `#` temp table); `\"ambiguous-table-name\"`, detail the table name (a column
@@ -739,10 +791,14 @@
   replacements); and `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema, or a lock
   target, has a renamed name that the statement also gives to an alias, a CTE or a table that is not replaced). A
   `replacements` holding `schemas` or `columns` is a ValueError. Port of `swap_tables`."
-  [dialect ^String sql replacements]
+  [dialect ^String given replacements]
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))
   (let [table-map   (table-replacement-map replacements)
+        unquoted-case (get replacements "unquoted_case")
+        ;; Every offset below is one in the split SQL, until the edits are applied to the SQL as given.
+        [^String sql added] (split-quoted-paths given dialect)
+        added?      (set added)
         inserts     (statements/placeholder-cast-offsets sql dialect)
         token-spans (ast/token-spans sql dialect)
         tokens      (ast/tokenize sql dialect)
@@ -760,8 +816,8 @@
         parsed-sql  (blanked sql (mapcat identity only-parens))
         results     (vec
                      (for [stmt   (references/statements (statements/split-placeholder-casts parsed-sql dialect) dialect)
-                           result (statement-edits stmt table-map sql token-spans inserts dialect suffix-end
-                                                   (get replacements "alias?" true))]
+                           result (statement-edits stmt table-map unquoted-case sql token-spans inserts dialect
+                                                   suffix-end (get replacements "alias?" true))]
                        result))
         ambiguous   (first (sort (for [[table-name aliases] (group-by first (keep :alias results))
                                        :when (< 1 (count (distinct (map second aliases))))]
@@ -772,13 +828,17 @@
           {:reason "ambiguous-table-name" :reason_detail ambiguous})
         (let [sb (StringBuilder.)
               last-end (reduce (fn [last-end [start end text]]
-                                 (if (or (nil? last-end) (< start last-end))
+                                 ;; An edit from or to an added backtick would take a part of a name in one pair
+                                 ;; of backticks.
+                                 (if (or (< start last-end) (added? start) (added? (dec end)))
                                    (reduced nil)
-                                   (do (.append sb sql (int last-end) (int start))
+                                   (do (.append sb given
+                                                (int (given-offset last-end added))
+                                                (int (given-offset start added)))
                                        (.append sb ^String text)
                                        end)))
                                0
                                edits)]
           (if last-end
-            {:sql (str (.append sb sql (int last-end) (int (count sql))))}
+            {:sql (str (.append sb given (int (given-offset last-end added)) (int (count given))))}
             (:refusal (not-located nil)))))))

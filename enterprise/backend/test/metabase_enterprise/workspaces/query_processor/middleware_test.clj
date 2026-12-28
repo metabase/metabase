@@ -17,7 +17,6 @@
    [metabase.query-processor.middleware.enterprise :as qp.middleware.enterprise]
    [metabase.query-processor.preprocess :as qp.preprocess]
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
-   [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -187,14 +186,7 @@
                 query        {:database    (mt/id)
                               :qp/compiled {:query original-sql}}]
             (wrapped query identity)
-            ;; The semantic claim is "already-remapped SQL doesn't change." SQLGlot's
-            ;; re-emission can normalize whitespace/casing on a round-trip, so equality
-            ;; via `referenced-tables-raw` is the right comparison: same AST tables in,
-            ;; same AST tables out.
-            (let [rewritten (get-in @captured [:qp/compiled :query])]
-              (is (= (set (sql-tools/referenced-tables-raw :h2 original-sql))
-                     (set (sql-tools/referenced-tables-raw :h2 rewritten)))
-                  "the same set of table references appears in input and output"))))))))
+            (is (= original-sql (get-in @captured [:qp/compiled :query])))))))))
 
 ;;; -------------------------------------------- Fail-closed contracts -------------------------------------------
 ;;;

@@ -2,6 +2,7 @@
   "Code related to fetching FieldValues for Fields to populate parameter widgets. Always used by the field
   values (`GET /api/field/:id/values`) endpoint; used by the chain filter endpoints under certain circumstances."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
    [metabase.parameters.db :as parameters.db]
    [metabase.util :as u]
@@ -195,23 +196,32 @@
 
 (defn- get-or-create-advanced-field-values!
   [field constraints hash-input extra stored]
-  (let [hash-key (str (hash hash-input))
+  (let [hash-key      (str (hash hash-input))
         ;; look first on this thread: a hit is one SELECT, and handing that to a background
         ;; thread costs more than it saves. Only a miss is worth detaching, because only a
         ;; miss scans the warehouse.
-        fv (or (stored (:id field) hash-key)
-               (field-values/detached-fetch!
-                [:advanced (:id field) hash-key]
-                (fn []
-                  (field-values/create-advanced-field-values!
-                   (prepare-advanced-field-values field hash-key constraints extra)))))]
-    ;; If it's expired, delete then try to re-create it
-    (if (some-> fv field-values/advanced-field-values-expired?)
+        stored-values (stored (:id field) hash-key)]
+    (cond
+      ;; If it's expired, delete then try to re-create it
+      (some-> stored-values field-values/advanced-field-values-expired?)
       (do
         ;; It's possible another process has already recalculated this, but spurious recalculations are OK.
-        (field-values/delete-field-values! [(:id fv)])
+        (field-values/delete-field-values! [(:id stored-values)])
         (recur field constraints hash-input extra parameters.db/advanced-field-values))
-      fv)))
+
+      stored-values
+      stored-values
+
+      ;; a worktree stores no FieldValues
+      (mdb/non-default-worktree?)
+      (prepare-advanced-field-values field hash-key constraints extra)
+
+      :else
+      (field-values/detached-fetch!
+       [:advanced (:id field) hash-key]
+       (fn []
+         (field-values/create-advanced-field-values!
+          (prepare-advanced-field-values field hash-key constraints extra)))))))
 
 (defn- get-or-create-field-values-with-hash-input!
   ([field constraints hash-input]

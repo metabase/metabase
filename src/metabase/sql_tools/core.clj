@@ -48,16 +48,21 @@
    [:tables {:optional true} [:map-of ::table-spec ::table-replacement-value]]
    [:columns {:optional true} [:map-of ::column-spec :string]]])
 
+(mr/def ::unquoted-case
+  "How a database reads an unquoted table name: see [[replace-names]]."
+  [:enum :lower :exact])
+
 (mr/def ::replace-names-opts
   "Schema for replace-names options."
   [:map {:closed true}
    [:allow-unused? {:optional true} :boolean]
-   [:unquoted-case {:optional true} [:maybe [:enum :lower :exact]]]])
+   [:unquoted-case {:optional true} [:maybe ::unquoted-case]]])
 
 (mr/def ::swap-tables-opts
   "Schema for swap-tables options."
   [:map {:closed true}
-   [:alias? {:optional true} :boolean]])
+   [:alias? {:optional true} :boolean]
+   [:unquoted-case {:optional true} [:maybe ::unquoted-case]]])
 
 (mr/def ::simple-query-result
   "Schema for simple-query? return value."
@@ -292,8 +297,8 @@
                          [:map {:closed true} [:reason :string] [:detail [:maybe :string]]]]
   "`sql` with each table reference that [[replace-names]] would replace under the `:tables` map `tables` written as
   its replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when
-  a reference cannot be replaced in the text. `opts` takes `:alias?`, true by default. See
-  [[metabase.sql-parsing.core/swap-tables]] for what changes and the reasons."
+  a reference cannot be replaced in the text. The options are `:alias?`, true by default, and `:unquoted-case`, as for
+  [[replace-names]]. See [[metabase.sql-parsing.core/swap-tables]] for what changes and the reasons."
   ([driver :- :keyword
     sql    :- :string
     tables :- [:map-of ::table-spec ::table-replacement-value]]
@@ -301,9 +306,10 @@
   ([driver :- :keyword
     sql    :- :string
     tables :- [:map-of ::table-spec ::table-replacement-value]
-    opts   :- ::swap-tables-opts]
+    {:keys [alias? unquoted-case] :or {alias? true}} :- ::swap-tables-opts]
    (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql
-                            {:tables (vec tables), :alias? (:alias? opts true)})))
+                            (cond-> {:tables (vec tables), :alias? alias?}
+                              unquoted-case (assoc :unquoted_case (name unquoted-case))))))
 
 (mu/defn ambiguous-comment :- [:maybe [:enum :lone-carriage-return :executable-comment :bare-dash-comment :nested-comment]]
   "The comment form in `sql` that the SQL parser and some database read differently, or nil when `sql` holds none.

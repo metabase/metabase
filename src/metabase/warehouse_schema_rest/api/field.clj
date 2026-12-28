@@ -267,7 +267,8 @@
 (api.macros/defendpoint :get "/:id/values"
   "If a Field's value of `has_field_values` is `:list`, return a list of all the distinct values of the Field (or
   remapped Field), and (if defined by a User) a map of human-readable remapped values. If `has_field_values` is not
-  `:list`, checks whether we should create FieldValues for this Field; if so, creates and returns them."
+  `:list`, checks whether we should create FieldValues for this Field; if so, creates and returns them. In a remote
+  sync worktree other than the default one, returns them without storing them."
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
@@ -298,7 +299,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/rescan_values" :- [:map {:closed true} [:status [:= :success]]]
   "Manually trigger an update for the FieldValues for this Field. Only applies to Fields that are eligible for
-   FieldValues."
+   FieldValues. Does nothing in a remote sync worktree other than the default one."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (analytics/track-event! :snowplow/simple_event {:event "field_manual_scan" :target_id id})

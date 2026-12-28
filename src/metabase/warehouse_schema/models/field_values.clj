@@ -14,7 +14,8 @@
   - Full FieldValues are created by the fingerprint or scanning process.
     Once it's created the values will be updated by the scanning process that runs daily.
     Only active FieldValues that have a last_used_at within [[active-field-values-cutoff]] will be updated on sync.
-    FieldValues get a new last_used_at when going through [[get-or-create-full-field-values!]].
+    FieldValues get a new last_used_at when going through [[get-or-create-full-field-values!]], except inactive ones
+    that a remote sync worktree other than the default one reads.
   - Advanced FieldValues are created on demand: for example the Sandbox FieldValues are created when a user with
     sandboxed permission try to get values of a Field.
     Normally these FieldValues will be deleted after [[advanced-field-values-max-age]] days by the scanning process.
@@ -162,6 +163,8 @@
   [field-values]
   (when (seq (:human_readable_values field-values))
     (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
+  ;; every worktree shares the stored FieldValues, and a query in a worktree can read a replacement table
+  (mdb/check-default-worktree (tru "The values of a field can only be stored in the default worktree."))
   (u/prog1 (update field-values :type #(keyword (or % :full)))
     (assert-valid-type-hash-combo <>)))
 
@@ -170,6 +173,8 @@
   (let [changes (t2/changes field-values)]
     (when (contains? changes :human_readable_values)
       (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
+    (when (contains? changes :values)
+      (mdb/check-default-worktree (tru "The values of a field can only be stored in the default worktree.")))
     (u/prog1 (update field-values :type #(keyword (or % :full)))
       (assert-no-identity-changes (:id field-values) changes)
       (when (some #(contains? changes %) [:values :human_readable_values])
@@ -579,9 +584,15 @@
   changed.
 
   Note that if the full FieldValues are create / updated / deleted, it'll delete all the
-  Advanced FieldValues of the same `field`."
+  Advanced FieldValues of the same `field`.
+
+  Does nothing and returns `::fv-skipped` in a remote sync worktree other than the default one."
   [field & {:keys [field-values]}]
-  (if (field-should-have-field-values? field)
+  (cond
+    (mdb/non-default-worktree?)
+    ::fv-skipped
+
+    (field-should-have-field-values? field)
     (let [existing-fv (or field-values (get-latest-full-field-values (u/the-id field)))
           scanned-at  (scan-time)]
       ;; `distinct-values` returns nil when the warehouse scan failed, which is not the same as a
@@ -592,6 +603,8 @@
         (u/prog1 (persist-field-values! field existing-fv (seq (map first rows)))
           (record-scans! [(u/the-id field)] scanned-at))
         ::fv-fetch-failed))
+
+    :else
     (do
       (delete-field-values! (ids-of-fields [(u/the-id field)]))
       ::fv-deleted)))
@@ -728,14 +741,33 @@
         :else
         value))))
 
+(mu/defn- unstored-full-field-values :- [:maybe ::warehouse-schema.schema/field-values.create]
+  "The full FieldValues of `field` as read from the warehouse now, not stored. Nil when the Field has no values or the
+  read failed."
+  [field :- [:map [:id ::lib.schema.id/field]]]
+  (when-let [{rows :values} (database-routing/with-anonymous-router-access (distinct-values field))]
+    (:create (field-values-change field nil (seq (map first rows))))))
+
 (defn get-or-create-full-field-values!
   "Create FieldValues for a `Field` if they *should* exist but don't already exist. Returns the existing or newly
-  created FieldValues for `Field`. Updates :last_used_at so sync will know this is active."
+  created FieldValues for `Field`. Updates :last_used_at so sync will know this is active. A remote sync
+  worktree other than the default one stores none: it returns the existing ones, [[inactive?]] ones too, whose
+  :last_used_at it keeps, or else the values as read from the warehouse now."
   [{field-id :id field-values :values :as field}]
   {:pre [(integer? field-id)]}
   (when (field-should-have-field-values? field)
     (let [existing (or (not-empty field-values) (get-latest-full-field-values field-id))]
-      (if (or (not existing) (inactive? existing))
+      (cond
+        (and existing (not (inactive? existing)))
+        (do
+          (touch-field-values! existing)
+          existing)
+
+        ;; inactive ones stay inactive, so that the next read in the main app refreshes them
+        (mdb/non-default-worktree?)
+        (or existing (unstored-full-field-values field))
+
+        :else
         (detached-fetch!
          [:full field-id]
          (fn []
@@ -749,10 +781,7 @@
              (do
                (when existing
                  (touch-field-values! existing))
-               (get-latest-full-field-values field-id)))))
-        (do
-          (touch-field-values! existing)
-          existing)))))
+               (get-latest-full-field-values field-id)))))))))
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 

@@ -37,8 +37,8 @@
    parameters substituted, MBQL compiled to SQL — so the query is reduced to one canonical
    SQL string with no unresolved bits.
 
-   What it does: parses the SQL via `sql-tools/replace-names` (SQLGlot via GraalPy), walks the
-   AST, rewrites every table reference to its workspace counterpart, re-emits.
+   What it does: finds the tables of the SQL via `sql-tools/swap-tables`, and writes the workspace
+   counterpart in place of each one's name. The rest of the SQL stays as it is.
 
    This is the **authoritative** rewriter — it covers both MBQL-origin and native-origin
    queries, and it is the only place native SQL is rewritten.
@@ -178,8 +178,8 @@
 ;;; ----------------------------- Phase 2: Post-Compilation SQL Rewrite (authoritative) ----------------------------
 
 (defn- rewrite-compiled-map
-  "Rewrite table references in a compiled query map ({:query sql, :params [...]}). Parses the
-   complete SQL, replaces production schema/table refs with workspace equivalents, re-emits."
+  "Rewrite table references in a compiled query map ({:query sql, :params [...]}): replaces production
+   schema/table refs in the complete SQL with workspace equivalents."
   [driver compiled-map replacements]
   (let [sql       (:query compiled-map)
         rewritten (table-remapping/rewrite-sql driver sql replacements)]
@@ -220,8 +220,8 @@
    expanded, card refs resolved, parameters substituted, MBQL compiled to SQL. By this point
    the query is reduced to one canonical SQL string with no unresolved template syntax.
 
-   Parses that SQL via `sql-tools/replace-names` (SQLGlot via GraalPy), walks the AST, and
-   rewrites every `from` schema/table reference to its `to` counterpart. Re-emits.
+   Finds the tables of that SQL via `sql-tools/swap-tables`, and rewrites every `from` schema/table
+   reference to its `to` counterpart. The rest of the SQL stays as it is.
 
    ## SQL carrier hierarchy (read this before changing what gets patched)
 
