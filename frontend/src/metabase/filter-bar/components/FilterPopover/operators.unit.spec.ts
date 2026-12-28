@@ -48,7 +48,7 @@ describe("getOperatorSuggestions", () => {
   });
 
   it("does not match operators by typos", () => {
-    expect(getOperatorSuggestions(groups, "si").groups).toEqual([]);
+    expect(getOperatorSuggestions(groups, "emtpy").groups).toEqual([]);
     expect(getOperatorSuggestions(groups, "grater").groups).toEqual([]);
   });
 

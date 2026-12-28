@@ -106,6 +106,19 @@ describe("getColumnSuggestions", () => {
     ).toEqual(rows);
   });
 
+  it("finds no typos and abbreviations when a column matches directly", () => {
+    const products: ColumnGroup<string> = {
+      header: { label: "Products", icon: "table" },
+      sections: [{ items: [item("Category")] }],
+    };
+    expect(
+      describeGroups(getColumnSuggestions([ORDERS, products], "cat").groups),
+    ).toEqual(["group Products", "Category"]);
+    expect(
+      describeGroups(getColumnSuggestions([ORDERS], "cat").groups),
+    ).toEqual(["group Orders", "label Dates", "Created At"]);
+  });
+
   it("puts a typed bool op first, in a group without a header", () => {
     const { groups, exact } = getColumnSuggestions([ORDERS], "or");
     const [boolOp] = groups;

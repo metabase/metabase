@@ -46,6 +46,7 @@ describe("findMatches", () => {
     ["aov", "Average Order Value"],
     ["pid", "Product ID"],
     ["p id", "Product ID"],
+    ["x𠮷y", "x𠮷 y"],
   ])("finds an abbreviation %j of %j", (query, label) => {
     expect(find([label], query, true)).toEqual([label]);
   });
@@ -66,6 +67,8 @@ describe("findMatches", () => {
     ["catgory", "Category"],
     ["crated at", "Created At"],
     ["lifetiem vlaue", "Lifetime Value"],
+    ["adddresss", "Address"],
+    ["sbscrption", "Subscription"],
   ])("finds %j as a typo of %j", (query, label) => {
     expect(find([label], query, true)).toEqual([label]);
   });
@@ -75,14 +78,16 @@ describe("findMatches", () => {
     ["emial", "Lifetime Value"],
     ["xyz", "Tax"],
     ["catgry", "Category"],
+    ["pid", "User ID"],
   ])("finds no typo %j of %j", (query, label) => {
     expect(find([label], query, true)).toEqual([]);
   });
 
   it("ranks abbreviations and then typos after other matches", () => {
-    expect(
-      find(["Price", "Product ID", "Shipping Price"], "pric", true),
-    ).toEqual(["Price", "Shipping Price"]);
+    expect(find(["Lifetime Value", "Saltv"], "ltv", true)).toEqual([
+      "Saltv",
+      "Lifetime Value",
+    ]);
     expect(find(["Title", "Total Value", "Value total"], "tv", true)).toEqual([
       "Total Value",
     ]);
