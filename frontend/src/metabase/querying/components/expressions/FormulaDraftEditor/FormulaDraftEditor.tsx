@@ -1,10 +1,9 @@
 import { closeCompletion } from "@codemirror/autocomplete";
-import { useMergedRef } from "@mantine/hooks";
 import cx from "classnames";
 import {
   type KeyboardEvent,
   type ReactNode,
-  type Ref,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
@@ -61,8 +60,7 @@ const BASIC_SETUP = {
 };
 
 export type FormulaDraftEditorProps = {
-  /** The row with the Ask AI prompt and the formula */
-  ref?: Ref<HTMLDivElement>;
+  rowRef: RefObject<HTMLDivElement | null>;
   draft: FormulaDraftState;
   query: Lib.Query;
   stageIndex: number;
@@ -81,7 +79,7 @@ export type FormulaDraftEditorProps = {
 };
 
 export function FormulaDraftEditor({
-  ref,
+  rowRef,
   draft,
   query,
   stageIndex,
@@ -103,9 +101,6 @@ export function FormulaDraftEditor({
   const hasExpressionList =
     expressionListContainer !== null && database !== undefined;
   const insertInitialClause = useInitialClause({ initialExpressionClause });
-
-  const rowRef = useRef<HTMLDivElement>(null);
-  const mergedRowRef = useMergedRef(rowRef, ref);
 
   const moveFocusToCodeEnd = useCallback(() => {
     // the code shows on the next render
@@ -130,7 +125,7 @@ export function FormulaDraftEditor({
     if (isFocusFree) {
       moveFocusToCodeEnd();
     }
-  }, [moveFocusToCodeEnd]);
+  }, [moveFocusToCodeEnd, rowRef]);
 
   // a picked function is a template to fill in, so only a blank new clause starts with the prompt
   const isBlankNewClause =
@@ -327,7 +322,7 @@ export function FormulaDraftEditor({
       onKeyDown={handleKeyDown}
     >
       <Flex
-        ref={mergedRowRef}
+        ref={rowRef}
         align="flex-start"
         gap="md"
         pl={ai.isAvailable ? 0 : "xl"}

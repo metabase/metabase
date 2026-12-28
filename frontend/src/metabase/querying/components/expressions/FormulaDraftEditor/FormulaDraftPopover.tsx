@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useCallback, useState } from "react";
+import { type KeyboardEvent, useCallback, useRef, useState } from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { Box } from "metabase/ui";
@@ -76,6 +76,7 @@ export function FormulaDraftPopover({
     allowPopoverExit: !hasUnappliedText,
   });
   const [isBackExit, setIsBackExit] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
 
   const handleBack = () => {
     if (hasUnappliedText) {
@@ -109,6 +110,7 @@ export function FormulaDraftPopover({
       <Box data-ignore-editor-clicks="true" onKeyDown={handleKeyDown}>
         <FormulaPopoverLayout onBack={handleBack}>
           <FormulaDraftEditor
+            rowRef={rowRef}
             draft={draft}
             query={query}
             stageIndex={stageIndex}

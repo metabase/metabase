@@ -130,7 +130,7 @@ export function InlineExpressionEditor({
 
   return (
     <FormulaDraftEditor
-      ref={inputRowRef}
+      rowRef={inputRowRef}
       draft={draft}
       query={query}
       stageIndex={stageIndex}
