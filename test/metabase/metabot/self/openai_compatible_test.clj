@@ -254,6 +254,31 @@
   (testing "a caller's own cap is kept"
     (is (= 4096 (:max_tokens (sent-body openai-compatible/openai-compatible :model "claude-opus-5-5" :max-tokens 4096))))))
 
+(defn- long-chat-body
+  "The body sent for a chat turn on `model` whose prompt is about `tokens` tokens long, at 4 characters each."
+  [model tokens & {:as opts}]
+  (sent-body openai-compatible/openai-compatible
+             (assoc opts
+                    :model model
+                    :input [{:role :user, :content (str/join (repeat (* 4 tokens) "a"))}])))
+
+(deftest long-chat-token-cap-test
+  (testing "the default cap is left out when it does not fit the model's context window with the prompt"
+    (doseq [[model tokens cap] [["anthropic/claude-haiku-4.5"                        150000 32000]
+                                ["anthropic/claude-haiku-4.5"                        175000 nil]
+                                ["bedrock/us.anthropic.claude-haiku-4-5-20251001-v1" 175000 nil]
+                                ;; not in our list of models, so it counts as having the smallest window
+                                ["anthropic/claude-opus-4.1"                         175000 nil]
+                                ["anthropic/claude-opus-5"                           175000 32000]
+                                ["anthropic/claude-sonnet-5.5"                       175000 32000]]]
+      (testing [model tokens]
+        (is (= cap (:max_tokens (long-chat-body model tokens)))))))
+  (testing "tools count towards the prompt"
+    (is (= 32000 (:max_tokens (long-chat-body "claude-haiku-4-5" 167950))))
+    (is (nil? (:max_tokens (long-chat-body "claude-haiku-4-5" 167950 :tools [(metabot.tu/get-time-tool)])))))
+  (testing "a caller's own cap is sent however long the prompt is"
+    (is (= 4096 (:max_tokens (long-chat-body "claude-haiku-4-5" 199000 :max-tokens 4096))))))
+
 (deftest chat-request-test
   (testing "a chat turn goes to the connection's server, with its key and vLLM's timeout"
     (let [request (sent-chat-request openai-compatible/openai-compatible)]

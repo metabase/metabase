@@ -14,7 +14,6 @@
    [metabase.metabot.self.core :as core]
    [metabase.metabot.self.openai.chat-completions :as chat-completions]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.json :as json]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
@@ -271,19 +270,11 @@
           (reasoning-mandatory? model) body
           :else                        (assoc body :reasoning {:enabled false}))))))
 
-(defn- estimated-prompt-tokens
-  "The estimated prompt tokens of the Chat Completions `body`: its JSON `messages` and `tools` in characters,
-  divided by 4 and rounded up. For example, 700,000 characters of JSON give 175,000.
-
-  OpenRouter's own admission check estimates tokens as characters ÷ 4 (probed in
-  https://github.com/metabase/metabase/pull/82436), and it rejects a request whose prompt plus `max_tokens` exceeds
-  the context length (https://openrouter.ai/docs/api-reference/parameters)."
-  [body]
-  (quot (+ (count (json/encode (select-keys body [:messages :tools]))) 3)
-        4))
-
 (defn- without-unfitting-default-cap
   "Remove the default `:max_tokens` from `body` when it does not fit the context window of `model`.
+
+  OpenRouter rejects a request whose prompt plus `max_tokens` exceeds the context length
+  (https://openrouter.ai/docs/api-reference/parameters).
 
   For example, on Claude Haiku 4.5, a prompt estimated at 175,000 tokens plus the 32,000 default exceeds the
   200,000 window, so the body gets no cap.
@@ -295,7 +286,7 @@
     (cond-> body
       (and (nil? max-tokens)
            window
-           (> (+ (estimated-prompt-tokens body) (:max_tokens body 0)) window))
+           (> (+ (chat-completions/estimated-prompt-tokens body) (:max_tokens body 0)) window))
       ;; With no cap, OpenRouter uses its own per-endpoint default (64000 measured on claude-haiku-4.5).
       (dissoc :max_tokens))))
 

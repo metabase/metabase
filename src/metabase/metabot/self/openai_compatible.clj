@@ -30,14 +30,32 @@
   [model]
   (not (claude/model-supports-forced-tool-choice? (without-gateway-prefix model))))
 
-(defn- default-max-tokens
-  "The `max_tokens` for a call to `model` whose caller gives none, or nil to send none.
+(def ^:private smallest-context-window
+  "The context window, in tokens, assumed for a Claude model that [[claude/context-window-tokens]] doesn't know."
+  200000)
 
-  Anthropic's API requires one, and some gateways, such as Portkey, pass the request on without adding it."
-  [model]
-  (let [[_family major] (claude/claude-model-version (without-gateway-prefix model))]
+(defn- context-window-tokens
+  "The context window of the Claude model with this `[family major minor]` version."
+  [[family major minor]]
+  ;; Looked up by version, because gateways also write `claude-haiku-4.5` and `claude-haiku-4-5-20251001-v1`.
+  (or (claude/context-window-tokens (cond-> (str "claude-" family "-" major)
+                                      (pos? minor) (str "-" minor)))
+      smallest-context-window))
+
+(defn- default-max-tokens
+  "The `max_tokens` for a call with `opts` whose caller gives none, or nil to send none.
+
+  Anthropic's API requires one, and some gateways, such as Portkey, pass the request on without adding it.
+  Others, such as OpenRouter, reject one that does not fit the context window with the prompt, so a long chat gets
+  none."
+  [{:keys [model] :as opts}]
+  (let [[_family major :as version] (some-> model without-gateway-prefix claude/claude-model-version)]
     ;; some models before Claude 4 reject a cap this high
-    (when (and major (>= major 4))
+    (when (and major
+               (>= major 4)
+               (<= (+ (chat-completions/estimated-prompt-tokens (chat-completions/request-body opts))
+                      core/chat-max-output-tokens)
+                   (context-window-tokens version)))
       core/chat-max-output-tokens)))
 
 (def ^:private server
@@ -121,8 +139,8 @@
 
 (defn openai-compatible
   "Call an OpenAI-compatible server's Chat Completions API, return AISDK stream."
-  [{:keys [model max-tokens] :as opts}]
-  (let [max-tokens (or max-tokens (some-> model default-max-tokens))]
+  [{:keys [max-tokens] :as opts}]
+  (let [max-tokens (or max-tokens (default-max-tokens opts))]
     (eduction (openai-compatible->aisdk-chunks-xf)
               (chat-completions/usage-once
                (vllm/server-raw server (cond-> opts max-tokens (assoc :max-tokens max-tokens)))))))
