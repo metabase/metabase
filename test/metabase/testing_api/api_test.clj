@@ -12,6 +12,7 @@
    [metabase.llm.settings :as llm.settings]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.tools.search :as metabot.search]
+   [metabase.premium-features.core :as premium-features]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
@@ -109,6 +110,17 @@
           (finally
             (alter-var-root #'java-time.clock/*clock* (constantly nil))
             (.delete (io/file (#'testing/snapshot-path-for-name snapshot-name)))))))))
+
+(deftest restore-passes-optional-premium-embedding-token-test
+  (let [synced-tokens (atom [])
+        token         (apply str (repeat 64 "a"))]
+    (mt/with-dynamic-fn-redefs [testing/restore-snapshot!             (constantly :ok)
+                                search/sync-from-restored-db!         (constantly nil)
+                                premium-features/sync-restored-token! (fn [t] (swap! synced-tokens conj t))]
+      (is (nil? (mt/user-http-request :rasta :post 204 "testing/restore/default")))
+      (is (nil? (mt/user-http-request :rasta :post 204 "testing/restore/embedding-sdk"
+                                      {:premium_embedding_token token})))
+      (is (= [nil token] @synced-tokens)))))
 
 (deftest restore-refreshes-search-index-test
   (when (and (= (mdb/db-type) :h2) (search/supports-index?))

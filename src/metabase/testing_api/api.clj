@@ -171,7 +171,11 @@
 (api.macros/defendpoint :post "/restore/:name"
   "Restore a database snapshot for testing purposes."
   [{snapshot-name :name} :- [:map {:closed true}
-                             [:name ms/NonBlankString]]]
+                             [:name ms/NonBlankString]]
+   _query-params
+   {premium-embedding-token :premium_embedding_token}
+   :- [:maybe [:map {:closed true}
+               [:premium_embedding_token {:optional true} [:maybe ms/NonBlankString]]]]]
   ;; reset the system clock, in case `/set-time` was called without cleanup
   (alter-var-root #'java-time.clock/*clock* (constantly nil))
   (search.ingestion/clear-queue!)
@@ -179,7 +183,7 @@
              [500 "Timed out waiting for search indexing before restoring a snapshot."])
   (restore-snapshot! snapshot-name)
   (search/sync-from-restored-db!)
-  (premium-features/sync-restored-token!)
+  (premium-features/sync-restored-token! premium-embedding-token)
   nil)
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

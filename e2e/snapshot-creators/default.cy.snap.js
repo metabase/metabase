@@ -12,6 +12,7 @@ import {
   activateToken,
   createQuestion,
   createQuestionAndDashboard,
+  deleteToken,
   restore,
   snapshot,
   updateSetting,
@@ -80,6 +81,8 @@ describe("snapshots", () => {
           "enable-embedding-sdk": true,
           "embedding-app-origins-sdk": "http://localhost:*",
         });
+        // Clear the secret token before snapshotting so public CI snapshot artifacts never store it.
+        deleteToken().its("status").should("be.within", 200, 299);
         snapshot("embedding-sdk");
       }
 

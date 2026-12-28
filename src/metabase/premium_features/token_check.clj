@@ -729,16 +729,22 @@
                                        (ex-data e)))))))
 
 (mu/defn sync-restored-token! :- :nil
-  "Synchronously refresh the restored test snapshot's premium token unless it is absent or already has a fresh
-  status held in memory. Returns nil."
-  []
-  (when-let [token (premium-features.settings/premium-embedding-token)]
-    (let [{:keys [token-hash fetched-at]} (:entry (state))]
-      (when-not (and (= token-hash (hash-token token))
-                     fetched-at
-                     (t/before? (t/instant) (t/plus fetched-at grace-period)))
-        (refresh-now!))))
-  nil)
+  "Synchronously ensure the restored test snapshot's premium token has a fresh status held in memory. When `token`
+  is provided, persist it to the restored DB first so snapshots never need to store real tokens on disk. Skips the
+  store request when the same token already has a fresh valid status in memory. Returns nil."
+  ([]
+   (sync-restored-token! nil))
+  ([token :- [:maybe ms/NonBlankString]]
+   (when token
+     (setting/set-value-of-type! :string :premium-embedding-token token))
+   (when-let [active-token (or token (premium-features.settings/premium-embedding-token))]
+     (let [{:keys [token-hash status fetched-at]} (:entry (state))]
+       (when-not (and (= token-hash (hash-token active-token))
+                      (:valid status)
+                      fetched-at
+                      (t/before? (t/instant) (t/plus fetched-at grace-period)))
+         (refresh-now!))))
+   nil))
 
 (defn -airgap-enabled
   "Getter for [[metabase.premium-features.settings/airgap-enabled]]"

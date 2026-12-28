@@ -50,9 +50,15 @@ const putTokenWithRetry = (
     });
 };
 
-export const activateToken = (
-  tokenName: "bleeding-edge" | "starter" | "pro-cloud" | "pro-self-hosted",
-) => {
+export type TokenName =
+  | "bleeding-edge"
+  | "starter"
+  | "pro-cloud"
+  | "pro-self-hosted";
+
+export const getTokenValue = (
+  tokenName: TokenName,
+): Cypress.Chainable<string> => {
   throwIfNotEnterprise();
 
   const tokenReference = match(tokenName)
@@ -63,15 +69,21 @@ export const activateToken = (
     .exhaustive();
 
   // Use cy.env() for sensitive token values (async API)
-  return cy.env([tokenReference]).then((envVars) => {
+  return cy.env([tokenReference]).then((envVars: Record<string, unknown>) => {
     const token = envVars[tokenReference];
 
-    if (!token) {
+    if (typeof token !== "string" || !token) {
       throw new Error(
         `Missing CYPRESS_${tokenReference} environment variable for "${tokenName}" token`,
       );
     }
 
+    return token;
+  });
+};
+
+export const activateToken = (tokenName: TokenName) => {
+  return getTokenValue(tokenName).then((token) => {
     cy.log(`Set the "${tokenName}" token`);
     return putTokenWithRetry(token);
   });

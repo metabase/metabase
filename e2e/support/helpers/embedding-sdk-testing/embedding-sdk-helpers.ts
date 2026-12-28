@@ -6,6 +6,7 @@ import {
   AUTH_PROVIDER_URL,
   JWT_SHARED_SECRET,
   activateToken,
+  getTokenValue,
   restore,
   updateSetting,
 } from "e2e/support/helpers";
@@ -70,9 +71,11 @@ export const mockAuthProviderAndJwtSignIn = (
   }).as("jwtProvider");
 };
 
-export function signInAsAdminAndEnableEmbeddingSdk() {
-  restore("embedding-sdk");
-  cy.signInAsAdmin();
+export function signInAsAdminAndEnableEmbeddingSdk(): void {
+  getTokenValue("bleeding-edge").then((premiumEmbeddingToken) => {
+    restore("embedding-sdk", { premiumEmbeddingToken });
+    cy.signInAsAdmin();
+  });
 }
 
 export function signInAsAdminAndSetupGuestEmbedding({

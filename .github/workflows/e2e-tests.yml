@@ -143,6 +143,33 @@ jobs:
           CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
         run: node e2e/runner/run_cypress_ci.js snapshot
 
+      - name: Verify snapshots contain no secrets
+        shell: bash
+        run: |
+          targets=(
+            e2e/snapshots
+            e2e/support/cypress_sample_database.json
+            e2e/support/cypress_sample_instance_data.json
+          )
+          check_no_match() {
+            local label="$1"
+            local needle="$2"
+            local matches=""
+            local rc=0
+            matches=$(printf '%s\n' "$needle" | grep -Rl --fixed-strings -f - "${targets[@]}") || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "::error::Refusing to upload snapshots containing ${label}: ${matches}"
+              exit 1
+            elif [ "$rc" -ne 1 ]; then
+              echo "::error::Failed to scan snapshots for ${label} (grep exit ${rc})."
+              exit 1
+            fi
+          }
+          check_no_match "premium-embedding-token" "premium-embedding-token"
+          if [ -n "${CYPRESS_MB_ALL_FEATURES_TOKEN:-}" ]; then
+            check_no_match "CYPRESS_MB_ALL_FEATURES_TOKEN" "$CYPRESS_MB_ALL_FEATURES_TOKEN"
+          fi
+
       - name: Upload snapshots
         uses: actions/upload-artifact@v7
         with:

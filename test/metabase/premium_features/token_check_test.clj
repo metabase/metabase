@@ -1099,6 +1099,53 @@
           (is (= [token-a token-b token-a] @requests))
           (is (= #{"sso"} (token-check/*token-features*))))))))
 
+(deftest sync-restored-token-explicit-token-test
+  (let [token-a  (tu/random-token)
+        token-b  (tu/random-token)
+        requests (atom [])]
+    (mt/with-dynamic-fn-redefs [token-check/http-fetch (fn [_ token _]
+                                                         (swap! requests conj token)
+                                                         {:status 200
+                                                          :body   (json/encode (assoc good-status
+                                                                                      :features (if (= token token-b)
+                                                                                                  ["audit-app"]
+                                                                                                  ["sandboxes"])))})]
+      (testing "persists an explicit token on a token-free restored DB and fetches its features once"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token nil]
+          (is (nil? (token-check/sync-restored-token! token-a)))
+          (is (= token-a (premium-features.settings/premium-embedding-token)))
+          (is (= [token-a] @requests))
+          (is (= #{"sandboxes"} (token-check/*token-features*)))))
+      (testing "reuses fresh in-memory status when a token-free restore supplies the same token again"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token nil]
+          (is (nil? (token-check/sync-restored-token! token-a)))
+          (is (= token-a (premium-features.settings/premium-embedding-token)))
+          (is (= [token-a] @requests))
+          (is (= #{"sandboxes"} (token-check/*token-features*)))))
+      (testing "refreshes when a token-free restore supplies a different token"
+        (mt/with-temporary-raw-setting-values [premium-embedding-token nil]
+          (is (nil? (token-check/sync-restored-token! token-b)))
+          (is (= token-b (premium-features.settings/premium-embedding-token)))
+          (is (= [token-a token-b] @requests))
+          (is (= #{"audit-app"} (token-check/*token-features*)))))))
+  (testing "refreshes when the held in-memory status for the same token is invalid"
+    (let [token    (tu/random-token)
+          statuses [{:valid false, :status "Invalid token"}
+                    (assoc good-status :features ["sandboxes"])]
+          requests (atom 0)]
+      (mt/with-dynamic-fn-redefs [token-check/http-fetch (fn [_ _ _]
+                                                           (let [n      (swap! requests inc)
+                                                                 status (nth statuses (dec n))]
+                                                             {:status 200
+                                                              :body   (json/encode status)}))]
+        (mt/with-temporary-raw-setting-values [premium-embedding-token nil]
+          (is (nil? (token-check/sync-restored-token! token)))
+          (is (= 1 @requests))
+          (is (= #{} (token-check/*token-features*)))
+          (is (nil? (token-check/sync-restored-token! token)))
+          (is (= 2 @requests))
+          (is (= #{"sandboxes"} (token-check/*token-features*))))))))
+
 (deftest sync-restored-stale-token-test
   (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
     (mt/with-clock #t "2026-01-01T00:00:00Z[UTC]"
