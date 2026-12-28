@@ -77,19 +77,15 @@ Metabase will cache _results only_. So for example, if you query computes the nu
 
 ## Writing data back to your database with transforms
 
-If people keep asking questions that need the same joins, cleanup, or aggregations, you can use [transforms](../data-modeling/transforms/transforms-overview.md) to do that work ahead of time. A transform is a query or a Python script whose results Metabase saves as a table in your database.
+Metabase can also create tables in your database, using [transforms](../data-modeling/transforms/transforms-overview.md). You write a query or a Python script, and Metabase saves the results as a new table. For example, if a lot of your questions join orders to customers, you could use a transform to create a table with that data already joined.
 
-When you run a transform that's based on a query:
+When you run a transform that's based on a query, Metabase sends the query to your database, and your database writes the results to the new table, so your data doesn't leave your database. Metabase then syncs the table so that people can use it in their questions.
 
-- Metabase sends the query to your database.
-- Your database runs the query and writes the results to a new table. Your data doesn't leave your database.
-- Metabase syncs the new table, so people can use the table to ask questions, just like any other table.
+Python transforms do move data out of your database, because the script runs in a [separate environment](../data-modeling/transforms/python.md#how-python-transforms-work). Once the script finishes, Metabase writes the results back to your database.
 
-Python transforms are different: the script runs in a [separate environment](../data-modeling/transforms/python.md#how-python-transforms-work), outside of your database, and then Metabase writes the results back to your database.
+Metabase only updates the table when the transform runs, so you'll probably want to run your transforms [on a schedule](../data-modeling/transforms/jobs-and-runs.md). By default, each run replaces the whole table. If you have a lot of data, you can set up an [incremental transform](../data-modeling/transforms/transforms-overview.md#incremental-transforms) that only processes new data.
 
-The table only changes when the transform runs, so you can [schedule transforms](../data-modeling/transforms/jobs-and-runs.md) to keep the results fresh. By default, each run replaces the whole table, but you can also set up [incremental transforms](../data-modeling/transforms/transforms-overview.md#incremental-transforms) that only process new data.
-
-Because transforms create tables, the database user that Metabase connects with needs [permission to write to your database](./users-roles-privileges.md). Only [some databases](../data-modeling/transforms/transforms-overview.md#databases-that-support-transforms) support transforms.
+To use transforms, you'll need a [database that supports them](../data-modeling/transforms/transforms-overview.md#databases-that-support-transforms), and Metabase will need [permission to write to your database](./users-roles-privileges.md).
 
 ## Persisting models back to your database
 

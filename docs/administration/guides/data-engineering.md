@@ -31,7 +31,7 @@ To make it easy for people to query your data, Metabase [syncs metadata](../../d
 
 Metabase will also pick up the comments you add to tables and columns in your `CREATE TABLE` statements. It'll show these comments in the data reference, as well as the query builder and table view (hover over a column to see its description).
 
-You can [choose when syncs and scans happen](../../databases/sync-scan.md#choose-when-syncs-and-scans-happen). You can also [turn off syncing and scanning for specific tables](../../databases/sync-scan.md#disabling-syncing-and-scanning-for-specific-tables).
+You can [change when syncs and scans happen](../../databases/sync-scan.md#choose-when-syncs-and-scans-happen), or [turn off syncing and scanning for specific tables](../../databases/sync-scan.md#disabling-syncing-and-scanning-for-specific-tables).
 
 You can also turn off getting filter values and fingerprinting, but you should understand the implications:
 
@@ -75,17 +75,17 @@ Metabase has a special endpoint designed specifically for data pipelines and/or 
 
 If your data is big enough, or if you need to tell Metabase at any moment to go over a specific table or schema (maybe the hourly job isn't enough or very costly), consider using the notify endpoint and leaving the sync job to run only once a day.
 
-To use the endpoint, set the [`MB_API_KEY`](../../configuring-metabase/environment-variables.md#mb_api_key) environment variable to a string of your choice, and send that string in the `X-Metabase-Apikey` header of each request. This key is separate from Metabase's [API keys](../../authentication/api-keys.md).
+Before you can use the endpoint, you'll need to set the [`MB_API_KEY`](../../configuring-metabase/environment-variables.md#mb_api_key) environment variable. You can use any string you like, as long as you include the same string in the `X-Metabase-Apikey` header when you call the endpoint. (`MB_API_KEY` isn't related to the [API keys](../../authentication/api-keys.md) that you create in Metabase.)
 
-The endpoint comes in two flavors. Both are `POST` requests that take the database's Metabase ID in the URL.
+The endpoint comes in two flavors. For both, you'll make a `POST` request with the database's Metabase ID in the URL.
 
-`/api/notify/db/{id}` syncs the whole database, or a single table that Metabase already knows about. All of the parameters in the request body are optional:
+`/api/notify/db/{id}` syncs a database, or a specific table that Metabase already knows about. You can include these parameters in the request body, but they're all optional:
 
-- `scan`: Use `"schema"` to sync only the metadata, like tables and columns. Use `"full"` (the default) to also run fingerprinting and get filter values.
-- `table_id` or `table_name`: The table to sync. Leave out both to sync the whole database.
-- `synchronous?`: Set to `true` to have the request wait until the sync finishes. By default, Metabase starts the sync in the background and responds right away. The question mark is part of the parameter's name.
+- `scan`: Either `"full"` or `"schema"`. With `"schema"`, Metabase only syncs metadata, like tables and columns. With `"full"`, which is the default, Metabase also fingerprints columns and gets filter values.
+- `table_id` or `table_name`: The table you want to sync. If you don't include either, Metabase syncs the whole database.
+- `synchronous?`: Whether the request should wait until the sync finishes. By default, Metabase responds right away and runs the sync in the background. The question mark is part of the parameter's name.
 
-`/api/notify/db/{id}/new-table` finds a new table in your database and syncs it. This endpoint requires `schema_name` and `table_name` in the request body, and returns an error if Metabase already has the table.
+`/api/notify/db/{id}/new-table` syncs a new table that Metabase doesn't know about yet. You'll need to include the `schema_name` and `table_name` in the request body. If Metabase already has the table, you'll get an error.
 
 ## Metadata storage
 
