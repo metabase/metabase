@@ -121,6 +121,7 @@
    :last-editor-id          :pk
    :last-viewed-at          :timestamp
    :name                    :text
+   :display-name            :text
    :native-query            nil
    :official-collection     :boolean
    :is-remote-synced        :boolean
@@ -151,6 +152,7 @@
        (into
         [:id                                                ;;  in addition to being a filter, this is a key property
          :name
+         :display-name                                      ;; table search term, also scored as a title
          :official-collection
          :is-remote-synced
          :dashboard-id
