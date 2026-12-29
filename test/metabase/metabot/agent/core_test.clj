@@ -516,7 +516,7 @@
                                                     :arguments arguments}]))
               run        (fn [_request]
                            (tool-call "run" "run_query" {:query by-month
-                                                         :chart {:chart_type  "line"
+                                                         :chart {:display     "line"
                                                                  :title       "Orders"
                                                                  :description "Orders per month."}}))
               edit       (fn [request]

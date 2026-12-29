@@ -1707,7 +1707,7 @@
 
 (def ^:private line-chart
   "The `chart` of a call that shows its new query."
-  {:chart_type "line", :title "Orders", :description "The number of orders."})
+  {:display "line", :title "Orders", :description "The number of orders."})
 
 (defn- orders-by-month-query
   "The count of test-data ORDERS per month as a notebook query that the model writes."
@@ -1758,10 +1758,18 @@
                       "`chart` shows a new `query`, and this call has no `query`."
                       "Call `run_query` again with the whole notebook `query` and the `chart` in the same call.")
              (fresh-run! args)))))
+  (testing "`chart_type`, the name that create_chart uses, is refused with the name to use, and builds nothing"
+    (is (= [{:output (str "Invalid tool arguments: `chart.chart_type` is not a supported argument."
+                          " `chart.display` is required.")
+             :error  {:class :validation, :code :invalid-arguments}}
+            0]
+           (with-build-count #(fresh-run! {:query (orders-by-month-query)
+                                           :chart (-> (dissoc line-chart :display)
+                                                      (assoc :chart_type "line"))})))))
   (testing "a chart type that can't show the columns is refused before the query runs"
     (let [runs (atom 0)]
       (mt/with-dynamic-fn-redefs [query-execution/execute-page! (fn [& _] (swap! runs inc))]
-        (let [result (fresh-run! {:query (orders-count-query), :chart (assoc line-chart :chart_type "pie")})]
+        (let [result (fresh-run! {:query (orders-count-query), :chart (assoc line-chart :display "pie")})]
           (is (=? {:error {:class :recoverable, :code ::fit/incompatible-chart-type}} result))
           (testing "and the next step does not send the model to a tool that returns no rows"
             (is (str/ends-with? (:output result)
@@ -1783,10 +1791,10 @@
 (deftest run-query-chart-declaration-test
   (let [entry (binding [scope/*current-user-scope* api-scope/unrestricted]
                 (first (vals (tools/->entries [#'tools/run-query-tool] (atom {}) nil :internal))))]
-    (testing "`chart` is declared as an object with what create_chart asks for"
+    (testing "`chart` is declared as an object with a card's `display`, a title and a description"
       (is (=? {:type       "object"
-               :required   [:chart_type :title :description]
-               :properties {:chart_type {:type "string", :enum shared/chart-types}}}
+               :required   [:display :title :description]
+               :properties {:display {:type "string", :enum shared/chart-types}}}
               (get-in (self.schema/tool-function entry) [:parameters :properties :chart]))))))
 
 (deftest fresh-query-keeps-repairs-test
@@ -1810,7 +1818,7 @@
 
 (deftest fresh-query-notebook-notes-test
   (testing "the model reads the notes about the parts that the user cannot edit, with or without `chart`"
-    (doseq [args [{} {:chart (assoc line-chart :chart_type "table")}]]
+    (doseq [args [{} {:chart (assoc line-chart :display "table")}]]
       (let [{:keys [output structured-output error]} (fresh-run! (assoc args :query (later-fields-query)))]
         (is (nil? error))
         (is (re-find #"Notebook editing notes\.[^\n]*\n[^\n]*stages\[1\]\.fields" output))

@@ -848,9 +848,9 @@
 (defn- build-chart
   "Make the chart that the `chart` argument asks for, of the new query that [[build-query]] returned. Throws when the
    chart type can't show the query's columns."
-  [{:keys [query-id query]} {:keys [chart_type]}]
+  [{:keys [query-id query]} {:keys [display]}]
   (create-chart-tools/create-chart {:query-id      query-id
-                                    :chart-type    (keyword chart_type)
+                                    :chart-type    (keyword display)
                                     :queries-state {query-id query}}))
 
 (defn- with-chart
@@ -929,7 +929,8 @@
 (def ^:private chart-arg
   "The `chart` of `run_query`. A null one is accepted, but the model is told of an object only, as for `query`."
   (let [schema [:map {:closed true}
-                [:chart_type (into [:enum] shared/chart-types)]
+                ;; Named as on a card, where `visualization_settings` holds the options of the display.
+                [:display (into [:enum] shared/chart-types)]
                 [:title :string]
                 [:description :string]]]
     [:chart {:optional true}
