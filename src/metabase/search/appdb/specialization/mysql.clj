@@ -134,7 +134,7 @@
    ;; The server rejects a statement larger than `max_allowed_packet`, 16 MiB by default on MariaDB, and the whole
    ;; batch fails with it. A quarter of the limit leaves room for escaping and the rest of the statement.
    (when (seq entries)
-     ;; Lock rows in the same order as other writers, so that concurrent batches do not deadlock.
+     ;; Lock rows in the same order as other writers, so that concurrent batches deadlock less often.
      (doseq [batch (byte-batches (quot (max-allowed-packet) 4) (sort-by (juxt :model (comp str :model_id)) entries))]
        (try
          (search.db/mysql-batch-upsert! conn table batch)

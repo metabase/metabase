@@ -277,19 +277,28 @@
           on-duplicate (with-meta (into {} (map (fn [column] [column [:values column]]))
                                         (remove #{:id :model :model_id} columns))
                                   {:allow-subquery true})
-          ;; Write one row per statement. When a statement updates an existing row, MySQL 8.4 and 9 leave the rows it
-          ;; wrote before that one out of the full-text indexes, and searches miss them.
-          ;; Bind every value, nil included, so that the statements share their SQL and can go in one JDBC batch. With
-          ;; `VALUES`, the driver option `rewriteBatchedStatements` would merge them into one multi-row statement.
+          ;; Write one row per statement. When a statement updates an existing row, MySQL 8.4.13 and 9.7.4 leave the
+          ;; rows it wrote before that one out of the full-text indexes, and searches miss them.
+          ;; Bind every value, nil included, so that the statements share their SQL and can go in one JDBC batch.
+          ;; Select the model in a subquery, because the driver option `rewriteBatchedStatements` would merge plain
+          ;; `VALUES` statements into one multi-row statement. `INSERT ... SELECT` would prevent that too, but with
+          ;; `innodb_autoinc_lock_mode=1`, the MariaDB default, it locks the whole table's auto-increment counter, and
+          ;; concurrent writers deadlock.
+          ->value      (fn [column value]
+                         (cond
+                           (= :model column) ^:allow-subquery {:select [[[:lift value]]]}
+                           (vector? value)   value
+                           :else             [:lift value]))
           statements   (for [entry entries]
                          (mdb/compile
-                          {:insert-into             [[table columns]
-                                                     ^:allow-subquery
-                                                     {:select (for [value (map entry columns)]
-                                                                [(if (vector? value) value [:lift value])])}]
+                          {:insert-into             table
+                           :columns                 columns
+                           :values                  [(mapv #(->value % (get entry %)) columns)]
                            :on-duplicate-key-update on-duplicate}))]
       (t2/with-connection [^Connection conn conn]
-        (next.jdbc/execute-batch! conn (ffirst statements) (map rest statements) {})))))
+        ;; The driver sends 100 statements at a time by default. With `autoReconnect` on, a connection lost during a
+        ;; larger batch can leave it waiting for a reply that never comes.
+        (next.jdbc/execute-batch! conn (ffirst statements) (map rest statements) {:batch-size 100})))))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."
