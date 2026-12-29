@@ -306,13 +306,27 @@ SELECT 2 AS id, CURRENT_DATE - INTERVAL '45 days' AS created_at
 
 For a transform that keeps the orders from the last 30 days, order 1 is always 5 days old, and order 2 is always 45 days old, so the test gives the same result whenever it runs.
 
+## Test suites
+
+A test suite is a list of tests that run together, in order. For example, a suite can hold the tests of every transform and segment that a dashboard depends on, so you can check all of them with one click.
+
+To see your suites, go to _Data Studio > Tools > Tests_. The **Suites** tab lists each suite with its number of tests, its last run, and the status of that run. Click a suite to see its tests and each test's **Last result** on the **Overview** tab.
+
+To run a suite, open the suite and click **Run now**. Metabase runs each test in the suite on the test's own test data. The suite run passes only when every test passes. Metabase skips the tests that you can't run (see [Prerequisites and permissions for tests](#prerequisites-and-permissions-for-tests)) and the tests that no longer exist. A skipped test counts as not passed, so a suite with a skipped test doesn't pass. If a suite has data action tests, read about [their risks](#prerequisites-and-permissions-for-tests) before you run the suite.
+
+To see a suite's past runs, open the suite and click the **Runs** tab. Click a run to see the **Result** of each test in that run.
+
+You can't create or edit suites in Metabase. To create and change suites, use the [`mb test-suite`](../../cli/test-suite.md) commands or [Git integration](../semantic-layer/git-integration.md), or ask your AI agent.
+
 ## Test fixtures
 
 A test fixture is a saved set of test data, with columns and rows, that many tests can use as an input. Fixtures are useful when several tests need the same rows. Then you can change the rows in one place. For example, a segment's test and a transform's test can both read the same orders from a fixture.
 
 A fixture doesn't name a table - one fixture can stand in for different tables in different tests.
 
-To see your fixtures, go to _Data Studio > Test fixtures_. Click a fixture to see the fixture's **Rows**, and the tests that use the fixture on the **Used by** tab. To download a fixture, click **Export** and select **CSV file** or **JSON file**.
+To see your fixtures, go to _Data Studio > Tools > Tests_, and click the **Fixtures** tab. Click a fixture to see the fixture's **Rows**, and the tests that use the fixture on the **Used by** tab. To download a fixture, click **Export** and select **CSV file** or **JSON file**.
+
+In a test's **Inputs** section, an input that uses a fixture shows the fixture's rows, the number of rows, and a link to the fixture.
 
 You can't create or edit fixtures in Metabase. To create a fixture, run `mb test-fixture create`, or ask your AI agent to create one. To see the fields a fixture has, run `mb schema test-fixture create`.
 
