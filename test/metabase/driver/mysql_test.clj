@@ -448,7 +448,8 @@
 (deftest ^:parallel connection-spec-test-4
   (testing "A program_name specified in additional-options is not overwritten by us"
     (let [conn-attrs "connectionAttributes=program_name:my_custom_value"]
-      (is (=? {:subname (str "//localhost:3306/my_db?" url-options "&" conn-attrs "&permitRedirect=false&allowLocalInfile=false")
+      (is (=? {:subname (str "//localhost:3306/my_db?" url-options "&" conn-attrs
+                             "&permitRedirect=false&allowLocalInfile=false")
                :useSSL false
                ;; because program_name was in additional-options, we shouldn't use emit :connectionAttributes
                :connectionAttributes (symbol "nil #_\"key is not present.\"")}
