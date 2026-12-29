@@ -6,6 +6,7 @@
    [metabase.metabot.schema :as metabot.schema]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -111,7 +112,7 @@
 (defmethod app-db-copy/spec :model/MetabotPrompt [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/MetabotPrompt [_]
+(defmethod serialization.spec/spec :model/MetabotPrompt [_]
   {:schema              ::metabot.schema/external-metabot-prompt
    :copy                [:entity_id :model :prompt]
    :parent              {:model :model/Metabot :key :metabot_id :order (juxt :prompt :entity_id)}

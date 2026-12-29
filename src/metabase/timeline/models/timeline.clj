@@ -10,6 +10,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.timeline.collection-items :as timeline.collection-items]
    [metabase.timeline.db :as timeline.db]
    [metabase.timeline.models.timeline-event :as timeline-event]
@@ -212,7 +213,7 @@
 (defmethod app-db-copy/spec :model/Timeline [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Timeline [_]
+(defmethod serialization.spec/spec :model/Timeline [_]
   {:schema              ::timeline.schema/external-timeline
    :copy                [:archived :archived_directly :default :description :entity_id :icon :name]
    :transform           {:collection_id (serialization/fk-transform :model/Collection)

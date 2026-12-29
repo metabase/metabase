@@ -8,6 +8,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.timeline.db :as timeline.db]
    [metabase.timeline.schema :as timeline.schema]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -197,7 +198,7 @@
 (defmethod app-db-copy/spec :model/TimelineEvent [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/TimelineEvent [_]
+(defmethod serialization.spec/spec :model/TimelineEvent [_]
   {:schema    ::timeline.schema/external-timeline-event
    :copy      [:archived :description :entity_id :icon :name :time_matters :timezone]
    :parent    {:model :model/Timeline :key :timeline_id :order (juxt :name :entity_id)}

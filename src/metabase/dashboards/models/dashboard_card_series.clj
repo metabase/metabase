@@ -4,6 +4,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.dashboards.schema :as dashboards.schema]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -49,7 +50,7 @@
 (defmethod app-db-copy/spec :model/DashboardCardSeries [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/DashboardCardSeries [_]
+(defmethod serialization.spec/spec :model/DashboardCardSeries [_]
   {:schema    ::dashboards.schema/external-dashboard-card-series
    :identity  [:dashboardcard_id :position]
    :copy      [:position]

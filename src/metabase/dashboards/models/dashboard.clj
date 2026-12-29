@@ -51,6 +51,7 @@
    [metabase.revisions.sql :as revisions.sql]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.staleness.core :as staleness]
    [metabase.util :as u]
    [metabase.util.embed :refer [maybe-populate-initially-published-at]]
@@ -921,7 +922,7 @@
            :archived_directly :embedding_type :public_uuid_prefix]
    :skip  [:last_viewed_at :view_count]})
 
-(defmethod serialization/spec :model/Dashboard [_]
+(defmethod serialization.spec/spec :model/Dashboard [_]
   {:schema              ::dashboards.schema/external-dashboard
    :copy                [:archived :archived_directly :auto_apply_filters :caveats :collection_position
                          :description :embedding_params :enable_embedding :embedding_type :entity_id :name

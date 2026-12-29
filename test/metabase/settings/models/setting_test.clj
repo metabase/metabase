@@ -11,6 +11,8 @@
    [metabase.app-db.setting :as mdb.setting]
    [metabase.cloud-migration.models.cloud-migration :as cloud-migration]
    [metabase.config.core :as config]
+   [metabase.serialization.spec :as serialization.spec]
+   [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting :as setting :refer [defsetting]]
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
@@ -2296,3 +2298,11 @@
       (finally
         (t2/delete! (t2/table-name :model/Setting) :key "test-setting-1")
         (setting.cache/restore-cache!)))))
+
+(deftest rows-by-refs-match-keys-exactly-test
+  (testing "a Setting that the query returns for a key in another case is left out"
+    (let [rows-by-refs (:rows-by-refs (serialization.spec/spec :model/Setting))]
+      (mt/with-dynamic-fn-redefs [settings.db/settings-by-keys (fn [_keys _columns]
+                                                                 [{:key "site-name"} {:key "site-url"}])]
+        (is (= {"site-url" {:key "site-url"}}
+               (rows-by-refs #{"SITE-NAME" "site-url"} nil)))))))

@@ -20,6 +20,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -131,7 +132,7 @@
 (defmethod app-db-copy/spec :model/MeasureTest [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/MeasureTest [_]
+(defmethod serialization.spec/spec :model/MeasureTest [_]
   {:schema              ::data-testing.schema/external-measure-test
    :insert!             #(create-measure-tests! % {:writer :import})
    :update!             #(do (update-measure-tests! % {:writer :import}) %)

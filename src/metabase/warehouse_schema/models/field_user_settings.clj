@@ -11,6 +11,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -380,7 +381,7 @@
            :data_sensitivity :description_set :semantic_type_set :fk_target_field_id_set :custom_position]
    :skip  []})
 
-(defmethod serialization/spec :model/FieldUserSettings [_]
+(defmethod serialization.spec/spec :model/FieldUserSettings [_]
   {:schema              ::warehouse-schema.schema/external-field-user-settings
    :identity            [:field_id]
    :copy                [:semantic_type :description :display_name :visibility_type

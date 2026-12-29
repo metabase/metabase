@@ -23,6 +23,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -142,7 +143,7 @@
   [rows]
   (mapv data-testing.fixture/row->fixture rows))
 
-(defmethod serialization/spec :model/TestFixture [_]
+(defmethod serialization.spec/spec :model/TestFixture [_]
   {:schema        ::data-testing.schema/external-test-fixture
    :copy          [:entity_id :name :columns]
    :transform     {:creator_id   serialization/user-transform

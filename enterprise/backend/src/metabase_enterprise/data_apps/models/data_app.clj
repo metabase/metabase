@@ -16,6 +16,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -356,7 +357,7 @@
 (defmethod app-db-copy/spec :model/DataApp [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/DataApp [_]
+(defmethod serialization.spec/spec :model/DataApp [_]
   {:schema              ::data-apps.schema/external-data-app
    :copy                [:entity_id :slug :name :description :version :allowed_hosts]
    :skip                [:enabled :bundle_hash]

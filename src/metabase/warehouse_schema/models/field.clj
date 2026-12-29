@@ -16,6 +16,7 @@
    [metabase.lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.types.core :as types]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -877,7 +878,7 @@
    :skip  [:database_indexed :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
            :is_defective_duplicate :unique_field_helper :fingerprint_origin]})
 
-(defmethod serialization/spec :model/Field [_]
+(defmethod serialization.spec/spec :model/Field [_]
   {:schema              ::warehouse-schema.schema/external-field
    :identity            [:table_id :parent_id :name]
    :copy                [:active :base_type :caveats :coercion_strategy :data_sensitivity :database_default

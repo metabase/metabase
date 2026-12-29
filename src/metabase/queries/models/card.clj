@@ -64,6 +64,7 @@
    [metabase.revisions.models.revision :as revision]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.staleness.core :as staleness]
    [metabase.sync.core :as sync]
    [metabase.util :as u]
@@ -2870,7 +2871,7 @@
    :skip  [:last_used_at :view_count :cache_invalidated_at
            :dimensions_for_downgrade :dimension_mappings_for_downgrade :card_schema_for_downgrade]})
 
-(defmethod serialization/spec :model/Card [_]
+(defmethod serialization.spec/spec :model/Card [_]
   {:schema              ::queries.schema/external-card
    :copy                [:archived :archived_directly :collection_position :description :display
                          :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name]

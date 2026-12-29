@@ -26,6 +26,7 @@
    [metabase.revisions.core :as revisions]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -254,7 +255,7 @@
 (defmethod app-db-copy/spec :model/Measure [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Measure [_]
+(defmethod serialization.spec/spec :model/Measure [_]
   {:schema              ::measures.schema/external-measure
    :copy                [:name :archived :description :entity_id]
    :skip                [:dimensions_for_downgrade :dimension_mappings_for_downgrade :table_id]

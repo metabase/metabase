@@ -14,7 +14,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -1270,7 +1270,7 @@
   (let [pk (first (t2/primary-keys model))]
     (into {}
           (map (juxt #(get % pk) identity))
-          (mdb/select-batched #(t2/select (into [model] (serialization/columns model)) pk [:in %]) ids))))
+          (mdb/select-batched #(t2/select (into [model] (serialization.spec/columns model)) pk [:in %]) ids))))
 
 (mu/defn record-remote-sync-object-failure! :- :boolean
   "Record that the job failed to export the row of `model` with `entity-id`, giving up on it until a write changes it

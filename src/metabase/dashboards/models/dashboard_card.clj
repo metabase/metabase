@@ -23,6 +23,7 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -580,7 +581,7 @@
 (defmethod app-db-copy/spec :model/DashboardCard [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/DashboardCard [_]
+(defmethod serialization.spec/spec :model/DashboardCard [_]
   {:schema    ::dashboards.schema/external-dashboard-card
    :copy      [:col :entity_id :inline_parameters :row :size_x :size_y]
    :parent    {:model :model/Dashboard

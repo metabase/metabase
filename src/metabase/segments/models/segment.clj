@@ -28,6 +28,7 @@
    [metabase.segments.serialization :as segments.serialization]
    [metabase.segments.xrays :as segments.xrays]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -251,7 +252,7 @@
 (defmethod app-db-copy/spec :model/Segment [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Segment [_]
+(defmethod serialization.spec/spec :model/Segment [_]
   {:schema              ::segments.schema/external-segment
    :copy                [:name :points_of_interest :archived :caveats :description :entity_id :show_in_getting_started]
    :skip                [:table_id]

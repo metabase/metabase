@@ -17,6 +17,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.stale-test :as stale-test]
    [metabase.staleness.core :as staleness]
    [metabase.test :as mt]
@@ -770,7 +771,7 @@
 (defn- export-document-ast
   "Run a document row through the serdes `:document` export transform and return the exported AST."
   [document]
-  (first ((get-in (serialization/spec :model/Document) [:transform :document :export])
+  (first ((get-in (serialization.spec/spec :model/Document) [:transform :document :export])
           serialization/app-db-store [document] [(:document document)] {})))
 
 (deftest document-serdes-static-card-embed-test
@@ -808,7 +809,7 @@
 (defn- import-document-ast
   "Run an exported AST back through the serdes `:document` import transform."
   [document]
-  (first ((get-in (serialization/spec :model/Document) [:transform :document :import])
+  (first ((get-in (serialization.spec/spec :model/Document) [:transform :document :import])
           serialization/app-db-store [document] [(:document document)] {:create-missing? true})))
 
 (deftest document-serdes-card-embed-round-trips-test

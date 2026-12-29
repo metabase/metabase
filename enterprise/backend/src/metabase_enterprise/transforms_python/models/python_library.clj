@@ -10,7 +10,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -180,7 +180,7 @@
 (defmethod app-db-copy/spec :model/PythonLibrary [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/PythonLibrary [_]
+(defmethod serialization.spec/spec :model/PythonLibrary [_]
   {:schema        ::transforms-python.schema/external-python-library
    :copy          [:path :source :entity_id]
    :skip          [:is_default]

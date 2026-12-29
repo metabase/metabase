@@ -21,6 +21,7 @@
    [metabase.search.entity-retrieval.core :as entity-retrieval]
    [metabase.search.entity-retrieval.mirror :as mirror]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -121,7 +122,7 @@
 (defmethod app-db-copy/spec :model/OsiAiContext [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/OsiAiContext [_]
+(defmethod serialization.spec/spec :model/OsiAiContext [_]
   {:schema              ::osi.schema/external-osi-ai-context
    :identity            [:entity_type :entity_local_id]
    :copy                [:ai_context :entity_id :entity_type]

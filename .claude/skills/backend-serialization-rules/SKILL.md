@@ -19,7 +19,7 @@ endpoints read or write it, and all of them follow from the spec of the model an
 
 | What | Where |
 |---|---|
-| Spec: `:schema`, `:copy`, `:skip`, `:transform`, `:defaults`, hooks | `(defmethod serialization/spec :model/X)` in the model file; keys in the docstring of `metabase.serialization.spec` |
+| Spec: `:schema`, `:copy`, `:skip`, `:transform`, `:defaults`, hooks | `(defmethod serialization.spec/spec :model/X)` in the model file; keys in the docstring of `metabase.serialization.spec` |
 | Transforms and dependencies of one model | `<module>/serialization.clj` |
 | External schema, `::external-x` | `<module>/schema.clj` |
 | Shared walkers: queries, parameters, visualization settings | `metabase.serialization.{mbql,parameters,visualization-settings}` |

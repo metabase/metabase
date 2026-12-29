@@ -5,7 +5,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.premium-features.defenterprise :refer [defenterprise]]
    [metabase.remote-sync.spec :as remote-sync.spec]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
@@ -18,7 +18,7 @@
 (defn exported-models
   "The synced models whose rows export to files of their own, not nested in the entities of another synced model."
   []
-  (let [children (into #{} (mapcat #(vals (serialization/children %))) (synced-models))]
+  (let [children (into #{} (mapcat #(vals (serialization.spec/children %))) (synced-models))]
     (filterv #(not (children %)) (synced-models))))
 
 (defn synced-name
@@ -77,4 +77,4 @@
    instance :- [:fn map?]
    changes  :- [:fn map?]]
   (boolean (some (fn [[k v]] (not= v (get instance k)))
-                 (select-keys changes (serialization/columns model)))))
+                 (select-keys changes (serialization.spec/columns model)))))

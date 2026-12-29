@@ -16,7 +16,7 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.premium-features.defenterprise :refer [defenterprise]]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.app-db-copy :as settings.app-db-copy]
    [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
@@ -2020,14 +2020,23 @@
    :transform settings.app-db-copy/transform-setting
    :sequence  false})
 
-(defmethod serialization/spec :model/Setting [_]
+(defn- rows-by-keys
+  "The map from each of the set `setting-keys` to its Setting, with only the key and `columns` unless nil."
+  [setting-keys columns]
+  (let [columns (when columns
+                  (into [:key] (remove #{:key}) columns))]
+    ;; MySQL compares keys without case, so a query can return a Setting that was not asked for.
+    (select-keys (u/index-by :key (settings.db/settings-by-keys (filterv some? setting-keys) columns))
+                 setting-keys)))
+
+(defmethod serialization.spec/spec :model/Setting [_]
   {:schema       ::settings.schema/external-setting
    :identity     [:key]
    :copy         [:value]
    :skip         [:value_with_aad]
    :transform    {:key {:export export-keys
                         :import import-keys}}
-   :rows-by-refs serialization/setting-rows-by-refs
+   :rows-by-refs rows-by-keys
    :insert!      create-settings!
    :update!      #(do (update-settings! %) %)
    :delete!      delete-settings!})

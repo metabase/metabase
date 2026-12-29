@@ -7,7 +7,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -102,7 +102,7 @@
   (doseq [model (remote-sync/synced-models)
           :let  [items (:synced-items (remote-sync/spec model))]]
     (testing (str model " has items unless it is a SerDes child nested in its parent, and its items query runs on the app DB")
-      (if (when-let [parent (:parent (serialization/spec model))] (not (:import-only? parent)))
+      (if (when-let [parent (:parent (serialization.spec/spec model))] (not (:import-only? parent)))
         (is (nil? items))
         (is (= [] (items [Integer/MAX_VALUE])))))))
 

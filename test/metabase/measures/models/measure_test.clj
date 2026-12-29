@@ -10,6 +10,7 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.request.session :as session]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.malli.fn :as mu.fn]
@@ -341,7 +342,7 @@
 
 (deftest serialization-skips-computed-dimensions-test
   (testing "the dimensions of a measure are computed whenever it is read, so serialization carries none"
-    (is (every? (set (:skip (serialization/spec :model/Measure)))
+    (is (every? (set (:skip (serialization.spec/spec :model/Measure)))
                 [:dimensions_for_downgrade :dimension_mappings_for_downgrade]))))
 
 (deftest update-measures-runs-fixed-statements-test

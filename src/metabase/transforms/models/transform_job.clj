@@ -9,7 +9,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.models.job-run :as transforms.job-run]
    [metabase.transforms.models.transform-job-transform-tag :as transform-job-transform-tag]
@@ -387,7 +387,7 @@
 (defmethod app-db-copy/spec :model/TransformJob [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/TransformJob [_]
+(defmethod serialization.spec/spec :model/TransformJob [_]
   {:schema              ::transforms.schema/external-transform-job
    :copy                [:entity_id :built_in_type :schedule :ui_display_type]
    :skip                [:active]

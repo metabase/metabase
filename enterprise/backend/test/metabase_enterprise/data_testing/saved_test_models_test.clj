@@ -23,7 +23,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.revisions.models.revision :as revision]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [metabase.transforms.models.transform :as transforms.models.transform]
    [metabase.util.malli.registry :as mr]
@@ -287,7 +287,7 @@
                  run-id  (:id (data-testing.run-tracking/start-run! test-type test-id creator))]
              (try
                (testing "a delete through the model's write function clears the test id of the test's runs"
-                 ((:delete! (serialization/spec model)) [test-id])
+                 ((:delete! (serialization.spec/spec model)) [test-id])
                  (is (= {:test_type test-type :test_id nil}
                         (t2/select-one [:model/DataTestRun :test_type :test_id] :id run-id))))
                (finally
@@ -553,7 +553,7 @@
                  (update! [{:id a :name "B"} {:id b :name "A"}])
                  (is (= ["B" "A"] (names-of model [a b]))))
                (testing "an import is not checked, since the instance it comes from may hold tests that share a name"
-                 (let [spec       (serialization/spec model)
+                 (let [spec       (serialization.spec/spec model)
                        [imported] (mapv :id ((:insert! spec) [(row subject-id "A")]))]
                    (is (= 2 (named "A")))
                    ((:update! spec) [{:id imported :name "B"}])

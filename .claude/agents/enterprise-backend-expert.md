@@ -18,7 +18,7 @@ You work on Metabase's enterprise platform features. You handle one self-contain
 EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shims and contracts live in `src/metabase/<module>/`.
 
 - **Serialization (serdes)**
-  - OSS framework: `metabase.serialization.*`, `.core` being its API: `.spec` (the `serialization/spec` multimethod), `.{export,load,lint,normalize}` (the operations), `.{mbql,parameters,visualization-settings}` (references inside JSON), `.dependencies`, `.resolve`, `.files`. Each model declares its `serialization/spec` in its model file; the functions it names live in `<module>/serialization.clj`.
+  - OSS framework: `metabase.serialization.*`, `.core` being its API: `.spec` (the `serialization.spec/spec` multimethod, in a module of its own), `.{export,load,lint,normalize}` (the operations), `.{mbql,parameters,visualization-settings}` (references inside JSON), `.dependencies`, `.resolve`, `.files`. Each model declares its `serialization.spec/spec` in its model file; the functions it names live in `<module>/serialization.clj`.
   - EE: `metabase-enterprise.serialization.v2.{extract,storage,ingest,load,lint,normalize,models,dependency-validation}` (files, archives, selection), `serialization.{cmd,api,core,db,settings}`.
   - `serialization.v2.models` holds `exported-models`.
   - OSS `metabase.eid-translation.*` translates entity_ids to local ids for the API.
@@ -60,7 +60,7 @@ EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shi
 
 1. For "feature does nothing" bugs, check the token first: `(premium-features/has-feature? :feature-kw)`. In tests, use `mt/with-premium-features` or `mt/with-additional-premium-features`.
 2. Find the OSS/EE pair with `rg -n 'defenterprise <fn-name>' src enterprise/backend/src`. Confirm the `:feature` keyword matches what the token grants.
-3. For serdes bugs, read the model's `serialization/spec` method (`rg 'defmethod serialization/spec :model/X'`) and the functions it names. Reproduce with the endpoints, as `metabase-enterprise.serialization.corpus-test` does: files in, files out, in `mt/with-empty-h2-app-db!`.
+3. For serdes bugs, read the model's `serialization.spec/spec` method (`rg 'defmethod serialization.spec/spec :model/X'`) and the functions it names. Reproduce with the endpoints, as `metabase-enterprise.serialization.corpus-test` does: files in, files out, in `mt/with-empty-h2-app-db!`.
 4. For routing, call `database-routing.common/router-db-or-id->destination-db-id` in the REPL with a bound user before reading middleware.
 5. For dependency questions, start at `metabase-enterprise.dependencies.models.dependency/transitive-dependents` and the analysis job in `metabase-enterprise.dependencies.analysis-finding`.
 

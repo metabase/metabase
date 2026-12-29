@@ -16,6 +16,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -198,7 +199,7 @@
 (defmethod app-db-copy/spec :model/TableIndex [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/TableIndex [_]
+(defmethod serialization.spec/spec :model/TableIndex [_]
   {:schema    ::schema/external-table-index
    :identity  [:transform_id :index_name]
    :copy      [:index_name :structured]

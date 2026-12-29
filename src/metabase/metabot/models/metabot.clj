@@ -6,6 +6,7 @@
    [metabase.metabot.schema :as metabot.schema]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
@@ -88,7 +89,7 @@
 (defmethod app-db-copy/spec :model/Metabot [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Metabot [_]
+(defmethod serialization.spec/spec :model/Metabot [_]
   {:schema              ::metabot.schema/external-metabot
    :copy                [:name :description :entity_id :use_verified_content]
    :transform           {:collection_id (serialization/fk-transform :model/Collection)}

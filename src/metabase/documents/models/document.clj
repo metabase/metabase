@@ -35,6 +35,7 @@
    [metabase.revisions.core :as revisions]
    [metabase.search.spec :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.staleness.core :as staleness]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -821,7 +822,7 @@
 (defmethod app-db-copy/spec :model/Document [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Document [_]
+(defmethod serialization.spec/spec :model/Document [_]
   {:schema              ::documents.schema/external-document
    :copy                [:archived :archived_directly :content_type :entity_id :name :collection_position]
    :skip                [:view_count :last_viewed_at :public_uuid :public_uuid_prefix :made_public_by_id

@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.models.setting :as setting]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -52,7 +53,7 @@
                           [:model/FieldUserSettings fus-id]
                           [:model/Field nested-id]]]
         (testing model
-          (let [pk (first (t2/primary-keys model))]
+          (let [pk       (first (t2/primary-keys model))
+                ref-cols (serialization.spec/identity-columns model)]
             (is (= (mapv serialization/key-of (serialization/export-batch model [(t2/select-one model pk id)]))
-                   (serialization/row-keys model [(t2/select-one (into [model pk] (serialization/identity-columns model))
-                                                                 pk id)])))))))))
+                   (serialization/row-keys model [(t2/select-one (into [model pk] ref-cols) pk id)])))))))))

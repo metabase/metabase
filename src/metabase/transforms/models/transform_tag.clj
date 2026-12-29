@@ -9,7 +9,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.serialization :as transforms.serialization]
@@ -230,7 +230,7 @@
 (defmethod app-db-copy/spec :model/TransformTag [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/TransformTag [_]
+(defmethod serialization.spec/spec :model/TransformTag [_]
   {:schema        ::transforms.schema/external-transform-tag
    :copy          [:entity_id :built_in_type]
    :built-in-refs (set (vals built-in-entity-ids))

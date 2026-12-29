@@ -12,6 +12,7 @@
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -179,7 +180,7 @@
 (defmethod app-db-copy/spec :model/DashboardTab [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/DashboardTab [_]
+(defmethod serialization.spec/spec :model/DashboardTab [_]
   {:schema    ::dashboards.schema/external-dashboard-tab
    :copy      [:entity_id :name :position]
    :parent    {:model :model/Dashboard :key :dashboard_id :order (juxt :position :entity_id)}
