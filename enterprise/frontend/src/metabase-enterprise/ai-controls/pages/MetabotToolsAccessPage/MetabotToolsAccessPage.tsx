@@ -1,13 +1,14 @@
-import { useState } from "react";
 import { t } from "ttag";
 
-import { Navigate } from "metabase/router";
+import { useUrlState } from "metabase/common/hooks/use-url-state";
+import { Navigate, useLocation } from "metabase/router";
 import { SettingsPageWrapper } from "metabase/settings-components";
 import { Tabs, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useHasTenantSettings } from "metabase-enterprise/ai-controls/hooks";
 
-type ToolsAccessTab = "user-groups" | "tenant-groups" | "specific-tenants";
+import { DESIGNS } from "./designs";
+import { urlStateConfig } from "./url-state";
 
 export function MetabotToolsAccessPage() {
   const hasTenantSettings = useHasTenantSettings();
@@ -19,14 +20,26 @@ export function MetabotToolsAccessPage() {
 }
 
 function ToolsAccessTabs() {
-  const [tab, setTab] = useState<ToolsAccessTab>("specific-tenants");
+  const [urlState, { patchUrlState }] = useUrlState(
+    useLocation(),
+    urlStateConfig,
+  );
+  const { tab, design } = urlState;
+  const Design = Object.hasOwn(DESIGNS, design)
+    ? DESIGNS[design]
+    : Object.values(DESIGNS)[0];
 
   return (
     <SettingsPageWrapper
       title={t`Metabot tools access`}
       description={t`Choose which tools Metabot can use for the users of a tenant. People still need their usual permissions. Without search or read_resource, Metabot often can't find data.`}
     >
-      <Tabs value={tab} onChange={(value) => value && setTab(value)}>
+      <Tabs
+        value={tab}
+        onChange={(value) =>
+          value && patchUrlState({ tab: value }, { immediate: true })
+        }
+      >
         <Tabs.List mb="lg">
           <Tabs.Tab value="user-groups">{t`User groups`}</Tabs.Tab>
           <Tabs.Tab value="tenant-groups">{t`Tenant groups`}</Tabs.Tab>
@@ -41,7 +54,9 @@ function ToolsAccessTabs() {
           <Text>{t`Tool access by tenant group is not available yet. Nothing here limits Metabot's tools.`}</Text>
         </Tabs.Panel>
 
-        <Tabs.Panel value="specific-tenants">{null}</Tabs.Panel>
+        <Tabs.Panel value="specific-tenants">
+          <Design urlState={urlState} patchUrlState={patchUrlState} />
+        </Tabs.Panel>
       </Tabs>
     </SettingsPageWrapper>
   );
