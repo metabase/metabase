@@ -328,14 +328,15 @@
 
 (defn- caller-facing-error-category
   "The category of caller-facing exception `e`: an explicit `::error-category` in its `ex-data`, else what its data
-   says: a scope refusal, a query the agent-lib pipeline rejected, or its `:status-code`. A query the database
-   failed is tagged `:query-failed` where the tool turns the failure into a teaching error."
+   says: a scope refusal, a query the agent-lib pipeline rejected, or its `:status-code`. A pipeline rejection with a
+   403 is a query that the user may not run, so its status decides. A query the database failed is tagged
+   `:query-failed` where the tool turns the failure into a teaching error."
   [e]
   (let [{::keys [error-category required-scope error-code] :keys [agent-error? status-code]} (ex-data e)]
     (cond
       error-category error-category
       required-scope :insufficient-scope
-      agent-error?   :invalid-query
+      (and agent-error? (not= 403 status-code)) :invalid-query
       status-code    (status-code->error-category status-code)
       :else          (error-code->category error-code))))
 
