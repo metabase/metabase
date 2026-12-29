@@ -76,6 +76,10 @@ const TestComponent = ({
   return (
     <>
       <button
+        aria-label="Search for dashboard"
+        onClick={() => query.setSearch("dashboard")}
+      />
+      <button
         aria-label="Hide palette"
         onClick={() => query.setVisualState(VisualState.hidden)}
       />

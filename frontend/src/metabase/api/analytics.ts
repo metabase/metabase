@@ -52,7 +52,7 @@ const trackSearchRequest = (
       context: toSnowplowContext(searchRequest.context),
       runtime_milliseconds: duration,
       total_results: searchResponse.total,
-      page_results: searchResponse.limit,
+      page_results: searchResponse.data.length,
       search_engine: searchResponse.engine,
       request_id: requestId,
       offset: searchRequest.offset ?? null,

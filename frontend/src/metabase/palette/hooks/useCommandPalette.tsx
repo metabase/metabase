@@ -129,7 +129,7 @@ export const useCommandPalette = ({
           },
         },
       ];
-    } else if (isSearchLoading) {
+    } else if (isSearchLoading || trimmedQuery !== debouncedSearchText) {
       return [
         {
           id: "search-is-loading",
@@ -177,6 +177,7 @@ export const useCommandPalette = ({
               });
             },
             extra: {
+              searchRequestId,
               moderatedStatus: result.moderated_status,
               href: modelToUrl(result),
               iconColor: icon.color,
@@ -188,6 +189,7 @@ export const useCommandPalette = ({
         return [
           {
             id: "no-search-results",
+            extra: { searchRequestId },
             name: t`No results for “${debouncedSearchText}”`,
             keywords: trimmedQuery,
             section: "search",

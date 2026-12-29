@@ -7,6 +7,7 @@ import {
 } from "__support__/server-mocks";
 import { act, screen, waitFor, within } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
+import * as SearchAnalytics from "metabase/common/search/analytics";
 import {
   createMockCollection,
   createMockDatabase,
@@ -58,6 +59,61 @@ describe("PaletteResults", () => {
     jest.restoreAllMocks();
   });
 
+  it("links a short displayed page to the request used by the clicked row", async () => {
+    const track = jest.spyOn(Analytics, "trackSimpleEvent");
+    const click = jest.spyOn(SearchAnalytics, "trackSearchClick");
+    setup({ query: "ques" });
+    const row = await screen.findByRole("option", { name: "Bar Question" });
+    await userEvent.click(row);
+    expect(click).toHaveBeenCalledTimes(1);
+    const requestId = click.mock.calls[0][0].requestId;
+    expect(requestId).toEqual(expect.any(String));
+    expect(
+      track.mock.calls.filter(([e]) => e.event === "palette_results_displayed"),
+    ).toEqual([
+      [
+        {
+          event: "palette_results_displayed",
+          event_detail: requestId,
+          duration_ms: expect.any(Number),
+          result: "2",
+        },
+      ],
+    ]);
+  });
+
+  it("counts an empty page without counting the placeholder", async () => {
+    const track = jest.spyOn(Analytics, "trackSimpleEvent");
+    setup({ query: "zzzz", searchItems: [] });
+    await screen.findByText(/No results for/);
+    expect(track).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "palette_results_displayed",
+        result: "0",
+      }),
+    );
+  });
+
+  it("does not count a superseded search as displayed", async () => {
+    const track = jest.spyOn(Analytics, "trackSimpleEvent");
+    setup({ query: "ques" });
+    setupSearchEndpoints([createMockSearchResult({ name: "Question" })], 300);
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory
+          .calls("path:/api/search")
+          .some(({ url }) => new URL(url).searchParams.get("q") === "ques"),
+      ).toBe(true),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Search for dashboard" }),
+    );
+    await screen.findByText(/No results for “dashboard”/);
+    expect(
+      track.mock.calls.filter(([e]) => e.event === "palette_results_displayed"),
+    ).toEqual([[expect.objectContaining({ result: "0" })]]);
+  });
+
   it("should not show actions when there is no search query", async () => {
     setup();
     expect(await screen.findByText("Recents")).toBeInTheDocument();
@@ -79,6 +135,19 @@ describe("PaletteResults", () => {
 
   describe("with the real search debounce", () => {
     withRealSearchDebounce();
+
+    it("includes the debounce in time to display results", async () => {
+      const track = jest.spyOn(Analytics, "trackSimpleEvent");
+      setup({ query: "ques" });
+      await screen.findByRole("option", { name: "Bar Question" });
+      const display = track.mock.calls.find(
+        ([e]) => e.event === "palette_results_displayed",
+      );
+      // Allow for timer rounding around the start of the effect.
+      expect(display?.[0].duration_ms).toBeGreaterThanOrEqual(
+        searchDebounceDuration - 10,
+      );
+    });
 
     it("should surface static actions before the remote search debounce fires", async () => {
       setup({ query: "new" });
@@ -555,6 +624,7 @@ describe("PaletteResults", () => {
   });
 
   it("should show why search failed", async () => {
+    const track = jest.spyOn(Analytics, "trackSimpleEvent");
     setup({ query: "model" });
     setupSearchErrorEndpoint({
       status: 503,
@@ -564,6 +634,9 @@ describe("PaletteResults", () => {
     expect(
       await screen.findByText("Search is unavailable in this worktree."),
     ).toBeInTheDocument();
+    expect(track).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "palette_results_displayed" }),
+    );
   });
 
   it("should not allow you to select or click disabled items", async () => {

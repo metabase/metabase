@@ -9,6 +9,7 @@ import type { GROUP_LABELS } from "./constants";
 
 interface PaletteActionExtras {
   extra?: {
+    searchRequestId?: string;
     /** isVerified: If true, will show a verified badge next to the item name */
     moderatedStatus?: ModerationReviewStatus;
     /**

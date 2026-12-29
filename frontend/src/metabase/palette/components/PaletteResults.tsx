@@ -1,5 +1,5 @@
 import { VisualState, useKBar, useMatches } from "kbar";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useKeyPressEvent } from "react-use";
 import { t } from "ttag";
 
@@ -22,6 +22,7 @@ import {
 import type { SearchQuery } from "metabase/utils/browser";
 import type { SearchResponse } from "metabase-types/api";
 
+import { trackPaletteResultsDisplayed } from "../analytics";
 import type { PaletteActionImpl } from "../types";
 import { navigateActionIndex, processResults } from "../utils";
 
@@ -97,7 +98,9 @@ export const PaletteResults = ({
   ...props
 }: Props) => {
   // Used for finding actions within the list
-  const { query } = useKBar();
+  const { query, visible } = useKBar((state) => ({
+    visible: state.visualState !== VisualState.hidden,
+  }));
 
   const { results } = useMatches();
 
@@ -110,6 +113,52 @@ export const PaletteResults = ({
       ),
     [results, liveSearchTerm],
   );
+
+  const startedAt = useRef(0);
+  const displayedRequest = useRef<string | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    startedAt.current = performance.now();
+  }, [liveSearchTerm, visible]);
+
+  useLayoutEffect(() => {
+    if (
+      !visible ||
+      !liveSearchTerm ||
+      liveSearchTerm !== debouncedSearchTerm ||
+      !searchRequestId ||
+      displayedRequest.current === searchRequestId
+    ) {
+      return;
+    }
+
+    // KBar registers actions after the response arrives. Wait for the matching rows or
+    // the explicit empty state, excluding local actions and the previous request's rows.
+    const page = processedResults.filter(
+      (item) =>
+        typeof item !== "string" &&
+        item.extra?.searchRequestId === searchRequestId,
+    );
+    if (page.length === 0) {
+      return;
+    }
+
+    displayedRequest.current = searchRequestId;
+    const count = page.filter(
+      (item) => typeof item !== "string" && !item.disabled,
+    ).length;
+    trackPaletteResultsDisplayed(
+      searchRequestId,
+      count,
+      performance.now() - startedAt.current,
+    );
+  }, [
+    visible,
+    liveSearchTerm,
+    debouncedSearchTerm,
+    searchRequestId,
+    processedResults,
+  ]);
 
   useEffect(() => {
     if (processedResults[0] === t`Results`) {
