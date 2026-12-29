@@ -924,7 +924,8 @@
                       (search.lease/throw-if-lost!)
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
-                                      (:written (vreset! rebuilt (rebuild-batch-upsert! conn reindex-table since entries)))
+                                      (:written (vreset! rebuilt
+                                                         (rebuild-batch-upsert! conn reindex-table since entries)))
                                       ;; Read both names together. If publication commits after this read, the
                                       ;; table it promotes is already one of the destinations.
                                       (let [{:keys [active pending]} (incremental-write-tables conn)

@@ -1528,7 +1528,8 @@
             (try
               (is (:acquired? (search.lease/do-with-lease
                                coordinate
-                               #(search.index/index-docs! :search/reindexing rebuild (search.index/rebuild-context table)))))
+                               #(search.index/index-docs! :search/reindexing rebuild
+                                                          (search.index/rebuild-context table)))))
               (finally
                 (t2/delete! :search_index_lease :version (:version coordinate)))))
           (is (= "Second edit" (t2/select-one-fn :name table :model "collection" :model_id (str id)))))))))

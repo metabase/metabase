@@ -322,7 +322,8 @@
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.
   (let [since (search.db/current-timestamp)
         table (or (search.index/maybe-create-pending!)
-                  (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))]
+                  (throw (ex-info "Could not create a pending worktree search index"
+                                  {:worktree-id (mdb/worktree-id)})))]
     (u/prog1 (populate-index! (search.index/rebuild-context table since) nil)
       (when-not (search.index/activate-table!)
         (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)}))))))
