@@ -3033,6 +3033,7 @@
    :uses #{api
            app-db
            events
+           global-system
            models
            premium-features
            serialization

@@ -14,8 +14,11 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.app-db.setting :as mdb.setting]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.global-system.mutable-component :as mutable]
+   [metabase.global-system.system :as system]
    [metabase.premium-features.defenterprise :refer [defenterprise]]
    [metabase.serialization.core :as serialization]
    [metabase.settings.app-db-copy :as settings.app-db-copy]
@@ -641,6 +644,9 @@
 
 (declare get-raw-value)
 
+(def ^:private initializing-key
+  (system/mutable-component-handle ::initializing-key (constantly nil)))
+
 (defn- init!
   "Initialize a setting that read no value, returning its raw value, as [[get-raw-value]] does."
   [setting-definition-or-name]
@@ -672,12 +678,19 @@
                     (setting.cache/restore-cache!)
                     stored)
                   (when-some [init-value (init)]
-                    (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true))))
+                    ;; Keep the usual setter and audit path, but only insert this key, even if a reload sees a winner.
+                    #_{:clj-kondo/ignore [:discouraged-var]}
+                    (mutable/with-bindings {initializing-key (setting-name setting)}
+                      (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true)))))
               (catch Throwable e
                 ;; undo a write that rolled back in the cache too, and again if an outer transaction rolls back
                 (setting.cache/restore-cache!)
                 (setting.cache/reload-after-rollback!)
-                (throw e))))
+                ;; A node outside the lock may have committed before our insert. Read after the failed transaction.
+                (or (when (sql-errors/duplicate-key? e)
+                      (binding [config/*disable-setting-cache* true]
+                        (read-stored)))
+                    (throw e)))))
           (finally
             (.unlock init-lock)))))))
 
@@ -976,6 +989,9 @@
             (setting.cache/restore-cache!)
             ;; write to DB
             (cond
+              (= setting-name @initializing-key)
+              (create-setting! setting-name new-value)
+
               (nil? new-value)
               (do
                 (delete-setting! setting-name)

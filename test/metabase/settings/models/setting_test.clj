@@ -321,6 +321,26 @@
       (finally
         (setting/set! :test-setting-init-elsewhere nil)))))
 
+(deftest init-loses-an-insert-race-test
+  (doseq [target [#'setting/set! #'setting/create-setting!]]
+    (testing (str "another node inserts just before " target)
+      (setting/set! :test-setting-init-elsewhere nil)
+      (try
+        (let [original (mt/original-fn target)
+              race     (fn [& args]
+                         ;; An independent commit, like a Galera node outside our lock.
+                         (mdb.connection/with-unshared-connection [conn]
+                           (t2/insert! :conn conn :model/Setting {:key "test-setting-init-elsewhere" :value "theirs"}))
+                         (apply original args))]
+          (if (= target #'setting/set!)
+            (mt/with-dynamic-fn-redefs [setting/set! race]
+              (is (= "theirs" (test-setting-init-elsewhere))))
+            (mt/with-dynamic-fn-redefs [setting/create-setting! race]
+              (is (= "theirs" (test-setting-init-elsewhere)))))
+          (is (= "theirs" (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere"))))
+        (finally
+          (setting/set! :test-setting-init-elsewhere nil))))))
+
 (def ^:private init-masked-calls (atom 0))
 
 (defsetting test-setting-init-masked
