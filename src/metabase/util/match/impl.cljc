@@ -44,17 +44,27 @@
   [obj]
   (when (map? obj) obj))
 
+(defn count-up-to
+  "Return the number of elements in `coll`. For a lazy sequence, stop counting at `limit`, since it can be infinite."
+  #?(:clj {:inline (fn [limit coll]
+                     `(let [coll# ~coll]
+                        (if (or (nil? coll#) (instance? clojure.lang.Counted coll#))
+                          (count coll#)
+                          (bounded-count ~limit coll#))))})
+  [limit coll]
+  (bounded-count limit coll))
+
 (defn count=
   "Return true if collection `coll` has precisely `cnt` elements in it."
-  #?(:clj {:inline (fn [coll cnt] `(= (count ~coll) ~cnt))})
+  #?(:clj {:inline (fn [coll cnt] `(= (count-up-to (inc ~cnt) ~coll) ~cnt))})
   [coll cnt]
-  (= (count coll) cnt))
+  (= (count-up-to (inc cnt) coll) cnt))
 
 (defn count>=
   "Return true if collection `coll` has `cnt` elements or more."
-  #?(:clj {:inline (fn [coll cnt] `(>= (count ~coll) ~cnt))})
+  #?(:clj {:inline (fn [coll cnt] `(>= (count-up-to ~cnt ~coll) ~cnt))})
   [coll cnt]
-  (>= (count coll) cnt))
+  (>= (count-up-to cnt coll) cnt))
 
 (defn wrap-nil
   "If `value` is nil, return `::wrapped-nil`, otherwise return `value`."

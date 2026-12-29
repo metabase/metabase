@@ -656,3 +656,13 @@
   (let [evaluations (atom 0)]
     (match/match-many (do (swap! evaluations inc) [[1 2] :k]) :foo 1 _ (count &match))
     (t/is (= 1 @evaluations))))
+
+(t/deftest ^:parallel lazy-sequence-test
+  (t/testing "matching a lazy sequence only realizes as many elements as the pattern needs"
+    (t/is (= :miss (match/match-one (iterate inc 0) [:field _] :hit _ :miss)))
+    (t/is (= :miss (match/match-one (iterate inc 0) [_ _] :hit _ :miss)))
+    (t/is (= [0 1] (match/match-one (iterate inc 0) [a b & _] [a b] _ :miss))))
+  (t/testing "a finite lazy sequence matches by its length"
+    (t/is (= [0 1] (match/match-one (map identity [0 1]) [a b] [a b] _ :miss)))
+    (t/is (= :miss (match/match-one (map identity [0 1]) [_ _ _] :hit _ :miss)))
+    (t/is (= :miss (match/match-one (map identity [0 1]) [_ _ _ & _] :hit _ :miss)))))
