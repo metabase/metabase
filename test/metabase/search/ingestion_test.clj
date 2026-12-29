@@ -707,6 +707,7 @@
   [search-model id competing! thunk]
   (let [upsert! specialization/batch-upsert!
         ran?    (atom false)
+        late?   (atom false)
         landed? (atom false)
         result  (promise)]
     (with-redefs [specialization/batch-upsert!
@@ -717,7 +718,8 @@
                       ;; rethrown below, since the engine would catch it here and skip the batch.
                       (do (.start (Thread. ^Runnable (fn []
                                                        (deliver result (try (competing!) (catch Throwable e e))))))
-                          (deref result 20000 nil)
+                          (when (= ::timeout (deref result 20000 ::timeout))
+                            (reset! late? true))
                           (u/prog1 (apply upsert! args)
                             (reset! landed? true)))
                       (apply upsert! args)))]
@@ -725,6 +727,7 @@
     (let [value (deref result 0 (ex-info "The competing write did not finish" {}))]
       (when (instance? Throwable value)
         (throw value))
+      (is (false? @late?) "the competing write finished before this one landed")
       (is (true? @landed?))
       value)))
 
@@ -752,3 +755,30 @@
               (is (= expected (indexed-name id)))
               (finally
                 (t2/delete! :model/Collection :id id)))))))))
+
+(deftest ^:synchronized stale-parent-collection-is-repeated-test
+  (search.index/ensure-ready!)
+  (search.tu/with-sync-search-indexing
+    (testing "when another node changes the type of a dashboard's top-level collection, which is not in the dashboard's row"
+      (let [insert!   (fn [model row] (t2/insert-returning-pk! model (merge (mt/with-temp-defaults model) row)))
+            root      (insert! :model/Collection {:name "Root"})
+            child     (insert! :model/Collection {:name "Child" :location (format "/%d/" root)})
+            dashboard (insert! :model/Dashboard {:name "Nested" :collection_id child})
+            reindex!  (fn [] (search.ingestion/bulk-ingest! [["dashboard" [:= :this.id dashboard]]]))
+            root-type (fn [] (t2/select-one-fn :root_collection_type (search.index/active-table)
+                                               :model "dashboard" :model_id (str dashboard)))]
+        (try
+          (reindex!)
+          (is (nil? (root-type)))
+          (is (= "library" (do-with-competing-write! "dashboard" dashboard
+                                                     (fn []
+                                                       (t2/query {:update (t2/table-name :model/Collection)
+                                                                  :set    {:type "library"}
+                                                                  :where  [:= :id root]})
+                                                       (reindex!)
+                                                       (root-type))
+                                                     reindex!)))
+          (is (= "library" (root-type)))
+          (finally
+            (t2/delete! :model/Dashboard :id dashboard)
+            (t2/query {:delete-from (t2/table-name :model/Collection) :where [:in :id [child root]]})))))))

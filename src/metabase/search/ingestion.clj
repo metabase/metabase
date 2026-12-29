@@ -297,8 +297,9 @@
 
 (defn- query->documents
   "The documents built from the records of `query-reducible`.
-  Adds the number of records that fail to build to the volatile `failures`, if given."
-  [query-reducible & [failures]]
+  Adds the number of records that fail to build to the volatile `failures`, if given.
+  Calls `on-inputs`, if given, with each record and its batch attribute values, before building its document."
+  [query-reducible & [failures on-inputs]]
   (let [failures  (or failures (volatile! 0))
         documents (volatile! 0)]
     (->> query-reducible
@@ -307,6 +308,10 @@
            (map t2.realize/realize)
            (partition-all document-batch-size)
            (mapcat batch-function-attrs-or-retry)
+           (map (fn [[record batch-results :as inputs]]
+                  (when on-inputs
+                    (on-inputs record batch-results))
+                  inputs))
            (fn [rf]
              (fn
                ([] (rf))
@@ -626,44 +631,50 @@
   (let [k [model (str id)]]
     (assoc versions k (if (= version (get versions k version)) version ::mixed))))
 
-(defn- row-version
-  "A digest of the values of `row`. A Clojure hash is too short to rule out that two different rows share one."
-  [row]
-  (codecs/bytes->hex (buddy-hash/sha1 (json/encode (into (sorted-map) row)))))
+(defn- record-version
+  "A digest of what a document is built from: the values of its `record`, and `batch-results`, its batch attributes,
+  which can come from other rows, such as the type of a parent Collection.
+  A Clojure hash is too short to rule out that two different records share one."
+  [record batch-results]
+  (codecs/bytes->hex (buddy-hash/sha1 (json/encode [(into (sorted-map) record) (into (sorted-map) batch-results)]))))
 
-(defn- noting-versions
-  "A transducer on rows that notes the version of each in the volatile `versions`."
+(defn- version-noter
+  "A function of a record and its batch attributes that notes their version in the volatile `versions`."
   [versions]
-  (map (fn [row]
-         (let [row (t2.realize/realize row)]
-           (vswap! versions note-version (:model row) (:id row) (row-version row))
-           row))))
+  (fn [record batch-results]
+    (vswap! versions note-version (:model record) (:id record) (record-version record batch-results))))
 
 (defn- current-versions
-  "The versions of the rows that `search-model`'s documents with `ids` are built from now, by `[model id]`, without the
+  "The versions of what `search-model`'s documents with `ids` are built from now, by `[model id]`, without the
   documents that the index of the worktree this thread works in leaves out."
   [search-model ids]
-  (let [versions   (volatile! {})
-        [_ keep?]  (own-updates [])
+  (let [versions  (volatile! {})
+        note!     (version-noter versions)
+        [_ keep?] (own-updates [])
         ;; A selector on a compound id takes strings, and one on an integer column integers.
-        ids        (map #(or (parse-long (str %)) %) ids)]
+        ids       (map #(or (parse-long (str %)) %) ids)]
     (doseq [batch (partition-all recheck-batch-size ids)]
-      (run! identity (eduction (comp (filter keep?) (noting-versions versions))
-                               (spec-index-reducible search-model (doc-id-selector search-model batch)))))
+      (run! (fn [[record batch-results]]
+              (note! record batch-results))
+            (eduction (comp (filter keep?)
+                            (map t2.realize/realize)
+                            (partition-all document-batch-size)
+                            (mapcat batch-function-attrs-or-retry))
+                      (spec-index-reducible search-model (doc-id-selector search-model batch)))))
     @versions))
 
 (defn- write-documents!
   "Index the documents the re-index messages `updates` select, and purge the ones that no longer resolve, once.
-  Returns the version of the row behind each document written, by `[model id]`, or nil for one purged."
+  Returns the version of what each document was built from, by `[model id]`, or nil for one purged."
   [updates keep?]
   (let [versions         (volatile! {})
-        documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
+        records          (->> (for [[search-model where-clauses] (u/group-by first second updates)]
                                 (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
                               ;; [[own-updates]] can leave no messages, so start from an empty collection
                               (reduce u/rconcat [])
                               ;; before the documents are built, which is the costly part
-                              (eduction (comp (filter keep?) (noting-versions versions)))
-                              query->documents)
+                              (eduction (filter keep?)))
+        documents        (query->documents records nil (version-noter versions))
         passed-documents (remove nil? (map extract-model-and-id updates))
         ;; Keep only [model id] pairs, not whole documents; the eduction replays the streaming query when update!
         ;; consumes it.
@@ -676,7 +687,7 @@
     (into @versions (map (fn [k] [k nil])) to-delete)))
 
 (defn- recheck!
-  "Repeat the write of the documents whose rows are no longer at the version `written` holds, by `[model id]`, with nil
+  "Repeat the write of the documents whose sources are no longer at the version `written` holds, by `[model id]`, with nil
   for a document that was removed."
   ;; Another node, or a write on another thread, can index a newer row between this thread's read and its write, which
   ;; then puts the older document back. This read follows the write, so it sees whatever row that write was made from.
