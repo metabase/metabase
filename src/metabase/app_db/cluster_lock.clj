@@ -60,7 +60,8 @@
       (some-> (ex-message e) (str/includes? "duplicate key value violates unique constraint \"metabase_cluster_lock_pkey\""))))
 
 (defn- retryable?
-  "Errors that mean we failed to *acquire* the lock and should retry acquisition."
+  "Whether `e`, thrown while acquiring the lock, means that another holder or inserter got in the way, so that acquiring
+  it again can work. A locked body can throw the same errors for reasons of its own."
   [^Throwable e]
   ;; We can retry getting the cluster lock if either we tried to concurrently insert the pk
   ;; for the lock resulting in a SQLIntegrityConstraintViolationException or if the query
@@ -70,13 +71,14 @@
       (app-db.query-cancelation/query-canceled-exception? (mdb.connection/db-type) e)))
 
 (defn- retry-if-error?
-  "Should we retry after exception `e`? Always retry lock-acquisition failures. When `retry-transient?`
-  is set, *also* retry transient db errors (deadlocks, lock timeouts, serialization failures) — on
-  multi-master appdbs like MariaDB Galera row locks aren't replicated across nodes, so the lock can't
-  serialize writers and the conflicting commit surfaces as a deadlock. Only callers whose locked body is
-  safe to re-run from scratch (idempotent, no side effects outside the appdb transaction) should opt in."
-  [retry-transient? ^Throwable e]
-  (or (retryable? e)
+  "Whether to retry after `e`: always when it kept us from acquiring the lock, and with `retry-transient?` also when it
+  is a transient db error (deadlock, lock timeout, serialization failure). Once `acquired?`, `e` comes from the locked
+  body, so it says nothing about the lock, even if it looks like an error of acquisition.
+  Multi-master appdbs like MariaDB Galera don't replicate row locks across nodes, so the lock can't serialize writers
+  and the conflicting commit surfaces as a deadlock. Only callers whose locked body is safe to re-run from scratch
+  (idempotent, no side effects outside the appdb transaction) should opt in to `retry-transient?`."
+  [acquired? retry-transient? ^Throwable e]
+  (or (and (not acquired?) (retryable? e))
       (and retry-transient?
            (transient-error/transient-error? (mdb.connection/db-type) e))))
 
@@ -500,15 +502,19 @@
       (do-with-h2-cluster-locks* locks #(do-while-held (map :lock-name-str locks) false thunk))
 
       :else
-      (let [config (assoc (merge default-retry-config retry-config)
-                          :retry-if (fn [_ e] (retry-if-error? retry-transient? e)))]
+      (let [acquired? (volatile! false)
+            config    (assoc (merge default-retry-config retry-config)
+                             :retry-if (fn [_ e] (retry-if-error? @acquired? retry-transient? e)))]
         (try
           (retry/with-retry config
-            (do-with-cluster-locks* locks timeout-seconds thunk))
+            (vreset! acquired? false)
+            (do-with-cluster-locks* locks timeout-seconds (fn []
+                                                            (vreset! acquired? true)
+                                                            (thunk))))
           (catch Throwable e
             ;; only a genuine lock-acquisition failure gets the "Failed to obtain cluster lock" wrapper;
-            ;; an exhausted transient body error (e.g. deadlock) propagates raw so the message stays truthful.
-            (if (retryable? e)
+            ;; an error of the body propagates raw so the message stays truthful.
+            (if (and (not @acquired?) (retryable? e))
               (throw (ex-info (str "Failed to obtain cluster lock: "
                                    (str/join ", " (map :lock-name-str locks)))
                               {:lock-names (mapv :lock-name-str locks)
