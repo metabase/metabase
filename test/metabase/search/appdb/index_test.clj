@@ -174,6 +174,15 @@
                                            :description text})])
               (is (= #{"5"} (matches "purchase header" false)))
               (is (= #{"5"} (matches "hdr" false))))
+            (testing "A title over the limit by itself is found by its first words, and its neighbors are written"
+              (search.index/index-docs! :search/updating
+                                        [(document "9" "beside")
+                                         {:model "indexed-entity", :id "10:1", :name text, :searchable_text text
+                                          :display_data {}, :legacy_input {}, :archived false}
+                                         (document "11" "beside")])
+              (is (= #{"9" "11"} (matches "beside" false)))
+              (is (= #{"10:1"} (matches "qaaaaings" false)))
+              (is (= text (t2/select-one-fn :name pending :model_id "10:1"))))
             (testing "A failure after the batch was split leaves none of its rows"
               (let [entries (map #(#'search.index/document->entry (assoc %1 :id %2)) documents ["6" "7" "8"])
                     write!  (fn [conn table rows]

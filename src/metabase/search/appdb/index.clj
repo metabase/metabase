@@ -741,12 +741,19 @@
   [v]
   (cond-> v (string? v) (str/replace #"(?U)[\p{Cc}\p{Cs}]" " ")))
 
+(def ^:private max-fallback-title-bytes
+  "The most title text to index after a vector overflow. The vector holds up to three copies of it, and PostgreSQL adds
+  the parts of compound words, so this is far below the 1 MB limit."
+  50000)
+
 (defn- overflow-fallbacks
   "The reductions of `entity`'s text to try in turn when PostgreSQL rejects its text vectors as too large."
   [{:keys [name native_query] :as entity}]
-  (cond->> [{:kept "title"
-             :text {:name name, :searchable_text (strip-junk-chars (search.ingestion/title-text entity))}}]
-    native_query (cons {:kept "text without its SQL", :text (select-keys entity [:name :searchable_text])})))
+  (let [limit #(string/limit-bytes (or % "") max-fallback-title-bytes)]
+    (cond->> [{:kept "title"
+               :text {:name            (limit name)
+                      :searchable_text (limit (strip-junk-chars (search.ingestion/title-text entity)))}}]
+      native_query (cons {:kept "text without its SQL", :text (select-keys entity [:name :searchable_text])}))))
 
 (defn- document->entry [entity]
   (let [entity (update-vals entity strip-junk-chars)]
