@@ -162,9 +162,6 @@
   [f]
   (let [worktree-id (mdb/worktree-id)]
     (mdb/with-default-worktree-scope
-      ;; Reads the database without the slot lock when no table is tracked, and syncs when it finds one, so main's index
-      ;; that another node built is found at once.
-      (search.index/has-active-table?)
       (search.index/do-with-active-table
        (fn [main-table]
          (mdb/with-worktree-scope worktree-id

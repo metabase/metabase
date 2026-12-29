@@ -1382,6 +1382,7 @@
                        @#'search.index/late-initializations {}}
       (with-redefs [config/is-prod? true]
         (mt/with-dynamic-fn-redefs [search.index/database-indexes (constantly {})
+                                    search.db/active-index-name   (constantly nil)
                                     search.index/sync-tracking-atoms!
                                     (fn [& _]
                                       (swap! attempts inc)

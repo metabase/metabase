@@ -306,16 +306,6 @@
                      (let [{:keys [active pending]} (swap-tracked! #(assoc % :next-sync-at (+ (now) sync-tracking-period)))]
                        (or active pending))))))))
 
-(defn has-active-table?
-  "Whether there is an active index table of the worktree this thread works in.
-  When none is tracked, this reads the database first, since another node may have activated one since the last sync."
-  []
-  (boolean (or (when (:active (tracked))
-                 (active-table))
-               ;; as in [[tracks-a-table?]], without the slot lock unless there is one
-               (when (and (not *mocking-tables*) (:active (database-indexes)))
-                 (:active (sync-tracking-atoms!))))))
-
 (defn gen-table-name
   "Generate a unique table name to use as a search index table. If no suffix is provided, none will be used"
   ([]
