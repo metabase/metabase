@@ -677,9 +677,13 @@
                                 ;; Nil is unreachable while a chunk stays under [[max-enumerated-documents]], but
                                 ;; reading it as "none survived" would purge live documents.
                                 (when-some [alive (existing-doc-ids search-model chunk)]
-                                  (when-let [gone (not-empty (set/difference (set chunk) alive))]
-                                    (apply-tombstones! [(tombstone search-model gone)]))
-                                  alive)))
+                                  (if-let [gone (not-empty (set/difference (set chunk) alive))]
+                                    (do
+                                      (apply-tombstones! [(tombstone search-model gone)])
+                                      ;; Another node can bring a document back, and index it, between the check and
+                                      ;; the delete, so check again and re-index what came back.
+                                      (into alive (existing-doc-ids search-model gone)))
+                                    alive))))
                         (partition-all reconcile-batch-size ids))]
     (doseq [alive survivors
             :when (seq alive)]
