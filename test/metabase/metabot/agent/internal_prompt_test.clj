@@ -55,7 +55,6 @@
   ["construct-notebook-query-core"
    "construct-notebook-query-advanced"
    "create-sql-query"
-   "edit-chart"
    "edit-sql-query"
    "replace-sql-query"
    "write-dashboard"
@@ -69,7 +68,7 @@
       (when end
         (is (= (slurp (io/resource "metabot/internal-full-capability-prompt.txt"))
                (subs prompt 0 end)))))
-    (testing "the skill list has the eight skills, in order, with no blank line between them"
+    (testing "the skill list has the seven skills, in order, with no blank line between them"
       (let [skills (subs prompt (or (str/index-of prompt "# Available skills") 0))]
         (is (= full-skill-ids
                (map second (re-seq #"(?m)^- \*\*([a-z-]+)\*\* — " skills))))
