@@ -18,10 +18,12 @@
 (defn- load-skills
   "Call `load_skill` for `ids` the way the agent loop does, in a request whose skill manifest holds `loadable`.
   Return the result, or `{:output <the text the model reads> :error {:class :code}}` when the call fails."
-  [loadable ids]
-  (binding [scope/*current-loadable-skill-ids* (atom (set loadable))]
-    (let [entries (metabot.tools/->entries [#'metabot.tools/load-skill-tool] (atom {}) nil :internal)]
-      ((:fn (get entries "load_skill")) {:ids ids}))))
+  [loadable ids & {:keys [inlined]}]
+  (let [modes (merge (zipmap loadable (repeat :on-demand))
+                     (zipmap inlined (repeat :always-on)))]
+    (binding [scope/*current-skill-modes* (atom modes)]
+      (let [entries (metabot.tools/->entries [#'metabot.tools/load-skill-tool] (atom {}) nil :internal)]
+        ((:fn (get entries "load_skill")) {:ids ids})))))
 
 (deftest ^:parallel load-skill-takes-ids-test
   (testing "the model sends `ids`, and so does the synthetic call that preloads a SQL dialect"
@@ -47,6 +49,15 @@
              (map second (re-seq #"<skill id=\"([^\"]+)\">" output))))
       (is (str/includes? output "</skill>\n\n<skill id=\"construct-notebook-query-core\">")))))
 
+(deftest ^:parallel load-skill-inlined-test
+  (let [{:keys [output error]} (load-skills [:construct-notebook-query-core]
+                                            ["read-resource" "nope" "construct-notebook-query-core"]
+                                            :inlined [:read-resource])]
+    (is (nil? error))
+    (is (str/includes? output "already in the system prompt"))
+    (is (str/includes? output "Skill IDs you can load: construct-notebook-query-core."))
+    (is (str/includes? output "<skill id=\"construct-notebook-query-core\">"))))
+
 (deftest ^:parallel load-skill-unknown-test
   (testing "a skill that doesn't exist and one that this request may not load fail the same way"
     (doseq [id ["does-not-exist" "edit-chart"]]
@@ -56,7 +67,7 @@
                 :error  {:class :recoverable :code ::tools.core/all-items-failed}}
                (load-skills [:read-resource :construct-notebook-query-core] [id]))))))
   (testing "each skill that doesn't load is the declared error"
-    (binding [scope/*current-loadable-skill-ids* (atom #{})]
+    (binding [scope/*current-skill-modes* (atom {})]
       (let [e (is (thrown? clojure.lang.ExceptionInfo
                            (tools.core/handle tools.skills/load-skill-tool {:id "read-resource"} {})))]
         (is (= ::tools.skills/unknown-skill (:code (tools.error/classify e)))))))
@@ -79,6 +90,12 @@
                          "No skill with ID \"nope-2\" can be loaded here.")
             :error  {:class :recoverable :code ::tools.core/all-items-failed}}
            (load-skills [:read-resource] ["nope-1" "nope-2"]))))
+  (testing "inlined skills cannot push the list of available skills past the failure text limit"
+    (let [ids    (concat (repeat 40 "read-resource") ["missing"])
+          result (load-skills [] ids :inlined [:read-resource])]
+      (is (= ::tools.core/all-items-failed (get-in result [:error :code])))
+      (is (str/includes? (:output result) "already in the system prompt"))
+      (is (= 1 (count (re-seq #"No skills can be loaded here" (:output result)))))))
   (testing "a call whose failures run past the failure text limit is cut short, and still lists the skills"
     (let [ids                    (for [i (range 40)] (str i (apply str (repeat 200 "x"))))
           {:keys [output error]} (load-skills [:read-resource] ids)]

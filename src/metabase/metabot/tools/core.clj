@@ -128,7 +128,10 @@
    ;; Set by a tool whose call changes state that other calls read, such as a stored query. In one model response,
    ;; `metabase.metabot.self.core/tool-executor-xf` starts its call once the calls before it have finished, and the
    ;; calls after it once it has finished.
-   [:metabot/runs-alone?    {:optional true} [:maybe :boolean]]])
+   [:metabot/runs-alone?    {:optional true} [:maybe :boolean]]
+   ;; Set by a tool whose arguments can name the same call in more than one form, such as a list whose order does not
+   ;; matter. The agent compares the retries of a failed call by this function of its validated arguments.
+   [:metabot/retry-args-fn  {:optional true} [:maybe fn?]]])
 
 (mr/def ::result
   "What [[handle]] returns. Success only — a failure is thrown.
