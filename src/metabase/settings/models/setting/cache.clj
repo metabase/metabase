@@ -152,31 +152,33 @@
 
 (defn- load-shared-values
   "Refresh a private transaction view, or return the loaded values for publication if the transaction has no writes."
-  []
-  (if-let [txn (mdb/transaction-state)]
-    ;; A future sharing this transaction must not see a write between its SQL and the installation of its view.
+  [txn]
+  (if-not txn
+    (settings.db/setting-values-by-key)
+    ;; Keep the original transaction even if the owner rolls back while the reader waits for the lock.
     (locking txn
-      (let [before @txn
-            loaded (settings.db/setting-values-by-key)]
-        ;; The owner can roll back a savepoint or end the transaction while a future reads.
-        (cond
-          (not (identical? txn (mdb/transaction-state))) :not-checked
-          (not (identical? (::view before) (::view @txn))) :not-checked
-          (::view before) (if (compare-and-set! txn before (assoc-in before [::view :values] loaded))
-                            :private
-                            :not-checked)
-          :else loaded)))
-    (settings.db/setting-values-by-key)))
+      (if-not (identical? txn (mdb/transaction-state))
+        :not-checked
+        (let [before @txn
+              loaded (settings.db/setting-values-by-key)]
+          (cond
+            (not (identical? txn (mdb/transaction-state))) :not-checked
+            (not (identical? (::view before) (::view @txn))) :not-checked
+            (::view before) (if (compare-and-set! txn before (assoc-in before [::view :values] loaded))
+                              :private
+                              :not-checked)
+            :else loaded))))))
 
 (defn restore-cache!
   "Reload on this connection. Return :not-checked if a concurrent change made the read obsolete.
   Never attach a transaction's marker to the shared cache.
   Inside a transaction, change handlers run on another thread, so one that fails can't roll back the reader's work."
   ([] (restore-cache! (current-state)))
-  ([{:keys [^AtomicLong generation] :as state}]
+  ([state] (restore-cache! state (mdb/transaction-state)))
+  ([{:keys [^AtomicLong generation] :as state} txn]
    (log/debug "Refreshing Settings cache...")
    (let [before (.get generation)
-         loaded (load-shared-values)
+         loaded (load-shared-values txn)
          stale? (volatile! false)]
      (if-not (map? loaded)
        loaded
@@ -296,17 +298,14 @@
 (defn- restore-if-out-of-date!
   "Check the cache, and reload it if it is out of date. Return `:unchanged` or `:reloaded`, or `:not-checked` if a
   concurrent change made each of `attempts` reloads obsolete."
-  [state attempts]
-  (let [txn (mdb/transaction-state)]
-    (loop [remaining attempts]
-      (cond
-        (not (identical? txn (mdb/transaction-state))) :not-checked
-        (not (cache-out-of-date? state))               :unchanged
-        ;; The owner may have returned the connection to the pool during the marker query.
-        (not (identical? txn (mdb/transaction-state))) :not-checked
-        (not= :not-checked (restore-cache! state))     :reloaded
-        (> remaining 1)                                (recur (dec remaining))
-        :else                                          :not-checked))))
+  [state attempts txn]
+  (loop [remaining attempts]
+    (cond
+      (not (identical? txn (mdb/transaction-state))) :not-checked
+      (not (cache-out-of-date? state))               :unchanged
+      (not= :not-checked (restore-cache! state txn)) :reloaded
+      (> remaining 1)                                (recur (dec remaining))
+      :else                                          :not-checked)))
 
 (def ^:private forced-reload-attempts
   "How many reloads a forced check tries. Its caller may fail a request if none succeeds."
@@ -314,9 +313,10 @@
 
 (mu/defn- check-and-release! :- [:enum :not-checked :unchanged :reloaded]
   [{:keys [^AtomicLong last-update-check last-success ^ReentrantLock restore-lock] :as state} :- :map
-   requested-at :- [:maybe :int]]
+   requested-at :- [:maybe :int]
+   txn :- [:maybe [:fn #(instance? clojure.lang.Atom %)]]]
   (try
-    (let [in-transaction? (mdb/in-transaction?)]
+    (let [in-transaction? (some? txn)]
       ;; A check started before this request may have missed the write that prompted it.
       (if (and requested-at
                (not in-transaction?)
@@ -330,9 +330,9 @@
               attempts   (if requested-at forced-reload-attempts 1)
               status     (try
                            (if config/is-prod?
-                             (restore-if-out-of-date! state attempts)
+                             (restore-if-out-of-date! state attempts txn)
                              (binding [t2.pipeline/*call-count-thunk* nil]
-                               (restore-if-out-of-date! state attempts)))
+                               (restore-if-out-of-date! state attempts txn)))
                            (catch Throwable e
                              (.compareAndSet last-update-check started-at previous)
                              (throw e)))]
@@ -353,11 +353,12 @@
   the application DB this thread sees."
   ([] (force-restore-cache! (current-state)))
   ([{:keys [^ReentrantLock restore-lock] :as state} :- :map]
-   (let [requested-at (System/nanoTime)]
+   (let [requested-at (System/nanoTime)
+         txn          (mdb/transaction-state)]
      ;; Restoring the cache can run on-change handlers that read settings again.
      (if (and (not (.isHeldByCurrentThread restore-lock))
               (.tryLock restore-lock force-restore-lock-timeout-ms TimeUnit/MILLISECONDS))
-       (check-and-release! state requested-at)
+       (check-and-release! state requested-at txn)
        :not-checked))))
 
 (defn restore-cache-if-needed!
@@ -374,5 +375,5 @@
       (when (and (time-for-another-update-check? last-update-check)
                  (not (.isLocked restore-lock))
                  (.tryLock restore-lock))
-        (when (= :reloaded (check-and-release! state nil))
+        (when (= :reloaded (check-and-release! state nil (mdb/transaction-state)))
           true)))))

@@ -118,6 +118,13 @@
         @reload
         (is (= [["old" "first"] ["first" "second"]] (await-changes 2)))))))
 
+(deftest reload-after-transaction-ended-test
+  (let [txn (t2/with-transaction [_conn nil {:rollback-only true}]
+              (mdb/transaction-state))]
+    (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key
+                                (fn [] (throw (ex-info "transaction ended" {})))]
+      (is (= :not-checked (setting.cache/restore-cache! (setting.cache/current-state) txn))))))
+
 (deftest rollback-during-marker-read-test
   (with-ab
     (let [started (promise)
