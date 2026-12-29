@@ -429,6 +429,34 @@
       (finally
         (setting/set! :test-setting-init-masked nil)))))
 
+(def ^:private init-counted-calls (atom 0))
+
+(defsetting test-setting-init-counted
+  "Test setting - this only shows up in dev (initialized to a new value on each call)"
+  :visibility :internal
+  :encryption :no
+  :init       (fn [] (swap! init-counted-calls inc) (str (random-uuid))))
+
+(deftest init-from-many-threads-test
+  (testing "Threads that read an uninitialized setting at the same time all get the one value that is stored"
+    (mt/with-temporary-raw-setting-values [test-setting-init-counted nil]
+      (reset! init-counted-calls 0)
+      (let [start   (promise)
+            readers (doall (repeatedly 8 (fn []
+                                           (let [result (promise)]
+                                             ;; a plain thread, which inherits no transaction
+                                             (.start (Thread. ^Runnable (fn []
+                                                                          (deref start 10000 nil)
+                                                                          (deliver result
+                                                                                   (try
+                                                                                     (test-setting-init-counted)
+                                                                                     (catch Throwable e e))))))
+                                             result))))]
+        (deliver start true)
+        (let [values (mapv #(deref % 30000 ::timeout) readers)]
+          (is (= #{(t2/select-one-fn :value :model/Setting :key "test-setting-init-counted")} (set values)))
+          (is (= 1 @init-counted-calls)))))))
+
 (deftest init-in-a-transaction-that-holds-the-lock-test
   (testing "A transaction that initialized a setting can initialize another while a thread waits to initialize a third"
     ;; H2's cluster lock is free again as soon as a value is stored

@@ -655,8 +655,9 @@
         read-stored                #(binding [*disable-init* true]
                                       (get-raw-value setting))
         ;; H2's cluster lock is local too, but a waiter waits for it without a limit. The other databases need no second
-        ;; lock, and it would deadlock with theirs: a transaction that initialized a setting holds the cluster lock until
-        ;; it ends, so to initialize another it would wait for a thread that holds this lock and waits for that one.
+        ;; lock, and one would stall them: a transaction that initialized a setting holds the cluster lock until it
+        ;; ends, so to initialize another it would wait for a thread that holds this lock, until that thread gives up on
+        ;; the cluster lock and fails.
         local-lock?                #(= (app-db/db-type) :h2)]
     (when init
       (when (not (app-db/db-is-set-up?))
