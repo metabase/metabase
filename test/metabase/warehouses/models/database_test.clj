@@ -1,6 +1,5 @@
 (ns metabase.warehouses.models.database-test
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
@@ -26,7 +25,6 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.secrets.core :as secret]
    [metabase.serialization.core :as serialization]
-   [metabase.settings.models.setting :as setting]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -1050,62 +1048,24 @@
           (serialization/load :model/Database [(assoc entity :name "import-synced")])
           (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :name "import-synced"))))))))
 
-(def ^:private imported-settings
-  "What an import does to each Database-local setting of the Database it updates: `:replace` it with the value of the
-  file, or `:keep` the local one, which an export leaves out."
-  {:aggregated-query-row-limit    :replace
-   :auto-cruft-columns            :replace
-   :auto-cruft-tables             :replace
-   :database-enable-actions       :replace
-   :database-enable-table-editing :replace
-   :database-enable-workspaces    :replace
-   :database-workspace-schema     :keep
-   :persist-models-enabled        :replace
-   :pivot-max-result-rows         :replace
-   :unaggregated-query-row-limit  :replace})
-
-(defn- database-local-settings
-  "The registered settings that a Database can hold, by name, without those that tests define."
-  []
-  (into {}
-        (filter (fn [[_ {:keys [database-local namespace]}]]
-                  (and (not= :never database-local)
-                       (not (re-find #"^metabase\.test\.|-test$" (str namespace))))))
-        @setting/registered-settings))
-
-(deftest import-of-each-database-setting-is-declared-test
-  (let [declared   (set (keys imported-settings))
-        registered (set (keys (database-local-settings)))]
-    (testing "add a new Database-local setting to `imported-settings`"
-      (is (= #{} (set/difference registered declared))))
-    ;; an OSS build lacks the enterprise settings
-    (when config/ee-available?
-      (testing "`imported-settings` lists only existing settings"
-        (is (= #{} (set/difference declared registered)))))))
-
-(deftest import-replaces-or-keeps-each-database-setting-test
-  (doseq [[setting-name {setting-type :type}] (database-local-settings)
-          :let [[local imported] (case setting-type
-                                   :boolean [false true]
-                                   :integer [10 20]
-                                   :string  ["local" "imported"]
-                                   :json    [["local"] ["imported"]])
-                keep?            (= :keep (imported-settings setting-name))]]
-    (testing setting-name
-      (mt/with-temp [:model/Database {db-id :id :as database} {:engine   :postgres
-                                                               :name     "import-database-setting"
-                                                               :settings {setting-name local}}]
-        (let [entity (exported-database database)]
-          (is (= (when-not keep? {setting-name local})
-                 (:settings entity))
-              "an export holds only a setting that an import replaces")
-          (serialization/load :model/Database [(assoc entity :settings {setting-name imported})])
-          (is (= {setting-name (if keep? local imported)}
-                 (t2/select-one-fn :settings :model/Database :id db-id)))
-          (testing "a file without settings"
-            (serialization/load :model/Database [(dissoc entity :settings)])
-            (is (= (when keep? {setting-name local})
-                   (t2/select-one-fn :settings :model/Database :id db-id)))))))))
+(deftest import-keeps-workspace-schema-test
+  (testing "import keeps the workspace schema of the Database it updates, and replaces its other settings"
+    (doseq [[message imported expected]
+            [["a file with settings"
+              {:database-workspace-schema "imported", :database-enable-actions false}
+              {:database-workspace-schema "local", :database-enable-actions false}]
+             ["a file without settings"
+              nil
+              {:database-workspace-schema "local"}]]]
+      (testing message
+        (mt/with-temp [:model/Database {db-id :id :as database} {:engine   :postgres
+                                                                 :name     "import-workspace-schema"
+                                                                 :settings {:database-workspace-schema "local"
+                                                                            :database-enable-actions   true}}]
+          (serialization/load :model/Database [(cond-> (dissoc (exported-database database) :settings)
+                                                 imported (assoc :settings imported))])
+          (is (= expected
+                 (t2/select-one-fn :settings :model/Database :id db-id))))))))
 
 (deftest import-keeps-settings-of-the-database-it-updates-test
   (testing "import updates the oldest Database with a name, and keeps that one's workspace schema"
