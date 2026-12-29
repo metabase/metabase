@@ -537,6 +537,24 @@
                   (assoc sample-connection-details :additional-options "allowLocalInfile=false"))
                  true))))))
 
+(deftest write-query-that-returns-rows-test
+  (testing "A write query can call a procedure that returns rows"
+    (mt/test-driver :mysql
+      (let [spec  (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+            write (fn [sql]
+                    (qp.store/with-metadata-provider (mt/id)
+                      (driver/execute-write-query! :mysql (lib/native-query (mt/metadata-provider) sql))))]
+        (try
+          (jdbc/execute! spec ["CREATE TABLE write_query_rows (a INT)"])
+          (jdbc/execute! spec [(str "CREATE PROCEDURE write_query_proc() "
+                                    "BEGIN INSERT INTO write_query_rows VALUES (1); SELECT 1; END")])
+          (is (= {:rows-affected 0} (write "CALL write_query_proc()")))
+          (is (= {:rows-affected 2} (write "INSERT INTO write_query_rows VALUES (2), (3)")))
+          (is (= [{:n 3}] (jdbc/query spec ["SELECT count(*) AS n FROM write_query_rows"])))
+          (finally
+            (jdbc/execute! spec ["DROP PROCEDURE IF EXISTS write_query_proc"])
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS write_query_rows"])))))))
+
 (deftest read-timediffs-test
   (mt/test-driver :mysql
     (testing "Make sure negative result of *diff() functions don't cause Exceptions (#10983)"
@@ -1629,7 +1647,7 @@
         (jdbc/execute! spec ["CREATE DATABASE IF NOT EXISTS row_count_estimates_other"])
         (jdbc/execute! spec ["CREATE TABLE IF NOT EXISTS row_count_estimates_other.venues (id INT PRIMARY KEY)"])
         (jdbc/execute! spec ["INSERT IGNORE INTO row_count_estimates_other.venues VALUES (1), (2), (3)"])
-        (jdbc/execute! spec ["ANALYZE TABLE row_count_estimates_other.venues"])
+        (jdbc/query spec ["ANALYZE TABLE row_count_estimates_other.venues"])
         (let [venues (m/find-first (comp #{"venues"} :name)
                                    (into [] (:tables (driver/describe-database :mysql database))))]
           (testing "premise: the estimate of venues in the synced database is not 3"
@@ -1669,7 +1687,7 @@
           (jdbc/execute! spec ["INSERT INTO row_count_versioned VALUES (1, 1), (2, 2), (3, 3)"])
           (jdbc/execute! spec ["UPDATE row_count_versioned SET v = v + 1"])
           (jdbc/execute! spec ["UPDATE row_count_versioned SET v = v + 1"])
-          (jdbc/execute! spec ["ANALYZE TABLE row_count_versioned"])
+          (jdbc/query spec ["ANALYZE TABLE row_count_versioned"])
           (let [table (m/find-first (comp #{"row_count_versioned"} :name)
                                     (into [] (:tables (driver/describe-database :mysql database))))]
             (testing "premise: the catalog counts the history rows of the table"

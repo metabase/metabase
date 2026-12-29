@@ -1005,6 +1005,27 @@
   (fn read-long-text-thunk []
     (.getString rs i)))
 
+(defmethod driver/execute-write-query! :mysql
+  [driver {[{sql :native, :keys [params]}] :stages}]
+  ;; Like the `:sql-jdbc` method, but with `.execute`. In Connector/J 3.x `.executeUpdate` throws when the statement
+  ;; returns rows, such as a `CALL`, and by then its writes are committed.
+  (try
+    (let [database (driver-api/database (driver-api/metadata-provider))]
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver
+       database
+       {:write? true, :session-timezone (driver-api/report-timezone-id-if-supported driver database)}
+       (fn [^Connection conn]
+         (with-open [^Statement stmt (sql-jdbc.execute/statement-or-prepared-statement driver conn sql params nil)]
+           (let [returned-rows? (if (instance? java.sql.PreparedStatement stmt)
+                                  (.execute ^java.sql.PreparedStatement stmt)
+                                  (.execute stmt sql))]
+             {:rows-affected (if returned-rows? 0 (max 0 (.getUpdateCount stmt)))})))))
+    (catch Throwable e
+      (throw (ex-info (tru "Error executing write query: {0}" (ex-message e))
+                      {:sql sql, :params params, :type driver-api/qp.error-type.invalid-query}
+                      e)))))
+
 ;; Mysql 8.1+ returns results of YEAR(..) function having a YEAR type. In Mysql 8.0.33, return value of that function
 ;; has an integral type. Let's make the returned values consistent over mysql versions.
 ;; Context: https://dev.mysql.com/doc/connector-j/en/connector-j-YEAR.html
