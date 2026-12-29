@@ -24,7 +24,10 @@ import {
 } from "metabase/current-user";
 import { getIsWebApp } from "metabase/embedding/selectors";
 import { usePageTitleWithLoadingTime } from "metabase/hooks/use-page-title";
-import { VISUALIZATION_SLOW_TIMEOUT } from "metabase/querying/constants";
+import {
+  MODAL_TYPES,
+  VISUALIZATION_SLOW_TIMEOUT,
+} from "metabase/querying/constants";
 import {
   type UnappliedNotebookDraft,
   UnappliedNotebookDraftContext,
@@ -387,11 +390,6 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
   const previousUIControls = usePrevious(uiControls);
   const previousLocation = usePrevious(location);
 
-  const openModal = useCallback(
-    (modal: QueryBuilderUIControls["modal"]) => setUIControls({ modal }),
-    [setUIControls],
-  );
-
   const closeModal = useCallback(
     () => setUIControls({ modal: null }),
     [setUIControls],
@@ -546,6 +544,18 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
     }),
     [registerUnappliedDraft],
   );
+  const openModal = useCallback(
+    (modal: QueryBuilderUIControls["modal"]) => {
+      const open = () => setUIControls({ modal });
+      if (modal === MODAL_TYPES.SAVE || modal === MODAL_TYPES.CLONE) {
+        draftHost.runAfterDiscard(open);
+      } else {
+        open();
+      }
+    },
+    [draftHost, setUIControls],
+  );
+
   const hasUnappliedDraft = useCallback(
     () => unappliedDraftRef.current?.hasChanges() ?? false,
     [],

@@ -33,7 +33,10 @@ import {
 
 import { Notebook } from "../Notebook";
 
-import { createOrdersQueryWithExpressions } from "./orders-fixtures";
+import {
+  TOTAL_ABOVE_100,
+  createOrdersQueryWithExpressions,
+} from "./orders-fixtures";
 
 registerVisualizations();
 
@@ -801,6 +804,74 @@ describe("Notebook > custom column editor > rename across stages", () => {
 });
 
 describe("Notebook > custom column editor > removal across stages", () => {
+  it("asks before a filter step removal moves the edited column to another stage", async () => {
+    const { onUpdateQuestion } = setup({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            filters: [TOTAL_ABOVE_100],
+          },
+          { expressions: [{ name: "Doubled", value: doubled("SUBTOTAL") }] },
+        ],
+      }),
+    });
+    const laterStep = screen.getByTestId("step-expression-1-0");
+    await userEvent.click(within(laterStep).getByText("Doubled"));
+    const input = await getInput();
+    await typeFormula(input, "[Subtotal] * 3");
+
+    const remove = within(screen.getByTestId("step-filter-0-0")).getByRole(
+      "img",
+      { name: "Remove step" },
+    );
+    await userEvent.click(remove);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(input).toHaveValue("[Subtotal] * 3");
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(remove);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    expect(
+      await within(getExpressionStep()).findByText("Doubled"),
+    ).toBeInTheDocument();
+    expect(input).not.toBeInTheDocument();
+  });
+
+  it("asks before deleting a summary and the draft in the next stage", async () => {
+    const { onUpdateQuestion } = setup({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            aggregations: [{ type: "operator", operator: "count" }],
+          },
+        ],
+      }),
+    });
+    await userEvent.click(
+      checkNotNull(
+        screen.getAllByRole("button", { name: "Custom column" }).at(-1),
+      ),
+    );
+    const input = await getInput();
+    await typeFormula(input, "[Count] + 1");
+    await userEvent.click(
+      within(screen.getByTestId("step-summarize-0-0")).getByRole("img", {
+        name: "Remove step",
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(input).toHaveValue("[Count] + 1");
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
   it("should ask before removing a column that a later stage uses, and close the changed editor of that stage on Remove", async () => {
     const { onUpdateQuestion } = setupTwoStages();
 

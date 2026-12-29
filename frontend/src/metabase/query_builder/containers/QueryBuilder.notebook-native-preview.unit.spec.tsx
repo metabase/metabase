@@ -3,7 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { setupNativeQuerySnippetEndpoints } from "__support__/server-mocks";
 import { setupCardDashboardsEndpoint } from "__support__/server-mocks/card";
-import { screen, within } from "__support__/ui";
+import { screen, waitFor, within } from "__support__/ui";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -135,6 +135,34 @@ describe("QueryBuilder > notebook > native query preview", () => {
       event: "notebook_native_preview_hidden",
       question_id: 0,
     });
+  });
+
+  it("keeps a changed formula until the user confirms conversion to SQL", async () => {
+    await setupNotebook();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Custom column" }),
+    );
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await userEvent.click(input);
+    await userEvent.paste("123 + 45");
+    await userEvent.click(screen.getByRole("switch", { name: "View SQL" }));
+
+    const convert = await screen.findByRole("button", {
+      name: "Convert this question to SQL",
+    });
+    await waitFor(() => expect(convert).toBeEnabled());
+    await userEvent.click(convert);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(input).toHaveValue("123 + 45");
+
+    await userEvent.click(convert);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    expect(await screen.findByTestId("mock-native-query-editor")).toBeVisible();
+    expect(input).not.toBeInTheDocument();
   });
 
   it("tracks the id of a saved question", async () => {

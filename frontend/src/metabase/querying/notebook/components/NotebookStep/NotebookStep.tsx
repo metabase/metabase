@@ -12,7 +12,7 @@ import type {
   NotebookStepAction,
   NotebookStepType,
 } from "../../types";
-import { removesEditorTarget } from "../ExpressionStep/removed-dependents";
+import { removesEditorStep } from "../ExpressionStep/removed-dependents";
 import { useNotebookContext } from "../Notebook/context";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
@@ -108,8 +108,7 @@ export function NotebookStep({
     const removeStep = () => updateQuery(nextQuery);
     const closesActiveEditor =
       activeEditor !== null &&
-      (hasActiveEditor ||
-        removesEditorTarget(step.query, nextQuery, activeEditor.target));
+      (hasActiveEditor || removesEditorStep(step, nextQuery, activeEditor));
     if (closesActiveEditor) {
       runAfterDiscard(() => {
         closeEditor();

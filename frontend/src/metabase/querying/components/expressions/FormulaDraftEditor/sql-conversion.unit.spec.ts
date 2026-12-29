@@ -46,7 +46,6 @@ describe("convertSqlToExpression", () => {
 
   it.each([
     ["[Total] IS NOT NULL", "notNull([Total])"],
-    ["total = NULL", "isNull([Total])"],
     [
       "product.category LIKE '%gadget%'",
       'contains([Product → Category], "gadget")',
@@ -67,11 +66,18 @@ describe("convertSqlToExpression", () => {
     expect(convertSqlToExpression(source, COLUMN_NAMES)).toBe(expected);
   });
 
+  it.each(["total = NULL", "NULL != total", "discount <> null"])(
+    "leaves the SQL comparison %s unchanged",
+    (source) => {
+      expect(convertSqlToExpression(source, COLUMN_NAMES)).toBe(source);
+    },
+  );
+
   it("keeps SQL keywords in texts and column names", () => {
-    const source = "[Total] IS NULL OR [Product → Category] = 'is null'";
+    const source = "[Total] IS NULL OR [Product → Category] = 'x <> NULL'";
 
     expect(convertSqlToExpression(source, COLUMN_NAMES)).toBe(
-      "isNull([Total]) OR [Product → Category] = 'is null'",
+      "isNull([Total]) OR [Product → Category] = 'x <> NULL'",
     );
   });
 
