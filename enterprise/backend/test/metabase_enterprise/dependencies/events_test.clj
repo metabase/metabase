@@ -502,7 +502,7 @@
          ;; A search tracking refresh in just this arm must not skew the difference.
          (if (= n 2)
            (let [now (mt/original-fn #'search.index/now)]
-             (mt/with-dynamic-fn-redefs [search.index/now #(+ (now) (* 6 60 1000000000))]
+             (mt/with-dynamic-fn-redefs [search.index/now #(+ (now) (inc @#'search.index/sync-tracking-period))]
                (measure)))
            (measure)))))))
 
