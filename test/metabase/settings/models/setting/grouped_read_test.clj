@@ -2,6 +2,7 @@
   "A grouped read gives a configuration that was stored at one moment, whatever is saved while it runs."
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.channel.email :as email]
    [metabase.channel.settings :as channel.settings]
    [metabase.config.core :as config]
@@ -160,6 +161,36 @@
           (grouped-read-b! "ours"))
         (is (= {:separate ["old" "ours"] :grouped ["theirs" "ours"]} @seen))))))
 
+(deftest grouped-read-before-setup-test
+  (mt/with-temp-env-var-value! [mb-grouped-read-a "env"]
+    (mt/with-dynamic-fn-redefs [mdb/db-is-set-up? (constantly false)
+                                settings.db/setting-values-by-key (fn [] (throw (ex-info "DB unavailable" {})))
+                                setting.cache/reloaded-values (fn [] (throw (ex-info "cache unavailable" {})))]
+      (is (= "env" (setting/with-grouped-read (grouped-read-a)))))))
+
+(deftest grouped-read-inherited-user-values-test
+  (let [values (atom {:grouped-read-local "before"})
+        resume (promise)]
+    (setting/with-user-local-values (delay values)
+      (let [reader (setting/with-grouped-read
+                     (future (deref resume 5000 nil) (grouped-read-local)))]
+        (swap! values assoc :grouped-read-local "after")
+        (deliver resume true)
+        (is (= "before" (deref reader 5000 ::timeout)))
+        (is (= "after" (grouped-read-local)))))))
+
+(deftest direct-write-with-cache-disabled-test
+  (with-ab
+    (let [store-marker! (mt/original-fn #'setting.cache/store-marker!)
+          seen          (atom ::not-called)]
+      (mt/with-dynamic-fn-redefs [setting.cache/store-marker! (fn []
+                                                                (reset! seen (setting.cache/cached-marker))
+                                                                (store-marker!))]
+        (binding [config/*disable-setting-cache* true]
+          (setting/set-value-of-type! :string :grouped-read-b "ours"))
+        (is (nil? @seen))
+        (is (= "ours" (grouped-read-b)))))))
+
 (deftest user-local-writes-refused-test
   (let [values (atom {})]
     (setting/with-user-local-values (delay values)
@@ -215,23 +246,24 @@
 
 (deftest smtp-test
   (testing "the SMTP settings a send uses, when a save lands between two of its reads"
-    (mt/discard-setting-changes [email-smtp-host email-smtp-username]
-      (let [username (dynamic-redefs/original-fn #'channel.settings/email-smtp-username)
-            sent     (atom nil)
-            racing   (fn [send!]
-                       (setting/set-many! {:email-smtp-host "old" :email-smtp-username "old"})
-                       (mt/with-dynamic-fn-redefs
-                         [email/send-email! (fn [smtp-settings _email] (reset! sent smtp-settings))
-                          channel.settings/email-smtp-username
-                          (fn []
-                            (on-other-thread #(setting/set-many! {:email-smtp-host "new" :email-smtp-username "new"}))
-                            (username))]
-                         (select-keys (or (send!) @sent) [:host :user])))]
-        (is (= {:host "old" :user "new"} (racing #'email/smtp-settings))
-            "control: separate reads mix two configurations")
-        (is (= {:host "old" :user "old"}
-               (racing #(email/send-message-or-throw! {:subject      "s"
-                                                       :recipients   ["a@metabase.com"]
-                                                       :message-type :text
-                                                       :message      "m"}))))
-        (is (= "new" (channel.settings/email-smtp-host)) "the save landed")))))
+    (mt/with-temp-env-var-value! [mb-email-smtp-host nil mb-email-smtp-username nil]
+      (mt/discard-setting-changes [email-smtp-host email-smtp-username]
+        (let [username (dynamic-redefs/original-fn #'channel.settings/email-smtp-username)
+              sent     (atom nil)
+              racing   (fn [send!]
+                         (setting/set-many! {:email-smtp-host "old" :email-smtp-username "old"})
+                         (mt/with-dynamic-fn-redefs
+                           [email/send-email! (fn [smtp-settings _email] (reset! sent smtp-settings))
+                            channel.settings/email-smtp-username
+                            (fn []
+                              (on-other-thread #(setting/set-many! {:email-smtp-host "new" :email-smtp-username "new"}))
+                              (username))]
+                           (select-keys (or (send!) @sent) [:host :user])))]
+          (is (= {:host "old" :user "new"} (racing #'email/smtp-settings))
+              "control: separate reads mix two configurations")
+          (is (= {:host "old" :user "old"}
+                 (racing #(email/send-message-or-throw! {:subject      "s"
+                                                         :recipients   ["a@metabase.com"]
+                                                         :message-type :text
+                                                         :message      "m"}))))
+          (is (= "new" (channel.settings/email-smtp-host)) "the save landed"))))))

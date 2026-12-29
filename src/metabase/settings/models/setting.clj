@@ -625,7 +625,7 @@
     (app-db-or-cache-value setting-name-str)))
 
 (defn- db-or-cache-value*
-  "Look up a single setting key in the grouped read's snapshot, or with [[stored-value]] outside one."
+  "Read cached settings from the grouped snapshot, uncached settings from the DB, and use [[stored-value]] outside a group."
   ^String [setting setting-name-str]
   (if-some [values (setting.snapshot/current-snapshot)]
     ;; Disabling the cache chooses the DB for the whole snapshot. Only an explicit opt-out reads past it.
@@ -1059,7 +1059,7 @@
   [setting new-value]
   ;; Settings that don't use the cache leave the `last-updated` marker alone, because a new one makes other instances
   ;; reload theirs needlessly.
-  (let [cached? (not config/*disable-setting-cache*)]
+  (let [cached? (:cache? setting)]
     (if (app-db/in-transaction?)
       (setting.cache/write-in-transaction! #(write-rows! setting new-value %) cached?)
       (do
@@ -1803,9 +1803,11 @@
   "The stored values of one moment, for a grouped read. See [[setting.snapshot/current-snapshot]]."
   []
   ;; The private view overlays writes on the first write's snapshot. Only the connection sees intervening commits.
-  (or (when-not (or config/*disable-setting-cache* (app-db/in-transaction?))
-        (setting.cache/reloaded-values))
-      (settings.db/setting-values-by-key)))
+  (if (app-db/db-is-set-up?)
+    (or (when-not (or config/*disable-setting-cache* (app-db/in-transaction?))
+          (setting.cache/reloaded-values))
+        (settings.db/setting-values-by-key))
+    {}))
 
 (defn do-with-grouped-read
   "Calls `thunk` with every Setting read, by any getter, coming from the values stored at one moment. It sees this
@@ -1814,7 +1816,13 @@
   [thunk]
   (if (setting.snapshot/current-snapshot)
     (thunk)
-    (setting.snapshot/do-with-snapshot (take-snapshot) #(binding [*disable-init* true] (thunk)))))
+    ;; A future can outlive the grouped read and still share its caller's mutable request settings.
+    (let [local-values (atom @@*user-local-values*)]
+      (setting.snapshot/do-with-snapshot
+       (take-snapshot)
+       #(binding [*disable-init*      true
+                  *user-local-values* (delay local-values)]
+          (thunk))))))
 
 (defn user-facing-value
   "Get the value of a Setting that should be displayed to a User (i.e. via `/api/setting/` endpoints): for Settings set
