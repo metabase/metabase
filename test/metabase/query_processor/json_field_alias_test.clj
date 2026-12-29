@@ -10,7 +10,10 @@
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.interface :as qp.i]
-   [metabase.test.data.env :as tx.env]))
+   [metabase.test.data.env :as tx.env]
+   [metabase.test.fixtures :as fixtures]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn- drivers-with-nested-field-support
   "Active SQL test drivers that support JSON unfolding (`:nested-field-columns`) or native nested

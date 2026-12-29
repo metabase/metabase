@@ -6,5 +6,5 @@
   "Whether dashboards should default to a user's last used parameters on load."
   :default true
   :visibility :internal
-  :export? true
+  :export? false
   :type :boolean)

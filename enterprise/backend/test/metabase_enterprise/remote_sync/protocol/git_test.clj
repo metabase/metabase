@@ -6,7 +6,7 @@
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu])
   (:import
-   (java.io File)
+   (java.io Closeable File)
    (org.eclipse.jgit.api Git)
    (org.eclipse.jgit.lib StoredConfig)))
 
@@ -62,8 +62,8 @@
       (remote-sync.tu/with-repository-settings [later-url]
         (with-open [repo (doto (git/repository) protocol/fetch!)]
           (protocol/create-branch! repo "later" (protocol/version repo "main"))))
-      (with-open [repo (remote-sync.tu/with-repository-settings [created-url]
-                         (git/repository))]
+      (with-open [^Closeable repo (remote-sync.tu/with-repository-settings [created-url]
+                                    (git/repository))]
         (testing "a repository reaches the remote saved when it was created, after another remote is saved"
           (remote-sync.tu/with-repository-settings [later-url]
             (protocol/fetch! repo)

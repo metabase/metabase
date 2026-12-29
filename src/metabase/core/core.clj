@@ -112,6 +112,7 @@
   {:metabase.server.instance/server #{:metabase.analytics.prometheus/system
                                       :metabase.driver.sql-jdbc.connection/pools
                                       :metabase.tracing.core/otel-sdk}
+   :metabase.search.core/engine-refresh #{:metabase.analytics.prometheus/system}
    ;; scheduled jobs run queries and record traces and metrics
    :metabase.task.impl/scheduler    #{:metabase.analytics.prometheus/system
                                       :metabase.driver.sql-jdbc.connection/pools
@@ -121,7 +122,9 @@
                                              :metabase.driver.sql-jdbc.connection/pools
                                              :metabase.tracing.core/otel-sdk}
    ;; each send records metrics
-   :metabase.analytics.metaplow/workers    #{:metabase.analytics.prometheus/system}})
+   :metabase.analytics.metaplow/workers    #{:metabase.analytics.prometheus/system}
+   ;; locale-change reindexes request worktree index rebuilds
+   :metabase.search.appdb.core/locale-reindex-executor #{:metabase.search.worktree/rebuild-executor}})
 
 ;; Named here because only this namespace sees every step. Each entry says which other steps' stops a step's work still
 ;; needs. Requests queue search updates, MQ messages, API key usage and notifications, and schedule jobs.

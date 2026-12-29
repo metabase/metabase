@@ -560,7 +560,9 @@
                                                (take (inc max-raw))
                                                (filter (fn [_] (<= (vswap! raw-count inc) max-raw)))
                                                (map normalize-result)
-                                               (partition-all 500)
+                                               ;; One batch for all the rows, because each batch repeats the permission
+                                               ;; queries of every model in it.
+                                               (partition-all max-raw)
                                                (mapcat (partial hydrate-checks search-ctx phase))
                                                (filter (partial check-permissions-for-model search-ctx))
                                                (map (partial normalize-result-more search-ctx))

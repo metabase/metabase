@@ -1,6 +1,7 @@
-import { isFulfilled, isRejected } from "@reduxjs/toolkit";
+import { isFulfilled } from "@reduxjs/toolkit";
 import { useCallback, useMemo, useState } from "react";
 
+import type { ProcessedChatResponse } from "metabase/api/ai-streaming/process-stream";
 import {
   METABOT_ERR_MSG,
   METABOT_PROFILE_OVERRIDES,
@@ -9,6 +10,7 @@ import {
   type MetabotAgentTurnDisplayError,
   addDeveloperMessage,
   getMetabotConversation,
+  getMetabotConversationId,
   getMetabotSuggestedCodeEdit,
   removeSuggestedCodeEdit,
   startNewConversation,
@@ -25,33 +27,51 @@ export interface UseMetabotSQLSuggestionOptions {
   onGenerated?: () => void;
 }
 
-type SubmitInputResult = Awaited<
-  ReturnType<ReturnType<typeof useMetabotAgent>["submitInput"]>
->;
-
-const responseHasCodeEdit = (action: SubmitInputResult) => {
-  return (
-    isFulfilled(action) &&
-    action.payload.data?.processedResponse.data.some(
-      (dp) => dp.type === "data-code_edit",
-    )
-  );
-};
-
-// The text of the agent's messages since the last user message.
-const getTurnReply = (
+// Text before the last tool call narrates the work, so only the text after it is
+// the reply. That includes a notice from the agent loop, such as why it stopped.
+const getClosingText = (
   messages: ReturnType<typeof getMetabotConversation>["messages"],
 ) => {
-  const lastUserIndex = messages.findLastIndex(
-    (message) => message.role === "user",
+  const parts = messages.flatMap((message) => message.parts);
+  const lastBoundaryIndex = parts.findLastIndex(
+    (part) => part.role === "user" || part.type === "tool_call",
   );
-  return messages
-    .slice(lastUserIndex + 1)
-    .flatMap((message) => (message.role === "agent" ? message.parts : []))
+  return parts
+    .slice(lastBoundaryIndex + 1)
     .flatMap((part) => (part.type === "text" ? [part.message] : []))
     .join("\n\n")
     .trim();
 };
+
+const getClarification = (toolCalls: ProcessedChatResponse["toolCalls"]) =>
+  toolCalls
+    .flatMap((call) =>
+      call.toolName === "ask_for_sql_clarification" &&
+      call.state === "result" &&
+      typeof call.value === "string"
+        ? [call.value.trim()]
+        : [],
+    )
+    .at(-1);
+
+// The model's text is unfinished. A turn that reached its step limit is not here,
+// because the agent loop ends it with an explanation.
+const isCutOff = ({ finishReason }: ProcessedChatResponse) =>
+  finishReason === "length" ||
+  finishReason === "content-filter" ||
+  finishReason === "other";
+
+// A tool that fails in the same step as a question adds a notice, so show both.
+const getReply = (
+  response: ProcessedChatResponse,
+  messages: ReturnType<typeof getMetabotConversation>["messages"],
+) =>
+  [
+    getClarification(response.toolCalls),
+    isCutOff(response) ? "" : getClosingText(messages),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
 export function useMetabotSQLSuggestion({
   bufferId,
@@ -82,32 +102,36 @@ export function useMetabotSQLSuggestion({
         preventOpenSidebar: true,
       });
 
-      const nextError =
-        isFulfilled(action) && !action.payload.success && action.payload.error;
+      // Only a turn that succeeded has a response. A failed turn can leave partial
+      // text in the conversation, and a slash command sends no request.
+      const payload = isFulfilled(action) ? action.payload : undefined;
+      const response = payload?.data?.processedResponse;
 
-      if (
-        isRejected(action) ||
-        (isFulfilled(action) && !action.payload?.success) ||
-        !responseHasCodeEdit(action)
-      ) {
-        // The SQL profile must call a tool at every step, so a turn's text is a notice the agent loop wrote for the
-        // user, such as why it stopped.
-        const reply = isFulfilled(action)
-          ? getTurnReply(
-              getMetabotConversation(store.getState(), "sql").messages,
-            )
-          : "";
-        const error = nextError || {
+      if (response?.data.some((part) => part.type === "data-code_edit")) {
+        onGenerated?.();
+        return;
+      }
+
+      // The user can start a new conversation while this turn runs, by changing
+      // the database. A reply to the old one would have lost its context.
+      const state = store.getState();
+      if (getMetabotConversationId(state, "sql") !== conversationId) {
+        return;
+      }
+
+      const failure = payload?.success === false ? payload.error : undefined;
+      const reply =
+        response &&
+        getReply(response, getMetabotConversation(state, "sql").messages);
+
+      setError(
+        failure ?? {
           type: "message",
           message: reply || METABOT_ERR_MSG.default,
-        };
-
-        setError(error);
-      } else {
-        onGenerated?.();
-      }
+        },
+      );
     },
-    [submitInput, onGenerated, store],
+    [submitInput, onGenerated, store, conversationId],
   );
 
   const reject = useCallback(() => {
@@ -124,6 +148,7 @@ export function useMetabotSQLSuggestion({
   }, [dispatch, bufferId]);
 
   const reset = useCallback(() => {
+    setError(undefined);
     dispatch(removeSuggestedCodeEdit(bufferId));
     dispatch(startNewConversation({ agentId: "sql" }));
   }, [dispatch, bufferId]);

@@ -56,7 +56,9 @@ export function NewItemMenu({ collectionId, trigger }: NewItemMenuProps) {
           {canWriteToCollections && (
             <DashboardMenuItem onClick={openDashboard} />
           )}
-          {canWriteToCollections && <DocumentMenuItem />}
+          {canWriteToCollections && (
+            <DocumentMenuItem collectionId={collectionId} />
+          )}
         </Menu.Dropdown>
       </Menu>
       {isDashboardOpen && (
@@ -114,9 +116,13 @@ function DashboardMenuItem({ onClick }: DashboardMenuItemProps) {
   );
 }
 
-function DocumentMenuItem() {
+type DocumentMenuItemProps = {
+  collectionId: CollectionId | undefined;
+};
+
+function DocumentMenuItem({ collectionId }: DocumentMenuItemProps) {
   return (
-    <MenuLinkItem to={Urls.newDocument()} icon="document">
+    <MenuLinkItem to={Urls.newDocument({ collectionId })} icon="document">
       {t`Document`}
     </MenuLinkItem>
   );

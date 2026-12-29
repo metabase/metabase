@@ -4,7 +4,8 @@
    [honey.sql.helpers :as sql.helpers]
    [metabase-enterprise.search.semantic.db.util :as semantic.db.util]
    [metabase.util.log :as log]
-   [next.jdbc :as jdbc])
+   [next.jdbc :as jdbc]
+   [toucan2.jdbc.options :as t2.jdbc.options])
   (:import
    (java.sql SQLException)))
 
@@ -26,14 +27,15 @@
      (= "55P03" (.getSQLState ^SQLException e)))))
 
 (defn lock-or-throw!
-  "Acquire advisory lock. Throw if not possible. Blocks with blocking locks."
+  "Acquire advisory lock. Throw if not possible. Blocks with blocking locks, for at most Toucan's current query
+  timeout, which a search rebuild derives from its deadline."
   [conn lock-type lock-id]
   (log/debugf "Attempting to acquire %s %d lock." lock-type lock-id)
   (assert (supported-lock-types lock-type))
   (assert (integer? lock-id))
   (semantic.db.util/tx-or-throw! conn)
   (let [sql (sql/format (sql.helpers/select [[lock-type [:raw lock-id]] :acquired]))
-        acquired? (:acquired (try (jdbc/execute-one! conn sql)
+        acquired? (:acquired (try (jdbc/execute-one! conn sql (select-keys t2.jdbc.options/*options* [:timeout]))
                                   (catch SQLException e
                                     (if (lock-not-avail-ex? e)
                                       (throw (ex-info "Lock could not be acquired"

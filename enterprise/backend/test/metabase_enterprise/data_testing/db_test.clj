@@ -259,12 +259,12 @@
                                        :result     {:message    "The query under test failed to run."
                                                     :error-code "transform-test.query-failed"}}]
     (let [cutoff (t/offset-date-time)]
-      (doseq [[description read] {"the runs with a result to clear" #(data-testing.db/test-run-ids-with-result-before
-                                                                      cutoff 10)
-                                  "the runs to delete"              #(data-testing.db/expired-test-run-ids cutoff 10)}]
+      (doseq [[description thunk] {"the runs with a result to clear" #(data-testing.db/test-run-ids-with-result-before
+                                                                       cutoff 10)
+                                   "the runs to delete"              #(data-testing.db/expired-test-run-ids cutoff 10)}]
         (testing description
-          (is (seq (read)))
-          (let [selects (run-selects read)]
+          (is (seq (thunk)))
+          (let [selects (run-selects thunk)]
             (is (seq selects))
             (is (= [] (filterv #(re-find #"(?i)\bresult\b|\*" (selected-columns %)) selects)))))))))
 

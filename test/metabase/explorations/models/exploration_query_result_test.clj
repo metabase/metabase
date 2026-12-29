@@ -16,9 +16,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- venues-count-query
-  "A valid metric query. These rows are inserted raw (no `with-temp` cleanup) and so outlive the test,
-  and `metabase.health-inspector` scores every non-archived card in the app DB against the query
-  schema — an invalid `dataset_query` here would drag that score down for the whole run."
+  "A valid metric query."
   []
   (let [mp (mt/metadata-provider)]
     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
@@ -106,24 +104,26 @@
 (deftest chart-stats-is-stored-as-json-test
   (testing "chart_stats is plain JSON at rest — the keywords the stats carry in memory are written
             out as strings, and nothing keyword-shaped survives into the stored bytes"
-    (encryption-test/with-secret-key nil
-      (let [id (query-result-row! stats-with-warehouse-values)]
-        (is (= {"chart-type" "categorical"
-                "series"     [{"name"           "Count"
-                               "top-categories" [{"name" "ACME Corp" "value" 41}
-                                                 {"name" "Initech"   "value" 12}]
-                               "category-count" 2}]}
-               (json/decode (raw-chart-stats id))))))))
+    (mt/with-model-cleanup [:model/ExplorationQueryResult :model/StoredResultUse :model/Exploration :model/Card :model/StoredResult]
+      (encryption-test/with-secret-key nil
+        (let [id (query-result-row! stats-with-warehouse-values)]
+          (is (= {"chart-type" "categorical"
+                  "series"     [{"name"           "Count"
+                                 "top-categories" [{"name" "ACME Corp" "value" 41}
+                                                   {"name" "Initech"   "value" 12}]
+                                 "category-count" 2}]}
+                 (json/decode (raw-chart-stats id)))))))))
 
 (deftest chart-stats-round-trip-test
   (testing "chart_stats survives the round trip with its keywords intact. The stored bytes hold
             strings (see above); the schema-driven codec is what puts `:chart-type`, a trend's
             `:direction`, a volatility `:level`, a pattern's `:type` and a correlation's
             `:strength`/`:direction` back on the way out"
-    (doseq [stats [stats-with-warehouse-values time-series-stats histogram-stats single-point-stats]]
-      (let [id (query-result-row! stats)]
-        (is (= stats (t2/select-one-fn :chart_stats :model/ExplorationQueryResult :id id))
-            (pr-str (:chart-type stats)))))))
+    (mt/with-model-cleanup [:model/ExplorationQueryResult :model/StoredResultUse :model/Exploration :model/Card :model/StoredResult]
+      (doseq [stats [stats-with-warehouse-values time-series-stats histogram-stats single-point-stats]]
+        (let [id (query-result-row! stats)]
+          (is (= stats (t2/select-one-fn :chart_stats :model/ExplorationQueryResult :id id))
+              (pr-str (:chart-type stats))))))))
 
 (deftest chart-stats-is-encrypted-at-rest-test
   ;; isolated app DB: runs with an encryption key active, so nothing here may touch the shared test DB

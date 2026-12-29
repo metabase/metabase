@@ -178,11 +178,19 @@ seed data, runs your changeset(s) when you call `migrate!`, and you assert on th
 ```
 
 See the macro's docstring for asserting on the rollback too. Run them on H2 and Postgres, and add MySQL when the
-change touches DDL or JSON columns. On H2, in a fresh JVM:
+change touches DDL or JSON columns.
+
+`test-migrations` creates an empty database for each driver in `--drivers`, or only H2 without it. It ignores the app
+DB that `--app-db` or `MB_DB_*` selects, so a run with `--app-db=postgres` alone still tests the migration on H2.
 
 ```sh
-MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
+./bin/test-agent :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
+./bin/mage start-db postgres latest
+MB_POSTGRESQL_TEST_PORT=5433 MB_POSTGRESQL_TEST_USER=metabase MB_POSTGRESQL_TEST_PASSWORD=password \
+  ./bin/test-agent --drivers=postgres :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
 ```
+
+For MySQL, run `./bin/mage start-db mysql latest`, then use `MB_MYSQL_TEST_PORT=3309` and `--drivers=mysql`.
 
 ## The app DB snapshot
 
@@ -196,12 +204,13 @@ response from the CDN, is logged as an error, and tests that need that file migr
 A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
 installation can apply it late. Fix the changeset, not the snapshot.
 
-To add a version, choose the last changeset to include. It must have a `vNN.` id. Create
+To add a version, choose the last cross-DB changeset to include (no `dbms:` restriction; version-less ids are
+supported for the first version-less major and carry `databasechangelog_version` rows). Create
 `test_resources/app_db_snapshots/<version>/meta.edn` with that id and the date of that changeset, for example:
 
 ```edn
-{:through-changeset-id "v67.2027-01-15T00:00:00"
- :executed-at          "2027-01-15T00:00:00Z"}
+{:through-changeset-id "ks9hno"
+ :executed-at          "2026-11-28T00:00:00Z"}
 ```
 
 `:executed-at` is the `dateexecuted` of every changelog row in the snapshot. The workflow never changes it, so

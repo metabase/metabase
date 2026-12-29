@@ -8,6 +8,8 @@ import {
 
 import {
   canAccessDataStudio,
+  canAccessModelActionsMigration,
+  canConvertModelActions,
   getUserCanWriteMeasures,
   getUserCanWriteSegments,
 } from "./selectors";
@@ -112,5 +114,58 @@ describe("getUserCanWriteSegments and getUserCanWriteMeasures", () => {
     });
 
     expect(canWrite(state, false)).toBe(true);
+  });
+});
+
+describe("canAccessModelActionsMigration and canConvertModelActions", () => {
+  type SetupOpts = {
+    isAdmin?: boolean;
+    isReadOnly?: boolean;
+    isEmbedded?: boolean;
+  };
+
+  const setupMigration = ({
+    isAdmin = true,
+    isReadOnly = false,
+    isEmbedded = false,
+  }: SetupOpts = {}) => {
+    isWithinIframe.mockReturnValue(isEmbedded);
+    return createMockState({
+      currentUser: createMockUser({
+        is_superuser: isAdmin,
+        is_data_analyst: !isAdmin,
+      }),
+      settings: mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+        "git-sync-enabled": isReadOnly,
+        "git-sync-type": isReadOnly ? "read-only" : undefined,
+      }),
+    });
+  };
+
+  it("lets an admin open the page and convert actions", () => {
+    const state = setupMigration();
+    expect(canAccessModelActionsMigration(state)).toBe(true);
+    expect(canConvertModelActions(state)).toBe(true);
+  });
+
+  it("lets an admin open the page but not convert actions while synced content is read-only", () => {
+    const state = setupMigration({ isReadOnly: true });
+    expect(canAccessModelActionsMigration(state)).toBe(true);
+    expect(canConvertModelActions(state)).toBe(false);
+  });
+
+  it("does not let an entitled analyst open the page", () => {
+    const state = setupMigration({ isAdmin: false });
+    expect(canAccessModelActionsMigration(state)).toBe(false);
+    expect(canConvertModelActions(state)).toBe(false);
+  });
+
+  it("does not let an admin in an iframe open the page", () => {
+    const state = setupMigration({ isEmbedded: true });
+    expect(canAccessModelActionsMigration(state)).toBe(false);
+    expect(canConvertModelActions(state)).toBe(false);
   });
 });

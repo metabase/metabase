@@ -172,8 +172,15 @@ export function transformInspect({ id, name }: TransformInspectUrlOpts) {
   return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/inspect`;
 }
 
-export function transformMigrateModels() {
-  return `${TRANSFORMS_ROOT_URL}/tools/migrate-models`;
+export type TransformMigrateModelsParams = {
+  modelId?: CardId;
+};
+
+export function transformMigrateModels({
+  modelId,
+}: TransformMigrateModelsParams = {}) {
+  const url = `${TRANSFORMS_ROOT_URL}/tools/migrate-models`;
+  return modelId != null ? `${url}?model-id=${modelId}` : url;
 }
 
 export function transformJobList() {

@@ -18,7 +18,7 @@ Git integration syncs:
 - Transforms: their tags, tests, folders, and Python libraries.
 - [Other collections](#syncing-other-collections) you choose: their questions, models, dashboards, documents, timelines, and events.
 
-Metabase doesn't sync any of your data. All Metabase stores in Git are [YAML files](../../installation-and-operation/serialization.md#example-of-a-serialized-question) that describe your analytics content. Your actual data stays in your databases and never leaves your Metabase.
+Metabase doesn't sync any of your data. All Metabase stores in Git are [YAML files](../../installation-and-operation/representations.md) that describe your analytics content. Your actual data stays in your databases and never leaves your Metabase.
 
 ## How Git integration works
 
@@ -47,7 +47,7 @@ Your repository can't change users, groups, or permissions, because those [don't
 
 ### Content is stored as YAML files
 
-Git integration stores your content as [YAML files](../../installation-and-operation/serialization.md#example-of-a-serialized-question) in your Git repository. Each published table, metric, transform, and item in a synced collection becomes a YAML file that can be reviewed in pull requests and versioned like code.
+Git integration stores your content as [YAML files](../../installation-and-operation/representations.md) in your Git repository. Each published table, metric, transform, and item in a synced collection becomes a YAML file that can be reviewed in pull requests and versioned like code.
 
 ### Git integration syncs metadata for published tables only
 
