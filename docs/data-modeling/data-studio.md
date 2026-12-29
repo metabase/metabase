@@ -40,6 +40,7 @@ The first time you open Data Studio, you'll land on the **Guide**: a quick tour 
 
 - **[Schema viewer](./tools/schema-viewer.md)**\*: Visualize relationships between tables as an entity-relationship diagram (ERD).
 - **[Dependency graph](./tools/graph.md)**\*: A visual map of how your content connects, so you can understand the impact of changes before you make them. To find content with broken dependencies, see [Dependency diagnostics](../monitor/dependency-diagnostics.md).
+- **[Tests](./tools/tests.md)**\*: See your test suites and test fixtures, and run suites to check that transforms, metrics, segments, measures, and data actions return what you expect.
 
 ### Git integration and settings
 
