@@ -179,6 +179,12 @@
         (str/replace "<" "&lt;")
         (str/replace ">" "&gt;"))))
 
+(defn one-line-content
+  "Render `s` as XML-safe text on one line, or return nil for nil.
+  Line breaks and invisible characters become `\\uXXXX` escapes; anything else stays as written."
+  [s]
+  (some-> s escape-xml-content (quoting/escape-code-points quoting/invisible-code-point?)))
+
 (defn quoted-description
   "Render a description as quoted, XML-safe text on one line, or return nil for a blank description."
   [description]
@@ -1374,12 +1380,15 @@
          "</list>")))
 
 (defn metabot-entity->xml
-  "Render a single entity as a flat XML element with attrs and an optional body: its description on one line, then its
-  `:query_text` in a code block, which keeps the line breaks."
-  [{:keys [type description query_text] :as entity}]
+  "Render a single entity as a flat XML element with attrs and an optional body.
+  The body holds the description on one line, then each of `:lines` on its own line, then `:query_text` in a code
+  block, which keeps its line breaks."
+  [{:keys [type description lines query_text] :as entity}]
   (let [tag   (clojure.core/name (or type :entity))
         attrs (item-attrs->xml entity)
         body  (str (quoted-description description)
+                   (when (seq lines)
+                     (str "\n" (str/join "\n" (map one-line-content lines)) "\n"))
                    (when query_text
                      (str "\n" (te/code query_text))))]
     (if (seq body)
