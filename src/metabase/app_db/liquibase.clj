@@ -232,29 +232,39 @@
   matches:
 
   - `:none`: there is no Metabase schema
+  - `:newer`: a later version ran migrations on it
   - `:older`: migrations this version ships have not run
-  - `:newer`: a later version ran the newest migrations
-  - `:unknown`: nothing records which version ran the newest migrations
+  - `:unknown`: nothing records which versions ran its migrations
 
+  All development builds count as the same version, the latest, so one of them never gets `:newer`.
   Runs no migrations and doesn't bring version tracking up to date."
   [^DataSource data-source]
-  ;; Checked first, since opening Liquibase on a database without its tables creates them.
-  (if (with-open [conn           (.getConnection data-source)
-                  liquibase-conn (liquibase-connection conn)
-                  database       (database liquibase-conn)]
-        (fresh-install? conn database))
-    :none
-    (if (seq (unrun-migrations data-source))
-      :older
-      (with-open [conn (.getConnection data-source)]
-        (with-liquibase [liquibase conn]
-          (let [ran-version (versions/last-deployment-version conn (.getDatabase liquibase))]
-            (cond
-              (nil? ran-version)
-              :unknown
+  ;; Reads the changelog table before opening Liquibase, which creates its tables in a database without them.
+  (let [[fresh? newest-version]
+        (with-open [conn           (.getConnection data-source)
+                    liquibase-conn (liquibase-connection conn)
+                    database       (database liquibase-conn)]
+          (if (fresh-install? conn database)
+            [true nil]
+            ;; Every deployment counts, since an older version can run a changed `runOnChange` changeset after a newer
+            ;; version ran its migrations.
+            [false (->> (versions/recorded-deployments conn database)
+                        (keep :ran-version)
+                        (sort versions/compare-versions)
+                        last)]))]
+    (cond
+      fresh?
+      :none
 
-              (pos? (versions/compare-versions ran-version (versions/current-recorded-version)))
-              :newer)))))))
+      (and newest-version
+           (pos? (versions/compare-versions newest-version (versions/current-recorded-version))))
+      :newer
+
+      (seq (unrun-migrations data-source))
+      :older
+
+      (nil? newest-version)
+      :unknown)))
 
 (defn- migration-lock-exists?
   "Is a migration lock in place for `liquibase`?"

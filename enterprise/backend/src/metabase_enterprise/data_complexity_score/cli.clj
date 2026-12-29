@@ -82,7 +82,7 @@
     :validate [#{"representation" "appdb"} "--source must be 'representation' or 'appdb'."]]
    ["-r" "--representation-dir PATH" "Directory of a serdes YAML export. Required when --source is 'representation'."]
    ["-e" "--embeddings PATH"         "Explicit embeddings JSON file. Overrides embeddings.json in the directory."]
-   ["-w" "--write-to-appdb BOOL"     "Save the score in the appdb, where the instance can show it. Defaults to false."
+   ["-w" "--write-to-appdb BOOL"     "Save the score in the appdb. With --source appdb it becomes the instance's own score. Defaults to false."
     :default false
     :parse-fn #(case % "true" true "false" false ::invalid)
     :validate [#(not= % ::invalid) "--write-to-appdb must be 'true' or 'false'."]]

@@ -244,6 +244,24 @@
                              (mdb.test-util/format-sql {:update (keyword (versions/versions-table-name))
                                                         :set    {:metabase_version recorded}}))
               (is (= expected (mdb/schema-mismatch))))))
+        (testing "a newer version's migrations count after an older one runs a later deployment"
+          (with-redefs [config/mb-version-info (assoc config/mb-version-info :tag "v0.66.1")]
+            (jdbc/execute! {:connection conn}
+                           (mdb.test-util/format-sql {:update (keyword (versions/versions-table-name))
+                                                      :set    {:metabase_version "x.66.2"}}))
+            (let [{:keys [id author filename]} (t2/query-one conn {:select   [:id :author :filename]
+                                                                   :from     [:databasechangelog]
+                                                                   :order-by [[:orderexecuted :asc]]
+                                                                   :limit    1})]
+              (t2/query conn {:update :databasechangelog
+                              :set    {:deployment_id "later" :dateexecuted #t "2099-01-01T00:00:00"}
+                              :where  [:and [:= :id id] [:= :author author] [:= :filename filename]]}))
+            (versions/record-deployment-version! conn "later" "x.66.1" true)
+            (is (= :newer (mdb/schema-mismatch)))))
+        (testing "a newer version is reported even when migrations are left to run"
+          (with-redefs [config/mb-version-info       (assoc config/mb-version-info :tag "v0.66.1")
+                        liquibase/unrun-migrations   (constantly [:some-migration])]
+            (is (= :newer (mdb/schema-mismatch)))))
         (testing "with no record of the version that ran it"
           (jdbc/execute! {:connection conn}
                          (mdb.test-util/format-sql {:delete-from (keyword (versions/versions-table-name))}))

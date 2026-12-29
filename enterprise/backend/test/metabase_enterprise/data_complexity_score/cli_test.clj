@@ -407,6 +407,7 @@
           (mt/with-dynamic-fn-redefs [mdb/setup-db-without-migrations!    (fn [])
                                       mdb/schema-mismatch                 (constantly mismatch)
                                       complexity/complexity-scores        (fn [& _] (swap! touched conj :score))
+                                      complexity/score-from-entities      (fn [& _] (swap! touched conj :score))
                                       data-complexity-score/record-score! (fn [& _] (swap! touched conj :write))]
             (is (=? {:cli-validation true, :schema-mismatch mismatch}
                     (try (#'cli/run-cli options)
