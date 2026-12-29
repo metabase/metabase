@@ -34,12 +34,19 @@
    [:user-filter          ms/NonBlankString]
    [:group-base           [:maybe ms/NonBlankString]]
    [:membership-filter    ms/NonBlankString]
+   [:sync-attributes      {:optional true} [:maybe [:set :string]]]
    [:group-mappings       [:maybe [:map-of (ms/InstanceOfClass DN) [:sequential ms/PositiveInt]]]]])
 
 ;;; --------------------------------------------------- find-user ----------------------------------------------------
 
 (def ^:private filter-placeholder
   "{login}")
+
+(defenterprise-schema sync-attribute-names :- [:maybe [:set :string]]
+  "The names of directory attributes allowed to sync, or nil if attribute sync is disabled."
+  metabase-enterprise.sso.integrations.ldap
+  []
+  nil)
 
 (defenterprise-schema group-membership-filter :- ms/NonBlankString
   "The filter to use for group lookups on the configured LDAP server."

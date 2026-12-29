@@ -81,12 +81,14 @@
     (deref result 10000 ::timeout)))
 
 (deftest test-connection-trust-store-test
-  (mt/with-temporary-setting-values [ldap-security :ssl ldap-trust-store "old"]
-    (mt/with-dynamic-fn-redefs [ldap/test-ldap-connection
-                                (fn [details]
-                                  (is (= "new" (on-other-thread #(sso.settings/ldap-trust-store! "new"))))
-                                  (:trust-store (#'ldap/details->ldap-options details)))]
-      (is (= "old" (ldap/test-current-ldap-details))))))
+  (mt/with-temp-env-var-value! [mb-ldap-security nil mb-ldap-trust-store nil]
+    (mt/with-temporary-setting-values [ldap-security :ssl ldap-trust-store "old"]
+      (mt/with-dynamic-fn-redefs [ldap/test-ldap-connection
+                                  (fn [details]
+                                    (is (= "new" (on-other-thread #(sso.settings/ldap-trust-store! "new"))))
+                                    (:trust-store (#'ldap/details->ldap-options details)))]
+        (is (= "old" (ldap/test-current-ldap-details)))
+        (is (= "new" (sso.settings/ldap-trust-store)))))))
 
 (deftest find-user-uses-one-configuration-test
   (testing "the server a login connects to and where it searches, when a save lands between reading the two"

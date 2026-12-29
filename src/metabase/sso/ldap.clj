@@ -200,6 +200,7 @@
      :user-filter          (sso.settings/ldap-user-filter)
      :group-base           (sso.settings/ldap-group-base)
      :membership-filter    (default-impl/group-membership-filter)
+     :sync-attributes      (default-impl/sync-attribute-names)
      :group-mappings       (sso.settings/ldap-group-mappings)}))
 
 (mu/defn find-user :- [:maybe default-impl/UserInfo]
