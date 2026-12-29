@@ -8,6 +8,8 @@
    [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase.audit-app.core :as audit]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -248,29 +250,32 @@
                                                                     :perms/create-queries :query-builder}
         (mt/with-data-analyst-role! (mt/user->id :lucky)
           (mt/with-model-cleanup [:model/Measure :model/MeasureTest]
-            (let [add-tests! (fn [n]
-                               (dotimes [_ n]
-                                 (let [measure-id (t2/insert-returning-pk! :model/Measure
-                                                                           (merge (mt/with-temp-defaults :model/Measure)
-                                                                                  (data-testing.test-util/from-google-measure)))]
-                                   (t2/insert! :model/MeasureTest (merge (mt/with-temp-defaults :model/MeasureTest)
-                                                                         {:measure_id measure-id})))))
-                  users      [:crowberto :lucky]
-                  statements (fn []
-                               (into {}
-                                     (map (fn [user]
-                                            [user (t2/with-call-count [call-count]
-                                                    (mt/user-http-request user :get 200 "ee/measure-test")
-                                                    (call-count))]))
-                                     users))
-                  _          (add-tests! 2)
-                  _          (statements)
-                  few        (statements)
-                  _          (add-tests! 4)
-                  many       (statements)]
-              (doseq [user users]
-                (testing (str "as " (name user) ", the statements of the list do not grow with its tests")
-                  (is (= (few user) (many user))))))))))))
+            ;; This fixture has no workspace remappings. Avoid shared cache refills skewing the statement count.
+            (binding [ws.remapping/*remapping-store* (ws.remapping/map-store {})]
+              (let [add-tests! (fn [n]
+                                 (dotimes [_ n]
+                                   (let [measure-id (t2/insert-returning-pk! :model/Measure
+                                                                             (merge (mt/with-temp-defaults :model/Measure)
+                                                                                    (data-testing.test-util/from-google-measure)))]
+                                     (t2/insert! :model/MeasureTest (merge (mt/with-temp-defaults :model/MeasureTest)
+                                                                           {:measure_id measure-id})))))
+                    users      [:crowberto :lucky]
+                    statements (fn []
+                                 (into {}
+                                       (map (fn [user]
+                                              [user (t2/with-call-count [call-count]
+                                                      (mt/user-http-request user :get 200 "ee/measure-test")
+                                                      (call-count))]))
+                                       users))
+                    _          (add-tests! 2)
+                    _          (statements)
+                    few        (statements)
+                    _          (table-remapping/invalidate-database-ids!)
+                    _          (add-tests! 4)
+                    many       (statements)]
+                (doseq [user users]
+                  (testing (str "as " (name user) ", the statements of the list do not grow with its tests")
+                    (is (= (few user) (many user)))))))))))))
 
 (deftest run-history-without-a-test-id-lists-measure-test-runs-test
   (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
