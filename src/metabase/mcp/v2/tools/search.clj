@@ -108,6 +108,7 @@
              :source_card_id         1
              :source_card_name       "x"
              :source_unavailable     true
+             :definition_filters     ["x"]
              :weak_match             true}})
 
 ;;; --------------------------------------------- Collection paths -------------------------------------------------

@@ -483,6 +483,82 @@
                                :queryable-dimensions
                                :segments]))))))))))
 
+(defn- orders-count-metric-query
+  "A query counting orders, with `filters` built from the metadata provider `mp`."
+  [mp & filters]
+  (-> (reduce lib/filter (lib/query mp (lib.metadata/table mp (mt/id :orders))) filters)
+      (lib/aggregate (lib/count))))
+
+(deftest get-metric-details-definition-filters-test
+  (let [mp    (mt/metadata-provider)
+        total (lib.metadata/field mp (mt/id :orders :total))]
+    (mt/with-temp [:model/Card {filtered-id :id} {:dataset_query (orders-count-metric-query mp (lib/> total 100))
+                                                  :database_id   (mt/id)
+                                                  :name          "Filtered metric"
+                                                  :type          :metric}
+                   :model/Card {unfiltered-id :id} {:dataset_query (orders-count-metric-query mp)
+                                                    :database_id   (mt/id)
+                                                    :name          "Unfiltered metric"
+                                                    :type          :metric}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [details (fn [metric-id]
+                        (:structured-output (entity-details/get-metric-details {:metric-id                  metric-id
+                                                                                :with-queryable-dimensions? false
+                                                                                :with-field-values?         false})))]
+          (testing "metric details list the filters in the metric's definition"
+            (is (= ["Total is greater than 100"] (:definition_filters (details filtered-id)))))
+          (testing "a metric without filters has no definition filters"
+            (is (not (contains? (details unfiltered-id) :definition_filters)))))))))
+
+(deftest get-metric-details-hides-definition-filters-of-unreadable-base-table-test
+  (testing "metric details do not describe the filters of a metric whose base table the user cannot read"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card {metric-id :id} {:dataset_query (orders-count-metric-query
+                                                                  mp (lib/> (lib.metadata/field mp (mt/id :orders :total)) 100))
+                                                  :database_id   (mt/id)
+                                                  :name          "Restricted filtered metric"
+                                                  :type          :metric}]
+        (mt/with-no-data-perms-for-all-users!
+          (mt/with-current-user (mt/user->id :rasta)
+            (let [output (:structured-output (entity-details/get-metric-details {:metric-id          metric-id
+                                                                                 :with-field-values? false}))]
+              (is (= metric-id (:id output)) "collection access still makes the metric readable")
+              (is (not (contains? output :definition_filters))))))))))
+
+(deftest get-metric-details-hides-definition-filters-that-name-unreadable-cards-test
+  (testing "metric details do not describe the filters of a metric that joins a card the user cannot read"
+    (mt/with-temp [:model/Collection {collection-id :id} {}
+                   :model/Card {card-id :id} {:collection_id collection-id
+                                              :database_id   (mt/id)
+                                              :dataset_query (let [mp (mt/metadata-provider)]
+                                                               (lib/query mp (lib.metadata/table mp (mt/id :products))))
+                                              :name          "Secret products"}]
+      (let [mp       (mt/metadata-provider)
+            query    (lib/join (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                               (lib/join-clause (lib.metadata/card mp card-id)
+                                                [(lib/= (lib.metadata/field mp (mt/id :orders :product_id))
+                                                        (lib.metadata/field mp (mt/id :products :id)))]))
+            category (m/find-first #(and (= "CATEGORY" (:name %)) (= :source/joins (:lib/source %)))
+                                   (lib/filterable-columns query))]
+        (mt/with-temp [:model/Card {metric-id :id} {:dataset_query (-> query
+                                                                       (lib/filter (lib/= category "Widget"))
+                                                                       (lib/aggregate (lib/count)))
+                                                    :database_id   (mt/id)
+                                                    :name          "Metric on a joined card"
+                                                    :type          :metric}]
+          (mt/with-non-admin-groups-no-collection-perms collection-id
+            (let [details (fn [user]
+                            (mt/with-current-user (mt/user->id user)
+                              (:structured-output (entity-details/get-metric-details {:metric-id          metric-id
+                                                                                      :with-field-values? false}))))]
+              (testing "an admin sees the filter, which names the card"
+                (is (= ["Secret products - Product → Category is Widget"] (:definition_filters (details :crowberto)))))
+              (testing "a user who cannot read the card sees neither"
+                (let [output (details :rasta)]
+                  (is (= metric-id (:id output)) "collection access still makes the metric readable")
+                  (is (not (contains? output :definition_filters)))
+                  (is (not (str/includes? (pr-str output) "Secret products"))))))))))))
+
 (deftest get-metric-details-card-based-metric-surfaces-source-card-test
   (testing "Metric details name the source card required by a single-stage card metric"
     (mt/with-temp [:model/Card {question-id :id, question-eid :entity_id}
