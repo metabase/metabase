@@ -241,12 +241,13 @@
   minute, through `log-difference!` (default: `log/info`), and calls `record-difference!` (default: do nothing) on the
   background thread. The backend keywords label the metrics. A `sample?` that throws means no comparison.
 
-  Each call makes a thread pool, so callers keep the parser for the life of the process."
+  Each call without an `:executor` makes a thread pool, so callers keep the parser for the life of the process. A test
+  passes its own, made with [[executor]], and shuts it down to wait for the comparisons."
   [opts]
   (let [ctx (merge {:log-difference!    #(log/info %)
                     :record-difference! (fn [_])}
                    opts
-                   {:executor    (executor)
+                   {:executor    (or (:executor opts) (executor))
                     :in-flight   (AtomicLong.)
                     :next-logged (atom {})})]
     (reify protocol/SqlParser
