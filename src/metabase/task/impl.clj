@@ -348,9 +348,9 @@
   ;; before they finish could start Quartz with jobs not yet cleaned up and tasks not yet defined.
   (locking init-lock
     (let [[started-scheduler started?] (system/start! scheduler-component
-                                                       new-scheduler
-                                                       #(shut-down-scheduler! %)
-                                                       {:resume resume-scheduler})]
+                                                      new-scheduler
+                                                      #(shut-down-scheduler! %)
+                                                      {:resume resume-scheduler})]
       (when started?
         (log/info "Task scheduler initialized into standby mode.")
         ;; TODO (Chris 2026-11-13) -- If a step below throws, the scheduler stays published and a later call skips

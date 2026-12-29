@@ -137,7 +137,7 @@
   (let [db-type     (:db-type app-db)
         data-source (mdb.env/data-source-with settings)]
     ;; making a pool only logs a warning when it cannot connect
-    (with-open [_ (.getConnection data-source)])
+    (.close (.getConnection data-source))
     (assoc app-db
            :data-source        (connection-pool-setup/connection-pool-data-source db-type data-source)
            :quartz-data-source (connection-pool-setup/quartz-connection-pool-data-source db-type data-source))))

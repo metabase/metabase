@@ -50,7 +50,7 @@
   "Every copy starts with the same state in every random number generator but `SecureRandom`.
   Draw from the shared ones a count of numbers that differs for each copy `number`, so that copies go on differently."
   [number]
-  (let [two-items      (ArrayList. ^Collection [0 1])
+  (let [two-items      (ArrayList. ^Collection (vector 0 1))
         ;; what tests draw from, when this process has loaded it
         test-generator (some-> (find-ns 'metabase.test.util.random) (ns-resolve '*generator*) deref)]
     (dotimes [_ (* 100003 (long number))]

@@ -567,7 +567,7 @@
          (try
            (resume-component! entry (get settings k))
            (catch Throwable e
-             (let [failure (ex-info (str "Failed to resume component: " k) {:component k} e)]
+             (let [^Throwable failure (ex-info (str "Failed to resume component: " k) {:component k} e)]
                (try
                  (suspend-by! (:graph @suspended))
                  (catch Throwable stop-e
