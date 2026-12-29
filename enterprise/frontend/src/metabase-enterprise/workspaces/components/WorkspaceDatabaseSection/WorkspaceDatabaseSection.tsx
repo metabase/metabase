@@ -1,13 +1,12 @@
-import { useState } from "react";
 import { t } from "ttag";
 
 import {
   Description,
-  Error,
   Label,
 } from "metabase/admin/databases/components/DatabaseFeatureComponents";
 import { DatabaseInfoSection } from "metabase/admin/databases/components/DatabaseInfoSection";
 import { getErrorMessage } from "metabase/api/utils/errors";
+import { useToast } from "metabase/common/hooks/use-toast";
 import { hasDbRoutingEnabled } from "metabase/common/utils/database";
 import type { WorkspaceDatabaseSectionProps } from "metabase/plugins";
 import { Alert, Box, Flex, Icon, Switch } from "metabase/ui";
@@ -24,7 +23,7 @@ export function WorkspaceDatabaseSection({
   settingsAvailable,
   updateDatabase,
 }: WorkspaceDatabaseSectionProps) {
-  const [error, setError] = useState<string | null>(null);
+  const [sendToast] = useToast();
 
   const availability = settingsAvailable?.[WORKSPACES_SETTING];
   if (database.is_attached_dwh || availability === undefined) {
@@ -44,14 +43,16 @@ export function WorkspaceDatabaseSection({
     disabledReason !== undefined || (!isEnabled && isRoutingEnabled);
 
   const handleToggle = async (enabled: boolean) => {
-    setError(null);
     try {
       await updateDatabase({
         id: database.id,
         settings: { [WORKSPACES_SETTING]: enabled },
       });
-    } catch (err) {
-      setError(getErrorMessage(err));
+    } catch (error) {
+      sendToast({
+        message: getErrorMessage(error, t`Couldn't update the database`),
+        variant: "negative",
+      });
     }
   };
 
@@ -71,7 +72,6 @@ export function WorkspaceDatabaseSection({
         />
       </Flex>
       <Box maw="22.5rem">
-        {error && <Error>{error}</Error>}
         {disabledReason && <Description>{disabledReason.message}</Description>}
       </Box>
 

@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import _ from "underscore";
 
+import { patchCachedDatabase, selectCachedDatabaseArgs } from "metabase/api";
 import { idTag, invalidateTags, listTag } from "metabase/api/tags";
+import { rollbackOnError } from "metabase/api/utils/rollback-on-error";
 import type {
   CreateDestinationDatabaseRequest,
   Database,
@@ -20,6 +22,30 @@ export const dbRoutingApi = EnterpriseApi.injectEndpoints({
       }),
       invalidatesTags: (_, error, { id }) =>
         invalidateTags(error, [listTag("database"), idTag("database", id)]),
+      onQueryStarted: async (
+        { id, user_attribute, anonymous_access_granted },
+        { dispatch, getState, queryFulfilled },
+      ) => {
+        const patches = selectCachedDatabaseArgs(getState(), [
+          idTag("database", id),
+        ]).map((args) =>
+          dispatch(
+            patchCachedDatabase(args, (database) => {
+              // destination databases carry their router database's tag
+              if (database.id !== id) {
+                return;
+              }
+              database.router_user_attribute = user_attribute;
+              if (anonymous_access_granted !== undefined) {
+                database.router_anonymous_access_granted =
+                  anonymous_access_granted;
+              }
+            }),
+          ),
+        );
+
+        await rollbackOnError(queryFulfilled, patches);
+      },
     }),
     // this API endpoint is a bulk endpoint but the FE never needs this capability
     // for ease of use and consistency with other DB creation endpoints the request

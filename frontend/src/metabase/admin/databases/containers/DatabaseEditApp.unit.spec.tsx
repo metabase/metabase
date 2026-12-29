@@ -3,22 +3,36 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  findRequests,
   setupDatabaseAnonymousReachEndpoint,
   setupDatabaseEndpoints,
+  setupDatabaseListEndpoint,
   setupDatabaseNotFoundEndpoint,
   setupDatabaseSettingsAvailableEndpoint,
+  setupDatabaseSettingsAvailableEndpointError,
+  setupDatabaseStoreEndpoints,
   setupDatabaseUsageInfoEndpoint,
   setupDeleteDatabaseEndpointError,
   setupEnginesEndpoint,
+  setupListSyncableDatabaseSchemasEndpoint,
+  setupListSyncableDatabaseSchemasEndpointError,
   setupListTransformsEndpoint,
+  setupListTransformsEndpointError,
   setupUserAttributesEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { waitForRequestsToSettle } from "__support__/utils";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
-import type { Database, DatabaseId, TokenFeatures } from "metabase-types/api";
+import { defer } from "metabase/utils/promise";
+import type {
+  Database,
+  DatabaseId,
+  GetDatabaseSettingsAvailableResponse,
+  TokenFeatures,
+} from "metabase-types/api";
 import {
   createMockDatabase,
   createMockDatabaseAnonymousReach,
@@ -42,7 +56,34 @@ interface SetupOpts {
   hasEnterprisePlugins?: boolean;
   tokenFeatures?: Partial<TokenFeatures>;
   isAdmin?: boolean;
+  /** Hold the settings-available response until the test releases it. */
+  holdSettingsAvailable?: boolean;
+  settingsAvailableFails?: boolean;
+  transformsFail?: boolean;
+  syncableSchemasFail?: boolean;
+  updateDatabase?: Parameters<
+    typeof setupDatabaseStoreEndpoints
+  >[1]["updateDatabase"];
 }
+
+const SECTION_ERROR = "Could not load the settings";
+
+/** The requests that only the sections of enterprise plugins need. */
+const getPluginRequestPaths = async () => {
+  const gets = await findRequests("GET");
+  return gets
+    .map(({ url }) => new URL(url))
+    .filter(
+      ({ pathname, searchParams }) =>
+        pathname.endsWith("/anonymous-reach") ||
+        pathname.endsWith("/syncable_schemas") ||
+        pathname === "/api/mt/user/attributes" ||
+        pathname === "/api/transform" ||
+        searchParams.has("router_database_id"),
+    )
+    .map(({ pathname }) => pathname)
+    .sort();
+};
 
 const setup = ({
   database,
@@ -50,7 +91,16 @@ const setup = ({
   hasEnterprisePlugins = false,
   tokenFeatures = {},
   isAdmin = true,
+  holdSettingsAvailable = false,
+  settingsAvailableFails = false,
+  transformsFail = false,
+  syncableSchemasFail = false,
+  updateDatabase,
 }: SetupOpts) => {
+  if (updateDatabase) {
+    // Registered before `setupDatabaseEndpoints` so that these routes match first.
+    setupDatabaseStoreEndpoints(database, { updateDatabase });
+  }
   if (hasNullDetails) {
     // Registered before `setupDatabaseEndpoints` so that this route matches
     // first. The backend can send `details: null`, which `Database` does not allow.
@@ -58,6 +108,15 @@ const setup = ({
       ...database,
       details: null,
     });
+  }
+  // Registered before `setupDatabaseEndpoints`, which also serves the schemas.
+  if (syncableSchemasFail) {
+    setupListSyncableDatabaseSchemasEndpointError(database.id, 500);
+  } else {
+    setupListSyncableDatabaseSchemasEndpoint(database.id, [
+      "public",
+      "sandbox",
+    ]);
   }
   setupEnginesEndpoint({});
   setupDatabaseEndpoints(database);
@@ -74,9 +133,14 @@ const setup = ({
     createMockDatabaseAnonymousReach(),
   );
   setupUserAttributesEndpoint([]);
-  setupListTransformsEndpoint([]);
+  setupDatabaseListEndpoint([]);
+  if (transformsFail) {
+    setupListTransformsEndpointError(403);
+  } else {
+    setupListTransformsEndpoint([]);
+  }
   // The backend leaves a setting out when the token lacks its feature.
-  setupDatabaseSettingsAvailableEndpoint(database.id, {
+  const settingsAvailable: GetDatabaseSettingsAvailableResponse = {
     settings: {
       ...(tokenFeatures.workspaces && {
         "database-enable-workspaces": { enabled: true },
@@ -85,7 +149,19 @@ const setup = ({
         "database-transform-table-remapping-enabled": { enabled: true },
       }),
     },
-  });
+  };
+  const heldSettingsAvailable = defer<GetDatabaseSettingsAvailableResponse>();
+  if (settingsAvailableFails) {
+    setupDatabaseSettingsAvailableEndpointError(database.id, {
+      status: 500,
+      message: SECTION_ERROR,
+    });
+  } else {
+    setupDatabaseSettingsAvailableEndpoint(
+      database.id,
+      holdSettingsAvailable ? heldSettingsAvailable.promise : settingsAvailable,
+    );
+  }
 
   const settings = mockSettings({
     "token-features": createMockTokenFeatures(tokenFeatures),
@@ -97,6 +173,11 @@ const setup = ({
   }
 
   renderDatabaseEditApp(database.id, settings, isAdmin);
+
+  return {
+    releaseSettingsAvailable: () =>
+      heldSettingsAvailable.resolve(settingsAvailable),
+  };
 };
 
 const setupNonExistingDatabase = () => {
@@ -124,6 +205,7 @@ const renderDatabaseEditApp = (
         currentUser: createMockUser({ is_superuser: isAdmin }),
         settings,
       }),
+      withUndos: true,
     },
   );
 };
@@ -187,6 +269,188 @@ describe("DatabaseEditApp", () => {
     expect(
       screen.getByTestId("database-danger-zone-section"),
     ).toBeInTheDocument();
+  });
+
+  describe("loading", () => {
+    it("shows one loader until everything that the sections need has loaded", async () => {
+      const { releaseSettingsAvailable } = setup({
+        database: createMockDatabase({ features: ["actions"] }),
+        holdSettingsAvailable: true,
+      });
+      await waitForRequestsToSettle();
+
+      expect(screen.getAllByTestId("loading-indicator")).toHaveLength(1);
+      expect(
+        screen.queryByTestId("database-header-section"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("database-connection-info-section"),
+      ).not.toBeInTheDocument();
+
+      releaseSettingsAvailable();
+
+      expect(
+        await screen.findByTestId("database-connection-info-section"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId("database-data-actions-section"),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+    });
+
+    it("shows one error instead of the sections when the data of a section fails to load", async () => {
+      setup({
+        database: createMockDatabase({ features: ["actions"] }),
+        settingsAvailableFails: true,
+      });
+
+      expect(await screen.findByText(SECTION_ERROR)).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("database-header-section"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("database-connection-info-section"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("requests nothing for the sections of plugins that are not enabled", async () => {
+      setup({
+        database: createMockDatabase({
+          "can-manage": true,
+          features: ["database-routing", "transforms/table"],
+        }),
+        tokenFeatures: { database_routing: true, remote_sync: true },
+      });
+
+      expect(
+        await screen.findByTestId("database-connection-info-section"),
+      ).toBeInTheDocument();
+      await waitForRequestsToSettle();
+      expect(await getPluginRequestPaths()).toEqual([]);
+    });
+
+    it("requests the data of the sections of enabled plugins", async () => {
+      const database = createMockDatabase({
+        "can-manage": true,
+        features: ["database-routing", "transforms/table"],
+      });
+      setup({
+        database,
+        hasEnterprisePlugins: true,
+        tokenFeatures: { database_routing: true, remote_sync: true },
+      });
+
+      expect(
+        await screen.findByTestId("database-routing-section"),
+      ).toBeInTheDocument();
+      expect(await getPluginRequestPaths()).toEqual([
+        "/api/database",
+        `/api/database/${database.id}/anonymous-reach`,
+        `/api/database/${database.id}/syncable_schemas`,
+        "/api/mt/user/attributes",
+        "/api/transform",
+      ]);
+    });
+
+    it("skips the requests that only an admin may make", async () => {
+      setup({
+        database: createMockDatabase({
+          features: ["database-routing"],
+          router_user_attribute: "region",
+        }),
+        hasEnterprisePlugins: true,
+        tokenFeatures: { database_routing: true },
+        isAdmin: false,
+      });
+
+      expect(
+        await screen.findByTestId("database-routing-section"),
+      ).toBeInTheDocument();
+      expect(await getPluginRequestPaths()).toEqual(["/api/database"]);
+    });
+
+    it("shows the sections when the transforms and the schemas can't be listed", async () => {
+      setup({
+        database: createMockDatabase({
+          "can-manage": true,
+          features: ["database-routing", "transforms/table"],
+          settings: { "database-transform-table-remapping-enabled": true },
+        }),
+        hasEnterprisePlugins: true,
+        tokenFeatures: { database_routing: true, remote_sync: true },
+        transformsFail: true,
+        syncableSchemasFail: true,
+      });
+
+      expect(
+        await screen.findByTestId("database-routing-section"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("combobox", { name: "Schema for replacement tables" }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("updates", () => {
+    const database = createMockDatabase({ features: ["actions"] });
+
+    it("shows a change before the server answers", async () => {
+      const response = defer<Database>();
+      setup({ database, updateDatabase: () => response.promise });
+
+      const toggle = await screen.findByLabelText("Data actions");
+      expect(toggle).not.toBeChecked();
+      await userEvent.click(toggle);
+
+      await waitFor(() => expect(toggle).toBeChecked());
+
+      response.resolve({
+        ...database,
+        settings: { "database-enable-actions": true },
+      });
+      await waitForRequestsToSettle();
+      expect(screen.getByLabelText("Data actions")).toBeChecked();
+    });
+
+    it("takes a change back and shows a toast when the server rejects it", async () => {
+      const response = defer<{ status: number; message: string }>();
+      setup({ database, updateDatabase: () => response.promise });
+
+      const toggle = await screen.findByLabelText("Data actions");
+      await userEvent.click(toggle);
+      await waitFor(() => expect(toggle).toBeChecked());
+
+      response.resolve({ status: 400, message: "Not allowed" });
+
+      const toast = await screen.findByTestId("toast-undo");
+      expect(within(toast).getByText("Not allowed")).toBeInTheDocument();
+      expect(screen.getByLabelText("Data actions")).not.toBeChecked();
+      expect(
+        within(screen.getByTestId("database-data-actions-section")).queryByText(
+          "Not allowed",
+        ),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("offers the schemas that the page loaded for the table remapping section", async () => {
+    setup({
+      database: createMockDatabase({
+        "can-manage": true,
+        features: ["transforms/table"],
+        settings: { "database-transform-table-remapping-enabled": true },
+      }),
+      hasEnterprisePlugins: true,
+      tokenFeatures: { remote_sync: true },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("combobox", {
+        name: "Schema for replacement tables",
+      }),
+    );
+
+    expect(await screen.findByText("sandbox")).toBeInTheDocument();
   });
 
   describe("workspaces", () => {
@@ -411,7 +675,7 @@ describe("DatabaseEditApp", () => {
 
     await submitDatabaseRemoval(database.name);
     await cancelDatabaseRemoval();
-    await fetchMock.callHistory.flush(true);
+    await waitForRequestsToSettle();
 
     expect(
       within(await openDatabaseRemoval()).queryByText(

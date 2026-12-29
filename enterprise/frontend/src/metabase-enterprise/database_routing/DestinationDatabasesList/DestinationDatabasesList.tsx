@@ -1,10 +1,7 @@
-import { useMemo } from "react";
 import { c, t } from "ttag";
 
 import { DatabaseConnectionHealthInfo } from "metabase/admin/databases/components/DatabaseConnectionHealthInfo";
-import { useListDatabasesQuery } from "metabase/api";
 import { ForwardRefLink, Link } from "metabase/common/components/Link";
-import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import { Box, Flex, Icon, Menu, Text, UnstyledButton } from "metabase/ui";
@@ -13,62 +10,50 @@ import type { Database, DatabaseId } from "metabase-types/api";
 
 export interface DestinationDatabasesListProps {
   primaryDatabaseId: DatabaseId;
+  destinationDatabases: Database[];
   previewCount?: number;
 }
 
 export const DestinationDatabasesList = ({
   primaryDatabaseId,
+  destinationDatabases,
   previewCount = Infinity,
 }: DestinationDatabasesListProps) => {
   const isAdmin = useSelector(getUserIsAdmin);
 
-  const destinationDbsReq = useListDatabasesQuery({
-    router_database_id: primaryDatabaseId,
-  });
-
-  const destinationDatabases = useMemo(
-    () => destinationDbsReq.data?.data ?? [],
-    [destinationDbsReq],
-  );
-
   return (
-    <LoadingAndErrorWrapper
-      loading={destinationDbsReq.isLoading}
-      error={destinationDbsReq.error}
-    >
-      <Box>
-        {destinationDatabases.length === 0 ? (
-          <Text
-            ta="center"
-            mt="5rem"
-            mb="3.5rem"
-          >{t`No destination databases added yet`}</Text>
-        ) : (
-          <>
-            {destinationDatabases.slice(0, previewCount).map((db) => (
-              <DestinationDatabasesListItem
-                key={db.id}
-                database={db}
-                primaryDatabaseId={primaryDatabaseId}
-                isAdmin={isAdmin}
-              />
-            ))}
-            {destinationDatabases.length > previewCount && (
-              <Text
-                component={Link}
-                c="core-brand"
-                td="underline"
-                to={Urls.viewDestinationDatabases(primaryDatabaseId)}
-              >
-                {c(
-                  "{0} is a number. This text is short for 'View all N databases.'",
-                ).t`View all ${destinationDatabases.length}`}
-              </Text>
-            )}
-          </>
-        )}
-      </Box>
-    </LoadingAndErrorWrapper>
+    <Box>
+      {destinationDatabases.length === 0 ? (
+        <Text
+          ta="center"
+          mt="5rem"
+          mb="3.5rem"
+        >{t`No destination databases added yet`}</Text>
+      ) : (
+        <>
+          {destinationDatabases.slice(0, previewCount).map((db) => (
+            <DestinationDatabasesListItem
+              key={db.id}
+              database={db}
+              primaryDatabaseId={primaryDatabaseId}
+              isAdmin={isAdmin}
+            />
+          ))}
+          {destinationDatabases.length > previewCount && (
+            <Text
+              component={Link}
+              c="core-brand"
+              td="underline"
+              to={Urls.viewDestinationDatabases(primaryDatabaseId)}
+            >
+              {c(
+                "{0} is a number. This text is short for 'View all N databases.'",
+              ).t`View all ${destinationDatabases.length}`}
+            </Text>
+          )}
+        </>
+      )}
+    </Box>
   );
 };
 

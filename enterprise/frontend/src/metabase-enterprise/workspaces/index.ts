@@ -5,6 +5,7 @@ import { WorkspaceDatabaseSection } from "./components/WorkspaceDatabaseSection"
 
 export function initializePlugin() {
   if (hasPremiumFeature("workspaces")) {
+    PLUGIN_WORKSPACES.isEnabled = true;
     PLUGIN_WORKSPACES.WorkspaceDatabaseSection = WorkspaceDatabaseSection;
   }
 }

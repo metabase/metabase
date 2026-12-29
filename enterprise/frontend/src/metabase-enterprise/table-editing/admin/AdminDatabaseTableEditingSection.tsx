@@ -1,14 +1,13 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
-import { useState } from "react";
 import { t } from "ttag";
 
 import {
   Description,
-  Error,
   Label,
 } from "metabase/admin/databases/components/DatabaseFeatureComponents";
 import { DatabaseInfoSection } from "metabase/admin/databases/components/DatabaseInfoSection";
 import { findErrorMessage } from "metabase/api/utils/errors";
+import { useToast } from "metabase/common/hooks/use-toast";
 import { hasDbRoutingEnabled } from "metabase/common/utils/database";
 import { ALLOWED_ENGINES_FOR_TABLE_EDITING } from "metabase/databases/constants";
 import { Alert, Box, Flex, Icon, Switch } from "metabase/ui";
@@ -52,20 +51,21 @@ export function AdminDatabaseTableEditingSection({
     database: { id: DatabaseId } & Partial<DatabaseData>,
   ) => Promise<void>;
 }) {
-  const [error, setError] = useState<string | null>(null);
+  const [sendToast] = useToast();
 
   const handleToggle = async (enabled: boolean) => {
     try {
-      setError(null);
-
       trackTableEditingSettingsToggled(enabled, database.id);
 
       await updateDatabase({
         id: database.id,
         settings: { [DATABASE_TABLE_EDITING_SETTING]: enabled },
       });
-    } catch (err) {
-      setError(getResponseErrorMessageReason(err) || t`An error occurred`);
+    } catch (error) {
+      sendToast({
+        message: getResponseErrorMessageReason(error) || t`An error occurred`,
+        variant: "negative",
+      });
     }
   };
 
@@ -115,7 +115,6 @@ export function AdminDatabaseTableEditingSection({
         />
       </Flex>
       <Box maw="22.5rem">
-        {error ? <Error>{error}</Error> : null}
         <Description>
           {firstDisabledReason?.message ??
             t`Your database connection will need Write permissions.`}

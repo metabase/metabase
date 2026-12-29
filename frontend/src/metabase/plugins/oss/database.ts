@@ -3,19 +3,32 @@ import type { ComponentType } from "react";
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
 import type {
   Database,
+  DatabaseAnonymousReach,
   DatabaseData,
   DatabaseId,
   DatabaseLocalSettingAvailability,
+  Engine,
   TableId,
+  Transform,
 } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
+export type DatabaseRoutingSectionProps = {
+  database: Database;
+  engines: Record<string, Engine>;
+  destinationDatabases: Database[];
+  /** Loaded for admins only. */
+  userAttributes?: string[];
+  /** The transforms whose source is the database. Loaded for admins only. */
+  transforms?: Transform[];
+  /** Loaded for admins only. */
+  anonymousReach?: DatabaseAnonymousReach;
+};
+
 const getDefaultPluginDbRouting = () => ({
-  // Unjustified type cast. FIXME
-  DatabaseRoutingSection: PluginPlaceholder as ComponentType<{
-    database: Database;
-  }>,
+  isEnabled: false,
+  DatabaseRoutingSection: PluginPlaceholder<DatabaseRoutingSectionProps>,
   getDatabaseNameFieldProps: (_isSlug: boolean) => ({}),
   getDestinationDatabaseRoutes: (_IsAdmin: any) =>
     // Unjustified type cast. FIXME
@@ -31,6 +44,7 @@ const getDefaultPluginDbRouting = () => ({
 export const PLUGIN_DB_ROUTING = definePluginSlot(getDefaultPluginDbRouting);
 
 const getDefaultPluginDatabaseReplication = () => ({
+  isEnabled: false,
   // Unjustified type cast. FIXME
   DatabaseReplicationSection: PluginPlaceholder as ComponentType<{
     database: Database;

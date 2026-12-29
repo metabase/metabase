@@ -46,6 +46,10 @@ export function setupListTransformsEndpoint(
   fetchMock.get(`path:/api/transform`, transforms, { delay });
 }
 
+export function setupListTransformsEndpointError(status: number) {
+  fetchMock.get(`path:/api/transform`, status);
+}
+
 export function setupGetTransformEndpoint(
   transform: Transform,
   response: MockResponse<Transform> = transform,

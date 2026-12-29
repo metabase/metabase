@@ -1,18 +1,14 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import {
   findRequests,
-  setupDatabaseAnonymousReachEndpoint,
-  setupDatabasesEndpoints,
-  setupEnginesEndpoint,
-  setupListTransformsEndpoint,
-  setupUserAttributesEndpoint,
+  setupRouterDatabaseStoreEndpoints,
 } from "__support__/server-mocks";
 import { createMockSettingsState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
-import { defer } from "metabase/utils/promise";
+import { useGetDatabaseQuery } from "metabase/api";
+import type { DatabaseRoutingSectionProps } from "metabase/plugins";
 import type {
   AnonymouslyReachableEntity,
   Database,
@@ -63,15 +59,6 @@ const reachingEntities = (count: number): AnonymouslyReachableEntity[] =>
     reachingEntity({ id: index + 1, name: `Published thing ${index + 1}` }),
   );
 
-/** Absence means nothing until the reach response has rendered. */
-const waitForReachabilityFact = async () => {
-  await waitFor(async () => {
-    const gets = await findRequests("GET");
-    expect(gets.some(({ url }) => url.includes("anonymous-reach"))).toBe(true);
-  });
-  await waitForRequestsToSettle();
-};
-
 const QUESTION = "Keep serving anonymous visitors?";
 
 const findQuestion = () => screen.findByRole("dialog", { name: QUESTION });
@@ -96,68 +83,70 @@ const pickUserAttribute = async (attribute: string) => {
   await userEvent.click(await screen.findByRole("option", { name: attribute }));
 };
 
+const ENGINES = createMockEngines({
+  "bigquery-cloud-sdk": createMockEngine({
+    "driver-name": "Big Query",
+    "extra-info": {
+      "db-routing-info": {
+        text: "custom db routing info.",
+      },
+    },
+  }),
+});
+
+/** Shows the database as the cache has it, the way the database page does. */
+function CachedDatabaseRoutingSection({
+  database,
+  ...props
+}: DatabaseRoutingSectionProps) {
+  const { data = database } = useGetDatabaseQuery({ id: database.id });
+
+  return <DatabaseRoutingSection database={data} {...props} />;
+}
+
 interface SetupOpts {
   database?: Database;
   isAdmin?: boolean;
   routerUpdateStatus?: number;
   anonymouslyReachable?: boolean;
   reach?: DatabaseAnonymousReach;
-  /** Hold the anonymous-reach response until the test releases it, so a click can get in first. */
-  holdReach?: boolean;
-  reachStatus?: number;
 }
 
-const setup = ({
+const setup = async ({
   database = createMockDatabase(),
   isAdmin = true,
   routerUpdateStatus = 200,
   anonymouslyReachable = false,
   reach,
-  holdReach = false,
-  reachStatus = 200,
 }: SetupOpts = {}) => {
-  setupUserAttributesEndpoint(["cool_guy", "boss_gal"]);
-  setupDatabasesEndpoints([database]);
   const anonymousReach =
     reach ??
     createMockDatabaseAnonymousReach(
       anonymouslyReachable ? reachServing([reachingEntity()]) : undefined,
     );
-  const heldReach = defer<DatabaseAnonymousReach>();
-  if (reachStatus === 200) {
-    setupDatabaseAnonymousReachEndpoint(
-      database,
-      holdReach ? heldReach.promise : anonymousReach,
-    );
-  } else {
-    fetchMock.get(
-      `path:/api/database/${database.id}/anonymous-reach`,
-      reachStatus,
-    );
-  }
-  const releaseReach = () => heldReach.resolve(anonymousReach);
-  fetchMock.put(
-    "express:/api/ee/database-routing/router-database/:id",
-    routerUpdateStatus === 200
-      ? 200
-      : { status: routerUpdateStatus, body: { message: ROUTER_UPDATE_ERROR } },
-  );
-  setupListTransformsEndpoint([]);
-  setupEnginesEndpoint(
-    createMockEngines({
-      "bigquery-cloud-sdk": createMockEngine({
-        "driver-name": "Big Query",
-        "extra-info": {
-          "db-routing-info": {
-            text: "custom db routing info.",
-          },
-        },
-      }),
-    }),
-  );
+  setupRouterDatabaseStoreEndpoints(database, {
+    error:
+      routerUpdateStatus === 200
+        ? undefined
+        : { status: routerUpdateStatus, message: ROUTER_UPDATE_ERROR },
+  });
+
+  // The page loads these for admins only.
+  const adminProps = isAdmin
+    ? {
+        userAttributes: ["cool_guy", "boss_gal"],
+        transforms: [],
+        anonymousReach,
+      }
+    : {};
 
   const utils = renderWithProviders(
-    <DatabaseRoutingSection database={database} />,
+    <CachedDatabaseRoutingSection
+      database={database}
+      engines={ENGINES}
+      destinationDatabases={[]}
+      {...adminProps}
+    />,
     {
       storeInitialState: {
         currentUser: createMockUser({ is_superuser: isAdmin }),
@@ -166,13 +155,15 @@ const setup = ({
       withUndos: true,
     },
   );
+  // an optimistic update needs the database in the cache
+  await waitForRequestsToSettle();
 
-  return { ...utils, releaseReach };
+  return utils;
 };
 
 describe("DatabaseRoutingSection", () => {
-  it("should render DatabaseRoutingSection", () => {
-    setup({
+  it("should render DatabaseRoutingSection", async () => {
+    await setup({
       database: createMockDatabase({
         engine: "postgres",
         features: ["database-routing"],
@@ -190,7 +181,7 @@ describe("DatabaseRoutingSection", () => {
   });
 
   it("should render DatabaseRoutingSection with custom db_routing_info", async () => {
-    setup({
+    await setup({
       database: createMockDatabase({
         engine: "bigquery-cloud-sdk",
         features: ["database-routing"],
@@ -205,8 +196,8 @@ describe("DatabaseRoutingSection", () => {
     expect(screen.getByLabelText("Enable database routing")).toBeEnabled();
   });
 
-  it("should hide section if database is attached DWH", () => {
-    setup({
+  it("should hide section if database is attached DWH", async () => {
+    await setup({
       database: createMockDatabase({
         engine: "postgres",
         is_attached_dwh: true,
@@ -217,8 +208,8 @@ describe("DatabaseRoutingSection", () => {
     expect(screen.queryByText("Database routing")).not.toBeInTheDocument();
   });
 
-  it("should hide section if database is sample", () => {
-    setup({
+  it("should hide section if database is sample", async () => {
+    await setup({
       database: createMockDatabase({
         engine: "postgres",
         is_sample: true,
@@ -230,14 +221,14 @@ describe("DatabaseRoutingSection", () => {
   });
 
   it("should hide section if database routing is not supported by the db engine", async () => {
-    setup({
+    await setup({
       database: createMockDatabase({ engine: "clickhouse", features: [] }),
     });
     expect(screen.queryByText("Database routing")).not.toBeInTheDocument();
   });
 
   it("should let a non-admin with database management permission view but not change routing settings", async () => {
-    setup({
+    await setup({
       database: createMockDatabase({
         engine: "postgres",
         features: ["database-routing"],
@@ -255,7 +246,7 @@ describe("DatabaseRoutingSection", () => {
   });
 
   it("should let an admin change routing settings", async () => {
-    setup({
+    await setup({
       database: createMockDatabase({
         engine: "postgres",
         features: ["database-routing"],
@@ -270,8 +261,8 @@ describe("DatabaseRoutingSection", () => {
     expect(screen.getByRole("link", { name: /Add/ })).toBeInTheDocument();
   });
 
-  it("should show a warning when writable connection is enabled", () => {
-    setup({
+  it("should show a warning when writable connection is enabled", async () => {
+    await setup({
       database: createMockDatabase({
         engine: "postgres",
         features: ["database-routing"],
@@ -287,7 +278,7 @@ describe("DatabaseRoutingSection", () => {
   });
 
   it("should not claim success when saving the user attribute fails", async () => {
-    setup({ database: routedDatabase(), routerUpdateStatus: 400 });
+    await setup({ database: routedDatabase(), routerUpdateStatus: 400 });
 
     await userEvent.click(
       await screen.findByTestId("db-routing-user-attribute"),
@@ -296,14 +287,31 @@ describe("DatabaseRoutingSection", () => {
       await screen.findByRole("option", { name: "boss_gal" }),
     );
 
-    expect(await screen.findByText(ROUTER_UPDATE_ERROR)).toBeInTheDocument();
+    const toast = await screen.findByTestId("toast-undo");
+    expect(within(toast).getByText(ROUTER_UPDATE_ERROR)).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("database-routing-section")).queryByText(
+        ROUTER_UPDATE_ERROR,
+      ),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText("Database routing updated"),
     ).not.toBeInTheDocument();
   });
 
+  it("should show the stored user attribute again when saving another one fails", async () => {
+    await setup({ database: routedDatabase(), routerUpdateStatus: 400 });
+
+    await pickUserAttribute("boss_gal");
+
+    expect(await screen.findByText(ROUTER_UPDATE_ERROR)).toBeInTheDocument();
+    expect(screen.getByTestId("db-routing-user-attribute")).toHaveValue(
+      "cool_guy",
+    );
+  });
+
   it("should send nothing when routing is switched off before anything is stored", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
     });
 
@@ -315,7 +323,7 @@ describe("DatabaseRoutingSection", () => {
   });
 
   it("should confirm switching stored routing off with a toast", async () => {
-    setup({ database: routedDatabase() });
+    await setup({ database: routedDatabase() });
 
     await userEvent.click(screen.getByLabelText("Enable database routing"));
 
@@ -325,7 +333,7 @@ describe("DatabaseRoutingSection", () => {
   });
 
   it("should not claim routing was disabled when the request fails", async () => {
-    setup({ database: routedDatabase(), routerUpdateStatus: 400 });
+    await setup({ database: routedDatabase(), routerUpdateStatus: 400 });
 
     await userEvent.click(screen.getByLabelText("Enable database routing"));
     await waitFor(async () =>
@@ -348,7 +356,7 @@ describe("DatabaseRoutingSection anonymous reachability warning", () => {
     screen.queryByRole("alert", { name: HAVE_STOPPED });
 
   it("should say it has already stopped serving them, and name the remedy", async () => {
-    setup({ database: routedDatabase(), anonymouslyReachable: true });
+    await setup({ database: routedDatabase(), anonymouslyReachable: true });
 
     const warning = await findWarning();
     expect(warning).toHaveTextContent(REMEDY);
@@ -356,11 +364,10 @@ describe("DatabaseRoutingSection anonymous reachability warning", () => {
   });
 
   it("should not warn about a database whose routing has only just been switched on", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Stop serving them");
 
@@ -368,29 +375,25 @@ describe("DatabaseRoutingSection anonymous reachability warning", () => {
   });
 
   it("should render no alert at all when nothing anonymous reaches the database", async () => {
-    setup({
+    await setup({
       database: routedDatabase(),
       anonymouslyReachable: false,
     });
-
-    await waitForReachabilityFact();
 
     expect(screen.queryAllByRole("alert")).toHaveLength(0);
   });
 
   it("should not claim anything is broken once anonymous access is granted", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: true }),
       anonymouslyReachable: true,
     });
-
-    await waitForReachabilityFact();
 
     expect(queryWarning()).not.toBeInTheDocument();
   });
 
   it("should not warn while the section is collapsed", async () => {
-    setup({ database: routedDatabase(), anonymouslyReachable: true });
+    await setup({ database: routedDatabase(), anonymouslyReachable: true });
 
     expect(await findWarning()).toBeInTheDocument();
 
@@ -398,28 +401,11 @@ describe("DatabaseRoutingSection anonymous reachability warning", () => {
 
     expect(queryWarning()).not.toBeInTheDocument();
   });
-
-  it("should claim nothing until the reachability fact has arrived", async () => {
-    const { releaseReach } = setup({
-      database: routedDatabase(),
-      anonymouslyReachable: true,
-      holdReach: true,
-    });
-
-    expect(
-      await screen.findByTestId("db-routing-user-attribute"),
-    ).toBeEnabled();
-    expect(queryWarning()).not.toBeInTheDocument();
-
-    releaseReach();
-
-    expect(await findWarning()).toBeInTheDocument();
-  });
 });
 
 describe("DatabaseRoutingSection anonymous access grant", () => {
   it("should render the grant as an unchecked toggle when it is not granted", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: false }),
     });
 
@@ -429,7 +415,7 @@ describe("DatabaseRoutingSection anonymous access grant", () => {
   });
 
   it("should render the grant as a checked toggle when it is granted", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: true }),
     });
 
@@ -439,7 +425,7 @@ describe("DatabaseRoutingSection anonymous access grant", () => {
   });
 
   it("should grant anonymous access alongside the stored user attribute", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: false }),
     });
 
@@ -457,7 +443,7 @@ describe("DatabaseRoutingSection anonymous access grant", () => {
   });
 
   it("should revoke anonymous access", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: true }),
     });
 
@@ -474,7 +460,7 @@ describe("DatabaseRoutingSection anonymous access grant", () => {
   });
 
   it("should confirm a successful change with a toast", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: false }),
     });
 
@@ -488,7 +474,7 @@ describe("DatabaseRoutingSection anonymous access grant", () => {
   });
 
   it("should not claim success when the request fails", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: false }),
       routerUpdateStatus: 400,
     });
@@ -504,7 +490,7 @@ describe("DatabaseRoutingSection anonymous access grant", () => {
   });
 
   it("should not let a non-admin change the grant", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: true }),
       isAdmin: false,
     });
@@ -515,11 +501,10 @@ describe("DatabaseRoutingSection anonymous access grant", () => {
   });
 
   it("should disable the grant until routing is stored, on a database that was never asked about", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: false,
     });
-    await waitForReachabilityFact();
 
     await userEvent.click(screen.getByLabelText("Enable database routing"));
 
@@ -531,11 +516,10 @@ describe("DatabaseRoutingSection anonymous access grant", () => {
 
 describe("DatabaseRoutingSection anonymous access question at the toggle", () => {
   it("should ask before sending anything when routing is switched on for a reachable database", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await userEvent.click(screen.getByLabelText("Enable database routing"));
 
@@ -544,11 +528,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should return the toggle to off and send nothing when the question is cancelled", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await userEvent.click(screen.getByLabelText("Enable database routing"));
     await userEvent.click(
@@ -561,11 +544,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should send the answer and the user attribute as one request", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
     await pickUserAttribute("cool_guy");
@@ -579,11 +561,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should show the pending answer on the Allow anonymous access switch", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
 
@@ -594,11 +575,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should discard the pending answer when routing is switched back off", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
     const routingToggle = screen.getByLabelText("Enable database routing");
 
     await userEvent.click(routingToggle);
@@ -611,11 +591,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should send a declined answer explicitly, rather than leaving it to the default", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Stop serving them");
     await pickUserAttribute("cool_guy");
@@ -629,11 +608,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should change nothing server-side when the admin answers and then leaves", async () => {
-    const { unmount } = setup({
+    const { unmount } = await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
     unmount();
@@ -642,11 +620,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should let the admin revise the pending answer on the switch without sending it", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
     await userEvent.click(screen.getByLabelText("Allow anonymous access"));
@@ -661,11 +638,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should not ask about a database nothing anonymous reaches", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: false,
     });
-    await waitForReachabilityFact();
 
     await userEvent.click(screen.getByLabelText("Enable database routing"));
     await pickUserAttribute("cool_guy");
@@ -677,21 +653,16 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should not re-send the answer once the router already carries it", async () => {
-    const database = routingCapableDatabase({ router_user_attribute: null });
-    const { rerender } = setup({ database, anonymouslyReachable: true });
-    await waitForReachabilityFact();
+    await setup({
+      database: routingCapableDatabase({ router_user_attribute: null }),
+      anonymouslyReachable: true,
+    });
 
     await enableRoutingAndAnswer("Keep serving them");
     await pickUserAttribute("cool_guy");
-
-    rerender(
-      <DatabaseRoutingSection
-        database={routingCapableDatabase({
-          router_user_attribute: "cool_guy",
-          router_anonymous_access_granted: true,
-        })}
-      />,
-    );
+    expect(
+      await screen.findByText("Database routing enabled"),
+    ).toBeInTheDocument();
     await pickUserAttribute("boss_gal");
 
     const puts = await findRequests("PUT");
@@ -699,29 +670,12 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
     expect(puts[1].body).toEqual({ user_attribute: "boss_gal" });
   });
 
-  it("should still ask when the toggle beats the reachability fact", async () => {
-    const { releaseReach } = setup({
-      database: routingCapableDatabase({ router_user_attribute: null }),
-      anonymouslyReachable: true,
-      holdReach: true,
-    });
-
-    await userEvent.click(screen.getByLabelText("Enable database routing"));
-    expect(queryQuestion()).not.toBeInTheDocument();
-
-    releaseReach();
-
-    expect(await findQuestion()).toBeInTheDocument();
-    expect(await findRequests("PUT")).toHaveLength(0);
-  });
-
   it("should keep the answer for a retry when the combined request fails", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
       routerUpdateStatus: 400,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
     await pickUserAttribute("cool_guy");
@@ -739,11 +693,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should ask when the attribute is reached through the chevron, not the toggle", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await userEvent.click(screen.getByLabelText("chevrondown icon"));
     expect(queryQuestion()).not.toBeInTheDocument();
@@ -755,11 +708,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should store the chevron-reached attribute and the answer as one request", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await userEvent.click(screen.getByLabelText("chevrondown icon"));
     await pickUserAttribute("cool_guy");
@@ -774,11 +726,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should send nothing when the chevron-reached question is cancelled", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await userEvent.click(screen.getByLabelText("chevrondown icon"));
     await pickUserAttribute("cool_guy");
@@ -793,11 +744,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should not write to a database that has no router when the toggle goes back off", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
     const routingToggle = screen.getByLabelText("Enable database routing");
 
     await enableRoutingAndAnswer("Keep serving them");
@@ -808,7 +758,7 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should still turn a stored router off", async () => {
-    setup({ database: routedDatabase(), anonymouslyReachable: true });
+    await setup({ database: routedDatabase(), anonymouslyReachable: true });
 
     await userEvent.click(
       await screen.findByLabelText("Enable database routing"),
@@ -823,12 +773,11 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should not claim routing was enabled when the combined request fails", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
       routerUpdateStatus: 400,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
     await pickUserAttribute("cool_guy");
@@ -840,11 +789,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should send a grant change made before the stored attribute has arrived", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
     await pickUserAttribute("cool_guy");
@@ -868,11 +816,10 @@ describe("DatabaseRoutingSection anonymous access question at the toggle", () =>
   });
 
   it("should keep showing a grant it just saved while the prop still lags", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Stop serving them");
     await pickUserAttribute("cool_guy");
@@ -912,8 +859,7 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
     );
 
   it("should ask before sending anything when the grant is turned off on a reachable database", async () => {
-    setup({ database: grantedDatabase(), anonymouslyReachable: true });
-    await waitForReachabilityFact();
+    await setup({ database: grantedDatabase(), anonymouslyReachable: true });
 
     await revokeAnonymousAccess();
 
@@ -922,8 +868,7 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
   });
 
   it("should focus Cancel in the confirmation, so Enter does not revoke", async () => {
-    setup({ database: grantedDatabase(), anonymouslyReachable: true });
-    await waitForReachabilityFact();
+    await setup({ database: grantedDatabase(), anonymouslyReachable: true });
 
     await revokeAnonymousAccess();
 
@@ -934,8 +879,7 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
   });
 
   it("should leave the switch on and send nothing when the confirmation is declined", async () => {
-    setup({ database: grantedDatabase(), anonymouslyReachable: true });
-    await waitForReachabilityFact();
+    await setup({ database: grantedDatabase(), anonymouslyReachable: true });
 
     await revokeAnonymousAccess();
     await userEvent.click(
@@ -948,8 +892,7 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
   });
 
   it("should revoke the grant and confirm it with a toast once the admin confirms", async () => {
-    setup({ database: grantedDatabase(), anonymouslyReachable: true });
-    await waitForReachabilityFact();
+    await setup({ database: grantedDatabase(), anonymouslyReachable: true });
 
     await revokeAnonymousAccess();
     await confirmRevoke();
@@ -966,8 +909,7 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
   });
 
   it("should not ask about a database nothing anonymous reaches", async () => {
-    setup({ database: grantedDatabase(), anonymouslyReachable: false });
-    await waitForReachabilityFact();
+    await setup({ database: grantedDatabase(), anonymouslyReachable: false });
 
     await revokeAnonymousAccess();
 
@@ -981,11 +923,10 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
   });
 
   it("should never ask when the grant is turned on, since that only widens what works", async () => {
-    setup({
+    await setup({
       database: routedDatabase({ router_anonymous_access_granted: false }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await userEvent.click(
       await screen.findByLabelText("Allow anonymous access"),
@@ -1001,8 +942,7 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
   });
 
   it("should say what stops working without over-claiming which surface reaches the database", async () => {
-    setup({ database: grantedDatabase(), anonymouslyReachable: true });
-    await waitForReachabilityFact();
+    await setup({ database: grantedDatabase(), anonymouslyReachable: true });
 
     await revokeAnonymousAccess();
 
@@ -1015,11 +955,10 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
   });
 
   it("should leave a just-stored router untouched when the confirmation is declined", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
     await pickUserAttribute("cool_guy");
@@ -1035,74 +974,11 @@ describe("DatabaseRoutingSection confirmation before revoking anonymous access",
     expect(await findRequests("PUT")).toHaveLength(1);
   });
 
-  it("should let the grant be given while the reachability fact is still in flight", async () => {
-    const { releaseReach } = setup({
-      database: routedDatabase({ router_anonymous_access_granted: false }),
-      anonymouslyReachable: true,
-      holdReach: true,
-    });
-
-    const grant = await screen.findByLabelText("Allow anonymous access");
-    expect(grant).toBeEnabled();
-    await userEvent.click(grant);
-
-    releaseReach();
-
-    expect(queryConfirmation()).not.toBeInTheDocument();
-    const puts = await findRequests("PUT");
-    expect(puts).toHaveLength(1);
-    expect(puts[0].body).toEqual({
-      user_attribute: "cool_guy",
-      anonymous_access_granted: true,
-    });
-  });
-
-  it("should revoke unasked when the reachability fact cannot be fetched at all", async () => {
-    setup({
-      database: grantedDatabase(),
-      reachStatus: 500,
-    });
-
-    const grant = await screen.findByLabelText("Allow anonymous access");
-    await waitFor(() => expect(grant).toBeEnabled());
-
-    await userEvent.click(grant);
-
-    expect(queryConfirmation()).not.toBeInTheDocument();
-    const puts = await findRequests("PUT");
-    expect(puts).toHaveLength(1);
-    expect(puts[0].body).toEqual({
-      user_attribute: "cool_guy",
-      anonymous_access_granted: false,
-    });
-  });
-
-  it("should not let the grant be revoked before the reachability fact has arrived", async () => {
-    const { releaseReach } = setup({
-      database: grantedDatabase(),
-      anonymouslyReachable: true,
-      holdReach: true,
-    });
-
-    const grant = await screen.findByLabelText("Allow anonymous access");
-    expect(grant).toBeDisabled();
-    await userEvent.click(grant);
-    expect(queryConfirmation()).not.toBeInTheDocument();
-
-    releaseReach();
-    await waitFor(() => expect(grant).toBeEnabled());
-
-    await userEvent.click(grant);
-    expect(await findConfirmation()).toBeInTheDocument();
-    expect(await findRequests("PUT")).toHaveLength(0);
-  });
-
   it("should not ask again about an answer the admin is still free to revise", async () => {
-    setup({
+    await setup({
       database: routingCapableDatabase({ router_user_attribute: null }),
       anonymouslyReachable: true,
     });
-    await waitForReachabilityFact();
 
     await enableRoutingAndAnswer("Keep serving them");
     await userEvent.click(screen.getByLabelText("Allow anonymous access"));
@@ -1144,13 +1020,12 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
       });
 
     it("should name what the decision is about, before anything is sent", async () => {
-      setupUnansweredRouter(
+      await setupUnansweredRouter(
         reachServing([
           reachingEntity({ id: 11, name: "Quarterly revenue" }),
           reachingEntity({ id: 12, model: "card", name: "Signups by week" }),
         ]),
       );
-      await waitForReachabilityFact();
 
       await userEvent.click(screen.getByLabelText("Enable database routing"));
 
@@ -1171,8 +1046,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should show at most five rows and count the rest", async () => {
-      setupUnansweredRouter(reachServing(reachingEntities(8)));
-      await waitForReachabilityFact();
+      await setupUnansweredRouter(reachServing(reachingEntities(8)));
 
       await userEvent.click(screen.getByLabelText("Enable database routing"));
 
@@ -1184,8 +1058,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should count against the exact total even when the server cap hid the rest", async () => {
-      setupUnansweredRouter(reachServing(reachingEntities(100), 412));
-      await waitForReachabilityFact();
+      await setupUnansweredRouter(reachServing(reachingEntities(100), 412));
 
       await userEvent.click(screen.getByLabelText("Enable database routing"));
 
@@ -1197,8 +1070,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should not send the admin out of a decision it has not taken yet", async () => {
-      setupUnansweredRouter(reachServing(reachingEntities(100), 412));
-      await waitForReachabilityFact();
+      await setupUnansweredRouter(reachServing(reachingEntities(100), 412));
 
       await userEvent.click(screen.getByLabelText("Enable database routing"));
 
@@ -1212,11 +1084,10 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
 
   describe("in the revoke confirmation", () => {
     it("should carry the same five-row list", async () => {
-      setup({
+      await setup({
         database: grantedDatabase(),
         reach: reachServing(reachingEntities(7)),
       });
-      await waitForReachabilityFact();
 
       const confirmation = await openRevokeConfirmation();
 
@@ -1227,11 +1098,10 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should still revoke the grant with the list in front of the admin", async () => {
-      setup({
+      await setup({
         database: grantedDatabase(),
         reach: reachServing([reachingEntity()]),
       });
-      await waitForReachabilityFact();
 
       const confirmation = await openRevokeConfirmation();
       await userEvent.click(
@@ -1249,7 +1119,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
 
   describe("in the panel", () => {
     it("should carry the list in the stopped-serving warning", async () => {
-      setup({
+      await setup({
         database: routedDatabase({ router_anonymous_access_granted: false }),
         reach: reachServing([reachingEntity()]),
       });
@@ -1266,7 +1136,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should say what the grant keeps working while it stands", async () => {
-      setup({
+      await setup({
         database: grantedDatabase(),
         reach: reachServing([reachingEntity()]),
       });
@@ -1285,11 +1155,10 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should show nothing while routing is off", async () => {
-      setup({
+      await setup({
         database: routingCapableDatabase({ router_user_attribute: null }),
         reach: reachServing([reachingEntity()]),
       });
-      await waitForReachabilityFact();
 
       // expands the panel without enabling routing
       await userEvent.click(screen.getByLabelText("chevrondown icon"));
@@ -1298,11 +1167,10 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should show the list while routing is only being turned on", async () => {
-      setup({
+      await setup({
         database: routingCapableDatabase({ router_user_attribute: null }),
         reach: reachServing([reachingEntity()]),
       });
-      await waitForReachabilityFact();
 
       await enableRoutingAndAnswer("Keep serving them");
 
@@ -1311,11 +1179,10 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should name what a chosen but unstored refusal will stop", async () => {
-      setup({
+      await setup({
         database: routingCapableDatabase({ router_user_attribute: null }),
         reach: reachServing([reachingEntity()]),
       });
-      await waitForReachabilityFact();
 
       await enableRoutingAndAnswer("Stop serving them");
 
@@ -1325,11 +1192,10 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should leave the open question to carry the list on its own", async () => {
-      setup({
+      await setup({
         database: routingCapableDatabase({ router_user_attribute: null }),
         reach: reachServing([reachingEntity()]),
       });
-      await waitForReachabilityFact();
 
       await userEvent.click(screen.getByLabelText("Enable database routing"));
 
@@ -1341,7 +1207,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should list everything the server served, in a bounded scrolling region", async () => {
-      setup({
+      await setup({
         database: grantedDatabase(),
         reach: reachServing(reachingEntities(100)),
       });
@@ -1354,7 +1220,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should say how many the cap left out and point at the public-sharing settings", async () => {
-      setup({
+      await setup({
         database: grantedDatabase(),
         reach: reachServing(reachingEntities(3), 43),
       });
@@ -1367,7 +1233,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should say nothing about unlisted rows when it is showing them all", async () => {
-      setup({
+      await setup({
         database: grantedDatabase(),
         reach: reachServing(reachingEntities(3)),
       });
@@ -1380,8 +1246,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should render nothing when nothing anonymous reaches the database", async () => {
-      setup({ database: grantedDatabase(), anonymouslyReachable: false });
-      await waitForReachabilityFact();
+      await setup({ database: grantedDatabase(), anonymouslyReachable: false });
 
       expect(queryList()).not.toBeInTheDocument();
     });
@@ -1392,7 +1257,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
       setup({ database: grantedDatabase(), reach: reachServing(data) });
 
     it("should name the entity and link through to it", async () => {
-      setupRows([
+      await setupRows([
         reachingEntity({
           id: 11,
           model: "dashboard",
@@ -1417,7 +1282,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should say which anonymous surfaces reach the database through it", async () => {
-      setupRows([
+      await setupRows([
         reachingEntity({
           id: 11,
           name: "Only public",
@@ -1445,7 +1310,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should say when its only path to the database is a filter's value list", async () => {
-      setupRows([
+      await setupRows([
         reachingEntity({
           id: 11,
           name: "Filtered elsewhere",
@@ -1464,7 +1329,7 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
     });
 
     it("should offer no action, destructive or otherwise", async () => {
-      setupRows(reachingEntities(3));
+      await setupRows(reachingEntities(3));
 
       const list = await findList();
       expect(within(list).queryAllByRole("button")).toHaveLength(0);
@@ -1475,17 +1340,11 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
   });
 
   it("should render nothing at all for a non-admin", async () => {
-    setup({
-      database: grantedDatabase(),
-      isAdmin: false,
-      reach: reachServing([reachingEntity()]),
-    });
+    await setup({ database: grantedDatabase(), isAdmin: false });
 
     expect(
       await screen.findByLabelText("Allow anonymous access"),
     ).toBeDisabled();
     expect(queryList()).not.toBeInTheDocument();
-    const gets = await findRequests("GET");
-    expect(gets.some(({ url }) => url.includes("anonymous-reach"))).toBe(false);
   });
 });

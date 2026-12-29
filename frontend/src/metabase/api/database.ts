@@ -1,3 +1,5 @@
+import type { ThunkAction, UnknownAction } from "@reduxjs/toolkit";
+
 import type {
   AutocompleteRequest,
   AutocompleteSuggestion,
@@ -38,6 +40,7 @@ import {
   provideDatabaseTags,
   tag,
 } from "./tags";
+import { rollbackOnError } from "./utils/rollback-on-error";
 
 /**
  * schema names containing slashes, backslashes, or percent signs are rejected
@@ -215,6 +218,30 @@ export const databaseApi = Api.injectEndpoints({
           tag("parameter-values"),
           tag("card"),
         ]),
+      onQueryStarted: async (
+        { id, settings, ...body },
+        { dispatch, getState, queryFulfilled },
+      ) => {
+        const patches = selectCachedDatabaseArgs(getState(), [
+          idTag("database", id),
+        ]).map((args) =>
+          dispatch(
+            patchCachedDatabase(args, (database) => {
+              // destination databases carry their router database's tag
+              if (database.id !== id) {
+                return;
+              }
+              Object.assign(database, body);
+              if (settings) {
+                // the endpoint merges settings into the stored ones
+                database.settings = { ...database.settings, ...settings };
+              }
+            }),
+          ),
+        );
+
+        await rollbackOnError(queryFulfilled, patches);
+      },
     }),
     deleteDatabase: builder.mutation<void, DatabaseId>({
       query: (id) => ({
@@ -319,6 +346,39 @@ export const databaseApi = Api.injectEndpoints({
     }),
   }),
 });
+
+export type DatabasePatch = {
+  undo: () => void;
+};
+
+/**
+ * `updateQueryData` is generic over every endpoint in this file, and TypeScript
+ * can only instantiate that from inside the `injectEndpoints` call above
+ * (TS2589 anywhere else). Pinning the single endpoint we patch keeps the call
+ * sites, including the one in `db-routing.ts`, fully checked.
+ */
+export const patchCachedDatabase = databaseApi.util.updateQueryData.bind(
+  null,
+  "getDatabase",
+) as (
+  args: GetDatabaseRequest,
+  recipe: (database: Database) => void,
+) => ThunkAction<DatabasePatch, unknown, unknown, UnknownAction>;
+
+/** The arguments of every cached `getDatabase` entry that provides one of `tags`. */
+export function selectCachedDatabaseArgs(
+  state: Parameters<typeof databaseApi.util.selectInvalidatedBy>[0],
+  tags: Parameters<typeof databaseApi.util.selectInvalidatedBy>[1],
+): GetDatabaseRequest[] {
+  return databaseApi.util
+    .selectInvalidatedBy(state, tags)
+    .filter(({ endpointName }) => endpointName === "getDatabase")
+    .map(
+      ({ originalArgs }) =>
+        // RTK Query types the arguments of an entry as `any`; a `getDatabase` entry was started with this request
+        originalArgs as GetDatabaseRequest,
+    );
+}
 
 export const {
   useListDatabasesQuery,

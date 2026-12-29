@@ -3,13 +3,20 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import {
+  skipToken,
+  useGetDatabaseAnonymousReachQuery,
   useGetDatabaseQuery,
   useGetDatabaseSettingsAvailableQuery,
+  useListDatabasesQuery,
+  useListEnginesQuery,
+  useListSyncableDatabaseSchemasQuery,
+  useListTransformsQuery,
+  useListUserAttributesQuery,
 } from "metabase/api";
 import { Breadcrumbs } from "metabase/common/components/Breadcrumbs";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { GenericError } from "metabase/common/components/ErrorPages";
-import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import CS from "metabase/css/core/index.css";
 import { getUserIsAdmin } from "metabase/current-user";
 import { ReturnToSetupGuideModal } from "metabase/embedding/components/ReturnToSetupGuideModal";
@@ -26,6 +33,7 @@ import {
 import { connect, useSelector } from "metabase/redux";
 import { Outlet, useParams } from "metabase/router";
 import { useSetting } from "metabase/settings";
+import { doesDatabaseSupportTransforms } from "metabase/transforms/utils";
 import { Box, Divider, Flex } from "metabase/ui";
 import { isSameOrSiteUrlOrigin } from "metabase/utils/dom";
 import type { DatabaseId, Database as DatabaseType } from "metabase-types/api";
@@ -75,14 +83,67 @@ function DatabaseEditAppInner({
 
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [pollingInterval, setPollingInterval] = useState<number>();
-  const {
-    currentData: database,
-    isLoading,
-    error,
-  } = useGetDatabaseQuery({ id: databaseId }, { pollingInterval });
-
-  const { data: settingsAvailable } =
+  const databaseQuery = useGetDatabaseQuery(
+    { id: databaseId },
+    { pollingInterval },
+  );
+  const database = databaseQuery.currentData;
+  const settingsAvailableQuery =
     useGetDatabaseSettingsAvailableQuery(databaseId);
+  const enginesQuery = useListEnginesQuery();
+
+  // DatabaseRoutingSection renders nothing otherwise.
+  const showsRouting =
+    PLUGIN_DB_ROUTING.isEnabled &&
+    database != null &&
+    !database.is_stub &&
+    !database.is_attached_dwh &&
+    !database.is_sample &&
+    !!database.features?.includes("database-routing");
+  const destinationDatabasesQuery = useListDatabasesQuery(
+    showsRouting ? { router_database_id: databaseId } : skipToken,
+  );
+  // Only an admin can change routing, and these endpoints reject anyone else.
+  const canChangeRouting = showsRouting && isAdmin;
+  const userAttributesQuery = useListUserAttributesQuery(
+    canChangeRouting ? undefined : skipToken,
+  );
+  const anonymousReachQuery = useGetDatabaseAnonymousReachQuery(
+    canChangeRouting ? databaseId : skipToken,
+  );
+  const transformsQuery = useListTransformsQuery(
+    canChangeRouting ? { "database-id": databaseId } : skipToken,
+  );
+
+  const canRemapTables =
+    PLUGIN_REMOTE_SYNC.isEnabled &&
+    database != null &&
+    !database.is_stub &&
+    !!database["can-manage"] &&
+    doesDatabaseSupportTransforms(database);
+  const syncableSchemasQuery = useListSyncableDatabaseSchemasQuery(
+    canRemapTables ? databaseId : skipToken,
+  );
+
+  const isLoading =
+    databaseQuery.isLoading ||
+    settingsAvailableQuery.isLoading ||
+    enginesQuery.isLoading ||
+    destinationDatabasesQuery.isLoading ||
+    userAttributesQuery.isLoading ||
+    anonymousReachQuery.isLoading ||
+    transformsQuery.isLoading;
+  // The page doesn't wait for the schemas, and a failed list of transforms or
+  // of schemas is not a failure of the page: the transforms are rejected while
+  // transforms are off, and the schemas come from the database itself, which
+  // can be slow or down when its connection needs fixing here.
+  const error =
+    databaseQuery.error ??
+    settingsAvailableQuery.error ??
+    enginesQuery.error ??
+    destinationDatabasesQuery.error ??
+    userAttributesQuery.error ??
+    anonymousReachQuery.error;
 
   useEffect(
     function pollDatabaseWhileSyncing() {
@@ -115,10 +176,13 @@ function DatabaseEditAppInner({
         <Box w="100%" maw="64.25rem" mx="auto" px="2rem">
           <Breadcrumbs className={CS.py4} crumbs={crumbs} />
 
-          <LoadingAndErrorWrapper loading={isLoading} error={error}>
+          <DelayedLoadingAndErrorWrapper loading={isLoading} error={error}>
             {database && (
               <>
-                <ExistingDatabaseHeader database={database} />
+                <ExistingDatabaseHeader
+                  database={database}
+                  engines={enginesQuery.data ?? {}}
+                />
 
                 <Divider mb={{ base: "1.5rem", sm: "3.25rem" }} />
 
@@ -141,19 +205,26 @@ function DatabaseEditAppInner({
 
                       <PLUGIN_TABLE_EDITING.AdminDatabaseTableEditingSection
                         database={database}
-                        settingsAvailable={settingsAvailable?.settings}
+                        settingsAvailable={
+                          settingsAvailableQuery.data?.settings
+                        }
                         updateDatabase={updateDatabase}
                       />
 
                       <PLUGIN_WORKSPACES.WorkspaceDatabaseSection
                         database={database}
-                        settingsAvailable={settingsAvailable?.settings}
+                        settingsAvailable={
+                          settingsAvailableQuery.data?.settings
+                        }
                         updateDatabase={updateDatabase}
                       />
 
                       <PLUGIN_REMOTE_SYNC.DatabaseSection
                         database={database}
-                        settingsAvailable={settingsAvailable?.settings}
+                        settingsAvailable={
+                          settingsAvailableQuery.data?.settings
+                        }
+                        syncableSchemas={syncableSchemasQuery.data}
                         updateDatabase={updateDatabase}
                       />
 
@@ -169,6 +240,13 @@ function DatabaseEditAppInner({
 
                       <PLUGIN_DB_ROUTING.DatabaseRoutingSection
                         database={database}
+                        engines={enginesQuery.data ?? {}}
+                        destinationDatabases={
+                          destinationDatabasesQuery.data?.data ?? []
+                        }
+                        userAttributes={userAttributesQuery.data}
+                        transforms={transformsQuery.data}
+                        anonymousReach={anonymousReachQuery.data}
                       />
                     </>
                   )}
@@ -181,7 +259,7 @@ function DatabaseEditAppInner({
                 </Flex>
               </>
             )}
-          </LoadingAndErrorWrapper>
+          </DelayedLoadingAndErrorWrapper>
         </Box>
       </ErrorBoundary>
       <Outlet />

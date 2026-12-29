@@ -1,7 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupListSyncableDatabaseSchemasEndpoint } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import type { RemoteSyncDatabaseSectionProps } from "metabase/plugins";
 import type {
   DatabaseLocalSettingAvailability,
@@ -19,7 +18,7 @@ type SetupOpts = {
   availability?: DatabaseLocalSettingAvailability | null;
   canManage?: boolean;
   isSample?: boolean;
-  schemas?: SchemaName[];
+  syncableSchemas?: SchemaName[];
   updateDatabase?: UpdateDatabase;
 };
 
@@ -28,7 +27,7 @@ const setup = ({
   availability = { enabled: true },
   canManage = true,
   isSample = false,
-  schemas = ["public", "sandbox"],
+  syncableSchemas = ["public", "sandbox"],
   updateDatabase = jest
     .fn<ReturnType<UpdateDatabase>, Parameters<UpdateDatabase>>()
     .mockResolvedValue(undefined),
@@ -40,7 +39,6 @@ const setup = ({
     is_sample: isSample,
     features: ["transforms/table"],
   });
-  setupListSyncableDatabaseSchemasEndpoint(database.id, schemas);
   renderWithProviders(
     <TableRemappingDatabaseSection
       database={database}
@@ -49,6 +47,7 @@ const setup = ({
           ? { "database-transform-table-remapping-enabled": availability }
           : undefined
       }
+      syncableSchemas={syncableSchemas}
       updateDatabase={updateDatabase}
     />,
     { withUndos: true },
@@ -161,6 +160,33 @@ describe("TableRemappingDatabaseSection", () => {
     });
   });
 
+  it("clears the saved schema", async () => {
+    const { updateDatabase } = setup({
+      settings: {
+        "database-transform-table-remapping-enabled": true,
+        "database-transform-table-remapping-schema": "sandbox",
+      },
+    });
+
+    expect(await findSchemaSelect()).toHaveValue("sandbox");
+    await userEvent.click(screen.getByLabelText("Clear"));
+
+    expect(updateDatabase).toHaveBeenCalledTimes(1);
+    expect(updateDatabase).toHaveBeenCalledWith({
+      id: 1,
+      settings: { "database-transform-table-remapping-schema": null },
+    });
+  });
+
+  it("offers no way to clear a schema that is not chosen", async () => {
+    setup({
+      settings: { "database-transform-table-remapping-enabled": true },
+    });
+
+    expect(await findSchemaSelect()).toHaveValue("");
+    expect(screen.queryByLabelText("Clear")).not.toBeInTheDocument();
+  });
+
   it("shows the saved schema, also when the database doesn't list it", async () => {
     setup({
       settings: {
@@ -173,7 +199,7 @@ describe("TableRemappingDatabaseSection", () => {
     expect(await findSchemaSelect()).toHaveValue("mb_dev");
   });
 
-  it("shows a toast when a change was not saved", async () => {
+  it("shows a toast and no error in the section when a change was not saved", async () => {
     setup({
       updateDatabase: jest
         .fn<ReturnType<UpdateDatabase>, Parameters<UpdateDatabase>>()
@@ -182,7 +208,13 @@ describe("TableRemappingDatabaseSection", () => {
 
     await userEvent.click(getToggle());
 
-    expect(await screen.findByText("Not allowed")).toBeInTheDocument();
+    const toast = await screen.findByTestId("toast-undo");
+    expect(within(toast).getByText("Not allowed")).toBeInTheDocument();
+    expect(
+      within(
+        screen.getByTestId("table-remapping-database-section"),
+      ).queryByText("Not allowed"),
+    ).not.toBeInTheDocument();
     expect(getToggle()).not.toBeChecked();
   });
 });

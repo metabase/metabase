@@ -15,6 +15,7 @@ import { useRedirectDestinationDatabase } from "./hooks";
  */
 export function initializePlugin() {
   if (hasPremiumFeature("database_routing")) {
+    PLUGIN_DB_ROUTING.isEnabled = true;
     PLUGIN_DB_ROUTING.DatabaseRoutingSection = DatabaseRoutingSection;
 
     PLUGIN_DB_ROUTING.getDatabaseNameFieldProps = (isSlug) => {

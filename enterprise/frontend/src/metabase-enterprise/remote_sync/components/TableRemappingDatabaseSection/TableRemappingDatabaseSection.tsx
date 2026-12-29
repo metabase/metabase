@@ -6,17 +6,12 @@ import {
   Label,
 } from "metabase/admin/databases/components/DatabaseFeatureComponents";
 import { DatabaseInfoSection } from "metabase/admin/databases/components/DatabaseInfoSection";
-import { useListSyncableDatabaseSchemasQuery } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { useToast } from "metabase/common/hooks/use-toast";
 import type { RemoteSyncDatabaseSectionProps } from "metabase/plugins";
 import { doesDatabaseSupportTransforms } from "metabase/transforms/utils";
 import { Box, Flex, Select, Switch } from "metabase/ui";
-import type {
-  DatabaseId,
-  DatabaseSettings,
-  SchemaName,
-} from "metabase-types/api";
+import type { DatabaseSettings, SchemaName } from "metabase-types/api";
 
 const ENABLED_SETTING = "database-transform-table-remapping-enabled";
 const SCHEMA_SETTING = "database-transform-table-remapping-schema";
@@ -24,6 +19,7 @@ const SCHEMA_SETTING = "database-transform-table-remapping-schema";
 export function TableRemappingDatabaseSection({
   database,
   settingsAvailable,
+  syncableSchemas = [],
   updateDatabase,
 }: RemoteSyncDatabaseSectionProps) {
   const [sendToast] = useToast();
@@ -73,8 +69,8 @@ export function TableRemappingDatabaseSection({
         </Description>
         {isEnabled && (
           <SchemaSelect
-            databaseId={database.id}
             schema={schema}
+            syncableSchemas={syncableSchemas}
             onChange={(schema) => handleChange({ [SCHEMA_SETTING]: schema })}
           />
         )}
@@ -84,17 +80,19 @@ export function TableRemappingDatabaseSection({
 }
 
 type SchemaSelectProps = {
-  databaseId: DatabaseId;
   schema: SchemaName | null;
+  syncableSchemas: SchemaName[];
   onChange: (schema: SchemaName | null) => void;
 };
 
-function SchemaSelect({ databaseId, schema, onChange }: SchemaSelectProps) {
-  const { data = [] } = useListSyncableDatabaseSchemasQuery(databaseId);
-
+function SchemaSelect({
+  schema,
+  syncableSchemas,
+  onChange,
+}: SchemaSelectProps) {
   return (
     <Select
-      data={_.compact(_.uniq([schema, ...data]))}
+      data={_.compact(_.uniq([schema, ...syncableSchemas]))}
       label={t`Schema for replacement tables`}
       placeholder={t`Select a schema`}
       description={
@@ -104,6 +102,7 @@ function SchemaSelect({ databaseId, schema, onChange }: SchemaSelectProps) {
       }
       mt="md"
       value={schema}
+      clearable
       onChange={onChange}
     />
   );

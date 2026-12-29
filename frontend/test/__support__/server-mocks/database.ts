@@ -104,13 +104,19 @@ export function setupDatabaseStoreEndpoints(
     updateDatabase: (
       storedDatabase: Database,
       body: Record<string, unknown>,
-    ) => Database | DatabaseRequestError;
+    ) =>
+      | Database
+      | DatabaseRequestError
+      | Promise<Database | DatabaseRequestError>;
   },
 ) {
   let storedDatabase = database;
   fetchMock.get(`path:/api/database/${database.id}`, () => storedDatabase);
-  fetchMock.put(`path:/api/database/${database.id}`, (call) => {
-    const result = updateDatabase(storedDatabase, parseObjectRequestBody(call));
+  fetchMock.put(`path:/api/database/${database.id}`, async (call) => {
+    const result = await updateDatabase(
+      storedDatabase,
+      parseObjectRequestBody(call),
+    );
     if (isRequestError(result)) {
       return { status: result.status, body: { message: result.message } };
     }
@@ -122,6 +128,37 @@ export function setupDatabaseStoreEndpoints(
     /** The database as the store keeps it now. */
     getDatabase: () => storedDatabase,
   };
+}
+
+/**
+ * Serves the database from a store that only the router PUT handler changes:
+ * PUT stores the user attribute and the anonymous access grant of the request,
+ * or answers with `error`.
+ */
+export function setupRouterDatabaseStoreEndpoints(
+  database: Database,
+  { error }: { error?: DatabaseRequestError } = {},
+) {
+  let storedDatabase = database;
+  fetchMock.get(`path:/api/database/${database.id}`, () => storedDatabase);
+  fetchMock.put(
+    `path:/api/ee/database-routing/router-database/${database.id}`,
+    (call) => {
+      if (error) {
+        return { status: error.status, body: { message: error.message } };
+      }
+      const body = parseObjectRequestBody(call);
+      storedDatabase = {
+        ...storedDatabase,
+        router_user_attribute:
+          typeof body.user_attribute === "string" ? body.user_attribute : null,
+        ...(typeof body.anonymous_access_granted === "boolean" && {
+          router_anonymous_access_granted: body.anonymous_access_granted,
+        }),
+      };
+      return 200;
+    },
+  );
 }
 
 /**
@@ -148,7 +185,9 @@ export function setupDatabaseHealthEndpoint(
 
 export function setupDatabaseSettingsAvailableEndpoint(
   databaseId: DatabaseId,
-  response: GetDatabaseSettingsAvailableResponse = { settings: {} },
+  response:
+    | GetDatabaseSettingsAvailableResponse
+    | Promise<GetDatabaseSettingsAvailableResponse> = { settings: {} },
 ) {
   fetchMock.get(
     `path:/api/database/${databaseId}/settings-available`,
@@ -156,8 +195,28 @@ export function setupDatabaseSettingsAvailableEndpoint(
   );
 }
 
+export function setupDatabaseSettingsAvailableEndpointError(
+  databaseId: DatabaseId,
+  { status, message }: DatabaseRequestError,
+) {
+  fetchMock.get(`path:/api/database/${databaseId}/settings-available`, {
+    status,
+    body: { message },
+  });
+}
+
 export function setupUpdateDatabaseEndpointError(databaseId: Database["id"]) {
   fetchMock.put(`path:/api/database/${databaseId}`, { status: 500 });
+}
+
+export function setupPersistDatabaseEndpointError(
+  databaseId: DatabaseId,
+  { status, message }: DatabaseRequestError,
+) {
+  fetchMock.post(`path:/api/persist/database/${databaseId}/persist`, {
+    status,
+    body: { message },
+  });
 }
 
 export function setupDeleteDatabaseEndpointError({
@@ -362,6 +421,13 @@ export function setupDatabaseDismissSpinnerEndpoint(db: Database) {
   fetchMock.post(`path:/api/database/${db.id}/dismiss_spinner`, {
     status: 204,
   });
+}
+
+export function setupListSyncableDatabaseSchemasEndpointError(
+  databaseId: DatabaseId,
+  status: number,
+) {
+  fetchMock.get(`path:/api/database/${databaseId}/syncable_schemas`, status);
 }
 
 export function setupListSyncableDatabaseSchemasEndpoint(

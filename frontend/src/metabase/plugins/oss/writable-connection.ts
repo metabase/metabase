@@ -10,6 +10,7 @@ export type WritableConnectionInfoSectionProps = {
 };
 
 const getDefaultWritableConnection = () => ({
+  isEnabled: false,
   getWritableConnectionInfoRoutes: (_IsAdmin: ComponentType): ReactNode => null,
   WritableConnectionInfoSection:
     PluginPlaceholder<WritableConnectionInfoSectionProps>,

@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
+import type { SchemaName } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
@@ -21,7 +22,10 @@ export type RemoteSyncWorktreesNavItemProps = {
   isSelected: boolean;
 };
 
-export type RemoteSyncDatabaseSectionProps = WorkspaceDatabaseSectionProps;
+export type RemoteSyncDatabaseSectionProps = WorkspaceDatabaseSectionProps & {
+  /** The schemas of the database that can hold replacement tables. */
+  syncableSchemas?: SchemaName[];
+};
 
 type PluginRemoteSync = {
   isEnabled: boolean;

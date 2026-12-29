@@ -9,15 +9,9 @@ import {
   DatabaseInfoSection,
   DatabaseInfoSectionDivider,
 } from "metabase/admin/databases/components/DatabaseInfoSection";
-import {
-  skipToken,
-  useListEnginesQuery,
-  useListTransformsQuery,
-  useListUserAttributesQuery,
-} from "metabase/api";
-import { getErrorMessage } from "metabase/api/utils";
 import { Link } from "metabase/common/components/Link";
 import { getUserIsAdmin } from "metabase/current-user";
+import type { DatabaseRoutingSectionProps } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   Alert,
@@ -34,7 +28,6 @@ import {
 } from "metabase/ui";
 import { renderUserAttributesForSelect } from "metabase-enterprise/sandboxes/utils";
 import * as Urls from "metabase-enterprise/urls";
-import type { Database } from "metabase-types/api";
 import { isEngineKey } from "metabase-types/guards";
 
 import { AnonymousAccessChoiceModal } from "../AnonymousAccessChoiceModal";
@@ -46,11 +39,12 @@ import { getDisabledFeatureMessage, getSelectErrorMessage } from "./utils";
 
 export const DatabaseRoutingSection = ({
   database,
-}: {
-  database: Database;
-}) => {
-  const { data: engines = {} } = useListEnginesQuery();
-
+  engines,
+  destinationDatabases,
+  userAttributes,
+  transforms = [],
+  anonymousReach,
+}: DatabaseRoutingSectionProps) => {
   const isAdmin = useSelector(getUserIsAdmin);
   const dbSupportsRouting = database.features?.includes("database-routing");
   const engineKey = isEngineKey(database.engine) ? database.engine : undefined;
@@ -64,14 +58,11 @@ export const DatabaseRoutingSection = ({
 
   const {
     enabled,
-    anonymousReach,
     panelReachFraming,
     userAttribute,
     isRoutingStored,
-    error,
     anonymousAccessGranted,
     canChangeAnonymousAccess,
-    isRevokeHeldForReachability,
     hasStoppedServingAnonymousVisitors,
     openQuestion,
     cancelUndoesEnable,
@@ -82,7 +73,7 @@ export const DatabaseRoutingSection = ({
     cancelGrantChoice,
     confirmRevoke,
     dismissRevoke,
-  } = useDatabaseRoutingPanel(database, { skip: !!shouldHideSection });
+  } = useDatabaseRoutingPanel(database, anonymousReach);
 
   const [isExpanded, setIsExpanded] = useState(false);
   useEffect(
@@ -94,16 +85,9 @@ export const DatabaseRoutingSection = ({
     [enabled],
   );
 
-  const userAttrsReq = useListUserAttributesQuery(
-    shouldHideSection ? skipToken : undefined,
-  );
   const userAttributeOptions =
-    userAttrsReq.data ?? (userAttribute ? [userAttribute] : []);
+    userAttributes ?? (userAttribute ? [userAttribute] : []);
 
-  const transformsQuery = useListTransformsQuery(
-    shouldHideSection ? skipToken : { "database-id": database.id },
-  );
-  const transforms = transformsQuery.data ?? [];
   const hasTransforms = transforms.length > 0;
 
   const disabledFeatMsg = getDisabledFeatureMessage(database, {
@@ -112,8 +96,7 @@ export const DatabaseRoutingSection = ({
   const errMsg = getSelectErrorMessage({
     userAttribute,
     disabledFeatureMessage: disabledFeatMsg,
-    hasNoUserAttributeOptions:
-      !userAttrsReq.isLoading && userAttributeOptions.length === 0,
+    hasNoUserAttributeOptions: userAttributeOptions.length === 0,
   });
 
   const handleToggle = async (nextEnabled: boolean) => {
@@ -159,11 +142,6 @@ export const DatabaseRoutingSection = ({
           <Label htmlFor="database-routing-toggle">
             <Text lh="lg">{t`Enable database routing`}</Text>
           </Label>
-          {error ? (
-            <Error role="alert" color="feedback-negative">
-              {getErrorMessage(error)}
-            </Error>
-          ) : null}
         </Stack>
         <Flex gap="lg">
           <Tooltip label={disabledFeatMsg} disabled={!disabledFeatMsg}>
@@ -278,10 +256,7 @@ export const DatabaseRoutingSection = ({
                     id="db-routing-anonymous-access"
                     checked={anonymousAccessGranted}
                     disabled={
-                      !isAdmin ||
-                      !!disabledFeatMsg ||
-                      !canChangeAnonymousAccess ||
-                      isRevokeHeldForReachability
+                      !isAdmin || !!disabledFeatMsg || !canChangeAnonymousAccess
                     }
                     onChange={(e) =>
                       changeAnonymousAccess(e.currentTarget.checked)
@@ -316,6 +291,7 @@ export const DatabaseRoutingSection = ({
 
           <DestinationDatabasesList
             primaryDatabaseId={database.id}
+            destinationDatabases={destinationDatabases}
             previewCount={5}
           />
         </>
