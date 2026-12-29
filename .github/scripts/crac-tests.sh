@@ -5,11 +5,14 @@
 # image was not deleted. In CI, start it with `exec`: a cancelled job signals only the step's first process.
 set -euo pipefail
 
+# shellcheck source=.github/scripts/crac-cleanup.sh
+source "$(dirname "${BASH_SOURCE[0]}")/crac-cleanup.sh"
+
 export CRAC_JAVA_HOME="${JAVA_HOME:?}"
 # Every test below runs only with this. The measurements show that it had its effect.
 export PROCESS_TESTS=true
 
-# Images hold the memory of a process, secrets included. mktemp makes the directory private.
+# mktemp makes the directory private.
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/crac.XXXXXX")"
 export CRAC_MEASUREMENTS_FILE="$work/measurements.md"
 
@@ -17,21 +20,13 @@ limit="${CRAC_TESTS_LIMIT:-25m}"
 tests=""
 finish() {
   status=$?
-  # Nothing below may keep the image from being deleted: not an error, and not a second signal.
-  set +e
-  trap - EXIT
-  trap '' INT TERM
-  # `timeout` leads a process group that every JVM is in. Restored copies have no command line to find them by.
-  [[ -z "$tests" ]] || kill -KILL -- "-$tests" 2>/dev/null
+  begin_cleanup
+  # `timeout` leads a process group that every JVM is in.
+  [[ -z "$tests" ]] || kill_groups "$tests"
   # Postgres has a group of its own, and runs from the directory.
   pkill -KILL -f -- "$work"
   measurements="$(cat "$CRAC_MEASUREMENTS_FILE" 2>/dev/null)"
-  # A killed JVM may still be writing.
-  for _ in 1 2 3 4 5; do rm -rf "$work" && break; sleep 1; done
-  if [[ -e "$work" ]]; then
-    echo "::error::The image was not deleted"
-    [[ $status != 0 ]] || status=1
-  fi
+  delete_image_directory "$work" || [[ $status != 0 ]] || status=1
   if [[ $status == 124 || $status == 137 ]]; then
     echo "::error::The CRaC tests did not finish in $limit, or were killed"
   fi
@@ -43,9 +38,7 @@ finish() {
   fi
   exit "$status"
 }
-trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+on_end finish
 
 "$JAVA_HOME/bin/java" -version
 "$JAVA_HOME/bin/java" -XX:+PrintFlagsFinal -version 2>/dev/null | grep -E 'CRaCEngine +=.* warp '

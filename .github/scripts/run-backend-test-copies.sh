@@ -10,8 +10,9 @@
 #   JAVA_HOME              a JDK with CRaC
 #   CLOJURE_ALIASES        alias string for `clojure -X`, e.g. dev:ci:test:ee:ee-dev
 #   TEST_COPIES            how many copies to run (default 2)
-#   TEST_HEAP_PER_COPY     -Xmx of each copy (default 3g). The heap size cannot change after the image is made.
-#   TEST_LIMIT_SECONDS     stop everything after this long (default 2040). Keep it below the job's timeout.
+#   TEST_HEAP_PER_COPY     -Xmx of each copy (default 2560m). The heap size cannot change after the image is made.
+#   TEST_LIMIT_SECONDS     stop the tests when the script has run this long (default 2040). Keep it below the job's
+#                          timeout. Only the limits below apply before the tests start.
 #   LOAD_LIMIT_SECONDS, CHECKPOINT_LIMIT_SECONDS, RESTORE_LIMIT_SECONDS
 #                          limits on each step before the tests
 #
@@ -28,11 +29,14 @@
 
 set -uo pipefail
 
+# shellcheck source=.github/scripts/crac-cleanup.sh
+source "$(dirname "${BASH_SOURCE[0]}")/crac-cleanup.sh"
+
 : "${JAVA_HOME:?JAVA_HOME is required}"
 : "${CLOJURE_ALIASES:?CLOJURE_ALIASES is required}"
 TEST_ARGS=("$@")
 TEST_COPIES="${TEST_COPIES:-2}"
-TEST_HEAP_PER_COPY="${TEST_HEAP_PER_COPY:-3g}"
+TEST_HEAP_PER_COPY="${TEST_HEAP_PER_COPY:-2560m}"
 TEST_LIMIT_SECONDS="${TEST_LIMIT_SECONDS:-2040}"
 LOAD_LIMIT_SECONDS="${LOAD_LIMIT_SECONDS:-900}"
 CHECKPOINT_LIMIT_SECONDS="${CHECKPOINT_LIMIT_SECONDS:-180}"
@@ -44,8 +48,9 @@ WORKSPACE="$PWD"
 WORK=""
 FAILED=0
 COMPLETE=0
+IMAGE_LEFT=0
 MEASUREMENTS=()
-# name -> process ID, which is also the ID of its process group. Restored copies have no command line to find them by.
+# name -> process ID, which is also the ID of its process group
 declare -A PIDS=() READERS=() PEAK_MB=()
 PEAK_TOTAL_MB=0
 LEAST_AVAILABLE_MB=""
@@ -65,36 +70,31 @@ error() {
 # shellcheck disable=SC2329  # invoked by the EXIT trap below, which shellcheck can't see.
 finish() {
   local status=$? name number
-  # Nothing below may keep the image from being deleted: not an error, and not a second signal.
-  trap - EXIT
-  trap '' INT TERM
+  begin_cleanup
   [ "$FAILED" = 0 ] || [ "$status" != 0 ] || status=1
-  for name in "${!PIDS[@]}"; do kill -KILL -- "-${PIDS[$name]}" 2>/dev/null; done
+  kill_groups "${PIDS[@]}"
   for name in "${!READERS[@]}"; do kill -KILL "${READERS[$name]}" 2>/dev/null; done
-  # A killed JVM may still be writing.
-  for _ in 1 2 3 4 5; do rm -rf "$WORK" && break; sleep 0.5; done
-  if [ -e "$WORK" ]; then
-    echo "::error::The image was not deleted"
-    [ "$status" != 0 ] || status=1
+  # Incomplete, so that the job fails even if every failed test is quarantined.
+  if [ -n "$WORK" ] && ! delete_image_directory "$WORK"; then
+    IMAGE_LEFT=1
   fi
   for ((number = 1; number <= TEST_COPIES; number++)); do
     mv "$WORKSPACE/logs/copy-$number/test-log.json" "$WORKSPACE/logs/test-log-copy-$number.json" 2>/dev/null
     rmdir "$WORKSPACE/logs/copy-$number" 2>/dev/null
   done
-  if [ "$COMPLETE" != 1 ]; then
-    echo "::error::The tests stopped before the end. Re-run this job to run all of them again."
+  if [ "$COMPLETE" != 1 ] || [ "$IMAGE_LEFT" = 1 ]; then
+    [ "$COMPLETE" = 1 ] || echo "::error::The tests stopped before the end. Re-run this job to run all of them again."
     echo "incomplete=true" >> "${GITHUB_OUTPUT:-/dev/null}"
     [ "$status" != 0 ] || status=1
   fi
   if [ "${#MEASUREMENTS[@]}" -gt 0 ]; then
     { printf '### Measurements of %s copies, -Xmx%s each\n\n' "$TEST_COPIES" "$TEST_HEAP_PER_COPY"
-      printf -- '- %s\n' "${MEASUREMENTS[@]}"; } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      printf -- '- %s\n' "${MEASUREMENTS[@]}"
+      printf '\nMemory is sampled every 5 seconds, so a short peak can be missed. The peaks leave out other JVMs that tests start.\n'; } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
   fi
   exit "$status"
 }
-trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+on_end finish
 
 [[ "$TEST_COPIES" =~ ^[1-9][0-9]*$ ]] || { error "TEST_COPIES must be a positive integer, got '$TEST_COPIES'"; exit 1; }
 
@@ -115,12 +115,12 @@ start() {
 
 running() { kill -0 "${PIDS[$1]}" 2>/dev/null; }
 
-# The exit code of a process that has exited, once its output is printed.
+# Set EXIT_CODE to that of a process that has exited, once its output is printed.
 # Children that it left behind may hold its output open, so end those too.
 collect() {
   wait "${PIDS[$1]}"
   EXIT_CODE=$?
-  kill -KILL -- "-${PIDS[$1]}" 2>/dev/null
+  kill_groups "${PIDS[$1]}"
   for _ in {1..50}; do kill -0 "${READERS[$1]}" 2>/dev/null || break; sleep 0.1; done
 }
 
@@ -140,7 +140,6 @@ sample_memory() {
   [ -n "$LEAST_AVAILABLE_MB" ] && [ "$available" -ge "$LEAST_AVAILABLE_MB" ] || LEAST_AVAILABLE_MB=$available
 }
 
-# stop_hung NAME WHAT: report a process that took too long, with its threads.
 stop_hung() {
   error "$2"
   kill -QUIT "${PIDS[$1]}" 2>/dev/null
@@ -202,12 +201,15 @@ if [ "$EXIT_CODE" != 137 ]; then
   error "The checkpoint failed, with exit code $EXIT_CODE. The output above names what blocked it."
   exit 1
 fi
-MEASUREMENTS+=("Load: $(seconds $(($(file_ms "$WORK/loaded") - started)))"
+jvm_started="$(cat "$WORK/loaded")"
+MEASUREMENTS+=("Start of the JVM: $(seconds $((jvm_started - started)))"
+  "Load: $(seconds $(($(file_ms "$WORK/loaded") - jvm_started)))"
   "Suspend and checkpoint: $(seconds $((ended - $(file_ms "$WORK/loaded"))))"
   "Image: $(du -sm "$IMAGE" 2>/dev/null | cut -f1) MB. Free disk beside it: $(df -m --output=avail "$WORK" | tail -1 | tr -d ' ') MB"
-  "Peak memory while loading: ${PEAK_MB[loading]:-unknown} MB")
+  "Peak memory while loading: ${PEAK_MB[loading]:-unknown} MB. Least memory available: ${LEAST_AVAILABLE_MB:-unknown} MB")
 unset 'PIDS[loading]'
 PEAK_TOTAL_MB=0
+LEAST_AVAILABLE_MB=""
 
 ### Restore
 
@@ -239,6 +241,8 @@ until all_running; do
       if [ "$EXIT_CODE" = 137 ]; then
         error "Copy $number was not restored: $(why_killed)"
         show_kernel_kills
+      elif [ "$EXIT_CODE" = "$JAVA_OUT_OF_MEMORY" ]; then
+        error "Copy $number was not restored: it ran out of its heap of $TEST_HEAP_PER_COPY"
       else
         error "Copy $number was not restored: exit code $EXIT_CODE"
       fi
@@ -266,12 +270,12 @@ while [ "$finished_copies" -lt "$TEST_COPIES" ]; do
     name="copy-$number"
     [ -z "${DONE[$name]:-}" ] || continue
     if ! running "$name"; then
-      took="$(seconds $(($(now_ms) - restored)))"
+      took="$(seconds $(($(now_ms) - $(file_ms "$WORK/running-$number"))))"
       collect "$name"
       DONE[$name]=1
       finished_copies=$((finished_copies + 1))
-      say "Copy $number exited with code $EXIT_CODE after $took"
-      MEASUREMENTS+=("Copy $number took $took with its tests. Peak memory: ${PEAK_MB[$name]:-unknown} MB")
+      say "Copy $number exited with code $EXIT_CODE after $took of tests"
+      MEASUREMENTS+=("Copy $number ran its tests in $took. Peak memory: ${PEAK_MB[$name]:-unknown} MB")
       if [ -e "target/junit/$name/mb_hawk_summary.json" ]; then
         [ "$EXIT_CODE" = 0 ] || error "Tests failed in copy $number"
       else
@@ -290,7 +294,7 @@ while [ "$finished_copies" -lt "$TEST_COPIES" ]; do
   sleep 0.5
 done
 
-MEASUREMENTS+=("Peak memory of all copies together: $PEAK_TOTAL_MB MB. Least memory available: $LEAST_AVAILABLE_MB MB"
-  "Everything: $(seconds $(($(now_ms) - started)))")
+MEASUREMENTS+=("Peak memory of all copies together: $PEAK_TOTAL_MB MB. Least memory available while they ran: $LEAST_AVAILABLE_MB MB"
+  "Total: $(seconds $(($(now_ms) - started)))")
 [ "$(find target/junit -name mb_hawk_summary.json | wc -l)" -lt "$TEST_COPIES" ] || COMPLETE=1
 exit "$FAILED"

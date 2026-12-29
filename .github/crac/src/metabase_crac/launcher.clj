@@ -169,7 +169,7 @@
       (Core/checkpointRestore)
       (when-not (copy-settings)
         (throw (ex-info (str copy-variable " is not set, so this copy has no settings") {})))
-      ;; a restore empties it, and tests that start a JVM read it
+      ;; A restore empties it. Tests that scan it would fail, or pass without checking anything.
       (System/setProperty "java.class.path" class-path))
     (catch Throwable e
       (fail! "The checkpoint or restore failed:" e))))

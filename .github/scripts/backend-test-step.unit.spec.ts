@@ -9,24 +9,7 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { load } from "js-yaml";
-
-const BACKEND = join(__dirname, "..", "workflows", "backend.yml");
-
-type Step = { id?: string; run?: string; env?: Record<string, string> };
-type Workflow = { jobs?: Record<string, { steps?: Step[] } | undefined> };
-
-const testStep = () => {
-  // js-yaml returns `unknown`; this is the slice of the workflow schema read here.
-  const workflow = load(readFileSync(BACKEND, "utf8")) as Workflow;
-  const step = workflow.jobs?.["be-tests"]?.steps?.find(
-    ({ id }) => id === "run-java-tests",
-  );
-  if (!step?.run) {
-    throw new Error("backend.yml has no run-java-tests step");
-  }
-  return step.run;
-};
+import { workflowStep } from "./workflow-step";
 
 // Replaces the expressions that GitHub fills in, and fails on one it does not know.
 const fillIn = (script: string, values: Record<string, string>) =>
@@ -37,7 +20,7 @@ const fillIn = (script: string, values: Record<string, string>) =>
     return values[expression];
   });
 
-describe("the step that runs the backend tests", () => {
+describe("the steps that run the backend tests", () => {
   let dir: string;
 
   beforeEach(() => {
@@ -59,13 +42,13 @@ describe("the step that runs the backend tests", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const run = (attempt: string, copies: string) =>
+  const step = (id: string, env: Record<string, string>, attempt = "1") =>
     spawnSync(
       "bash",
       [
         "-e",
         "-c",
-        fillIn(testStep(), {
+        fillIn(workflowStep("backend.yml", "be-tests", id), {
           "matrix.job.edition": "ee",
           "env.__ADDITIONAL_EXCLUDED_TAG__": ":x",
           "matrix.job.test-args": ":partition/total 2",
@@ -79,12 +62,25 @@ describe("the step that runs the backend tests", () => {
           PATH: `${join(dir, "bin")}:${process.env.PATH}`,
           NODE_ENV: "test",
           GITHUB_OUTPUT: join(dir, "output"),
-          PROFILE_TESTS: "false",
-          ONLY_TESTS: "",
-          TEST_COPIES: copies,
+          ...env,
         },
       },
     ).stdout;
+
+  const run = (attempt: string, copies: string, only = "") => {
+    writeFileSync(join(dir, "output"), "");
+    step("copies", { CRAC_COPIES: copies, ONLY_TESTS: only });
+    const decided = readFileSync(join(dir, "output"), "utf8");
+    return step(
+      "run-java-tests",
+      {
+        PROFILE_TESTS: "false",
+        ONLY_TESTS: only,
+        TEST_COPIES: decided.replace("count=", "").trim(),
+      },
+      attempt,
+    );
+  };
 
   const ALL = ":exclude-tags [:mb/driver-tests :x] :partition/total 2";
 
@@ -105,5 +101,17 @@ describe("the step that runs the backend tests", () => {
 
   it("re-runs everything in copies when there is no such list", () => {
     expect(run("2", "3")).toBe(`copies [dev:ci:test:ee:ee-dev] ${ALL}\n`);
+  });
+
+  it("makes no image for a re-run of a list, or for tests asked for by hand", () => {
+    const decide = (only: string) => {
+      writeFileSync(join(dir, "output"), "");
+      step("copies", { CRAC_COPIES: "3", ONLY_TESTS: only });
+      return readFileSync(join(dir, "output"), "utf8");
+    };
+    expect(decide("")).toBe("count=3\n");
+    expect(decide("a/b")).toBe("");
+    writeFileSync(join(dir, "target/failed-tests"), "[a/b]");
+    expect(decide("")).toBe("");
   });
 });

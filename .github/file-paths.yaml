@@ -188,30 +188,43 @@ backend_specs: &backend_specs
 backend_all: &backend_all
   - *default
   - ".github/crac/**"
-  - ".github/scripts/crac-tests.sh"
+  - ".github/scripts/crac-*.sh"
   - ".github/scripts/run-backend-test-copies.sh"
   - *backend_ci
   - *backend_sources
   - *backend_specs
 
-# What the `CRaC tests` job tests: the tooling, and the modules that hold something open that suspending must close.
+# What the `CRaC tests` job tests: the tooling, and what suspending and resuming must handle.
+# `metabase.core.core-test` fails if a component of the global system is missing.
 crac_tests:
   - ".github/crac/**"
-  - ".github/scripts/crac-tests.sh"
+  - ".github/scripts/crac-*.sh"
   - ".github/actions/prepare-backend/**"
   - ".github/actions/prepare-jdk/**"
+  - ".github/workflows/backend.yml"
   - "deps.edn"
-  - "src/metabase/analytics/prometheus.clj"
+  - "enterprise/backend/src/metabase_enterprise/advanced_config/api/logs.clj"
+  - "enterprise/backend/src/metabase_enterprise/metabot/doctor/docs.clj"
+  - "enterprise/backend/src/metabase_enterprise/remote_sync/protocol/folder.clj"
+  - "enterprise/backend/src/metabase_enterprise/security_center/health_check/task.clj"
+  - "src/metabase/analytics/{metaplow,prometheus}.clj"
   - "src/metabase/app_db/*.clj"
   - "src/metabase/batch_processing/**"
+  - "src/metabase/change_log/numbering.clj"
   - "src/metabase/core/*.clj"
   - "src/metabase/driver/sql_jdbc/connection.clj"
   - "src/metabase/global_system/**"
+  - "src/metabase/logger/core.clj"
+  - "src/metabase/metabot/tools/search.clj"
   - "src/metabase/mq/**"
   - "src/metabase/notification/send.clj"
-  - "src/metabase/search/lease.clj"
+  - "src/metabase/premium_features/token_check.clj"
+  - "src/metabase/queue_listener/core.clj"
+  - "src/metabase/search/appdb/index.clj"
+  - "src/metabase/search/{core,ingestion,lease,worktree}.clj"
   - "src/metabase/server/*.clj"
   - "src/metabase/task/**"
+  - "src/metabase/tracing/core.clj"
   - "src/metabase/transforms/core.clj"
   - "src/metabase/util/{connection,files,quick_task}.clj"
   - "test/metabase/core/{crac,process,random,suspend}_test*.clj"

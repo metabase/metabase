@@ -274,22 +274,6 @@ jobs:
       __ADDITIONAL_EXCLUDED_TAG__: ':mb/old-migrations-test'
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-        with:
-          java-version: "${{ matrix.java-version }}"
-          crac-jdk: ${{ needs.gate.outputs.crac == 'true' && matrix.job.crac-copies != '' }}
-          restore-app-db-snapshots: "true"
-      - name: Download static-viz bundle
-        uses: ./.github/actions/download-static-viz
-        with:
-          edition: ${{ matrix.job.edition }}
-
-      - name: Resolve current job id
-        # Resolve JOB_ID before the long test step so the ci-conductor reporter
-        # below can link failures to this exact job. Best-effort.
-        uses: ./.github/actions/resolve-job-id
-
       # Granular rerun: on a re-run of a failed job, restore the list of tests
       # that failed on the previous attempt (uploaded below) so the test step
       # can target only those instead of the whole partition. Best-effort: a
@@ -319,6 +303,33 @@ jobs:
         with:
           pattern: failed-tests-be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}-attempt-${{ env.RERUN_PREV_ATTEMPT }}
           path: target
+
+      # Before the JDK is installed, because only a job that makes an image needs the one with CRaC.
+      - name: Decide how many copies of the JVM to run
+        id: copies
+        run: |
+          if [ -n "$CRAC_COPIES" ] && [ -z "$ONLY_TESTS" ] && [ ! -s target/failed-tests ]; then
+            echo "count=$CRAC_COPIES" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          CRAC_COPIES: ${{ needs.gate.outputs.crac == 'true' && matrix.job.crac-copies || '' }}
+          ONLY_TESTS: ${{ github.event.inputs.tests }}
+
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+        with:
+          java-version: "${{ matrix.java-version }}"
+          crac-jdk: ${{ steps.copies.outputs.count != '' }}
+          restore-app-db-snapshots: "true"
+      - name: Download static-viz bundle
+        uses: ./.github/actions/download-static-viz
+        with:
+          edition: ${{ matrix.job.edition }}
+
+      - name: Resolve current job id
+        # Resolve JOB_ID before the long test step so the ci-conductor reporter
+        # below can link failures to this exact job. Best-effort.
+        uses: ./.github/actions/resolve-job-id
 
       - name: "Test Java ${{ matrix.java-version }} ${{ matrix.job.name }}"
         id: run-java-tests
@@ -368,8 +379,8 @@ jobs:
           # nothing.
           PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
           ONLY_TESTS: ${{ github.event.inputs.tests }}
-          # Empty unless this job runs from a CRaC image.
-          TEST_COPIES: ${{ needs.gate.outputs.crac == 'true' && matrix.job.crac-copies || '' }}
+          # Empty for one ordinary JVM.
+          TEST_COPIES: ${{ steps.copies.outputs.count }}
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 

@@ -3,44 +3,33 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { load } from "js-yaml";
+import { workflowStep } from "./workflow-step";
 
 const GITHUB = join(__dirname, "..");
 const GATE = join("workflows", "test.gate.yml");
-
-type Step = { id?: string; run?: string };
-type Workflow = { jobs?: Record<string, { steps?: Step[] } | undefined> };
-
-const cracStep = () => {
-  // js-yaml returns `unknown`; this is the slice of the workflow schema read here.
-  const gate = load(readFileSync(join(GITHUB, GATE), "utf8")) as Workflow;
-  const step = gate.jobs?.["should-run"]?.steps?.find(
-    ({ id }) => id === "crac",
-  );
-  if (!step?.run) {
-    throw new Error("test.gate.yml has no crac step");
-  }
-  return step.run;
-};
 
 const decide = (env: Record<string, string>) => {
   const dir = mkdtempSync(join(tmpdir(), "crac-mode-"));
   const output = join(dir, "output");
   try {
-    execFileSync("bash", ["-e", "-c", cracStep()], {
-      stdio: "pipe",
-      env: {
-        PATH: process.env.PATH,
-        NODE_ENV: "test",
-        GITHUB_OUTPUT: output,
-        ENABLED: "",
-        EVENT: "pull_request",
-        HEAD_REF: "some-feature",
-        BASE_REF: "master",
-        ON_FOR_BRANCHES: "",
-        ...env,
+    execFileSync(
+      "bash",
+      ["-e", "-c", workflowStep("test.gate.yml", "should-run", "crac")],
+      {
+        stdio: "pipe",
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: "test",
+          GITHUB_OUTPUT: output,
+          ENABLED: "",
+          EVENT: "pull_request",
+          HEAD_REF: "some-feature",
+          BASE_REF: "master",
+          ON_FOR_BRANCHES: "",
+          ...env,
+        },
       },
-    });
+    );
     return readFileSync(output, "utf8").trim();
   } finally {
     rmSync(dir, { recursive: true });

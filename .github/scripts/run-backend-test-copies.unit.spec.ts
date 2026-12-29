@@ -25,7 +25,7 @@ for arg in "$@"; do
   esac
 done
 sleep 987 &
-loaded() { : > "$loaded"; }
+loaded() { date +%s%3N > "$loaded"; }
 checkpoint() { loaded; mkdir "$image"; echo secret > "$image/core"; kill -KILL $$; }
 eval "\${LOADING:-checkpoint}"
 `;
@@ -35,7 +35,9 @@ const FAKE_JAVA = `#!/usr/bin/env bash
 setting() { sed -n "s/.*:$1 \\"\\([^\\"]*\\)\\".*/\\1/p" <<< "$METABASE_CRAC_COPY"; }
 number="$(sed -n 's/.*:number \\([0-9]*\\).*/\\1/p' <<< "$METABASE_CRAC_COPY")"
 sleep 987 &
-resume() { [ -e "\${@: -1}" ]; mkdir -p "$(setting junit-dir)" "$(setting log-dir)"
+args="$*"
+[ -e "\${args##*CRaCRestoreFrom=}/core" ] || { echo "no image"; exit 9; }
+resume() { mkdir -p "$(setting junit-dir)" "$(setting log-dir)"
   echo "log $number" > "$(setting log-dir)/test-log.json"; : > "$(setting running-file)"; }
 tests() { echo "testing"; echo "<x/>" > "$(setting junit-dir)/ns-$number.xml"; }
 finish() { echo '{}' > "$(setting junit-dir)/mb_hawk_summary.json"; exit "$1"; }
@@ -45,7 +47,6 @@ eval "\${!behavior:-resume; tests; finish 0}"
 
 const describeOnLinux = process.platform === "linux" ? describe : describe.skip;
 
-// Each test runs the whole script.
 jest.setTimeout(30_000);
 
 describeOnLinux("run-backend-test-copies.sh", () => {
@@ -129,7 +130,9 @@ describeOnLinux("run-backend-test-copies.sh", () => {
     ).toEqual([true, true]);
     expect(read("workspace/logs/test-log-copy-2.json")).toBe("log 2\n");
     expect(read("github-output")).toBe("");
-    expect(read("github-summary")).toMatch(/Suspend and checkpoint: .* s/);
+    expect(read("github-summary")).toMatch(
+      /Start of the JVM: .* s\n- Load: .* s\n- Suspend and checkpoint: .* s\n(.*\n)*- Copy 2 ran its tests in .* s\..*\n(.*\n)*- Total: .* s\n/,
+    );
     expect(read("temp/clojure-args")).toContain(":only\n[a-test]\n");
     expect(leftovers()).toEqual(nothing);
   });
@@ -174,6 +177,11 @@ describeOnLinux("run-backend-test-copies.sh", () => {
       "Copy 2 was not restored: exit code 1",
     ],
     [
+      "a copy runs out of heap during its restore",
+      { COPY_2: "exit 3", COPY_1: "resume; sleep 987" },
+      "Copy 2 was not restored: it ran out of its heap of 2560m",
+    ],
+    [
       "a restore hangs",
       { COPY_2: "sleep 987", RESTORE_LIMIT_SECONDS: "1" },
       "Copy 2 was not restored within 1 seconds",
@@ -186,7 +194,7 @@ describeOnLinux("run-backend-test-copies.sh", () => {
     [
       "a copy runs out of heap",
       { COPY_1: "resume; tests; exit 3" },
-      "Copy 1 ran out of its heap of 3g before its tests finished",
+      "Copy 1 ran out of its heap of 2560m before its tests finished",
     ],
     [
       "a copy exits with code 0 and no summary",
@@ -208,6 +216,17 @@ describeOnLinux("run-backend-test-copies.sh", () => {
       expect(leftovers()).toEqual(nothing);
     },
   );
+
+  it("asks for a full re-run when the directory of the image cannot be deleted", async () => {
+    const stuck = '"$(dirname "$(setting running-file)")/stuck"';
+    const { code, output } = await run({
+      COPY_1: `resume; tests; mkdir -p ${stuck}/x; chmod 500 ${stuck}; finish 0`,
+    });
+    execFileSync("chmod", ["-R", "u+w", temp]);
+    expect(output).toContain("::error::The image was not deleted");
+    expect(code).toBe(1);
+    expect(read("github-output")).toBe("incomplete=true\n");
+  });
 
   const until = async (condition: () => boolean) => {
     const end = Date.now() + 10_000;
