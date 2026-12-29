@@ -31,44 +31,39 @@
   {:arglists '([old new])}
   (constantly :default))
 
-(defn- published-after-commit?
-  "Whether [[publish!]] made the change from `old` to `new`, rather than a reload or a write outside a transaction."
-  [old new]
-  (let [commit (::commit (meta new))]
-    (and (some? commit)
-         ;; later changes to the map keep its metadata
-         (not (identical? commit (::commit (meta old)))))))
+(defn- enqueue-change! [{:keys [handlers pending]} old new]
+  (swap! pending inc)
+  ;; The handler needs its own connection. The writer may still hold the transaction's connection.
+  (binding [t2.conn/*current-connectable* nil]
+    (send-off handlers (fn [_]
+                         (try
+                           (call-on-change old new)
+                           (catch Throwable e
+                             (log/errorf "Error in a Setting's :on-change after a commit: %s" (ex-message e)))
+                           (finally
+                             (swap! pending dec)))
+                         nil))))
 
-(defn- on-cache-change
-  "A watch that runs the change handlers. A commit's run on another thread, in the order the commits were published:
-  they may query the app DB, and the committed transaction still holds its connection. Other changes run theirs at once,
-  unless a commit's are still waiting; then they wait behind them, so that the last change's handler runs last."
-  []
-  (let [queue   (agent nil)
-        waiting (atom 0)]
-    (fn [_key _ref old new]
-      (if (or (published-after-commit? old new)
-              ;; inside a transaction the handlers may need its uncommitted writes
-              (and (pos? @waiting) (not (mdb/in-transaction?))))
-        (do
-          (swap! waiting inc)
-          ;; the queue's thread needs a connection of its own, not one that this thread is about to give back
-          (binding [t2.conn/*current-connectable* nil]
-            (send-off queue (fn [_]
-                              (try
-                                (call-on-change old new)
-                                (catch Throwable e
-                                  (log/errorf "Error in a Setting's :on-change after a commit: %s" (ex-message e)))
-                                (finally
-                                  (swap! waiting dec)))
-                              nil))))
-        (call-on-change old new)))))
+(defn- swap-cache!
+  "Publish and enqueue under the same lock. Atom watches alone can run in the opposite order from their swaps.
+  Run ordinary handlers on the caller outside the lock, unless they would overtake pending committed changes."
+  [{:keys [cache pending] :as state} committed? f]
+  (let [[old new queued?] (locking cache
+                            (let [[old new] (swap-vals! cache f)
+                                  queued?   (or committed? (and (pos? @pending) (not (mdb/in-transaction?))))]
+                              (when queued?
+                                (enqueue-change! state old new))
+                              [old new queued?]))]
+    (when-not queued?
+      (call-on-change old new))
+    new))
 
 (defn- new-state
   "A fresh settings cache state for one application DB."
   []
-  {:cache             (doto (atom nil)
-                        (add-watch :call-on-change (on-cache-change)))
+  {:cache             (atom nil)
+   :handlers          (agent nil)
+   :pending           (atom 0)
    :last-update-check (AtomicLong. 0)
    :commits           (AtomicLong. 0) ; how many commits have been published
    :last-success      (volatile! nil) ; accessed only under the restore lock
@@ -103,11 +98,11 @@
   [setting-name, ^String new-value]
   ;; A cache not loaded yet stays nil, so the next read restores all of it rather than trusting a partial map. A write
   ;; could reach one if the app DB got a new id partway through, as the testing API's snapshot restore gives it.
-  (swap! (cache*) (fn [cache]
-                    (when cache
-                      (if (seq new-value)
-                        (assoc cache setting-name new-value)
-                        (dissoc cache setting-name))))))
+  (swap-cache! (current-state) false (fn [cache]
+                                       (when cache
+                                         (if (seq new-value)
+                                           (assoc cache setting-name new-value)
+                                           (dissoc cache setting-name))))))
 
 ;; WRITES INSIDE A TRANSACTION
 ;;
@@ -153,24 +148,22 @@
    (log/debug "Refreshing Settings cache...")
    (let [commits-before (.get commits)
          loaded         (settings.db/setting-values-by-key)]
-     (cond
+     (if (transaction-view)
        ;; this connection sees writes that haven't committed, so they go to the transaction's own view
-       (transaction-view)
        (swap! (mdb/transaction-state) assoc-in [::view :values] loaded)
+       (swap-cache! state false
+                    (fn [cache]
+                      (cond
+                        ;; Even a read-only transaction can finish loading after a concurrent commit.
+                        (not= commits-before (.get commits))
+                        (dissoc (or cache loaded) settings-last-updated-key)
 
-       (mdb/in-transaction?)
-       (swap! (cache* state) (fn [cache]
-                               (if-let [marker (core/get cache settings-last-updated-key)]
-                                 (assoc loaded settings-last-updated-key marker)
-                                 (dissoc loaded settings-last-updated-key))))
+                        (mdb/in-transaction?)
+                        (if-let [marker (core/get cache settings-last-updated-key)]
+                          (assoc loaded settings-last-updated-key marker)
+                          (dissoc loaded settings-last-updated-key))
 
-       :else
-       (swap! (cache* state) (fn [cache]
-                               (if (= commits-before (.get commits))
-                                 loaded
-                                 ;; `loaded` may lack that commit yet hold an equal marker, as two transactions that
-                                 ;; begin in the same microsecond do. So no marker goes in with it.
-                                 (dissoc (or cache loaded) settings-last-updated-key))))))))
+                        :else loaded)))))))
 
 (defn- store-marker!
   "Store a new `settings-last-updated` marker, inserting its row if there is none."
@@ -202,11 +195,7 @@
   (.incrementAndGet ^AtomicLong (:commits state))
   ;; Commits can publish in another order than they committed, and over a reload that already has a later one. So drop
   ;; the marker, which makes the next check, due now, reload the committed values.
-  (swap! (cache* state) (fn [cache]
-                          (some-> cache
-                                  (apply-writes writes)
-                                  (dissoc settings-last-updated-key)
-                                  (vary-meta assoc ::commit (Object.)))))
+  (swap-cache! state true #(some-> % (apply-writes writes) (dissoc settings-last-updated-key)))
   (.set ^AtomicLong (:last-update-check state) 0))
 
 (defn write-in-transaction!
@@ -215,21 +204,23 @@
   The shared cache takes all the transaction's changes together once it commits. With `cached?`, other instances reload
   theirs too."
   [write-rows! cached?]
-  (let [txn    (mdb/transaction-state)
-        state  (current-state)
-        values (or (transaction-view) (settings.db/setting-values-by-key))
-        writes (write-rows! values)
-        {:keys [marker? publish?]} (::view @txn)]
-    (swap! txn update ::view #(-> %
-                                  (assoc :values (apply-writes values writes))
-                                  (update :writes merge writes)))
-    ;; A nested rollback drops the callbacks registered since its savepoint, and restores these flags with them.
-    (when (and cached? (not marker?))
-      (swap! txn assoc-in [::view :marker?] true)
-      (mdb/do-before-commit store-marker!))
-    (when-not publish?
-      (swap! txn assoc-in [::view :publish?] true)
-      (mdb/do-after-commit #(publish! state (-> @txn ::view :writes))))))
+  (let [txn (mdb/transaction-state)]
+    ;; Futures can inherit the same connection. Keep row writes, view updates and callback registration in order.
+    (locking txn
+      (let [state  (current-state)
+            values (or (transaction-view) (settings.db/setting-values-by-key))
+            writes (write-rows! values)
+            {:keys [marker? publish?]} (::view @txn)]
+        (swap! txn update ::view #(-> %
+                                      (assoc :values (apply-writes values writes))
+                                      (update :writes merge writes)))
+        ;; A nested rollback restores the flags and callbacks together.
+        (when (and cached? (not marker?))
+          (swap! txn assoc-in [::view :marker?] true)
+          (mdb/do-before-commit store-marker!))
+        (when-not publish?
+          (swap! txn assoc-in [::view :publish?] true)
+          (mdb/do-after-commit #(publish! state (-> @txn ::view :writes))))))))
 
 (defn update-settings-last-updated!
   "Store a new `settings-last-updated` marker, inserting its row if there is none. Then reload the cache for the

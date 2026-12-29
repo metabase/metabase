@@ -320,21 +320,26 @@
               (contains? current-names (@settings-by-deprecated-name (name setting-name))))
             settings)))
 
-;; The actual watch that triggers this is added in [[metabase.settings.models.setting.cache/new-state]], because each app
-;; DB has its own cache
-;;
-;; this isn't really something that needs to be a multimethod, but I'm using it because the logic can't really live in
-;; [[metabase.settings.models.setting.cache]] but the cache has to live here; this is a good enough way to prevent circular
-;; references for now
+(defn- run-change-handlers! [settings old new]
+  (let [[removed added] (data/diff old new)
+        failure         (volatile! nil)]
+    (doseq [k (into (set (keys removed)) (keys added))]
+      (when-let [on-change (get-in settings [(keyword k) :on-change])]
+        (try
+          (on-change (core/get old k) (core/get new k))
+          (catch Throwable e
+            ;; A caller still gets the first exception, but every changed setting gets its handler.
+            (if-let [first-error @failure]
+              (when-not (identical? first-error e)
+                (.addSuppressed ^Throwable first-error e))
+              (vreset! failure e))))))
+    (when-let [e @failure]
+      (throw e))))
+
 (defmethod setting.cache/call-on-change :default
   [old new]
   (when (some? new)
-    (let [rs      @registered-settings
-          [d1 d2] (data/diff old new)]
-      (doseq [changed-setting (into (set (keys d1))
-                                    (set (keys d2)))]
-        (when-let [on-change (get-in rs [(keyword changed-setting) :on-change])]
-          (on-change (core/get old changed-setting) (core/get new changed-setting)))))))
+    (run-change-handlers! @registered-settings old new)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                      get                                                       |

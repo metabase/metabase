@@ -52,9 +52,16 @@
 (defmacro ^:private with-ab [& body]
   `(mt/discard-setting-changes [~'after-commit-a ~'after-commit-b ~'after-commit-n]
      (setting/set-many! {:after-commit-a "old" :after-commit-b "old"})
-     (Thread/sleep 50)
+     (is (await-for 5000 (:handlers (setting.cache/current-state))))
      (reset! changes [])
      ~@body))
+
+(deftest shared-transaction-view-test
+  (with-ab
+    (t2/with-transaction [_conn]
+      (let [a (future (after-commit-a! "one"))
+            b (future (after-commit-b! "two"))]
+        (is (= ["one" "two"] [@a @b] (ab)))))))
 
 (deftest write-after-concurrent-delete-test
   (with-ab
@@ -170,11 +177,13 @@
                                                             (deliver loaded true)
                                                             (deref committed 10000 ::timeout)
                                                             values))]
-                              (setting.cache/restore-cache!)))]
+                              (t2/with-transaction [_conn]
+                                (setting.cache/restore-cache!))))]
           (is (true? (deref loaded 10000 ::timeout)))
           (setting/set-many! {:after-commit-a "second" :after-commit-b "second"})
           (deliver committed true)
-          (deref reload 10000 ::timeout)
+          (is (map? (deref reload 10000 ::timeout)))
+          (is (= "second" (get (setting.cache/cache) "after-commit-a")))
           (is (= ["second" "second"] (ab))))))))
 
 (deftest ldap-save-test

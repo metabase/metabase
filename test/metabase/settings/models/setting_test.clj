@@ -295,6 +295,16 @@
       (testing "after the macro, the setting's initialized value is preserved (not re-initialized)"
         (is (= @value-inside (test-setting-custom-init)))))))
 
+(deftest change-handler-failure-test
+  (let [seen    (atom #{})
+        handler (fn [_ value]
+                  (swap! seen conj value)
+                  (throw (ex-info "handler failed" {})))]
+    (is (thrown-with-msg? Exception #"handler failed"
+                          (#'setting/run-change-handlers! {:a {:on-change handler} :b {:on-change handler}}
+                                                          {} {"a" "one" "b" "two"})))
+    (is (= #{"one" "two"} @seen))))
+
 (deftest init-false-is-stored-test
   (testing "An :init that returns false is stored, so later reads return false without calling it again"
     (setting/set! :test-setting-init-false nil)
