@@ -1118,10 +1118,11 @@
   [query-id]
   (if-let [query (get (shared/current-queries-state) query-id)]
     (entity-result
-     {:type        "conversation-query"
-      :id          query-id
-      :description (or (export-state-query query-id query)
-                       query-withheld-message)})
+     (merge {:type "conversation-query"
+             :id   query-id}
+            (if-let [query-text (export-state-query query-id query)]
+              {:query_text query-text}
+              {:description query-withheld-message})))
     ;; The ids are the agent's own — it minted them in this conversation — so echoing them back is
     ;; not instance content.
     (not-in-conversation! {:id        query-id
@@ -1147,9 +1148,9 @@
                           (or (some-> (get-in chart [:visualization_settings :chart_type]) name)
                               "table")
                           (cond
-                            (nil? query) "\nNo query is attached to this chart."
-                            query-text   (str "\nQuery:\n" query-text)
-                            :else        (str "\n" query-withheld-message)))}))
+                            (nil? query)      ". No query is attached to this chart."
+                            (nil? query-text) (str ". " query-withheld-message)))
+        :query_text  query-text}))
     (fetch-conversation-query chart-id)))
 
 ;; ----- Dispatch -----
