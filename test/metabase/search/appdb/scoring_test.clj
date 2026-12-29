@@ -643,7 +643,8 @@
   ;; Create the index outside the test data transaction. DDL can commit that transaction on H2 and MySQL.
   (search.tu/with-temp-index-table
     (mt/with-temp [:model/User {user-id :id} {}, :model/User {other-id :id} {}]
-      (let [now      (t/offset-date-time)
+      (let [;; The scorer counts from the database's `NOW()`, so date the views by that clock too, not the JVM's.
+            now      (:now (t2/query-one {:select [[[:now] :now]]}))
             view     (fn [user-id model-id model days-ago context]
                        {:user_id   user-id
                         :model_id  model-id
@@ -694,17 +695,10 @@
                                         :from   [[(search.index/active-table) :search_index]]
                                         :where  [:in :search_index.name (mapv :name entities)]}))]
                   (is (= (count entities) (count rows)) "a view in each context must not duplicate a candidate")
-                  (let [scores   (into {} (map (juxt (juxt :model :model_id) #(some-> % :total_score double))) rows)
-                        expected #(score (get-in days-ago [current-user-id %]))
-                        viewed?  (fn [[model :as k]] (and (not= "transform" model) (get-in days-ago [current-user-id k])))
-                        ;; View timestamps come from the JVM clock and `NOW()` from the database, so a time zone gap
-                        ;; between them shifts the score of every view by the same amount. Measure it on one view.
-                        shift    (or (some #(some-> (scores %) (- (expected %))) (filter viewed? (keys scores))) 0.0)]
-                    (is (< (abs shift) (/ 1.0 search.config/stale-time-in-days)) "the clocks differ by less than a day")
-                    (doseq [[k actual] scores
-                            :let [want (cond-> (expected k) (viewed? k) (+ shift))]]
-                      (is (and actual (< (abs (- want actual)) 0.001))
-                          (str k ": expected " want ", got " actual)))))))))))))
+                  (doseq [{:keys [model model_id total_score]} rows
+                          :let [expected (score (get-in days-ago [current-user-id [model model_id]]))]]
+                    (is (and total_score (< (abs (- expected (double total_score))) 0.001))
+                        (str model " " model_id ": expected " expected ", got " total_score))))))))))))
 
 (deftest candidate-window-test
   (with-index-contents
