@@ -154,10 +154,19 @@
               (is (= #{"1" "3"} (matches "updated" false)))
               (is (= #{"2"} (matches "Renamed" false))))
             (testing "A card whose SQL is too large keeps the rest of its text"
-              (search.index/index-docs! :search/updating
-                                        [(assoc (document "4" "enterprise accounts") :native_query text)])
-              (doseq [native? [false true]]
-                (is (= #{"4"} (matches "enterprise accounts" native?)))))
+              ;; PostgreSQL indexes a hyphenated word whole and in parts, so this SQL is over the limit by itself.
+              (let [sql  (->> (for [a letters, b letters, c letters, d letters] (str "q" a b c d))
+                              (partition 2)
+                              (take 40000)
+                              (map #(str/join "-" %))
+                              (str/join " "))
+                    card (assoc (document "4" "enterprise accounts") :native_query sql)]
+                (is (thrown-with-msg? Exception #"too long for tsvector"
+                                      (specialization/batch-upsert! pending [(#'search.index/document->entry card)])))
+                (search.index/index-docs! :search/updating [card])
+                (doseq [native? [false true]]
+                  (is (= #{"4"} (matches "enterprise accounts" native?))))
+                (is (= #{} (matches "qaaaa" true)))))
             (testing "An oversized table keeps its display name and the words of its physical name"
               (search.index/index-docs! :search/updating
                                         [(#'search.ingestion/->document

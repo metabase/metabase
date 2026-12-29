@@ -789,8 +789,7 @@
         (and pending (not (exists? conn pending))) (dissoc :pending)))))
 
 (defn- upsert-entries!
-  "Isolate a PostgreSQL vector overflow by halving the batch. Retry only the offending row with less text.
-  Call this inside a transaction, or a later failure leaves the rows already written."
+  "Isolate a PostgreSQL vector overflow by halving the batch. Retry only the offending row with less text."
   [conn table write-batch! entries]
   ;; PostgreSQL aborts the transaction on failure. Roll back each attempt before retrying on the same connection.
   (let [write! (fn [rows]
@@ -807,8 +806,12 @@
           (throw e))
         (if (next entries)
           (let [[left right] (split-at (quot (count entries) 2) entries)]
-            (upsert-entries! conn table write-batch! left)
-            (upsert-entries! conn table write-batch! right))
+            ;; Without this transaction, a failure in the right half would leave the left half's rows.
+            (t2.conn/do-with-transaction
+             conn {}
+             (fn [_]
+               (upsert-entries! conn table write-batch! left)
+               (upsert-entries! conn table write-batch! right))))
           (let [{:keys [model model_id] :as entry} (first entries)
                 [{:keys [kept text]} & fallbacks]  (::overflow-fallbacks (meta entry))]
             (when-not text
@@ -828,10 +831,7 @@
   [conn table-type table-name refresh-table-name! write-batch! entries]
   (when table-name
     (let [upsert! (fn [t]
-                    ;; The outer transaction keeps the batch all or nothing when it is split.
-                    (t2.conn/do-with-transaction
-                     conn {}
-                     (fn [_] (upsert-entries! conn t write-batch! entries)))
+                    (upsert-entries! conn t write-batch! entries)
                     t)]
       (try
         (upsert! table-name)
