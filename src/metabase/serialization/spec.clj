@@ -63,7 +63,8 @@
 (set! *warn-on-reflection* true)
 
 (defmulti spec
-  "The serialization spec of `model`, or nil when the model is not serialized."
+  "The serialization spec of `model`, or nil when the model is not serialized. Every model has a method, so that
+  leaving one out of exports is explicit."
   {:arglists '([model])}
   identity)
 

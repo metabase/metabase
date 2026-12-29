@@ -2,6 +2,7 @@
   "A legacy favorite of a Card, which no code writes any more."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.serialization.core :as serialization]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -15,3 +16,6 @@
 
 (defmethod app-db-copy/spec :model/CardFavorite [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/CardFavorite [_model]
+  nil)

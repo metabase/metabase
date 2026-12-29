@@ -9,6 +9,7 @@
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.schema :as metabot.schema]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -123,3 +124,6 @@
 (defmethod app-db-copy/spec :model/MetabotConversation [_model]
   {:skip?    false
    :sequence false})
+
+(defmethod serialization/spec :model/MetabotConversation [_model]
+  nil)

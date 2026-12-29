@@ -734,6 +734,9 @@
 (defmethod app-db-copy/spec :model/User [_model]
   {:skip? false})
 
+(defmethod serialization/spec :model/User [_model]
+  nil)
+
 (defmethod change-log/spec :model/User [_model]
   {:track [:email :first_name :last_name :password :password_salt :date_joined :last_login :is_superuser :is_active
            :reset_token :reset_triggered :is_qbnewb :login_attributes :sso_source :locale :is_datasetnewb :settings

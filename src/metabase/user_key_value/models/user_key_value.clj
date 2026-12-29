@@ -36,6 +36,7 @@
    [malli.transform :as mtx]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.sql-errors :as sql-errors]
+   [metabase.serialization.core :as serialization]
    [metabase.user-key-value.db :as user-key-value.db]
    [metabase.user-key-value.models.user-key-value.types :as types]
    [metabase.util.malli :as mu]
@@ -115,3 +116,6 @@
 
 (defmethod app-db-copy/spec :model/UserKeyValue [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/UserKeyValue [_model]
+  nil)

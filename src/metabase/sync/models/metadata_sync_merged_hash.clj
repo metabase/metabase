@@ -4,6 +4,7 @@
   be the sender's."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.serialization.core :as serialization]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -19,3 +20,6 @@
   ;; the Tables keep their ids, so the next metadata copy from the sender sends only what changed
   {:skip?    false
    :sequence false})
+
+(defmethod serialization/spec :model/MetadataSyncMergedHash [_model]
+  nil)

@@ -5,6 +5,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.batch-processing.core :as grouper]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
    [metabase.users.db :as users.db]
    [metabase.util.json :as json]
@@ -111,3 +112,6 @@
 
 (defmethod app-db-copy/spec :model/UserParameterValue [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/UserParameterValue [_model]
+  nil)

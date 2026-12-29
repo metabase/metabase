@@ -10,6 +10,7 @@
    [metabase.permissions.app-db-copy :as permissions.app-db-copy]
    [metabase.permissions.db :as permissions.db]
    [metabase.permissions.schema :as permissions.schema]
+   [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -151,3 +152,6 @@
 (defmethod app-db-copy/spec :model/DataPermissions [_model]
   {:skip?     false
    :transform permissions.app-db-copy/transform-data-permissions})
+
+(defmethod serialization/spec :model/DataPermissions [_model]
+  nil)

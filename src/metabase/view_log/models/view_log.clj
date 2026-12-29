@@ -5,6 +5,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -52,3 +53,6 @@
 
 (defmethod app-db-copy/spec :model/ViewLog [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/ViewLog [_model]
+  nil)

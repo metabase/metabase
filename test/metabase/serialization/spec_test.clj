@@ -42,8 +42,10 @@
 
 (defn- model-specs []
   (for [model (keys (dissoc (methods serialization/spec) :default))
-        :when (isa? model :metabase/model)]
-    [(name model) model (serialization/spec model)]))
+        :when (isa? model :metabase/model)
+        :let  [spec (serialization/spec model)]
+        :when spec]
+    [(name model) model spec]))
 
 (deftest specs-describe-every-column-test
   (mt/with-empty-h2-app-db!

@@ -14,6 +14,7 @@
    [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.config.core :as config]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
    [metabase.store-api.core :as store-api]
    [metabase.task.core :as task]
@@ -328,6 +329,9 @@
 
 (defmethod app-db-copy/spec :model/CloudMigration [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/CloudMigration [_model]
+  nil)
 
 (comment
   ;; are we in read-only-mode ?

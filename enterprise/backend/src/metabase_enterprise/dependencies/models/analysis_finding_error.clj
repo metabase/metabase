@@ -8,6 +8,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.validate :as lib.schema.validate]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -85,3 +86,6 @@
 
 (defmethod app-db-copy/spec :model/AnalysisFindingError [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/AnalysisFindingError [_model]
+  nil)

@@ -5,6 +5,7 @@
    [metabase.comments.db :as comments.db]
    [metabase.comments.schema :as comments.schema]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -80,3 +81,6 @@
 
 (defmethod app-db-copy/spec :model/CommentReaction [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/CommentReaction [_model]
+  nil)

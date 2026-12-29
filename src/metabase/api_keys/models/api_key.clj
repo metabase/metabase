@@ -17,6 +17,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
+   [metabase.serialization.core :as serialization]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -333,6 +334,9 @@
 
 (defmethod app-db-copy/spec :model/ApiKey [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/ApiKey [_model]
+  nil)
 
 (defmethod audit/spec :model/ApiKey [_model]
   {:track          [:name :key_prefix :user_id]

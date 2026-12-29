@@ -2,6 +2,7 @@
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.usage-metadata.db :as usage-metadata.db]
    [metabase.usage-metadata.schema :as usage-metadata.schema]
    [metabase.util.malli :as mu]
@@ -39,3 +40,6 @@
 
 (defmethod app-db-copy/spec :model/SourceSegmentDaily [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/SourceSegmentDaily [_model]
+  nil)

@@ -4,6 +4,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.schema :as mcp.schema]
+   [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -30,3 +31,6 @@
 
 (defmethod app-db-copy/spec :model/McpToolCallLog [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/McpToolCallLog [_model]
+  nil)

@@ -10,6 +10,7 @@
    [metabase.queries.cached-result :as cached-result]
    [metabase.queries.db :as queries.db]
    [metabase.queries.schema :as queries.schema]
+   [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -72,3 +73,6 @@
 
 (defmethod app-db-copy/spec :model/StoredResultUse [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/StoredResultUse [_model]
+  nil)

@@ -11,6 +11,7 @@
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :as premium-features]
+   [metabase.serialization.core :as serialization]
    [metabase.session.db :as session.db]
    [metabase.session.models.session :as models.session]
    [metabase.session.query :as session.query]
@@ -143,3 +144,6 @@
 
 (defmethod app-db-copy/spec :model/PermissionPreviewSession [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/PermissionPreviewSession [_model]
+  nil)

@@ -7,6 +7,7 @@
    [metabase.login-history.schema :as login-history.schema]
    [metabase.login-history.settings :as login-history.settings]
    [metabase.request.core :as request]
+   [metabase.serialization.core :as serialization]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :as i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -97,3 +98,6 @@
 (defmethod app-db-copy/spec :model/LoginHistory [_model]
   {:skip?     false
    :transform login-history.app-db-copy/transform-login-history})
+
+(defmethod serialization/spec :model/LoginHistory [_model]
+  nil)

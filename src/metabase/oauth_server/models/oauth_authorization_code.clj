@@ -5,6 +5,7 @@
    [metabase.models.interface :as mi]
    [metabase.oauth-server.db :as oauth-server.db]
    [metabase.oauth-server.schema :as oauth-server.schema]
+   [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -37,3 +38,6 @@
 
 (defmethod app-db-copy/spec :model/OAuthAuthorizationCode [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/OAuthAuthorizationCode [_model]
+  nil)

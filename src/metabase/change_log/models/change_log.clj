@@ -1,6 +1,7 @@
 (ns metabase.change-log.models.change-log
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.serialization.core :as serialization]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -12,3 +13,6 @@
 
 (defmethod app-db-copy/spec :model/ChangeLog [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/ChangeLog [_model]
+  nil)

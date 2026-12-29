@@ -355,6 +355,9 @@
 (defmethod app-db-copy/spec :model/ChannelTemplate [_model]
   {:skip? false})
 
+(defmethod serialization/spec :model/ChannelTemplate [_model]
+  nil)
+
 (mu/defn webhook-details :- [:sequential :map]
   "The decrypted `details` of each HTTP Channel, also of the inactive ones. A row whose details do not decrypt to a map
   is left out, so one bad row does not stop the read of the others. It does not check the current user."

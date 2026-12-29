@@ -11,6 +11,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
@@ -386,6 +387,9 @@
 
 (defmethod app-db-copy/spec :model/PermissionsGroupMembership [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/PermissionsGroupMembership [_model]
+  nil)
 
 (defmethod change-log/spec :model/PermissionsGroupMembership [_model]
   {:track [:user_id :group_id :is_group_manager]

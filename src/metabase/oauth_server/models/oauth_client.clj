@@ -5,6 +5,7 @@
    [metabase.models.interface :as mi]
    [metabase.oauth-server.db :as oauth-server.db]
    [metabase.oauth-server.schema :as oauth-server.schema]
+   [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -38,3 +39,6 @@
 
 (defmethod app-db-copy/spec :model/OAuthClient [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/OAuthClient [_model]
+  nil)

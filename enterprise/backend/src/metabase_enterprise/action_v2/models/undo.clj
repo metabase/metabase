@@ -4,6 +4,7 @@
    [metabase.actions.core :as actions]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -226,3 +227,6 @@
 
 (defmethod app-db-copy/spec :model/Undo [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/Undo [_model]
+  nil)

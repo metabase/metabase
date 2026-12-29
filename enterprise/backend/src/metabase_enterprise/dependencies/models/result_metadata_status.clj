@@ -6,6 +6,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -73,3 +74,6 @@
 
 (defmethod app-db-copy/spec :model/ResultMetadataStatus [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/ResultMetadataStatus [_model]
+  nil)

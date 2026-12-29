@@ -5,6 +5,7 @@
    [metabase.content-translation.db :as content-translation.db]
    [metabase.content-translation.schema :as content-translation.schema]
    [metabase.premium-features.core :as premium-features]
+   [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
@@ -44,3 +45,6 @@
 
 (defmethod app-db-copy/spec :model/ContentTranslation [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/ContentTranslation [_model]
+  nil)

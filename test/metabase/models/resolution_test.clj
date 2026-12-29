@@ -1,6 +1,5 @@
 (ns metabase.models.resolution-test
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.classloader.core :as classloader]
@@ -68,149 +67,11 @@
       (is (empty? @required)
           "should not call classloader/require (which would blow up on a nil namespace) for unknown models"))))
 
-(def ^:private unserialized-models
-  "The models that serialization does not export, so that leaving one out is a decision."
-  #{:model/AgentApiCallLog
-    :model/AiUsageLog
-    :model/AnalysisFinding
-    :model/AnalysisFindingError
-    :model/AnalysisFindingStatus
-    :model/ApiKey
-    :model/ApiKeyUsageLog
-    :model/ApplicationPermissionsRevision
-    :model/AuditLog
-    :model/AuthIdentity
-    :model/BookmarkOrdering
-    :model/CacheConfig
-    :model/CardBookmark
-    :model/CardFavorite
-    :model/CardLabel
-    :model/ChangeLog
-    :model/ChannelTemplate
-    :model/CloudMigration
-    :model/CollectionBookmark
-    :model/CollectionPermissionGraphRevision
-    :model/Comment
-    :model/CommentReaction
-    :model/ConnectionImpersonation
-    :model/ContentDiagnosticsFinding
-    :model/ContentTranslation
-    :model/DashboardBookmark
-    :model/DashboardFavorite
-    :model/DataComplexityScore
-    :model/DataPermissions
-    :model/DataTestRun
-    :model/DatabaseRouter
-    :model/Dependency
-    :model/DependencyStatus
-    :model/DocumentBookmark
-    :model/EmbeddingSdkReact18Host
-    :model/Exploration
-    :model/ExplorationBlock
-    :model/ExplorationBookmark
-    :model/ExplorationPage
-    :model/ExplorationQuery
-    :model/ExplorationQueryResult
-    :model/ExplorationThread
-    :model/ExplorationThreadTimeline
-    :model/ImpersonationQueryCache
-    :model/LoginHistory
-    :model/McpFeedback
-    :model/McpGroupPermission
-    :model/McpQueryHandle
-    :model/McpSessionLog
-    :model/McpToolCallLog
-    :model/MetabotConversation
-    :model/MetabotFeedback
-    :model/MetabotGroupLimit
-    :model/MetabotInstanceLimit
-    :model/MetabotLlmCall
-    :model/MetabotMessage
-    :model/MetabotPermissions
-    :model/MetabotPromptSnapshot
-    :model/MetabotSourceFeedback
-    :model/MetabotToolCall
-    :model/MetabotUsedTable
-    :model/MetadataSyncHashCache
-    :model/MetadataSyncMergedHash
-    :model/ModelIndex
-    :model/ModelIndexValue
-    :model/ModerationReview
-    :model/Notification
-    :model/NotificationCard
-    :model/NotificationHandler
-    :model/NotificationRecipient
-    :model/NotificationSubscription
-    :model/OAuthAccessToken
-    :model/OAuthAuthorizationCode
-    :model/OAuthClient
-    :model/OAuthClientEvent
-    :model/OAuthRefreshToken
-    :model/ParameterCard
-    :model/PermissionPreviewSession
-    :model/Permissions
-    :model/PermissionsGroup
-    :model/PermissionsGroupMembership
-    :model/PermissionsRevision
-    :model/PersistedInfo
-    :model/PremiumFeaturesCache
-    :model/Pulse
-    :model/PulseCard
-    :model/PulseChannel
-    :model/PulseChannelRecipient
-    :model/Query
-    :model/QueryCache
-    :model/QueryExecution
-    :model/QueryField
-    :model/QueryTable
-    :model/RecentViews
-    :model/RemoteSyncObject
-    :model/RemoteSyncTask
-    :model/RemoteSyncWorktree
-    :model/RemoteSyncWorktreeUser
-    :model/ReplacementRun
-    :model/ResultMetadataStatus
-    :model/Revision
-    :model/Sandbox
-    :model/SearchIndexMetadata
-    :model/Secret
-    :model/SecurityAdvisory
-    :model/SemanticSearchTokenTracking
-    :model/Session
-    :model/SourceDimensionDaily
-    :model/SourceDimensionProfileDaily
-    :model/SourceMetricDaily
-    :model/SourceSegmentCompositeDaily
-    :model/SourceSegmentDaily
-    :model/SqlParsingShadowDifference
-    :model/SsoRelayState
-    :model/StoredResult
-    :model/StoredResultUse
-    :model/SupportAccessGrantLog
-    :model/TableRemapping
-    :model/TaskHistory
-    :model/TaskRun
-    :model/Tenant
-    :model/TestSuiteRun
-    :model/TransformDagRun
-    :model/TransformJobRun
-    :model/TransformRun
-    :model/TransformRunCancelation
-    :model/Undo
-    :model/User
-    :model/UserKeyValue
-    :model/UserParameterValue
-    :model/ViewLog
-    :model/Workspace
-    :model/WorkspaceDatabase})
-
-(deftest every-model-is-serialized-or-not-by-choice-test
+(deftest every-model-has-a-serialization-spec-test
   (load-every-metabase-namespace)
-  (let [models     (into (sorted-set) (filter #(isa? % :metabase/model)) (keys models.resolution/model->namespace))
-        serialized (into (sorted-set) (filter models) (keys (methods serialization/spec)))]
-    (testing "a model without a serialization spec is listed as unserialized: give a new model a spec or list it"
-      (is (= #{} (set/difference models serialized unserialized-models))))
-    (testing "a model with a serialization spec is not listed as unserialized"
-      (is (= #{} (set/intersection serialized unserialized-models))))
-    (testing "every listed model exists"
-      (is (= #{} (set/difference unserialized-models (set (keys models.resolution/model->namespace))))))))
+  (testing "every model says whether it is exported"
+    (doseq [model (descendants :metabase/model)
+            :when (= (namespace model) "model")]
+      (testing model
+        (is (contains? (methods serialization/spec) model)
+            (format "%s should define %s, returning nil if it is not exported" model `serialization/spec))))))

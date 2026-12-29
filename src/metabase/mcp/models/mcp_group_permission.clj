@@ -11,6 +11,7 @@
    [metabase.metabot.usage-controls :as usage-controls]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -101,3 +102,6 @@
 
 (defmethod app-db-copy/spec :model/McpGroupPermission [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/McpGroupPermission [_model]
+  nil)

@@ -2,6 +2,7 @@
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.transforms.coordinated-run :as coordinated-run]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.models.util :as transforms.models.u]
@@ -97,3 +98,6 @@
 
 (defmethod app-db-copy/spec :model/TransformJobRun [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/TransformJobRun [_model]
+  nil)

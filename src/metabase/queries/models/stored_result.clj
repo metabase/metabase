@@ -13,6 +13,7 @@
    [metabase.queries.db :as queries.db]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-permissions.core :as query-perms]
+   [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -47,3 +48,6 @@
 
 (defmethod app-db-copy/spec :model/StoredResult [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/StoredResult [_model]
+  nil)

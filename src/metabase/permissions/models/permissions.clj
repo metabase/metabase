@@ -169,6 +169,7 @@
    [metabase.permissions.schema :as permissions.schema]
    [metabase.permissions.util :as perms.u]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -650,3 +651,6 @@
 
 (defmethod app-db-copy/spec :model/Permissions [_model]
   {:skip? false})
+
+(defmethod serialization/spec :model/Permissions [_model]
+  nil)

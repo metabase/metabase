@@ -190,6 +190,7 @@
            events
            lib.schema
            models
+           serialization
            util
            util.config}
    :model-imports #{:model/Card
@@ -347,6 +348,7 @@
            models
            permissions
            premium-features
+           serialization
            users
            util}
    :model-exports #{:model/ApiKey}
@@ -424,6 +426,7 @@
            models
            premium-features
            queries
+           serialization
            settings
            task
            task.history
@@ -478,6 +481,7 @@
            models
            premium-features
            queries
+           serialization
            util
            warehouses.schema}
    :model-exports #{:model/ViewLog}
@@ -516,6 +520,7 @@
            lib.schema
            permissions
            queries
+           serialization
            util}
    :model-exports #{:model/CardBookmark
                     :model/CollectionBookmark
@@ -558,6 +563,7 @@
            permissions
            premium-features
            request
+           serialization
            settings
            util
            util.config
@@ -577,6 +583,7 @@
            events
            global-system
            premium-features
+           serialization
            task
            util
            util.config}}
@@ -670,6 +677,7 @@
            lib.schema
            premium-features
            request
+           serialization
            util}}
 
   cloud-migration
@@ -682,6 +690,7 @@
            core.cmd
            models
            premium-features
+           serialization
            settings
            store-api
            task
@@ -801,6 +810,7 @@
            models
            permissions
            request
+           serialization
            users
            util}
    :model-exports #{:model/Comment}
@@ -815,7 +825,10 @@
   content-translation
   {:team "UX West"
    :api  #{metabase.content-translation.init metabase.content-translation.models}
-   :uses #{app-db premium-features util}}
+   :uses #{app-db
+           premium-features
+           serialization
+           util}}
 
   content-verification
   {:team "UX West"
@@ -829,6 +842,7 @@
            lib.schema
            models
            permissions
+           serialization
            users.schema
            util}
    :model-exports #{:model/ModerationReview}
@@ -1269,6 +1283,7 @@
            request
            revisions
            search
+           serialization
            settings
            task
            task.history
@@ -1402,6 +1417,7 @@
            models
            query-processor
            search
+           serialization
            sync
            task
            util}
@@ -1643,6 +1659,7 @@
            request
            search
            segments.schema
+           serialization
            server
            session
            settings
@@ -1686,6 +1703,7 @@
            models
            premium-features
            request
+           serialization
            server
            settings
            sso.auth-identity
@@ -1978,6 +1996,7 @@
            queries
            query-processor
            request
+           serialization
            settings
            system
            task
@@ -2074,6 +2093,7 @@
            queries
            query-processor
            request
+           serialization
            session
            settings
            sso
@@ -2179,6 +2199,7 @@
            lib.schema
            models
            premium-features
+           serialization
            settings
            util
            util.config
@@ -2233,6 +2254,7 @@
            app-db
            events
            global-system
+           serialization
            settings
            task
            tracing
@@ -2345,6 +2367,7 @@
            premium-features
            query-processor
            request
+           serialization
            task
            task.history
            tracing
@@ -2712,6 +2735,7 @@
            queries
            query-permissions
            revisions.schema
+           serialization
            util
            util.config}
    :model-exports #{:model/Revision}
@@ -2803,6 +2827,7 @@
            queue-listener
            request
            revisions
+           serialization
            settings
            startup
            task
@@ -2998,6 +3023,7 @@
            lib.schema
            premium-features
            request
+           serialization
            settings
            sso
            sso.auth-identity
@@ -3022,6 +3048,7 @@
            channel
            lib.schema
            request
+           serialization
            session
            settings
            util}
@@ -3093,6 +3120,7 @@
            lib
            lib.metadata
            lib.schema
+           serialization
            settings
            sql-tools.parsing
            util}
@@ -3143,6 +3171,7 @@
            premium-features
            request
            request.schema
+           serialization
            session
            session.login-history
            settings
@@ -3200,6 +3229,7 @@
            models
            premium-features
            query-processor
+           serialization
            settings
            sync.analyze
            task
@@ -3264,6 +3294,7 @@
            query-processor
            request
            run-tracking
+           serialization
            task
            tracing
            util
@@ -3582,6 +3613,7 @@
            lib.be
            lib.schema
            models
+           serialization
            settings
            task
            util}}
@@ -3594,6 +3626,7 @@
            api-scope
            app-db
            lib.schema
+           serialization
            util
            util.config}}
 
@@ -3902,6 +3935,7 @@
            lib.schema
            models
            premium-features
+           serialization
            system
            util}}
 
@@ -3967,6 +4001,7 @@
            models
            query-processor
            queue-listener
+           serialization
            sync
            util}
    :model-imports #{:model/Database
@@ -4226,6 +4261,7 @@
            premium-features
            queries
            request
+           serialization
            settings
            task
            task.history
@@ -4434,6 +4470,7 @@
            permissions
            premium-features
            query-processor
+           serialization
            settings
            sync
            util
@@ -4520,6 +4557,7 @@
            models
            queries
            replacement
+           serialization
            task
            transforms
            transforms.schema
@@ -4621,6 +4659,7 @@
                      models
                      permissions
                      premium-features
+                     serialization
                      settings
                      task
                      tracing
@@ -4671,6 +4710,7 @@
            models
            premium-features
            search.embeddings
+           serialization
            settings
            startup
            task
@@ -4829,6 +4869,7 @@
            models
            premium-features
            query-processor
+           serialization
            settings
            task
            util
@@ -4863,6 +4904,7 @@
            queries
            query-processor
            request
+           serialization
            users
            users.schema
            users.tenants
@@ -5012,6 +5054,7 @@
            request
            search
            search.embeddings
+           serialization
            settings
            task
            tracing
@@ -5042,6 +5085,7 @@
            permissions
            premium-features
            security-center
+           serialization
            session
            settings
            system
@@ -5101,6 +5145,7 @@
            embedding
            premium-features
            request
+           serialization
            server
            session
            settings
@@ -5164,6 +5209,7 @@
            lib.schema
            models
            request
+           serialization
            session
            settings
            sso.auth-identity
@@ -5188,6 +5234,7 @@
            permissions
            premium-features
            request
+           serialization
            settings
            sso.auth-identity
            users
@@ -5301,6 +5348,7 @@
            query-processor
            request
            sample-data
+           serialization
            settings
            sql-tools
            transforms

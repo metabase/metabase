@@ -1,6 +1,7 @@
 (ns metabase.queries.models.query-table
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.serialization.core :as serialization]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -14,3 +15,6 @@
 
 (defmethod app-db-copy/spec :model/QueryTable [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/QueryTable [_model]
+  nil)

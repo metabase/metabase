@@ -13,6 +13,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
+   [metabase.serialization.core :as serialization]
    [metabase.task-history.db :as task-history.db]
    [metabase.task-history.models.task-run :as task-run]
    [metabase.task-history.schema :as task-history.schema]
@@ -282,3 +283,6 @@
 
 (defmethod app-db-copy/spec :model/TaskHistory [_model]
   {:skip? true})
+
+(defmethod serialization/spec :model/TaskHistory [_model]
+  nil)
