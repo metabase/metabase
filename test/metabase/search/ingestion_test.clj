@@ -19,6 +19,7 @@
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.queue :as queue]
    [metabase.warehouse-schema.models.table :as table]
@@ -700,32 +701,40 @@
         (finally
           (t2/delete! :model/ModelIndex :id mi-id))))))
 
-(defn- do-with-competing-write
+(defn- do-with-competing-write!
   "Call `thunk`, running `competing!` on another thread, as another node would, between the first read and write of the
-  `search-model` document with `id`. Return whether it ran."
+  `search-model` document with `id`. Return what `competing!` returned, once that first write has landed after it."
   [search-model id competing! thunk]
   (let [upsert! specialization/batch-upsert!
-        ran?    (atom false)]
+        ran?    (atom false)
+        landed? (atom false)
+        result  (promise)]
     (with-redefs [specialization/batch-upsert!
                   (fn [& args]
-                    (when (and (some #(= [search-model (str id)] [(:model %) (str (:model_id %))]) (last args))
-                               (compare-and-set! ran? false true))
-                      ;; A plain thread shares neither this one's connection nor its transaction.
-                      (let [error (promise)]
-                        (.start (Thread. ^Runnable (fn [] (deliver error (try (competing!) nil (catch Throwable e e))))))
-                        (when-some [e (deref error 20000 (ex-info "The competing write timed out" {}))]
-                          (throw e))))
-                    (apply upsert! args))]
+                    (if (and (some #(= [search-model (str id)] [(:model %) (str (:model_id %))]) (last args))
+                             (compare-and-set! ran? false true))
+                      ;; A plain thread shares neither this one's connection nor its transaction. A failure is
+                      ;; rethrown below, since the engine would catch it here and skip the batch.
+                      (do (.start (Thread. ^Runnable (fn []
+                                                       (deliver result (try (competing!) (catch Throwable e e))))))
+                          (deref result 20000 nil)
+                          (u/prog1 (apply upsert! args)
+                            (reset! landed? true)))
+                      (apply upsert! args)))]
       (thunk))
-    @ran?))
+    (let [value (deref result 0 (ex-info "The competing write did not finish" {}))]
+      (when (instance? Throwable value)
+        (throw value))
+      (is (true? @landed?))
+      value)))
 
 (deftest ^:synchronized stale-write-is-repeated-test
   (search.index/ensure-ready!)
   (search.tu/with-sync-search-indexing
     (let [reindex!     (fn [id] (search.ingestion/bulk-ingest! [["collection" [:= :this.id id]]]))
           indexed-name (fn [id] (t2/select-one-fn :name (search.index/active-table) :model "collection" :model_id (str id)))]
-      (doseq [[change write! expected] [["renames" #(t2/update! :model/Collection % {:name "Newer name"}) "Newer name"]
-                                        ["deletes" #(t2/delete! :model/Collection %) nil]]]
+      (doseq [[change write! expected] [["renames" #(t2/update! :model/Collection :id % {:name "Newer name"}) "Newer name"]
+                                        ["deletes" #(t2/delete! :model/Collection :id %) nil]]]
         (testing (str "when another node " change " a collection and indexes that before this node's write lands")
           ;; Committed, unlike the rows of `mt/with-temp`, so that the other thread sees it.
           (let [id (t2/insert-returning-pk! :model/Collection (assoc (mt/with-temp-defaults :model/Collection)
@@ -733,12 +742,13 @@
             (try
               (reindex! id)
               (is (= "Older name" (indexed-name id)))
-              (is (true? (do-with-competing-write "collection" id
-                                                  (fn []
-                                                    (write! id)
-                                                    (reindex! id)
-                                                    (is (= expected (indexed-name id))))
-                                                  #(reindex! id))))
+              (is (= expected
+                     (do-with-competing-write! "collection" id
+                                               (fn []
+                                                 (write! id)
+                                                 (reindex! id)
+                                                 (indexed-name id))
+                                               #(reindex! id))))
               (is (= expected (indexed-name id)))
               (finally
                 (t2/delete! :model/Collection :id id)))))))))

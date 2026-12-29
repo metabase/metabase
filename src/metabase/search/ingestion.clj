@@ -1,5 +1,7 @@
 (ns metabase.search.ingestion
   (:require
+   [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [clojure.set :as set]
    [clojure.string :as str]
    [medley.core :as m]
@@ -624,12 +626,17 @@
   (let [k [model (str id)]]
     (assoc versions k (if (= version (get versions k version)) version ::mixed))))
 
+(defn- row-version
+  "A digest of the values of `row`. A Clojure hash is too short to rule out that two different rows share one."
+  [row]
+  (codecs/bytes->hex (buddy-hash/sha1 (json/encode (into (sorted-map) row)))))
+
 (defn- noting-versions
   "A transducer on rows that notes the version of each in the volatile `versions`."
   [versions]
   (map (fn [row]
          (let [row (t2.realize/realize row)]
-           (vswap! versions note-version (:model row) (:id row) (hash (into {} row)))
+           (vswap! versions note-version (:model row) (:id row) (row-version row))
            row))))
 
 (defn- current-versions
@@ -692,12 +699,14 @@
             (recur (reduce-kv (fn [acc search-model {:keys [gone alive]}]
                                 (when (seq gone)
                                   (apply-tombstones! [(tombstone search-model gone)]))
-                                (cond-> (into acc (map (fn [id] [[search-model id] nil])) gone)
-                                  (seq alive)
-                                  (into (write-documents!
-                                         [[search-model (doc-id-selector search-model
-                                                                         (map #(or (parse-long %) %) alive))]]
-                                         keep?))))
+                                (into acc
+                                      (concat (map (fn [id] [[search-model id] nil]) gone)
+                                              (mapcat (fn [ids]
+                                                        (write-documents!
+                                                         [[search-model (doc-id-selector search-model ids)]]
+                                                         keep?))
+                                                      (partition-all recheck-batch-size
+                                                                     (map #(or (parse-long %) %) alive))))))
                               {}
                               stale)
                    (dec remaining))))))))
@@ -733,17 +742,19 @@
   ;; A failing check or re-index then costs no tombstone already known, so it leaves survivors stale rather than
   ;; deleted documents searchable.
   ;; The gone and alive ids never overlap, so the order matters for nothing else.
-  (let [survivors (into []
-                        (keep (fn [chunk]
-                                ;; Nil is unreachable while a chunk stays under [[max-enumerated-documents]], but
-                                ;; reading it as "none survived" would purge live documents.
-                                (when-some [alive (existing-doc-ids search-model chunk)]
-                                  (when-let [gone (not-empty (set/difference (set chunk) alive))]
-                                    (apply-tombstones! [(tombstone search-model gone)])
-                                    (recheck! (into {} (map (fn [id] [[search-model (str id)] nil])) gone)))
-                                  alive)))
-                        (partition-all reconcile-batch-size ids))]
-    (doseq [alive survivors
+  (let [checked (into []
+                      (keep (fn [chunk]
+                              ;; Nil is unreachable while a chunk stays under [[max-enumerated-documents]], but
+                              ;; reading it as "none survived" would purge live documents.
+                              (when-some [alive (existing-doc-ids search-model chunk)]
+                                (let [gone (set/difference (set chunk) alive)]
+                                  (when (seq gone)
+                                    (apply-tombstones! [(tombstone search-model gone)]))
+                                  {:alive alive, :gone gone}))))
+                      (partition-all reconcile-batch-size ids))]
+    (recheck! (into {} (for [{:keys [gone]} checked, id gone]
+                         [[search-model (str id)] nil])))
+    (doseq [{:keys [alive]} checked
             :when (seq alive)]
       (ingest-updates! [[search-model (doc-id-selector search-model alive)]]))))
 
