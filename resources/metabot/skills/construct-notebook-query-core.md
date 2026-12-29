@@ -128,7 +128,7 @@ Shape rules:
 - **`source-card` columns are referenced by output name** (string in slot 3), not portable FK.
 
 Editing an existing query (the user asks to change, add, or remove part of the question they're viewing):
-- Start from the query shown in context and change only what the user asked for. Copy every other clause unchanged, including filters, breakouts, aggregations, and their order.
+- Start from the query that the latest context shows. When it names the query by ID instead, use that query's text from the earlier tool result or message that holds it. Change only what the user asked for. Copy every other clause unchanged, including filters, breakouts, aggregations, and their order.
 - Keep each existing filter as its own `filters:` entry. To change one filter, replace just that entry. Never merge it with another filter into an `and`. The notebook shows a combined filter as one custom expression, so the user sees their untouched filters rewritten.
 
 Anti-hallucination:
