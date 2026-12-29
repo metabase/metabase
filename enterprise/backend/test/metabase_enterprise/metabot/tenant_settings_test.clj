@@ -40,14 +40,15 @@
                                                              (connection "mini" nil)
                                                              (connection "eu" {:mini-model "claude-haiku-4-5"})
                                                              (connection "asia" nil)]
-                                       llm-metabot-provider "main/claude-sonnet-4-6"
-                                       llm-mini-model       "mini/claude-haiku-4-5"]
-      (mt/with-temp [:model/Tenant                {tenant-id :id} {}
-                     :model/User                  {user-id :id}   {:tenant_id tenant-id}
-                     :model/MetabotTenantSettings _               (assoc settings :tenant_id tenant-id)]
-        (ee.tenant-settings/clear-tenant-settings-cache!)
-        (mt/with-current-user user-id
-          (thunk))))))
+                                       llm-metabot-provider "main/claude-sonnet-4-6"]
+      ;; raw, because the getter never returns nil, so restoring its value would store a mini model
+      (mt/with-temporary-raw-setting-values [llm-mini-model "mini/claude-haiku-4-5"]
+        (mt/with-temp [:model/Tenant                {tenant-id :id} {}
+                       :model/User                  {user-id :id}   {:tenant_id tenant-id}
+                       :model/MetabotTenantSettings _               (assoc settings :tenant_id tenant-id)]
+          (ee.tenant-settings/clear-tenant-settings-cache!)
+          (mt/with-current-user user-id
+            (thunk)))))))
 
 (defmacro ^:private with-tenant-user!
   [settings & body]
