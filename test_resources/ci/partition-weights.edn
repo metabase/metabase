@@ -163,21 +163,21 @@
  metabase.cmd.ai-provider-dox-test 92
  metabase.cmd.command-dox-test 40
  metabase.cmd.config-file-gen-test 2702
- metabase.cmd.copy-test 76500
+ metabase.cmd.copy-test 8000
  metabase.cmd.copy.h2-test 4
  metabase.cmd.core-test 61
  metabase.cmd.driver-feature-dox-test 34
- metabase.cmd.dump-to-h2-test 115200
- metabase.cmd.enable-encryption-test 20393
+ metabase.cmd.dump-to-h2-test 25000
+ metabase.cmd.enable-encryption-test 6000
  metabase.cmd.endpoint-dox-test 81913
  metabase.cmd.env-var-dox-test 24
- metabase.cmd.load-and-dump-test 32908
- metabase.cmd.load-from-h2-test 287800
+ metabase.cmd.load-and-dump-test 12000
+ metabase.cmd.load-from-h2-test 165000
  metabase.cmd.markdown-test 20
  metabase.cmd.mcp-tools-dox-test 117
  metabase.cmd.remove-encryption-test 5312
  metabase.cmd.reset-password-test 195
- metabase.cmd.rotate-encryption-key-test 27671
+ metabase.cmd.rotate-encryption-key-test 10000
  metabase.collection-items.core-test 1744
  metabase.collection-items.spec-test 2
  metabase.collections-rest.api-test 25324
@@ -1050,7 +1050,7 @@
  metabase.settings.models.setting.cache-test 6615
  metabase.settings.models.setting.multi-setting-test 200
  metabase.setup-rest.api-test 6326
- metabase.setup.core-test 64000
+ metabase.setup.core-test 28000
  metabase.slackbot.api-test 12094
  metabase.slackbot.channel-test 216
  metabase.slackbot.client-test 14
@@ -1209,7 +1209,7 @@
  metabase.transforms.models.transform-run-test 370
  metabase.transforms.models.transform-schedule-test 200
  metabase.transforms.models.transform-tag-test 484
- metabase.transforms.models.transform-test 32950
+ metabase.transforms.models.transform-test 4700
  metabase.transforms.notification-test 200
  metabase.transforms.replacement-test 238
  metabase.transforms.revision-test 200
