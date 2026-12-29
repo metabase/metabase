@@ -311,7 +311,7 @@ jobs:
           CYPRESS_VIDEO: ${{ env.specs && 'true' || 'false' }}
           CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
           CRAC: ${{ steps.crac.outputs.on }}
-          CRAC_RESET_ROUNDS: 5
+          CRAC_RESET_ROUNDS: 10
         shell: bash
         run: |
           echo "Running tests with specs: $SPEC_PATH"
@@ -352,11 +352,11 @@ jobs:
 
       # The quarantine gate sees only failed tests, and there may be none.
       - name: Fail if the specs did not all run
-        if: ${{ !cancelled() && steps.split-e2e.outputs.incomplete == 'true' }}
+        if: ${{ !cancelled() && steps.crac.outputs.on == 'true' && steps.split-e2e.outputs.incomplete != 'false' }}
         run: |
           echo "What the kernel said about memory:"
           sudo dmesg | grep -iE 'out of memory|oom|killed process' || echo "Nothing"
-          echo "::error::Metabase could not be saved, restored, or kept running, so not all specs ran. See the step that ran them."
+          echo "::error::The specs did not all run against a restored Metabase. See the step that runs them."
           exit 1
 
       - name: Rewrite JUnit hook failures

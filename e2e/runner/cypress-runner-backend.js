@@ -42,11 +42,11 @@ function spawnForCheckpoint(jarPath, dir) {
       "bash",
       "java",
       `-XX:CRaCCheckpointTo=${path.join(dir, "image")}`,
-      // The default for a runner with 16 GB, which today's jobs use. An image cannot be restored with another size.
+      // The default for a runner with 16 GB, which the other shards use.
       "-Xmx4g",
       "--add-opens",
       "java.desktop/sun.font=ALL-UNNAMED",
-      // the uberjar's manifest has this one, but only `-jar` reads it
+      // from the uberjar's manifest, which only `-jar` reads
       "--add-opens",
       "java.base/java.nio=ALL-UNNAMED",
       "-cp",

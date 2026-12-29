@@ -11,7 +11,7 @@
 
     METABASE_CRAC_COPY='{:number 1, :resume {:web-server {:port 3001}}}' java -XX:CRaCRestoreFrom=<image>
 
-  where `:number` differs for each copy, and `:resume` is what [[metabase.core.core/resume!]] takes.
+  where `:number`, from 1 to 16, differs for each copy that runs at the same time, and `:resume` is what [[metabase.core.core/resume!]] takes.
   Standard output is the copy's own. If the original process logs to files, as tests do, `:log-dir` is where the copy
   has files of the same names.
   An image holds the whole memory of the process, secrets included, so keep it private and delete it after use."
@@ -46,10 +46,18 @@
   (.flush System/out)
   (.halt (Runtime/getRuntime) 1))
 
+(def ^:private max-copy-number
+  "Each copy's work before it resumes grows with its number."
+  16)
+
 (defn- diverge-random-state!
   "Every copy starts with the same state in every random number generator but `SecureRandom`.
-  Draw from the shared ones a count of numbers that differs for each copy `number`, so that copies go on differently."
+  Draw from the shared ones a count of numbers that differs for each copy `number`, so that copies go on differently.
+  The counts are far apart, because copies a few draws apart soon repeat each other's numbers. A copy that takes the
+  number of one that has exited repeats that one's numbers."
   [number]
+  (when-not (<= 1 number max-copy-number)
+    (throw (ex-info (str "The :number of a copy must be from 1 to " max-copy-number) {:number number})))
   (let [two-items      (ArrayList. ^Collection (vector 0 1))
         ;; what tests draw from, when this process has loaded it
         test-generator (some-> (find-ns 'metabase.test.util.random) (ns-resolve '*generator*) deref)]

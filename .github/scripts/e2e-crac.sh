@@ -9,8 +9,8 @@
 #   e2e-crac.sh clean           Stops every process and deletes the image, if `run` did not get to it.
 #
 # In CI, start `run` with `exec`: a cancelled job signals only the step's first process.
-# If anything but the specs fails, `run` sets the step output `incomplete` to true, and the job must then fail even if
-# no test did.
+# `run` sets the step output `incomplete` to false once the specs have finished, whether they passed or not. With any
+# other value, or none, the job must fail even if no test did.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -20,29 +20,34 @@ host="http://localhost:$port"
 sample_database=plugins/sample-database.db.mv.db
 
 # Images hold the memory of a process, secrets included, so the directory is private, and no step uploads or caches it.
-# Every process that this script starts has its name in the environment, which `stop_everything` looks for.
+# The original, the copies, and the specs have its name in the environment, for `our_processes`.
 dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/crac-e2e"
 image="$dir/image"
+check_snapshot=crac_check # the name of a snapshot that this script saves
 
 checkpoint_limit="${CRAC_CHECKPOINT_LIMIT:-240}" # seconds; a suspend gives each kind of running work a minute
 restore_limit="${CRAC_RESTORE_LIMIT:-60}"        # seconds
-specs_limit="${CRAC_SPECS_LIMIT:-30m}"           # less than the job's timeout, which would skip the uploads
-reset_rounds="${CRAC_RESET_ROUNDS:-0}"           # how often to measure each kind of reset
+specs_limit="${CRAC_SPECS_LIMIT:-25m}"           # with the job's setup, less than its timeout, which would skip the uploads
+reset_rounds="${CRAC_RESET_ROUNDS:-0}"           # how often to time a reload and a replacement; 0 checks no reset at all
 
 original=""
 copy=""
 copies=0
-incomplete=""
+specs_status="" # empty until the specs have finished
+failed=""
 measurements=""
 
 fail() {
+  failed=true
   echo "::error::CRaC: $1"
   exit 1
 }
 
+# In steps of 10 ms. The wall clock of a runner can jump, even back.
 now_ms() {
-  local now="$EPOCHREALTIME"
-  echo $((${now/[.,]/} / 1000))
+  local uptime
+  read -r uptime _ </proc/uptime
+  echo $((10#${uptime/./} * 10))
 }
 
 report() {
@@ -50,8 +55,8 @@ report() {
   echo "[e2e-crac] $1"
 }
 
-# The processes whose environment names the directory, the copy, whose environment does not show, and all their descendants,
-# since Chrome overwrites its environment.
+# The processes whose environment names the directory, the copy, and the descendants of all these. A restored copy shows
+# no environment, and Chrome overwrites its own.
 our_processes() {
   local environment pid
   {
@@ -103,7 +108,7 @@ stop_everything() {
 
 show_logs() {
   local log
-  for log in "$dir"/*.log; do
+  for log in "$dir/original.log" "$dir/copy-$copies.log" "$dir/measured-logs/test.log"; do
     [[ -s "$log" ]] || continue
     echo "::group::The end of $(basename "$log")"
     tail -n 200 "$log"
@@ -112,21 +117,24 @@ show_logs() {
 }
 
 finish() {
-  local status=$?
+  local status="${specs_status:-$?}" incomplete=true
   # Nothing below may keep the image from being deleted: not an error, and not a second signal.
   set +e
   trap - EXIT
   trap '' INT TERM HUP
-  if [[ -n "$incomplete" ]]; then
-    echo "incomplete=true" >>"${GITHUB_OUTPUT:-/dev/null}"
+  if [[ -n "$failed" || -z "$specs_status" ]]; then
     show_logs
     free -m
     df -h "$dir"
   fi
-  if ! stop_everything; then
-    echo "incomplete=true" >>"${GITHUB_OUTPUT:-/dev/null}"
+  rm -f "e2e/snapshots/$check_snapshot.sql"
+  # Hides the same message as in `stop_copy`.
+  if stop_everything 2>/dev/null; then
+    [[ -z "$specs_status" ]] || incomplete=false
+  else
     [[ $status != 0 ]] || status=1
   fi
+  echo "incomplete=$incomplete" >>"${GITHUB_OUTPUT:-/dev/null}"
   if [[ -n "$measurements" ]]; then
     printf '### Metabase restored from an image\n\n%s\n' "$measurements" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
   fi
@@ -137,11 +145,11 @@ healthy() {
   [[ "$(curl -s --max-time 2 "$host/api/health")" == *'"ok"'* ]]
 }
 
-# Restores a copy that logs to <directory>/test.log.
+# Restores a copy that logs to <directory>/test.log. Its `:number` is always 1, since only one runs at a time.
 restore_copy() {
   local log_dir="$1" number=$((++copies)) deadline=$((SECONDS + restore_limit))
   METABASE_CRAC_DIR="$dir" \
-    METABASE_CRAC_COPY="{:number $number, :log-dir \"$log_dir\", :resume {:web-server {:port $port}}}" \
+    METABASE_CRAC_COPY="{:number 1, :log-dir \"$log_dir\", :resume {:web-server {:port $port}}}" \
     "$java" "-XX:CRaCRestoreFrom=$image" >"$dir/copy-$number.log" 2>&1 </dev/null &
   copy=$!
   echo "$copy" >"$dir/copy.pid"
@@ -152,7 +160,6 @@ restore_copy() {
   done
 }
 
-# What `restore()` in the specs does.
 reset_to() {
   curl -s -o /dev/null --max-time 60 -X POST "$host/api/testing/reset-throttlers"
   curl -sSf -o /dev/null --max-time 60 -X POST "$host/api/testing/restore/$1"
@@ -169,7 +176,7 @@ make_image() {
     ((SECONDS < deadline)) || fail "Metabase made no image within $checkpoint_limit seconds"
     sleep 0.05
   done
-  # JVMs that made an image are killed. A kill for lack of memory looks the same, but leaves an image that is not whole.
+  # A JVM that made an image is killed. A kill for lack of memory can look the same. The restore then fails.
   [[ "$(cat "$dir/exit-code")" == 137 && -e "$image" ]] || fail "Metabase made no image"
   report "Suspend and checkpoint: $(($(now_ms) - started)) ms. Image: $(du -sm "$image" | cut -f1) MB."
   mv logs/test.log logs/before-checkpoint.log
@@ -186,14 +193,18 @@ make_image() {
 stop_copy() {
   local deadline=$((SECONDS + 30))
   kill -KILL "$copy"
-  while is_running "$copy"; do
-    ((SECONDS < deadline)) || fail "The copy did not exit within 30 seconds"
-    sleep 0.005
-  done
+  # Bash writes there that the copy was killed, as it does for lack of memory.
+  {
+    while is_running "$copy"; do
+      ((SECONDS < deadline)) || fail "The copy did not exit within 30 seconds"
+      sleep 0.005
+    done
+    wait "$copy" || true
+  } 2>/dev/null
   rm "$dir/copy.pid"
 }
 
-# Sets `specs_status`, and what the specs used.
+# Sets `specs_status`, `copy_peak_mb`, and `least_available_mb`.
 run_specs() {
   local specs status=0 mb
   copy_peak_mb=0
@@ -213,15 +224,13 @@ run_specs() {
     sleep 1 &
     wait $!
   done
-  specs_status=0
-  wait "$specs" || specs_status=$?
-  if [[ $specs_status == 124 || $specs_status == 137 ]]; then
+  status=0
+  wait "$specs" || status=$?
+  if [[ $status == 124 || $status == 137 ]]; then
     fail "The specs did not finish within $specs_limit, or were killed"
   fi
+  specs_status="$status"
 }
-
-# shellcheck disable=SC2034 # used through namerefs, here and in the functions below
-reloads=() replacements=() stops=() reloaded_uses=() replaced_uses=() kinds=() warm_reloads=()
 
 # Runs a command, and adds its time in ms to the array of the given name.
 time_into() {
@@ -232,6 +241,12 @@ time_into() {
   times+=($(($(now_ms) - started)))
 }
 
+table_header() {
+  report ""
+  report "| $1 | Median (ms) | Longest (ms) | Each (ms) |"
+  report "|---|---|---|---|"
+}
+
 row() {
   local -n values="$2"
   local sorted
@@ -239,65 +254,108 @@ row() {
   report "| $1 | ${sorted[${#sorted[@]} / 2]} | ${sorted[-1]} | $(printf '%s, ' "${values[@]}" | sed 's/, $//') |"
 }
 
-# The first thing that specs do after a reset, and a query on the sample database.
-log_in_and_query() {
-  local session
-  session="$(curl -sSf --max-time 60 "$host/api/session" -H 'Content-Type: application/json' \
-    -d '{"username": "admin@metabase.test", "password": "12341234"}' | sed -E 's/.*"id":"([^"]+)".*/\1/')"
-  curl -sSf -o /dev/null --max-time 60 "$host/api/dataset" -H 'Content-Type: application/json' \
-    -H "X-Metabase-Session: $session" \
-    -d '{"database": 1, "type": "native", "native": {"query": "SELECT count(*) FROM orders"}}'
+admin_request() {
+  curl -sSf --max-time 60 -H "X-Metabase-Session: $admin_session" -H 'Content-Type: application/json' "$@"
 }
 
-table_header() {
-  report ""
-  report "| $1 | Median (ms) | Longest (ms) | Each (ms) |"
-  report "|---|---|---|---|"
+# As specs do, uses a session that is in the snapshot.
+query_sample_database() {
+  [[ "$(admin_request "$host/api/dataset" \
+    -d '{"database": 1, "type": "native", "native": {"query": "SELECT count(*) FROM orders"}}')" == *'"rows":[[18760]]'* ]]
 }
 
 replace_copy() {
-  time_into stops stop_copy
+  stop_copy
   restore_copy "$1"
 }
 
-# Today's reset beside the one that replaces the copy, each followed by the same requests.
-measure_resets() {
-  local snapshot logs="$dir/measured-logs"
-  mkdir -p "$logs"
-  restore_copy "$logs"
+# The kernel does the same when it needs the memory.
+drop_image_from_cache() {
+  # The first pass can leave pages that were only just written.
+  for _ in 1 2; do
+    find "$image" -type f -exec sync {} + -exec dd if={} iflag=nocache count=0 status=none \;
+  done
+}
+
+time_resets() {
+  # shellcheck disable=SC2034 # used through namerefs
+  local reloads=() reloaded_queries=() replacements=() replaced_queries=()
+  local logs="$dir/measured-logs"
   for _ in $(seq "$reset_rounds"); do
     time_into reloads reset_to default || fail "A reload of the default snapshot failed"
-    time_into reloaded_uses log_in_and_query || fail "Metabase did not work after a reload"
+    time_into reloaded_queries query_sample_database || fail "A query after a reload failed"
     time_into replacements replace_copy "$logs"
-    time_into replaced_uses log_in_and_query || fail "Metabase did not work after it was replaced"
+    time_into replaced_queries query_sample_database || fail "A query after a replacement failed"
   done
-  table_header "Before the specs"
-  row "Reload in a new copy" reloads
-  row "Login and query after a reload" reloaded_uses
-  row "Replace the copy" replacements
-  row "The part of that until the old copy had exited" stops
-  row "Login and query after a replacement" replaced_uses
-  for snapshot in e2e/snapshots/*.sql; do
+  table_header "$1"
+  row "$2" reloads
+  row "First query after that" reloaded_queries
+  row "$3" replacements
+  row "First query after that" replaced_queries
+}
+
+time_uncached_restore() {
+  # shellcheck disable=SC2034 # used through namerefs
+  local restores=() queries=()
+  for _ in 1 2 3; do
+    stop_copy
+    drop_image_from_cache
+    time_into restores restore_copy "$dir/measured-logs"
+    time_into queries query_sample_database || fail "A query after a restore failed"
+  done
+  row "Restore with the image read from disk (the old copy had already exited)" restores
+  row "First query after that" queries
+}
+
+# The site's language is a setting that Metabase shows without a login, which some of the snapshots do not allow.
+language_is_changed() {
+  [[ "$(curl -sSf --max-time 60 "$host/api/session/properties")" == *'"site-locale":"fr"'* ]]
+}
+
+# Saves a snapshot, and checks that a reload of it and of each existing one brings back the data.
+check_snapshots() {
+  local snapshots snapshot
+  # shellcheck disable=SC2034 # used through a nameref
+  local reloads=()
+  snapshots=(e2e/snapshots/*.sql)
+  admin_request -X PUT "$host/api/setting/site-locale" -d '{"value": "fr"}' >/dev/null || fail "A setting could not be changed"
+  language_is_changed || fail "A changed setting did not show"
+  curl -sSf -o /dev/null --max-time 60 -X POST "$host/api/testing/snapshot/$check_snapshot" ||
+    fail "A snapshot could not be saved"
+  for snapshot in "${snapshots[@]}"; do
     snapshot="$(basename "$snapshot" .sql)"
-    # shellcheck disable=SC2034 # used through a nameref
-    kinds=()
-    time_into kinds reset_to "$snapshot" || fail "A reload of the snapshot $snapshot failed"
-    row "Reload of the snapshot $snapshot" kinds
+    time_into reloads reset_to "$snapshot" || fail "A reload of the snapshot $snapshot failed"
+    ! language_is_changed || fail "A reload of the snapshot $snapshot left a changed setting"
+    reset_to "$check_snapshot" || fail "A reload of a snapshot saved in a copy failed"
+    language_is_changed || fail "A reload of a snapshot saved in a copy did not bring back its data"
   done
+  report ""
+  report "Reloads that brought back the data: a snapshot saved in this copy, $(printf '%s ' "${snapshots[@]##*/}")"
+}
+
+check_resets_before_specs() {
+  restore_copy "$dir/measured-logs"
+  time_resets "Before the specs" "Reload the default snapshot in a new copy" "Replace that copy"
+  check_snapshots
   stop_copy
 }
 
-measure_resets_after_specs() {
+check_resets_after_specs() {
+  # shellcheck disable=SC2034 # used through namerefs
+  local reloads=() replacements=()
   for _ in $(seq "$reset_rounds"); do
-    time_into warm_reloads reset_to default || return 1
+    time_into reloads reset_to default || fail "A reload of the default snapshot after the specs failed"
   done
-  table_header "After the specs"
-  row "Reload in the copy that ran the specs" warm_reloads
+  time_into replacements replace_copy "$dir/measured-logs"
+  time_resets "After the specs" "Reload the default snapshot in a new copy" "Replace that copy"
+  row "Reload the default snapshot in the copy that ran the specs" reloads
+  row "Replace the copy that ran the specs" replacements
+  time_uncached_restore
 }
 
 start() {
   "$java" -XX:+PrintFlagsFinal -version 2>/dev/null | grep -E 'CRaCEngine +=.* warp ' >/dev/null ||
-    echo "::warning::CRaC: the JDK does not use the Warp engine"
+    fail "The JDK does not use the Warp engine"
   (umask 077 && mkdir "$dir")
   mkfifo "$dir/stdin"
   if ! METABASE_CRAC_DIR="$dir" node "$root/e2e/runner/run_cypress_ci.js" start; then
@@ -311,21 +369,21 @@ run() {
   trap finish EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  incomplete=true
   original="$(cat "$dir/pid")"
   is_running "$original" || fail "Metabase is not running"
 
   make_image
-  ((reset_rounds == 0)) || measure_resets
+  if ((reset_rounds > 0)); then
+    admin_session="$(node -p 'JSON.parse(fs.readFileSync("e2e/support/cypress_sample_instance_data.json")).loginCache.admin.sessionId')"
+    check_resets_before_specs
+  fi
   started="$(now_ms)"
   restore_copy "$PWD/logs"
   report "Restore, until the copy answered: $(($(now_ms) - started)) ms."
 
   run_specs "$@"
-  incomplete=""
   report "Peak memory of the copy: $copy_peak_mb MB. Least memory available while the specs ran: $least_available_mb MB."
-  ((reset_rounds == 0)) || measure_resets_after_specs || echo "::warning::CRaC: a reset after the specs failed"
-  exit "$specs_status"
+  ((reset_rounds == 0)) || check_resets_after_specs
 }
 
 case "${1:-}" in

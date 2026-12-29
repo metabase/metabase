@@ -135,10 +135,12 @@
 (defn- log-file [image number]
   (io/file (log-dir image number) "test-log.json"))
 
-(defn- restore-copy! [image number]
+(defn- restore-copy!
+  "The last digit of `number`, which names the copy's database and logs, differs among copies that run together."
+  [image number]
   (let [port         (tu/find-free-port)
         metrics-port (tu/find-free-port)
-        process      (start-copy! image {:number  number
+        process      (start-copy! image {:number  (mod number 10)
                                          :log-dir (log-dir image number)
                                          :resume  {:web-server {:port port}
                                                    :prometheus {:port metrics-port}
@@ -298,6 +300,9 @@
                                                       :app-db     {:mb-db-dbname "copy_1"}}})]
         (is (= 1 (:exit-code result)))
         (is (str/includes? (:output result) "Address already in use"))))
+    (let [result (fail-to-restore! image {:number 17, :log-dir (log-dir image 17)})]
+      (is (= 1 (:exit-code result)))
+      (is (str/includes? (:output result) "The :number of a copy must be from 1 to 16")))
     (let [result (fail-to-restore! (str image "-missing") {:number 3})]
       (is (not (contains? #{nil 0} (:exit-code result))))
       (is (str/includes? (:output result) (str image "-missing"))))))
