@@ -168,10 +168,13 @@ const getFieldValues = (
     .otherwise(() => []);
 };
 
-const addListValues = (values: readonly unknown[], text: string) => {
+/** The list values with the `added` ones that aren't in it yet */
+export const addListValues = (
+  values: readonly unknown[],
+  added: readonly string[],
+) => {
   const texts = new Set(values.map(String));
-  const added = parseValues(text).filter((value) => !texts.has(value));
-  return [...values, ...new Set(added)];
+  return [...values, ...new Set(added.filter((value) => !texts.has(value)))];
 };
 
 /**
@@ -197,7 +200,9 @@ export const getCompleteParts = (draft: DraftState): CompleteParts | null => {
     targetTree: column.targetTree,
     operator,
     values:
-      operator.valueKind === "multi" ? addListValues(values, text) : values,
+      operator.valueKind === "multi"
+        ? addListValues(values, parseValues(text))
+        : values,
   };
 };
 

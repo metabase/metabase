@@ -1,36 +1,81 @@
-import { Extension } from "@tiptap/core";
+import { type Editor, Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
-import type { EditorView } from "@tiptap/pm/view";
 
-import { encodeValue } from "../parse-values";
-import { isInDraftInput } from "../read";
+import { setDraftValues } from "../layout";
+import { parseValues } from "../parse-values";
+import { addListValues, findDraftAt, isInDraftInput, readDraft } from "../read";
+import type { DraftPos } from "../types";
 
-const LINE_BREAK = /\r\n?|\n/;
+// Lines and the tab-separated cells of a spreadsheet copy
+const CELL_SEPARATOR = /\r\n?|\n|\t/;
 
-const joinLines = (text: string) =>
+const splitCells = (text: string) =>
   text
-    .split(LINE_BREAK)
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .map(encodeValue)
-    .join(", ");
+    .split(CELL_SEPARATOR)
+    .map((cell) => cell.trim())
+    .filter((cell) => cell !== "");
 
-const handlePaste = (view: EditorView, event: ClipboardEvent) => {
-  const text = event.clipboardData?.getData("text/plain") ?? "";
-  if (!isInDraftInput(view.state.selection) || !LINE_BREAK.test(text)) {
-    return false;
-  }
-  const { from, to } = view.state.selection;
-  view.dispatch(view.state.tr.insertText(joinLines(text), from, to));
+const isListValueStep = (draft: DraftPos) => {
+  const { step, operator } = readDraft(draft);
+  return step === "value" && operator?.operator.valueKind === "multi";
+};
+
+/** Each cell becomes a list value, and so does the text typed around the selection, like on `,` */
+const pasteListValues = (
+  editor: Editor,
+  draft: DraftPos,
+  cells: readonly string[],
+) => {
+  const { $from, $to } = editor.state.selection;
+  const before = $from.parent.textBetween(0, $from.parentOffset);
+  const after = $to.parent.textBetween(
+    $to.parentOffset,
+    $to.parent.content.size,
+  );
+  const values = addListValues(readDraft(draft).values, [
+    ...parseValues(before),
+    ...cells,
+    ...parseValues(after),
+  ]);
+  return setDraftValues(editor, draft, values);
+};
+
+const pasteJoinedCells = (editor: Editor, cells: readonly string[]) => {
+  const { from, to } = editor.state.selection;
+  editor.view.dispatch(editor.state.tr.insertText(cells.join(", "), from, to));
   return true;
 };
 
+const handlePaste = (editor: Editor, event: ClipboardEvent) => {
+  const text = event.clipboardData?.getData("text/plain") ?? "";
+  const { selection } = editor.state;
+  const draft = findDraftAt(selection.$from);
+  const isListPaste =
+    draft !== undefined &&
+    isInDraftInput(selection) &&
+    CELL_SEPARATOR.test(text);
+  if (!isListPaste) {
+    return false;
+  }
+  const cells = splitCells(text);
+  return isListValueStep(draft)
+    ? pasteListValues(editor, draft, cells)
+    : pasteJoinedCells(editor, cells);
+};
+
 /**
- * Pasting lines into a draft input puts them in as comma-separated values,
- * e.g. a column copied from a spreadsheet.
+ * Handles paste within a values draft input. If newline/tab-separated values are pasted, they are
+ * added as individual values.
  */
 export const createDraftPaste = () =>
   Extension.create({
     name: "draftPaste",
-    addProseMirrorPlugins: () => [new Plugin({ props: { handlePaste } })],
+    addProseMirrorPlugins() {
+      const { editor } = this;
+      return [
+        new Plugin({
+          props: { handlePaste: (_view, event) => handlePaste(editor, event) },
+        }),
+      ];
+    },
   });

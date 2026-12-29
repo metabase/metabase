@@ -29,7 +29,6 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
-import { parseValues } from "./parse-values";
 import { findPartStep, getInputs, isTextDraft, readDraft } from "./read";
 import type { ColumnPart, OperatorPart } from "./types";
 
@@ -230,27 +229,53 @@ describe("draft", () => {
         },
       });
 
-    it("pastes lines into a draft input as comma-separated values", () => {
+    it("turns pasted lines into list values", () => {
       const { editor, read, inputs } = setupPillDraft(LIST, []);
       pastePlainText(editor, "Widget\r\n Gizmo \n\nGadget\n");
-      expect(read().texts).toEqual(["Widget, Gizmo, Gadget"]);
+      expect(read()).toMatchObject({
+        values: ["Widget", "Gizmo", "Gadget"],
+        texts: [""],
+      });
       expect(editor.state.selection.from).toBe(inputs()[0].to);
     });
 
-    it("puts pasted lines in place of the selected text of an input", () => {
-      const { editor, read, inputs } = setupPillDraft(LIST, []);
-      type(editor, "abc");
-      const [input] = inputs();
-      editor.commands.setTextSelection({ from: input.from + 1, to: input.to });
-      pastePlainText(editor, "x\ny");
-      expect(read().texts).toEqual(["ax, y"]);
+    it("turns pasted tab-separated cells into list values", () => {
+      const { editor, read } = setupPillDraft(LIST, []);
+      pastePlainText(editor, "a\tb\tc\nd\te");
+      expect(read().values).toEqual(["a", "b", "c", "d", "e"]);
     });
 
-    it("keeps a pasted line with a comma as one value", () => {
+    it("keeps a pasted line with a comma as one list value", () => {
       const { editor, read } = setupPillDraft(LIST, []);
-      pastePlainText(editor, "foo\nbar\nHope, Bob");
-      expect(read().texts).toEqual(['foo, bar, "Hope, Bob"']);
-      expect(parseValues(read().texts[0])).toEqual(["foo", "bar", "Hope, Bob"]);
+      pastePlainText(editor, "foo\nHope, Bob");
+      expect(read().values).toEqual(["foo", "Hope, Bob"]);
+    });
+
+    it("adds pasted lines after the list values, without repeats", () => {
+      const { editor, read } = setupPillDraft(LIST, ["Widget"]);
+      pastePlainText(editor, "Gizmo\nWidget\nGizmo");
+      expect(read().values).toEqual(["Widget", "Gizmo"]);
+    });
+
+    it("turns the text typed around the selection into list values too", () => {
+      const { editor, read, inputs } = setupPillDraft(LIST, []);
+      type(editor, "foo, bar");
+      const [input] = inputs();
+      editor.commands.setTextSelection({
+        from: input.from + 3,
+        to: input.from + 5,
+      });
+      pastePlainText(editor, "Hope, Bob\nAnn");
+      expect(read()).toMatchObject({
+        values: ["foo", "Hope, Bob", "Ann", "bar"],
+        texts: [""],
+      });
+    });
+
+    it("pastes lines into a range input as comma-separated text", () => {
+      const { editor, read } = setupPillDraft(BETWEEN, []);
+      pastePlainText(editor, "1\t2\n3");
+      expect(read().texts[0]).toBe("1, 2, 3");
     });
 
     it("pastes lines into the text of a draft with no parts yet", () => {
