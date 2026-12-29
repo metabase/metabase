@@ -33,6 +33,10 @@ const EVENT_TARGET_WHEN: unknown = Object.getOwnPropertyDescriptor(
   "when",
 )?.value;
 
+// Serializing the document returns the whole host page as a string, which skips
+// the per-node DOM filter. Captured at load to match the plugin's reference.
+const SERIALIZE_TO_STRING = XMLSerializer.prototype.serializeToString;
+
 /**
  * Custom-viz Near Membrane distortion callback.
  *
@@ -66,6 +70,16 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
     return addEventListener.call(target, eventType, listener, options);
   }
 
+  // The plugin can still serialize its own nodes; only the document is refused.
+  function guardDocumentSerialization(this: XMLSerializer, root: Node): string {
+    if (root === document) {
+      throw new Error(
+        `[plugin ${pluginId}] blocked XMLSerializer.serializeToString: document`,
+      );
+    }
+    return SERIALIZE_TO_STRING.call(this, root);
+  }
+
   const domNodeRule: DistortionRule = (value) =>
     isDomNode(value)
       ? getSafeSandboxDomNode(value, pluginId, pluginNodes)
@@ -85,6 +99,8 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
         }
       : undefined;
   const messageRule: DistortionRule = (value) => pluginMessages.distort(value);
+  const serializeRule: DistortionRule = (value) =>
+    value === SERIALIZE_TO_STRING ? guardDocumentSerialization : undefined;
 
   const defaultRule: DistortionRule = (value) =>
     pluginNodes.distort(value, sharedDistortion(value));
@@ -95,6 +111,7 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
     addEventListenerRule,
     whenRule,
     messageRule,
+    serializeRule,
   ];
 
   return function distortionCallback(value: object): object {
