@@ -27,7 +27,6 @@ export type CustomExpressionEditorProps = {
   onClose: () => void;
 };
 
-/** Shows custom expressions outside the popover of the bar */
 export type CustomExpressionHost = {
   beforeOpen: (open: () => void) => void;
   renderEditor: (props: CustomExpressionEditorProps) => ReactNode;

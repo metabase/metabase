@@ -49,7 +49,6 @@ function getTargetClauses(
     : [];
 }
 
-/** Whether a clause that the editor of `target` needs is not in `nextQuery` */
 export function removesEditorTarget(
   query: Lib.Query,
   nextQuery: Lib.Query,
