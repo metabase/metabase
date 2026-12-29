@@ -14,7 +14,9 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent.locks ReentrantLock)))
 
 (set! *warn-on-reflection* true)
 
@@ -101,6 +103,100 @@
 (defn- force-check-and-read-test-setting-1! []
   (setting.cache/restore-cache-if-needed! :force-check? true)
   (setting-test/test-setting-1))
+
+(deftest forced-check-rechecks-after-waiting-test
+  (mt/discard-setting-changes [test-setting-1]
+    (setting-test/test-setting-1! "this instance")
+    (let [marker-read   (promise)
+          release-check (promise)
+          setting-value (mt/original-fn #'settings.db/setting-value)
+          ^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))
+          first-check   (future
+                          (mt/with-dynamic-fn-redefs [settings.db/setting-value
+                                                      (fn [k]
+                                                        (let [value (setting-value k)]
+                                                          (when (= k setting.cache/settings-last-updated-key)
+                                                            (deliver marker-read :read)
+                                                            (deref release-check 10000 ::timed-out))
+                                                          value))]
+                            (setting.cache/restore-cache-if-needed! :force-check? true)))]
+      (try
+        (when (is (= :read (deref marker-read 5000 ::timed-out)) "the first check has read the old marker")
+          (with-open [conn (open-another-instance-connection)]
+            (write-as-another-instance! conn {"test-setting-1" "another instance"} "2000-01-01 00:00:00"))
+          (let [read-setting (future (force-check-and-read-test-setting-1!))]
+            ;; Let the forced reader reach the held lock before releasing it.
+            (u/poll {:thunk       #(or (.hasQueuedThreads restore-lock) (realized? read-setting))
+                     :done?       true?
+                     :timeout-ms  5000
+                     :interval-ms 10})
+            (deliver release-check true)
+            (is (= "another instance" (deref read-setting 5000 ::timed-out)))))
+        (finally
+          (deliver release-check true)
+          (deref first-check 5000 ::timed-out))))))
+
+(deftest ^:synchronized queued-forced-checks-share-a-fresh-marker-read-test
+  (mt/discard-setting-changes [test-setting-1]
+    (setting-test/test-setting-1! "this instance")
+    (mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
+      (setting.cache/restore-cache!)
+      (with-open [conn (open-another-instance-connection)]
+        (write-as-another-instance! conn {"test-setting-1" "another instance"} "2000-01-01 00:00:00"))
+      (let [^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))
+            marker-reads  (atom 0)
+            setting-value (mt/original-fn #'settings.db/setting-value)]
+        (mt/with-dynamic-fn-redefs [settings.db/setting-value (fn [k]
+                                                                (when (= k setting.cache/settings-last-updated-key)
+                                                                  (swap! marker-reads inc))
+                                                                (setting-value k))]
+          (with-redefs [setting.cache/force-restore-lock-timeout-ms 10000]
+            (.lock restore-lock)
+            (let [checks (try
+                           (let [checks (vec (repeatedly 2 #(future (setting.cache/force-restore-cache!))))]
+                             (is (true? (u/poll {:thunk       #(= 2 (.getQueueLength restore-lock))
+                                                 :done?       true?
+                                                 :timeout-ms  5000
+                                                 :interval-ms 5}))
+                                 "both callers are waiting before either check starts")
+                             checks)
+                           (finally
+                             (.unlock restore-lock)))]
+              (is (= {:reloaded 1, :unchanged 1}
+                     (frequencies (map #(deref % 5000 ::timed-out) checks))))
+              (is (= 1 @marker-reads) "the queued callers share one DB marker read")
+              (is (= "another instance" (setting-test/test-setting-1))))))))))
+
+(deftest ordinary-read-does-not-wait-for-a-restore-test
+  (mt/discard-setting-changes [test-setting-1]
+    (setting-test/test-setting-1! "cached")
+    (let [^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))]
+      (.lock restore-lock)
+      (try
+        (reset-last-update-check!)
+        (let [read-setting (future (setting-test/test-setting-1))]
+          (is (= "cached"
+                 (u/poll {:thunk       #(cond
+                                          (.hasQueuedThreads restore-lock) ::waiting-for-lock
+                                          (realized? read-setting)         @read-setting)
+                          :done?       some?
+                          :timeout-ms  5000
+                          :interval-ms 10}))))
+        (finally
+          (.unlock restore-lock))))))
+
+(deftest forced-check-does-not-reenter-a-restore-test
+  (setting.cache/restore-cache!)
+  (let [setting-value (mt/original-fn #'settings.db/setting-value)
+        nested-result (atom ::not-run)]
+    (mt/with-dynamic-fn-redefs [settings.db/setting-value
+                                (fn [k]
+                                  (when (and (= k setting.cache/settings-last-updated-key)
+                                             (compare-and-set! nested-result ::not-run ::running))
+                                    (reset! nested-result (setting.cache/force-restore-cache!)))
+                                  (setting-value k))]
+      (is (= :unchanged (setting.cache/force-restore-cache!)))
+      (is (= :not-checked @nested-result)))))
 
 (deftest marker-that-sorts-lower-is-a-change-test
   (testing "another instance's write is seen even when its marker sorts below the one this cache holds"
@@ -194,11 +290,13 @@
 
 (deftest write-in-with-temp-is-undone-in-the-cache-test
   (testing "a write inside `mt/with-temp`, which rolls back, is gone from the cache after the next check"
+    ;; Keep the writes and the post-rollback read on one cache with its own restore lock.
     (mt/discard-setting-changes [test-setting-1]
-      (setting-test/test-setting-1! "committed")
-      (mt/with-temp [:model/Card _ {}]
-        (setting-test/test-setting-1! "in with-temp"))
-      (is (= "committed" (setting-test/test-setting-1))))))
+      (mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
+        (setting-test/test-setting-1! "committed")
+        (mt/with-temp [:model/Card _ {}]
+          (setting-test/test-setting-1! "in with-temp"))
+        (is (= "committed" (setting-test/test-setting-1)))))))
 
 (deftest cache-out-of-date-test
   (testing "If there is no cache, it should be considered out of date!"

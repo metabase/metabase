@@ -15,8 +15,15 @@
 
 (use-fixtures :once #'semantic.tu/once-fixture)
 
-(defn- diagnose-row! [search-context model id]
-  (semantic.index/diagnose-row (semantic.env/get-pgvector-datasource!) semantic.tu/mock-index search-context model id))
+(def ^:private arctic-v2-index
+  (assoc semantic.tu/mock-index :embedding-model (semantic.tu/resolved-mock-embedding-model
+                                                  :model-name "Snowflake/snowflake-arctic-embed-l-v2.0")))
+
+(defn- diagnose-row!
+  ([search-context model id]
+   (diagnose-row! semantic.tu/mock-index search-context model id))
+  ([index search-context model id]
+   (semantic.index/diagnose-row (semantic.env/get-pgvector-datasource!) index search-context model id)))
 
 (deftest ^:synchronized semantic-diagnose-test
   (mt/with-premium-features #{:semantic-search}
@@ -34,6 +41,20 @@
             (is (=? {:type :needs-ranked-search, :details {:distance #(> % 0.7), :vector-k 10}}
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz" :vector-selection :floor)
                                    "card" card-id))))
+          (testing "the index's embedding model decides whether a hit at a distance between 0.7 and 0.8 is dropped"
+            ;; Chosen to sit between 0.7 and 0.8 from the embedding of "Dog Training Guide".
+            (let [between [1.437 0.125 3.581 1.389]]
+              (semantic.tu/with-mock-embeddings {"canine" between, "query: canine" between}
+                (are [expected index rule] (=? {:type expected, :details {:distance #(< 0.7 % 0.8)}}
+                                               (diagnose-row! index
+                                                              (assoc all :search-string "canine" :vector-selection rule)
+                                                              "card" card-id))
+                  :not-matching        semantic.tu/mock-index nil
+                  :not-matching        semantic.tu/mock-index :cutoff
+                  :needs-ranked-search semantic.tu/mock-index :floor
+                  :candidate           arctic-v2-index        nil
+                  :candidate           arctic-v2-index        :cutoff
+                  :needs-ranked-search arctic-v2-index        :floor))))
           (testing "excluded by a structural filter, attributed to the specific filter"
             (is (=? {:type :filtered :details {:excluded-by :models}}
                     (diagnose-row! {:models        ["dashboard"]

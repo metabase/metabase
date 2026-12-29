@@ -59,7 +59,7 @@ describe("scenarios > data studio > data model > measures", () => {
     cy.url().should(
       "match",
       new RegExp(
-        `${getMeasuresBaseUrl(ORDERS_ID).replace(/\//g, "\\/")}\/\\d+$`,
+        `${getMeasuresBaseUrl(ORDERS_ID).replace(/\//g, "\\/")}\/\\d+(-[^/]+)?$`,
       ),
     );
 
@@ -117,8 +117,10 @@ describe("scenarios > data studio > data model > measures", () => {
     MeasureEditor.getDependenciesTab().click();
     cy.get<number>("@measureId").then((measureId) => {
       cy.url().should(
-        "include",
-        `${getMeasuresBaseUrl(ORDERS_ID)}/${measureId}/dependencies`,
+        "match",
+        new RegExp(
+          `${getMeasuresBaseUrl(ORDERS_ID)}/${measureId}(-[^/]+)?/dependencies$`,
+        ),
       );
     });
     H.DependencyGraph.graph().should("be.visible");

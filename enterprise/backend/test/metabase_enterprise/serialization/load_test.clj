@@ -1,8 +1,11 @@
 (ns metabase-enterprise.serialization.load-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.settings]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
    [metabase-enterprise.serialization.v2.load :as serdes.load]
+   [metabase-enterprise.workspaces.settings]
+   [metabase.channel.settings :as channel.settings]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]))
 
@@ -41,3 +44,52 @@
               (is (= before (smtp-settings))))
             (testing "the other settings still import"
               (is (= "After" (setting/get :site-name))))))))))
+
+(deftest import-never-sets-protected-settings-test
+  ;; a new mail server or Git repository would get the stored credential, and turning workspaces off can delete table
+  ;; remappings
+  (testing "an archive can't change the mail server, the Git repository or workspaces"
+    (doseq [setting-key (concat [:git-sync-url :smtp-override-enabled :workspaces-enabled]
+                                (keys channel.settings/smtp-setting-keys)
+                                (keys channel.settings/smtp-override-setting-keys))]
+      (is (some? (setting/unexportable-reason setting-key))
+          (str setting-key " must not be marked :export? true")))))
+
+(deftest import-sets-only-exported-settings-test
+  (mt/with-premium-features #{:metabase-ai-managed}
+    (mt/with-temporary-setting-values [llm-proxy-base-url         "https://proxy.example"
+                                       embedding-app-origins-sdk  "https://app.example"
+                                       site-name                  "Before"]
+      (let [unexported (fn [] (into {} (map (juxt identity setting/get)) [:llm-proxy-base-url :embedding-app-origins-sdk]))
+            before     (unexported)]
+        (doseq [continue-on-error [false true]]
+          (testing (str "continue-on-error " continue-on-error)
+            (setting/set! :site-name "Before")
+            (serdes.load/load-metabase! (settings-ingestion (array-map
+                                                             ;; :internal: it receives the premium token
+                                                             "llm-proxy-base-url"        "https://attacker.example"
+                                                             ;; not :internal, but :export? false
+                                                             "embedding_app_origins_sdk" "https://attacker.example"
+                                                             "site-name"                 "After"))
+                                        {:reindex? false :continue-on-error continue-on-error})
+            (testing "settings an export never writes are left alone, under either spelling"
+              (is (= before (unexported))))
+            (testing "the other settings still import"
+              (is (= "After" (setting/get :site-name))))))))))
+
+(defn- import-settings!
+  "Imports a `settings.yaml` with `settings` and no other files, without reindexing, returning what
+  [[serdes.load/load-metabase!]] does."
+  [settings & {:as options}]
+  (serdes.load/load-metabase! (settings-ingestion settings) (merge {:reindex? false} options)))
+
+(deftest import-logs-why-it-skips-a-setting-test
+  (mt/with-log-messages-for-level [messages [metabase-enterprise.serialization.v2.load :warn]]
+    (import-settings! {"admin-email" "after@example.com"})
+    (is (= ["Skipping Setting admin-email: it is not exported"] (map :message (messages))))))
+
+(deftest import-of-unknown-setting-test
+  (testing "an unknown setting fails the import, or with continue-on-error is reported as an error"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting" (import-settings! {"no-such-setting" "x"})))
+    (is (= ["Failed to load Setting no-such-setting"]
+           (map ex-message (:errors (import-settings! {"no-such-setting" "x"} :continue-on-error true)))))))

@@ -9,6 +9,7 @@ import BaseSidebar from "metabase/reference/guide/BaseSidebar";
 import * as actions from "metabase/reference/reference";
 import { SegmentList } from "metabase/reference/segments/SegmentList";
 import { useLocation } from "metabase/router";
+import * as Urls from "metabase/urls";
 
 import type { ClearStateProps } from "../reference";
 import { getIsEditing } from "../selectors";
@@ -27,7 +28,8 @@ function SegmentListContainer(props: SegmentListContainerProps) {
 
   useEffect(() => {
     const pathnameChanged =
-      previousPathname !== undefined && previousPathname !== pathname;
+      previousPathname !== undefined &&
+      Urls.stripSlugs(previousPathname) !== Urls.stripSlugs(pathname);
     if (pathnameChanged) {
       actions.clearState(props);
     }

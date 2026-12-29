@@ -97,3 +97,10 @@ In chart settings, click the **Axes** tab to label the axes, set the y-axis rang
 - If you want to show progress toward a single value, consider a [progress bar](./progress-bar.md) or [gauge chart](./gauge.md) instead.
 - Waterfall charts only support a single metric grouped by a single dimension. You can't add breakouts or display multiple series.
 - You can't set [alerts](../alerts.md) on goal lines in waterfall charts.
+
+## Further reading
+
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Funnel charts](./funnel.md)
+- [Chart axes](./visualization-settings/axes.md)
+- [Cumulative count and sum](../query-builder/expressions/cumulative.md)

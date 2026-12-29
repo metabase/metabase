@@ -676,6 +676,13 @@
           (end-callbacks! callbacks committed?))
         result))))
 
+(defn do-with-independent-connection-transaction
+  "Run `f` as a top-level transaction on `connection`, isolated from any ambient transaction.
+  App-db transaction nesting is thread-local; without this isolation, Toucan treats the new connection as a
+  nested savepoint and does not commit it independently."
+  [^java.sql.Connection connection f]
+  (call-outside-transaction #(t2.conn/do-with-transaction connection {} f)))
+
 ;;;; Unshared connections
 ;;;;
 ;;;; A connection that holds fragile long-lived state -- a streaming result set (postgres portal), a row

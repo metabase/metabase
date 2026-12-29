@@ -9,6 +9,7 @@ import {
   hoverChartElement,
   waitForChartIdle,
 } from "__support__/echarts-interaction";
+import { getPillTexts } from "__support__/filter-bar";
 import { screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
 import { color } from "metabase/ui/colors";
@@ -546,11 +547,9 @@ describe("QueryBuilder > drills", () => {
       expectTexts(popover, ["Filter by this date and time", "Is empty"]);
       await userEvent.click(within(popover).getByText("Not empty"));
 
-      expect(
-        await within(screen.getByTestId("qb-filters-panel")).findByText(
-          "Created At is not empty",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(getPillTexts()).toEqual(["Created Atnot empty"]),
+      );
       await waitForRun(expectedBody);
       expect(await screen.findByText("Showing 2 rows")).toBeInTheDocument();
       // the row without a date is gone, and the second row has a date
@@ -785,11 +784,7 @@ describe("QueryBuilder > drills", () => {
         ),
       );
 
-      expect(
-        await within(screen.getByTestId("qb-filters-panel")).findByText(
-          "Category is Widget",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(["CategoryisWidget"]));
       await waitForRun(expectedBody);
       expect(await screen.findByText("Showing 54 rows")).toBeInTheDocument();
       expect(router.location.pathname).toBe("/question");
@@ -1000,11 +995,9 @@ describe("QueryBuilder > drills", () => {
           );
         }
 
-        expect(
-          await within(screen.getByTestId("qb-filters-panel")).findByText(
-            `Products → Category is ${category}`,
-          ),
-        ).toBeInTheDocument();
+        await waitFor(() =>
+          expect(getPillTexts()).toEqual([`Products → Categoryis${category}`]),
+        );
         await waitForRun(expectedBody);
         expect(await screen.findByText(resultText)).toBeInTheDocument();
       },

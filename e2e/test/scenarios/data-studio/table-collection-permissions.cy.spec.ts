@@ -84,10 +84,11 @@ describe("scenarios > data studio > table collection permissions", () => {
       H.popover().within(() => {
         cy.findByText("Product").should("exist");
         cy.findByText("User").should("not.exist");
-        cy.findByText("Product").click();
-        cy.findByText("Category").click();
-        cy.findByText("Gadget").click();
-        cy.button("Add filter").click();
+      });
+      H.addFilterBarFilter({
+        column: "Category",
+        operator: "is",
+        options: ["Gadget"],
       });
       H.getNotebookStep("filter").button("Summarize").click();
       H.popover().findByText("Count of rows").click();
@@ -376,9 +377,7 @@ describe("scenarios > data studio > table collection permissions", () => {
         cy.findByText("Widget").click();
         cy.button("Add filter").click();
       });
-      H.queryBuilderFiltersPanel()
-        .findByText("Category is Widget")
-        .should("be.visible");
+      H.filterPill("Category is Widget").should("be.visible");
       H.assertQueryBuilderRowCount(54);
     });
 
@@ -401,9 +400,7 @@ describe("scenarios > data studio > table collection permissions", () => {
         cy.findByText("Widget").click();
         cy.button("Add filter").click();
       });
-      H.queryBuilderFiltersPanel()
-        .findByText("Category is Widget")
-        .should("be.visible");
+      H.filterPill("Category is Widget").should("be.visible");
       H.assertQueryBuilderRowCount(54);
     });
   });

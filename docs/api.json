@@ -8851,7 +8851,7 @@
       "metabase-enterprise.serialization.v2.schema.lint-rule-id" : {
         "description" : "The rule an entity file breaks.",
         "type" : "string",
-        "enum" : [ "read-error", "schema-error", "missing-entity", "circular-dependency", "missing-database", "missing-table", "missing-field" ]
+        "enum" : [ "read-error", "duplicate-entity", "schema-error", "missing-entity", "circular-dependency", "missing-database", "missing-table", "missing-field" ]
       },
       "metabase-enterprise.session-management.api.EndedOnlyCriterion" : {
         "not" : { }
@@ -20046,7 +20046,7 @@
       "metabase.lib.schema.info.context" : {
         "description" : "Schema for `info.context`; used for informational purposes to record how a query was executed.",
         "type" : "string",
-        "enum" : [ "action", "action-execute", "ad-hoc", "agent", "cache-refresh", "map-tiles", "metabot", "metric", "pulse", "dashboard-subscription", "dashboard", "dynamic-goal", "question", "csv-download", "xlsx-download", "json-download", "public-action-execute", "public-dashboard", "public-question", "public-csv-download", "public-xlsx-download", "public-json-download", "embedded-dashboard", "embedded-question", "embedded-csv-download", "embedded-xlsx-download", "embedded-json-download", "table-grid", "table-rows-sample", "transform-inspector", "slackbot", "exploration" ]
+        "enum" : [ "action", "action-execute", "ad-hoc", "agent", "cache-refresh", "map-tiles", "metabot", "metric", "pulse", "dashboard-subscription", "dashboard", "dynamic-goal", "question", "csv-download", "xlsx-download", "json-download", "public-action-execute", "public-dashboard", "public-question", "public-csv-download", "public-xlsx-download", "public-json-download", "embedded-dashboard", "embedded-question", "embedded-csv-download", "embedded-xlsx-download", "embedded-json-download", "table-grid", "table-rows-sample", "transform-inspector", "slackbot", "exploration", "filter-stats" ]
       },
       "metabase.lib.schema.info.hash" : {
         "type" : "string",
@@ -20209,6 +20209,13 @@
           "metabot-tool-call-id" : {
             "anyOf" : [ {
               "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "pivot/subquery?" : {
+            "anyOf" : [ {
+              "type" : "boolean"
             }, {
               "type" : "null"
             } ]
@@ -37972,7 +37979,7 @@
       },
       "metabase.security-center.schema.health-check-id" : {
         "type" : "string",
-        "enum" : [ "supported-version", "encryption-secret-key", "session-secret-key", "legacy-startup-encryption", "https-site-url", "https-redirect", "sso-login", "scim-provisioning", "mfa-required", "all-users-permissions", "notification-channels" ]
+        "enum" : [ "supported-version", "encryption-secret-key", "session-secret-key", "legacy-startup-encryption", "https-site-url", "https-redirect", "sso-login", "scim-provisioning", "mfa-required", "notification-channels" ]
       },
       "metabase.security-center.schema.health-check-item" : {
         "description" : "The `entity_` keys are named as in task runs. `entity_id` is `\"root\"` for the root collection.",
@@ -42960,7 +42967,7 @@
       "get" : {
         "operationId" : "get-api-action",
         "summary" : "GET /api/action",
-        "description" : "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional\n  `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions\n  of that type.",
+        "description" : "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional\n  `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions\n  of that type. Each action has its `model`, null for an action without one, and its `collection`, which can be the root\n  collection.",
         "parameters" : [ {
           "in" : "query",
           "name" : "model-id",
@@ -43300,6 +43307,69 @@
               }
             }
           }
+        },
+        "tags" : [ "/api/action" ]
+      }
+    },
+    "/api/action/{id}/convert" : {
+      "post" : {
+        "operationId" : "post-api-action-id-convert",
+        "summary" : "POST /api/action/{id}/convert",
+        "description" : "Take an Action out of its model into the data actions Collection with `collection_id`, or the data actions root when\n  it is nil, and update the dashboard cards that show it. `id` is a numeric id or an entity id.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.actions.schema.id"
+            }, {
+              "description" : "String must be a valid 21-character NanoID string.",
+              "type" : "string",
+              "pattern" : "^[A-Za-z0-9_\\-]{21}$"
+            } ]
+          }
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase.actions.schema.action"
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "collection_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "collection_id" ],
+                "additionalProperties" : false
+              }
+            }
+          },
+          "required" : true
         },
         "tags" : [ "/api/action" ]
       }
@@ -45176,7 +45246,7 @@
       "get" : {
         "operationId" : "get-api-card",
         "summary" : "GET /api/card",
-        "description" : "Get all the Cards. Option filter param `f` can be used to change the set of Cards that are returned; default is\n  `all`, but other options include `mine`, `bookmarked`, `database`, `table`, `using_model`, `using_segment`, and\n  `archived`. See corresponding implementation functions above for the specific behavior of each filter\n  option. :card_index:",
+        "description" : "Get all the Cards. Option filter param `f` can be used to change the set of Cards that are returned; default is\n  `all`, but other options include `mine`, `bookmarked`, `database`, `table`, `using_model`, `using_segment`, and\n  `archived`. See corresponding implementation functions above for the specific behavior of each filter\n  option. Pass optional `type` (`question`, `model` or `metric`) to limit to Cards of that type. :card_index:",
         "parameters" : [ {
           "in" : "query",
           "name" : "f",
@@ -45195,6 +45265,17 @@
               "description" : "value must be an integer greater than zero.",
               "type" : "integer",
               "minimum" : 1
+            }, {
+              "type" : "null"
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "type",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.metadata..card.type"
             }, {
               "type" : "null"
             } ]
@@ -53600,6 +53681,43 @@
             "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-query"
+              }
+            }
+          },
+          "required" : true
+        },
+        "tags" : [ "/api/dataset" ]
+      }
+    },
+    "/api/dataset/stats" : {
+      "post" : {
+        "operationId" : "post-api-dataset-stats",
+        "summary" : "POST /api/dataset/stats",
+        "description" : "Run a stats query the same way as `POST /api/dataset`: the same body, the same response format and the same\n  permissions. Does not use the cache. Records the run with the `filter-stats` context, and does not count it as a\n  view of its source table or card.",
+        "parameters" : [ ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase.query-processor.schema.query-result"
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-or-internal-query"
               }
             }
           },
@@ -64323,7 +64441,7 @@
       "post" : {
         "operationId" : "post-api-ee-remote-sync-create-branch",
         "summary" : "POST /api/ee/remote-sync/create-branch",
-        "description" : "Create the branch `name` in the repository at the tip of the main app's branch, whichever worktree the request works\n  in.",
+        "description" : "Create the branch `name` in the repository at the tip of the main app's branch, whichever worktree the request works\n  in; a read-only instance can't.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -67152,7 +67270,7 @@
       "post" : {
         "operationId" : "post-api-ee-serialization-lint",
         "summary" : "POST /api/ee/serialization/lint",
-        "description" : "Lint report of a serialization archive, without importing it. Only errors make `status` `failed`.\n\n  Errors:\n\n  - `read-error`: the file does not read as an entity of a model that serialization supports.\n  - `schema-error`: the entity does not match the schema of its model.\n  - `missing-entity`: the entity refers to an entity id that no file in the archive has.\n\n  Warnings:\n\n  - `missing-database`, `missing-table`, `missing-field`: the entity refers to a database, table or field that no file\n    in the archive has.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
+        "description" : "Lint report of a serialization archive, without importing it. Only errors make `status` `failed`.\n\n  Errors:\n\n  - `read-error`: the file does not read as an entity of a model that serialization supports.\n  - `duplicate-entity`: another file in the archive holds the same entity.\n  - `schema-error`: the entity does not match the schema of its model.\n  - `missing-entity`: the entity refers to an entity id that no file in the archive has.\n\n  Warnings:\n\n  - `missing-database`, `missing-table`, `missing-field`: the entity refers to a database, table or field that no file\n    in the archive has.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -67214,7 +67332,7 @@
       "post" : {
         "operationId" : "post-api-ee-serialization-normalize",
         "summary" : "POST /api/ee/serialization/normalize",
-        "description" : "Normalize a serialization archive without importing it.\n\n  Outputs a `.tar.gz` file with the files of the archive, each entity file as /export writes it: decoded by the schema of\n  its model, which drops the keys the schema does not declare and normalizes queries, and without the values an export\n  leaves out. The other files are unchanged. Fails with a 422 when an entity file does not read or does not match the\n  schema of its model.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
+        "description" : "Normalize a serialization archive without importing it.\n\n  Outputs a `.tar.gz` file with the files of the archive, each entity file as /export writes it: decoded by the schema of\n  its model, which drops the keys the schema does not declare and normalizes queries, and without the values an export\n  leaves out. The other files are unchanged. Fails with a 422 when an entity file does not read, does not match the\n  schema of its model, or holds the same entity as another file.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -86370,7 +86488,7 @@
           "required" : false,
           "schema" : {
             "type" : "string",
-            "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "model-migration", "search-app", "search-bar", "type-filter", "api", "metabot" ],
+            "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "search-app", "search-bar", "type-filter", "api", "metabot" ],
             "default" : "api"
           }
         }, {
@@ -86664,7 +86782,7 @@
           "required" : false,
           "schema" : {
             "type" : "string",
-            "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "model-migration", "search-app", "search-bar", "type-filter", "api", "metabot" ],
+            "enum" : [ "basic-actions", "browse", "command-palette", "data-picker", "dependencies", "document", "embedding-setup", "entity-picker", "library", "search-app", "search-bar", "type-filter", "api", "metabot" ],
             "default" : "api"
           }
         }, {
@@ -86891,6 +87009,29 @@
           },
           "5XX" : {
             "description" : "Server error response"
+          },
+          "409" : {
+            "description" : "A search index rebuild is already running. Retry the reset after it finishes. `engine` names the busy engine. The app-DB index is reset first, so when only the semantic engine is busy, the app-DB index has already been rebuilt.",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "object",
+                  "required" : [ "engine", "error-code", "message" ],
+                  "properties" : {
+                    "engine" : {
+                      "type" : "string"
+                    },
+                    "error-code" : {
+                      "type" : "string",
+                      "const" : "search-index-busy"
+                    },
+                    "message" : {
+                      "type" : "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "tags" : [ "/api/search" ]
@@ -96165,7 +96306,7 @@
       "post" : {
         "operationId" : "post-api-upload-csv",
         "summary" : "POST /api/upload/csv",
-        "description" : "Create a table and model populated with the values from the attached CSV.\n  Returns the model ID if successful.\n\n  The file may be at most 50 MB; larger uploads are rejected with a 413 response.",
+        "description" : "Create a table and a question populated with the values from the attached CSV.\n  Returns the question ID if successful.\n\n  The file may be at most 50 MB; larger uploads are rejected with a 413 response.",
         "parameters" : [ ],
         "responses" : {
           "2XX" : {

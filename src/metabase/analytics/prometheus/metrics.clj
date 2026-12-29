@@ -114,7 +114,7 @@
                       :labels [:driver :healthy :reason :connection-type]})
    (prometheus/counter :metabase-query-processor/query
                        {:description "Did a query run by a specific driver succeed or fail"
-                        :labels [:driver :status]})
+                        :labels [:driver :status :is-stats]})
    (prometheus/counter :metabase-query-processor/cache-lookups
                        {:description "Results-cache lookups of cacheable queries, by outcome (fresh, stale, miss, ignored, canceled)."
                         :labels [:outcome]})
@@ -197,6 +197,17 @@
                          {:description "Duration in milliseconds that index reindex jobs took."
                           ;; 1ms -> 10minutes
                           :buckets [1 500 1000 5000 10000 30000 60000 120000 300000 600000]})
+   (prometheus/counter :metabase-search/reindex-lease-events
+                       {:description "Search reindex lease outcomes and failures by engine."
+                        :labels      [:engine :event]})
+   (prometheus/histogram :metabase-search/reindex-lease-held-duration-ms
+                         {:description "Duration in milliseconds that a search reindex lease was held."
+                          :labels      [:engine]
+                          ;; Few edges, to keep the series count down. A process that finds the lease busy gives up
+                          ;; after 5 s. `index-reindex-duration-ms` covers successful rebuilds up to 10 min in more
+                          ;; detail. Rebuilds are scheduled hourly, so a hold of over 1 h can make the next one get
+                          ;; skipped, and one of over 30 min warns of that.
+                          :buckets     [5000 600000 1800000 3600000]})
    (prometheus/gauge :metabase-search/appdb-index-size
                      {:description "Estimated number of rows in this instance's active appdb search index table."})
    (prometheus/gauge :metabase-search/semantic-index-size
