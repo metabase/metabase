@@ -130,19 +130,25 @@
                            :display_data {}, :legacy_input {}, :archived false})
               documents [(document "1" "small") (document "2" text) (document "3" "small")]
               pending   (search.index/maybe-create-pending!)
-              rebuild   (search.index/rebuild-context pending)]
-          ;; The stemmed copy needs an English configuration, and the setting takes precedence over the locale.
+              rebuild   (search.index/rebuild-context pending)
+              matches   (fn [q native?]
+                          (set (map :model_id (search.db/search-index-rows pending q native? [:model_id]))))]
           (mt/with-temporary-setting-values [search-language "english"]
             (binding [search.ingestion/*fail-on-error* true]
               (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids every-id]
                 (is (= {"card" 3} (search.index/index-docs! :search/reindexing documents rebuild)))))
             (doseq [native? [false true]]
-              (letfn [(matches [q]
-                        (set (map :model_id (search.db/search-index-rows pending q native? [:model_id]))))]
-                (testing "The neighboring documents keep their searchable text"
-                  (is (= #{"1" "3"} (matches "small"))))
-                (testing "The oversized document remains searchable by title"
-                  (is (= #{"2"} (matches "Document 2"))))))))))))
+              (testing "The neighboring documents keep their searchable text"
+                (is (= #{"1" "3"} (matches "small" native?))))
+              (testing "The oversized document remains searchable by title"
+                (is (= #{"2"} (matches "Document 2" native?)))))
+            (testing "An incremental update still writes the neighbors and replaces the oversized title"
+              (search.index/index-docs! :search/updating
+                                        [(document "1" "updated")
+                                         (assoc (second documents) :name "Renamed")
+                                         (document "3" "updated")])
+              (is (= #{"1" "3"} (matches "updated" false)))
+              (is (= #{"2"} (matches "Renamed" false))))))))))
 
 (deftest touch-active-index-outside-transactions-only-test
   (let [touches (atom 0)]
