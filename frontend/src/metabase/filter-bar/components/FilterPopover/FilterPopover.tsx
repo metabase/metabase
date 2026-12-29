@@ -113,7 +113,7 @@ type FilterPopoverProps<F> = {
   keyHandlerRef: Ref<KeyHandler>;
   /** Closes the external editor or the focused value picker; refocus: give the focus back to the Bar */
   onDismiss: (options: { refocus: boolean }) => void;
-  /** Set by PreventPopoverExitProvider: false while the external editor has a changed draft */
+  // injected by PreventPopoverExitProvider
   closeOnClickOutside?: boolean;
   closeOnEscape?: boolean;
 };

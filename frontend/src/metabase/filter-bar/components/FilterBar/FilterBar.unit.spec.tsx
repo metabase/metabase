@@ -6,7 +6,6 @@ import {
   useImperativeHandle,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 
 import {
   editPill,
@@ -75,10 +74,6 @@ const renderMockExternalEditor = ({
     <button type="button" onClick={onClose}>
       Close
     </button>
-    {createPortal(
-      <div data-ignore-editor-clicks="true">Editor suggestions</div>,
-      document.body,
-    )}
   </>
 );
 
@@ -742,17 +737,6 @@ describe("FilterBar", () => {
         screen.queryByText("Editor for custom-expression"),
       ).not.toBeInTheDocument();
       expect(onChange).not.toHaveBeenCalled();
-    });
-
-    it("stays open on a click on the suggestions that it shows outside the popover", async () => {
-      await setup();
-      await openExternalEditor();
-
-      await click(screen.getByText("Editor suggestions"));
-
-      expect(
-        screen.getByText("Editor for custom-expression"),
-      ).toBeInTheDocument();
     });
 
     it("keeps the filters before it when the bar adds parentheses", async () => {

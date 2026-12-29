@@ -34,7 +34,6 @@ export function ExpressionListSlotProvider({
   );
 }
 
-/** The sidebar for the list of expressions of a formula editor in a popover */
 export function ExpressionListSlotTarget({
   isOverlay = false,
 }: {

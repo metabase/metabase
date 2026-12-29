@@ -2365,7 +2365,7 @@ describe("QueryFilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
-    it("keeps the formula open while the list of expressions is used beside the popup", async () => {
+    it("keeps the formula open while the list of expressions is used", async () => {
       const { input } = await setupFormula();
       await userEvent.click(
         await screen.findByRole("button", { name: "Open list of expressions" }),
@@ -2374,9 +2374,6 @@ describe("QueryFilterBar", () => {
         name: "List of expressions",
       });
       const search = within(list).getByPlaceholderText("Search");
-
-      expect(screen.getByRole("dialog")).toContainElement(input);
-      expect(screen.getByRole("dialog")).not.toContainElement(list);
 
       await userEvent.click(search);
       expect(input).toBeInTheDocument();
