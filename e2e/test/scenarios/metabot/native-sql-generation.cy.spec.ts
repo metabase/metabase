@@ -136,7 +136,7 @@ describe("Native SQL generation", () => {
       H.setupAnthropicLlmProvider({ apiKey: "sk-ant-api03-test-token" });
     });
 
-    it("should show error if no code_edit is received and manage conversation state correctly", () => {
+    it("should show the reply if no code_edit is received and manage conversation state correctly", () => {
       H.startNewNativeQuestion();
       H.NativeEditor.get().should("be.visible");
 
@@ -151,10 +151,7 @@ describe("Native SQL generation", () => {
 
       errorMessage()
         .should("be.visible")
-        .and(
-          "have.text",
-          "Sorry, I ran into an error. Could you please try that again?",
-        );
+        .and("have.text", "I can help with that!");
       acceptButton().should("not.exist");
 
       cy.log("manage conversation state");
