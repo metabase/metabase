@@ -52,7 +52,7 @@
 
    Accept exactly one of `query` or `query_handle`. Validate, repair and resolve a fresh `query`,
    check permissions and run the query processor's preprocessing check before creating a handle.
-   Reuse a supplied `query_handle` without changing the stored query.
+   Reuse a supplied `query_handle` without changing the stored query, once the same check passes for it.
 
    A fresh `query` must be MBQL 5, as in `execute_query`. A `query_handle` can also contain native
    SQL from `execute_sql`."
@@ -65,7 +65,8 @@
        (message/msg [(str "Pass exactly one of query | query_handle: \"query_handle\" for a query you "
                           "already ran (preferred — no re-resolution), \"query\" for a fresh query.")])))
     (if query_handle
-      (do (resolve-visualizable-handle! session-id query_handle)
+      (do (v2.queries/check-encoded-query-runnable!
+           (:encoded_query (resolve-visualizable-handle! session-id query_handle)))
           query_handle)
       (do
         (query-guards/reject-native-query! query)

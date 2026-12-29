@@ -81,13 +81,14 @@
       (when-not (isa? col-base-type table-col-base-type)
         (let [msg (tru "Sandbox Questions can''t return columns that have different types than the Table they are sandboxing.")]
           (throw (ex-info msg
-                          {:type          qp.error-type/bad-configuration
-                           :status-code   400
-                           :message       msg
-                           :new-col       col
-                           :expected      table-col-base-type
-                           :actual        (:base_type col)
-                           :response/keys #{:expected :actual}})))))))
+                          {:type                 qp.error-type/bad-configuration
+                           :status-code          400
+                           :access-policy-error? true
+                           :message              msg
+                           :new-col              col
+                           :expected             table-col-base-type
+                           :actual               (:base_type col)
+                           :response/keys        #{:expected :actual}})))))))
 
 (mu/defn- check-columns-match-table-of-database
   "Throws a 400 when a column of `result-metadata-columns` has a base type that does not derive from that of the
