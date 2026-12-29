@@ -120,6 +120,15 @@
    :silver :final
    :gold   :final})
 
+(defn unhidden-tables
+  "Those of `tables` that a write of `changes` to each of them un-hides: the hidden ones, when `changes` sets a
+  `data_layer` that the model does not store as hidden, a legacy one included."
+  [tables changes]
+  (when (contains? changes :data_layer)
+    (let [data-layer (keyword (:data_layer changes))]
+      (when-not (= :hidden (legacy-data-layer->current data-layer data-layer))
+        (into [] (filter #(= :hidden (:data_layer %))) tables)))))
+
 (t2/deftransforms :model/Table
   {:entity_type             mi/transform-keyword
    :show_in_getting_started mi/transform-boolean
@@ -669,14 +678,39 @@
            :transform_target]
    :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
 
+;; An older export says that a cruft Table is hidden only through its `visibility_type`.
 (defn- loaded-entities
   "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
-  `visibility_type`, the only place such an export says that a cruft Table is hidden."
+  `visibility_type`, and without the NULL `data_layer` an export from 58 to 61 can state. [[before-load]] reads an
+  entity without `data_layer` against the local Table."
   [entities]
-  (mapv (fn [entity]
+  (mapv (fn [{:keys [visibility_type data_layer] :as entity}]
           (cond-> (dissoc entity :visibility_type)
-            (some? (:visibility_type entity)) (assoc :data_layer "hidden")))
+            (nil? data_layer)       (dissoc :data_layer)
+            (some? visibility_type) (assoc :data_layer "hidden")))
         entities))
+
+(defn- before-load
+  "The Table load `items` whose entity has no `data_layer`, as an export from before `data_layer` has, read against the
+  local Table. Such an export shows the Table: a hidden local Table loads as internal unless its settings say a user
+  hid it, and any other keeps its own `data_layer`."
+  [items]
+  ;; The schema gives a missing `data_layer` its default, internal, which a new Table keeps.
+  (let [unset?      (fn [{:keys [entity local]}] (and local (not (contains? entity :data_layer))))
+        hidden-ids  (into #{}
+                          (comp (filter unset?) (map :local) (filter #(= :hidden (:data_layer %))) (map :id))
+                          items)
+        user-hidden (into #{}
+                          (comp (filter :data_layer_set) (map :table_id))
+                          (when (seq hidden-ids)
+                            (warehouse-schema.db/table-user-settings-for-tables hidden-ids)))]
+    (mapv (fn [{:keys [local] :as item}]
+            (cond-> item
+              (unset? item)
+              (assoc-in [:row :data_layer] (if (and (hidden-ids (:id local)) (not (user-hidden (:id local))))
+                                             :internal
+                                             (:data_layer local)))))
+          items)))
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
@@ -693,10 +727,10 @@
                          :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
-   :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
    :import-dependencies warehouse-schema.serialization/table-import-dependencies
    :loaded-entities     loaded-entities
+   :before-load         (comp before-load keep-configured-data-authorities)
    :insert!             create-tables!
    :update!             #(do (update-tables! %) %)
    :delete!             delete-tables!

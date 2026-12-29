@@ -15,6 +15,9 @@
      metabase.app-db.custom-migrations.llm-providers-test/insert-llm-settings!
      metabase.app-db.liquibase.rollback/rollback-to-deployment!
      metabase.app-db.schema-migrations-test.impl/run-migrations-in-range!
+     metabase.app-db.schema-migrations-test/insert-data-layer-test-database!
+     metabase.app-db.schema-migrations-test/insert-data-layer-test-settings!
+     metabase.app-db.schema-migrations-test/insert-data-layer-test-table!
      metabase.app-db.schema-migrations-test/insert-legacy-collection-rso!
      metabase.app-db.schema-migrations-test/insert-legacy-library-collection!
      metabase.app-db.schema-migrations-test/insert-legacy-library-dashboards!
