@@ -84,12 +84,12 @@
               ;; A non-map where a stage or query map belongs (e.g. `{:stages [1]}`) is junk.
               (marker-anywhere? node)
               (or (native-marker? node)
-                  (boolean (some (fn [[t v]]
-                                   (cond
-                                     (seq-edges t) (scan-edge v sequential? #(some scan-map %))
-                                     (map-edges t) (scan-edge v map? scan-map)
-                                     :else         false))
-                                 (tokenized-entries node))))))
+                  (some (fn [[t v]]
+                          (cond
+                            (seq-edges t) (scan-edge v sequential? #(some scan-map %))
+                            (map-edges t) (scan-edge v map? scan-map)
+                            :else         false))
+                        (tokenized-entries node)))))
           ;; `:stages` and `:joins` hold a sequence of maps, `:query` and `:source-query` a map. A JSON string is
           ;; decoded first: `POST /api/dataset/:export-format` accepts `query` that way and decodes it in Malli, after
           ;; the route middleware that calls this has already read the raw string. Sequence edges are decoded too, so
@@ -101,9 +101,9 @@
             (let [node (cond-> node (string? node) try-decode-json)]
               (cond
                 (nil? node)      false
-                (expected? node) (boolean (scan node))
+                (expected? node) (scan node)
                 :else            (marker-anywhere? node))))]
-    (scan-map query-map)))
+    (boolean (scan-map query-map))))
 
 (defn raw-native-anywhere?
   "True when a native-SQL marker appears in any map within `query-map`, including inside a JSON string on a
@@ -132,9 +132,19 @@
   (when (map? query-map)
     (some (fn [[t v]] (when (= "database" t) v)) (tokenized-entries query-map))))
 
-(def ^:private table-id-keys [:source-table :source_table])
-(def ^:private card-id-keys [:source-card :source_card :card-id :card_id])
-(def ^:private field-id-keys [:source-field])
+(def ^:private id-key->kind
+  "The kind of entity that each map key holding an id names."
+  {:card-id      :card
+   :card_id      :card
+   :source-card  :card
+   :source-field :field
+   :source-table :table
+   :source_card  :card
+   :source_table :table})
+
+(def ^:private ref-tag->kind
+  "The kind of entity that each clause tag refers to."
+  {:field :field, :field-id :field, :metric :card})
 
 (defn scan-entity-ids
   "The Table, Card and Field ids in the sources and refs of `query`, as `{:table #{} :card #{} :field #{}}`.
@@ -142,23 +152,19 @@
   [query]
   ;; Wider on purpose than `lib/all-field-ids` and its siblings, which leave out the `:source-field` of an implicit
   ;; join and the fields that parameters target.
-  (let [ids (fn [ks node] (into #{} (comp (map #(get node %)) (filter pos-int?)) ks))]
+  (let [add-ids (fn [acc kind xs]
+                  (cond-> acc
+                    kind (update kind into (filter pos-int?) xs)))]
     (reduce
      (fn [acc node]
        (cond
          (map? node)
-         (-> acc
-             (update :table into (ids table-id-keys node))
-             (update :card  into (ids card-id-keys node))
-             (update :field into (ids field-id-keys node)))
+         (reduce-kv (fn [acc k v] (add-ids acc (id-key->kind k) [v])) acc node)
 
          (and (vector? node) (not (map-entry? node)))
          ;; the id comes second in a legacy ref and third in an MBQL 5 one
-         (case (keyword (first node))
-           (:field :field-id) (update acc :field into (filter pos-int?) [(nth node 1 nil) (nth node 2 nil)])
-           :metric            (update acc :card into (filter pos-int?) [(nth node 1 nil) (nth node 2 nil)])
-           acc)
+         (add-ids acc (ref-tag->kind (keyword (first node))) (take 2 (rest node)))
 
          :else acc))
-     {:table #{} :card #{} :field #{}}
+     {:table #{}, :card #{}, :field #{}}
      (tree-seq coll? seq query))))
