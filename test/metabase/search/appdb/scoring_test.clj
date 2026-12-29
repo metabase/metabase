@@ -202,6 +202,19 @@
          {:model "card", :id 2, :name "Cafeteria"}]
         (is (= [["card" 2 "Cafeteria"]
                 ["card" 1 "Cafés"]]
+               (search-results :prefix "cafe")))))
+    (testing "The same holds for a table's display name"
+      (with-index-contents
+        [{:model "table", :id 1, :name "t1", :display_name "Café", :description "cafe"}
+         {:model "table", :id 2, :name "t2", :display_name "Cafe"}]
+        (is (= [["table" 2 "t2"]
+                ["table" 1 "t1"]]
+               (search-results :exact "cafe"))))
+      (with-index-contents
+        [{:model "table", :id 1, :name "t1", :display_name "Cafés",     :description "cafeteria"}
+         {:model "table", :id 2, :name "t2", :display_name "Cafeteria"}]
+        (is (= [["table" 2 "t2"]
+                ["table" 1 "t1"]]
                (search-results :prefix "cafe")))))))
 
 (deftest ^:parallel prefix-test
