@@ -266,6 +266,17 @@
         (is (str/includes? prompt "Your first search and the table read will show it."))
         (is (not (str/includes? prompt named-measure-clause)))))))
 
+(def ^:private library-metric-rule
+  "The start of the rule that chooses between two metrics. It is master's text, from internal.selmer."
+  (str "\n- When the user leaves the source open and two metrics could answer the question, prefer the one marked "
+       "`is_in_library=\"true\"` if it covers the requested scope."))
+
+(deftest internal-prompt-prefers-the-library-metric-only-when-it-can-query-test
+  (doseq [[description class] (assoc restricted-classes "full" {})]
+    (testing description
+      (is (= (not (str/starts-with? description "discovery only"))
+             (str/includes? (render! class) library-metric-rule))))))
+
 (def ^:private x-ray-limit
   "Use that tool only when the user explicitly asks for an X-ray or an automatic dashboard.")
 
