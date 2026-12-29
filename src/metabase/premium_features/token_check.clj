@@ -806,7 +806,8 @@
   (:meters (current-status)))
 
 (defn do-with-current-features
-  "Run a settings read with one set of token features, even if a token refresh completes during the read."
+  "Calls `thunk` with [[has-feature?]], [[has-any-features?]] and what depends on them, such as [[is-hosted?]],
+  answering from the token features of this moment, even if a token refresh completes meanwhile."
   [thunk]
   (binding [*token-features* (constantly (*token-features*))]
     (thunk)))

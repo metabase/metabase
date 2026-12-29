@@ -12,7 +12,9 @@
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent.locks ReentrantLock)))
@@ -25,21 +27,17 @@
 (defsetting grouped-read-b "b" :type :string :encryption :no)
 (defsetting grouped-read-local "local" :type :string :encryption :no :visibility :authenticated :user-local :only)
 (defsetting grouped-read-uncached "uncached" :type :string :encryption :no :cache? false)
+(defsetting grouped-read-init "init" :type :string :encryption :no :init (constantly "initial"))
 
 (defn- ab [] [(grouped-read-a) (grouped-read-b)])
 
 (defn- grouped-ab [] (setting/with-grouped-read (ab)))
 
-(defn- on-other-thread
-  "Calls `thunk` on a thread that inherits no bindings, so it is outside this thread's transaction."
-  [thunk]
-  (let [result (promise)]
-    (.start (Thread. #(deliver result (try (thunk) (catch Throwable e e)))))
-    (deref result 10000 ::timeout)))
-
 (defmacro ^:private with-ab [& body]
   `(mt/discard-setting-changes [~'grouped-read-a ~'grouped-read-b ~'grouped-read-uncached]
      (setting/set-many! {:grouped-read-a "old" :grouped-read-b "old"})
+     ;; The commit made a check due. Do it now, so that no other thread's check reloads the cache during the test.
+     (setting.cache/force-restore-cache!)
      ~@body))
 
 (defn- do-while-another-thread-reloads
@@ -65,7 +63,7 @@
   (with-ab
     (setting/with-grouped-read
       (grouped-read-a)
-      (on-other-thread #(setting/set-many! {:grouped-read-a "new" :grouped-read-b "new"}))
+      (tu/on-other-thread #(setting/set-many! {:grouped-read-a "new" :grouped-read-b "new"}))
       (is (= ["old" "old"] (ab)))
       (is (thrown-with-msg? Exception #"grouped read" (grouped-read-a! "x"))))
     (is (= ["new" "new"] (ab)))
@@ -86,9 +84,36 @@
     (binding [config/*disable-setting-cache* true]
       (setting/with-grouped-read
         (is (= "old" (grouped-read-a)))
-        (is (= "new" (on-other-thread #(grouped-read-b! "new"))))
+        (is (= "new" (tu/on-other-thread #(grouped-read-b! "new"))))
         (is (= "old" (grouped-read-b))))
       (is (= "new" (grouped-read-b))))))
+
+(deftest grouped-read-with-cache-disabled-reads-the-app-db-test
+  (with-ab
+    (t2/update! :model/Setting :key "grouped-read-a" {:value "external"})
+    (is (= "old" (get (setting.cache/cache) "grouped-read-a")) "premise: the cache is out of date")
+    (binding [config/*disable-setting-cache* true]
+      (is (= ["external" "old"] (grouped-ab))))))
+
+(deftest nested-grouped-read-test
+  (testing "a nested grouped read keeps the values of the outer one"
+    (with-ab
+      (setting/with-grouped-read
+        (is (map? (tu/on-other-thread #(setting/set-many! {:grouped-read-a "new" :grouped-read-b "new"}))))
+        (is (= ["old" "old"] (grouped-ab))))
+      (is (= ["new" "new"] (grouped-ab))))))
+
+(deftest grouped-read-does-not-initialize-test
+  (mt/with-temporary-raw-setting-values [grouped-read-init nil]
+    (is (nil? (setting/with-grouped-read (grouped-read-init))))
+    (is (not (t2/exists? :model/Setting :key "grouped-read-init")))
+    (is (= "initial" (grouped-read-init) (setting/with-grouped-read (grouped-read-init))))))
+
+(deftest grouped-read-refuses-direct-writes-test
+  (with-ab
+    (is (thrown-with-msg? Exception #"grouped read"
+                          (setting/with-grouped-read (setting/set-value-of-type! :string :grouped-read-a "new"))))
+    (is (= "old" (grouped-read-a) (settings.db/setting-value "grouped-read-a")))))
 
 (defsetting grouped-read-custom "custom" :type :string :encryption :no
             :setter (fn [_] (throw (ex-info "custom setter ran" {}))))
@@ -101,7 +126,7 @@
   (with-ab
     (t2/with-transaction [_conn]
       (grouped-read-a! "first")
-      (is (= 1 (on-other-thread #(t2/update! :model/Setting :key "grouped-read-b" {:value "theirs"}))))
+      (is (= 1 (tu/on-other-thread #(t2/update! :model/Setting :key "grouped-read-b" {:value "theirs"}))))
       (grouped-read-a! "last")
       ;; Respect the connection's isolation level, including a repeatable-read snapshot.
       (is (= ["last" (settings.db/setting-value "grouped-read-b")] (grouped-ab))))))
@@ -210,7 +235,7 @@
     (mt/with-dynamic-fn-redefs [setting.cache/reloaded-values (constantly nil)]
       (setting/with-grouped-read
         (is (= "old" (grouped-read-uncached)))
-        (is (= "new" (on-other-thread #(grouped-read-uncached! "new"))))
+        (is (= "new" (tu/on-other-thread #(grouped-read-uncached! "new"))))
         (is (= "new" (grouped-read-uncached)))))))
 
 (deftest uncached-setting-test
@@ -250,26 +275,44 @@
         (is (= 2 (channel.settings/email-max-recipients-per-message)))
         (is (= [["a@metabase.com"] ["b@metabase.com"]] @batches))))))
 
-(deftest smtp-test
-  (testing "the SMTP settings a send uses, when a save lands between two of its reads"
-    (mt/with-temp-env-var-value! [mb-email-smtp-host nil mb-email-smtp-username nil]
-      (mt/discard-setting-changes [email-smtp-host email-smtp-username]
-        (let [username (dynamic-redefs/original-fn #'channel.settings/email-smtp-username)
-              sent     (atom nil)
-              racing   (fn [send!]
-                         (setting/set-many! {:email-smtp-host "old" :email-smtp-username "old"})
-                         (mt/with-dynamic-fn-redefs
-                           [email/send-email! (fn [smtp-settings _email] (reset! sent smtp-settings))
-                            channel.settings/email-smtp-username
-                            (fn []
-                              (on-other-thread #(setting/set-many! {:email-smtp-host "new" :email-smtp-username "new"}))
-                              (username))]
-                           (select-keys (or (send!) @sent) [:host :user])))]
-          (is (= {:host "old" :user "new"} (racing #'email/smtp-settings))
-              "control: separate reads mix two configurations")
-          (is (= {:host "old" :user "old"}
-                 (racing #(email/send-message-or-throw! {:subject      "s"
-                                                         :recipients   ["a@metabase.com"]
-                                                         :message-type :text
-                                                         :message      "m"}))))
+(defn- do-with-racing-smtp-save!
+  "Stores one SMTP configuration, then returns `(thunk)`, during which another thread saves a second one: between the
+  read of the host and the read of the username."
+  [thunk]
+  (mt/with-temp-env-var-value! [mb-email-smtp-host nil mb-email-smtp-username nil]
+    (mt/discard-setting-changes [email-smtp-host email-smtp-username]
+      (setting/set-many! {:email-smtp-host "old" :email-smtp-username "old"})
+      (let [username (dynamic-redefs/original-fn #'channel.settings/email-smtp-username)
+            save!    #(setting/set-many! {:email-smtp-host "new" :email-smtp-username "new"})]
+        (u/prog1 (mt/with-dynamic-fn-redefs [channel.settings/email-smtp-username (fn []
+                                                                                    (tu/on-other-thread save!)
+                                                                                    (username))]
+                   (thunk))
           (is (= "new" (channel.settings/email-smtp-host)) "the save landed"))))))
+
+(deftest smtp-test
+  (testing "the SMTP settings that are used, when a save lands between two of their reads"
+    (let [used (fn [thunk]
+                 (let [used (atom nil)]
+                   (mt/with-dynamic-fn-redefs [email/send-email!  (fn [settings _email] (reset! used settings))
+                                               email/smtp-connect (fn [settings & _] (reset! used settings))]
+                     (do-with-racing-smtp-save! thunk))
+                   (select-keys @used [:host :user])))]
+      (is (= {:host "old" :user "new"}
+             (select-keys (do-with-racing-smtp-save! #'email/smtp-settings) [:host :user]))
+          "control: separate reads mix two configurations")
+      (testing "to send an email"
+        (is (= {:host "old" :user "old"}
+               (used #(email/send-message-or-throw! {:subject      "s"
+                                                     :recipients   ["a@metabase.com"]
+                                                     :message-type :text
+                                                     :message      "m"})))))
+      (testing "to check the connection"
+        (is (= {:host "old" :user "old"} (used email/check-smtp-connection)))))))
+
+(deftest smtp-digest-uses-one-configuration-test
+  (let [digest-of #(mt/with-temporary-setting-values [email-smtp-host % email-smtp-username %]
+                     (email/smtp-settings-digest))]
+    (mt/with-temp-env-var-value! [mb-email-smtp-host nil mb-email-smtp-username nil]
+      (is (not= (digest-of "old") (digest-of "new")))
+      (is (= (digest-of "old") (do-with-racing-smtp-save! email/smtp-settings-digest))))))

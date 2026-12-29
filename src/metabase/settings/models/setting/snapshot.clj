@@ -18,6 +18,6 @@
   "Calls `thunk` with the stored values read on this thread, and the threads that inherit its bindings, coming from
   `new-snapshot`. See [[current-snapshot]]."
   [new-snapshot thunk]
-  ;; Production code, but the binding ends with the grouped read.
+  ;; Only a grouped read binds this, for its own thread and the futures it starts, which keep it until they end.
   #_{:clj-kondo/ignore [:discouraged-var]}
   (mc/with-bindings* {snapshot new-snapshot} thunk))

@@ -637,10 +637,12 @@
     (app-db-or-cache-value setting-name-str)))
 
 (defn- db-or-cache-value*
-  "Read cached settings from the grouped snapshot, uncached settings from the DB, and use [[stored-value]] outside a group."
+  "Look up a single setting key in the snapshot of this thread's grouped read, or with [[stored-value]] outside one.
+  Returns the raw (possibly empty) string, or nil."
   ^String [setting setting-name-str]
   (if-some [values (setting.snapshot/current-snapshot)]
-    ;; Disabling the cache chooses the DB for the whole snapshot. Only an explicit opt-out reads past it.
+    ;; A Setting with `:cache? false` is read afresh. Binding `*disable-setting-cache*` isn't a reason to: it made
+    ;; [[take-snapshot]] read the app DB already.
     (if (:cache? setting)
       (core/get values setting-name-str)
       (settings.db/setting-value setting-name-str))
@@ -1087,7 +1089,7 @@
               (when cached?
                 (setting.cache/update-settings-last-updated!)))))))))
 
-(defn- check-write-allowed! [setting]
+(defn- check-write-allowed [setting]
   (when (setting.snapshot/current-snapshot)
     (throw (ex-info "Settings can't be written during a grouped read" {:setting (:name setting)}))))
 
@@ -1111,7 +1113,7 @@
                (not (should-set-user-local-value? setting)))
           (log/warnf "Setting %s can only be set in a user-local way, but there are no *user-local-values*." setting-name))
         ;; Some callers use set-value-of-type! directly.
-        (check-write-allowed! setting)
+        (check-write-allowed setting)
         (if (should-set-user-local-value? setting)
           ;; If this is user-local and this is being set in the context of an API call, we don't want to update the
           ;; site-wide value or write or read from the cache
@@ -1345,7 +1347,7 @@
                                        (and (= (:type setting) :json) (coll? new-value))
                                        walk/keywordize-keys)]
     ;; Custom setters can have side effects before they reach the storage layer.
-    (check-write-allowed! setting)
+    (check-write-allowed setting)
     (validate-settable setting bypass-read-only?)
     (binding [config/*disable-setting-cache* (not cache?)]
       (set-with-audit-logging! setting new-value bypass-read-only?))))
@@ -1653,7 +1655,7 @@
   ###### `:cache?`
 
   Should this Setting be cached? (default `true`)? Be careful when disabling this, because it could have a very
-  negative performance impact.
+  negative performance impact. Without it, even [[metabase.settings.core/with-grouped-read]] reads the current value.
 
   ###### `:sensitive?`
 
@@ -1814,7 +1816,8 @@
 (defn- take-snapshot
   "The stored values of one moment, for a grouped read. See [[setting.snapshot/current-snapshot]]."
   []
-  ;; The private view overlays writes on the first write's snapshot. Only the connection sees intervening commits.
+  ;; A transaction reads the app DB even when it has a view of its own. The view holds the values from its first write
+  ;; and its own writes, so it can lack what other transactions committed since.
   (if (app-db/db-is-set-up?)
     (or (when-not (or config/*disable-setting-cache* (app-db/in-transaction?))
           (setting.cache/reloaded-values))
@@ -1828,7 +1831,8 @@
   [thunk]
   (if (setting.snapshot/current-snapshot)
     (thunk)
-    ;; A future can outlive the grouped read and still share its caller's mutable request settings.
+    ;; Copy the user-local values, so that a future that outlives the grouped read doesn't see later changes to the
+    ;; caller's atom.
     (let [local-values (atom (user-local-values))]
       (setting.snapshot/do-with-snapshot
        (take-snapshot)

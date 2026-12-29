@@ -212,8 +212,10 @@
   [{:keys [subject recipients message-type message bcc?] :as _email}]
   (try
     (let [to-type       (if bcc? :bcc :to)
-          [smtp-settings max-recipients] (setting/with-grouped-read
-                                           [(configured-smtp-settings) (channel.settings/email-max-recipients-per-message)])
+          [smtp-settings
+           max-recipients] (setting/with-grouped-read
+                             [(configured-smtp-settings)
+                              (channel.settings/email-max-recipients-per-message)])
           base-message  (merge
                          {:from    (if-let [from-name (:from-name smtp-settings)]
                                      (str from-name " <" (:from-address smtp-settings) ">")

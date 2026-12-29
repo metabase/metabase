@@ -164,9 +164,9 @@
 
 (defmacro with-grouped-read
   "Execute `body` with every Setting it reads coming from the values stored at one moment, so a save that lands part way
-  through can't mix two configurations. Keep `body` to reading settings: writes throw, and a future that `body` starts
-  keeps the same values for as long as it runs. A Setting with `:cache? false` is always read afresh, so don't rely on
-  it matching the others."
+  through can't mix two configurations. Writes throw, and a future that `body` starts keeps the same values for as long
+  as it runs. A Setting with an `:init` and no stored value reads as nil, and one with `:cache? false` is always read
+  afresh, so it can be newer than the others."
   [& body]
   `(metabase.settings.models.setting/do-with-grouped-read (fn [] ~@body)))
 
