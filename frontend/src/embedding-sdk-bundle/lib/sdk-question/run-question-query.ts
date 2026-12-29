@@ -1,5 +1,6 @@
 import { getGuestEmbedFilteredParameters } from "embedding-sdk-bundle/lib/get-guest-embed-filtered-parameters";
 import type { SdkQuestionState } from "embedding-sdk-bundle/types/question";
+import { isAbortError } from "metabase/api/client";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
 import { runQuestionQuery } from "metabase/querying/run-query";
 import type { Dispatch } from "metabase/redux/store";
@@ -153,6 +154,29 @@ export async function runQuestionQuerySdk(
   }
 
   return { question, queryResults };
+}
+
+interface ComponentQuestionState extends SdkQuestionState {
+  queryResults?: (Dataset | { error: unknown })[];
+}
+
+/**
+ * Runs the query for the SDK question components. A failed query resolves with
+ * the error as its result, so the component keeps the question and shows the
+ * error, as the query builder does. Only a cancelled query rejects.
+ */
+export async function runQuestionQueryForComponent(
+  params: RunQuestionQueryParams,
+): Promise<ComponentQuestionState> {
+  try {
+    return await runQuestionQuerySdk(params);
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error;
+    }
+
+    return { question: params.question, queryResults: [{ error }] };
+  }
 }
 
 export function shouldRunCardQuery({

@@ -141,7 +141,7 @@ To set the height of your data app, set the `height` prop:
 
 To embed a data app while you develop your product on your computer, you can [authenticate with an API key](./authentication.md#authenticating-locally-with-api-keys) instead of SSO. An API key works only when the page that embeds the data app runs on `localhost`, `127.0.0.1`, or `[::1]`. On any other address, the embed doesn't load the data app. See [Troubleshooting](#troubleshooting).
 
-1. [Create an API key](../people-and-groups/api-keys.md#create-an-api-key) assigned to a group that can open the data app. See [Give people access to a data app](#give-people-access-to-a-data-app).
+1. [Create an API key](../authentication/api-keys.md#create-an-api-key) assigned to a group that can open the data app. See [Give people access to a data app](#give-people-access-to-a-data-app).
 2. Add the key to your embed.
 
    For a web component, add `apiKey` to your config:

@@ -23,6 +23,13 @@ export function setupAdhocQueryEndpoint(
   fetchMock.post("path:/api/dataset", response, options);
 }
 
+export function setupAdhocStatsQueryEndpoint(
+  response: MockResponse<Dataset | Response>,
+  options?: UserRouteConfig,
+) {
+  fetchMock.post("path:/api/dataset/stats", response, options);
+}
+
 export function setupAdhocPivotQueryEndpoint(
   response: MockResponse<Dataset | Response>,
 ) {

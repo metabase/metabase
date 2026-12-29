@@ -19,6 +19,15 @@
   [_user-info _perm-type _table-ids]
   nil)
 
+(defenterprise published-table-collection-ids
+  "The Collection id of each published Table among `table-ids`, as `{table-id collection-id}`, nil for the root
+  Collection. A user who reads that Collection gets `:query-builder` for `:perms/create-queries` on the Table, as
+  [[published-table-permissions]] gives it. OSS implementation returns nil, since published Tables grant access on EE
+  only."
+  metabase-enterprise.data-studio.permissions.published-tables
+  [_table-ids]
+  nil)
+
 (defenterprise user-has-any-published-table-permission?
   "Returns true if user has access to any published table via collection permissions.
   OSS implementation always returns false - published tables only grant access in EE."

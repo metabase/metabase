@@ -152,7 +152,9 @@ function setup({
               Urls.dataStudioDataModelMeasure(DATA_MODEL_PARAMS),
             )
           : Urls.dataTestList(
-              Urls.dataStudioPublishedTableMeasure(TABLE_ID, MEASURE_ID),
+              Urls.dataStudioPublishedTableMeasure(TABLE_ID, {
+                id: MEASURE_ID,
+              }),
             )),
       storeInitialState,
     },

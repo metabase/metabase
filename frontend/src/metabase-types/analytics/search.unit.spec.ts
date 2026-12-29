@@ -53,7 +53,6 @@ describe("toSnowplowContext", () => {
       "embedding-setup": true,
       "entity-picker": true,
       library: true,
-      "model-migration": true,
       "search-app": true,
       "search-bar": true,
       "type-filter": true,

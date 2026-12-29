@@ -112,6 +112,7 @@
   {:metabase.server.instance/server #{:metabase.analytics.prometheus/system
                                       :metabase.driver.sql-jdbc.connection/pools
                                       :metabase.tracing.core/otel-sdk}
+   :metabase.search.core/engine-refresh #{:metabase.analytics.prometheus/system}
    ;; scheduled jobs run queries and record traces and metrics
    :metabase.task.impl/scheduler    #{:metabase.analytics.prometheus/system
                                       :metabase.driver.sql-jdbc.connection/pools
@@ -119,7 +120,9 @@
    ;; the field-value listener runs warehouse queries, and the search listener records traces and metrics
    :metabase.queue-listener.core/listeners #{:metabase.analytics.prometheus/system
                                              :metabase.driver.sql-jdbc.connection/pools
-                                             :metabase.tracing.core/otel-sdk}})
+                                             :metabase.tracing.core/otel-sdk}
+   ;; each send records metrics
+   :metabase.analytics.metaplow/workers    #{:metabase.analytics.prometheus/system}})
 
 ;; Named here because only this namespace sees every step. Each entry says which other steps' stops a step's work still
 ;; needs. Requests queue search updates, MQ messages, API key usage and notifications, and schedule jobs.

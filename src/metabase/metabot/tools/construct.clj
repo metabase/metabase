@@ -1271,6 +1271,21 @@
                     :usable-sources usable-sources
                     :status-code    400))))
 
+(defn- notebook-warning [repaired-query {:keys [path reason]}]
+  (let [input-path (repr/original-query-path repaired-query path)]
+    (str "The notebook has no control for " (repr/query-path path)
+         (when (not= path input-path)
+           (str " (" (repr/query-path input-path) " in the input query)"))
+         "."
+         (case reason
+           :later-stage-fields " The notebook's Data step can select columns only in the first stage."
+           :explicit-join-field " The notebook's Join step cannot edit this joined column projection."
+           :implicit-join-field " The notebook's Data step cannot select columns from an implicit join."
+           :join-source " The notebook cannot edit the operations inside this join's source."
+           :after-ungrouped-summary " This step follows a summary with no grouping columns."
+           :ungrouped-summary " The notebook does not show this step on a summary with no grouping columns."
+           nil))))
+
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
 
@@ -1308,10 +1323,9 @@
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
        `:query-json` / `query-content` output.
 
-  Returns a map with `:structured-output` and `:instructions` keys. `:repairs` in `:structured-output` names the
-  repair passes that changed the query ([[repr.repair/repairs]]). Throws with an
-  `:agent-error?` ex-data flag when the LLM input is invalid, so the outer tool wrapper can
-  surface a helpful message to the LLM without a stack trace.
+  Returns a map with `:structured-output` and `:instructions` keys.
+  The structured output lists repairs in `:repairs` and any notebook editability warnings in `:notebook-warnings`.
+  Throws with an `:agent-error?` ex-data flag when the model input is invalid.
 
   Per `repr-plan.md` step 13, there is no `source_entity` parameter — the query body carries
   everything needed. Per the step-14 follow-up, there is also no top-level `database:` in the
@@ -1366,21 +1380,31 @@
             ;; Check sources after schema validation so an incompatible metric produces a retryable error before execution.
             _metrics-ok   (when-let [bad (incompatible-metrics mp pmbql-query)]
                             (throw (metric-source-error mp {:error :incompatible-metric} incompatible-metric-explanation bad)))
+            ;; Clauses the notebook hides and the result does not need are removed here, so the user can edit the
+            ;; whole query. Asking the model to remove them would cost a call, and a chart already shown would stay.
+            cleaned       (lib/remove-redundant-clauses pmbql-query)
+            removed?      (not= cleaned pmbql-query)
+            pmbql-query   cleaned
             exported-repr (repr.resolve/export-query mp pmbql-query permission-aware-content-store)
             _validated'   (try
                             (repr/validate-query exported-repr)
                             (catch clojure.lang.ExceptionInfo e
                               (throw (IllegalStateException.
                                       "Exported representations query has an invalid structure." e))))
-            query-id      (u/generate-nano-id)]
-        {:structured-output {:query-id       query-id
-                             :query          pmbql-query
-                             :query-json     exported-repr
-                             :result-columns (result-columns-for-query pmbql-query mp)
-                             ;; For the `agent_used_tool` event only. The model reads `:output`, which does
-                             ;; not hold it, and persistence does not store it.
-                             :repairs        (repr.repair/repairs repaired)}
-         :instructions      (instructions/query-created-instructions-for query-id false)})
+            query-id      (u/generate-nano-id)
+            diagnostics   (lib/hidden-clauses pmbql-query)
+            warnings      (mapv (partial notebook-warning repaired) diagnostics)]
+        {:structured-output
+         (cond-> {:query-id       query-id
+                  :query          pmbql-query
+                  :query-json     exported-repr
+                  :result-columns (result-columns-for-query pmbql-query mp)
+                  ;; For the `agent_used_tool` event only. The model reads `:output`, which does
+                  ;; not hold it, and persistence does not store it.
+                  :repairs        (cond-> (repr.repair/repairs repaired)
+                                    removed? (-> (conj "remove-redundant-notebook-clauses") sort vec))}
+           (seq warnings) (assoc :notebook-warnings warnings))
+         :instructions (instructions/query-created-instructions-for query-id false)})
       (catch clojure.lang.ExceptionInfo e
         ;; Permission failures are not LLM-input repair errors. Preserve the original 403 so
         ;; HTTP callers get the standard forbidden response instead of an agent-error payload.
@@ -1389,14 +1413,6 @@
           (throw (as-agent-input-error e)))))))
 
 ;;; ---------------------------------------- Chart helpers ----------------------------------------
-
-(defn- with-recovery-hint
-  "Return `e` with the caller's recovery sentence appended to its message, or unchanged when
-  `recovery-hint` is absent or has nothing to say about this error."
-  [e recovery-hint]
-  (if-let [hint (when recovery-hint (recovery-hint (ex-data e)))]
-    (ex-info (str (ex-message e) "\n" hint) (ex-data e) e)
-    e))
 
 (def ^:private preprocessing-message-limit 300)
 
@@ -1416,48 +1432,111 @@
 
         nil))))
 
-(defn- check-query-preprocessing!
+(defn- access-rules-error?
+  "Whether the ex-data `data` says that an access rule could not be applied, or that its paid feature is unavailable."
+  [data]
+  (or (:access-policy-error? data)
+      ;; the check asserts only the paid features behind a configured access rule
+      (= "error-premium-feature-not-available" (:status data))))
+
+(defn- own-sql?
+  "Whether `query` itself holds SQL, rather than only reading saved questions that do."
   [query]
-  (try
-    (qp/preprocess query)
-    (catch Throwable e
-      (let [chain   (u/full-exception-chain e)
-            message (preprocessing-rejection-message (ex-cause e))]
-        (if (and (= :qp (:type (ex-data e)))
-                 (:fn (ex-data e))
-                 message
-                 (not-any? #(or (= 403 (:status-code (ex-data %)))
-                                (instance? java.sql.SQLException %)
-                                (contains? (ex-data %) :toucan2/context-trace)) chain))
-          (throw (ex-info (str (appearance/application-name) " could not prepare this query to run: "
-                               message)
-                          {:agent-error? true
-                           :error        :query-preprocessing-failed
-                           :status-code  400}
-                          e))
-          (log/warn e "Could not preprocess the constructed Metabot query"))))))
+  (lib/any-native-stage? (lib-be/normalize-query query)))
+
+(defn- check-failure->agent-error
+  "The agent error for the exception `e` that stopped the check of `query`, or nil when the agent should not be told
+  about it."
+  [query e]
+  (let [chain     (u/full-exception-chain e)
+        data      (ex-data e)
+        ;; preprocessing wraps the error of a middleware, but the permission check throws its own as it is
+        rejection (cond
+                    (and (= :qp (:type data)) (:fn data)) (ex-cause e)
+                    (= :invalid-query (:type data))       e)
+        message   (some-> rejection preprocessing-rejection-message)]
+    (cond
+      ;; the original message can name the user attribute and hold its value, so the agent gets neither
+      (some (comp access-rules-error? ex-data) chain)
+      (ex-info "An access rule on data that this query reads cannot be applied to the user, so the query cannot run."
+               {:agent-error? true
+                :error        :query-access-rules-failed
+                :status-code  403}
+               e)
+
+      ;; the original message can name a table that the agent cannot see
+      (some (comp :inactive-table? ex-data) chain)
+      (ex-info "A table that this query reads is no longer active, so the query cannot run."
+               {:agent-error? true
+                :error        :query-source-unavailable
+                :status-code  400}
+               e)
+
+      (some #(and (= :disabled-feature (:type %)) (:card-id %)) (map ex-data chain))
+      (ex-info "Nested queries are disabled, so a query that reads a saved question or model cannot run."
+               {:agent-error? true
+                :error        :query-source-unavailable
+                :status-code  400}
+               e)
+
+      ;; the agent can fix SQL that it wrote, but not the SQL of a saved question
+      (and (some (comp :impersonation/result ex-data) chain)
+           (or (not (own-sql? query))
+               ;; the agent's own SQL can also refer to a saved question
+               (some (comp :card-query-error? ex-data) chain)))
+      (ex-info (str "The SQL of a saved question or model that this query reads is not allowed with connection "
+                    "impersonation, so the query cannot run.")
+               {:agent-error? true
+                :error        :query-source-unavailable
+                :status-code  400}
+               e)
+
+      (and message
+           (not-any? #(or (= 403 (:status-code (ex-data %)))
+                          (instance? java.sql.SQLException %)
+                          (contains? (ex-data %) :toucan2/context-trace)) chain))
+      (ex-info (str (appearance/application-name) " could not prepare this query to run: "
+                    message)
+               {:agent-error? true
+                :error        :query-preprocessing-failed
+                :status-code  400}
+               e))))
+
+(defn check-query-runnable!
+  "Throw an agent error when `query` has a known query error, or the current user cannot run it.
+
+  Any other failure of the check is logged, and does not throw."
+  [query]
+  (when-not (try
+              (if api/*current-user-id*
+                (shared.content-store/run-permitted? query)
+                (some? (qp/preprocess query)))
+              (catch Throwable e
+                (if-let [agent-error (check-failure->agent-error query e)]
+                  (do
+                    ;; the agent error leaves out the details that an admin needs
+                    (log/info e "Refused a query that cannot run")
+                    (throw agent-error))
+                  (do (log/warn e "Could not check the constructed Metabot query")
+                      true))))
+    (throw (ex-info "The user does not have access to all the data that this query reads, so it cannot run."
+                    {:agent-error? true
+                     :error        :query-not-permitted
+                     :status-code  403}))))
 
 (defn execute-representations-query
   "Run `external-query` through the representations pipeline. See
   [[execute-representations-query*]] for the pipeline itself.
 
-  `opts` may carry `:recovery-hint`, a function from an agent error's `ex-data` to a sentence
-  string (or nil) telling the caller's agent how to recover; the sentence is appended to the
-  agent error's message. Omitting it leaves agent errors with the pipeline's bare statement.
-
-  `:preprocess-check?` checks the built query before returning it. Known query errors become
-  agent errors; other preprocessing failures are logged and ignored."
+  With `:preprocess-check?` in `opts`, it checks that the current user can run the built query before returning it.
+  Known query errors and refusals by the query processor become agent errors; other failures of the check are logged
+  and ignored."
   ([external-query]
    (execute-representations-query external-query nil))
-  ([external-query {:keys [recovery-hint preprocess-check?]}]
-   (try
-     (u/prog1 (execute-representations-query* external-query)
-       (when preprocess-check?
-         (check-query-preprocessing! (get-in <> [:structured-output :query]))))
-     (catch clojure.lang.ExceptionInfo e
-       (throw (if (:agent-error? (ex-data e))
-                (with-recovery-hint e recovery-hint)
-                e))))))
+  ([external-query {:keys [preprocess-check?]}]
+   (u/prog1 (execute-representations-query* external-query)
+     (when preprocess-check?
+       (check-query-runnable! (get-in <> [:structured-output :query]))))))
 
 (defn- query-json->llm-content
   "Render the portable repr-form `query-json` map as the JSON code block embedded inside
@@ -1497,11 +1576,20 @@
     :queries                [(structured->query-data structured)]
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
-(defn- tool-output
-  "The text the model sees: `result-xml` followed by `instruction-text`."
-  [result-xml instruction-text]
+(def ^:private notebook-warnings-lead
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Keep this "
+       "query: do not rebuild it to address these notes. Tell the user which parts they cannot edit. Do not save a "
+       "question to work around a limitation unless the user asks."))
+
+(defn notebook-query-output
+  "Wrap the rendered result and instructions for the model, including any XML-escaped notebook warnings."
+  [result-xml instruction-text warnings]
   (str "<result>\n" result-xml "\n</result>\n"
-       "<instructions>\n" instruction-text "\n</instructions>"))
+       "<instructions>\n"
+       (te/lines instruction-text
+                 (when (seq warnings)
+                   ["" notebook-warnings-lead (map llm-shape/escape-xml-content warnings)]))
+       "\n</instructions>"))
 
 ;;; ---------------------------------------- Main tool ----------------------------------------
 
@@ -1558,15 +1646,19 @@
                         :chart-type    chart-type
                         :queries-state {(:query-id structured) (:query structured)}})]
       (if-not show-chart?
-        {:output            (tool-output (llm-shape/query->xml (structured->query-data structured))
-                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
+        {:output            (notebook-query-output
+                             (llm-shape/query->xml (structured->query-data structured))
+                             (hidden-chart-instructions (:chart-id chart) (:query-id structured))
+                             (:notebook-warnings structured))
          :structured-output (assoc structured
                                    :result-type :query
                                    :chart-id    (:chart-id chart)
                                    :chart-type  (:chart-type chart))}
         (let [instruction-text (chart-instructions (:query-id structured))]
-          {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type)
-                                           instruction-text)
+          {:output            (notebook-query-output
+                               (structured->chart-xml structured (:chart-id chart) chart-type)
+                               instruction-text
+                               (:notebook-warnings structured))
            :structured-output (assoc structured
                                      :result-type   :query
                                      :chart-id      (:chart-id chart)

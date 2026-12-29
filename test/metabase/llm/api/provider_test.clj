@@ -11,11 +11,14 @@
    [metabase.metabot.settings :as metabot.settings]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
+   [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
-   [metabase.util.log.capture :as log.capture]))
+   [metabase.util.log.capture :as log.capture])
+  (:import
+   (java.util.concurrent.locks ReentrantLock)))
 
 (set! *warn-on-reflection* true)
 
@@ -74,7 +77,7 @@
                :label         "Anthropic"
                :managed       false
                :available     true
-               :default_model "claude-sonnet-4-6"
+               :default_model "claude-sonnet-5-5"
                :fields        [{:key      "api-key"
                                 :label    "API key"
                                 :type     "password"
@@ -156,9 +159,11 @@
                   {:id "google/gemini-3.8-flash" :display_name "Gemini 3.8 Flash"}
                   {:id "anthropic/claude-fable-5-1" :display_name "Claude Fable 5.1"}
                   {:id "anthropic/claude-fable-5" :display_name "Claude Fable 5"}
+                  {:id "anthropic/claude-opus-5-6" :display_name "Claude Opus 5.6"}
                   {:id "anthropic/claude-opus-5-5" :display_name "Claude Opus 5.5"}
                   {:id "anthropic/claude-opus-5" :display_name "Claude Opus 5"}
                   {:id "anthropic/claude-opus-4-6" :display_name "Claude Opus 4.6"}
+                  {:id "anthropic/claude-sonnet-5-6" :display_name "Claude Sonnet 5.6"}
                   {:id "anthropic/claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
                   {:id "anthropic/claude-sonnet-5" :display_name "Claude Sonnet 5"}
                   {:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}
@@ -276,13 +281,13 @@
 
 (deftest create-selects-a-model-for-the-first-connection-test
   (mt/with-dynamic-fn-redefs [metabot.self/list-models
-                              (fn [& _] {:models [{:id "claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}]})]
+                              (fn [& _] {:models [{:id "claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}]})]
     (testing "connecting the first provider leaves Metabot pointed at one of its models"
       (mt/with-temporary-setting-values [llm-providers []]
         (mt/with-temporary-raw-setting-values [llm-metabot-provider nil]
           (mt/user-http-request :crowberto :post 200 "llm/providers"
                                 {:type "anthropic" :config {:api-key "sk-ant-valid"}})
-          (is (= "anthropic/claude-sonnet-4-6" (metabot.settings/llm-metabot-provider)))
+          (is (= "anthropic/claude-sonnet-5-5" (metabot.settings/llm-metabot-provider)))
           (is (true? (metabot.settings/llm-metabot-configured?))))))
     (testing "an explicitly requested model wins over the provider type's default"
       (mt/with-temporary-setting-values [llm-providers []]
@@ -303,18 +308,18 @@
 (deftest create-records-whether-the-listing-offered-the-mini-model-test
   (testing "a connection whose listing includes its type's mini model runs quick tasks on it"
     (mt/with-dynamic-fn-redefs [metabot.self/list-models
-                                (fn [& _] {:models [{:id "claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}
-                                                    {:id "claude-haiku-4-5-20251001" :display_name "Claude Haiku 4.5"}]})]
+                                (fn [& _] {:models [{:id "claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
+                                                    {:id "claude-haiku-5-5" :display_name "Claude Haiku 5.5"}]})]
       (mt/with-temporary-setting-values [llm-providers []]
         (mt/with-temporary-raw-setting-values [llm-metabot-provider nil
                                                llm-mini-model nil]
           (mt/user-http-request :crowberto :post 200 "llm/providers"
                                 {:type "anthropic" :config {:api-key "sk-ant-valid"}})
-          (is (= {:api-key "sk-ant-valid" :mini-model "claude-haiku-4-5-20251001"} (stored-config "anthropic")))
-          (is (= "anthropic/claude-haiku-4-5-20251001" (metabot.settings/llm-mini-model)))))))
+          (is (= {:api-key "sk-ant-valid" :mini-model "claude-haiku-5-5"} (stored-config "anthropic")))
+          (is (= "anthropic/claude-haiku-5-5" (metabot.settings/llm-mini-model)))))))
   (testing "one whose listing leaves it out runs them on the Metabot model, not on a guess the account cannot serve"
     (mt/with-dynamic-fn-redefs [metabot.self/list-models
-                                (fn [& _] {:models [{:id "claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}]})]
+                                (fn [& _] {:models [{:id "claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}]})]
       (mt/with-temporary-setting-values [llm-providers []]
         (mt/with-temporary-raw-setting-values [llm-metabot-provider nil
                                                llm-mini-model nil]
@@ -322,7 +327,7 @@
                                 {:type "anthropic" :config {:api-key "sk-ant-valid"}})
           (is (= {:api-key "sk-ant-valid"} (stored-config "anthropic")))
           (is (nil? (setting/db-stored-value :llm-mini-model)))
-          (is (= "anthropic/claude-sonnet-4-6" (metabot.settings/llm-mini-model))))))))
+          (is (= "anthropic/claude-sonnet-5-5" (metabot.settings/llm-mini-model))))))))
 
 (deftest update-relists-the-mini-model-test
   (testing "editing a connection asks its listing again, and the form echoing the old answer back does not keep it"
@@ -330,25 +335,25 @@
                                 (fn [& _] {:models [{:id "claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}]})]
       (mt/with-temporary-setting-values [llm-providers [(connection "anthropic" "anthropic"
                                                                     {:api-key    "sk-ant-stored"
-                                                                     :mini-model "claude-haiku-4-5-20251001"})]]
+                                                                     :mini-model "claude-haiku-5-5"})]]
         (mt/with-temporary-raw-setting-values [llm-metabot-provider "anthropic/claude-sonnet-4-6"
                                                llm-mini-model nil]
           (is (= [:api-key]
                  (keys (:config (mt/user-http-request :crowberto :put 200 "llm/providers/anthropic"
                                                       {:config {:api-key    "sk-ant-rotated"
-                                                                :mini-model "claude-haiku-4-5-20251001"}})))))
+                                                                :mini-model "claude-haiku-5-5"}})))))
           (is (= {:api-key "sk-ant-rotated"} (stored-config "anthropic")))
           (is (= "anthropic/claude-sonnet-4-6" (metabot.settings/llm-mini-model)))))))
   (testing "and records the mini model once the account serves it"
     (mt/with-dynamic-fn-redefs [metabot.self/list-models
                                 (fn [& _] {:models [{:id "claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}
-                                                    {:id "claude-haiku-4-5-20251001" :display_name "Claude Haiku 4.5"}]})]
+                                                    {:id "claude-haiku-5-5" :display_name "Claude Haiku 5.5"}]})]
       (mt/with-temporary-setting-values [llm-providers [(connection "anthropic" "anthropic" {:api-key "sk-ant-stored"})]]
         (mt/with-temporary-raw-setting-values [llm-metabot-provider "anthropic/claude-sonnet-4-6"
                                                llm-mini-model nil]
           (mt/user-http-request :crowberto :put 200 "llm/providers/anthropic" {:name "Anthropic (prod)"})
-          (is (= {:api-key "sk-ant-stored" :mini-model "claude-haiku-4-5-20251001"} (stored-config "anthropic")))
-          (is (= "anthropic/claude-haiku-4-5-20251001" (metabot.settings/llm-mini-model))))))))
+          (is (= {:api-key "sk-ant-stored" :mini-model "claude-haiku-5-5"} (stored-config "anthropic")))
+          (is (= "anthropic/claude-haiku-5-5" (metabot.settings/llm-mini-model))))))))
 
 (deftest create-vllm-connection-adopts-the-model-its-probe-exercised-test
   (testing (str "A vLLM server serves whatever the operator loaded, so there is no default model to select: "
@@ -406,27 +411,36 @@
                                       :config {:base-url "http://vllm.internal:8000/v1"}})))
         (is (= [] (llm.provider/connections)))))))
 
+(defn- tool-calling-server
+  "A stub of `http/request` for a server with no model list, whose models call the tool they are asked to.
+  Each model it is asked for is added to the set in the atom `checked`."
+  [checked]
+  (fn [{:keys [url body]}]
+    (when (re-find #"/models$" (str url))
+      (throw (ex-info "clj-http: status 404" {:status 404, :body "Not Found"})))
+    (swap! checked conj (:model (json/decode+kw (str body))))
+    {:status 200
+     :body   {:choices [{:message       {:content    ""
+                                         :tool_calls [{:id       "call-1"
+                                                       :type     "function"
+                                                       :function {:name      "record_table_name"
+                                                                  :arguments "{\"table_name\": \"orders\"}"}}]}
+                         :finish_reason "tool_calls"}]}}))
+
 (deftest create-openai-compatible-connection-test
   (testing "connecting checks the model the connection names, which Metabot then runs on, on a server with no model list"
     (let [checked (atom #{})]
-      (mt/with-dynamic-fn-redefs [http/request (fn [{:keys [url body]}]
-                                                 (if (re-find #"/models$" (str url))
-                                                   (throw (ex-info "clj-http: status 404" {:status 404 :body "Not Found"}))
-                                                   (do (swap! checked conj (:model (json/decode+kw (str body))))
-                                                       {:status 200
-                                                        :body   {:choices [{:message       {:content    ""
-                                                                                            :tool_calls [{:id       "call-1"
-                                                                                                          :type     "function"
-                                                                                                          :function {:name      "record_table_name"
-                                                                                                                     :arguments "{\"table_name\": \"orders\"}"}}]}
-                                                                            :finish_reason "tool_calls"}]}})))]
+      (mt/with-dynamic-fn-redefs [http/request (tool-calling-server checked)]
         (mt/with-temporary-setting-values [llm-providers []]
           (mt/with-temporary-raw-setting-values [llm-metabot-provider nil]
             (mt/user-http-request :crowberto :post 200 "llm/providers"
                                   {:type   "openai-compatible"
                                    :config {:base-url "https://inference.internal/v1" :model-id "gpt-oss-120b"}})
             (is (= #{"gpt-oss-120b"} @checked))
-            (is (= {:base-url "https://inference.internal/v1" :model-id "gpt-oss-120b" :model-reasoning "false"}
+            (is (= {:base-url          "https://inference.internal/v1"
+                    :model-id          "gpt-oss-120b"
+                    :model-reasoning   "false"
+                    :forced-tool-calls "true"}
                    (stored-config "openai-compatible")))
             (is (= "openai-compatible/gpt-oss-120b" (metabot.settings/llm-metabot-provider)))))))))
 
@@ -502,6 +516,49 @@
                       :probed-model    "served-b"}
                      (stored-config "vllm")))
               (is (false? (metabot.settings/llm-metabot-supports-reasoning?))))))))))
+
+(deftest update-replaces-what-the-last-model-recorded-test
+  (testing "pointing a connection at a model that takes forced tool calls clears the last model's rejection"
+    (mt/with-dynamic-fn-redefs [http/request (tool-calling-server (atom #{}))]
+      (mt/with-temporary-setting-values [llm-providers [(connection "openai-compatible" "openai-compatible"
+                                                                    {:base-url          "https://inference.internal/v1"
+                                                                     :model-id          "prod-smart"
+                                                                     :model-reasoning   "true"
+                                                                     :forced-tool-calls "false"})]]
+        (mt/with-temporary-raw-setting-values [llm-metabot-provider "openai-compatible/prod-smart"]
+          (mt/user-http-request :crowberto :put 200 "llm/providers/openai-compatible"
+                                {:config {:model-id "gpt-oss-120b"}})
+          (is (= {:base-url          "https://inference.internal/v1"
+                  :model-id          "gpt-oss-120b"
+                  :model-reasoning   "false"
+                  :forced-tool-calls "true"}
+                 (stored-config "openai-compatible"))))))))
+
+(deftest hand-written-boolean-capabilities-test
+  (testing "a connection from `config.yml` can hold JSON booleans, and still lists and saves"
+    (mt/with-dynamic-fn-redefs [http/request (tool-calling-server (atom #{}))]
+      (mt/with-temporary-setting-values [llm-providers [(connection "openai-compatible" "openai-compatible"
+                                                                    {:base-url          "https://inference.internal/v1"
+                                                                     :model-id          "prod-smart"
+                                                                     :model-reasoning   true
+                                                                     :forced-tool-calls false})]]
+        (is (=? [{:config {:model-reasoning "true", :forced-tool-calls "false"}}]
+                (mt/user-http-request :crowberto :get 200 "llm/providers")))
+        (is (=? {:config {:model-id "gpt-oss-120b", :model-reasoning "false", :forced-tool-calls "true"}}
+                (mt/user-http-request :crowberto :put 200 "llm/providers/openai-compatible"
+                                      {:config {:model-id "gpt-oss-120b"}})))))))
+
+(deftest connect-shows-an-error-inside-a-200-reply-test
+  (testing "the admin gets the gateway's reason as a 400, where a 500 would hide it under `MB_HIDE_STACKTRACES=true`"
+    (doseq [error [{:message "Upstream is overloaded"}
+                   {:message "Upstream is overloaded" :code 503}]]
+      (mt/with-dynamic-fn-redefs [http/request (fn [_] {:status 200 :body {:error error}})]
+        (mt/with-temporary-setting-values [llm-providers []]
+          (is (re-find #"Upstream is overloaded"
+                       (str (mt/user-http-request :crowberto :post 400 "llm/providers"
+                                                  {:type   "openai-compatible"
+                                                   :config {:base-url "https://inference.internal/v1"
+                                                            :model-id "prod-smart"}})))))))))
 
 (deftest update-adopts-the-model-a-vllm-server-is-serving-now-test
   (testing "vLLM still reports configured models even if no longer serving the previously :probed-model"
@@ -1476,20 +1533,7 @@
             (is (= [{:key    "gemini-catalog"
                      :name   "gemini-catalog"
                      :type   "google"
-                     :models [{:id "google/gemini-3.5-flash" :display_name "Gemini 3.5 Flash"}
-                              {:id "google/gemini-3.6-flash" :display_name "Gemini 3.6 Flash"}
-                              {:id "google/gemini-3.7-flash" :display_name "Gemini 3.7 Flash"}
-                              {:id "google/gemini-3.8-flash" :display_name "Gemini 3.8 Flash"}
-                              {:id "anthropic/claude-fable-5-1" :display_name "Claude Fable 5.1"}
-                              {:id "anthropic/claude-fable-5" :display_name "Claude Fable 5"}
-                              {:id "anthropic/claude-opus-5-5" :display_name "Claude Opus 5.5"}
-                              {:id "anthropic/claude-opus-5" :display_name "Claude Opus 5"}
-                              {:id "anthropic/claude-opus-4-6" :display_name "Claude Opus 4.6"}
-                              {:id "anthropic/claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
-                              {:id "anthropic/claude-sonnet-5" :display_name "Claude Sonnet 5"}
-                              {:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}
-                              {:id "anthropic/claude-haiku-5-5" :display_name "Claude Haiku 5.5"}
-                              {:id "anthropic/claude-haiku-4-5" :display_name "Claude Haiku 4.5"}]}]
+                     :models (llm.provider/fixed-models "google")}]
                    (mt/user-http-request :crowberto :get 200 "llm/models")))
             (is (= "google/gemini-3.5-flash" @probed))))))))
 
@@ -1711,6 +1755,41 @@
                  (mt/user-http-request :crowberto :get 200 "llm/models"))))))))
 
 ;;; ------------------------------------- Reading another instance's changes ----------------------------------------
+
+(deftest ^:synchronized provider-requests-fail-when-settings-cannot-be-checked-test
+  (mt/with-temporary-setting-values [llm-providers [(connection "busy-anthropic" "anthropic" {:api-key "sk-ant-old"})
+                                                    (connection "metabase" "metabase")]]
+    (mt/with-temporary-raw-setting-values [llm-metabot-provider "metabase/anthropic/claude-sonnet-4-6"
+                                           llm-mini-model "metabase/anthropic/claude-sonnet-4-6"]
+      (let [^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))
+            stored-settings #(mapv settings.db/setting-value ["llm-providers" "llm-metabot-provider" "llm-mini-model"])
+            before          (stored-settings)
+            calls           (atom [])
+            validate-config (mt/original-fn #'llm.provider/validate-config!)]
+        (mt/with-dynamic-fn-redefs [llm.provider/validate-config! (fn [& args]
+                                                                    (swap! calls conj :validate)
+                                                                    (apply validate-config args))
+                                    metabot.self/list-models (fn [& _]
+                                                               (swap! calls conj :list-models)
+                                                               {:models []})
+                                    llm.api.provider/cancel-managed-ai-subscription! (fn [] (swap! calls conj :cancel))]
+          (.lock restore-lock)
+          (try
+            (with-redefs [setting.cache/force-restore-lock-timeout-ms 25]
+              (let [requests (future
+                               (mt/user-http-request :crowberto :get 503 "llm/providers")
+                               (mt/user-http-request :crowberto :get 503 "llm/models")
+                               (mt/user-http-request :crowberto :post 503 "llm/providers"
+                                                     {:type "openai" :config {:api-key "sk-new"}})
+                               (mt/user-http-request :crowberto :put 503 "llm/providers/busy-anthropic"
+                                                     {:config {:api-key "sk-ant-new"}})
+                               (mt/user-http-request :crowberto :delete 503 "llm/providers/metabase")
+                               :done)]
+                (is (= :done (deref requests 20000 ::timed-out)))))
+            (finally
+              (.unlock restore-lock))))
+        (is (empty? @calls) "no credential checks, model listings, or subscription cancellations")
+        (is (= before (stored-settings)) "provider and model settings are unchanged in the database")))))
 
 (deftest list-providers-sees-another-instances-connection-test
   (testing "the list an admin is shown is not the one this instance happened to cache a minute ago"

@@ -258,7 +258,7 @@
         reducible (reify clojure.lang.IReduceInit
                     (reduce [_ rf init]
                       (reduce rf init rows)))]
-    (qp.pipeline/*reduce* rff {:cols cols} reducible)))
+    (qp.pipeline/*reduce* (qp.pipeline/count-success-rff rff false) {:cols cols} reducible)))
 
 (api.macros/defendpoint :post "/dataset"
   :- (server/streaming-response-schema ::DatasetResponse)

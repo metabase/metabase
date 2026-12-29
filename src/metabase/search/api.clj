@@ -17,6 +17,7 @@
    [metabase.search.ingestion :as ingestion]
    [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
+   [metabase.search.spec :as search.spec]
    [metabase.search.task.search-index :as task.search-index]
    [metabase.settings.core :as setting]
    [metabase.task.core :as task]
@@ -27,6 +28,24 @@
    [ring.util.response :as response]))
 
 (set! *warn-on-reflection* true)
+
+(def ^:private reset-busy-error-code "search-index-busy")
+
+(defn- +re-init-conflict-spec [handler]
+  (open-api/handler-with-open-api-spec
+   handler
+   (fn [prefix]
+     (assoc-in (open-api/open-api-spec handler prefix)
+               [:paths (str prefix "/re-init") :post :responses "409"]
+               {:description (str "A search index rebuild is already running. Retry the reset after it finishes. `engine` "
+                                  "names the busy engine. The app-DB index is reset first, so when only the semantic "
+                                  "engine is busy, the app-DB index has already been rebuilt.")
+                :content     {"application/json"
+                              {:schema {:type       :object
+                                        :required   ["engine" "error-code" "message"]
+                                        :properties {"engine"     {:type :string}
+                                                     "error-code" {:type :string, :const reset-busy-error-code}
+                                                     "message"    {:type :string}}}}}}))))
 
 ;; Renamed from metabase.SEARCH_ENGINE so long-lived cookies written before engine validation existed stay inert.
 (def ^:private engine-cookie-name "metabase.SEARCH_ENGINE_OVERRIDE")
@@ -126,7 +145,17 @@
   []
   (api/check-superuser)
   (if (search/supports-index?)
-    {:message (search/init-index! {:force-reset? true})}
+    (try
+      {:message (search/init-index! {:force-reset? true})}
+      (catch clojure.lang.ExceptionInfo e
+        (if (= ::search/index-busy (:type (ex-data e)))
+          (throw (ex-info (ex-message e)
+                          {:engine        (name (:engine (ex-data e)))
+                           :error-code    reset-busy-error-code
+                           :status-code   409
+                           :response/keys #{:engine}}
+                          e))
+          (throw e))))
     (throw (ex-info "Search index is not supported for this installation." {:status-code 501}))))
 
 (api.macros/defendpoint :post "/force-reindex" :- [:map {:closed true} [:message :string]]
@@ -279,21 +308,26 @@
 
 (defn- params->search-context
   "Build a search context from decoded search or debug query parameters."
-  [params]
-  (search/search-context
-   (reduce-kv (fn [options param value]
-                (if (http-only-params param)
-                  options
-                  (let [path (http-param->context-path param)]
-                    (assoc-in options path (http-param-value path value)))))
-              {:current-user-id       api/*current-user-id*
-               :is-superuser?         api/*is-superuser?*
-               :is-impersonated-user? (perms/impersonated-user?)
-               :is-sandboxed-user?    (perms/sandboxed-user?)
-               :is-routed-user?       (perms/routed-user?)
-               :limit-int             (request/limit)
-               :offset-int            (request/offset)}
-              params)))
+  [{:keys [models], :as params}]
+  ;; Model counts ignore the model filter, and diagnostics can probe outside it.
+  (let [skip-policy-checks? (and (seq models)
+                                 (not (:calculate_available_models params))
+                                 (not (:expected_result_type params))
+                                 (not-any? #(= :app-user (:visibility (search.spec/search-model-spec %))) models))]
+    (search/search-context
+     (reduce-kv (fn [options param value]
+                  (if (http-only-params param)
+                    options
+                    (let [path (http-param->context-path param)]
+                      (assoc-in options path (http-param-value path value)))))
+                {:current-user-id       api/*current-user-id*
+                 :is-superuser?         api/*is-superuser?*
+                 :is-impersonated-user? (or skip-policy-checks? (perms/impersonated-user?))
+                 :is-sandboxed-user?    (or skip-policy-checks? (perms/sandboxed-user?))
+                 :is-routed-user?       (or skip-policy-checks? (perms/routed-user?))
+                 :limit-int             (request/limit)
+                 :offset-int            (request/offset)}
+                params))))
 
 (defn- check-removed-parameters! [query-params]
   ;; Endpoint decoding drops undeclared keys. Check the original request to avoid returning unfiltered results.
@@ -411,4 +445,4 @@
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/search` routes."
-  (api.macros/ns-handler *ns* +engine-cookie))
+  (+re-init-conflict-spec (api.macros/ns-handler *ns* +engine-cookie)))

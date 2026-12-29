@@ -74,7 +74,9 @@ describe("Help (EE)", () => {
     setup({ tokenFeatures: DOCTOR_FEATURES });
 
     expect(
-      await screen.findByRole("heading", { name: "Troubleshoot with Metabot" }),
+      await screen.findByRole("heading", {
+        name: "Get help from an AI assistant",
+      }),
     ).toBeInTheDocument();
   });
 
@@ -85,7 +87,7 @@ describe("Help (EE)", () => {
       await screen.findByRole("heading", { name: "Diagnostic info" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("heading", { name: /Troubleshoot with/ }),
+      screen.queryByRole("heading", { name: "Get help from an AI assistant" }),
     ).not.toBeInTheDocument();
   });
 
@@ -102,7 +104,7 @@ describe("Help (EE)", () => {
       await screen.findByRole("heading", { name: "Diagnostic info" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("heading", { name: /Troubleshoot with/ }),
+      screen.queryByRole("heading", { name: "Get help from an AI assistant" }),
     ).not.toBeInTheDocument();
   });
 

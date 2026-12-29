@@ -14,6 +14,25 @@ const setup = (props: CommonSetupProps = {}) => {
 };
 
 describe("PaletteResults EE", () => {
+  describe("whitelabeling", () => {
+    it("should show the API documentation link when Metabase links are shown", async () => {
+      setup({ query: "api", tokenFeatures: { whitelabel: true } });
+      expect(
+        await screen.findByRole("link", { name: "API documentation" }),
+      ).toBeInTheDocument();
+    });
+
+    it("should not show the API documentation link when Metabase links are hidden", async () => {
+      setup({
+        query: "api",
+        tokenFeatures: { whitelabel: true },
+        settings: { "show-metabase-links": false },
+      });
+      expect(await screen.findByText(/No results for/)).toBeInTheDocument();
+      expect(screen.queryByText("API documentation")).not.toBeInTheDocument();
+    });
+  });
+
   describe("content verification", () => {
     it("should show verified badges for recents", async () => {
       setup();

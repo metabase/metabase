@@ -226,7 +226,9 @@
         (try
           (qp query rff)
           (catch Throwable e
-            (analytics/inc! :metabase-query-processor/query {:driver driver/*driver* :status "failure"})
+            (analytics/inc! :metabase-query-processor/query {:driver   driver/*driver*
+                                                             :status   "failure"
+                                                             :is-stats (qp.pipeline/filter-stats-query? query)})
             ;; format the Exception and return it
             (let [sandboxed?          (qp.perms/current-user-sandboxed-for-query? query)
                   formatted-exception (format-exception* query e (when-not sandboxed? @extra-info))

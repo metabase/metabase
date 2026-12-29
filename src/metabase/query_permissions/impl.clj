@@ -921,22 +921,39 @@
                    e))
               queries)))))
 
+(defn- native-grant-database-ids
+  "Those of `db-ids` on whose every Table `every-table`, a function of a permission type and Database ids that returns
+  `{db-id value}`, gives the values that a native query needs. One call of `every-table` per permission type."
+  [every-table db-ids]
+  (let [required-perms (native-perms nil)
+        allowed-ids    (fn [ids perm-type]
+                         (let [values (every-table perm-type ids)]
+                           (filterv #(perms/at-least-as-permissive? perm-type (get values %) (get required-perms perm-type))
+                                    ids)))]
+    (reduce (fn [ids perm-type] (cond-> ids (seq ids) (allowed-ids perm-type)))
+            (vec (distinct db-ids))
+            query-perm-types)))
+
 (mu/defn native-query-database-ids :- [:set ::lib.schema.id/database]
   "The set of those of `db-ids`, the audit Database left out, against which the current user may run a native query
   that references no Card, as [[check-data-perms-with]] answers it. Read with one statement per permission type and
   none per Database."
   [db-ids :- [:sequential ::lib.schema.id/database]]
-  (let [db-ids         (vec (distinct db-ids))
-        user-info      (perms/user-info api/*current-user-id*)
-        required-perms (native-perms nil)
-        allowed-ids    (fn [ids perm-type]
-                         (let [values (perms/every-table-in-database-permissions-for-user user-info perm-type ids)]
-                           (filterv #(perms/at-least-as-permissive? perm-type (get values %) (get required-perms perm-type))
-                                    ids)))
-        permitted      (reduce (fn [ids perm-type] (cond-> ids (seq ids) (allowed-ids perm-type)))
-                               db-ids
-                               query-perm-types)]
-    (into #{} (remove #(or (= % audit/audit-db-id) (perms/sandboxed-user-for-db? %))) permitted)))
+  (let [user-info (perms/user-info api/*current-user-id*)]
+    (into #{}
+          (remove #(or (= % audit/audit-db-id) (perms/sandboxed-user-for-db? %)))
+          (native-grant-database-ids #(perms/every-table-in-database-permissions-for-user user-info %1 %2) db-ids))))
+
+(mu/defn native-query-database-ids-for-groups :- [:set ::lib.schema.id/database]
+  "The set of those of `db-ids`, the audit Database left out, against which a user in exactly the groups with
+  `group-ids`, who is not an admin, may run a native query that references no Card, by the grants of the groups, as
+  [[native-query-database-ids]] answers it for a user. Row and column security is not checked: it closes native
+  queries for a user to whom it applies."
+  [group-ids :- [:set ms/PositiveInt]
+   db-ids    :- [:sequential ::lib.schema.id/database]]
+  (into #{}
+        (remove #(= % audit/audit-db-id))
+        (native-grant-database-ids #(perms/every-table-in-database-permissions-for-groups group-ids %1 %2) db-ids)))
 
 (defn assoc-can-query
   "Each of `instances`, nil ones left nil, with `k` set to whether the current user reads it and may run the query

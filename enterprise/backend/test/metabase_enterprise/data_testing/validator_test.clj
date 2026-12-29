@@ -645,6 +645,50 @@
     (testing "the refusal is a 400"
       (is (= 400 (errors/status-code ::errors/unreadable-statement))))))
 
+(deftest sql-that-changes-the-database-is-refused-test
+  (let [refusal (fn [driver sql]
+                  (data-testing.test-util/refusal #(validator/check-modifying-statements driver sql) :statements))
+        message (fn [words]
+                  (str "The SQL of the query under test holds statement(s) that change the database: " words ". A test"
+                       " runs this SQL as written, so it cannot hold such a statement; remove it."))]
+    (doseq [[driver statements] {:mysql    {"DROP SCHEMA other"                                    "DROP"
+                                            "CREATE SCHEMA other"                                  "CREATE"
+                                            "CREATE TABLE s.made AS SELECT id FROM s.src"          "CREATE"
+                                            "TRUNCATE TABLE orders"                                "TRUNCATE"}
+                                 :postgres {"INSERT INTO orders (id) VALUES (1)"                   "INSERT"
+                                            "UPDATE orders SET total = 0 WHERE id = 1"             "UPDATE"
+                                            "DELETE FROM orders WHERE id = 1"                      "DELETE"
+                                            "ALTER TABLE orders ADD COLUMN note INT"               "ALTER"
+                                            "DROP TABLE orders"                                    "DROP"
+                                            "CREATE VIEW v AS SELECT 1"                            "CREATE"
+                                            "GRANT SELECT ON orders TO someone"                    "GRANT"
+                                            "COPY orders FROM '/tmp/orders.csv'"                   "COPY"
+                                            (str "MERGE INTO orders o USING staging s ON o.id = s.id"
+                                                 " WHEN MATCHED THEN DELETE")                       "MERGE"}}
+            [sql word]          statements]
+      (testing (str driver ": " sql)
+        (is (= {:error-type ::errors/modifying-statement :statements [word] :message (message word)}
+               (refusal driver sql)))))
+    (testing "a script names each kind of modifying statement once, in order"
+      (is (=? {:statements ["CREATE" "DROP"]}
+              (refusal :postgres "CREATE TABLE a AS SELECT 1; SELECT 1; DROP TABLE b; CREATE TABLE c (id INT); COMMIT"))))
+    (testing "control: SQL that changes nothing at its top level is accepted"
+      (doseq [[driver sql] [[:postgres "SELECT * FROM orders"]
+                            [:postgres "SELECT * FROM orders; SELECT * FROM people"]
+                            [:postgres "SELECT * FROM orders; -- done"]
+                            [:postgres "SELECT nextval('order_ids') AS id FROM orders"]
+                            [:postgres "SELECT id INTO orders_copy FROM orders"]
+                            [:postgres "WITH d AS (DELETE FROM orders RETURNING *) SELECT * FROM d"]
+                            [:postgres "(SELECT 1) UNION (SELECT 2)"]
+                            [:postgres "SET search_path TO other; SELECT 1"]
+                            [:postgres "SELECT 1; COMMIT"]
+                            [:postgres "SELECT FROM WHERE"]
+                            [:mysql    "SELECT * FROM orders"]]]
+        (testing (str driver ": " sql)
+          (is (nil? (refusal driver sql))))))
+    (testing "the refusal is a 400"
+      (is (= 400 (errors/status-code ::errors/modifying-statement))))))
+
 (deftest expectation-sql-with-a-statement-the-parser-keeps-as-text-is-refused-test
   (let [checked (fn [driver expectation]
                   (driver/the-initialized-driver driver)

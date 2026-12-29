@@ -17,18 +17,18 @@ Features available on Metabase's Pro and Enterprise plans.
 
 Everything you need to work on the Metabase codebase, from setting up a dev environment to writing your own driver.
 
-## [Accessibility](../installation-and-operation/accessibility.md)
+## [Accessibility](./accessibility.md)
 
 Where Metabase stands on Section 508 and WCAG 2.1 accessibility compliance.
 
-## [Supported browsers](../installation-and-operation/supported-browsers.md)
+## [Supported browsers](./supported-browsers.md)
 
-Which browsers and versions Metabase supports.
+Which browsers and versions Metabase supports. Rest in peace, Internet Explorer.
 
-## [Privacy](../installation-and-operation/privacy.md)
+## [Privacy](./privacy.md)
 
 Whether you need a Data Processing Agreement with Metabase for GDPR, depending on how you run Metabase.
 
-## [About the anonymous usage data we collect](../installation-and-operation/information-collection.md)
+## [About the anonymous usage data we collect](./information-collection.md)
 
 What anonymous usage data Metabase collects, what it's used for, and how to opt out.

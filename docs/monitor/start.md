@@ -1,6 +1,9 @@
 ---
 title: Monitor
 summary: Monitor contains Metabase's troubleshooting and observability tools, so you can find and fix problems with your content and your Metabase.
+redirect_from:
+  - /docs/latest/usage-and-performance-tools
+  - /docs/latest/usage-and-performance-tools/start
 ---
 
 # Monitor
@@ -36,7 +39,7 @@ Monitor contains three sections:
 - **[Application logs](./application-logs.md)**: View Metabase's logs, and configure how much information Metabase logs.
 - **[Model persistence log](./model-persistence-log.md)**: View the status of persisted models and refresh their cached results.
 - **[Session management](./session-management.md)**\*: View and revoke specific sessions or all sessions.
-- **[API key usage](./api-key-usage.md)**\*: See which [API keys](../people-and-groups/api-keys.md) are still in use, which routes they call, and which tools call them.
+- **[API key usage](./api-key-usage.md)**\*: See which [API keys](../authentication/api-keys.md) are still in use, which routes they call, and which tools call them.
 
 \* Available on [Pro and Enterprise plans](https://www.metabase.com/pricing). On other plans, these tabs show an upgrade page.
 

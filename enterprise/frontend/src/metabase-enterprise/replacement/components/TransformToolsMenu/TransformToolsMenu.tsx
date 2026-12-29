@@ -18,26 +18,27 @@ export function TransformToolsMenu() {
   return (
     <Menu>
       <Menu.Target>
-        <Tooltip
-          label={t`Transform tools can't be used while synced content is read-only here`}
-          disabled={!isRemoteSyncReadOnly}
-        >
-          <Button
-            leftSection={<Icon name="gear" />}
-            disabled={isRemoteSyncReadOnly}
-          >
-            {t`Tools`}
-          </Button>
-        </Tooltip>
+        <Button leftSection={<Icon name="gear" />}>{t`Tools`}</Button>
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Item
-          component={Link}
-          to={Urls.transformMigrateModels()}
-          leftSection={<Icon name="model" />}
+        <Tooltip
+          label={t`Transform tools can't be used while synced content is read-only`}
+          disabled={!isRemoteSyncReadOnly}
         >
-          {t`Migrate models`}
-        </Menu.Item>
+          {isRemoteSyncReadOnly ? (
+            <Menu.Item leftSection={<Icon name="model" />} disabled>
+              {t`Migrate models`}
+            </Menu.Item>
+          ) : (
+            <Menu.Item
+              component={Link}
+              to={Urls.transformMigrateModels()}
+              leftSection={<Icon name="model" />}
+            >
+              {t`Migrate models`}
+            </Menu.Item>
+          )}
+        </Tooltip>
       </Menu.Dropdown>
     </Menu>
   );

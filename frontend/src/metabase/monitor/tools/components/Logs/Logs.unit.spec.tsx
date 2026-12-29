@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { readBlobText, setupDownloadCapture } from "__support__/downloads";
 import { createMockLocation } from "__support__/state";
 import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
+import { URL_UPDATE_DEBOUNCE_DELAY } from "metabase/common/hooks/use-url-state";
 import { dayjs } from "metabase/dayjs";
 import type { Location } from "metabase/router";
 import { Route } from "metabase/router";
@@ -207,6 +208,7 @@ describe("Logs", () => {
 
     afterEach(() => {
       downloadCapture.restore();
+      jest.useRealTimers();
     });
 
     it("downloads only the currently filtered logs, prefixed by process UUID", async () => {
@@ -234,6 +236,10 @@ describe("Logs", () => {
     });
 
     it("downloads all logs, then only the logs matching the typed filter", async () => {
+      jest.useFakeTimers();
+      const { click, type } = userEvent.setup({
+        advanceTimers: jest.advanceTimersByTime,
+      });
       const debugLog = {
         timestamp: "2024-01-10T21:21:58.597Z",
         level: "DEBUG",
@@ -253,13 +259,13 @@ describe("Logs", () => {
       const debugLine = `[e7774ef2-42ab-43de-89f7-d6de9fdc624f] ${formatTimestamp(debugLog.timestamp)} DEBUG metabase.server.middleware.log message`;
       const errorLine = `[9da436dc-d79c-42f9-89e3-322c22cd0cd3] ${formatTimestamp(errorLog.timestamp)} ERROR metabase.server.middleware.log message`;
       fetchMock.get("path:/api/logger/logs", [debugLog, errorLog]);
-      setup();
+      const { router } = setup();
 
       const downloadButton = await screen.findByRole("button", {
         name: /Download/,
       });
       await waitFor(() => expect(downloadButton).toBeEnabled());
-      await userEvent.click(downloadButton);
+      await click(downloadButton);
 
       expect(downloadCapture.downloads).toHaveLength(1);
       const [allLogsDownload] = downloadCapture.downloads;
@@ -269,14 +275,16 @@ describe("Logs", () => {
         [debugLine, errorLine].join("\n"),
       );
 
-      await userEvent.type(screen.getByPlaceholderText("Filter logs"), "error");
-      await userEvent.click(screen.getByRole("button", { name: /Download/ }));
+      await type(screen.getByPlaceholderText("Filter logs"), "error");
+      await click(screen.getByRole("button", { name: /Download/ }));
+      await act(() => jest.advanceTimersByTimeAsync(URL_UPDATE_DEBOUNCE_DELAY));
 
       expect(downloadCapture.downloads).toHaveLength(2);
       const filteredDownload = downloadCapture.downloads[1];
       expect(filteredDownload.fileName).toBe("logs.txt");
       expect(filteredDownload.href).toMatch(/^blob:/);
       expect(await readBlobText(filteredDownload.blob)).toBe(errorLine);
+      expect(router?.location.search).toBe("?query=error");
     });
   });
 });

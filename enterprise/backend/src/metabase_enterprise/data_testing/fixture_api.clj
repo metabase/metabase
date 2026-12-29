@@ -7,7 +7,6 @@
    [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
-   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.test-fixture :as data-testing.models.test-fixture]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
@@ -47,6 +46,7 @@
   "Get a test fixture."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (fixture-response (api/read-check (data-testing.db/test-fixture id))))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/test-fixture
@@ -72,6 +72,7 @@
                     [:id ms/PositiveInt]]
    _query-params
    body :- ::data-testing.schema/test-fixture.update-request]
+  (api/check-data-studio-access)
   (api/update-check (api/read-check (data-testing.db/test-fixture id)) body)
   (when (contains? body :name)
     (check-name-free (:name body) id))
@@ -83,14 +84,8 @@
   "Every type of saved test. An input of a test of any type can name a fixture."
   (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))
 
-(defn- saved-test-spec
-  [test-type]
-  (data-testing.models/saved-test-spec (:model (data-testing.test-type/spec test-type))))
-
 (def ^:private subject-details
-  {:card    (fn [card] {:card_type (:type card)})
-   :segment (fn [segment] {:table_id (:table_id segment)})
-   :measure (fn [measure] {:table_id (:table_id measure)})})
+  {:card (fn [card] {:card_type (:type card)})})
 
 (defn- saved-tests-naming
   [test-type entity-id]
@@ -101,13 +96,14 @@
 
 (defn- subjects-by-id
   [test-type saved-tests]
-  (let [{:keys [subject-key subjects]} (saved-test-spec test-type)]
+  (let [{:keys [subject-key subjects]} (data-testing.test-type/saved-test-spec-of-type test-type)]
     (u/index-by :id (subjects (into [] (comp (map subject-key) (distinct)) saved-tests)))))
 
 (defn- tests-of-type-naming
   [test-type entity-id]
-  (let [saved-tests (saved-tests-naming test-type entity-id)
-        subject-key (:subject-key (saved-test-spec test-type))
+  (let [spec        (data-testing.test-type/saved-test-spec-of-type test-type)
+        saved-tests (t2/hydrate (saved-tests-naming test-type entity-id) :table)
+        subject-key (:subject-key spec)
         details     (subject-details test-type)
         id->subject (if details (subjects-by-id test-type saved-tests) {})]
     (for [saved-test saved-tests]
@@ -116,18 +112,8 @@
               :name       (:name saved-test)
               :subject_id (subject-key saved-test)
               :can_read   (boolean (mi/can-read? saved-test))}
-             (when details (details (id->subject (subject-key saved-test))))))))
-
-(defn- with-table
-  [id->table test]
-  (if (contains? test :table_id)
-    (-> test (dissoc :table_id) (assoc :table (id->table (:table_id test))))
-    test))
-
-(defn- with-tables
-  [tests]
-  (let [id->table (u/index-by :id (data-testing.db/table-locations (into [] (keep :table_id) tests)))]
-    (map #(with-table id->table %) tests)))
+             (when details (details (id->subject (subject-key saved-test))))
+             (select-keys saved-test [:table])))))
 
 (mu/defn- tests-naming :- [:sequential [:map
                                         [:test_type ::data-testing.schema/test-type]
@@ -138,7 +124,6 @@
   [entity-id :- :string]
   (->> test-types
        (mapcat #(tests-of-type-naming % entity-id))
-       with-tables
        (sort-by (juxt :test_type (comp u/lower-case-en :name) :id))))
 
 (defn- tests-using
@@ -152,6 +137,7 @@
   caller can read are listed; `unreadable_test_count` gives the number of the others."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (tests-using (api/read-check (data-testing.db/test-fixture id))))
 
 (defn- readable-tests-message
@@ -186,6 +172,7 @@
   fixture's file deletes it all the same, and a run of such a test is then refused for the missing fixture."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (let [fixture (api/write-check (data-testing.db/test-fixture id))]
     (check-unused fixture))
   (data-testing.models.test-fixture/delete-test-fixtures! [id])

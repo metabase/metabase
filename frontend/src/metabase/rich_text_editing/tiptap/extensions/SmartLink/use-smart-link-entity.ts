@@ -138,7 +138,7 @@ const getEntityHref = (
       Urls.table({ id: entity.id, name: entity.display_name }),
     )
     .with({ model: "measure", entity: P.nonNullable }, ({ entity }) =>
-      Urls.dataStudioPublishedTableMeasure(entity.table_id, entity.id),
+      Urls.dataStudioPublishedTableMeasure(entity.table_id, entity),
     )
     .with({ model: "segment", entity: P.nonNullable }, ({ entity }) =>
       parentTable

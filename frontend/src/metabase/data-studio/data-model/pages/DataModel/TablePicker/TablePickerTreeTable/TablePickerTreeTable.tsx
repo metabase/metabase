@@ -10,17 +10,15 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { useListUsersQuery } from "metabase/api";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
+import { getNoOwnerLabel } from "metabase/common/data-studio/utils/owners";
 import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
-import {
-  DATA_LAYER_ICONS,
-  getDataLayerLabel,
-} from "metabase/metadata/utils/data-layer";
+import { getDataLayerLabel } from "metabase/metadata/utils/data-layer";
 import type { SelectionState, TreeTableColumnDef } from "metabase/ui";
 import {
   Box,
   Center,
   EntityNameCell,
-  Group,
   Icon,
   TreeTable,
   useTreeTableInstance,
@@ -56,6 +54,11 @@ import {
   nodeToTreePath,
   transformToTreeTableFormat,
 } from "../utils";
+
+import { DataLayerLabel } from "./DataLayerLabel";
+import { RollupCell } from "./RollupCell";
+import { useTableRollups } from "./hooks";
+import { getTableOwner } from "./utils";
 
 const NUMBER_FORMAT_OPTIONS = { maximumFractionDigits: 0 };
 
@@ -102,6 +105,7 @@ export function TablePickerTreeTable({
     );
   }, [usersData]);
 
+  const rollupStates = useTableRollups(tree, ownerNameById);
   const treeData = useMemo(() => transformToTreeTableFormat(tree), [tree]);
 
   const nodeKeyToId = useMemo(() => {
@@ -230,17 +234,23 @@ export function TablePickerTreeTable({
         header: t`Owner`,
         width: 140,
         cell: ({ row }) => {
-          if (row.original.type !== "table" || !row.original.table) {
+          if (row.original.type !== "table") {
+            return (
+              <RollupCell
+                column="owner"
+                state={rollupStates.get(row.original.nodeKey)}
+              />
+            );
+          }
+          if (!row.original.table) {
             return null;
           }
-          const ownerId = row.original.table.owner_user_id;
-          const ownerName =
-            ownerId != null && ownerNameById.has(ownerId)
-              ? ownerNameById.get(ownerId)
-              : (row.original.table.owner_email ?? null);
-          return ownerName ? (
-            <Box data-testid="table-owner">{ownerName}</Box>
-          ) : null;
+          const owner = getTableOwner(row.original.table, ownerNameById);
+          return owner ? (
+            <Box data-testid="table-owner">{owner.name}</Box>
+          ) : (
+            <EmptyCell>{getNoOwnerLabel()}</EmptyCell>
+          );
         },
       },
       {
@@ -248,7 +258,15 @@ export function TablePickerTreeTable({
         header: t`Visibility layer`,
         width: 150,
         cell: ({ row }) => {
-          if (row.original.type !== "table" || !row.original.table) {
+          if (row.original.type !== "table") {
+            return (
+              <RollupCell
+                column="data-layer"
+                state={rollupStates.get(row.original.nodeKey)}
+              />
+            );
+          }
+          if (!row.original.table) {
             return null;
           }
           const dataLayer = row.original.table.data_layer;
@@ -256,10 +274,9 @@ export function TablePickerTreeTable({
             return null;
           }
           return (
-            <Group gap="sm" wrap="nowrap" data-testid="table-data-layer">
-              <Icon name={DATA_LAYER_ICONS[dataLayer]} c="text-secondary" />
-              <Box>{getDataLayerLabel(dataLayer)}</Box>
-            </Group>
+            <DataLayerLabel layer={dataLayer} data-testid="table-data-layer">
+              {getDataLayerLabel(dataLayer)}
+            </DataLayerLabel>
           );
         },
       },
@@ -268,7 +285,15 @@ export function TablePickerTreeTable({
         header: t`Rows`,
         width: "auto",
         cell: ({ row }) => {
-          if (row.original.type !== "table" || !row.original.table) {
+          if (row.original.type !== "table") {
+            return (
+              <RollupCell
+                column="rows"
+                state={rollupStates.get(row.original.nodeKey)}
+              />
+            );
+          }
+          if (!row.original.table) {
             return null;
           }
           const rowCount = row.original.table.estimated_row_count;
@@ -276,7 +301,9 @@ export function TablePickerTreeTable({
             <Box w="100%" ta="right" data-testid="table-expected-rows">
               {formatNumber(rowCount)}
             </Box>
-          ) : null;
+          ) : (
+            <EmptyCell w="100%" ta="right" />
+          );
         },
       },
     ];
@@ -287,24 +314,34 @@ export function TablePickerTreeTable({
         header: t`Published`,
         width: "auto",
         cell: ({ row }) => {
-          if (row.original.type !== "table" || !row.original.table) {
+          if (row.original.type !== "table") {
+            return (
+              <RollupCell
+                column="published"
+                state={rollupStates.get(row.original.nodeKey)}
+              />
+            );
+          }
+          if (!row.original.table) {
             return null;
           }
           return row.original.table.collection != null ? (
-            <Center w="100%" data-testid="table-published">
+            <Center data-testid="table-published">
               <Icon
                 name="verified_round"
                 c="feedback-positive"
                 aria-label={t`Published`}
               />
             </Center>
-          ) : null;
+          ) : (
+            <EmptyCell />
+          );
         },
       });
     }
 
     return columnDefs;
-  }, [isLibraryEnabled, ownerNameById, formatNumber]);
+  }, [isLibraryEnabled, ownerNameById, formatNumber, rollupStates]);
 
   const expandedState = useMemo(
     () => Object.fromEntries([...expandedIds].map((id) => [id, true])),

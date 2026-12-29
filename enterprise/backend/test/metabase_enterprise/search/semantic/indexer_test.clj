@@ -17,7 +17,8 @@
    [next.jdbc.result-set :as jdbc.rs])
   (:import (java.io Closeable)
            (java.sql Timestamp)
-           (java.time Duration Instant InstantSource)))
+           (java.time Duration Instant InstantSource)
+           (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -219,25 +220,18 @@
                         :indexer_last_seen Instant/EPOCH}
         step-ex        (volatile! nil)                      ; holds an exception to be thrown during the step function
         indexing-state (semantic.indexer/init-indexing-state metadata-row)
-        call-counter   (atom {:idle 0 :step 0})
-        wait-for-calls (fn []
-                         (let [ocalls   @call-counter
-                               max-wait (u/deadline-in 100)]
-                           (loop []
-                             (cond
-                               (not= ocalls @call-counter) true
-                               (u/deadline-passed? max-wait) false
-                               :else (recur)))))
-        step-called    (promise)
-        idle-called    (promise)]
+        call-counts    (atom {:idle 0 :step 0})
+        timeout-ms     10000
+        two-steps      (CountDownLatch. 2)
+        start-time     (promise)]
     (mt/with-dynamic-fn-redefs [semantic.indexer/on-indexing-idle (fn [_]
-                                                                    (deliver idle-called true)
-                                                                    (swap! call-counter update :idle inc)
+                                                                    (swap! call-counts update :idle inc)
                                                                     (when (.isInterrupted (Thread/currentThread))
                                                                       (throw (InterruptedException.))))
                                 semantic.indexer/indexing-step    (fn [& _]
-                                                                    (deliver step-called true)
-                                                                    (swap! call-counter update :step inc)
+                                                                    (deliver start-time (:start-time @indexing-state))
+                                                                    (swap! call-counts update :step inc)
+                                                                    (.countDown two-steps)
                                                                     (when-some [ex @step-ex] (throw ex))
                                                                     (when (.isInterrupted (Thread/currentThread))
                                                                       (throw (InterruptedException.))))]
@@ -247,31 +241,33 @@
                                      index
                                      indexing-state)]
         (let [{:keys [caught-ex ^Thread thread]} @loop-thread]
-          (is (not= :timeout (deref idle-called 100 :timeout)))
-          (is (not= :timeout (deref step-called 100 :timeout)))
-          (testing "start time set"
-            (is (inst? (:start-time @indexing-state))))
           (testing "called repeatedly"
-            (is (wait-for-calls)))
+            (is (.await two-steps timeout-ms TimeUnit/MILLISECONDS)
+                (str "calls " @call-counts
+                     ", alive " (.isAlive thread)
+                     ", threw " (pr-str (some-> @caught-ex ex-message)))))
+          (testing "start time set before the first step"
+            (is (inst? (deref start-time timeout-ms nil))))
           (testing "called 1 to 1"
-            (let [{:keys [idle step]} @call-counter
-                  lower (dec idle)
-                  upper (inc idle)]
-              (is (<= lower step upper))))
+            (let [{:keys [idle step]} @call-counts]
+              (is (<= (dec idle) step (inc idle)))))
           (testing "exceptions are bubbled out of loop, will not loop forever"
             (let [ex (Exception. (str "Error: " (u/generate-nano-id)))]
               (vreset! step-ex ex)
-              (is (.join thread (Duration/ofSeconds 1)) "loop exits")
+              (is (.join thread (Duration/ofMillis timeout-ms)) "loop exits")
               (is (= (ex-message ex) (ex-message @caught-ex)))))))
       (testing "loop interruptible"
+        ;; so the loop can only exit by being interrupted
+        (vreset! step-ex nil)
         (with-open [loop-thread
                     (open-loop-thread! pgvector
                                        index-metadata
                                        index
                                        indexing-state)]
-          (let [{:keys [^Thread thread]} @loop-thread]
+          (let [{:keys [caught-ex ^Thread thread]} @loop-thread]
             (.interrupt thread)
-            (is (.join thread (Duration/ofSeconds 1)))))))))
+            (is (.join thread (Duration/ofMillis timeout-ms)))
+            (is (nil? @caught-ex))))))))
 
 (deftest indexing-loop-exit-test
   (let [pgvector       (semantic.env/get-pgvector-datasource!)

@@ -45,3 +45,11 @@ Learn more about writing [expressions](./expressions.md) or skip right to the [l
 ## Filtering by a segment
 
 If your Metabase administrators have created special named filters for the table you're viewing, they’ll appear at the top of the filter dropdown in purple text with a star next to them. These are called [**Segments**](../../data-modeling/semantic-layer/segments.md), and they're shortcuts to a combination of filters that are commonly used in your organization. They might be called things like “Active Users,” or “Most Popular Products.”
+
+## Further reading
+
+- [Query builder](./editor.md)
+- [Summarizing and grouping](./summarizing-and-grouping.md)
+- [Segments](../../data-modeling/semantic-layer/segments.md)
+- [Dashboard filters](../../dashboards/filters.md)
+- [Troubleshooting filters](../../troubleshooting-guide/filters.md)
