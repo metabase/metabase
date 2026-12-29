@@ -6,7 +6,6 @@
   (:require
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.queries :as v2.queries]
    [metabase.util.log :as log]
@@ -40,50 +39,13 @@
                 i))
             (map-indexed vector ret-cols)))))
 
-(defn- explicit-join?
-  "True when `query-map` carries a non-empty `:joins` anywhere in its tree — a stage's own joins,
-   a join's sub-stages, and legacy `:source-query` nesting alike. A whole-tree scan because a
-   join at any depth can fan the result out, and the map may be MBQL 5 or a card's still-legacy
-   stored query."
-  [query-map]
-  (boolean (some (fn [node] (and (map? node) (seq (:joins node))))
-                 (tree-seq coll? seq query-map))))
-
-(defn- source-card-ids
-  "Card ids `query-map` sources at any depth: MBQL 5 `:source-card`, plus the legacy
-   `:source-table \"card__<id>\"` spelling a card's own stored query may still use."
-  [query-map]
-  (let [legacy-id (fn [source-table]
-                    (when (string? source-table)
-                      (some-> (re-matches #"card__(\d+)" source-table) second parse-long)))]
-    (into #{}
-          (comp (filter map?)
-                (mapcat (juxt :source-card (comp legacy-id :source-table)))
-                (filter int?))
-          (tree-seq coll? seq query-map))))
-
 (defn- fan-out-join?
-  "True when the query — or any saved question it sources, transitively — carries an explicit
-   join. Join cardinality isn't knowable from metadata, so every join is assumed able to fan the
-   source table out 1:many. Implicit joins (`:source-field` field refs) resolve many:1 against
-   the target table's PK and cannot fan out, so they don't count. A sourced card whose stored
-   query can't be read counts as a fan-out: an unreadable source can't be shown join-free, and
-   the contract here is to refuse rather than page over an unproven shape."
-  [metadata-providerable resolved-query]
-  (loop [pending (list resolved-query), seen #{}]
-    (if-let [query-map (first pending)]
-      (or (explicit-join? query-map)
-          (let [ids     (vec (remove seen (source-card-ids query-map)))
-                sourced (reduce (fn [acc id]
-                                  (if-let [stored (:dataset-query (lib.metadata/card metadata-providerable id))]
-                                    (conj acc stored)
-                                    (reduced nil)))
-                                []
-                                ids)]
-            (if sourced
-              (recur (into (rest pending) sourced) (into seen ids))
-              true)))
-      false)))
+  "Whether `query` may repeat rows of its source table, because it or a saved question it sources has an explicit join."
+  [query]
+  ;; Metadata doesn't say how many rows a join matches, so every explicit join counts.
+  ;; An implicit join (`:source-field`) matches at most one row, by the target table's PK.
+  ;; A source card that can't be read counts too: refuse to page rather than risk skipping rows.
+  (lib/any-explicit-join-recursive? query))
 
 (defn- passthrough-stage?
   "True when stage `stage-number` cannot change row identity: no joins (a join can fan the rows
@@ -359,10 +321,10 @@
    full-tuple fallback can't be trusted either, since fanned-out rows can be wholly identical.
    A joined query is an explicit dead end rather than paging with silent gaps."
   [resolved-query result-cols last-row]
-  (let [mp (lib-be/application-database-metadata-provider (:database resolved-query))]
-    (when-not (fan-out-join? mp resolved-query)
-      (let [query       (lib/query mp resolved-query)
-            aggregated? (boolean (or (seq (lib/aggregations query))
+  (let [mp    (lib-be/application-database-metadata-provider (:database resolved-query))
+        query (lib/query mp resolved-query)]
+    (when-not (fan-out-join? query)
+      (let [aggregated? (boolean (or (seq (lib/aggregations query))
                                      (seq (lib/breakouts query))))]
         (when-not (and aggregated? (lib/current-limit query))
           (let [ret-cols  (vec (lib/returned-columns query))
@@ -422,13 +384,13 @@
                  (seq (:stages serialized-query))
                  (not (lib-be/raw-native-query? serialized-query)))
         (try
-          (let [mp (lib-be/application-database-metadata-provider (:database serialized-query))]
-            (when-not (fan-out-join? mp serialized-query)
-              (let [query (lib/query mp serialized-query)]
-                (when-let [ordered (add-tiebreakers serialized-query query)]
-                  {:query           (serialize-preserving-parameters serialized-query ordered)
-                   :added-order-by? (> (count (lib/order-bys ordered -1))
-                                       (count (lib/order-bys query -1)))}))))
+          (let [mp    (lib-be/application-database-metadata-provider (:database serialized-query))
+                query (lib/query mp serialized-query)]
+            (when-not (fan-out-join? query)
+              (when-let [ordered (add-tiebreakers serialized-query query)]
+                {:query           (serialize-preserving-parameters serialized-query ordered)
+                 :added-order-by? (> (count (lib/order-bys ordered -1))
+                                     (count (lib/order-bys query -1)))})))
           (catch Exception e
             (log/warn e "Failed to impose a total order on the query")
             nil)))

@@ -102,6 +102,7 @@
    [metabase.lib.ref :as lib.ref]
    [metabase.lib.referenced-columns :as lib.referenced-columns]
    [metabase.lib.remove-replace :as lib.remove-replace]
+   [metabase.lib.repair]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -217,6 +218,7 @@
          lib.ref/keep-me
          lib.referenced-columns/keep-me
          lib.remove-replace/keep-me
+         metabase.lib.repair/keep-me
          lib.schema/keep-me
          metabase.lib.schema.util/keep-me
          lib.segment/keep-me
@@ -1695,6 +1697,8 @@
   replace-join]
  [lib.schema
   native-only-query?]
+ [metabase.lib.repair
+  repoint-dangling-aggregation-refs]
  [metabase.lib.schema.util
   remove-lib-uuids]
  [lib.segment
@@ -1778,6 +1782,8 @@
   all-template-tags
   all-template-tags-map
   all-template-tags-id->field-ids
+  any-explicit-join?
+  any-explicit-join-recursive?
   any-native-stage?
   any-native-stage-not-introduced-by-sandbox?
   replace-field-ids

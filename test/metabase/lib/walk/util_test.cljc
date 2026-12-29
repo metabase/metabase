@@ -8,6 +8,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
+   [metabase.lib.util :as lib.util]
    [metabase.lib.walk.util :as lib.walk.util]
    [metabase.util.malli :as mu]))
 
@@ -508,3 +509,55 @@
     (let [query (native-query-with-tags meta/metadata-provider {"snippet: ghost" (snippet-tag "ghost" 999)})]
       (is (= #{999}
              (:snippet (lib/all-referenced-entity-ids-recursive query)))))))
+
+(deftest ^:parallel any-explicit-join-test
+  (let [plain    (lib.tu/venues-query)
+        joined   (lib/join plain (lib/join-clause (meta/table-metadata :categories)
+                                                  [(lib/= (meta/field-metadata :venues :category-id)
+                                                          (meta/field-metadata :categories :id))]))
+        mp       (lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider [plain joined])
+        mp       (lib.tu/metadata-provider-with-cards-for-queries
+                  mp
+                  [plain joined (lib/query mp (lib.metadata/card mp 2))])
+        sourcing #(lib/query mp (lib.metadata/card mp %))]
+    (testing "a join in the query itself"
+      (is (false? (lib/any-explicit-join? plain)))
+      (is (true? (lib/any-explicit-join? joined)))
+      (is (true? (lib/any-explicit-join? (lib/append-stage joined)))))
+    (testing "stages in a lazy sequence count, as `drop-later-stages` leaves them"
+      (is (true? (lib/any-explicit-join? (lib.util/drop-later-stages (lib/append-stage joined) 0))))
+      (is (true? (lib/any-explicit-join-recursive?
+                  (lib.util/drop-later-stages (lib/append-stage (sourcing 2)) 0)))))
+    (testing "a join under a source card counts only when following cards"
+      (is (false? (lib/any-explicit-join? (sourcing 2))))
+      (is (false? (lib/any-explicit-join-recursive? (sourcing 1))))
+      (is (true? (lib/any-explicit-join-recursive? (sourcing 2))))
+      (is (true? (lib/any-explicit-join-recursive? (sourcing 3)))))
+    (testing "a source card that cannot be read counts as joined"
+      (is (true? (lib/any-explicit-join-recursive?
+                  (assoc-in (sourcing 1) [:stages 0 :source-card] 999)))))))
+
+(deftest ^:parallel any-explicit-join-recursive-cycle-test
+  (testing "cards that source each other end the walk instead of looping"
+    (let [sourcing (fn [card-id]
+                     {:lib/type :mbql/query
+                      :database (meta/id)
+                      :stages   [{:lib/type :mbql.stage/mbql, :source-card card-id}]})
+          card     (fn [id source-id]
+                     {:id id, :name (str "Card " id), :database-id (meta/id), :dataset-query (sourcing source-id)})
+          mp       (lib.tu/mock-metadata-provider meta/metadata-provider {:cards [(card 1 2) (card 2 1)]})]
+      (is (false? (lib/any-explicit-join-recursive? (lib/query mp (sourcing 1))))))))
+
+(deftest ^:parallel any-explicit-join-recursive-legacy-card-test
+  (testing "a join in a card whose query is still legacy MBQL counts"
+    (let [legacy (lib.tu.macros/mbql-query venues
+                   {:joins [{:source-table $$categories
+                             :alias        "C"
+                             :condition    [:= $category-id &C.categories.id]}]})
+          mp     (lib.tu/mock-metadata-provider
+                  meta/metadata-provider
+                  {:cards [{:id 1, :name "Legacy", :database-id (meta/id), :dataset-query legacy}]})]
+      (is (true? (lib/any-explicit-join-recursive?
+                  (lib/query mp {:lib/type :mbql/query
+                                 :database (meta/id)
+                                 :stages   [{:lib/type :mbql.stage/mbql, :source-card 1}]})))))))

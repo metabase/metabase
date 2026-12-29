@@ -166,6 +166,27 @@
        nil))
     @has-native-stage?))
 
+(mu/defn any-explicit-join? :- :boolean
+  "Whether any stage of this query has an explicit join."
+  [query :- ::lib.schema/query]
+  ;; A join nested in another join's stages needs no walk, since the outer join already counts.
+  (boolean (perf/some (comp seq :joins) (:stages query))))
+
+(mu/defn any-explicit-join-recursive? :- :boolean
+  "Like [[any-explicit-join?]], but follows the source Card into its own query, at any depth.
+  A source Card whose query is missing counts as having a join, since nothing shows that it has none."
+  [query :- ::lib.schema/query]
+  (loop [current query, seen #{}]
+    (let [card-id (lib.util/source-card-id current)]
+      (cond
+        (any-explicit-join? current) true
+        (nil? card-id)               false
+        (contains? seen card-id)     false
+        :else
+        (if-let [card-query (-> (lib.metadata/card query card-id) :dataset-query not-empty)]
+          (recur card-query (conj seen card-id))
+          true)))))
+
 (mu/defn any-native-stage-not-introduced-by-sandbox?
   "Sandboxing can introduce native stages to a query, because, for example, a table can be replaced with a Question that
   is based on a native query.

@@ -273,7 +273,7 @@
                (seq (lib/all-segment-ids query))
                (seq (lib/all-measure-ids query))
                (seq (lib/all-implicitly-joined-field-ids query))
-               (some (comp seq :joins) (:stages query)))))
+               (lib/any-explicit-join? query))))
 
 (defn- unordered-limit-before-last?
   "Whether a stage other than the last has a `limit` and neither an `order-by` nor a `breakout`, so the stages after it

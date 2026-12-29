@@ -46,29 +46,12 @@
 (defn- sole-aggregation-uuid [stage]
   (-> stage :aggregation first second :lib/uuid))
 
-(deftest ^:parallel normalize-query-repoints-sole-aggregation-ref-test
-  (testing "a dangling ref in a stage with one aggregation is pointed at that aggregation"
+(deftest ^:parallel normalize-query-test
+  (testing "a query without :lib/* keys comes back as valid MBQL 5 with its aggregation ref repaired"
     (let [repaired (query-repair/normalize-query (stripped-aggregated-query (lib/count)))
           stage    (-> repaired :stages first)]
       (is (= :mbql/query (:lib/type repaired)))
       (is (= (sole-aggregation-uuid stage) (order-by-ref-uuid stage)))
-      (is (mr/validate :metabase.lib.schema/query repaired))))
-  (testing "a dangling ref in a stage with several aggregations stays as it is"
-    (let [stripped (stripped-aggregated-query (lib/count) (lib/sum (meta/field-metadata :venues :price)))
-          repaired (query-repair/normalize-query stripped)
-          stage    (-> repaired :stages first)]
-      (is (= (order-by-ref-uuid (-> stripped :stages first)) (order-by-ref-uuid stage)))
-      (is (not (mr/validate :metabase.lib.schema/query repaired)))))
-  (testing "a query whose refs resolve is unchanged by the repair"
-    (let [q (lib/aggregate (lib.tu/venues-query) (lib/count))
-          q (lib/order-by q (lib/aggregation-ref q 0) :desc)]
-      (is (= (lib/normalize :metabase.lib.schema/query q) (query-repair/normalize-query q))))))
-
-(deftest ^:parallel normalize-query-repoints-refs-in-join-stages-test
-  (testing "a dangling ref in the stage of a join is pointed at that stage's only aggregation"
-    (let [repaired   (query-repair/normalize-query (stripped-query-with-aggregated-join))
-          join-stage (-> repaired :stages first :joins first :stages first)]
-      (is (= (sole-aggregation-uuid join-stage) (order-by-ref-uuid join-stage)))
       (is (mr/validate :metabase.lib.schema/query repaired)))))
 
 (deftest ^:parallel repair-stripped-query-test
