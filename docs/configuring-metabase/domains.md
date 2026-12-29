@@ -15,7 +15,7 @@ By default, Metabase only lets dashboards embed iframes from a short list of pop
 
 _Admin > Settings > Domains_
 
-If someone adds an [iframe card](../dashboards/introduction.md#iframe-cards) to a dashboard and Metabase blocks it, the site isn't on the allowlist. To allow it:
+If someone adds an [iframe card](../dashboards/dashboard-cards.md#iframe-cards) to a dashboard and Metabase blocks it, the site isn't on the allowlist. To allow it:
 
 1. Under **Allowed domains for iframes in dashboards**, add the site's domain (like `example.com`). Separate multiple domains with commas. See [How domain matching works](#how-domain-matching-works).
 2. Click **Save changes**.

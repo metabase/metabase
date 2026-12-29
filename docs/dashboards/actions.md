@@ -51,7 +51,7 @@ To connect an action field to a filter on a dashboard:
 
 ## Actions are unavailable for public dashboards and dashboards in guest embeds
 
-While you can add actions to dashboards and use them in your Metabase, actions won't work on dashboards accessed via [public links](./introduction.md#sharing-dashboards-with-public-links), or dashboards in guest embeds.
+While you can add actions to dashboards and use them in your Metabase, actions won't work on dashboards accessed via [public links](./using-dashboards.md#sharing-dashboards-with-public-links), or dashboards in guest embeds.
 
 If you want people outside of your Metabase to use an action, you can share a [data action as a public form](../data-modeling/data-actions.md#share-a-data-action-as-a-public-form), or expose actions via [modular embedding](../embedding/modular-embedding.md) with SSO or [full app embedding](../embedding/full-app-embedding.md).
 

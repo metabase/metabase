@@ -13,12 +13,12 @@ To start, check if your current browser settings are compatible with Metabase:
 
 ## Formatting dashboard cards
 
-1. Make sure that you're making and saving changes from the [card's settings](../dashboards/introduction.md#changing-a-cards-visualization-settings) (_not_ the original question's settings).
-2. [Reset your card's visualization settings](../dashboards/introduction.md#resetting-a-cards-visualization-settings).
+1. Make sure that you're making and saving changes from the [card's settings](../dashboards/dashboard-cards.md#changing-a-cards-visualization-settings) (_not_ the original question's settings).
+2. [Reset your card's visualization settings](../dashboards/dashboard-cards.md#resetting-a-cards-visualization-settings).
 
 **Explanation**
 
-The visualization settings on a card are independent of the settings on the original question. When you first create a question, your selected visualization type is saved along with the query. When you add that question to a dashboard, the dashboard will display the same visualization as the original question by default. You can override the original visualization type by using the [card's visualization settings](../dashboards/introduction.md#changing-a-cards-visualization-settings).
+The visualization settings on a card are independent of the settings on the original question. When you first create a question, your selected visualization type is saved along with the query. When you add that question to a dashboard, the dashboard will display the same visualization as the original question by default. You can override the original visualization type by using the [card's visualization settings](../dashboards/dashboard-cards.md#changing-a-cards-visualization-settings).
 
 ## Visualizing SQL questions
 

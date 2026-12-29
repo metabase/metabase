@@ -123,7 +123,7 @@ Metabase **will not replace** tables/models/questions in:
 
 - Snippets
 - Questions or models that power dropdown filter values in SQL questions and dashboards
-- [Links](../../dashboards/introduction.md#link-cards) and [custom destinations](../../dashboards/interactive.md#custom-destinations) on dashboards;
+- [Links](../../dashboards/dashboard-cards.md#link-cards) and [custom destinations](../../dashboards/interactive.md#custom-destinations) on dashboards;
 - Targets for [actions](../../data-modeling/models/actions/introduction.md).
 
 Metabase will **not allow** you to replace data sources that are used as:

@@ -11,7 +11,19 @@ redirect_from:
 
 ## [Introduction to dashboards](./introduction.md)
 
-Learn how to arrange tables, charts, and text cards on a dashboard.
+Learn how to create a dashboard and add questions to it.
+
+## [Dashboard cards](./dashboard-cards.md)
+
+Add text, link, and iframe cards, and change how cards look.
+
+## [Dashboard layout](./dashboard-layout.md)
+
+Organize cards with tabs, sections, and the grid.
+
+## [Using dashboards](./using-dashboards.md)
+
+Show dashboards fullscreen, refresh them automatically, and share and export them.
 
 ## [Dashboard filters](./filters.md)
 

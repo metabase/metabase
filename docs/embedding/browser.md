@@ -94,7 +94,7 @@ The new question button opens the query builder with every table, model, and sav
 
 ### Let people follow links to other dashboards and questions
 
-By default, clicking a link (like from a [link card](../dashboards/introduction.md#link-cards)) from inside a dashboard does nothing, so people stay inside the collection you gave them. Turn on `enable-entity-navigation` to let them follow those links:
+By default, clicking a link (like from a [link card](../dashboards/dashboard-cards.md#link-cards)) from inside a dashboard does nothing, so people stay inside the collection you gave them. Turn on `enable-entity-navigation` to let them follow those links:
 
 ```html
 <metabase-browser
