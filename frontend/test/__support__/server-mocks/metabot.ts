@@ -30,6 +30,8 @@ import type {
   MetabotInfo,
   MetabotInstanceLimit,
   MetabotTenantLimit,
+  MetabotTenantSettings,
+  MetabotToolInfo,
   PurchaseCloudAddOnRequest,
   RegenerateSuggestedMetabotPromptsResponse,
   SuggestedMetabotPrompt,
@@ -667,6 +669,49 @@ export function setupAIControlsTenantLimitsEndpoint(
 
 export function setupUpdateAIControlsTenantLimitEndpoint() {
   fetchMock.put("express:/api/ee/ai-controls/usage/tenant/:id", 200);
+}
+
+const AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME = "ai-controls-tenant-settings";
+
+/**
+ * Replaces the route of an earlier call. A number is the status of a failure. A promise holds the answer until the
+ * test resolves it.
+ */
+export function setupAIControlsTenantSettingsEndpoint(
+  response:
+    | MetabotTenantSettings[]
+    | number
+    | Promise<MetabotTenantSettings[]> = [],
+) {
+  fetchMock.removeRoute(AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME);
+  fetchMock.get("path:/api/ee/ai-controls/tenant-settings", response, {
+    name: AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME,
+  });
+}
+
+const AI_CONTROLS_TENANT_TOOLS_ROUTE_NAME = "ai-controls-tenant-tools";
+
+/** Replaces the route of an earlier call. A number is the status of a failure. */
+export function setupAIControlsTenantToolsEndpoint(
+  response: MetabotToolInfo[] | number = [],
+) {
+  fetchMock.removeRoute(AI_CONTROLS_TENANT_TOOLS_ROUTE_NAME);
+  fetchMock.get("path:/api/ee/ai-controls/tenant-settings/tools", response, {
+    name: AI_CONTROLS_TENANT_TOOLS_ROUTE_NAME,
+  });
+}
+
+const UPDATE_AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME =
+  "update-ai-controls-tenant-settings";
+
+/** Replaces the route of an earlier call. A promise holds the answer until the test resolves it. */
+export function setupUpdateAIControlsTenantSettingsEndpoint(
+  response: RouteResponse,
+) {
+  fetchMock.removeRoute(UPDATE_AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME);
+  fetchMock.put("express:/api/ee/ai-controls/tenant-settings/:id", response, {
+    name: UPDATE_AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME,
+  });
 }
 
 const USER_METABOT_PERMISSIONS_ROUTE_NAME = "metabot-user-permissions";

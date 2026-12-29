@@ -1,11 +1,16 @@
+import _ from "underscore";
+
 import type {
   McpToolPermissionsResponse,
   MetabotGroupLimit,
   MetabotInstanceLimit,
   MetabotPermissionsResponse,
   MetabotTenantLimit,
+  MetabotTenantSettings,
+  MetabotToolInfo,
   UpdateMcpToolPermissionsRequest,
   UpdateMetabotPermissionsRequest,
+  UpdateMetabotTenantSettingsRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
@@ -157,6 +162,57 @@ export const aiControlsApi = EnterpriseApi.injectEndpoints({
       invalidatesTags: (_, error) =>
         invalidateTags(error, [listTag("ai-controls-usage-tenant-limits")]),
     }),
+    getAIControlsTenantSettings: builder.query<MetabotTenantSettings[], void>({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/ai-controls/tenant-settings",
+      }),
+      providesTags: () => [listTag("ai-controls-tenant-settings")],
+    }),
+    getAIControlsTenantTools: builder.query<MetabotToolInfo[], void>({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/ai-controls/tenant-settings/tools",
+      }),
+    }),
+    updateAIControlsTenantSettings: builder.mutation<
+      MetabotTenantSettings,
+      UpdateMetabotTenantSettingsRequest
+    >({
+      query: ({ tenant_id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/ai-controls/tenant-settings/${tenant_id}`,
+        body,
+      }),
+      // Without this, the old value shows again between the save and the refetch.
+      onQueryStarted: async (
+        { tenant_id, ...changes },
+        { dispatch, queryFulfilled },
+      ) => {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(
+            aiControlsApi.util.updateQueryData(
+              "getAIControlsTenantSettings",
+              undefined,
+              (settings) => {
+                const row = settings.find((row) => row.tenant_id === tenant_id);
+                if (row) {
+                  // The rest of the answer can be older than what a later save has already put here.
+                  Object.assign(row, _.pick(data, Object.keys(changes)));
+                } else {
+                  settings.push(data);
+                }
+              },
+            ),
+          );
+        } catch {
+          // the caller's unwrap() reports the failure
+        }
+      },
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [listTag("ai-controls-tenant-settings")]),
+    }),
   }),
 });
 
@@ -175,4 +231,7 @@ export const {
   useUpdateAIControlsGroupLimitMutation,
   useGetAIControlsTenantLimitsQuery,
   useUpdateAIControlsTenantLimitMutation,
+  useGetAIControlsTenantSettingsQuery,
+  useGetAIControlsTenantToolsQuery,
+  useUpdateAIControlsTenantSettingsMutation,
 } = aiControlsApi;

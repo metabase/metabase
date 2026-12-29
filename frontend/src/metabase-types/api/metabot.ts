@@ -501,3 +501,31 @@ export type MetabotTenantLimit = {
   tenant_id: number;
   max_usage: number | null;
 };
+
+/* Metabot v3 - Tenant Settings */
+
+/**
+ * The AI settings of a tenant: its models, each a `connection-key/model` reference, its prompt instructions, and
+ * the names of the tools that its users do not get. A setting is null when the tenant has not set it.
+ */
+export type MetabotTenantSettings = {
+  tenant_id: number;
+  default_model: string | null;
+  mini_model: string | null;
+  chat_system_prompt: string | null;
+  nlq_system_prompt: string | null;
+  sql_system_prompt: string | null;
+  disabled_tools: string[] | null;
+};
+
+/** A tool of Metabot that an admin can disable for a tenant. */
+export type MetabotToolInfo = {
+  name: string;
+  description: string;
+};
+
+export type UpdateMetabotTenantSettingsRequest = Pick<
+  MetabotTenantSettings,
+  "tenant_id"
+> &
+  Partial<Omit<MetabotTenantSettings, "tenant_id">>;
