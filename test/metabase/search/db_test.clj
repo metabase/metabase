@@ -6,9 +6,14 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.search.db :as search.db]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
+   [toucan2.connection :as t2.connection]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn- metric-query
   "A metric-style query over `venues`: one aggregation, no breakouts."
@@ -45,6 +50,84 @@
              (let [result (search.db/card-result-metadata #{})]
                (is (zero? (call-count)))
                result))))))
+
+(def ^:private hour-millis (* 60 60 1000))
+
+(defn- insert-index-metadata!
+  "Insert a metadata row last updated `age-millis` ago by the database clock."
+  [conn engine version lang-code status age-millis]
+  (t2/insert! :conn conn :search_index_metadata
+              {:engine     (name engine)
+               :version    version
+               :lang_code  lang-code
+               :status     status
+               :index_name (str "search_index__" (u/generate-nano-id))
+               :created_at [:current-timestamp-plus-ms (- age-millis)]
+               :updated_at [:current-timestamp-plus-ms (- age-millis)]}))
+
+(defn- insert-lease!
+  "Insert a rebuild lease that expires `expires-in-millis` from now by the database clock."
+  [conn engine version lang-code expires-in-millis]
+  (t2/insert! :conn conn :search_index_lease
+              {:engine          (name engine)
+               :version         version
+               :lang_code       lang-code
+               :owner           "node"
+               :acquired_at     [:clock-timestamp :utc]
+               :last_renewed_at [:clock-timestamp :utc]
+               :expires_at      [:current-timestamp-plus-ms expires-in-millis :utc]}))
+
+(defn- index-coordinates
+  "The `[version lang-code]` pairs that `engine` has metadata for."
+  [conn engine]
+  (t2/select-fn-set (juxt :version :lang_code) :conn conn :search_index_metadata :engine (name engine)))
+
+(deftest delete-unused-index-metadata-by-age-test
+  (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+    (let [engine       :mutation-test
+          other-engine :mutation-test-other
+          coordinate   {:engine engine :version "ours" :lang-code "en"}
+          old          (* 2 hour-millis)]
+      (testing "nothing to delete"
+        (is (= 0 (search.db/delete-unused-index-metadata! conn coordinate hour-millis))))
+      (insert-index-metadata! conn engine "ours" "en" "active" old)
+      (insert-index-metadata! conn engine "ours" "fr" "active" old)
+      (insert-index-metadata! conn engine "stale" "en" "active" old)
+      (insert-index-metadata! conn engine "stale" "en" "retired" old)
+      (insert-index-metadata! conn engine "fresh" "en" "active" 0)
+      ;; One recent row keeps the whole coordinate in use.
+      (insert-index-metadata! conn engine "rebuilding" "en" "active" old)
+      (insert-index-metadata! conn engine "rebuilding" "en" "pending" 0)
+      (insert-index-metadata! conn other-engine "stale" "en" "active" old)
+      (testing "every row of an unused coordinate is deleted and counted"
+        (is (= 3 (search.db/delete-unused-index-metadata! conn coordinate hour-millis))))
+      (testing "the given coordinate, and those used within the grace, are kept"
+        (is (= #{["ours" "en"] ["fresh" "en"] ["rebuilding" "en"]}
+               (index-coordinates conn engine)))
+        (is (= 2 (t2/count :conn conn :search_index_metadata :engine (name engine) :version "rebuilding"))))
+      (testing "another engine's rows are kept"
+        (is (= #{["stale" "en"]} (index-coordinates conn other-engine)))))))
+
+(deftest delete-unused-index-metadata-lease-test
+  (testing "only an unexpired lease on the same coordinate protects unused metadata"
+    (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+      (let [engine :mutation-test]
+        (doseq [[version lang-code] [["leased" "en"] ["leased" "fr"] ["expired" "en"]]]
+          (insert-index-metadata! conn engine version lang-code "active" (* 2 hour-millis)))
+        (insert-lease! conn engine "leased" "en" 60000)
+        (insert-lease! conn engine "expired" "en" -60000)
+        (is (= 2 (search.db/delete-unused-index-metadata!
+                  conn {:engine engine :version "ours" :lang-code "en"} hour-millis)))
+        (is (= #{["leased" "en"]} (index-coordinates conn engine)))))))
+
+(deftest delete-unused-index-metadata-uses-given-connection-test
+  (testing "the rows are found and deleted on `conn`, not on the thread's current connection"
+    (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+      (insert-index-metadata! conn :mutation-test "stale" "en" "active" (* 2 hour-millis))
+      ;; Without the transaction as the current connection, only `conn` can see the uncommitted row.
+      (binding [t2.connection/*current-connectable* nil]
+        (is (= 1 (search.db/delete-unused-index-metadata!
+                  conn {:engine :mutation-test :version "ours" :lang-code "en"} hour-millis)))))))
 
 (deftest table-exists-in-the-app-database-only-test
   (when (= :mysql (mdb/db-type))
