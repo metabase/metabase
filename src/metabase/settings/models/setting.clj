@@ -689,7 +689,10 @@
                 ;; A node outside the lock may have committed before our insert. Read after the failed transaction.
                 (or (when (sql-errors/duplicate-key? e)
                       (binding [config/*disable-setting-cache* true]
-                        (read-stored)))
+                        (or (read-stored)
+                            (do
+                              (app-db/migrate-legacy-setting! (setting-name setting))
+                              (read-stored)))))
                     (throw e)))))
           (finally
             (.unlock init-lock)))))))
@@ -920,7 +923,7 @@
 (declare create-setting! update-setting! delete-setting! write-setting-value)
 
 (defn- initialize-row! [setting-name new-value]
-  ;; Only startup migration can trust the legacy column. As with a normal write, encode both columns from scratch.
+  ;; Never overwrite a value inserted by an older node during a rolling upgrade.
   (let [columns (write-setting-value {:key setting-name :value new-value})]
     (when (zero? (settings.db/initialize-empty-setting! setting-name (dissoc columns :key)))
       ;; A duplicate here means another writer won. Let init! reread after rollback.

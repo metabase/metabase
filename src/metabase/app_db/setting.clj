@@ -18,7 +18,7 @@
   (memoize (fn ^bytes [setting-key] (codecs/to-bytes (str "setting." setting-key)))))
 
 (defn migrate-settings!
-  "Give every setting row that has no `value_with_aad` one, from the legacy `value` column beside it, stored the way
+  "For one key or all keys, give each setting row that has no `value_with_aad` one, from the legacy `value` column beside it, stored the way
   the Setting model stores one. Runs from `metabase.app-db.setup/setup-db!` after migrations and before anything reads
   a setting, whenever the database's encryption state says every row can be read -- a row this cannot decrypt would
   otherwise be stored as if it were a value.
@@ -32,12 +32,13 @@
   like ciphertext is a value too. Reads and writes the table directly, never through the model: the model's read is
   the strict one this fills in for, and the cloud-migration guard on Toucan DML reads `read-only-mode` through it
   before every update -- a row that may itself be among those being filled in."
-  []
-  (let [filled (atom 0)]
-    (t2/with-transaction [_conn]
-      (doseq [{:keys [key value]} (mdb.db/unmigrated-settings)
-              :let  [plain (if (encryption/decryptable-string? value) (encryption/decrypt value) value)]]
-        (swap! filled inc)
-        (mdb.db/update-setting-values! key {:value_with_aad (encryption/maybe-encrypt plain {:aad (setting-aad key)})})))
-    (when (pos? @filled)
-      (log/infof "Filled in the authenticated value of %d setting(s) from their value." @filled))))
+  ([] (migrate-settings! nil))
+  ([setting-key]
+   (let [filled (atom 0)]
+     (t2/with-transaction [_conn]
+       (doseq [{:keys [key value]} (mdb.db/unmigrated-settings setting-key)
+               :let  [plain (if (encryption/decryptable-string? value) (encryption/decrypt value) value)]]
+         (swap! filled inc)
+         (mdb.db/update-setting-values! key {:value_with_aad (encryption/maybe-encrypt plain {:aad (setting-aad key)})})))
+     (when (pos? @filled)
+       (log/infof "Filled in the authenticated value of %d setting(s) from their value." @filled)))))

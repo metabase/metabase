@@ -322,10 +322,11 @@
         (setting/set! :test-setting-init-elsewhere nil)))))
 
 (deftest initialize-legacy-row-test
-  (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil]
-    (t2/insert! (t2/table-name :model/Setting) {:key "test-setting-init-elsewhere" :value "legacy"})
-    (is (= "ours" (test-setting-init-elsewhere)))
-    (is (= "ours" (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere")))))
+  (doseq [[legacy expected] [["legacy" "legacy"] ["" "ours"]]]
+    (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil]
+      (t2/insert! (t2/table-name :model/Setting) {:key "test-setting-init-elsewhere" :value legacy})
+      (is (= expected (test-setting-init-elsewhere)))
+      (is (= expected (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere"))))))
 
 (deftest init-loses-an-insert-race-test
   (doseq [target [#'setting/set! #'setting/create-setting!]]

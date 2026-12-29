@@ -88,6 +88,7 @@
  [mdb.setup
   can-connect-to-data-source?
   migrate!
+  migrate-legacy-setting!
   quote-for-application-db]
  [mdb.spec
   make-subname

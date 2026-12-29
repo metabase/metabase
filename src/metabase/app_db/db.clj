@@ -891,8 +891,12 @@
 
 (mu/defn unmigrated-settings
   "Every setting row with a non-blank `value` but no `value_with_aad`, locked for update."
-  []
-  (t2/select (t2/table-name :model/Setting) {:where unmigrated-settings-where, :for :update}))
+  ([] (unmigrated-settings nil))
+  ([setting-key :- [:maybe :string]]
+   (t2/select (t2/table-name :model/Setting)
+              {:where (cond-> unmigrated-settings-where
+                        setting-key (conj [:= :key setting-key]))
+               :for   :update})))
 
 (mu/defn insert-setting!
   "Insert a setting row for `setting-key` holding `value` and `value-with-aad`, returning the number inserted (as a
