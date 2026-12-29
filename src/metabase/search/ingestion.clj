@@ -482,26 +482,33 @@
           (compound-id-selector expression ids))
         [:in expression (vec ids)])))
 
+(defn- keep-own-tables
+  "Those of the bounded batch `ids`, ids of `search-model`'s documents, that the index of the worktree this thread
+  works in can hold.
+  In a remote sync worktree other than the default one, that leaves out the Tables that are not the worktree's own,
+  see [[search.db/own-table-ids]]."
+  [search-model ids]
+  (if (and (= "table" search-model) (seq ids) (mdb/non-default-worktree?))
+    (search.db/own-table-ids (mdb/worktree-id) (vec ids))
+    ids))
+
 ;; Asks about the documents themselves rather than the relationship that found them: a row whose foreign key was
 ;; nulled rather than deleted still has a document, and must not be purged.
 (defn existing-doc-ids
-  "Which of `ids` `search-model` still produces a document for, or nil past [[max-enumerated-documents]]."
+  "Which of `ids` `search-model` still produces a document for in this thread's worktree, see [[keep-own-tables]], or
+  nil past [[max-enumerated-documents]]."
   [search-model ids]
   (if (seq ids)
-    (doc-ids search-model (doc-id-selector search-model ids))
+    (some->> (doc-ids search-model (doc-id-selector search-model ids))
+             (keep-own-tables search-model))
     #{}))
 
 ;; Unlike [[existing-doc-ids]], this neither streams nor opens a transaction, which suits a check repeated per batch.
 (defn present-doc-ids
-  "Which of the bounded batch `ids` `search-model` still produces a document for, by plain queries on the current
-  connection.
-  In a remote sync worktree other than the default one, a Table counts only while it is one of the worktree's own,
-  see [[search.db/own-table-ids]]."
+  "Which of the bounded batch `ids` `search-model` still produces a document for in this thread's worktree, see
+  [[keep-own-tables]], by plain queries on the current connection."
   [search-model ids]
-  (let [present (search.db/spec-index-doc-ids search-model (doc-id-selector search-model ids))]
-    (if (and (= "table" search-model) (mdb/non-default-worktree?))
-      (set/intersection present (search.db/own-table-ids (mdb/worktree-id)))
-      present)))
+  (keep-own-tables search-model (search.db/spec-index-doc-ids search-model (doc-id-selector search-model ids))))
 
 ;; Tombstones share ingestion's single worker with re-index messages, so an update that read a row before its delete
 ;; committed is applied before, never after, the removal.

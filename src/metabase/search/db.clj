@@ -754,14 +754,20 @@
 
 (mu/defn own-table-ids :- [:set pos-int?]
   "The ids of the Tables with a TableUserSettings row in the default worktree or the one with `worktree-id`,
-  whose search documents can differ between the two."
-  [worktree-id :- pos-int?]
-  (mdb/with-all-worktrees-scope
-    (into #{}
-          (map :table_id)
-          (t2/query {:select-distinct [:table_id]
-                     :from            [(t2/table-name :model/TableUserSettings)]
-                     :where           [:in :worktree_id [mdb/default-worktree-id worktree-id]]}))))
+  whose search documents can differ between the two.
+  With `table-ids`, a bounded and non-empty batch, only those among them."
+  ([worktree-id :- pos-int?]
+   (own-table-ids worktree-id nil))
+  ([worktree-id :- pos-int?
+    table-ids   :- [:maybe [:sequential {:min 1} pos-int?]]]
+   (mdb/with-all-worktrees-scope
+     (into #{}
+           (map :table_id)
+           (t2/query {:select-distinct [:table_id]
+                      :from            [(t2/table-name :model/TableUserSettings)]
+                      :where           [:and
+                                        [:in :worktree_id [mdb/default-worktree-id worktree-id]]
+                                        (when table-ids [:in :table_id table-ids])]})))))
 
 (mu/defn lease-times
   "The app database's current time, and the lease expiry `duration-millis` later, read on `conn` without
