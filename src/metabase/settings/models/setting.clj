@@ -659,6 +659,27 @@
 (def ^:private initializing-key
   (system/mutable-component-handle ::initializing-key (constantly nil)))
 
+(defn- recover-initialized-value
+  "After a duplicate insert, read the winner. Another node may also be converting the legacy row, so retry
+  transient conflicts and check for an authenticated value on each attempt."
+  [setting-key read-stored cause]
+  (cluster-lock/with-cluster-lock {:lock ::init-setting, :retry-transient? true}
+    (binding [config/*disable-setting-cache* true]
+      (if-some [stored (read-stored)]
+        (do (setting.cache/restore-cache!)
+            stored)
+        ;; H2's cluster lock alone does not open a transaction.
+        (t2/with-transaction [_conn]
+          (setting.cache/write-in-transaction!
+           (fn [_]
+             (app-db/migrate-legacy-setting! setting-key)
+             {setting-key (or (read-stored)
+                              (throw (ex-info "Cannot initialize a setting with an unreadable legacy value"
+                                              {:setting-key setting-key}
+                                              cause)))})
+           true)
+          (core/get (setting.cache/transaction-view) setting-key))))))
+
 (defn- init!
   "Initialize a setting that read no value, returning its raw value, as [[get-raw-value]] does."
   [setting-definition-or-name]
@@ -701,16 +722,9 @@
                       (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true)))))
               (catch Throwable e
                 ;; A node outside the lock may have committed before our insert. Read after the failed transaction.
-                (or (when (sql-errors/duplicate-key? e)
-                      (when-some [stored (binding [config/*disable-setting-cache* true]
-                                           (or (read-stored)
-                                               (do
-                                                 (app-db/migrate-legacy-setting! (setting-name setting))
-                                                 (read-stored))))]
-                        (when-not (app-db/in-transaction?)
-                          (setting.cache/restore-cache!))
-                        stored))
-                    (throw e)))))
+                (if (sql-errors/duplicate-key? e)
+                  (recover-initialized-value (setting-name setting) read-stored e)
+                  (throw e)))))
           (finally
             (when (local-lock?)
               (.unlock init-lock))))))))

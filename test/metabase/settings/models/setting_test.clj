@@ -340,6 +340,7 @@
       (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil]
         (t2/insert! (t2/table-name :model/Setting) {:key "test-setting-init-elsewhere" :value legacy})
         (is (= expected (test-setting-init-elsewhere)))
+        (is (= expected (#'setting/read-setting :test-setting-init-elsewhere)))
         (is (= expected (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere")))))))
 
 (deftest initialize-legacy-row-without-key-test
@@ -348,7 +349,7 @@
     (let [table (t2/table-name :model/Setting)
           k     "test-setting-init-elsewhere"]
       (t2/insert! table {:key k :value "legacy"})
-      (is (thrown? Exception (test-setting-init-elsewhere)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unreadable legacy value" (test-setting-init-elsewhere)))
       (is (= "legacy" (t2/select-one-fn :value table :key k)))
       (is (nil? (t2/select-one-fn :value_with_aad table :key k))))))
 
