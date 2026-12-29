@@ -437,7 +437,9 @@
 
 (deftest ^:parallel connection-spec-test-3
   (testing "Connections that are `:ssl false` but with `useSSL` in the additional options should be treated as SSL (see #9629)"
-    (is (=? {:useSSL true, :subname (str "//localhost:3306/my_db?" url-options "&useSSL=true&trustServerCertificate=true&allowLocalInfile=false")}
+    (is (=? {:useSSL  true
+             :subname (str "//localhost:3306/my_db?" url-options
+                           "&useSSL=true&trustServerCertificate=true&allowLocalInfile=false")}
             (sql-jdbc.conn/connection-details->spec :mysql
                                                     (assoc sample-connection-details
                                                            :ssl false
@@ -454,15 +456,20 @@
                :mysql
                (assoc sample-connection-details :additional-options conn-attrs)))))))
 
-(defn- spec->allow-local-infile?
-  "Whether the MariaDB JDBC driver would let a server ask `spec`'s connection to read a file off the Metabase host.
-  Asks the driver's own URL parser rather than eyeballing the connection string, because URL parameters and connection
-  `Properties` do not carry equal weight and the last duplicate URL parameter wins."
-  [{:keys [subprotocol subname] :as spec}]
+(defn- spec->client-config
+  "The configuration the MariaDB client parses from `spec`.
+  Asks the client rather than reading the connection string, because URL parameters override connection `Properties`
+  and the last duplicate URL parameter wins."
+  ^Configuration [{:keys [subprotocol subname] :as spec}]
   (let [props (Properties.)]
     (doseq [[k v] (dissoc spec :classname :subprotocol :subname)]
       (.setProperty props (name k) (str v)))
-    (.allowLocalInfile (Configuration/parse (str "jdbc:" subprotocol ":" subname) props))))
+    (Configuration/parse (str "jdbc:" subprotocol ":" subname) props)))
+
+(defn- spec->allow-local-infile?
+  "Whether the MariaDB client would let a server ask `spec`'s connection to read a file off the Metabase host."
+  [spec]
+  (.allowLocalInfile (spec->client-config spec)))
 
 (deftest ^:parallel local-infile-always-disabled-test
   (testing "connections never honor `LOAD DATA LOCAL INFILE`"
@@ -528,14 +535,16 @@
             (jdbc/execute! spec "DROP TABLE IF EXISTS local_infile_loot")
             (.delete temp-file)))))))
 
-(deftest ^:parallel local-infile-enabled-for-uploads-test
-  (testing "the dedicated connection uploads bulk-load through is the one exception"
-    (is (true? (spec->allow-local-infile?
-                (#'mysql/set-local-infile
-                 (sql-jdbc.conn/connection-details->spec
-                  :mysql
-                  (assoc sample-connection-details :additional-options "allowLocalInfile=false"))
-                 true))))))
+(deftest ^:parallel bulk-load-spec-test
+  (let [spec   (sql-jdbc.conn/connection-details->spec
+                :mysql
+                (assoc sample-connection-details :additional-options "allowLocalInfile=false&useCompression=true"))
+        config (spec->client-config (#'mysql/bulk-load-spec spec))]
+    (testing "the dedicated connection uploads bulk-load through is the one that allows local infile"
+      (is (true? (.allowLocalInfile config))))
+    (testing "it does not compress, unlike other connections"
+      (is (true? (.useCompression (spec->client-config spec))))
+      (is (false? (.useCompression config))))))
 
 (deftest primary-keys-of-table-in-other-database-test
   (testing "The keys of a table qualified with a database come from that database"

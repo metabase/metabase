@@ -789,11 +789,13 @@
   [spec allowed?]
   (sql-jdbc.common/handle-additional-options spec {:additional-options (str "allowLocalInfile=" allowed?)}))
 
-(defn- disable-compression
-  "Turn off protocol compression on `spec`'s connection string. Connector/J 3.x hangs, or drops the connection, when it
-  sends a file for `LOAD DATA LOCAL INFILE` over a compressed connection."
+(defn- bulk-load-spec
+  "A copy of the connection `spec` that can run `LOAD DATA LOCAL INFILE`.
+  Compression is off because the MariaDB client hangs, or drops the connection, when it sends the file compressed."
   [spec]
-  (sql-jdbc.common/handle-additional-options spec {:additional-options "useCompression=false"}))
+  (-> spec
+      (set-local-infile true)
+      (sql-jdbc.common/handle-additional-options {:additional-options "useCompression=false"})))
 
 (defn- ssl-cert-url-local-path
   "The local path a `file:` URL reads, or nil if `url` reads from somewhere else. A `file:` URL naming any host but
@@ -1199,13 +1201,13 @@
             (doseq [value (interpose \newline tsvs)]
               (.write writer (str value))))
           ;; Bulk-loading needs a connection that will service `LOAD DATA LOCAL INFILE`, which the pooled connections
-          ;; refuse (see [[set-local-infile]]), so open a dedicated unpooled one for this statement. That is safe here
+          ;; refuse (see [[bulk-load-spec]]), so open a dedicated unpooled one for this statement. That is safe here
           ;; where it is not for user-supplied SQL: the driver only sends the server the file named in the statement,
           ;; and this statement names the temp file we just wrote.
           (driver-api/with-metadata-provider db-id
             (let [details (driver.conn/effective-details (driver-api/database (driver-api/metadata-provider)))]
               (sql-jdbc.conn/with-connection-spec-for-testing-connection [spec [driver details]]
-                (jdbc/execute! (-> spec (set-local-infile true) disable-compression) sql)))))
+                (jdbc/execute! (bulk-load-spec spec) sql)))))
         (finally
           (.delete temp-file))))))
 

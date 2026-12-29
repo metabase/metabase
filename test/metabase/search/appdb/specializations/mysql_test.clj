@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.data-source :as mdb.data-source]
    [metabase.app-db.env :as mdb.env]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
@@ -17,7 +18,7 @@
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection DriverManager)
+   (java.sql Connection)
    (java.util Properties)
    (metabase.app_db.data_source DataSource)))
 
@@ -301,11 +302,11 @@
 (defn- connection-with-rewrite
   "A new app DB connection with the driver option `rewriteBatchedStatements` set to `rewrite?`."
   ^Connection [rewrite?]
-  (let [data-source mdb.env/data-source
-        properties  (doto (Properties.)
-                      (.putAll (or (.-properties ^DataSource data-source) {}))
-                      (.setProperty "rewriteBatchedStatements" (str rewrite?)))]
-    (DriverManager/getConnection (.-url ^DataSource data-source) properties)))
+  (let [^DataSource data-source mdb.env/data-source
+        properties              (doto (Properties.)
+                                  (.putAll (or (.-properties data-source) {}))
+                                  (.setProperty "rewriteBatchedStatements" (str rewrite?)))]
+    (.getConnection ^DataSource (#'mdb.data-source/->DataSource (.-url data-source) properties))))
 
 (deftest upserted-documents-stay-searchable-test
   (doseq [rewrite? [false true]]
