@@ -9,25 +9,20 @@ import {
 } from "metabase/api";
 import { isAbortError } from "metabase/api/client";
 import { getErrorMessage } from "metabase/api/utils";
-import { useUserMetabotPermissions } from "metabase/metabot/hooks";
-import { useSetting } from "metabase/settings";
+import { truncateErrorMessage } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import * as Lib from "metabase-lib";
 
+import { useAiFormulaAccess } from "../../../use-ai-formula-access";
 import { addSummaryFormula } from "../SummaryFormulaBar/utils";
 import { trackSummaryFormulaGenerated } from "../analytics";
 import type { SummaryWellId } from "../types";
 
 import type {
-  SummaryFormulaAccess,
   SummaryFormulaGenerateResult,
   SummaryFormulaGenerator,
   SummaryFormulaGeneratorOptions,
 } from "./types";
-import {
-  compileFormula,
-  getFormulaRequest,
-  truncateGenerateErrorMessage,
-} from "./utils";
+import { compileFormula, getFormulaRequest } from "./utils";
 
 /**
  * Drafts formulas for the summary wells with AI.
@@ -44,14 +39,7 @@ export function useSummaryFormulaGenerator({
   onAdd,
 }: SummaryFormulaGeneratorOptions): SummaryFormulaGenerator {
   const [generateCustomExpression] = useGenerateCustomExpressionMutation();
-  const { hasNlqAccess, isLoading: isLoadingAccess } =
-    useUserMetabotPermissions();
-  // the endpoint runs on the mini model, whose connection can differ from Metabot's
-  const isMiniModelConfigured = !!useSetting("llm-mini-model-configured?");
-  const access = getAccess(
-    isLoadingAccess,
-    hasNlqAccess && isMiniModelConfigured,
-  );
+  const access = useAiFormulaAccess();
   const databaseId = Lib.databaseID(query);
   const { data: database } = useGetDatabaseQuery(
     isEnabled && databaseId != null ? { id: databaseId } : skipToken,
@@ -103,7 +91,7 @@ export function useSummaryFormulaGenerator({
       trackSummaryFormulaGenerated(wellId, "failure", durationMs);
       return {
         status: "error",
-        message: truncateGenerateErrorMessage(
+        message: truncateErrorMessage(
           getErrorMessage(error, t`Couldn't generate a formula. Try again.`),
         ),
       };
@@ -133,14 +121,4 @@ export function useSummaryFormulaGenerator({
   };
 
   return { access, isGenerating, generateBasedOnPrompt };
-}
-
-function getAccess(
-  isLoading: boolean,
-  isAvailable: boolean,
-): SummaryFormulaAccess {
-  if (isLoading) {
-    return "loading";
-  }
-  return isAvailable ? "available" : "unavailable";
 }

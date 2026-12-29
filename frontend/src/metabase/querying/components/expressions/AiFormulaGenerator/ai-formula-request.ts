@@ -1,136 +1,49 @@
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { formatIdentifier } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
-import type { GenerateCustomExpressionReference } from "metabase-types/api";
+import { TYPE } from "metabase-lib/v1/types/constants";
+import { isa } from "metabase-lib/v1/types/utils/isa";
+import type {
+  GenerateCustomExpressionReference,
+  GenerateCustomExpressionRequest,
+} from "metabase-types/api";
 
-import type { AiFormulaRequest } from "./types";
-
-const MAX_PROMPT_LENGTH = 500;
+export const MAX_FORMULA_PROMPT_LENGTH = 500;
 const MAX_SOURCE_LENGTH = 2000;
-const MAX_COLUMNS = 200;
-const MAX_NAME_LENGTH = 256;
-const MAX_ERROR_MESSAGE_LENGTH = 200;
+const MAX_FORMULA_REFERENCES = 200;
+const MAX_FORMULA_REFERENCE_LENGTH = 256;
+const MAX_GENERATE_ERROR_MESSAGE_LENGTH = 200;
 
-type ColumnType = NonNullable<GenerateCustomExpressionReference["type"]>;
+type FormulaColumnType = "boolean" | "number" | "datetime" | "string";
 
-export type AiFormulaRequestResult =
-  | { status: "ok"; request: AiFormulaRequest }
-  | { status: "error"; message: string };
+type FormulaReferenceKind = "column" | "metric" | "measure";
 
-type AiFormulaRequestOptions = {
-  query: Lib.Query;
-  stageIndex: number;
-  expressionMode: Lib.ExpressionMode;
-  columns: Lib.ColumnMetadata[];
-  prompt: string;
-  source: string;
+type FormulaReferenceDisplayInfo = (
+  | Lib.MetricDisplayInfo
+  | Lib.MeasureDisplayInfo
+) & {
+  effectiveType?: string;
 };
 
+type FormulaRequestResult =
+  | {
+      status: "ok";
+      request: GenerateCustomExpressionRequest;
+    }
+  | { status: "error"; message: string };
+
 /**
- * Columns, metrics and measures are named the way the formula references them. Returns an
- * error for the user when the endpoint would reject the request.
+ * Caps a generation error message at a readable length, so a proxy's error page doesn't flood the dropdown.
  */
-export function getAiFormulaRequest({
-  query,
-  stageIndex,
-  expressionMode,
-  columns,
-  prompt,
-  source,
-}: AiFormulaRequestOptions): AiFormulaRequestResult {
-  const trimmedPrompt = prompt.trim();
-  const trimmedSource = source.trim();
-  const databaseId = Lib.databaseID(query);
-  const references = columns.flatMap((column) => {
-    const { longDisplayName } = Lib.displayInfo(query, stageIndex, column);
-    return longDisplayName.trim() !== ""
-      ? [
-          {
-            name: formatIdentifier(longDisplayName),
-            type: getColumnType(column),
-          },
-        ]
-      : [];
-  });
-  const isAggregation = expressionMode === "aggregation";
-  const metrics = isAggregation
-    ? getNamedReferences(
-        Lib.availableMetrics(query, stageIndex).map(
-          (metric) => Lib.displayInfo(query, stageIndex, metric).displayName,
-        ),
-      )
-    : [];
-  const measures = isAggregation
-    ? getNamedReferences(
-        Lib.availableMeasures(query, stageIndex).map(
-          (measure) => Lib.displayInfo(query, stageIndex, measure).displayName,
-        ),
-      )
-    : [];
-  const allReferences = [...references, ...metrics, ...measures];
-  const tableName = getTableName(query, stageIndex);
-
-  if (trimmedPrompt.length > MAX_PROMPT_LENGTH) {
-    return {
-      status: "error",
-      message: t`AI generation isn't available because the description is longer than ${MAX_PROMPT_LENGTH} characters.`,
-    };
-  }
-  if (trimmedSource.length > MAX_SOURCE_LENGTH) {
-    return {
-      status: "error",
-      message: t`AI can't change an expression longer than ${MAX_SOURCE_LENGTH} characters.`,
-    };
-  }
-  if (databaseId === null || allReferences.length === 0) {
-    return {
-      status: "error",
-      message: t`There are no columns a formula could use.`,
-    };
-  }
-  if (references.length > MAX_COLUMNS) {
-    return {
-      status: "error",
-      message: t`AI generation isn't available because there are more than ${MAX_COLUMNS} columns.`,
-    };
-  }
-  if (allReferences.some(({ name }) => name.length > MAX_NAME_LENGTH)) {
-    return {
-      status: "error",
-      message: t`AI generation isn't available because a column name is longer than ${MAX_NAME_LENGTH} characters.`,
-    };
-  }
-  if (tableName !== null && tableName.length > MAX_NAME_LENGTH) {
-    return {
-      status: "error",
-      message: t`AI generation isn't available because the table name is longer than ${MAX_NAME_LENGTH} characters.`,
-    };
-  }
-
-  return {
-    status: "ok",
-    request: {
-      mode: expressionMode,
-      prompt: trimmedPrompt,
-      columns: references,
-      metrics: metrics.length > 0 ? metrics : undefined,
-      measures: measures.length > 0 ? measures : undefined,
-      table_name: tableName,
-      source: trimmedSource !== "" ? trimmedSource : undefined,
-      database_id: databaseId,
-    },
-  };
-}
-
-/** Caps an error message, so that a proxy's error page doesn't fill the editor. */
 export function truncateErrorMessage(message: string): string {
-  return message.length > MAX_ERROR_MESSAGE_LENGTH
-    ? `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH).trimEnd()}…`
+  return message.length > MAX_GENERATE_ERROR_MESSAGE_LENGTH
+    ? `${message.slice(0, MAX_GENERATE_ERROR_MESSAGE_LENGTH).trimEnd()}…`
     : message;
 }
 
-function getColumnType(column: Lib.ColumnMetadata): ColumnType | null {
+function getColumnType(column: Lib.ColumnMetadata): FormulaColumnType | null {
   if (Lib.isBoolean(column)) {
     return "boolean";
   }
@@ -146,12 +59,90 @@ function getColumnType(column: Lib.ColumnMetadata): ColumnType | null {
   return null;
 }
 
-function getNamedReferences(
-  displayNames: string[],
+function getEffectiveTypeCategory(
+  effectiveType: string | undefined,
+): FormulaColumnType | null {
+  if (isa(effectiveType, TYPE.Boolean)) {
+    return "boolean";
+  }
+  if (isa(effectiveType, TYPE.Number)) {
+    return "number";
+  }
+  if (isa(effectiveType, TYPE.Temporal)) {
+    return "datetime";
+  }
+  if (isa(effectiveType, TYPE.Text) || isa(effectiveType, TYPE.TextLike)) {
+    return "string";
+  }
+  return null;
+}
+
+function toReference(name: string): string | null {
+  return name.trim().length > 0 ? formatIdentifier(name) : null;
+}
+
+function toReferences(
+  displayInfos: FormulaReferenceDisplayInfo[],
 ): GenerateCustomExpressionReference[] {
-  return displayNames
-    .filter((displayName) => displayName.trim() !== "")
-    .map((displayName) => ({ name: formatIdentifier(displayName) }));
+  return displayInfos.flatMap(({ displayName, effectiveType }) => {
+    const name = toReference(displayName);
+    return name
+      ? [{ name, type: getEffectiveTypeCategory(effectiveType) }]
+      : [];
+  });
+}
+
+function getTooManyReferencesMessage(kind: FormulaReferenceKind): string {
+  return match(kind)
+    .with(
+      "column",
+      () =>
+        t`AI generation isn't available because there are more than ${MAX_FORMULA_REFERENCES} columns.`,
+    )
+    .with(
+      "metric",
+      () =>
+        t`AI generation isn't available because there are more than ${MAX_FORMULA_REFERENCES} metrics.`,
+    )
+    .with(
+      "measure",
+      () =>
+        t`AI generation isn't available because there are more than ${MAX_FORMULA_REFERENCES} measures.`,
+    )
+    .exhaustive();
+}
+
+function getReferenceTooLongMessage(kind: FormulaReferenceKind): string {
+  return match(kind)
+    .with(
+      "column",
+      () =>
+        t`AI generation isn't available because a column name is longer than ${MAX_FORMULA_REFERENCE_LENGTH} characters.`,
+    )
+    .with(
+      "metric",
+      () =>
+        t`AI generation isn't available because a metric name is longer than ${MAX_FORMULA_REFERENCE_LENGTH} characters.`,
+    )
+    .with(
+      "measure",
+      () =>
+        t`AI generation isn't available because a measure name is longer than ${MAX_FORMULA_REFERENCE_LENGTH} characters.`,
+    )
+    .exhaustive();
+}
+
+function getReferencesError(
+  references: GenerateCustomExpressionReference[],
+  kind: FormulaReferenceKind,
+): string | null {
+  if (references.length > MAX_FORMULA_REFERENCES) {
+    return getTooManyReferencesMessage(kind);
+  }
+  const isAnyTooLong = references.some(
+    ({ name }) => name.length > MAX_FORMULA_REFERENCE_LENGTH,
+  );
+  return isAnyTooLong ? getReferenceTooLongMessage(kind) : null;
 }
 
 function getTableName(query: Lib.Query, stageIndex: number): string | null {
@@ -161,5 +152,102 @@ function getTableName(query: Lib.Query, stageIndex: number): string | null {
   const name = table
     ? Lib.displayInfo(query, stageIndex, table).displayName.trim()
     : "";
-  return name !== "" ? name : null;
+  return name.length > 0 ? name : null;
+}
+
+type AiFormulaRequestOptions = {
+  query: Lib.Query;
+  stageIndex: number;
+  expressionMode: Lib.ExpressionMode;
+  columns: Lib.ColumnMetadata[];
+  prompt: string;
+  source?: string;
+};
+
+/** Check each reference list separately because the API limits them independently. */
+export function getAiFormulaRequest({
+  query,
+  stageIndex,
+  expressionMode: mode,
+  columns: availableColumns,
+  prompt,
+  source,
+}: AiFormulaRequestOptions): FormulaRequestResult {
+  const trimmedPrompt = prompt.trim();
+  if (trimmedPrompt.length > MAX_FORMULA_PROMPT_LENGTH) {
+    return {
+      status: "error",
+      message: t`AI generation isn't available because the description is longer than ${MAX_FORMULA_PROMPT_LENGTH} characters.`,
+    };
+  }
+  const trimmedSource = source?.trim();
+  if (trimmedSource && trimmedSource.length > MAX_SOURCE_LENGTH) {
+    return {
+      status: "error",
+      message: t`AI can't change an expression longer than ${MAX_SOURCE_LENGTH} characters.`,
+    };
+  }
+  const databaseId = Lib.databaseID(query);
+  if (databaseId === null) {
+    return { status: "error", message: getNoReferencesMessage(mode) };
+  }
+  const columns = availableColumns.flatMap((column) => {
+    const name = toReference(
+      Lib.displayInfo(query, stageIndex, column).longDisplayName,
+    );
+    return name ? [{ name, type: getColumnType(column) }] : [];
+  });
+  const isAggregation = mode === "aggregation";
+  const metrics = isAggregation
+    ? toReferences(
+        Lib.availableMetrics(query, stageIndex).map((metric) =>
+          Lib.displayInfo(query, stageIndex, metric),
+        ),
+      )
+    : [];
+  const measures = isAggregation
+    ? toReferences(
+        Lib.availableMeasures(query, stageIndex).map((measure) =>
+          Lib.displayInfo(query, stageIndex, measure),
+        ),
+      )
+    : [];
+  const referencesError =
+    getReferencesError(columns, "column") ??
+    getReferencesError(metrics, "metric") ??
+    getReferencesError(measures, "measure");
+  if (referencesError !== null) {
+    return { status: "error", message: referencesError };
+  }
+  const hasReferences =
+    columns.length > 0 || metrics.length > 0 || measures.length > 0;
+  if (!hasReferences) {
+    return { status: "error", message: getNoReferencesMessage(mode) };
+  }
+  const tableName = getTableName(query, stageIndex);
+  if (tableName !== null && tableName.length > MAX_FORMULA_REFERENCE_LENGTH) {
+    return {
+      status: "error",
+      message: t`AI generation isn't available because the table name is longer than ${MAX_FORMULA_REFERENCE_LENGTH} characters.`,
+    };
+  }
+  return {
+    status: "ok",
+    request: {
+      mode,
+      prompt: trimmedPrompt,
+      source: trimmedSource || undefined,
+      columns,
+      metrics,
+      measures,
+      table_name: tableName,
+      database_id: databaseId,
+    },
+  };
+}
+
+function getNoReferencesMessage(mode: Lib.ExpressionMode): string {
+  return mode === "aggregation"
+    ? t`There are no columns, metrics or measures a formula could use.`
+    : t`There are no columns a formula could use.`;
 }

@@ -1,3 +1,4 @@
+import type { AiFormulaGeneratorAccess } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import type * as Lib from "metabase-lib";
 
 import type { SummaryWellId } from "../types";
@@ -15,10 +16,8 @@ export type SummaryFormulaGenerateResult =
   | { status: "error"; message: string }
   | { status: "cancelled" };
 
-export type SummaryFormulaAccess = "loading" | "available" | "unavailable";
-
 export type SummaryFormulaGenerator = {
-  access: SummaryFormulaAccess;
+  access: AiFormulaGeneratorAccess;
   isGenerating: boolean;
   generateBasedOnPrompt: (
     wellId: SummaryWellId,

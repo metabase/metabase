@@ -70,9 +70,23 @@ describe("getAiFormulaRequest", () => {
     const filter = getRequest({ expressionMode: "filter", provider });
 
     expect(summary.status === "ok" && summary.request.metrics).toEqual([
-      { name: "[Revenue]" },
+      { name: "[Revenue]", type: "number" },
     ]);
-    expect(filter.status === "ok" && filter.request.metrics).toBeUndefined();
+    expect(filter.status === "ok" && filter.request.metrics).toEqual([]);
+  });
+
+  it("rejects an aggregation with more than 200 metrics before sending it", () => {
+    const request = (count: number) =>
+      getRequest({
+        expressionMode: "aggregation",
+        provider: createProviderWithMetric("Revenue", count),
+      });
+    expect(request(200).status).toBe("ok");
+    expect(request(201)).toEqual({
+      status: "error",
+      message:
+        "AI generation isn't available because there are more than 200 metrics.",
+    });
   });
 
   it("leaves out an empty formula", () => {
@@ -95,7 +109,7 @@ describe("getAiFormulaRequest", () => {
   });
 });
 
-function createProviderWithMetric(name: string) {
+function createProviderWithMetric(name: string, count = 1) {
   const metric = createMockCard({
     id: 1,
     name,
@@ -110,9 +124,14 @@ function createProviderWithMetric(name: string) {
       ],
     }),
   });
+  const metrics = Array.from({ length: count }, (_, index) => ({
+    ...metric,
+    id: index + 1,
+    name: index === 0 ? name : name + index,
+  }));
   const database = createSampleDatabase({
     tables: [
-      createOrdersTable({ metrics: [metric] }),
+      createOrdersTable({ metrics }),
       createPeopleTable(),
       createProductsTable(),
       createReviewsTable(),
@@ -122,7 +141,7 @@ function createProviderWithMetric(name: string) {
     databaseId: database.id,
     metadata: createMockMetadata({
       databases: [database],
-      questions: [metric],
+      questions: metrics,
     }),
   });
 }
