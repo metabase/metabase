@@ -228,7 +228,8 @@
                    (first-result (dataset-request
                                   {:expression [:metric {:lib/uuid "a"} (:id metric)]
                                    :filters    [{:lib/uuid "a"
-                                                 :filter   (into [op options [:dimension {} (:id name-dim)]] values)}]}))))))))))
+                                                 :filter   (into [op options [:dimension {} (:id name-dim)]]
+                                                                 values)}]}))))))))))
 
 (deftest dataset-string-is-empty-filter-test
   (testing "POST /api/metric/dataset with string is-empty filter"

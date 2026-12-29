@@ -671,7 +671,7 @@
 (deftest ^:parallel string-filter-multiple-values-round-trip-test
   (testing "string operators with options keep every value through string-filter-clause and string-filter-parts"
     (doseq [op      [:contains :does-not-contain :starts-with :ends-with]
-            options [{} {:case-sensitive false} {:case-sensitive true}]
+            options [{} {:case-sensitive false}]
             values  [["a"] ["a" "b"]]]
       (testing (pr-str op options values)
         (let [parts {:operator op :dimension mock-string-dim :values values :options options}

@@ -198,7 +198,13 @@
                                             {:node/type :filter/string
                                              :operator  :contains
                                              :dimension dim-ref
-                                             :values    ["foo" 123]}))))))))
+                                             :values    ["foo" 123]})))))
+      (testing "no values"
+        (is (some? (me/humanize (mr/explain ::ast.schema/filter-string
+                                            {:node/type :filter/string
+                                             :operator  :contains
+                                             :dimension dim-ref
+                                             :values    []}))))))))
 
 (deftest ^:parallel filter-null-test
   (let [dim-ref {:node/type :ast/dimension-ref :dimension-id uuid-1}]
