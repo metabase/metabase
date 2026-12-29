@@ -25,6 +25,14 @@ const CUSTOM_VIZ_BLOCKED_EVENT_TYPES: ReadonlySet<string> = new Set([
 /** What the plugin gets instead of `value`, or `undefined` to try the next rule. */
 type DistortionRule = (value: object) => object | undefined;
 
+// The Observable `when` API reaches window "message" events without passing
+// through the addEventListener gate, and a chart never needs it. Captured at
+// load so the rule matches the exact reference the plugin receives.
+const EVENT_TARGET_WHEN: unknown = Object.getOwnPropertyDescriptor(
+  EventTarget.prototype,
+  "when",
+)?.value;
+
 /**
  * Custom-viz Near Membrane distortion callback.
  *
@@ -68,6 +76,14 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
       : undefined;
   const addEventListenerRule: DistortionRule = (value) =>
     value === ADD_EVENT_LISTENER ? pluginAddEventListener : undefined;
+  const whenRule: DistortionRule = (value) =>
+    value === EVENT_TARGET_WHEN
+      ? () => {
+          throw new Error(
+            `[plugin ${pluginId}] blocked API call: EventTarget.when`,
+          );
+        }
+      : undefined;
   const messageRule: DistortionRule = (value) => pluginMessages.distort(value);
 
   const defaultRule: DistortionRule = (value) =>
@@ -77,6 +93,7 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
     domNodeRule,
     activeElementRule,
     addEventListenerRule,
+    whenRule,
     messageRule,
   ];
 
