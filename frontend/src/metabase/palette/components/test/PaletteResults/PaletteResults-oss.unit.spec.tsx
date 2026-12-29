@@ -192,6 +192,14 @@ describe("PaletteResults", () => {
         screen.getByRole("button", { name: "Invalidate search results" }),
       );
       await screen.findByRole("option", { name: "New ques" });
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for dashboard" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for ques" }),
+      );
+      await screen.findByRole("option", { name: "New ques" });
       expect(
         track.mock.calls.filter(
           ([e]) => e.event === "palette_results_displayed",

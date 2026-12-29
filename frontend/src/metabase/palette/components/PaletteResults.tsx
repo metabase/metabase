@@ -135,8 +135,6 @@ export const PaletteResults = ({
       !liveSearchTerm ||
       liveSearchTerm !== debouncedSearchTerm ||
       !searchRequestId ||
-      // A background refetch shows results that the user did not wait for.
-      startedAt.current === null ||
       // Cached results show briefly before the request that replaces them.
       !searchFulfilledAt ||
       searchFulfilledAt < settledAt.current
@@ -157,11 +155,12 @@ export const PaletteResults = ({
 
     const waitedSince = startedAt.current;
     startedAt.current = null;
-    if (displayedRequest.current === searchRequestId) {
-      // The user edited the text and undid it before it settled.
+    const alreadyDisplayed = displayedRequest.current === searchRequestId;
+    displayedRequest.current = searchRequestId;
+    // The user did not wait for a background refetch, or for rows that return when an edit is undone.
+    if (waitedSince === null || alreadyDisplayed) {
       return;
     }
-    displayedRequest.current = searchRequestId;
 
     const count = page.filter(
       (item) => typeof item !== "string" && !item.disabled,
