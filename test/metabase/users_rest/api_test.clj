@@ -588,6 +588,10 @@
                   (mt/user-http-request :crowberto :get 200 "user/current")))
           (finally
             (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))))
+      (testing "admin whose request names a worktree sees that one, whatever they checked out"
+        (is (=? {:worktree {:id worktree-id :branch "test-branch"}}
+                (mt/user-http-request :crowberto :get 200 "user/current"
+                                      (worktree.tu/worktree-request-options worktree-id)))))
       (testing "checkout back to main app shows default worktree"
         (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
                 (mt/user-http-request :crowberto :get 200 "user/current")))))))

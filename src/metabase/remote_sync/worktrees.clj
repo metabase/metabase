@@ -3,9 +3,7 @@
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.premium-features.defenterprise :refer [defenterprise]]
-   [metabase.remote-sync.spec :as remote-sync.spec]
-   [methodical.core :as methodical]
-   [toucan2.core :as t2]))
+   [metabase.remote-sync.spec :as remote-sync.spec]))
 
 (set! *warn-on-reflection* true)
 
@@ -51,13 +49,10 @@
   [_user-ids]
   nil)
 
-(methodical/defmethod t2/simple-hydrate [:model/User :worktree]
-  "The worktree the user works in: the one they checked out, or the default one, where everyone works while worktrees
-  are not enabled."
-  [_model k user]
-  (assoc user k (worktree (if (worktrees-enabled?)
-                            (user-worktree-id (:id user))
-                            mdb/default-worktree-id))))
+(defn current-worktree
+  "The worktree this thread works in, the default one when it works in every worktree."
+  []
+  (worktree (or (mdb/worktree-id) mdb/default-worktree-id)))
 
 (defn ensure-built-ins!
   "Creates the built-in rows the remote sync worktree this thread works in lacks, of every model whose spec has
