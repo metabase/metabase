@@ -96,6 +96,38 @@
                  (invoke-metadata profile "get_field_values"
                                   {:data_source data-source :source_id source-id :field_id "status"}))))))))
 
+(defn- turn-field-values-fn
+  "The `get_field_values` function of one turn of `profile`: every call shares one memory atom."
+  [profile]
+  (binding [scope/*current-user-scope* #{"*"}]
+    (get-in (metabot.tools/->entries (:tools (profiles/get-profile profile)) (atom {}) nil profile)
+            ["get_field_values" :fn])))
+
+(deftest repeated-identical-field-values-are-refused-test
+  (mt/as-admin
+    (doseq [profile [:document-generate-content :slackbot]]
+      (testing profile
+        (let [values-in-turn (turn-field-values-fn profile)
+              table-id       (mt/id :products)
+              category-id    (mt/id :products :category)
+              args           {:data_source "table" :source_id table-id :field_id category-id}]
+          (testing "the first and second identical calls return the values, with the field id as a number or a string"
+            (doseq [field-id [category-id (str category-id)]]
+              (let [{:keys [error output]} (values-in-turn (assoc args :field_id field-id))]
+                (is (nil? error))
+                (is (str/includes? output "Gizmo")))))
+          (testing "a call for another field between them is not refused, and does not start the count again"
+            (is (nil? (:error (values-in-turn (assoc args :field_id (mt/id :products :vendor)))))))
+          (testing "the third identical call is a recoverable error that names the way out"
+            (is (= {:error  {:class :recoverable :code ::metadata-tools/already-read-values}
+                    :output (str "You already read the values of field " category-id " of table " table-id
+                                 " in this turn, and they have not changed.\nUse what the call returned. If it does not"
+                                 " list the value that the user asked for, use the listed value that is closest to it."
+                                 " Then build the query or the answer now.")}
+                   (values-in-turn args))))
+          (testing "a new turn reads the values again"
+            (is (nil? (:error ((turn-field-values-fn profile) args))))))))))
+
 (deftest inaccessible-field-ids-use-accessible-suggestions-test
   (mt/as-admin
     (mt/with-dynamic-fn-redefs [metabot.perms/sandbox-restricted-fields

@@ -1486,21 +1486,29 @@
        "by hand. The response also includes `page` (current, 1-indexed) and `pages` (total)."))
 
 (def ^:private max-identical-reads
-  "How many reads of one URI in a row may return the same output in one turn."
+  "How many reads of one thing in a row may return the same output in one turn."
   2)
 
 (defn- count-identical-read!
-  "Record in `memory-atom` that `uri` returned `output`. Return how many reads of `uri` in a row, this
-  one included, returned it."
-  [memory-atom uri output]
+  "Record in `memory-atom` that a read of `read-key` returned `output`. Return how many reads of `read-key` in a
+  row, this one included, returned it."
+  [memory-atom read-key output]
   ;; The turn's memory is reset at the start of each turn, so the count is per turn. Keep a hash, not
   ;; the output: outputs can be large.
   (let [output-hash (hash output)]
-    (-> (swap! memory-atom update-in [::reads uri]
+    (-> (swap! memory-atom update-in [::reads read-key]
                (fn [{previous-hash :hash n :count}]
                  {:hash  output-hash
                   :count (if (= previous-hash output-hash) (inc n) 1)}))
-        (get-in [::reads uri :count]))))
+        (get-in [::reads read-key :count]))))
+
+(defn repeated-read?
+  "Record that a read of `read-key` returned `output`, and return true when the reads of `read-key` in this turn
+  returned that same output too many times in a row. `read-key` is a URI, or any value that identifies what another
+  tool read. Without `memory-atom` (no conversation), nothing is counted."
+  [memory-atom read-key output]
+  (boolean (and memory-atom
+                (< max-identical-reads (count-identical-read! memory-atom read-key output)))))
 
 (defrecord ReadResourceTool []
   tools/Tool
@@ -1517,10 +1525,8 @@
         (recoverable.common/not-found! (uri-entity (:segments (parse-uri uri)))))
       (let [output (format-content structured)]
         ;; Models can read one URI again and again in a turn until they run out of steps. A URI whose
-        ;; content changed, for example a document after a save, is never refused. Without memory
-        ;; (no conversation), nothing is counted.
-        (when (and memory-atom
-                   (< max-identical-reads (count-identical-read! memory-atom uri output)))
+        ;; content changed, for example a document after a save, is never refused.
+        (when (repeated-read? memory-atom uri output)
           (already-read! {:uri uri}))
         {:output            output
          :structured-output structured})))

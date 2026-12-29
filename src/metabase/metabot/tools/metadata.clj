@@ -175,6 +175,19 @@
    [:source_id :int]
    [:field_id [:or :string :int]]])
 
+(tools/defrecoverable already-read-values!
+  "A field whose earlier `get_field_values` calls in this turn returned this same output."
+  {:payload [:map {:closed true}
+             [:field-id [:or :string :int]]
+             [:kind     :keyword]
+             [:id       :int]]}
+  [{:keys [field-id kind id]}]
+  {:message  (str "You already read the values of field " field-id " of " (name kind) " " id
+                  " in this turn, and they have not changed.")
+   :recovery [{:uses #{}
+               :text (str "Use what the call returned. If it does not list the value that the user asked for, use the"
+                          " listed value that is closest to it. Then build the query or the answer now.")}]})
+
 (defrecord GetFieldValuesTool []
   tools/Tool
   (declaration [_]
@@ -183,7 +196,7 @@
                        instructions/field-values-sample-rule)
      :scope scope/agent-metadata-read
      :args get-field-values-schema})
-  (handle [_ {data-source :data_source source-id :source_id field-id :field_id} _ctx]
+  (handle [_ {data-source :data_source source-id :source_id field-id :field_id} {:keys [memory-atom]}]
     (let [kind        (if (= data-source "report") :question (keyword data-source))
           ;; Ids start at 1. The lookups below check their id with a schema, so a guessed id 0 would fail there
           ;; as an internal error that ends the turn. Report it as the not-found error of any other missing id.
@@ -193,11 +206,18 @@
                         (source-entity-type kind source-id))]
       (check-curated! entity-type source-id)
       (tools/with-entity {:kind :field :id field-id}
-        (add-output (field-stats-tools/field-values {:entity-type (name entity-type)
-                                                     :entity-id source-id
-                                                     :field-id field-id
-                                                     :limit nil})
-                    format-field-metadata-output)))))
+        (let [result (add-output (field-stats-tools/field-values {:entity-type (name entity-type)
+                                                                  :entity-id source-id
+                                                                  :field-id field-id
+                                                                  :limit nil})
+                                 format-field-metadata-output)]
+          ;; Models can repeat this call until they run out of steps, mostly when the word in the request is not in
+          ;; the list of values. A field id can come as a number or as a string.
+          (when (resources-tools/repeated-read? memory-atom
+                                                [::field-values entity-type source-id (str field-id)]
+                                                (:output result))
+            (already-read-values! {:field-id field-id :kind entity-type :id source-id}))
+          result)))))
 
 (def get-field-values-tool
   "The `get_field_values` tool."
