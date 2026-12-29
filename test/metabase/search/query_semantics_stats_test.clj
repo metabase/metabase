@@ -95,25 +95,25 @@
               :all-equal 8
               :mean-hits {:in-place               61/24
                           :appdb-h2               55/36
-                          :appdb-mysql            125/72
-                          :appdb-postgres         61/36
+                          :appdb-mysql            131/72
+                          :appdb-postgres         65/36
                           :semantic-only          247/72
-                          :semantic-with-fallback 253/72}
+                          :semantic-with-fallback 43/12}
               :pairwise  {[:in-place :appdb-h2]                     [44 28 0 0]
-                          [:in-place :appdb-mysql]                  [19 41 11 1]
-                          [:in-place :appdb-postgres]               [20 39 10 3]
+                          [:in-place :appdb-mysql]                  [21 39 11 1]
+                          [:in-place :appdb-postgres]               [22 37 10 3]
                           [:in-place :semantic-only]                [24 15 32 1]
-                          [:in-place :semantic-with-fallback]       [24 15 33 0]
-                          [:appdb-h2 :appdb-mysql]                  [32 19 18 3]
-                          [:appdb-h2 :appdb-postgres]               [30 19 20 3]
+                          [:in-place :semantic-with-fallback]       [26 13 33 0]
+                          [:appdb-h2 :appdb-mysql]                  [34 17 18 3]
+                          [:appdb-h2 :appdb-postgres]               [32 17 20 3]
                           [:appdb-h2 :semantic-only]                [9 9 53 1]
-                          [:appdb-h2 :semantic-with-fallback]       [9 9 54 0]
-                          [:appdb-mysql :appdb-postgres]            [60 7 5 0]
-                          [:appdb-mysql :semantic-only]             [14 5 51 2]
-                          [:appdb-mysql :semantic-with-fallback]    [17 2 53 0]
-                          [:appdb-postgres :semantic-only]          [15 3 52 2]
-                          [:appdb-postgres :semantic-with-fallback] [18 0 54 0]
-                          [:semantic-only :semantic-with-fallback]  [67 0 5 0]}}
+                          [:appdb-h2 :semantic-with-fallback]       [11 7 54 0]
+                          [:appdb-mysql :appdb-postgres]            [61 6 5 0]
+                          [:appdb-mysql :semantic-only]             [13 8 49 2]
+                          [:appdb-mysql :semantic-with-fallback]    [20 1 51 0]
+                          [:appdb-postgres :semantic-only]          [14 7 49 2]
+                          [:appdb-postgres :semantic-with-fallback] [21 0 51 0]
+                          [:semantic-only :semantic-with-fallback]  [63 0 9 0]}}
              (compact same-query))))
     (testing "adapted queries and the original queries scored against the correct results"
       (is (= {:count        20
