@@ -110,14 +110,20 @@
 (deftest setup-fresh-db-test
   (mt/test-drivers #{:h2 :mysql :postgres}
     (testing "can setup a fresh db"
-      (mt/with-temp-empty-app-db [conn driver/*driver*]
-        (is (= :done
-               (mdb.setup/setup-db! driver/*driver* (mdb.connection/data-source) {:create-sample-content? true})))
-        (testing "migrations are executed in the order they are defined"
-          ;; the vNN.legacy-version-tracking marker is bookkeeping written by the migration run, not a changeset
-          (is (= (mdb.test-util/all-liquibase-ids false driver/*driver* conn)
-                 (remove #(re-find #"legacy-version-tracking$" %)
-                         (t2/select-pks-vec (liquibase/changelog-table-name conn) {:order-by [[:orderexecuted :asc]]})))))))))
+      (encryption-test/with-secret-key nil
+        (mt/with-temp-empty-app-db [conn driver/*driver*]
+          (is (= :done
+                 (mdb.setup/setup-db! driver/*driver* (mdb.connection/data-source) {:create-sample-content? true})))
+          (testing "unencrypted fresh install stores sample database details in plaintext without an encryption sentinel"
+            (is (nil? (t2/select-one-fn :value "setting" :key "encryption-check")))
+            (let [details (t2/select-one-fn :details "metabase_database" :is_sample true)]
+              (is (string? details))
+              (is (not (encryption/possibly-encrypted-string? details)))))
+          (testing "migrations are executed in the order they are defined"
+            ;; the vNN.legacy-version-tracking marker is bookkeeping written by the migration run, not a changeset
+            (is (= (mdb.test-util/all-liquibase-ids false driver/*driver* conn)
+                   (remove #(re-find #"legacy-version-tracking$" %)
+                           (t2/select-pks-vec (liquibase/changelog-table-name conn) {:order-by [[:orderexecuted :asc]]}))))))))))
 
 (deftest setup-db-no-auto-migrate-test
   (mt/test-drivers #{:h2 :mysql :postgres}

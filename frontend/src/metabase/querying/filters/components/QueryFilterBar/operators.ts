@@ -177,11 +177,27 @@ export const isCaseSensitive = (
 ) =>
   PARTIAL_OPERATORS.includes(operator) && options["case-sensitive"] !== false;
 
+// a range with one empty end is one-sided ("between 10 and" is ">= 10"), as in the number filter picker
+const toOneSidedRange = (key: string, values: readonly string[]) => {
+  const [start = "", end = ""] = values;
+  if (key !== "between") {
+    return { key, values };
+  }
+  if (start !== "" && end === "") {
+    return { key: ">=", values: [start] };
+  }
+  if (start === "" && end !== "") {
+    return { key: "<=", values: [end] };
+  }
+  return { key, values };
+};
+
 export const buildFilterClause = (
   column: Lib.ColumnMetadata,
-  key: string,
-  values: readonly string[],
+  operatorKey: string,
+  operatorValues: readonly string[],
 ) => {
+  const { key, values } = toOneSidedRange(operatorKey, operatorValues);
   const columnOperator = findOperator(column, key);
   const parsedArgs = values.map((value) => parseValue(column, value));
   if (!columnOperator || !parsedArgs.every(isNotNull)) {

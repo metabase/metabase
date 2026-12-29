@@ -1268,8 +1268,8 @@
 (defn- step-limit-turn!
   "Run a turn of `profile-id` whose model reads until a step limit of 2, each call reporting 100 prompt and 20
   completion tokens, and answers any later call with the stream `(last-response)` returns, which may throw. Return
-  the requests that the model got and the turn's parts."
-  [profile-id last-response & {:keys [request-canceled-chan]}]
+  the requests that the model got and the turn's parts, which go through `xf` when given."
+  [profile-id last-response & {:keys [request-canceled-chan xf] :or {xf identity}}]
   (let [get-profile          (mt/original-fn #'profiles/get-profile)
         [function arguments] (read-calls profile-id)
         requests             (atom [])]
@@ -1290,11 +1290,11 @@
                                                                 {:type  :usage
                                                                  :usage {:promptTokens 100 :completionTokens 20}}])
                                                               (last-response))))]
-        {:parts    (into [] (run-agent-loop
-                             (cond-> {:messages   [{:role :user :content "Chart revenue by month"}]
-                                      :profile-id profile-id
-                                      :context    (if (= :slackbot profile-id) {:slack_channel_id "D0123"} {})}
-                               request-canceled-chan (assoc :request-canceled-chan request-canceled-chan))))
+        {:parts    (into [] xf (run-agent-loop
+                                (cond-> {:messages   [{:role :user :content "Chart revenue by month"}]
+                                         :profile-id profile-id
+                                         :context    (if (= :slackbot profile-id) {:slack_channel_id "D0123"} {})}
+                                  request-canceled-chan (assoc :request-canceled-chan request-canceled-chan))))
          :requests @requests}))))
 
 (deftest step-limit-reply-test
@@ -1327,6 +1327,44 @@
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
                     (take-last 3 parts)))))))))
+
+(defn- thinking-response
+  "A last response that thinks for three empty deltas, then replies. `on-chunk` is called with the index of each chunk
+  before it is sent."
+  [on-chunk]
+  (let [chunks (concat [{:type :start :messageId "m3"}
+                        {:type :reasoning-start :id "r1"}]
+                       (repeat 3 {:type :reasoning-delta :id "r1" :delta ""})
+                       [{:type :reasoning-end :id "r1"}
+                        {:type :text-start :id "x1"}
+                        {:type :text-delta :id "x1" :delta "I couldn't finish."}
+                        {:type :text-end :id "x1"}])]
+    (eduction (map-indexed (fn [i chunk] (on-chunk i) chunk)) chunks)))
+
+(def ^:private empty-reasoning?
+  (every-pred #(= :reasoning (:type %)) #(= "" (:text %))))
+
+(deftest step-limit-reply-keepalive-test
+  (mt/as-admin
+    (testing "while the last call thinks, the consumer gets empty reasoning parts, so a proxy sees traffic"
+      (let [received (atom 0)
+            at-chunk (atom {})
+            {:keys [parts]} (step-limit-turn! :sql
+                                              #(thinking-response (fn [i] (swap! at-chunk assoc i @received)))
+                                              :xf (map (fn [part]
+                                                         (when (empty-reasoning? part)
+                                                           (swap! received inc))
+                                                         part)))]
+        (is (< (@at-chunk 2) (@at-chunk 3) (@at-chunk 4) (@at-chunk 5)))
+        (is (= "I couldn't finish." (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))))
+    (testing "the last call stops when the consumer stops"
+      (let [chunks-sent (atom 0)
+            {:keys [parts requests]} (step-limit-turn! :sql
+                                                       #(thinking-response (fn [_] (swap! chunks-sent inc)))
+                                                       :xf (take-while (complement empty-reasoning?)))]
+        (is (= 3 (count requests)))
+        (is (< @chunks-sent 5))
+        (is (not-any? #(#{:text :finish} (:type %)) parts))))))
 
 (deftest step-limit-reply-input-test
   (mt/as-admin

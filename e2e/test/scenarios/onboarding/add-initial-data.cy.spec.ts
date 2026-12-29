@@ -276,14 +276,13 @@ describe("Add data modal", () => {
         .findByText("Start exploring")
         .click();
 
-      cy.log("Assert that we loaded the model created from CSV");
+      cy.log("Assert that we loaded the question created from CSV");
       cy.findByTestId("question-row-count")
         .findByText("Showing 1 row")
         .should("be.visible");
 
-      cy.findByTestId("head-crumbs-container")
-        .should("contain", "Our analytics")
-        .and("contain", "Foo Bar");
+      H.appBar().should("contain", "Our analytics");
+      cy.findByTestId("qb-header").should("contain", "Foo Bar");
 
       H.tableInteractiveHeader()
         .should("contain", "Header1")
@@ -359,14 +358,13 @@ describe("Add data modal", () => {
         .findByText("Start exploring")
         .click();
 
-      cy.log("Assert that we loaded the model created from CSV");
+      cy.log("Assert that we loaded the question created from CSV");
       cy.findByTestId("question-row-count")
         .findByText("Showing 1 row")
         .should("be.visible");
 
-      cy.findByTestId("head-crumbs-container")
-        .should("contain", "Second collection")
-        .and("contain", "Foo Bar");
+      H.appBar().should("contain", "Second collection");
+      cy.findByTestId("qb-header").should("contain", "Foo Bar");
 
       H.tableInteractiveHeader()
         .should("contain", "Header1")

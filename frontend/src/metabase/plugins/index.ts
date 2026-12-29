@@ -160,6 +160,8 @@ export {
 export {
   PLUGIN_TRANSFORMS,
   PLUGIN_TRANSFORMS_PYTHON,
+  type ModelPersistenceAlertProps,
+  type ModelPersistenceAlertTriggeredFrom,
   type TransformsPlugin,
   type PythonTransformEditorProps,
   type PythonTransformSourceSectionProps,

@@ -306,7 +306,7 @@
   (str "Maximum length of a JSON string before skipping it during sync for JSON unfolding. If this is set "
        "too high it could lead to slow syncs or out of memory errors.")
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :integer
   :default    50000)
 
@@ -315,7 +315,7 @@
        " Not to be confused with total number of synced fields. For every chosen leaf field, all intermediate fields"
        " from root to leaf are synced as well.")
   :visibility :internal
-  :export? true
+  :export? false
   :type :integer
   :default 1000)
 
@@ -324,6 +324,6 @@
   this, only the first (by name) are synced and the rest are skipped -- keeps document databases with very large or
   dynamic schemas (e.g. MongoDB) from creating an unbounded number of Fields."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :integer
   :default    10000)

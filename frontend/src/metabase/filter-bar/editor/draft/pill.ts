@@ -22,10 +22,7 @@ const getDraftFilter = <F>(editor: Editor, parts: CompleteParts): F | null => {
   const { column, targetTree, operator, values } = parts;
   const hasValues = match(operator.valueKind)
     .with("none", () => true)
-    .with(
-      "range",
-      () => values.length === 2 && values.every((value) => value !== ""),
-    )
+    .with("range", () => values.some((value) => value !== ""))
     .otherwise(() => values.length > 0);
   const treeAdapter = getContext<F>(editor).getAdapter().tree(targetTree);
   return hasValues ? treeAdapter.toFilter({ column, operator, values }) : null;

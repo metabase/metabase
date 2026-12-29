@@ -85,25 +85,3 @@ Did you mean: --limit?
 The error never suggests `--version`. Only `mb --version` prints the version: a command accepts the flag and runs.
 
 A flag named after one of the command's positional arguments gets the command's usage in place of a suggestion. `mb card get --id 1` prints `unknown flag: --id (this command takes <id>)`.
-
-## Read the error in a script
-
-Both errors go to stderr. As JSON, an error is an envelope with the same message, and a `code` to branch on: `usage.unknown-flag`, or `usage.unknown-command` for a command. The suggestion is in `message`, not in `remedies`:
-
-```json
-{
-  "ok": false,
-  "error": {
-    "category": "config",
-    "code": "usage.unknown-flag",
-    "message": "unknown flag: --limt\nDid you mean: --limit?",
-    "remedies": [],
-    "exitCode": 2
-  }
-}
-```
-
-The two errors choose their format differently:
-
-- The unknown-command error is JSON only when you pass `--json` or `--format json`. Otherwise it's plain text, also when stdout isn't a terminal. `--json` holds beside a `--format` that conflicts with it.
-- The unknown-flag error follows the command's output format, which [Read and page through output](output.md) explains. It's JSON when you pass `--json` or `--format json`, and when stdout isn't a terminal and `--format` is `auto`, its default. Otherwise it's plain text, also when `--format` has a value that the CLI refuses or one that conflicts with `--json`.

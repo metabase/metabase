@@ -127,11 +127,12 @@
 
 (defsetting metabot-search-vector-selection
   "Which vector hits Metabot's and MCP's searches keep from semantic search.
-  The `cutoff` rule drops the hits past the distance cutoff.
-  The `floor` rule keeps the hits within it and tops them up to `metabot-search-vector-k` with the nearest hits past it.
-  Vector-only hits past the cutoff are weak. Keyword hits stay strong and can receive a vector score past the cutoff.
+  The `cutoff` rule drops the hits past the embedding model's distance cutoff.
+  The `floor` rule calls a vector-only hit weak past a distance of 0.7, whatever the model's cutoff.
+  It keeps every strong hit and tops them up to `metabot-search-vector-k` with the nearest weak ones.
+  Keyword hits stay strong at any distance.
   A keyword hit among the nearest vector hits counts toward `metabot-search-vector-k`.
-  The `cutoff` rule is kept as a way back, and for evals to compare against."
+  The `cutoff` rule selects hits as the search bar does, for evals to compare against."
   :type       :keyword
   :visibility :internal
   :doc        false
@@ -172,12 +173,12 @@
 ;;; ------------------------------------------------- LLM Provider ------------------------------------------------
 
 (def default-llm-metabot-provider
-  "Default model reference used for Metabot when no explicit model is selected."
-  "anthropic/claude-sonnet-4-6")
+  "Default model reference for Metabot when no model is selected: the Anthropic provider's default model."
+  (str "anthropic/" (llm.provider/default-model "anthropic")))
 
 (def default-metabase-llm-metabot-provider
-  "Managed-provider version of [[default-llm-metabot-provider]]."
-  (str llm.provider/managed-connection-key "/" default-llm-metabot-provider))
+  "Default model reference for Metabot on the managed provider."
+  (str llm.provider/managed-connection-key "/" (llm.provider/default-model llm.provider/managed-connection-key)))
 
 (def azure-model-families
   "Wire-protocol families for models hosted on Azure: the first segment of the azure model

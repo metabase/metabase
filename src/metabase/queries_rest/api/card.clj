@@ -52,56 +52,58 @@
 ;;; ----------------------------------------------- Filtered Fetch Fns -----------------------------------------------
 
 (defmulti ^:private cards-for-filter-option*
-  {:arglists '([filter-option & args])}
-  (fn [filter-option & _]
+  {:arglists '([filter-option opts])}
+  (fn [filter-option _opts]
     (keyword filter-option)))
 
 ;; return all Cards. This is the default filter option.
 (defmethod cards-for-filter-option* :all
-  [_]
-  (queries-rest.db/unarchived-cards))
+  [_ {:keys [card-type]}]
+  (queries-rest.db/unarchived-cards card-type))
 
 ;; return Cards created by the current user
 (defmethod cards-for-filter-option* :mine
-  [_]
-  (queries-rest.db/unarchived-cards-by-creator api/*current-user-id*))
+  [_ {:keys [card-type]}]
+  (queries-rest.db/unarchived-cards-by-creator api/*current-user-id* card-type))
 
 ;; return all Cards bookmarked by the current user.
 (defmethod cards-for-filter-option* :bookmarked
-  [_]
+  [_ {:keys [card-type]}]
   (let [bookmarks (queries-rest.db/card-bookmarks-for-user api/*current-user-id*)]
     (->> (t2/hydrate bookmarks :card)
          (map :card)
          (remove :archived)
+         (filter #(or (nil? card-type) (= (:type %) card-type)))
          (sort-by :name))))
 
 ;; Return all Cards belonging to Database with `database-id`.
 (defmethod cards-for-filter-option* :database
-  [_ database-id]
-  (queries-rest.db/unarchived-cards-for-database database-id))
+  [_ {database-id :model-id, :keys [card-type]}]
+  (queries-rest.db/unarchived-cards-for-database database-id card-type))
 
 ;; Return all Cards belonging to `Table` with `table-id`.
 (defmethod cards-for-filter-option* :table
-  [_ table-id]
-  (queries-rest.db/unarchived-cards-for-table table-id))
+  [_ {table-id :model-id, :keys [card-type]}]
+  (queries-rest.db/unarchived-cards-for-table table-id card-type))
 
 ;; Cards that have been archived.
 (defmethod cards-for-filter-option* :archived
-  [_]
-  (queries-rest.db/archived-cards))
+  [_ {:keys [card-type]}]
+  (queries-rest.db/archived-cards card-type))
 
 ;; Cards that are using a given model.
 (defmethod cards-for-filter-option* :using_model
-  [_filter-option model-id]
-  (->> (queries-rest.db/cards-using-model model-id)
+  [_filter-option {:keys [model-id card-type]}]
+  (->> (queries-rest.db/cards-using-model model-id card-type)
        ;; now check if model-id really occurs as a card ID
        (filter (fn [card]
                  (some-> card :dataset_query not-empty lib/all-source-card-ids (contains? model-id))))))
 
 (mu/defn- cards-for-segment-or-metric
   [model-type :- [:enum :segment :metric]
-   model-id   :- pos-int?]
-  (->> (queries-rest.db/cards-with-query-like (str "%" (name model-type) "%" model-id "%"))
+   model-id   :- pos-int?
+   card-type  :- [:maybe ::lib.schema.metadata/card.type]]
+  (->> (queries-rest.db/cards-with-query-like (str "%" (name model-type) "%" model-id "%") card-type)
        ;; now check if the segment/metric with model-id really occurs in a filter/aggregation expression
        (filter (fn [{query :dataset_query, :as _card}]
                  (when (seq query)
@@ -110,11 +112,11 @@
                      :metric  (lib/uses-metric? query model-id)))))))
 
 (defmethod cards-for-filter-option* :using_segment
-  [_filter-option model-id]
-  (cards-for-segment-or-metric :segment model-id))
+  [_filter-option {:keys [model-id card-type]}]
+  (cards-for-segment-or-metric :segment model-id card-type))
 
-(defn- cards-for-filter-option [filter-option model-id-or-nil]
-  (-> (apply cards-for-filter-option* filter-option (when model-id-or-nil [model-id-or-nil]))
+(defn- cards-for-filter-option [filter-option opts]
+  (-> (cards-for-filter-option* filter-option opts)
       (t2/hydrate :creator :collection)))
 
 ;;; -------------------------------------------- List of public or embeddable cards -----------------------------------
@@ -160,11 +162,12 @@
   "Get all the Cards. Option filter param `f` can be used to change the set of Cards that are returned; default is
   `all`, but other options include `mine`, `bookmarked`, `database`, `table`, `using_model`, `using_segment`, and
   `archived`. See corresponding implementation functions above for the specific behavior of each filter
-  option. :card_index:"
+  option. Pass optional `type` (`question`, `model` or `metric`) to limit to Cards of that type. :card_index:"
   [_route-params
-   {:keys [f], model-id :model_id} :- [:map {:closed true}
-                                       [:f        {:default :all}  (into [:enum] card-filter-options)]
-                                       [:model_id {:optional true} [:maybe ms/PositiveInt]]]]
+   {:keys [f], model-id :model_id, card-type :type} :- [:map {:closed true}
+                                                        [:f        {:default :all}  (into [:enum] card-filter-options)]
+                                                        [:model_id {:optional true} [:maybe ms/PositiveInt]]
+                                                        [:type     {:optional true} [:maybe ::lib.schema.metadata/card.type]]]]
   (when (contains? #{:database :table :using_model :using_segment} f)
     (api/checkp (integer? model-id) "model_id" (format "model_id is a required parameter when filter mode is '%s'"
                                                        (name f)))
@@ -173,7 +176,7 @@
       :table         (api/read-check :model/Database (queries-rest.db/table-database-id model-id))
       :using_model   (api/read-check :model/Card model-id)
       :using_segment (api/read-check :model/Database (queries-rest.db/segment-database-id model-id))))
-  (let [cards          (mi/readable (cards-for-filter-option f model-id))
+  (let [cards          (mi/readable (cards-for-filter-option f {:model-id model-id, :card-type card-type}))
         last-edit-info (:card (revisions/fetch-last-edited-info {:card-ids (map :id cards)}))]
     (into []
           (map (fn [{:keys [id] :as card}]

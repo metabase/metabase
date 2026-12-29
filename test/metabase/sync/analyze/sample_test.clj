@@ -156,11 +156,11 @@
 (deftest a-run-reads-the-database-once-test
   (mt/test-driver :h2
     (testing "within a run, whether the driver supports the better sample is read once per Database, not per table"
-      (let [reads (atom 0)
-            read  (mt/original-fn #'driver.u/lib-database)]
+      (let [reads    (atom 0)
+            original (mt/original-fn #'driver.u/lib-database)]
         (mt/with-dynamic-fn-redefs [driver.u/lib-database (fn [database-id]
                                                             (swap! reads inc)
-                                                            (read database-id))]
+                                                            (original database-id))]
           (is (= [:block :block] (sample-with-driver ::better :row-count 1000000))))
         (is (= 1 @reads))))))
 

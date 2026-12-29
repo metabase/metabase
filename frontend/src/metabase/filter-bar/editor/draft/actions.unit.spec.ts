@@ -224,9 +224,30 @@ describe("draft actions", () => {
   });
 
   describe("commitDraft", () => {
-    it("does not commit a range with an empty end", () => {
+    it("commits a range with an empty end", () => {
       const { editor } = setup(SUBTOTAL, BETWEEN);
       type(editor, "10");
+      press(editor, "Enter");
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(mockFilter("subtotal", "between", "10", ""))],
+      ]);
+    });
+
+    it("commits a range with an empty start", () => {
+      const { editor, read } = setup(SUBTOTAL, BETWEEN);
+      press(editor, ",");
+      type(editor, "20");
+      expect(read()).toMatchObject({ texts: ["", "20"] });
+      press(editor, "Enter");
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(mockFilter("subtotal", "between", "", "20"))],
+      ]);
+    });
+
+    it("does not commit a range with both ends empty", () => {
+      const { editor } = setup(SUBTOTAL, BETWEEN);
       press(editor, "Enter");
       expect(findDraft(editor)).not.toBeNull();
       expect(getTokensByTree(editor)).toEqual([[]]);

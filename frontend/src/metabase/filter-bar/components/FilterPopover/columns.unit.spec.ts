@@ -78,6 +78,47 @@ describe("getColumnSuggestions", () => {
     },
   );
 
+  it("puts the best match first inside each section and keeps the groups in place", () => {
+    const people: ColumnGroup<string> = {
+      header: { label: "People", icon: "table" },
+      sections: [{ items: [item("Subtotal"), item("Total")] }],
+    };
+    expect(
+      describeGroups(getColumnSuggestions([ORDERS, people], "total").groups),
+    ).toEqual(["group Orders", "Total", "group People", "Total", "Subtotal"]);
+  });
+
+  it("keeps the keys of the rows when it reorders them", () => {
+    const { groups } = getColumnSuggestions([ORDERS], "created");
+    expect(groups[0].rows.map((row) => [row.key, row.label])).toEqual([
+      ["group:0:1", "Dates"],
+      ["group:0:1:1", "Created"],
+      ["group:0:1:0", "Created At"],
+    ]);
+  });
+
+  it.each<[string, string[]]>([
+    ["emial", ["group People", "Email"]],
+    ["ca", ["group Orders", "label Dates", "Created At"]],
+  ])("finds columns by typos and abbreviations for %j", (query, rows) => {
+    expect(
+      describeGroups(getColumnSuggestions([ORDERS, PEOPLE], query).groups),
+    ).toEqual(rows);
+  });
+
+  it("finds no typos and abbreviations when a column matches directly", () => {
+    const products: ColumnGroup<string> = {
+      header: { label: "Products", icon: "table" },
+      sections: [{ items: [item("Category")] }],
+    };
+    expect(
+      describeGroups(getColumnSuggestions([ORDERS, products], "cat").groups),
+    ).toEqual(["group Products", "Category"]);
+    expect(
+      describeGroups(getColumnSuggestions([ORDERS], "cat").groups),
+    ).toEqual(["group Orders", "label Dates", "Created At", "Created"]);
+  });
+
   it("puts a typed bool op first, in a group without a header", () => {
     const { groups, exact } = getColumnSuggestions([ORDERS], "or");
     const [boolOp] = groups;

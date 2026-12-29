@@ -63,3 +63,11 @@ WHERE
 | Timestamp | ❌              |
 | Boolean   | ✅              |
 | JSON      | ❌              |
+
+## Further reading
+
+- [Custom expressions](../expressions.md)
+- [List of expressions](../expressions-list.md)
+- [case](./case.md)
+- [isNull](./isnull.md)
+- [Filtering](../filters.md)
