@@ -382,6 +382,26 @@
     (is (= ["old" "old"] (ab) (tu/on-other-thread ab)))
     (is (= [] @changes))))
 
+(defsetting after-commit-init "initialized to a new value on each call" :type :string :encryption :no
+            :visibility :internal :init (comp str random-uuid))
+
+(deftest init-rollback-test
+  (testing "an initial value stays private to its transaction, so no other thread can use one that rolls back"
+    (mt/with-temporary-raw-setting-values [after-commit-init nil]
+      (let [abandoned (atom nil)
+            cached    #(get (setting.cache/cache) "after-commit-init")]
+        (is (thrown-with-msg? Exception #"stop"
+                              (t2/with-transaction [_conn]
+                                (reset! abandoned (after-commit-init))
+                                (is (= @abandoned (after-commit-init)) "its own transaction sees it")
+                                (is (nil? (tu/on-other-thread cached)))
+                                (throw (ex-info "stop" {})))))
+        (is (some? @abandoned))
+        (is (nil? (cached)))
+        (let [value (after-commit-init)]
+          (is (not= @abandoned value))
+          (is (= value (tu/on-other-thread after-commit-init))))))))
+
 (deftest nested-rollback-test
   (testing "a batch that fails inside a transaction leaves the enclosing transaction's writes"
     (with-ab
