@@ -367,7 +367,7 @@
   (app-db/select-batched-reducible
    (fn [batch]
      ;; Split nil and non-nil schemas instead of wrapping `t.schema` in COALESCE inside a row constructor IN list.
-     ;; MariaDB 13.1 returns 0 rows for `(coalesce(t.schema, ?), t.name, f.name) IN (...)` over prepared statements.
+     ;; MariaDB 13.1 can return 0 rows for `(coalesce(t.schema, ...), t.name, f.name) IN (...)` across this join.
      (let [nil-schema-pairs    (into [] (comp (filter #(= "__null__" (first %))) (map (comp vec next))) batch)
            with-schema-triples (into [] (remove #(= "__null__" (first %))) batch)
            nil-clause          (when (seq nil-schema-pairs)
