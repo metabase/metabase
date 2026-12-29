@@ -70,18 +70,15 @@
       {"type" "query" "database" 1 "query" {"source_query" {"native" "SELECT 1"}}}
       {:database 1 :type :query :query {:source_query {:native "SELECT 1"}}}))
   (testing "a payload MBQL 5 normalization cannot make sense of still fails closed"
-    ;; The guard cannot delegate detection to `lib-be/normalize-query` + `lib/any-native-stage?`:
-    ;; normalization swallows its own failure and hands back `{}`, so a normalize-then-inspect check
-    ;; sees no stages and waves these through instead of rejecting them.
+    ;; `lib-be/normalize-query` returns `{}` for these, so normalizing first would find no native stage.
     (are [query-map] (true? (raw-query/raw-native-query? query-map))
       {:stages [{:lib/type :mbql.stage/native :native "SELECT 1"} 42]}
       {:stages {:garbage [{:native "SELECT 1"}]}}))
-  (testing "a non-map element where a stage belongs never throws: it is deep-scanned, and a marker after it still trips"
-    ;; `/v2/query` must answer a 400 from shape validation for `{:stages [1]}`, not a 500 from the guard.
+  (testing "a non-map element where a stage belongs never throws, and a marker after it still counts"
     (is (false? (raw-query/raw-native-query? {:stages [1]})))
     (is (false? (raw-query/raw-native-query? {:stages [42 {:lib/type :mbql.stage/mbql :source-table 1}]})))
     (is (true? (raw-query/raw-native-query? {:stages [42 {:lib/type :mbql.stage/native :native "SELECT 1"}]}))))
-  (testing "the deep-scan fallbacks fail closed: a marker buried inside a malformed edge value still trips"
+  (testing "a marker buried inside a malformed edge value still counts"
     (are [query-map] (true? (raw-query/raw-native-query? query-map))
       {:stages [[{:native "SELECT 1"}]]}                                  ; non-map stage element wrapping a marker
       {:query [{:native "SELECT 1"}]}                                     ; :query edge holding a vector, not a map
@@ -94,7 +91,7 @@
       {:database 1 :type :query :query {:source-table 1}}
       {}
       {:stages []}))
-  (testing "GHY-4136 C1: a query with an expression or template tag named `native` is not native"
+  (testing "a query with an expression or template tag named `native` is not native"
     ;; `:expressions` is keyed by expression name and `:template-tags` by tag name, so the scan follows only the
     ;; query-nesting edges, never these caller-named maps.
     (doseq [query-map caller-named-native-queries]
@@ -118,11 +115,8 @@
     (is (false? (raw-query/raw-native-anywhere? {:stages [{:lib/type :mbql.stage/mbql, :source-table 1}]})))))
 
 (deftest ^:parallel raw-native-query?-is-case-and-separator-insensitive-test
-  (testing "the QP normalizer canonicalizes keys case-insensitively and treats `_` and `-` alike, so a payload
-            spelled `:SOURCE_QUERY` still reaches the query processor as a native stage. Matching edge names and
-            markers case-exactly let a caller walk straight past the guard by changing the spelling — and with
-            `check-mcp-ui-native-query!` wired onto /api/dataset by this slice, this scan is the only gate
-            standing between an unrestricted-stamped MCP UI credential and raw SQL."
+  ;; For an MCP UI credential on /api/dataset, this scan is the only check that refuses raw SQL.
+  (testing "keys are read as the normalizer reads them, ignoring case and treating `_` and `-` alike"
     (testing "nested-query edges, however spelled"
       (are [q] (true? (raw-query/raw-native-query? q))
         {:query {:source-query {:native "select 1"}}}
@@ -150,15 +144,11 @@
         {:query {:source-table 1 :template-tags {:Source_Query {:name "x"}}}}))))
 
 (deftest ^:parallel raw-native-query?-sees-a-json-encoded-query-test
-  (testing "`POST /api/dataset/:export-format` accepts `query` as a JSON STRING for `<form>`-submit
-            back-compat, decoding it in Malli (`:decode/api`). `+refuse-unscoped-native-sql` runs ahead of that
-            decoding, so the guard is handed the raw string — and a string edge fell through to `deep-scan`,
-            which finds no marker inside text. The guard therefore could not see native SQL in that shape.
-
-            Unreachable today only because that route is absent from the MCP UI credential's allowlist, which
-            is exactly the coupling the middleware's docstring promises does NOT matter: \"a route later added
-            to the allowlist is covered the day it is added\"."
-    (testing "a JSON-encoded query is decoded and scanned, not skipped"
+  ;; `POST /api/dataset/:export-format` accepts `query` as a JSON string and decodes it in Malli, after
+  ;; `+refuse-unscoped-native-sql` has run this scan.
+  ;; That route is not on the MCP UI credential's allowlist today, but the middleware promises to cover one added later.
+  (testing "a query that arrives as a JSON string"
+    (testing "is decoded and scanned"
       (are [q] (true? (raw-query/raw-native-query? q))
         {:query (json/encode {:type "native" :native {:query "select 1"}})}
         {:query (json/encode {:query {:source_query {:native "select 1"}}})}
@@ -167,8 +157,7 @@
     (testing "an encoded MBQL query is still not native"
       (is (false? (raw-query/raw-native-query? {:query (json/encode {:type "query"
                                                                      :query {:source-table 1}})}))))
-    (testing "sequence edges decode symmetrically, so a JSON-string `stages` cannot become the one shape the
-              scan is blind to"
+    (testing "a JSON string on a sequence edge is decoded too"
       (is (true? (raw-query/raw-native-query?
                   {:stages (json/encode [{:lib/type "mbql.stage/native" :native "select 1"}])})))
       (is (false? (raw-query/raw-native-query?
@@ -180,13 +169,13 @@
       (are [q] (false? (raw-query/raw-native-query? q))
         {:stages (json/encode {:source-table 1})}
         {:query (json/encode [{:source-table 1}])}))
-    (testing "a string that is not JSON at all is left to the existing fallback rather than throwing"
+    (testing "a string that is not JSON holds no marker, and does not throw"
       (are [q] (false? (raw-query/raw-native-query? q))
         {:query "not json at all"}
         {:query ""}
         {:query "[1,2,3]"}))))
 
-(deftest raw-native-query?-agrees-with-lib-test
+(deftest ^:parallel raw-native-query?-agrees-with-lib-test
   (testing "native queries built by lib are native to the raw scan too, in every serialized form"
     (let [mp       (mt/metadata-provider)
           native   (lib/native-query mp "SELECT 1")
@@ -216,34 +205,59 @@
       "7"
       [[:database 7]])))
 
+(defn- venues-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+
+(defn- implicitly-joined-query
+  "A venues query broken out by the name of the category, through the foreign key `VENUES.CATEGORY_ID`."
+  []
+  (lib/breakout (venues-query)
+                (lib/ref (assoc (lib.metadata/field (mt/metadata-provider) (mt/id :categories :name))
+                                :fk-field-id (mt/id :venues :category_id)
+                                :lib/source  :source/implicitly-joinable))))
+
 (deftest ^:parallel scan-entity-ids-covers-lib-test
-  (let [mp       (mt/metadata-provider)
-        venues   (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-        card-mp  (lib.tu/metadata-provider-with-cards-for-queries mp [venues])
-        category (lib.metadata/field mp (mt/id :categories :name))
-        implicit (lib/breakout venues (lib/ref (assoc category :fk-field-id (mt/id :venues :category_id)
-                                                      :lib/source :source/implicitly-joinable)))
-        joined   (lib/join venues (lib/join-clause (lib.metadata/table mp (mt/id :categories))
-                                                   [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
-                                                           (lib.metadata/field mp (mt/id :categories :id)))]))]
-    (testing "the scan finds every id that Lib's own collectors find"
-      (doseq [query [venues implicit joined]
-              :let [{:keys [table card field]} (raw-query/scan-entity-ids query)]]
-        (is (set/subset? (set (lib/all-source-table-ids query)) table))
-        (is (set/subset? (set (lib/all-source-card-ids query)) card))
-        (is (set/subset? (lib/all-field-ids query) field))))
-    (testing "a card counts as a source, a metric ref and a template tag"
-      (doseq [[description query]
-              {"source"       (lib/query card-mp (lib.metadata/card card-mp 1))
-               "metric ref"   (assoc-in venues [:stages 0 :aggregation] [[:metric {:lib/uuid (str (random-uuid))} 1]])
-               "template tag" (lib/native-query card-mp "SELECT * FROM {{#1}}")}]
+  (testing "the scan finds every table and field id that Lib's own collectors find"
+    (let [mp     (mt/metadata-provider)
+          joined (lib/join (venues-query)
+                           (lib/join-clause (lib.metadata/table mp (mt/id :categories))
+                                            [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                    (lib.metadata/field mp (mt/id :categories :id)))]))]
+      (doseq [[description query] {"one table"     (venues-query)
+                                   "implicit join" (implicitly-joined-query)
+                                   "explicit join" joined}
+              :let [{:keys [table field]} (raw-query/scan-entity-ids query)]]
         (testing description
-          (is (= #{1}
-                 (lib/all-source-card-ids query)
-                 (:card (raw-query/scan-entity-ids query)))))))
-    (testing "the foreign key of an implicit join counts, which lib/all-field-ids leaves out"
-      (is (contains? (:field (raw-query/scan-entity-ids implicit)) (mt/id :venues :category_id))))
-    (testing "a field that a parameter targets counts"
-      (is (contains? (:field (raw-query/scan-entity-ids
-                              (assoc venues :parameters [{:type :category, :target [:dimension [:field 123 nil]]}])))
-                     123)))))
+          (is (set/subset? (lib/all-source-table-ids query) table))
+          (is (set/subset? (lib/all-field-ids query) field)))))))
+
+(deftest ^:parallel scan-entity-ids-cards-test
+  (let [mp (lib.tu/metadata-provider-with-cards-for-queries (mt/metadata-provider) [(venues-query)])]
+    (doseq [[description query]
+            {"a source card"       (lib/query mp (lib.metadata/card mp 1))
+             "a metric ref"        (assoc-in (venues-query)
+                                             [:stages 0 :aggregation]
+                                             [[:metric {:lib/uuid (str (random-uuid))} 1]])
+             "a card template tag" (lib/native-query mp "SELECT * FROM {{#1}}")}]
+      (testing description
+        (is (= #{1}
+               (lib/all-source-card-ids query)
+               (:card (raw-query/scan-entity-ids query))))))))
+
+(deftest ^:parallel scan-entity-ids-beyond-lib-test
+  (testing "the foreign key of an implicit join, which `lib/all-field-ids` leaves out"
+    (let [query (implicitly-joined-query)
+          fk-id (mt/id :venues :category_id)]
+      (is (not (contains? (lib/all-field-ids query) fk-id)))
+      (is (contains? (:field (raw-query/scan-entity-ids query)) fk-id))))
+  (testing "a field that a parameter targets"
+    (is (= #{123}
+           (:field (raw-query/scan-entity-ids
+                    {:parameters [{:type :category, :target [:dimension [:field 123 nil]]}]})))))
+  (testing "legacy refs and snake_case keys"
+    (is (= {:table #{1}, :card #{2 3}, :field #{4 5}}
+           (raw-query/scan-entity-ids {:source_table 1
+                                       :source_card  2
+                                       :joins        [{:card_id 3}]
+                                       :fields       [[:field-id 4] ["field" 5 nil]]})))))
