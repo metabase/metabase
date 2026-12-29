@@ -100,7 +100,7 @@ type HarnessProps = {
   query: Lib.Query;
   target: NotebookEditorTarget;
   customName?: string;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: (query: Lib.Query) => Promise<boolean>;
   showPreview: (query: Lib.Query) => void;
 };
 
@@ -170,7 +170,7 @@ async function setup({
 }: SetupOpts = {}) {
   setupDatabaseEndpoints(createSampleDatabase());
   mockGetBoundingClientRect();
-  const updateQuery = jest.fn<Promise<void>, [Lib.Query]>(async () => {});
+  const updateQuery = jest.fn<Promise<boolean>, [Lib.Query]>(async () => true);
   const showPreview = jest.fn<void, [Lib.Query]>();
   const target: NotebookEditorTarget = isEditing
     ? { type: "edit", clause: Lib.expressions(query, 0)[0] }
@@ -499,7 +499,7 @@ describe("CustomColumnEditor > Ask AI", () => {
     const props = {
       query,
       target: { type: "new" } as const,
-      updateQuery: jest.fn<Promise<void>, [Lib.Query]>(async () => {}),
+      updateQuery: jest.fn<Promise<boolean>, [Lib.Query]>(async () => true),
       showPreview: jest.fn<void, [Lib.Query]>(),
     };
     const { rerender } = renderWithProviders(

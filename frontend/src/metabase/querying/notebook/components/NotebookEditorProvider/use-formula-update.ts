@@ -29,16 +29,22 @@ export function useFormulaUpdate(
     }
   };
 
-  const updateFormula = async (nextQuery: Lib.Query, index?: number) => {
+  /** Resolves to `false` when a newer update or a query change drops this one. */
+  const updateFormula = async (
+    nextQuery: Lib.Query,
+    index?: number,
+  ): Promise<boolean> => {
     if (index === undefined || index < 0) {
-      return updateQuery(nextQuery);
+      await updateQuery(nextQuery);
+      return true;
     }
     const getClauses =
       type === "expression" ? Lib.expressions : Lib.aggregations;
     const clause = getClauses(query, stageIndex)[index];
     const nextClause = getClauses(nextQuery, stageIndex)[index];
     if (clause === undefined || nextClause === undefined) {
-      return updateQuery(nextQuery);
+      await updateQuery(nextQuery);
+      return true;
     }
     const name = Lib.displayInfo(query, stageIndex, clause).displayName;
     const nextName = Lib.displayInfo(
@@ -47,7 +53,8 @@ export function useFormulaUpdate(
       nextClause,
     ).displayName;
     if (name === nextName) {
-      return updateQuery(nextQuery, { isInPlaceColumnChange: true });
+      await updateQuery(nextQuery, { isInPlaceColumnChange: true });
+      return true;
     }
 
     const rename: PendingRename = { query };
@@ -66,13 +73,15 @@ export function useFormulaUpdate(
           return nextQuery;
         });
     if (pendingRename.current !== rename) {
-      return;
+      return false;
     }
     pendingRename.current = null;
-    if (isCurrentQuery()) {
-      await updateQuery(renamedQuery, { isInPlaceColumnChange: true });
-      rename.remove?.(renamedQuery);
+    if (!isCurrentQuery()) {
+      return false;
     }
+    await updateQuery(renamedQuery, { isInPlaceColumnChange: true });
+    rename.remove?.(renamedQuery);
+    return true;
   };
 
   return { updateFormula, removeAfterRename };

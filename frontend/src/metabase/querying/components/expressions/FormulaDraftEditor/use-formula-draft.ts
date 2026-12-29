@@ -12,6 +12,12 @@ import {
 import * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
+import {
+  type CustomExpressionLocation,
+  trackExpressionApplied,
+} from "./analytics";
+import { useExpressionOrigin } from "./use-expression-origin";
+
 /** The editor shows the formula on lines of this width, as the base editor does. */
 const DISPLAY_PRINT_WIDTH = 55;
 
@@ -50,6 +56,7 @@ type DraftRun = {
 };
 
 type UseFormulaDraftOptions = {
+  location: CustomExpressionLocation;
   query: Lib.Query;
   stageIndex: number;
   expressionMode: Lib.ExpressionMode;
@@ -79,10 +86,11 @@ type UseFormulaDraftOptions = {
     draftPreview: FormulaDraftPreview;
     clauseType: Lib.ClauseType;
   };
+  /** Resolves to `false` when the host drops the draft. The editor still closes. */
   onApply: (
     draft: FormulaDraft,
     draftQuery: FormulaDraftQuery,
-  ) => Promise<void> | void;
+  ) => Promise<boolean | void> | void;
   onClose: () => void;
 };
 
@@ -92,6 +100,7 @@ type UseFormulaDraftOptions = {
  * Done that closes the editor also closes the step preview.
  */
 export function useFormulaDraft({
+  location,
   query,
   stageIndex,
   expressionMode,
@@ -107,6 +116,8 @@ export function useFormulaDraft({
   onApply,
   onClose,
 }: UseFormulaDraftOptions) {
+  // kept from the first render, because `initialClause` goes away when the query loses it
+  const [isNewClause] = useState(initialClause === undefined);
   const [initialDraft, setInitialDraft] = useState<InitialDraft | null>(
     initialClause == null ? { source: "", formula: "" } : null,
   );
@@ -123,6 +134,8 @@ export function useFormulaDraft({
     queryRef.current = query;
   }, [query]);
   const draftPreview = preview?.draftPreview;
+  const { originExtension, startFromAi, setFormatted, getOrigin } =
+    useExpressionOrigin();
   // a name that the user gives while AI answers applies to that answer
   const getDraftQueryRef = useRef(getDraftQuery);
   useEffect(() => {
@@ -230,6 +243,7 @@ export function useFormulaDraft({
         stageIndex,
         source,
       );
+      setFormatted(source, formula);
       const isStale =
         submission !== submissionRef.current ||
         !isSameQuery(query, queryRef.current);
@@ -267,7 +281,16 @@ export function useFormulaDraft({
       setLastRun(run);
       return run;
     },
-    [compile, query, stageIndex, initialDraft, lastRun, customName, preview],
+    [
+      compile,
+      query,
+      stageIndex,
+      initialDraft,
+      lastRun,
+      customName,
+      preview,
+      setFormatted,
+    ],
   );
 
   const run = useCallback(
@@ -293,6 +316,7 @@ export function useFormulaDraft({
         return t`The generated expression doesn't work here: ${error.message}`;
       }
       handleSourceChange(source);
+      startFromAi(source);
       const result = await run(source, {
         suggestedName: name?.trim() || undefined,
       });
@@ -301,7 +325,7 @@ export function useFormulaDraft({
       }
       return isExpressionError(result) ? result.message : null;
     },
-    [query, compile, handleSourceChange, run],
+    [query, compile, handleSourceChange, startFromAi, run],
   );
 
   const isDirty = initialDraft !== null && source !== initialDraft.source;
@@ -348,7 +372,11 @@ export function useFormulaDraft({
 
     setIsApplying(true);
     try {
-      await onApply(draft, draftQuery);
+      const isApplied = (await onApply(draft, draftQuery)) !== false;
+      const isChanged = isNewClause || draft.formula !== initialDraft.formula;
+      if (isApplied && isChanged) {
+        trackExpressionApplied(location, getOrigin(draft.formula));
+      }
       draftPreview?.close();
       onClose();
     } catch {
@@ -369,6 +397,9 @@ export function useFormulaDraft({
     getDraftQuery,
     query,
     onApply,
+    isNewClause,
+    location,
+    getOrigin,
     draftPreview,
     onClose,
   ]);
@@ -431,6 +462,9 @@ export function useFormulaDraft({
   };
 
   return {
+    location,
+    originExtension,
+    isNewClause,
     isLoading: initialDraft == null,
     isDirty,
     isApplying,

@@ -13,6 +13,10 @@ import * as Lib from "metabase-lib";
 import { useDiffControls } from "../../CodeMirrorEditor/use-diff-controls";
 
 import {
+  trackSqlConversionCompleted,
+  trackSqlConversionOffered,
+} from "./analytics";
+import {
   convertSqlToExpression,
   isLargeChange,
   looksLikeSql,
@@ -29,7 +33,12 @@ type ConversionReview = {
 type UseSqlConversionOptions = {
   draft: Pick<
     FormulaDraftState,
-    "source" | "error" | "compile" | "formatIfValid" | "onSourceChange"
+    | "location"
+    | "source"
+    | "error"
+    | "compile"
+    | "formatIfValid"
+    | "onSourceChange"
   >;
   isEnabled: boolean;
   query: Lib.Query;
@@ -53,7 +62,8 @@ export function useSqlConversion({
   availableColumns,
   onChoose,
 }: UseSqlConversionOptions) {
-  const { source, error, compile, formatIfValid, onSourceChange } = draft;
+  const { location, source, error, compile, formatIfValid, onSourceChange } =
+    draft;
   const [storedReview, setStoredReview] = useState<ConversionReview | null>(
     null,
   );
@@ -98,6 +108,15 @@ export function useSqlConversion({
     return isValid ? converted : null;
   }, [hasHint, source, query, stageIndex, availableColumns, compile]);
 
+  // the same offer shows again after Reject or a mode switch
+  const offeredSourceRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (conversion !== null && offeredSourceRef.current !== source) {
+      offeredSourceRef.current = source;
+      trackSqlConversionOffered(location);
+    }
+  }, [conversion, source, location]);
+
   const convert = useCallback(async () => {
     if (conversion === null) {
       return;
@@ -119,10 +138,13 @@ export function useSqlConversion({
         acceptError: null,
       });
     } else {
+      // a second click that is still formatting must not convert again
+      sourceRef.current = proposed;
       onSourceChange(proposed);
+      trackSqlConversionCompleted(location, "converted");
     }
     onChoose();
-  }, [conversion, source, formatIfValid, onSourceChange, onChoose]);
+  }, [conversion, source, location, formatIfValid, onSourceChange, onChoose]);
 
   const accept = useCallback(() => {
     if (review === null) {
@@ -135,13 +157,15 @@ export function useSqlConversion({
     }
     setStoredReview(null);
     onSourceChange(review.proposed);
+    trackSqlConversionCompleted(location, "accepted");
     onChoose();
-  }, [review, compile, onSourceChange, onChoose]);
+  }, [review, compile, location, onSourceChange, onChoose]);
 
   const reject = useCallback(() => {
     setStoredReview(null);
+    trackSqlConversionCompleted(location, "rejected");
     onChoose();
-  }, [onChoose]);
+  }, [location, onChoose]);
 
   const changeProposed = useCallback((proposed: string) => {
     setStoredReview(

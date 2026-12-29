@@ -720,6 +720,13 @@ describe("QueryFilterBar", () => {
       expect(trackSimpleEvent.mock.calls).toEqual([
         [
           {
+            event: "custom_expression_editor_opened",
+            triggered_from: "question_header_filter",
+            event_detail: "new",
+          },
+        ],
+        [
+          {
             event: "filter_bar_filter_added",
             triggered_from: "question_header",
             event_detail: "column",
@@ -729,6 +736,13 @@ describe("QueryFilterBar", () => {
           {
             event: "filter_bar_custom_expression_created",
             triggered_from: "question_header",
+          },
+        ],
+        [
+          {
+            event: "custom_expression_applied",
+            triggered_from: "question_header_filter",
+            event_detail: "manual",
           },
         ],
       ]);
@@ -765,9 +779,23 @@ describe("QueryFilterBar", () => {
       expect(trackSimpleEvent.mock.calls).toEqual([
         [
           {
+            event: "custom_expression_editor_opened",
+            triggered_from: "question_header_filter",
+            event_detail: "edit",
+          },
+        ],
+        [
+          {
             event: "filter_bar_filter_edited",
             triggered_from: "question_header",
             event_detail: "custom_expression",
+          },
+        ],
+        [
+          {
+            event: "custom_expression_applied",
+            triggered_from: "question_header_filter",
+            event_detail: "manual",
           },
         ],
       ]);
@@ -2257,7 +2285,9 @@ describe("QueryFilterBar", () => {
       "Tax is greater than 1 or Discount is greater than 3",
     ]);
     expect(trackSimpleEvent.mock.calls.map(([{ event }]) => event)).toEqual([
+      "custom_expression_editor_opened",
       "filter_bar_filter_edited",
+      "custom_expression_applied",
     ]);
   });
 

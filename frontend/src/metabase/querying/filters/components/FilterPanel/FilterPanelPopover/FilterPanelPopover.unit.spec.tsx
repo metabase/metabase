@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -181,6 +182,74 @@ async function waitForPopoverToClose() {
     ).not.toBeInTheDocument(),
   );
 }
+
+describe("FilterPanelPopover > custom filter analytics", () => {
+  const EDITOR_OPENED = {
+    event: "custom_expression_editor_opened",
+    triggered_from: "question_header_filter",
+    event_detail: "edit",
+  };
+
+  function setupTracking() {
+    return jest.spyOn(Analytics, "trackSimpleEvent").mockClear();
+  }
+
+  it("should track an applied filter", async () => {
+    const trackSimpleEvent = setupTracking();
+    setup();
+
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax] > 200");
+    await clickDone();
+
+    expect(trackSimpleEvent.mock.calls).toEqual([
+      [EDITOR_OPENED],
+      [
+        {
+          event: "custom_expression_applied",
+          triggered_from: "question_header_filter",
+          event_detail: "manual",
+        },
+      ],
+    ]);
+  });
+
+  it("should not track a filter as applied when only its spaces change", async () => {
+    const trackSimpleEvent = setupTracking();
+    setup();
+
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal]+[Tax]>100");
+    await clickDone();
+
+    expect(trackSimpleEvent.mock.calls).toEqual([[EDITOR_OPENED]]);
+  });
+
+  it("should track discarded changes only when the user confirms", async () => {
+    const trackSimpleEvent = setupTracking();
+    setup();
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax] > 200");
+
+    await goBackToColumnList();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(trackSimpleEvent.mock.calls).toEqual([[EDITOR_OPENED]]);
+
+    await goBackToColumnList();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    expect(trackSimpleEvent.mock.calls).toEqual([
+      [EDITOR_OPENED],
+      [
+        {
+          event: "custom_expression_changes_discarded",
+          triggered_from: "question_header_filter",
+          event_detail: "edit",
+        },
+      ],
+    ]);
+  });
+});
 
 describe("FilterPanelPopover > custom filter formula", () => {
   it("should open a custom filter in the formula editor with Done and no Run", async () => {

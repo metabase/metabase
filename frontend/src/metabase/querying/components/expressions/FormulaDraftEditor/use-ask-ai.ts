@@ -7,7 +7,13 @@ import type {
   AiFormulaResult,
 } from "../AiFormulaGenerator";
 
-export type EditorMode = "ai" | "code";
+import {
+  type AiGenerationResult,
+  type CustomExpressionLocation,
+  type CustomExpressionMode,
+  trackAiGenerationCompleted,
+  trackModeSwitched,
+} from "./analytics";
 
 /** Generates one formula at a time; `stop` cancels the request in flight. */
 export type AskAiGeneration = {
@@ -18,6 +24,7 @@ export type AskAiGeneration = {
 };
 
 type UseAskAiOptions = {
+  location: CustomExpressionLocation;
   generation: AskAiGeneration | undefined;
   isNewClause: boolean;
   source: string;
@@ -33,6 +40,7 @@ type UseAskAiOptions = {
  * mode. A generated formula that is valid goes into the code and runs.
  */
 export function useAskAi({
+  location,
   generation = NO_GENERATION,
   isNewClause,
   source,
@@ -41,7 +49,9 @@ export function useAskAi({
   onEnterCode,
   onClearCode,
 }: UseAskAiOptions) {
-  const [selectedMode, setSelectedMode] = useState<EditorMode | null>(null);
+  const [selectedMode, setSelectedMode] = useState<CustomExpressionMode | null>(
+    null,
+  );
   const [prompt, setPrompt] = useState("");
   // the prompt of the last formula that AI generated, which stays to edit and send again
   const [lastRunPrompt, setLastRunPrompt] = useState<string | null>(null);
@@ -50,7 +60,9 @@ export function useAskAi({
 
   const isAvailable = generation.access === "available";
   const defaultMode = isNewClause ? "ai" : "code";
-  const mode: EditorMode = isAvailable ? (selectedMode ?? defaultMode) : "code";
+  const mode: CustomExpressionMode = isAvailable
+    ? (selectedMode ?? defaultMode)
+    : "code";
   const attachment = source.trim() !== "" ? source : null;
   const hasUnsentPrompt = prompt.trim() !== "" && prompt !== lastRunPrompt;
   // after its formula is removed, the answered prompt can run again
@@ -68,10 +80,19 @@ export function useAskAi({
     onEnterCode();
   }, [showCode, onEnterCode]);
 
-  const enterAi = useCallback(() => {
-    setSelectedMode("ai");
-    setError(null);
-  }, []);
+  /** For the user's own choice of a mode, which counts as a switch in analytics. */
+  const switchMode = useCallback(
+    (mode: CustomExpressionMode) => {
+      trackModeSwitched(location, mode);
+      if (mode === "ai") {
+        setSelectedMode("ai");
+        setError(null);
+      } else {
+        enterCode();
+      }
+    },
+    [location, enterCode],
+  );
 
   const changePrompt = useCallback((prompt: string) => {
     setPrompt(prompt);
@@ -100,15 +121,27 @@ export function useAskAi({
       return;
     }
     setError(null);
+    const startTime = Date.now();
     const result = await generation.generate(prompt, attachment ?? "");
+    const durationMs = Date.now() - startTime;
+    const trackCompleted = (result: AiGenerationResult) =>
+      trackAiGenerationCompleted({
+        location,
+        detail: attachment !== null ? "revise" : "generate",
+        result,
+        durationMs,
+      });
     if (result.status === "cancelled") {
+      trackCompleted("cancelled");
       return;
     }
     if (result.status === "error") {
+      trackCompleted("failure");
       setError(result.message);
       return;
     }
     const runError = await onGenerated(result.expression, result.name);
+    trackCompleted(runError === null ? "success" : "invalid");
     if (runError !== null) {
       setError(runError);
       return;
@@ -119,8 +152,8 @@ export function useAskAi({
   };
 
   const codeExtensions = useMemo(
-    () => (isAvailable ? [getExitCodeKeymap(enterAi)] : []),
-    [isAvailable, enterAi],
+    () => (isAvailable ? [getExitCodeKeymap(() => switchMode("ai"))] : []),
+    [isAvailable, switchMode],
   );
 
   return {
@@ -138,7 +171,7 @@ export function useAskAi({
     removeAttachment,
     showCode,
     enterCode,
-    enterAi,
+    switchMode,
     submit,
     stop: generation.stop,
   };
