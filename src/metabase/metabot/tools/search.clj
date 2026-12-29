@@ -301,21 +301,26 @@
               result))
           results)))
 
+(def ^:private card-search-models
+  "The search models that are cards."
+  #{"card" "dataset" "metric"})
+
 (def ^:private card-types
   "The search result types that are cards."
   #{"metric" "model" "question"})
 
 (defn- remove-destination-database-cards
-  "Remove the card results on a routed destination database. `read_resource` refuses these cards, and so does the
-  query processor, so a result on one is a dead end."
-  [results]
-  (let [card?        (comp card-types :type)
-        db-ids       (into #{} (comp (filter card?) (keep :database_id)) results)
+  "`result-lists` with the cards on a routed destination database removed. `read_resource` refuses these cards, and so
+  does the query processor, so a result on one is a dead end. `card?` says whether a result is a card.
+  One batched app-DB query covers all the lists."
+  [card? result-lists]
+  (let [db-ids       (into #{} (comp cat (filter card?) (keep :database_id)) result-lists)
         destinations (when (seq db-ids)
-                       (metabot.db/destination-database-ids db-ids))]
+                       (metabot.db/destination-database-ids db-ids))
+        dead?        #(and (card? %) (contains? destinations (:database_id %)))]
     (if (seq destinations)
-      (into [] (remove #(and (card? %) (contains? destinations (:database_id %)))) results)
-      results)))
+      (mapv #(remove dead? %) result-lists)
+      result-lists)))
 
 (defn- remove-unreadable-transforms
   "Remove transforms from search results that the user cannot read.
@@ -526,7 +531,7 @@
   search failed; without it, any failure fails the call.
   `vector-selection` overrides the configured vector selection rule for this caller.
   `skip-native-models-without-metadata?` drops native models with no stored result metadata before the fused
-  ranking is paged and counted.
+  ranking is paged and counted. Cards on a routed destination database are always dropped at that point.
   `include-metric-columns?` lists the column names of its base table on each metric hit of the returned page.
 
   Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
@@ -685,7 +690,9 @@
         ;; A hit strong for another query is left out before fusing, so it takes no place in the weak ranking.
         weak            (fuse #(and (:weak_match %) (not (strong-ids (search-result-id %)))))
         ;; Filter before paging and counting, so a page still fills and `:total` counts only hits that are kept.
-        [strong weak]   (cond-> [strong weak]
+        [strong weak]   (cond->> [strong weak]
+                          true                                 (remove-destination-database-cards
+                                                                (comp card-search-models :model))
                           skip-native-models-without-metadata? remove-native-models-without-metadata)
         fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
@@ -709,7 +716,6 @@
                           #(->> data
                                 mark-synced-collections
                                 (map postprocess-search-result)
-                                remove-destination-database-cards
                                 enrich-with-collection-descriptions
                                 enrich-with-database-engines
                                 enrich-with-portable-entity-ids
@@ -821,11 +827,12 @@
   (let [by-model  (group-by (comp ref-model->entity-type :model) refs)
         table-ids (distinct (map :id (get by-model "table")))
         card-refs (for [m ["model" "metric" "question"], r (get by-model m)] {:id (:id r) :type m})
-        ms-refs   (for [m ["measure" "segment"], r (get by-model m)] {:id (:id r) :type m})]
+        ms-refs   (for [m ["measure" "segment"], r (get by-model m)] {:id (:id r) :type m})
+        [cards]   (remove-destination-database-cards (comp card-types :type)
+                                                     [(card-refs->results (distinct card-refs))])]
     (->> (concat (table-refs->results table-ids)
-                 (card-refs->results (distinct card-refs))
+                 cards
                  (measure-segment-refs->results (distinct ms-refs)))
-         remove-destination-database-cards
          enrich-with-collection-descriptions
          enrich-with-database-engines
          enrich-with-portable-entity-ids

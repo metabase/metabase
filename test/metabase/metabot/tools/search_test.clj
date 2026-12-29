@@ -16,6 +16,7 @@
    [metabase.measures.models.measure :as measure]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
@@ -2435,7 +2436,48 @@
             (testing label
               (let [ids (hit-ids result)]
                 (is (contains? ids router-model))
-                (is (not (contains? ids destination-model)))))))))))
+                (is (not (contains? ids destination-model))))))
+          (testing "the counts leave out the card on the destination database"
+            (let [result (search/search {:term-queries ["wombat"], :entity-types ["model"]})]
+              (is (= [router-model] (map :id result)))
+              (is (=? {:total 1, :strong-total 1} (meta result))))))))))
+
+(deftest search-page-fills-after-dropping-destination-database-cards-test
+  (testing "cards on a routed destination database are dropped before the ranking is paged and counted"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Database {router-id :id}      {}
+                       :model/Database {destination-id :id} {:router_database_id router-id}]
+          (let [card        (fn [id model database-id]
+                              {:id id, :model model, :name (str "Wombat " id), :database_id database-id})
+                ;; More cards than the 10 results a page holds by default, of every card model.
+                destination (map #(card %1 %2 destination-id)
+                                 (range 1000001 1000013)
+                                 (cycle ["dataset" "metric" "card"]))
+                router      (card 1000013 "dataset" router-id)
+                weak        [(assoc (card 1000014 "dataset" destination-id) :weak_match true)
+                             (assoc (card 1000015 "dataset" router-id) :weak_match true)]
+                queries     {:semantic_queries ["wombat"]}]
+            (do-with-search-stub!
+             [:search.engine/semantic]
+             {"wombat" (concat destination [router] weak)}
+             (fn []
+               (doseq [[label result] [["the general search tool"  (invoke-search [#'search/search-tool] queries)]
+                                       ["the document search tool" (invoke-document-search queries {})]]]
+                 (testing label
+                   (is (= [1000013 1000015] (map :id (get-in result [:structured-output :data]))))
+                   (is (= "Total results: 2" (first (result-notes (:output result)))))))
+               (testing "the counts hold only the usable cards"
+                 (is (=? {:total 2, :strong-total 1}
+                         (meta (search/search {:semantic-queries ["wombat"], :limit 1})))))
+               (testing "one query looks up the databases of the whole ranking"
+                 (let [lookups (atom [])
+                       lookup  (mt/original-fn #'metabot.db/destination-database-ids)]
+                   (mt/with-dynamic-fn-redefs [metabot.db/destination-database-ids (fn [database-ids]
+                                                                                     (swap! lookups conj database-ids)
+                                                                                     (lookup database-ids))]
+                     (search/search {:semantic-queries ["wombat"]})
+                     (is (= [#{router-id destination-id}] @lookups)))))))))))))
 
 (deftest entity-refs->search-results-drops-destination-database-cards-test
   (testing "the library retrieval path returns no card on a routed destination database"
