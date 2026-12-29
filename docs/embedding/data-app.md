@@ -173,7 +173,7 @@ When people sign in with SSO, Metabase assigns them to groups based on their SSO
 
 ### If you use row and column security, the data app can't change data
 
-The data app applies [row and column security](../permissions/row-and-column-security.md) like your embedded dashboards do, so each person sees only their own rows. But if row and column security applies to a person on any table in a database, that person can't run the data app's actions on that database: the data app can show that database's data, but not change it. See [What a data app can read and write](../data-apps/build.md#what-a-data-app-can-read-and-write).
+The data app applies [row and column security](../permissions/row-and-column-security.md) like your embedded dashboards do, so each person sees only their own rows and columns. But if row and column security applies to a person on any table in a database, that person can't run the data app's actions on that database: the data app can show that database's data, but not change it. See [What a data app can read and write](../data-apps/build.md#what-a-data-app-can-read-and-write).
 
 ### Give tenants access to a data app
 

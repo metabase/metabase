@@ -275,7 +275,7 @@ Allow only sites that you trust, because the app can send a site any data that t
 
 ### Exclude any API keys from your app
 
-Requests to external sites goes from the browser of the person who opens the app, not from Metabase. So that person's browser must be able to reach the site, and **the app has no safe place for an API key**: a key in the app's code goes into the app's bundle, and the bundle goes to your repository and to _each person who opens the app._ If a site's API needs a key, load the site's data into a database that Metabase connects to instead, and build the app on those tables.
+Requests to external sites go from the browser of the person who opens the app, not from Metabase. So that person's browser must be able to reach the site, and **the app has no safe place for an API key**: a key in the app's code goes into the app's bundle, and the bundle goes to your repository and to _each person who opens the app._ If a site's API needs a key, load the site's data into a database that Metabase connects to instead, and build the app on those tables.
 
 ## Let people download part of an app as a PDF
 

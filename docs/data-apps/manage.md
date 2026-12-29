@@ -58,7 +58,7 @@ On the app's **Permissions** tab:
 
 Admins can always open live apps, so you can't add the **Administrators** group. If an app has no groups, only admins can open it.
 
-Group access is for the whole app: everyone who can open an app can open each of its pages. To show different people different data, use [data permissions](../permissions/data.md) and [row and column security](../permissions/row-and-column-security.md), which apply on every page of the app. But row and column security also stops the [app's actions](./build.md#what-a-data-app-can-read-and-write) on that database.
+Group access is for the whole app: everyone who can open an app can open each of its pages. To show different people different data, use [data permissions](../permissions/data.md) and [row and column security](../permissions/row-and-column-security.md), which apply on every page of the app. But row and column security also stops the [app's actions](./build.md#what-a-data-app-can-read-and-write) on the database where it applies.
 
 If you've [enabled tenants](../embedding/tenants.md#enable-multi-tenant-strategy), you can also add [tenant groups](../embedding/tenants.md#create-tenant-groups), including **All tenant users**. [Tenant users](../embedding/tenants.md#user-types) can open an app only if you add one of their tenant groups to it. Adding an [internal group](../embedding/tenants.md#group-types), like **All internal users**, doesn't give tenant users access.
 
