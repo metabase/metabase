@@ -85,12 +85,18 @@
 (defn set-query
   "Store a query in state by its query-id, and redraw every chart that holds a copy of the query under that id.
   The SQL edit tools store an edited query under its old id, and a chart saved later must show the edited query.
+  A chart whose query changes loses its column settings, since a format given for the old query's column, such as a
+  percent for a fraction, can be wrong for the new one.
   Query should be an MBQL 4 (legacy) or MBQL 5 query map."
   [memory query-id query]
   (reduce (fn [memory [chart-id chart]]
             (cond-> memory
               (and (= query-id (:query_id chart)) (seq (:queries chart)))
-              (record [:charts chart-id] (assoc chart :queries [query]))))
+              (record [:charts chart-id]
+                      (cond-> (assoc chart :queries [query])
+                        (and (not= query (first (:queries chart)))
+                             (contains? (:visualization_settings chart) :column_settings))
+                        (update :visualization_settings dissoc :column_settings)))))
           (-> memory
               (record [:queries query-id] query)
               (record-client-id query-id))

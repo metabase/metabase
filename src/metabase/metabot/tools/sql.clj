@@ -107,14 +107,15 @@
     (and (seq warnings) (not repeated-warnings?)) (assoc :non-terminal? true)))
 
 (defn- query-viz-part
-  "The chart part that shows `action-result` in the conversation, under its chart's id when it has one. Without a
-  `display` the frontend picks one from the results."
-  [{:keys [query-id query chart-id]} title display]
-  (streaming/viz-part {:entity-id (or chart-id (str (random-uuid)))
-                       :query-id query-id
-                       :query (links/->frontend-query query)
-                       :display display
-                       :title title}))
+  "The chart part that shows `action-result` in the conversation, under its chart's id when it has one, with its
+  chart's column settings. Without a `display` the frontend picks one from the results."
+  [{:keys [query-id query chart-id column-settings]} title display]
+  (streaming/viz-part {:entity-id       (or chart-id (str (random-uuid)))
+                       :query-id        query-id
+                       :query           (links/->frontend-query query)
+                       :display         display
+                       :column-settings column-settings
+                       :title           title}))
 
 (defn- query-delivery
   "Returns how a query reaches the user.
@@ -175,18 +176,27 @@
                           (create-chart-tools/create-chart
                            {:query-id      query-id
                             :chart-type    (shared/visualization-chart-type visualization)
+                            :columns       (:columns visualization)
                             :queries-state {query-id (:query action-result)}}))
           structured    (cond-> (assoc action-result :result-type :query)
-                          chart (assoc :chart-id (:chart-id chart) :chart-type (:chart-type chart)))
+                          ;; Without a `visualization` the frontend picks the chart type, so the chart records none,
+                          ;; and an edit of its column formats leaves the choice to the frontend too.
+                          chart (m/assoc-some :chart-id        (:chart-id chart)
+                                              :chart-type      (when visualization (:chart-type chart))
+                                              :column-settings (:column-settings chart)
+                                              :title           title))
           readable?     (and (not code-edit?) (tools.run-query/sql-results-readable?))
           ;; Where the model cannot read the results, the chart is the one way the user sees anything.
           delivery      (query-delivery buffer-id (and (false? show_chart) readable?))
           instr         (case delivery
                           :editor instructions/query-loaded-in-editor-instructions
                           :hidden (instructions/query-hidden-instructions-for query-id
-                                                                              (shared/tool-offered? "create_chart"))
+                                                                              (shared/tool-offered? "create_chart")
+                                                                              (when (:column-settings chart)
+                                                                                (:chart-id chart)))
                           :link   (instructions/query-created-instructions-for
-                                   query-id readable? (:chart-id chart) (shared/tool-offered? "edit_chart")))
+                                   query-id readable? (:chart-id chart) (shared/tool-offered? "edit_chart")
+                                   (some? (:column-settings chart))))
           instr         (instructions/with-sql-reference-warnings
                           (cond-> instr
                             (and chart (shared/tool-offered? "write_dashboard"))
@@ -236,13 +246,20 @@
         ;; Readability reads the app DB, so it is checked only when hiding was asked.
         readable?     (and hide-asked? (tools.run-query/sql-results-readable?))
         delivery      (query-delivery buffer-id (and readable? (not client-query?)))
+        ;; The calls after this one in the same model response read this query before the agent loop stores the
+        ;; results. Storing it takes the column formats of the charts whose query it changes.
+        [before after] (some-> (:memory-atom ctx) (swap-vals! memory/set-query query-id (:query action-result)))
+        formats       #(get-in (memory/get-state %1) [:charts %2 :visualization_settings :column_settings])
+        unformatted   (filterv #(and (formats before %) (not (formats after %)))
+                               (keys (:charts (memory/get-state before))))
         instr         (instructions/with-sql-reference-warnings
                         (cond-> (instruction-fn query-id delivery (shared/tool-offered? "create_chart"))
                           (and hide-asked? client-query?) (str "\n\n" instructions/client-query-shown-instruction)
-                          (and readable? client-query?)   (str " " instructions/client-query-variant-instruction))
+                          (and readable? client-query?)   (str " " instructions/client-query-variant-instruction)
+                          (seq unformatted)               (str "\n\n" (instructions/column-formats-cleared-instruction
+                                                                       unformatted
+                                                                       (shared/tool-offered? "edit_chart"))))
                         validation-result)]
-    ;; The calls after this one in the same model response read this query before the agent loop stores the results
-    (some-> (:memory-atom ctx) (swap! memory/set-query query-id (:query action-result)))
     (non-terminal-on-new-warnings
      (m/assoc-some {:output            (format-query-output structured instr)
                     :structured-output structured}
