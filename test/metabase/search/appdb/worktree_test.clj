@@ -875,14 +875,30 @@
       (mt/with-temp [:model/Table {plain-table :id} {:db_id (mt/id) :name "zqwv_plain"}]
         (written! :model/Table plain-table)
         (do-with-worktree-index!
-         (fn [_worktree-id]
-           (let [handle (search.index/indexes-handle)]
+         (fn [worktree-id]
+           (let [handle  (search.index/indexes-handle)
+                 locked  (promise)
+                 release (promise)]
              ;; as on a node that last synced before another node built main's index, and is not due to sync again
-             (mc/swap! handle assoc mdb/default-worktree-id {:next-sync-at Long/MAX_VALUE})
+             (mc/swap! handle #(-> %
+                                   (assoc mdb/default-worktree-id {:next-sync-at Long/MAX_VALUE})
+                                   (assoc-in [worktree-id :next-sync-at] Long/MAX_VALUE)))
              (try
-               (testing "a worktree search finds main's shared tables when this node tracks no index table of main's"
-                 (is (= #{["table" plain-table]}
-                        (set (map (juxt :model :id) (search.tu/search-results "zqwv" {:search-engine "appdb"}))))))
+               (let [builder (future
+                               (mc/with-slot-lock handle
+                                 (deliver locked true)
+                                 (deref release 30000 nil)))]
+                 (try
+                   (is (true? (deref locked 5000 false)))
+                   (testing "a node that does not track main's index finds main's shared tables without the tracking lock"
+                     (is (= #{["table" plain-table]}
+                            (deref (future
+                                     (set (map (juxt :model :id)
+                                               (search.tu/search-results "zqwv" {:search-engine "appdb"}))))
+                                   10000 ::blocked))))
+                   (finally
+                     (deliver release true)
+                     (deref builder 5000 nil))))
                (finally
                  ;; so main's tracking syncs on its next read
                  (mc/swap! handle dissoc mdb/default-worktree-id))))))))))
