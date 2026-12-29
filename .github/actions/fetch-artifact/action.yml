@@ -39,10 +39,17 @@ runs:
             owner: context.repo.owner,
             repo: context.repo.repo,
             name: "${{ inputs.name }}",
-            per_page: 1,
+            per_page: 100,
           });
 
-          const artifact_id = artifacts.data?.artifacts?.[0]?.id;
+          // Use the artifact built by this repository or this run.
+          const artifact = artifacts.data?.artifacts?.find(
+            ({ workflow_run: run }) =>
+              run &&
+              ((run.repository_id != null && run.head_repository_id === run.repository_id) ||
+                run.id === context.runId),
+          );
+          const artifact_id = artifact && !artifact.expired ? artifact.id : undefined;
 
           if (!artifact_id) {
             core.setOutput('fetch-hit', 'false');
