@@ -99,6 +99,8 @@ describe("issue 34414", () => {
   });
 
   it("populate field values after re-adding filter on model field (metabase#34414)", () => {
+    H.mockFullAppEmbedding();
+
     H.createQuestion(PRODUCTS_MODEL_DETAILS).then((response) => {
       const modelId = response.body.id;
 
@@ -301,12 +303,10 @@ describe("issue 40176", () => {
       });
       H.openNotebook();
       cy.findByTestId("action-buttons").findByText("Filter").click();
-      H.popover().within(() => {
-        cy.findByText("ID").click();
-        cy.findByLabelText("Filter value").type(
-          "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
-        );
-        cy.button("Add filter").click();
+      H.addFilterBarFilter({
+        column: "ID",
+        operator: "is",
+        values: ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"],
       });
       H.visualize();
       cy.findByTestId("question-row-count")
@@ -325,6 +325,9 @@ describe(
       cy.signInAsAdmin();
 
       cy.intercept("POST", "/api/dataset").as("dataset");
+    });
+
+    const openMongoOrders = () => {
       cy.request(`/api/database/${WRITABLE_DB_ID}/schema/`).then(({ body }) => {
         const tableId = body.find(
           (table: { id: number; name: string }) => table.name === "orders",
@@ -336,9 +339,54 @@ describe(
         });
       });
       cy.wait("@dataset");
+    };
+
+    it("should be possible to filter by Mongo _id column in the filter bar (metabase#40770, metabase#42010)", () => {
+      openMongoOrders();
+
+      H.tableInteractiveBody()
+        .findByTestId("center-center-quadrant")
+        .findAllByRole("gridcell")
+        .first()
+        .then(($cell) => {
+          const id = $cell.text();
+
+          H.focusFilterBar();
+          H.addFilterBarFilter({ column: "ID", operator: "is", values: [id] });
+          H.filterPill(`ID is ${id}`).should("be.visible");
+          H.assertQueryBuilderRowCount(1);
+          H.filterPill(`ID is ${id}`).findByLabelText("Remove filter").click();
+          H.queryBuilderFiltersPanel()
+            .find(".ProseMirror")
+            .should("be.focused")
+            .blur();
+          H.assertQueryBuilderRowCount(2);
+
+          H.openNotebook();
+          H.filter({ mode: "notebook" });
+          H.addFilterBarFilter({ column: "ID", operator: "is", values: [id] });
+
+          H.getNotebookStep("filter").within(() => {
+            H.filterPill(`ID is ${id}`).should("be.visible");
+            cy.icon("play").click();
+          });
+
+          cy.log("the preview should show only one row");
+          const ordersColumns = 10;
+          cy.findByTestId("preview-root")
+            .findByTestId("table-body")
+            .findAllByTestId("cell-data")
+            .should("have.length.at.most", ordersColumns);
+
+          H.visualize();
+          H.assertQueryBuilderRowCount(1);
+        });
     });
 
     it("should be possible to filter by Mongo _id column (metabase#40770, metabase#42010)", () => {
+      H.mockFullAppEmbedding();
+      openMongoOrders();
+
       H.tableInteractiveBody()
         .findByTestId("center-center-quadrant")
         .findAllByRole("gridcell")
@@ -513,16 +561,23 @@ describe("issue 44415", () => {
     );
 
     H.getNotebookStep("filter")
-      .findAllByTestId("notebook-cell-item")
-      .first()
+      .findByTestId("filter-pill")
       .icon("close")
       .click();
+    H.getNotebookStep("filter")
+      .find(".ProseMirror")
+      .should("be.focused")
+      .blur();
 
-    H.getNotebookStep("filter").should("not.exist");
+    H.getNotebookStep("filter").findByTestId("filter-pill").should("not.exist");
 
     H.visualize();
 
-    cy.findByTestId("qb-filters-panel").should("not.exist");
+    H.focusFilterBar();
+    H.blurFilterBar();
+    H.queryBuilderFiltersPanel()
+      .findByTestId("filter-pill")
+      .should("not.exist");
     cy.get("@questionId").then((questionId) => {
       cy.url().should("not.include", `/question/${questionId}`);
       cy.url().should("include", "question#");
@@ -613,9 +668,9 @@ describe("issue 31960", () => {
     });
 
     H.popover().findByText("See these Orders").click();
-    cy.findByTestId("qb-filters-panel")
-      .findByText("Created At: Week is Jul 13–19, 2025")
-      .should("be.visible");
+    H.filterPill("Created At between July 13, 2025 - July 19, 2025").should(
+      "be.visible",
+    );
     H.assertQueryBuilderRowCount(rowCount);
   });
 });

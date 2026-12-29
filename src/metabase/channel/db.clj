@@ -14,6 +14,13 @@
   []
   (t2/select :model/Channel))
 
+(mu/defn http-channel-rows
+  "The id and the `details` of every HTTP Channel, as the app DB stores them: encrypted JSON text. It reads the table,
+  not the Channel model, so the caller decrypts each row by itself, and one row that does not decrypt does not stop
+  the read of the others."
+  []
+  (t2/select [(t2/table-name :model/Channel) :id :details] :type "channel/http"))
+
 (mu/defn active-channels
   "The active Channels."
   []

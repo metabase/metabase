@@ -5,6 +5,7 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import { useLocation } from "metabase/router";
 import { Ellipsified, FixedSizeIcon, Flex } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type { IconName } from "metabase-types/api";
 
 import S from "./PillTabNavigation.module.css";
@@ -73,7 +74,8 @@ function isTabSelected(tab: PillTab, pathname: string) {
   const { to, isSelected } = tab;
   return typeof isSelected === "function"
     ? isSelected(pathname)
-    : (isSelected ?? to === pathname);
+    : (isSelected ??
+        (to != null && Urls.stripSlugs(to) === Urls.stripSlugs(pathname)));
 }
 
 export function PillTabNavigation({

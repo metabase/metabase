@@ -43,6 +43,39 @@ describe("suggestedName", () => {
   });
 });
 
+describe("notebookAllowsStep", () => {
+  it("uses the previous visible stage when an empty stage intervenes", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count" }],
+        },
+        {},
+        { limit: 2 },
+      ],
+    });
+    expect(Lib.notebookAllowsStep(query, 2, "filters")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, -1, "aggregation")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, 2, "limit")).toBe(true);
+    expect(Lib.notebookAllowsStep(query, 0, "filters")).toBe(true);
+  });
+
+  it("applies summary restrictions with negative stage indexes", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count" }],
+        },
+        {},
+      ],
+    });
+    expect(Lib.notebookAllowsStep(query, -2, "limit")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, -1, "filters")).toBe(false);
+  });
+});
+
 describe("stageIndexes", () => {
   it("should return stage indexes for a single-stage query", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);

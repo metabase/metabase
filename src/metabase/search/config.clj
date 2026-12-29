@@ -19,6 +19,12 @@
   Under normal situations it shouldn't be rebound, but it's dynamic to make unit testing easier."
   1000)
 
+(defn db-fetch-limit
+  "The rows a search engine fetches: one more than [[*db-max-results*]], so that search can tell a result that fills
+  the cap from one that the cap cut short."
+  []
+  (inc *db-max-results*))
+
 (def ^:const max-filtered-results
   "Number of results to return in an API response"
   1000)
@@ -232,13 +238,11 @@
   [:map-of ::scorer-key number?])
 
 (defn- build-filters [definitions]
-  (into {}
-        (map (fn [[k definition]]
-               [k (merge {:field            (u/->snake_case_en (name k))
-                          :supported-value? (constantly true)}
-                         definition
-                         {:type (keyword "metabase.search.filter" (name (:type definition)))})]))
-        definitions))
+  (u/for-map [[k definition] definitions]
+    [k (merge {:field            (u/->snake_case_en (name k))
+               :supported-value? (constantly true)}
+              definition
+              {:type (keyword "metabase.search.filter" (name (:type definition)))})]))
 
 (def filters
   "Search filters, their value schemas, and SQL representations."
@@ -396,7 +400,6 @@
    :embedding-setup     ; embedding/SDK setup and preview resource selection
    :entity-picker       ; the entity-picker modal (cards, dashboards, collections, …)
    :library             ; the data-studio Library page (EE)
-   :model-migration     ; the migrate-models admin page (EE)
    :search-app          ; the full-page search results app
    :search-bar          ; the global navbar search typeahead
    :type-filter])       ; the search type-filter dropdown's available-models lookup

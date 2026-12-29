@@ -252,53 +252,6 @@ export const getBuildRequirements = (version: string) => {
   return versionRequirements[Number(lastKey)];
 };
 
-export const getNextVersions = (versionString: string): string[] => {
-  if (!isValidVersionString(versionString)) {
-    throw new Error(`Invalid version string: ${versionString}`);
-  }
-
-  if (isPreReleaseVersion(versionString) || isPatchVersion(versionString)) {
-    return [];
-  }
-
-  const editionString = isEnterpriseVersion(versionString) ? "v1." : "v0.";
-
-  // minor releases -> next minor release
-  const [major, minor] = versionString
-    .replace(/(v1|v0)\./, "")
-    .split(".")
-    .map(Number);
-
-  const versionType = getVersionType(versionString);
-
-  if (versionType === "minor") {
-    return [editionString + [major, minor + 1].join(".")];
-  }
-
-  // major releases -> x.1 minor release AND next .0 major release
-  if (versionType === "major") {
-    return [
-      editionString + [major, 1].join("."),
-      editionString + [major + 1, 0].join("."),
-    ];
-  }
-
-  return [];
-};
-
-// our milestones don't have the v prefix or a .0 suffix
-export const getMilestoneName = (version: string) => {
-  const [_prefix, major, minor] = getOSSVersion(version).split(/\.|\-/g);
-
-  return Number(minor) ? `0.${major}.${minor}` : `0.${major}`;
-};
-
-// for auto-setting milestones, we don't ever want to auto-set a patch milestone
-// which we release VERY rarely
-export function ignorePatches(version: string) {
-  return version.split(".").length < 4;
-}
-
 export function isPatchVersion(version: string) {
   // v0.50.20.1
   return getVersionType(version) === "patch";

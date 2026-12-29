@@ -1,7 +1,7 @@
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Stack } from "metabase/ui";
 
 export function MetabotUpsellPage({
@@ -17,7 +17,7 @@ export function MetabotUpsellPage({
   description: string;
   image: string;
 }) {
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
     feature: "ai_controls",

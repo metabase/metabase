@@ -31,6 +31,7 @@
    [metabase.session.test-util :as session.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
+   [metabase.test.data.dataset-definitions :as defs]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.sql :as sql.tx]
    [metabase.test.http-client :as client]
@@ -45,6 +46,24 @@
    (java.util.concurrent CountDownLatch)))
 
 (set! *warn-on-reflection* true)
+
+(def ^:private dataset-name
+  "impersonation-test-data")
+
+;; The tables of `test-data` that these tests read, in a dataset of their own. The tests grant and revoke privileges on
+;; its tables, and a cloud driver shares the static `test-data` among every test run on its instance. On Redshift,
+;; two test runs changing the privileges of the same table at the same time abort one of them (DEV-6946). Not being
+;; static makes this dataset private to the test run.
+(def ^:private impersonation-test-data
+  (tx/transformed-dataset-definition
+   dataset-name
+   defs/test-data
+   (tx/transform-dataset-only-tables "categories" "checkins" "products" "users" "venues")
+   #(update % :options dissoc :static)))
+
+(use-fixtures :each (fn [thunk]
+                      (mt/dataset impersonation-test-data
+                        (thunk))))
 
 (deftest conn-impersonation-test-postgres
   (mt/test-driver :postgres
@@ -115,9 +134,11 @@
               _        (assert-owns-its-secrets driver details source-db)
               database (first (database/create-databases!
                                [(merge (t2.with-temp/with-temp-defaults :model/Database)
-                                       {:engine  driver
-                                        :name    (format "impersonation-%s-%d" (name driver) (u/the-id source-db))
-                                        :details details})]))]
+                                       {:engine   driver
+                                        :name     (format "impersonation-%s-%d" (name driver) (u/the-id source-db))
+                                        :details  details
+                                        ;; some drivers, like Redshift, sync only the tables named for the dataset
+                                        :settings {:database-source-dataset-name (get-in source-db [:settings :database-source-dataset-name])}})]))]
           (sync/sync-database! (:id database) {:scan :schema})
           (database/update-databases! [{:id (u/the-id database) :details (cond-> (driver-test/impersonation-details driver source-db)
                                                                            (driver/database-supports? driver :connection-impersonation-requires-role nil)
@@ -157,8 +178,8 @@
 (deftest conn-impersonation-simple-test
   (mt/test-drivers (mt/normal-drivers-with-feature :connection-impersonation)
     (mt/with-premium-features #{:advanced-permissions}
-      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
-            checkins-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "checkins")
+      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
+            checkins-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "checkins")
             role-a (u/lower-case-en (mt/random-name))
             role-b (u/lower-case-en (mt/random-name))]
         (tx/with-temp-roles! driver/*driver*
@@ -193,7 +214,7 @@
   (testing "a preview's query runs with the role of the person previewed, though an admin started it"
     (mt/test-driver :postgres
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a       (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -226,7 +247,7 @@
   (testing "a connection taken straight from the pool, without do-with-connection-with-options, has the current user's role"
     (mt/test-driver :postgres
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a       (u/lower-case-en (mt/random-name))
               current-role #(-> (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database (mt/id))) ["SELECT current_user AS role"])
                                 first
@@ -247,7 +268,7 @@
   (testing "a support check that reads the Database row, as ClickHouse's version check does, sees it as the running query does, not as it was when the pool was made"
     (mt/test-driver :postgres
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a       (u/lower-case-en (mt/random-name))
               supports?    (mt/original-fn #'driver.u/supports?)
               current-role #(-> (mt/native-query {:query "SELECT current_user AS role"})
@@ -279,7 +300,7 @@
   (testing "a routed user's connections to the destination have the role the router's impersonation policy gives them"
     (mt/test-driver :postgres
       (mt/with-premium-features #{:advanced-permissions :database-routing}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a       (u/lower-case-en (mt/random-name))
               details      (:details (mt/db))]
           (tx/with-temp-roles! driver/*driver* details {role-a {venues-table {}}}
@@ -323,7 +344,7 @@
   (testing "Impersonation works correctly when queries go through the write connection pool"
     (mt/test-drivers (mt/normal-drivers-with-feature :connection-impersonation)
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-name    (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -336,7 +357,7 @@
                                                              :engine             driver/*driver*
                                                              :details            details
                                                              :write_data_details details
-                                                             :settings           {:database-source-dataset-name "test-data"}}])]
+                                                             :settings           {:database-source-dataset-name dataset-name}}])]
                 (try
                   (mt/with-db database
                     (when (driver/database-supports? driver/*driver* :connection-impersonation-requires-role nil)
@@ -376,7 +397,7 @@
                 password      (:password details)
                 readonly-user (u/lower-case-en (mt/random-name))
                 spec          (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
-                venues-table  (sql.tx/qualify-and-quote :postgres "test-data" "venues")
+                venues-table  (sql.tx/qualify-and-quote :postgres dataset-name "venues")
                 role-name     (u/lower-case-en (mt/random-name))]
             (try
               (driver/execute-raw-queries! :postgres spec
@@ -417,8 +438,8 @@
 (deftest conn-impersonation-columns-test
   (mt/test-drivers (mt/normal-drivers-with-feature :test/column-impersonation)
     (mt/with-premium-features #{:advanced-permissions}
-      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
-            products-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "products")
+      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
+            products-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "products")
             role-a (u/lower-case-en (mt/random-name))
             role-b (u/lower-case-en (mt/random-name))]
         (tx/with-temp-roles! driver/*driver*
@@ -454,8 +475,8 @@
 (deftest conn-impersonation-row-level-test
   (mt/test-drivers (mt/normal-drivers-with-feature :test/rls-impersonation)
     (mt/with-premium-features #{:advanced-permissions}
-      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
-            products-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "products")
+      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
+            products-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "products")
             role-a (u/lower-case-en (mt/random-name))
             role-b (u/lower-case-en (mt/random-name))]
         (tx/with-temp-roles! driver/*driver*
@@ -489,8 +510,8 @@
 (deftest conn-impersonation-column-and-row-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:test/rls-impersonation :test/column-impersonation]})
     (mt/with-premium-features #{:advanced-permissions}
-      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
-            products-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "products")
+      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
+            products-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "products")
             role-a (u/lower-case-en (mt/random-name))
             role-b (u/lower-case-en (mt/random-name))]
         (tx/with-temp-roles! driver/*driver*
@@ -534,7 +555,7 @@
 (deftest conn-impersonation-sqlserver-test
   (mt/test-driver :sqlserver
     (mt/with-premium-features #{:advanced-permissions}
-      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
             role-a (u/lower-case-en (mt/random-name))
             ;; todo: this relies on the impersonation user being the login credential. This is not necessarily true
             ;; on sqlserver. see #60672
@@ -550,7 +571,7 @@
               (let [[database] (database/create-databases! [{:name     (mt/random-name)
                                                              :engine   driver/*driver*
                                                              :details  details
-                                                             :settings {:database-source-dataset-name "test-data"}}])]
+                                                             :settings {:database-source-dataset-name dataset-name}}])]
                 (try
                   (mt/with-db database
                     (sync/sync-database! (:id database) {:scan :schema})
@@ -568,7 +589,7 @@
               (let [[database] (database/create-databases! [{:name     (mt/random-name)
                                                              :engine   driver/*driver*
                                                              :details  (merge details {:role impersonation-user})
-                                                             :settings {:database-source-dataset-name "test-data"}}])]
+                                                             :settings {:database-source-dataset-name dataset-name}}])]
                 (try
                   (mt/with-db database
                     (sync/sync-database! (:id database) {:scan :schema})
@@ -880,7 +901,7 @@
     (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc
                                                :+features [:connection-impersonation]})
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -906,8 +927,8 @@
     (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc
                                                :+features [:connection-impersonation]})
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
-              checkins-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "checkins")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
+              checkins-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "checkins")
               role-a (u/lower-case-en (mt/random-name))
               role-b (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
@@ -943,8 +964,8 @@
 (deftest impersonated-throws-without-token-test
   (mt/test-drivers (mt/normal-drivers-with-feature :connection-impersonation)
     (mt/with-premium-features #{:advanced-permissions}
-      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
-            checkins-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "checkins")
+      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
+            checkins-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "checkins")
             role-a (u/lower-case-en (mt/random-name))
             role-b (u/lower-case-en (mt/random-name))]
         (tx/with-temp-roles! driver/*driver*
@@ -982,7 +1003,7 @@
   (testing "can use impersonation on clickhouse with role containing a double hyphen (#57016)"
     (mt/test-driver :clickhouse
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a "role--with--double--hyphens"]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -1005,7 +1026,7 @@
   (testing "Impersonated native queries with multiple or non-select statements are rejected under impersonation"
     (mt/test-drivers (mt/normal-drivers-with-feature :connection-impersonation)
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -1070,7 +1091,7 @@
   (testing "Admin users are also validated on impersonated databases"
     (mt/test-drivers (mt/normal-drivers-with-feature :connection-impersonation)
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -1109,7 +1130,7 @@
   (testing "Impersonated custom actions with multiple statements are rejected"
     (mt/test-drivers (mt/normal-driver-select {:+features [:connection-impersonation :actions/custom]})
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -1152,7 +1173,7 @@
   (testing "An impersonated custom action whose role lacks write grants surfaces the DB permission error and leaves the row unchanged"
     (mt/test-drivers (mt/normal-driver-select {:+features [:connection-impersonation :actions/custom]})
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -1192,7 +1213,7 @@
   (mt/test-drivers (mt/normal-driver-select {:+parent :postgres
                                              :+features [:connection-impersonation]})
     (mt/with-premium-features #{:advanced-permissions}
-      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+      (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
             role-a (u/lower-case-en (mt/random-name))]
         (tx/with-temp-roles! driver/*driver*
           (driver-test/impersonation-granting-details driver/*driver* (mt/db))
@@ -1269,7 +1290,7 @@
     (mt/test-drivers (mt/normal-driver-select {:+parent :postgres
                                                :+features [:connection-impersonation]})
       (mt/with-premium-features #{:advanced-permissions}
-        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* dataset-name "venues")
               role-a       (u/lower-case-en (mt/random-name))]
           (tx/with-temp-roles! driver/*driver*
             (driver-test/impersonation-granting-details driver/*driver* (mt/db))

@@ -4,7 +4,8 @@ import { Octokit } from "@octokit/rest";
 import { $ } from "zx";
 
 import { getOpenBackportPrs } from "./github";
-import { issueNumberRegex } from "./linked-issues";
+
+const issueNumberRegex = /\(#(\d+)\)/g;
 
 type CommitInfo = {
   versions: string[];

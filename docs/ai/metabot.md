@@ -114,6 +114,14 @@ You can ask Metabot to generate or edit code in the SQL editor, without using th
 
 You can also edit existing SQL. Place your cursor in the query, press **Cmd/Ctrl+Shift+I**, and describe the change you want to make (like "add a filter for orders from this year"). Metabase will suggest edits that you can accept or reject.
 
+### Metabot can reuse your SQL snippets
+
+When you use inline SQL editing or click **Have Metabot fix it**, Metabot can look up your [snippets](../questions/native-editor/snippets.md) and reference them in the query, like `{% raw %}{{snippet: active customers}}{% endraw %}`. Save your team's definitions as snippets, so that Metabot can reuse the definitions instead of guessing.
+
+To have Metabot use a specific snippet, mention the snippet by name in your prompt. Metabot can only use snippets that you have [permission](../permissions/snippets.md) to view.
+
+In the [chat sidebar](#the-metabot-chat-sidebar), Metabot can't look up snippets.
+
 ## Generate formulas in the summarize sidebar
 
 When you summarize or group in the [summarize sidebar](../questions/query-builder/summarizing-and-grouping.md), you can describe the formula you want, and Metabot will write it:

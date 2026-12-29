@@ -7,6 +7,7 @@ import {
   setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
+  setupCardQueryErrorEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
@@ -337,6 +338,21 @@ describe("embedding_sdk_first_component_performance", () => {
         setupQuestionEndpoints({
           cardQueryResponse: createMockDataset({ error: "The query failed" }),
         });
+
+        renderSdkComponent(<StaticQuestion questionId={TEST_CARD.id} />);
+
+        expect(await waitForSinglePerformanceEvent()).toMatchObject({
+          result: "failure",
+          error: "query",
+        });
+      });
+    });
+
+    describe("when the query request fails on the server", () => {
+      it("sends a failure event with error `query`", async () => {
+        // Registered first, so it answers the card query instead of the dataset
+        setupCardQueryErrorEndpoint(TEST_CARD, { error: "The query failed" });
+        setupQuestionEndpoints();
 
         renderSdkComponent(<StaticQuestion questionId={TEST_CARD.id} />);
 

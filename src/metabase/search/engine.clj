@@ -6,7 +6,9 @@
    [metabase.search.hierarchy :as search.hierarchy]
    [metabase.search.settings :as settings]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]))
 
 (def ^:private default-engine-precedence
   "The engines to use as the default, in decreasing order of preference.
@@ -39,6 +41,9 @@
 
 (defmulti results
   "Return a reducible of the search result matching a given query.
+
+  An engine that applies its own row limit before filtering, so that search cannot see how many rows the limit cut,
+  marks the result with `::truncated?` in its metadata when it reached that limit.
 
   When the engine has no index that can serve the query, it throws an ex-info with `:search/index-not-found? true`
   in its ex-data. Callers check it with `metabase.search.core/index-not-found?`."
@@ -217,11 +222,26 @@
         engine-name (if (str/blank? stripped) raw stripped)]
     (keyword "search.engine" (get legacy-engine-names engine-name engine-name))))
 
+(defn- unconfigured-default-engine
+  "The engine that would serve search with no engine configured, or appdb when none is registered yet."
+  []
+  (or (first (filter supported-engine? (filter known-engine? default-engine-precedence)))
+      :search.engine/appdb))
+
 (defn warn-in-place-configured!
-  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling."
+  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling, with how to stop using
+  it. The value can come from `MB_SEARCH_ENGINE`, or from an app DB row stored before the setting became read-only,
+  which nothing can now change, but which the environment variable overrides.
+  When both say in-place, unsetting the variable would leave the stored row in effect, so the advice is the app DB's."
   []
   (when (= :search.engine/in-place (some-> (settings/configured-search-engine) canonical-engine))
-    (log/warn (str in-place-deprecation " Unset MB_SEARCH_ENGINE to use the default engine."))))
+    (log/warn (str in-place-deprecation
+                   (if (and (= :env (settings/configured-search-engine-source))
+                            (not= :search.engine/in-place (some-> (settings/stored-search-engine) canonical-engine)))
+                     " Unset MB_SEARCH_ENGINE to use the default engine."
+                     (str " It is configured in the app database, where it can no longer be changed. Set"
+                          " MB_SEARCH_ENGINE to " (name (unconfigured-default-engine)) ", which overrides it,"
+                          " to use the default engine."))))))
 
 (defn- validated-engine
   "Coerce a configured engine name to a known engine keyword.
@@ -238,16 +258,22 @@
   ;; [[default-engine]], so reading it here would recurse.
   (validated-engine (settings/configured-search-engine)))
 
+(mr/def ::engine
+  "A search.engine keyword, as [[canonical-engine]] returns it. Registration is checked separately."
+  [:qualified-keyword {:namespace :search.engine}])
+
+(mu/defn- supported-engines* :- [:sequential ::engine]
+  "The supported engines in preference order, starting with `configured` if supported."
+  [configured :- [:maybe ::engine]]
+  ;; Settings can be read before metabase.search.init registers the engine implementations.
+  (let [candidates (cond->> default-engine-precedence
+                     configured (cons configured))]
+    (filter supported-engine? (filter known-engine? (distinct candidates)))))
+
 (defn supported-engines
-  "List the search engines that are supported, in order of usage preference.
-   The configured engine comes first, if it is supported."
+  "List the supported engines in preference order, starting with the configured engine if supported."
   []
-  (let [configured        (configured-engine)
-        potential-engines (cond->> default-engine-precedence
-                            configured (cons configured))]
-    ;; Drop engines that are not yet registered: the search-engine setting can be read before
-    ;; metabase.search.init loads the engine implementations, and supported-engine? throws on unknown engines.
-    (distinct (filter supported-engine? (filter known-engine? potential-engines)))))
+  (supported-engines* (configured-engine)))
 
 (defn additional-engines
   "The supported engines force-enabled by [[settings/additional-search-engines]]."
@@ -265,17 +291,32 @@
   (fn [search-engine _terms] search-engine)
   :hierarchy #'search.hierarchy/hierarchy)
 
-(defn default-engine
-  "The engine that serves requests with no explicit engine argument.
-  The configured override when supported, otherwise the first supported engine in the precedence."
-  []
-  (let [configured (configured-engine)
-        default    (first (supported-engines))]
+(mu/defn- default-engine* :- [:maybe ::engine]
+  "The configured engine when supported, otherwise the first supported engine in the precedence."
+  [configured :- [:maybe ::engine]]
+  (let [default (first (supported-engines* configured))]
     (when (and configured (not= configured default))
       (warn-once! [:unsupported configured]
                   (format "Configured search engine %s is not supported on this instance, using %s instead"
                           configured default)))
     default))
+
+(defn default-engine
+  "The engine that serves requests with no explicit engine argument.
+  The configured override when supported, otherwise the first supported engine in the precedence."
+  []
+  (default-engine* (configured-engine)))
+
+(defn default-selection
+  "The default engine, from one read of the setting.
+  Returns `:default`, and `:mismatch?`, which is true when the setting names an unknown or unsupported engine."
+  []
+  (let [raw        (settings/configured-search-engine)
+        configured (validated-engine raw)
+        default    (default-engine* configured)]
+    {:default   default
+     :mismatch? (and (some? raw)
+                     (or (nil? configured) (not= configured default)))}))
 
 (defn log-resolution!
   "Log the engine that serves search."
@@ -285,14 +326,16 @@
 (defn active-engines
   "The engines for which we maintain an index, default engine first.
   The default engine and any [[settings/additional-search-engines]], plus their supported [[dependencies]].
-  Excludes :search.engine/in-place, which does not use an index."
-  []
-  (if-let [default (default-engine)]
-    (->> (concat [default] (additional-engines))
-         (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
-         distinct
-         (remove #{:search.engine/in-place}))
-    []))
+  Excludes :search.engine/in-place, which does not use an index.
+  Pass `default` to stay consistent with an earlier read of [[default-engine]]. When it is nil, there are none."
+  ([] (active-engines (default-engine)))
+  ([default]
+   (if default
+     (->> (concat [default] (additional-engines))
+          (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
+          distinct
+          (remove #{:search.engine/in-place}))
+     [])))
 
 (defn writing-engines
   "The active engines whose indexes a write in this thread's remote sync worktree updates.
@@ -304,15 +347,19 @@
 
 (defn engine-status
   "Whether the engine can serve queries, and if not, why: :ok, :unknown, :unsupported, or :inactive.
-  In-place needs no index, so it serves whenever supported; other engines must be in [[active-engines]].
+  In-place needs no index, so it serves whenever supported.
+  Other engines must be in `active`, which defaults to [[active-engines]].
+  Pass a snapshot to judge several engines against the same one.
   Membership is exact: callers must resolve engine aliases before asking."
-  [engine]
-  (cond
-    (not (known-engine? engine))            :unknown
-    (not (supported-engine? engine))        :unsupported
-    (or (= engine :search.engine/in-place)
-        (contains? (set (active-engines)) engine)) :ok
-    :else                                   :inactive))
+  ([engine] (engine-status engine nil))
+  ([engine active]
+   ;; Read `active` last: probing for it can hit the app DB, and these cases do not need it.
+   (cond
+     (not (known-engine? engine))                          :unknown
+     (not (supported-engine? engine))                      :unsupported
+     (= engine :search.engine/in-place)                    :ok
+     (contains? (set (or active (active-engines))) engine) :ok
+     :else                                                 :inactive)))
 
 (defn fallback-engine
   "The engine to mix results with and fall back to when `engine` cannot serve alone.

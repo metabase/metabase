@@ -49,7 +49,7 @@ When configured, writable connection will be used for:
 
 - [Transforms](../data-modeling/transforms/transforms-overview.md)
 - [CSV uploads](../databases/uploads.md)
-- [Editable tables](../data-modeling/editable-tables.md)
+- [Editable tables](./editable-tables.md)
 - [Actions](../data-modeling/data-actions.md)
 - [Model persistence](../data-modeling/models/model-persistence.md)
 
@@ -57,6 +57,6 @@ Your writable connection will need to have the privileges required for these ope
 
 ## Limitations
 
-- Writable connection can't be used with [database routing](../permissions/database-routing.md).
+- Writable connection can't be used with [database routing](./database-routing.md).
 
 - Writable connection must use the same database engine as the primary connection - so for example, if the primary connection is to a PostgreSQL database, the writable connection must be to a PostgreSQL database as well.

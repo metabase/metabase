@@ -87,11 +87,11 @@ type SdkQuestionEntityPublicProps =
 }
 ```
 
-| Name          | Type                                                                                     | Description                                                        |
-| :------------ | :--------------------------------------------------------------------------------------- | :----------------------------------------------------------------- |
-| `card?`       | `never`                                                                                  | -                                                                  |
-| `query`       | [`MetabaseQueryObject`](/docs/latest/embedding/sdk/api/MetabaseQueryObject.md) \| `null` | A table-backed ad hoc query created with `useMetabaseQueryObject`. |
-| `questionId?` | `never`                                                                                  | -                                                                  |
-| `token?`      | `never`                                                                                  | -                                                                  |
+| Name          | Type                                                                                     | Description                                                                                                                                  |
+| :------------ | :--------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| `card?`       | `never`                                                                                  | -                                                                                                                                            |
+| `query`       | [`MetabaseQueryObject`](/docs/latest/embedding/sdk/api/MetabaseQueryObject.md) \| `null` | A query of a data app's question, created with `useMetabaseQueryObject` from a `defineQuery` definition. Only data apps create such queries. |
+| `questionId?` | `never`                                                                                  | -                                                                                                                                            |
+| `token?`      | `never`                                                                                  | -                                                                                                                                            |
 
 <!-- [<endsnippet type-declaration>] -->

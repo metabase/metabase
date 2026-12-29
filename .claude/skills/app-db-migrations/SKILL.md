@@ -1,6 +1,6 @@
 ---
 name: app-db-migrations
-description: Add, test, run and roll back application-database (Liquibase) migrations. Use when adding a changeset, changing a table or column in the Metabase app DB, writing a custom (Clojure) migration, or rolling migrations back in development.
+description: Add, rewrite, test, run and roll back application-database (Liquibase) migrations. Use when adding a changeset, rewriting a shipped one, changing a table or column in the Metabase app DB, writing a custom (Clojure) migration, or rolling migrations back in development.
 ---
 
 # Application DB migrations
@@ -44,7 +44,8 @@ Liquibase identifies a changeset by file path, id and author, so the upgraded cu
 run. A few rules follow from the same changeset meeting different histories:
 
 - **The file must be byte-identical on every branch.** Liquibase checksums ran changesets, and a different body on
-  another branch fails checksum validation when a customer upgrades onto it. Fix a mistake with a new changeset.
+  another branch fails checksum validation when a customer upgrades onto it. Fix a mistake with a new changeset, or
+  [rewrite the shipped one](#rewriting-a-shipped-changeset) on every branch that has it.
 - **Ship it on every branch from the oldest target up to master.** A customer can upgrade from any patch of an older
   major to any later one.
 - **Use only schema that exists in the oldest major it targets.**
@@ -93,8 +94,46 @@ Rules the lint enforces (and reviewers expect):
   tracking.
 - No `deleteCascade` on an `addColumn` constraint (add the foreign key with `addForeignKeyConstraint` instead).
 - Migrations must work on H2, PostgreSQL and MySQL/MariaDB; anything database-specific gets a `dbms:` filter.
-- **Shipped changesets are immutable.** Fix a mistake with a new changeset; never edit or delete one that a release
-  contains. `runOnChange: true` changesets (views) are the one exception and may be edited in place.
+- **Ideally, shipped changesets are never edited.** Fix a mistake with a new changeset, and never delete one that a
+  release contains. `runOnChange: true` changesets (views) may be edited in place. When the shipped body itself must not
+  run again, rewrite it as described in [Rewriting a shipped changeset](#rewriting-a-shipped-changeset).
+
+## Rewriting a shipped changeset
+
+Rewrite a shipped changeset only when running its body is itself the problem, e.g. it copies a large table and makes the
+upgrade take hours. A new changeset cannot fix that, because the old one still runs before it. Instances that already
+ran the old body never run the new one, so both bodies must leave the same schema and data. If the result must change,
+add a new changeset instead.
+
+1. Edit the body in place. Keep the file, `id` and `author`, which identify the changeset.
+2. Add `validCheckSum: ANY` to it, so that instances that ran the old body pass checksum validation when they upgrade.
+3. Give it an explicit `rollback` if the new change type has no auto-rollback. The rollback must also undo the old body.
+4. In a new file, add a changeset that does nothing on upgrade and clears the checksums of the rewritten ones on rollback:
+
+```yaml
+databaseChangeLog:
+  - changeSet:
+      id: rk5w2n
+      author: yourgithubhandle
+      comment: Allow rollback to builds from before <changesets> were rewritten
+      changes:
+        - empty: {}
+      rollback:
+        - sql:
+            sql: UPDATE DATABASECHANGELOG SET MD5SUM = NULL WHERE ID IN ('ge00l6', 'l3sz1n', 'ks9hno')
+```
+
+Step 4 is needed because `validCheckSum: ANY` is only in the new changelog. An older build has the old body without it,
+so it refuses to start on a database that recorded the new checksum (`Validation Failed: N changesets check sum`).
+Liquibase accepts a null checksum and records its own. The checksums are cleared only by a rollback: an older build
+started without one on a database that ran the new body still fails.
+
+Use a new changeset for each rewrite, and don't extend the `ID IN` list of one that shipped. Test that the upgrade keeps
+the recorded checksums and that a rollback clears only the rewritten ones, as `worktree-foreign-key-checksums-rollback-test`
+does. In CI, the `migrations-*` jobs of `cross-branch-migrations.yml` migrate with the PR, roll back, and start the base
+branch on the same database; they fail when step 4 is missing. Backport the rewritten file and the new file together.
+
+Examples: `2026/20261223_worktree_foreign_key_checksums.yaml` and `2026/20261212_collapsed_v66_checksums.yaml`.
 
 ## Retiring a shipped changeset
 
@@ -139,11 +178,19 @@ seed data, runs your changeset(s) when you call `migrate!`, and you assert on th
 ```
 
 See the macro's docstring for asserting on the rollback too. Run them on H2 and Postgres, and add MySQL when the
-change touches DDL or JSON columns. On H2, in a fresh JVM:
+change touches DDL or JSON columns.
+
+`test-migrations` creates an empty database for each driver in `--drivers`, or only H2 without it. It ignores the app
+DB that `--app-db` or `MB_DB_*` selects, so a run with `--app-db=postgres` alone still tests the migration on H2.
 
 ```sh
-MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
+./bin/test-agent :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
+./bin/mage start-db postgres latest
+MB_POSTGRESQL_TEST_PORT=5433 MB_POSTGRESQL_TEST_USER=metabase MB_POSTGRESQL_TEST_PASSWORD=password \
+  ./bin/test-agent --drivers=postgres :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
 ```
+
+For MySQL, run `./bin/mage start-db mysql latest`, then use `MB_MYSQL_TEST_PORT=3309` and `--drivers=mysql`.
 
 ## The app DB snapshot
 
@@ -157,12 +204,13 @@ response from the CDN, is logged as an error, and tests that need that file migr
 A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
 installation can apply it late. Fix the changeset, not the snapshot.
 
-To add a version, choose the last changeset to include. It must have a `vNN.` id. Create
+To add a version, choose the last cross-DB changeset to include (no `dbms:` restriction; version-less ids are
+supported for the first version-less major and carry `databasechangelog_version` rows). Create
 `test_resources/app_db_snapshots/<version>/meta.edn` with that id and the date of that changeset, for example:
 
 ```edn
-{:through-changeset-id "v67.2027-01-15T00:00:00"
- :executed-at          "2027-01-15T00:00:00Z"}
+{:through-changeset-id "ks9hno"
+ :executed-at          "2026-11-28T00:00:00Z"}
 ```
 
 `:executed-at` is the `dateexecuted` of every changelog row in the snapshot. The workflow never changes it, so

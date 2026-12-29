@@ -85,4 +85,4 @@ You can also pin, bookmark, or move a Research to the trash from the same menu.
 
 Research stores the results of its charts, so a viewer sees stored results rather than running the queries themselves. Metabase still applies data permissions when someone views a Research. A viewer without access to the underlying data source can't see those results, and a viewer with row-level security sees only the rows they're allowed to.
 
-You can't use metrics from a database with [database routing](../permissions/database-routing.md) enabled, because Research stores results and routing can't resolve them at read time.
+You can't use metrics from a database with [database routing](../databases/database-routing.md) enabled, because Research stores results and routing can't resolve them at read time.

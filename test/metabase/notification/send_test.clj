@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
@@ -304,6 +305,28 @@
                   (is (not (str/includes? (pr-str [(ex-data e) (ex-data (ex-cause e))]) "@"))))
                 (testing "the exception message names the channel once"
                   (is (re-matches #"Failed to deliver to channel/metabase-test \d+" (ex-message e))))))))))))
+
+(deftest channel-send-failure-is-logged-before-its-metric-test
+  (testing "a failing channel send logs its own error even when counting the failure throws"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
+        (notification.tu/with-card-notification
+          [n {:handlers [{:channel_type notification.tu/test-channel-type
+                          :channel_id   (:id chn)
+                          :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}]
+          (let [inc! (mt/original-fn #'analytics/inc!)]
+            (mt/with-dynamic-fn-redefs [notification.send/should-skip-retry? (constantly true)
+                                        analytics/inc!                       (fn [metric & args]
+                                                                               (if (= metric :metabase-notification/channel-send-error)
+                                                                                 (throw (ex-info "error when updating metric" {}))
+                                                                                 (apply inc! metric args)))]
+              (with-redefs [channel/render-notification (constantly [{:message "stub"}])
+                            channel/send!               (fn [& _] (throw (ex-info "the channel refused" {})))]
+                (mt/with-log-messages-for-level [messages [metabase.notification.send :warn]]
+                  (try (notification/send-notification! n :notification/sync? true)
+                       (catch clojure.lang.ExceptionInfo _))
+                  (is (some #{"Failed to send: the channel refused"}
+                            (map :message (messages)))))))))))))
 
 (deftest notification-send-failure-without-message-test
   (testing "an exception without a message is named by its class, not by its ex-data (GDGT-3144)"

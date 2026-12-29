@@ -357,6 +357,20 @@
   ;; ee version becomes available
   false)
 
+(defenterprise impersonation-enabled-for-db?
+  "Whether any group has a connection impersonation policy on the Database `db-or-id`. On such a Database, the native
+  SQL of every user who is not an admin must be one statement of the type the query needs. Always false in OSS."
+  metabase-enterprise.impersonation.util
+  [_db-or-id]
+  false)
+
+(defenterprise enforced-impersonations-for-groups
+  "Those of `impersonations`, ConnectionImpersonations of the groups with `group-ids`, that are enforced for a user in
+  exactly those groups, who is not an admin. Empty on OSS instances."
+  metabase-enterprise.impersonation.util
+  [_impersonations _group-ids]
+  #{})
+
 (defenterprise sandboxed-user-for-db?
   "Returns a boolean if the current user has any enforced sandbox for the given database. In OSS this is always false.
   Will throw an error if [[api/*current-user-id*]] is not bound."

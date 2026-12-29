@@ -15,6 +15,7 @@
    [metabase.query-processor.debug :as qp.debug]
    [metabase.query-processor.execute :as qp.execute]
    [metabase.query-processor.middleware.catch-exceptions :as qp.catch-exceptions]
+   [metabase.query-processor.middleware.count-successes :as qp.count-successes]
    [metabase.query-processor.middleware.enterprise :as qp.middleware.enterprise]
    [metabase.query-processor.middleware.process-userland-query :as qp.process-userland-query]
    [metabase.query-processor.middleware.reject-sensitive-field-refs :as qp.reject-sensitive-field-refs]
@@ -44,6 +45,7 @@
   ;; ↓↓↓ POST-PROCESSING ↓↓↓ happens from TOP TO BOTTOM
   [#'qp.reject-sensitive-field-refs/reject-sensitive-field-refs
    #'qp.middleware.enterprise/handle-audit-app-internal-queries-middleware
+   #'qp.count-successes/count-successes
    #'qp.process-userland-query/process-userland-query-middleware
    ;; userland queries only: catch Exceptions and return a special error response
    #'qp.catch-exceptions/catch-exceptions])

@@ -156,6 +156,47 @@
                                                                     :source-table (mt/id :orders)}
                                                                    stage)]}})))))))))))
 
+;; not ^:parallel: changes the shared venues table
+(deftest visualize-query-refuses-model-over-inactive-table-test
+  (mt/with-temp [:model/Card {model-id :id} {:type          :model
+                                             :dataset_query (let [mp (mt/metadata-provider)]
+                                                              (lib/query mp (lib.metadata/table mp (mt/id :venues))))}]
+    (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (= (str "A table that this query reads is no longer active, so the query cannot run.\n"
+                    "Tell the user why the query cannot run. "
+                    "Do not retry with another query on the same data. "
+                    "If the query joins other data, a query without it may still run.")
+               (error-text (call! "visualize_query" (str (random-uuid))
+                                  {:query {:lib/type "mbql/query"
+                                           :stages   [{:lib/type "mbql.stage/mbql", :source-card model-id}]}}))))))))
+
+;; not ^:parallel: changes the shared data permissions
+(deftest visualize-query-refuses-handle-that-lost-access-test
+  (mt/with-premium-features #{}
+    (mt/with-model-cleanup [:model/McpQueryHandle]
+      (let [sid     (str (random-uuid))
+            uid     (mt/user->id :rasta)
+            handles (mt/with-current-user uid
+                      {"MBQL 5"      (mint-mbql-handle! sid uid)
+                       "legacy MBQL" (v2.queries/mint-query-handle!
+                                      sid uid
+                                      (u/encode-base64
+                                       (json/encode {:type     "query"
+                                                     :database (mt/id)
+                                                     :query    {:source-table (mt/id :orders)}})))})]
+        (testing "the handles are accepted while the user can run their queries"
+          (mt/with-current-user uid
+            (doseq [[shape handle] handles]
+              (testing shape
+                (is (= handle (:query_handle (payload (call! "visualize_query" sid {:query_handle handle})))))))))
+        (mt/with-no-data-perms-for-all-users!
+          (mt/with-current-user uid
+            (doseq [[shape handle] handles]
+              (testing shape
+                (is (str/includes? (error-text (call! "visualize_query" sid {:query_handle handle}))
+                                   "Tell the user that they need access to that data."))))))))))
+
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest visualize-query-rejects-display-test
   ;; `display` was accepted, enum-validated and echoed, but no renderer ever read it, and

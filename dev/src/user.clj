@@ -68,10 +68,23 @@
 
       :else nil)))
 
+(defn- environ-key
+  "The keyword environ uses for the environment variable or system property `s`: `:mb-db-type` for both
+  `MB_DB_TYPE` and `mb.db.type`."
+  [s]
+  (-> s str/lower-case (str/replace #"[._]" "-") keyword))
+
+(defn- system-property-keys
+  "Environ keys of the JVM system properties."
+  []
+  (into #{} (map environ-key) (.stringPropertyNames (System/getProperties))))
+
 (defn- load-mise-local!
   "Parse mise.local.toml and merge its [env] values into environ's map.
   This must run before metabase.config.core loads, which it does since that namespace
   is loaded lazily via dev/start!.
+
+  A key set by a JVM system property (`-D`) keeps that value.
 
   Mirrors mage.bot.env/read-mise-local-toml's tolerance: keys may contain word
   chars, hyphens, or dots, and values may be basic strings (with escapes),
@@ -89,13 +102,10 @@
                                     (when-let [[_ k raw-v]
                                                (re-matches #"\s*([\w.\-]+)\s*=\s*(.*?)\s*" line)]
                                       (when-let [v (parse-toml-value raw-v)]
-                                        (let [kw (-> k
-                                                     str/lower-case
-                                                     (str/replace "_" "-")
-                                                     keyword)]
-                                          [kw v])))))
+                                        [(environ-key k) v]))))
                             (into {}))]
-          (alter-var-root #'environ.core/env merge env-vars))))))
+          (alter-var-root #'environ.core/env merge
+                          (apply dissoc env-vars (system-property-keys))))))))
 
 (load-mise-local!)
 

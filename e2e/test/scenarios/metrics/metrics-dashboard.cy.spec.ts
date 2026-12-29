@@ -224,9 +224,7 @@ describe("scenarios > metrics > dashboard", () => {
       cy.findByText("4,939").should("be.visible");
       cy.findByText(ORDERS_SCALAR_METRIC.name).click();
     });
-    cy.findByTestId("qb-filters-panel")
-      .findByText("Product → Category is Gadget")
-      .should("be.visible");
+    H.filterPill("Product → Category is Gadget").should("be.visible");
     cy.findByTestId("scalar-container")
       .findByText("4,939")
       .should("be.visible");

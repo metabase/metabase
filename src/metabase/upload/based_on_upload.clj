@@ -1,7 +1,7 @@
 (ns metabase.upload.based-on-upload
-  "Which models are based on an uploaded table the user can upload to, and what the user may upload to a table. This
-  namespace does not require `metabase.queries.core`, which `metabase.upload.impl` does, so that the queries module can
-  list the models that are based on an upload."
+  "Which models and questions are based on an uploaded table the user can upload to, and what the user may upload to a
+  table. This namespace does not require `metabase.queries.core`, which `metabase.upload.impl` does, so that the queries
+  module can list the cards that are based on an upload."
   (:require
    [clojure.string :as str]
    [metabase.driver.util :as driver.u]
@@ -52,8 +52,19 @@
        (not-any? (fn [stage-idx]
                    (lib/joins query stage-idx)))))
 
+(defn- unsummarized-single-stage?
+  "Whether `query` has one stage, with no aggregations and no breakouts."
+  [query]
+  (and (= 1 (lib/stage-count query))
+       (empty? (lib/aggregations query))
+       (empty? (lib/breakouts query))))
+
+(def uploadable-card-types
+  "The Card types that can be based on an upload."
+  #{:model :question})
+
 (defn only-table-id
-  "For models that depend on only one table, return its id, otherwise return nil. Doesn't support native queries."
+  "For cards that depend on only one table, return its id, otherwise return nil. Doesn't support native queries."
   [{query :dataset_query, :as model}]
   ; dataset_query can be empty in tests
   (when-let [query (not-empty query)]
@@ -87,7 +98,7 @@
               (map :id)))))
 
 (mr/def ::based-on-upload-input
-  "The columns of a model Card that decide its `:based_on_upload`."
+  "The columns of a model or question Card that decide its `:based_on_upload`."
   [:map {:closed true}
    [:id            ms/PositiveInt]
    ;; query_type and dataset_query can be null in tests, so we make them nullable here.
@@ -99,12 +110,13 @@
    [:is_upload {:optional true} [:maybe :boolean]]])
 
 (def based-on-upload-input-keys
-  "The keys of a model that [[models-based-on-upload]] reads."
+  "The keys of a card that [[cards-based-on-upload]] reads."
   [:id :dataset_query :query_type :table_id :is_upload])
 
-(mu/defn models-based-on-upload
-  "The `:based_on_upload` table id of each of `models` that has one, keyed by model id. Assumes each item of `models`
-  represents a model."
+(mu/defn cards-based-on-upload
+  "The `:based_on_upload` table id of each of `models` that has one, keyed by card id: the uploaded table that the card
+  reads with one stage, no joins, no aggregations and no breakouts, when the user can upload to it. Assumes each item
+  of `models` represents a model or a question."
   [models :- [:sequential ::based-on-upload-input]]
   (let [table-ids             (->> models
                                    ;; as an optimization when listing collection items (GET /api/collection/items),
@@ -116,9 +128,10 @@
         has-uploadable-table? (comp (uploadable-table-ids table-ids) :table_id)]
     (into {}
           (keep (fn [model]
-                  ;; NOTE: It is important that this logic is kept in sync with `invalidate-cached-models!`
-                  ;; If not, it will mean that the user could modify the table via a given model's page without seeing it update.
+                  ;; NOTE: `invalidate-cached-cards!` must refresh every unarchived card that this marks.
+                  ;; If not, it will mean that the user could modify the table via a given card's page without seeing it update.
                   (when-let [table-id (when (has-uploadable-table? model)
                                         (only-table-id model))]
-                    [(:id model) table-id])))
+                    (when (unsummarized-single-stage? (:dataset_query model))
+                      [(:id model) table-id]))))
           models)))

@@ -23,7 +23,7 @@
     "dotenv": "^16.6.1",
     "esbuild": "^0.28.1",
     "node-fetch": "^3.3.2",
-    "semver": "^7.8.0",
+    "semver": "^7.8.6",
     "typescript": "^5.9.3",
     "zx": "^8.8.5"
   },

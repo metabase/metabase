@@ -4286,50 +4286,53 @@
                                                 :status_changed_at [:now]}))
 
 (deftest ^:parallel drop-empty-library-dashboards-test
-  (testing "pj1awi through pj1awj: empty Dashboards section is dropped with its permissions"
-    (doseq [[label remote-sync-type status expected] [["read-write instance marks pushed row deleted" "read-write" "synced" "delete"]
-                                                      ["read-write instance drops never-pushed row" "read-write" "create" nil]
-                                                      ["read-only instance drops row" "read-only" "synced" nil]
-                                                      ["instance without remote-sync type drops row" nil "synced" nil]]]
-      (testing label
+  (impl/with-reusable-migration-start! "pj1awi"
+    (testing "pj1awi through pj1awj: empty Dashboards section is dropped with its permissions"
+      (doseq [[label remote-sync-type status expected]
+              [["read-write instance marks pushed row deleted" "read-write" "synced" "delete"]
+               ["read-write instance drops never-pushed row" "read-write" "create" nil]
+               ["read-only instance drops row" "read-only" "synced" nil]
+               ["instance without remote-sync type drops row" nil "synced" nil]]]
+        (testing label
+          (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
+            (when remote-sync-type
+              (t2/insert! :setting {:key "remote-sync-type" :value remote-sync-type}))
+            (let [id        (insert-legacy-library-dashboards! {:is_remote_synced true})
+                  library   (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
+                  group-id  (t2/insert-returning-pk! :permissions_group {:name      (mt/random-name)
+                                                                         :entity_id (u/generate-nano-id)})
+                  own-rso   (insert-legacy-collection-rso! id status)
+                  other-rso (insert-legacy-collection-rso! library "synced")]
+              (t2/insert! :permissions {:group_id      group-id
+                                        :object        (format "/collection/%d/" id)
+                                        :perm_type     "perms/collection-access"
+                                        :perm_value    "read-and-write"
+                                        :collection_id id})
+              (migrate!)
+              (is (not (t2/exists? :collection :id id)))
+              (is (not (t2/exists? :permissions :collection_id id)))
+              (is (= expected (t2/select-one-fn :status :remote_sync_object :id own-rso)))
+              (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id other-rso))))))))
+    (doseq [label ["dashboard" "sub-collection"]]
+      (testing (str "pj1awi through pj1awj: Dashboards section holding " label " is kept with its remote-sync row")
         (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
-          (when remote-sync-type
-            (t2/insert! :setting {:key "remote-sync-type" :value remote-sync-type}))
-          (let [id        (insert-legacy-library-dashboards! {:is_remote_synced true})
-                library   (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-                group-id  (t2/insert-returning-pk! :permissions_group {:name (mt/random-name) :entity_id (u/generate-nano-id)})
-                own-rso   (insert-legacy-collection-rso! id status)
-                other-rso (insert-legacy-collection-rso! library "synced")]
-            (t2/insert! :permissions {:group_id      group-id
-                                      :object        (format "/collection/%d/" id)
-                                      :perm_type     "perms/collection-access"
-                                      :perm_value    "read-and-write"
-                                      :collection_id id})
+          (t2/insert! :setting {:key "remote-sync-type" :value "read-write"})
+          (let [id  (insert-legacy-library-dashboards! {})
+                rso (insert-legacy-collection-rso! id "synced")]
+            (case label
+              "dashboard"      (t2/insert! :report_dashboard {:name          (mt/random-name)
+                                                              :entity_id     (u/generate-nano-id)
+                                                              :collection_id id
+                                                              :creator_id    (mt/user->id :rasta)
+                                                              :parameters    "[]"
+                                                              :created_at    [:now]
+                                                              :updated_at    [:now]})
+              "sub-collection" (insert-legacy-library-collection!
+                                {:location (str (t2/select-one-fn :location :collection :id id) id "/")
+                                 :archived true}))
             (migrate!)
-            (is (not (t2/exists? :collection :id id)))
-            (is (not (t2/exists? :permissions :collection_id id)))
-            (is (= expected (t2/select-one-fn :status :remote_sync_object :id own-rso)))
-            (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id other-rso))))))))
-  (doseq [label ["dashboard" "sub-collection"]]
-    (testing (str "pj1awi through pj1awj: Dashboards section holding " label " is kept with its remote-sync row")
-      (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
-        (t2/insert! :setting {:key "remote-sync-type" :value "read-write"})
-        (let [id  (insert-legacy-library-dashboards! {})
-              rso (insert-legacy-collection-rso! id "synced")]
-          (case label
-            "dashboard"      (t2/insert! :report_dashboard {:name          (mt/random-name)
-                                                            :entity_id     (u/generate-nano-id)
-                                                            :collection_id id
-                                                            :creator_id    (mt/user->id :rasta)
-                                                            :parameters    "[]"
-                                                            :created_at    [:now]
-                                                            :updated_at    [:now]})
-            "sub-collection" (insert-legacy-library-collection!
-                              {:location (str (t2/select-one-fn :location :collection :id id) id "/")
-                               :archived true}))
-          (migrate!)
-          (is (t2/exists? :collection :id id))
-          (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id rso))))))))
+            (is (t2/exists? :collection :id id))
+            (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id rso)))))))))
 
 (deftest ^:parallel metabot-message-finish-reason-column-test
   (testing "v65.2026-10-08T00:00:00: metabot_message gains a nullable finish_reason, and finished is left alone"
@@ -6589,3 +6592,78 @@
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
+
+(deftest worktree-foreign-keys-on-log-tables-skip-table-copy-test
+  (testing "ge00l6..ks9hno: MySQL and MariaDB add the worktree foreign keys of the large log tables without a table copy"
+    (impl/test-migrations ["ge00l6" "ks9hno"] [migrate!]
+      (when (= :mysql (mdb/db-type))
+        (let [tables    ["audit_log" "query_execution" "view_log"]
+              schema    (:db (t2/query-one {:select [[[:database] :db]]}))
+              ;; MySQL has innodb_tables, and MariaDB has innodb_sys_tables with the same columns
+              ids-table (if (mdb/mariadb?) :information_schema.innodb_sys_tables :information_schema.innodb_tables)
+              ;; both name a table <schema>/<table>, writing the hyphens of the test schema as @002d
+              prefix    (str (str/replace schema "-" "@002d") "/")
+              ;; InnoDB gives a table a new id when ALTER TABLE copies it, and keeps the id when it changes it in place
+              table-ids (fn []
+                          (into {}
+                                (map (juxt #(subs (:name %) (count prefix)) :table_id))
+                                (t2/query {:select [:name :table_id]
+                                           :from   [ids-table]
+                                           :where  [:in :name (map #(str prefix %) tables)]})))
+              before    (table-ids)]
+          (is (= (set tables) (set (keys before))))
+          (migrate!)
+          (is (= before (table-ids)))
+          (testing "each foreign key deletes the rows of a deleted worktree"
+            (is (= {"audit_log"       "CASCADE"
+                    "query_execution" "CASCADE"
+                    "view_log"        "CASCADE"}
+                   (into {}
+                         (map (juxt :table_name :delete_rule))
+                         (t2/query {:select [:table_name :delete_rule]
+                                    :from   [:information_schema.referential_constraints]
+                                    :where  [:and
+                                             [:= :constraint_schema schema]
+                                             [:= :referenced_table_name "remote_sync_worktree"]
+                                             [:in :table_name tables]]}))))))))))
+
+(deftest worktree-foreign-key-checksums-rollback-test
+  (impl/test-migrations "rk5w2n" [migrate!]
+    (let [changelog (liquibase/changelog-table-name (mdb/data-source))
+          rewritten ["ge00l6" "l3sz1n" "ks9hno"]
+          checksums (fn [ids] (t2/select-fn->fn :id :md5sum changelog :id [:in ids]))
+          before    (checksums rewritten)
+          unchanged (checksums ["orzghe"])
+          boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                      (liquibase/with-liquibase [liquibase conn]
+                        (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (is (= (set rewritten) (set (keys before))))
+      (is (every? some? (vals before)))
+      (is (some? (get unchanged "orzghe")))
+      (migrate!)
+      (testing "the upgrade preserves existing checksums"
+        (is (= before (checksums rewritten))))
+      (with-open [conn (.getConnection (mdb/data-source))]
+        (liquibase/with-liquibase [liquibase conn]
+          (rollback/rollback-to-deployment! conn liquibase boundary)))
+      (testing "rollback lets older builds recalculate the rewritten checksums and preserves unrelated ones"
+        (is (= {"ge00l6" nil, "l3sz1n" nil, "ks9hno" nil} (checksums rewritten)))
+        (is (= unchanged (checksums ["orzghe"])))))))
+
+(deftest create-search-index-lease-table-test
+  (testing "search reindexes get a granular renewable lease table"
+    (impl/test-migrations ["r428su" "cw6hb9"] [migrate!]
+      (migrate!)
+      (let [row {:engine          "appdb"
+                 :version         "test-version"
+                 :lang_code       "en"
+                 :owner           (str (random-uuid))
+                 :acquired_at     [:current-timestamp 6]
+                 :last_renewed_at [:current-timestamp 6]
+                 :expires_at      [:current-timestamp 6]}]
+        (is (= 1 (t2/insert! :search_index_lease row)))
+        (is (thrown? Exception (t2/insert! :search_index_lease (assoc row :owner (str (random-uuid)))))
+            "engine/version/locale is unique")
+        (is (= (select-keys row [:engine :version :lang_code])
+               (some-> (t2/select-one :search_index_lease)
+                       (select-keys [:engine :version :lang_code]))))))))

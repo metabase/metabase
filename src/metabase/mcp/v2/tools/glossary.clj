@@ -42,7 +42,7 @@
     (filter #(= wanted (u/lower-case-en (:term %))) entries)))
 
 (registry/deftool glossary
-  "Look up a business term as this Metabase instance defines it, as its own data analysts wrote it down. glossary() lists terms with their definitions, paged with limit (default 50, max 500) and offset; glossary(term) returns matching terms (case insensitive). Call glossary() before answering any question about this instance's data: these definitions override your own reading of a word, and the question itself will not tell you which words are defined here."
+  "Look up a business term as this Metabase instance defines it, as its own data analysts wrote it down. glossary() lists terms with their definitions, paged with limit (default 50, max 500) and offset; glossary(term) returns matching terms (case insensitive), or an empty list when none match. Call glossary() before answering any question about this instance's data: these definitions override your own reading of a word, and the question itself will not tell you which words are defined here."
   {:name           "glossary"
    :default-access :allowed
    :scope          metabot.scope/agent-content-read
@@ -64,11 +64,15 @@
   [{:keys [term limit offset]} _context]
   (let [entries (glossary/entries)]
     (if term
+      ;; A miss is an ordinary answer: most words have no company definition. As an error it would count against the
+      ;; tool in MCP analytics and teach the model that checking a word was a mistake. Matching is exact, so
+      ;; "transaction" misses "Transactions": the line must not tell the model that no definition exists.
       (common/success-content
        (if-let [matches (seq (find-entries entries term))]
          (common/list-envelope (mapv #(select-keys % [:term :definition]) matches))
-         (common/throw-teaching-error
-          (message/msg ["No glossary entry for %s."] term))))
+         (message/msg ["%s" "No glossary entry matches %s exactly; glossary() lists every term, a page at a time."]
+                      (message/data (common/list-envelope []))
+                      term)))
       ;; The page is cut in memory because the module reads the table whole. That bounds the response, which is
       ;; what a client pays for and what the definitions can make arbitrarily large, not the query.
       (let [limit  (or limit default-limit)

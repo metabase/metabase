@@ -35,6 +35,10 @@ Try out your changes before deploying to production.
 
 Export your questions, dashboards, and more as YAML files that you can check into version control.
 
+## [Metabase representations](./representations.md)
+
+How the YAML files for your questions, dashboards, and other content work, with examples.
+
 ## [Metabase CLI](./metabase-cli.md)
 
 A command-line client that drives a Metabase instance over its API, on its own or through an AI agent.
@@ -43,21 +47,9 @@ A command-line client that drives a Metabase instance over its API, on its own o
 
 Monitor your Metabase with JMX.
 
-## [Observability with Prometheus](./observability-with-prometheus.md)
+## [Observability with Prometheus](../monitor/observability-with-prometheus.md)
 
 Export Metabase metrics for viewing with Prometheus.
-
-## [Supported browsers](./supported-browsers.md)
-
-Rest in peace, Internet Explorer.
-
-## [About the anonymous usage data we collect](./information-collection.md).
-
-We collect anonymous Metabase usage data to improve the product. We don't collect your data.
-
-## [Accessibility](./accessibility.md)
-
-Notes on Metabase's accessibility.
 
 ## [Metabase JAR commands](./commands.md)
 

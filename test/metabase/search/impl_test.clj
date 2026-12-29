@@ -124,13 +124,31 @@
                               (t2/with-call-count [call-count]
                                 (let [results (search.impl/search ctx)]
                                   [(count (:data results)) (call-count)])))))]
-            (search/init-index!)
+            (search.tu/with-sync-search-indexing
+              (search/init-index!))
             (counted small)
             (counted large)
             (let [[small-rows small-calls] (counted small)
                   [large-rows large-calls] (counted large)]
               (is (= [5 15] [small-rows large-rows]))
               (is (= small-calls large-calls)))))))))
+
+(deftest card-permission-hydration-test
+  (mt/with-test-user :crowberto
+    (let [card (fn [id model]
+                 (t2/instance :model/Card {:id            id
+                                           :model         model
+                                           :collection_id nil
+                                           :document_id   nil}))
+          rows [(card 1 "card") (card 2 "dataset") (card 3 "metric")]]
+      (testing "Only active metrics need a read check"
+        (is (= {[:model/Card 3] {:can_read true}}
+               (#'search.impl/model-check-answers :read rows))))
+      (testing "Archived Cards need only a write check"
+        (is (= {[:model/Card 1] {:can_write true}
+                [:model/Card 2] {:can_write true}
+                [:model/Card 3] {:can_write true}}
+               (#'search.impl/model-check-answers :archived rows)))))))
 
 (deftest created-at-correctness-test
   (let [search-term   "created-at-filtering"
@@ -481,7 +499,7 @@
                                        :search-string "orders"
                                        :model-counts? true
                                        :limit-int     0})
-        ranked (with-meta [{:model "card"}] {::search.impl/capped? true})]
+        ranked [{:model "card"}]]
     (mt/with-dynamic-fn-redefs [search.engine/fallback-engine (constantly :search.engine/appdb)]
       (is (=? {:total_capped     true
                :model_counts     {"card" 1}
@@ -491,7 +509,8 @@
                                             (is (= :search.engine/appdb (:search-engine lookup)))
                                             (is (= "orders" (:search-string lookup)))
                                             #{"dashboard"})
-                                          ranked))))))
+                                          ranked
+                                          {:capped? true}))))))
 
 (deftest ranked-results-timing-test
   (doseq [[ctx-overrides timed?] [[{:telemetry-caller :api, :search-string "orders"} true]

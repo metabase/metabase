@@ -2,10 +2,10 @@ import { t } from "ttag";
 
 import upsellRemoteSyncImage from "assets/img/upsell-remote-sync.png?url";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellBigCard } from "metabase/common/components/upsells/components";
 import S from "metabase/common/components/upsells/components/Upsells.module.css";
 import { useDocsUrl, useHasTokenFeature } from "metabase/common/hooks";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { getPlan, isProPlan, useSetting } from "metabase/settings";
@@ -16,7 +16,7 @@ export const UpsellRemoteSync = ({ location }: { location: string }) => {
   const applicationName = useSelector(getApplicationName);
   const isPro = isProPlan(getPlan(tokenFeatures));
   const campaign = "remote-sync";
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
     feature: "remote_sync",

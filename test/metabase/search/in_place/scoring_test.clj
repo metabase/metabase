@@ -149,7 +149,7 @@
         small 10
         medium 20
         large 200]
-    (testing "a non-full queue behaves normally"
+    (testing "fewer results than the limit"
       (let [items (->> (range small)
                        reverse ;; descending order
                        (map (fn [i]
@@ -157,7 +157,7 @@
                                :result (str "item " i)})))]
         (is (= (map :result items)
                (scoring/top-results items large xf)))))
-    (testing "a full queue only saves the top items"
+    (testing "more results than the limit"
       (let [sorted-items (->> (+ small search.config/max-filtered-results)
                               range
                               reverse ;; descending order

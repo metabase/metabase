@@ -124,8 +124,9 @@
                   ([acc]     acc)
                   ([acc row] (rf acc row))))]
       (try
-        (let [query (cond-> query
-                      (seq info) (qp/userland-query info))]
+        (let [query (-> query
+                        (cond-> (seq info) (qp/userland-query info))
+                        (assoc-in [:info :pivot/subquery?] true))]
           (qp/process-query query rff))
         (catch Throwable e
           (log/errorf "Error processing additional pivot table query: %s" (ex-message e))

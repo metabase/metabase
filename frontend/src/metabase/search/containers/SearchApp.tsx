@@ -1,4 +1,6 @@
+import { useDidUpdate } from "@mantine/hooks";
 import { useCallback, useMemo } from "react";
+import { useLatest } from "react-use";
 import { jt, t } from "ttag";
 
 import { useSearchQuery } from "metabase/api";
@@ -70,7 +72,17 @@ export function SearchApp() {
     });
   };
 
-  const { data, error, isFetching, requestId } = useSearchQuery(query);
+  const { data, error, isFetching, requestId, refetch } = useSearchQuery(query);
+
+  // Opening the same search again leaves the query's arguments unchanged, so
+  // retry it here if it failed, as when a worktree's search index was still
+  // being built.
+  const latestError = useLatest(error);
+  useDidUpdate(() => {
+    if (latestError.current != null) {
+      refetch();
+    }
+  }, [location.key]);
   const list = useMemo(() => data?.data ?? [], [data?.data]);
 
   return (

@@ -44,6 +44,7 @@
                         [:tables         {:optional true} [:sequential :map]]
                         [:impersonations {:optional true} [:sequential :map]]
                         [:routes         {:optional true} [:sequential :map]]
+                        [:refusals       {:optional true} [:sequential :map]]
                         [:download       {:optional true} :map]
                         [:downloads      {:optional true} :map]]
              ::perm-debug-info [:map {:closed true}
