@@ -292,7 +292,7 @@
   [setting-key]
   (when (and (not (legacy-conversion-disabled?))
              (readable-states (mdb.encryption/encryption-state)))
-    (mdb.setting/migrate-settings! setting-key)))
+    (mdb.setting/migrate-legacy-setting! setting-key)))
 
 (defn- migrate-settings!
   "Run [[mdb.setting/migrate-settings!]] once the migrations have, in an encryption state where every row of the
