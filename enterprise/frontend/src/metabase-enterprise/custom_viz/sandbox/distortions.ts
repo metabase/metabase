@@ -7,6 +7,7 @@ import {
   getSafeSandboxDomNode,
   isDomNode,
 } from "./distortions-dom-read";
+import { guardDocumentMember } from "./distortions-document-guard";
 
 /**
  * Custom-viz Near Membrane distortion callback.
@@ -28,6 +29,11 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
 
     if (value === ACTIVE_ELEMENT_GETTER) {
       return activeElementDistortion(pluginId);
+    }
+
+    const blockedDocumentMethod = guardDocumentMember(value, pluginId);
+    if (blockedDocumentMethod) {
+      return blockedDocumentMethod;
     }
 
     return sharedDistortion(value);

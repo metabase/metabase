@@ -105,8 +105,9 @@ function createDecoyForNode(node: Node): Node {
       return document.createComment("");
     case Node.DOCUMENT_FRAGMENT_NODE:
       return document.createDocumentFragment();
+    // A node kind without a case above gets an empty stand-in.
     default:
-      return node;
+      return document.createComment("");
   }
 }
 
