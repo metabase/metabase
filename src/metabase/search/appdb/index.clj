@@ -741,6 +741,13 @@
   [v]
   (cond-> v (string? v) (str/replace #"(?U)[\p{Cc}\p{Cs}]" " ")))
 
+(defn- overflow-fallbacks
+  "The reductions of `entity`'s text to try in turn when PostgreSQL rejects its text vectors as too large."
+  [{:keys [name native_query] :as entity}]
+  (cond->> [{:kept "title"
+             :text {:name name, :searchable_text (strip-junk-chars (search.ingestion/title-text entity))}}]
+    native_query (cons {:kept "text without its SQL", :text (select-keys entity [:name :searchable_text])})))
+
 (defn- document->entry [entity]
   (let [entity (update-vals entity strip-junk-chars)]
     (-> entity
@@ -755,7 +762,9 @@
         ;; legacy_input is already JSON-encoded in ->document; encode only if it's still a map (e.g., in tests)
         (update :legacy_input #(if (string? %) % (json/encode %)))
         (dissoc :native_query)
-        (merge (specialization/extra-entry-fields entity)))))
+        (merge (specialization/extra-entry-fields entity))
+        ;; The entry holds only the vector expressions, so keep the text needed to build smaller ones.
+        (vary-meta assoc ::overflow-fallbacks (overflow-fallbacks entity)))))
 
 (defn- retry-upsert-ex [table-type table-name-before table-name-after e-before e-after]
   (ex-info "Failed retrying search index batch upsert"
@@ -780,7 +789,8 @@
         (and pending (not (exists? conn pending))) (dissoc :pending)))))
 
 (defn- upsert-entries!
-  "Isolate a PostgreSQL vector overflow by halving the batch. Retry only the offending row with title text."
+  "Isolate a PostgreSQL vector overflow by halving the batch. Retry only the offending row with less text.
+  Call this inside a transaction, or a later failure leaves the rows already written."
   [conn table write-batch! entries]
   ;; PostgreSQL aborts the transaction on failure. Roll back each attempt before retrying on the same connection.
   (let [write! (fn [rows]
@@ -799,10 +809,14 @@
           (let [[left right] (split-at (quot (count entries) 2) entries)]
             (upsert-entries! conn table write-batch! left)
             (upsert-entries! conn table write-batch! right))
-          (let [{:keys [model model_id name] :as entry} (first entries)]
-            (write! [(merge entry (specialization/extra-entry-fields {:name name :searchable_text name}))])
-            (log/warnf "Search indexed only the title of %s %s because its PostgreSQL text vector was too large"
-                       model model_id)))))))
+          (let [{:keys [model model_id] :as entry} (first entries)
+                [{:keys [kept text]} & fallbacks]  (::overflow-fallbacks (meta entry))]
+            (when-not text
+              (throw e))
+            (log/warnf "The PostgreSQL text vector of %s %s is too large. Indexing only its %s." model model_id kept)
+            (upsert-entries! conn table write-batch!
+                             [(-> (merge entry (specialization/extra-entry-fields text))
+                                  (vary-meta assoc ::overflow-fallbacks fallbacks))])))))))
 
 (defn- safe-batch-upsert!
   "Upsert a batch into `table-name` with `write-batch!`, calling `refresh-table-name!` once if that table is missing.
@@ -814,7 +828,10 @@
   [conn table-type table-name refresh-table-name! write-batch! entries]
   (when table-name
     (let [upsert! (fn [t]
-                    (upsert-entries! conn t write-batch! entries)
+                    ;; The outer transaction keeps the batch all or nothing when it is split.
+                    (t2.conn/do-with-transaction
+                     conn {}
+                     (fn [_] (upsert-entries! conn t write-batch! entries)))
                     t)]
       (try
         (upsert! table-name)

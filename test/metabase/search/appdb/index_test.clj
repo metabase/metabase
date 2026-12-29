@@ -134,6 +134,10 @@
               matches   (fn [q native?]
                           (set (map :model_id (search.db/search-index-rows pending q native? [:model_id]))))]
           (mt/with-temporary-setting-values [search-language "english"]
+            (testing "PostgreSQL rejects the document"
+              (is (thrown-with-msg? Exception #"too long for tsvector"
+                                    (specialization/batch-upsert!
+                                     pending [(#'search.index/document->entry (second documents))]))))
             (binding [search.ingestion/*fail-on-error* true]
               (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids every-id]
                 (is (= {"card" 3} (search.index/index-docs! :search/reindexing documents rebuild)))))
@@ -148,7 +152,29 @@
                                          (assoc (second documents) :name "Renamed")
                                          (document "3" "updated")])
               (is (= #{"1" "3"} (matches "updated" false)))
-              (is (= #{"2"} (matches "Renamed" false))))))))))
+              (is (= #{"2"} (matches "Renamed" false))))
+            (testing "A card whose SQL is too large keeps the rest of its text"
+              (search.index/index-docs! :search/updating
+                                        [(assoc (document "4" "enterprise accounts") :native_query text)])
+              (doseq [native? [false true]]
+                (is (= #{"4"} (matches "enterprise accounts" native?)))))
+            (testing "An oversized table keeps its display name and the words of its physical name"
+              (search.index/index-docs! :search/updating
+                                        [(#'search.ingestion/->document
+                                          {:model "table", :id "5", :name "OrderHdr", :display_name "Purchase Header"
+                                           :description text})])
+              (is (= #{"5"} (matches "purchase header" false)))
+              (is (= #{"5"} (matches "hdr" false))))
+            (testing "A failure after the batch was split leaves none of its rows"
+              (let [entries (map #(#'search.index/document->entry (assoc %1 :id %2)) documents ["6" "7" "8"])
+                    write!  (fn [conn table rows]
+                              (when (= ["8"] (map :model_id rows))
+                                (throw (ex-info "rejected" {})))
+                              (specialization/batch-upsert! conn table rows))]
+                (t2/with-connection [conn]
+                  (is (nil? (#'search.index/safe-batch-upsert! conn :pending pending (constantly pending)
+                                                               write! entries))))
+                (is (empty? (t2/select-fn-set :model_id pending :model_id [:in ["6" "7" "8"]])))))))))))
 
 (deftest touch-active-index-outside-transactions-only-test
   (let [touches (atom 0)]

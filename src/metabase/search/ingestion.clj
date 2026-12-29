@@ -74,6 +74,11 @@
     (->> (into [] xf search-terms)
          (str/join " "))))
 
+(defn title-text
+  "The searchable text of only the names of the search document `document`."
+  [{:keys [model name display_data]}]
+  (searchable-text {:model model, :name name, :display_name (:display_name display_data)}))
+
 (defn- embeddable-text
   "Generate labeled text for semantic search embeddings.
   Format:
