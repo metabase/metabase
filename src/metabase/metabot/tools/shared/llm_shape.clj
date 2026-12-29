@@ -1092,11 +1092,15 @@
          "</list>")))
 
 (defn metabot-entity->xml
-  "Render a single entity as a flat XML element with attrs and an optional description body."
-  [{:keys [type description] :as entity}]
+  "Render a single entity as a flat XML element with attrs and an optional body: its description on one line, then its
+  `:query_text` in a code block, which keeps the line breaks."
+  [{:keys [type description query_text] :as entity}]
   (let [tag   (clojure.core/name (or type :entity))
-        attrs (item-attrs->xml entity)]
-    (if-let [description (quoted-description description)]
+        attrs (item-attrs->xml entity)
+        body  (str (quoted-description description)
+                   (when query_text
+                     (str "\n" (te/code query_text))))]
+    (if (seq body)
       (str "<" tag (when-not (str/blank? attrs) (str " " attrs)) ">"
-           description "</" tag ">")
+           body "</" tag ">")
       (str "<" tag (when-not (str/blank? attrs) (str " " attrs)) "/>"))))
