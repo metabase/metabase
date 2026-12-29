@@ -3,13 +3,11 @@
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
    [honey.sql.helpers :as sql.helpers]
-   [metabase.api.common :as api]
    [metabase.app-db.core :as app-db]
    [metabase.comments.schema :as comments.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.users.core :as users]
    [metabase.users.models.user :as user]
-   [metabase.users.settings :as users.settings]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
@@ -106,21 +104,6 @@
                                                 [:in :id %])]}))
           (or (seq (app-db/select-partitions mention-ids)) [nil]))))
 
-(defn- restrict-to-visible-users
-  "Narrow `clauses` (from `user/filter-clauses`) to the users the current user should see: superusers see
-  everyone; everyone else is limited to their own tenant and further narrowed by the `user-visibility`
-  setting."
-  [clauses]
-  (if api/*is-superuser?*
-    clauses
-    (let [clauses (sql.helpers/where clauses [:= :tenant_id (:tenant_id @api/*current-user*)])]
-      (case (users.settings/user-visibility)
-        :all   clauses
-        :group (sql.helpers/where clauses [:in (u/qualified-key (t2/table-name :model/User) :id) (-> (user/same-groups-user-ids api/*current-user-id*)
-                                                                                                     set
-                                                                                                     (conj api/*current-user-id*))])
-        :none  (sql.helpers/where clauses [:= (u/qualified-key (t2/table-name :model/User) :id) api/*current-user-id*])))))
-
 (mu/defn mentionable-users
   "The id, first name, last name, and email of the active Users the current user may @mention, ordered by name
   then id, limited to `limit` starting at `offset`."
@@ -128,8 +111,7 @@
    offset :- [:maybe ms/IntGreaterThanOrEqualToZero]]
   (t2/select [:model/User :id :first_name :last_name :email]
              (h2x/assert-map-or-nil!
-              (-> (user/filter-clauses {:limit limit :offset offset})
-                  restrict-to-visible-users
+              (-> (user/filter-clauses (assoc (user/visible-user-filters) :limit limit :offset offset))
                   (sql.helpers/order-by [[:lower :first_name] :asc]
                                         [[:lower :last_name] :asc]
                                         [:id :asc])))))
@@ -139,9 +121,7 @@
   []
   (t2/query-one (merge {:select [[[:count [:distinct (u/qualified-key (t2/table-name :model/User) :id)]] :count]]
                         :from   (t2/table-name :model/User)}
-                       (-> (user/filter-clauses {})
-                           restrict-to-visible-users
-                           users/filter-clauses-without-paging))))
+                       (users/filter-clauses-without-paging (user/filter-clauses (user/visible-user-filters))))))
 
 (mu/defn users-by-id
   "A map of User id to the id, email, and name of the Users with `user-ids`."

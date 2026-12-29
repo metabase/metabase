@@ -4,6 +4,7 @@
   - more than one subscriptions
   - more than one handlers where each handler has a channel, optionally a template, and more than one recpients."
   (:require
+   [clojure.set :as set]
    [malli.core :as mc]
    [malli.util :as mut]
    [medley.core :as m]
@@ -22,6 +23,7 @@
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.queries.schema :as queries.schema]
+   [metabase.users.models.user :as user]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
@@ -195,10 +197,39 @@
                                 (current-user-is-creator? notification)
                                 (contains? recipient-ids (:id notification)))))))))
 
+(defn- added-recipient-ids
+  "The set of the values under `k`, `:user_id` or `:permissions_group_id`, that the recipients of `handlers` have and
+  those of `existing-handlers` don't."
+  [k handlers existing-handlers]
+  (let [xform (comp (mapcat :recipients) (keep k))]
+    (set/difference (into #{} xform handlers) (into #{} xform existing-handlers))))
+
+(defn- readable-group-ids
+  "The ids among `group-ids` of the PermissionsGroups whose members the current user may see. An id of no group is left
+  out for anyone but a superuser."
+  [group-ids]
+  (into #{}
+        (map :id)
+        (when (seq group-ids)
+          (mi/readable (mapv #(t2/instance :model/PermissionsGroup {:id %}) group-ids)))))
+
+(defn- recipient-additions-permitted?
+  "Whether the current user may give a notification the `handlers`, when its stored ones are `existing-handlers`. They
+  may only add a User they can select as a recipient, and a PermissionsGroup whose members they can see: the
+  notification delivers to the recipients, and is read back with their names and emails. A stored recipient may always
+  stay, since a superuser may have added one that the owner can't."
+  [handlers existing-handlers]
+  (or (mi/superuser?)
+      (let [user-ids  (added-recipient-ids :user_id handlers existing-handlers)
+            group-ids (added-recipient-ids :permissions_group_id handlers existing-handlers)]
+        (and (= group-ids (readable-group-ids group-ids))
+             (= user-ids (user/visible-user-ids user-ids))))))
+
 (defmethod mi/can-create? :model/Notification
   [_ notification]
   (or (mi/superuser?)
       (and (current-user-can-read-payload? notification)
+           (recipient-additions-permitted? (:handlers notification) nil)
            ;; if advanced-permissions is enabled, we require users to have subscription permissions.
            (or (not (premium-features/enable-advanced-permissions?))
                (perms/current-user-has-application-permissions? :subscription)))))
@@ -217,7 +248,8 @@
         readable? (payload-readable-fn (when-not (mi/superuser?)
                                          (into [] (comp (filter allowed?) (map #(merge % changes))) notifications)))]
     (every? #(and (allowed? %)
-                  (or (mi/superuser?) (readable? (merge % changes))))
+                  (or (mi/superuser?) (readable? (merge % changes)))
+                  (recipient-additions-permitted? (:handlers changes) (:handlers %)))
             notifications)))
 
 (methodical/defmethod t2/batched-hydrate [:model/Notification :can_write]
@@ -856,6 +888,31 @@
                                      [:ref ::FullyHydratedNotification]
                                      [:sequential ::notification.schema/notification]]]
   (t2/hydrate notification-or-notifications :creator :payload :subscriptions [:handlers :channel :template [:recipients :recipients-detail]]))
+
+(defn redact-recipient-details
+  "The hydrated `notifications` without the details of their recipients that the current user may not see: a User keeps
+  only the columns that any user sees of another, and a PermissionsGroup loses its `:members` unless the current user
+  can read it. Every recipient stays, so that a notification written back as it was read keeps them."
+  [notifications]
+  (if (mi/superuser?)
+    notifications
+    (let [readable-group? (readable-group-ids (into #{}
+                                                    (comp (mapcat :handlers)
+                                                          (mapcat :recipients)
+                                                          (keep :permissions_group_id))
+                                                    notifications))
+          redact          (fn [recipient]
+                            (cond-> recipient
+                              (:user recipient)
+                              (update :user select-keys (conj user/non-admin-or-self-visible-columns :common_name))
+
+                              (and (:permissions_group recipient)
+                                   (not (readable-group? (:permissions_group_id recipient))))
+                              (m/dissoc-in [:permissions_group :members])))]
+      (for [notification notifications]
+        (m/update-existing notification :handlers
+                           (partial mapv (fn [handler]
+                                           (m/update-existing handler :recipients (partial mapv redact)))))))))
 
 (mu/defn readable-notifications :- [:sequential ::FullyHydratedNotification]
   "The Notifications that match `filters`, as [[notification.db/notifications-matching]] takes them, and that the

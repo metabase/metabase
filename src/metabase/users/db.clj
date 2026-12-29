@@ -286,6 +286,15 @@
          (concat (when type [:type type])
                  (when (some? is-active?) [:is_active is-active?]))))
 
+(mu/defn active-user-ids :- [:set ::lib.schema.id/user]
+  "The ids among `user-ids` of the active personal Users that `tenant-filter`, an option of [[filter-clauses]], matches.
+  It needs a bound current user. When the current user is sandboxed or impersonated, only their own id can match."
+  [user-ids      :- [:set {:min 1} ::lib.schema.id/user]
+   tenant-filter :- [:maybe [:or ms/PositiveInt [:enum :all :external]]]]
+  (set (by-id-partitions #(t2/select-pks-set :model/User (h2x/assert-map-or-nil!
+                                                          (filter-clauses {:user-ids (vec %) :tenant-filter tenant-filter})))
+                         user-ids)))
+
 (mu/defn users-matching :- [:sequential :map]
   "The `columns` of the personal Users, active or deactivated, whose name or email contains `text`, ignoring case,
   sorted by first name, at most `limit` of them. It needs a bound current user. When the current user is sandboxed or

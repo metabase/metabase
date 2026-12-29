@@ -2094,6 +2094,7 @@
                     :model/Dashboard
                     :model/DashboardCard
                     :model/DashboardTab
+                    :model/PermissionsGroup
                     :model/TaskHistory
                     :model/TaskRun
                     :model/User}}
