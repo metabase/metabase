@@ -141,7 +141,7 @@
   (do-with-orders-rule!
    (fn []
      (let [query (unfiltered-orders-query)]
-       (doseq [[endpoint body context] (dataset-requests query)]
+       (doseq [[endpoint body context] (conj (dataset-requests query) ["dataset/stats" query "filter-stats"])]
          (testing (str "POST /api/" endpoint " responds with a 400 and a message that names the Table and the field")
            (is (=? {:status 400
                     :body   {:status           "failed"
