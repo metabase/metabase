@@ -44,14 +44,16 @@
     (is (= ["A" "B" "C"]
            (test-util-test-setting)))))
 
-(deftest with-model-cleanup-keeps-test-data-test
-  (testing "A cleanup keeps test-data when its body is the first to use it"
-    ;; a new app DB has no `test-data` yet, and this helper turns off creating it early
+(deftest with-model-cleanup-keeps-shared-rows-test
+  (testing "A cleanup keeps test-data and the test users when its body is the first to use them"
+    ;; a new app DB has neither yet, and this helper turns off creating them early
     (mt/with-empty-h2-app-db!
       (binding [data.impl/*skip-dataset-prewarm?* false]
-        (mt/with-model-cleanup [:model/Field]
-          (mt/id)))
-      (is (pos-int? (mt/id :venues :price))))))
+        (mt/with-model-cleanup [:model/Field :model/User]
+          (mt/id)
+          (mt/user->id)))
+      (is (pos-int? (mt/id :venues :price)))
+      (is (t2/exists? :model/User :id (mt/user->id :rasta))))))
 
 (deftest ^:parallel ordered-subset?-test
   (is (mt/ordered-subset? [1 2 3] [1 2 3]))
