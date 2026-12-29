@@ -150,6 +150,48 @@ describe("ai requests", () => {
       await expect(promise).rejects.toThrow(/The operation was aborted./);
     });
 
+    it("delivers no event after an abort, even from a response that has arrived", async () => {
+      const controller = new AbortController();
+      const onDataPart = jest.fn();
+      const events: SSEEvent[] = [
+        { type: "text-delta", id: "t1", delta: "one two " },
+        {
+          type: "data-code_edit",
+          data: { buffer_id: "qb", mode: "rewrite", value: "SELECT 1" },
+        },
+      ];
+      // one chunk, so the client has all the events when it handles the first
+      const chunk = events
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join("");
+      mockStreamedEndpoint(endpoint, { textChunks: [chunk] });
+
+      const result = await aiStreamingQuery(
+        { url: endpoint, body: {}, signal: controller.signal },
+        { onTextPart: () => controller.abort(), onDataPart },
+      );
+
+      expect(onDataPart).not.toHaveBeenCalled();
+      expect(result.aborted).toBe(true);
+    });
+
+    it("rejects when the request is aborted before the mock gets it", async () => {
+      const controller = new AbortController();
+      mockStreamedEndpoint(endpoint, {
+        events: whoIsYourFavoriteResponse,
+        waitForResponse: true,
+      });
+
+      const promise = aiStreamingQuery({
+        url: endpoint,
+        body: {},
+        signal: controller.signal,
+      });
+      controller.abort();
+
+      await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    });
+
     describe("in-flight request tracking", () => {
       it("should register/unregister with inflight requests on a successful request", async () => {
         mockStreamedEndpoint(endpoint, {

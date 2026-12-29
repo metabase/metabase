@@ -108,15 +108,15 @@ export function useMetabotSQLSuggestion({
       const payload = isFulfilled(action) ? action.payload : undefined;
       const response = payload?.data?.processedResponse;
 
-      if (response?.data.some((part) => part.type === "data-code_edit")) {
-        onGenerated?.();
-        return;
-      }
-
       // The user can start a new conversation while this turn runs, by changing
       // the database. A reply to the old one would have lost its context.
       const state = store.getState();
       if (getMetabotConversationId(state, "sql") !== conversationId) {
+        return;
+      }
+
+      if (response?.data.some((part) => part.type === "data-code_edit")) {
+        onGenerated?.();
         return;
       }
 

@@ -1,4 +1,5 @@
 import { defer } from "metabase/utils/promise";
+import { throwIfSignalAborted } from "metabase/utils/retry";
 
 import type { SSEEvent } from "./sse-types";
 
@@ -144,6 +145,9 @@ export function mockStreamedEndpoint(
   const responseGate = waitForResponse ? defer() : null;
 
   const mock = mockEndpoint(url, async (init) => {
+    if (init?.signal) {
+      throwIfSignalAborted(init.signal);
+    }
     const abortPromise = new Promise<never>((_, reject) => {
       init?.signal?.addEventListener("abort", () => {
         reject(new DOMException("Stream aborted", "AbortError"));

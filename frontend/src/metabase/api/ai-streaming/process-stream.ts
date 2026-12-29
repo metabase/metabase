@@ -81,11 +81,13 @@ const requireToolCall = (toolCalls: ToolCall[], toolCallId: string) => {
  * the appropriate handlers as text, data, tool call, etc. parts come in.
  *
  * This function does not error on aborted requests and will return whatever
- * values that it has received so far as a result.
+ * values that it has received so far as a result. After `signal` aborts, it
+ * drops the events that have arrived but are not handled yet.
  */
 export async function processChatResponse(
   stream: ReadableStream<Uint8Array>,
   config: AIStreamingConfig,
+  signal?: AbortSignal,
 ): Promise<ProcessedChatResponse> {
   const result: ProcessedChatResponse = {
     aborted: false,
@@ -102,6 +104,10 @@ export async function processChatResponse(
 
   try {
     for await (const event of paced) {
+      if (signal?.aborted) {
+        result.aborted = true;
+        break;
+      }
       match(event)
         .with({ type: "start" }, (e) => config.onStart?.(e))
         .with({ type: "text-delta" }, (e) => config.onTextPart?.(e.delta, e.id))
