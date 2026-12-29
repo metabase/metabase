@@ -101,8 +101,7 @@ describe("scenarios > visualizations > maps", () => {
 
     cy.log("Reported as a regression since v0.37.0");
     cy.wait("@dataset");
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("State is TX");
+    H.filterPill("State is TX").should("be.visible");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("171 Olive Oyle Lane"); // Address in the first row
   });
@@ -268,8 +267,8 @@ describe("scenarios > visualizations > maps", () => {
         .click();
 
       cy.findByTestId("visualization-root")
-        .realMouseDown({ x: 500, y: 500 })
-        .realMouseMove(600, 600)
+        .realMouseDown({ x: 500, y: 200 })
+        .realMouseMove(600, 300)
         .realMouseUp();
 
       cy.wait("@dataset");
@@ -307,11 +306,10 @@ describe("scenarios > visualizations > maps", () => {
       H.openNotebook();
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByTestId("action-buttons").last().button("Filter").click();
-      H.popover().findByText("Count").click();
-      H.selectFilterOperator("Greater than");
-      H.popover().within(() => {
-        cy.findByPlaceholderText("Enter a number").type("2");
-        cy.button("Add filter").click();
+      H.addFilterBarFilter({
+        column: "Count",
+        operator: "greater than",
+        values: ["2"],
       });
     };
 

@@ -132,3 +132,10 @@ To write an expression with metrics/measures, just start entering the formula in
 To edit the expression, click on the expression's card in the search bar and click **Edit**.
 
 You can also rename your expressions. For example, you might want to rename your formula `Revenue / Active users` as `Per user revenue`. To rename the expression, click the expression's card in the search bar, click **Rename**, and type the new name.
+
+## Further reading
+
+- [Metrics](../data-modeling/semantic-layer/metrics.md)
+- [Measures](../data-modeling/semantic-layer/measures.md)
+- [Summarizing and grouping](./query-builder/summarizing-and-grouping.md)
+- [Visualization overview](./visualizations/visualizing-results.md)

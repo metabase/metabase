@@ -14,7 +14,10 @@ import type {
   NotebookQueryUpdate,
   NotebookStepAction,
 } from "../../types";
-import { useRequiredFilterState } from "../Notebook/context";
+import {
+  useNotebookContext,
+  useRequiredFilterState,
+} from "../Notebook/context";
 
 import { NotebookActionButton } from "./NotebookActionButton";
 import S from "./NotebookStep.module.css";
@@ -95,7 +98,15 @@ export function NotebookStep({
     }
   }, [step, updateQuery]);
 
-  const { title, color, Step, StepHeader } = getStepConfig(step.type);
+  const { FilterBarStep } = useNotebookContext();
+  const {
+    title,
+    color,
+    Step: DefaultStep,
+    StepHeader,
+  } = getStepConfig(step.type);
+  const Step =
+    step.type === "filter" && FilterBarStep ? FilterBarStep : DefaultStep;
 
   const canPreview = step.previewQuery != null && !readOnly;
   const hasPreviewButton = !isPreviewOpen && canPreview;

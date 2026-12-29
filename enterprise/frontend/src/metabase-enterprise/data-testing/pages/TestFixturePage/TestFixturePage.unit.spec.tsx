@@ -141,7 +141,7 @@ function setup({
   fixture = FIXTURE,
   fixtureTests = createMockTestFixtureTests(),
   fixtureTestsStatus,
-  initialRoute = Urls.dataStudioTestFixture(FIXTURE.id),
+  initialRoute = Urls.dataStudioTestFixture({ id: FIXTURE.id }),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupGetTestFixtureEndpoint(fixture);
@@ -229,10 +229,10 @@ describe("TestFixturePage", () => {
   });
 
   it.each([
-    ["rows", Urls.dataStudioTestFixture(FIXTURE.id), "Two orders"],
+    ["rows", Urls.dataStudioTestFixture({ id: FIXTURE.id }), "Two orders"],
     [
       "used by",
-      Urls.dataStudioTestFixtureTests(FIXTURE.id),
+      Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
       "No tests use this fixture",
     ],
   ])(
@@ -326,7 +326,7 @@ describe("TestFixturePage", () => {
   });
 
   it("shows the error when the fixture cannot be loaded", async () => {
-    setup({ initialRoute: Urls.dataStudioTestFixture(99) });
+    setup({ initialRoute: Urls.dataStudioTestFixture({ id: 99 }) });
 
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
   });
@@ -349,7 +349,7 @@ describe("TestFixturePage", () => {
       );
 
       expect(router?.location.pathname).toBe(
-        Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        Urls.dataStudioTestFixtureTests(FIXTURE),
       );
       expect(
         await screen.findByText("Keeps only paid orders"),
@@ -360,7 +360,7 @@ describe("TestFixturePage", () => {
     it("lists the tests that use the fixture, with their type", async () => {
       setup({
         fixtureTests: FIXTURE_TESTS,
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
       });
 
       const table = await screen.findByRole("treegrid", {
@@ -377,9 +377,9 @@ describe("TestFixturePage", () => {
     });
 
     it.each([
-      ["Counts only paid orders", Urls.dataStudioMetricTest(30, 3)],
-      ["Inserts an order", Urls.dataStudioActionTest(70, 7)],
-      ["Keeps only paid orders", Urls.transformTest(60, 6)],
+      ["Counts only paid orders", Urls.dataStudioMetricTest({ id: 30 }, 3)],
+      ["Inserts an order", Urls.dataStudioActionTest({ id: 70 }, 7)],
+      ["Keeps only paid orders", Urls.transformTest({ id: 60 }, 6)],
       [
         "Keeps refunded orders",
         Urls.dataTest(
@@ -407,7 +407,7 @@ describe("TestFixturePage", () => {
     ])("opens %s", async (testName, url) => {
       const { router } = setup({
         fixtureTests: FIXTURE_TESTS,
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
       });
 
       await userEvent.click(await screen.findByText(testName));
@@ -430,16 +430,22 @@ describe("TestFixturePage", () => {
       it.each([
         [
           "Keeps refunded orders",
-          Urls.dataTest(Urls.dataStudioPublishedTableSegment(500, 50), 5),
+          Urls.dataTest(
+            Urls.dataStudioPublishedTableSegment(500, { id: 50 }),
+            5,
+          ),
         ],
         [
           "Sums the totals",
-          Urls.dataTest(Urls.dataStudioPublishedTableMeasure(400, 40), 4),
+          Urls.dataTest(
+            Urls.dataStudioPublishedTableMeasure(400, { id: 40 }),
+            4,
+          ),
         ],
       ])("opens %s in the published table", async (testName, url) => {
         const { router } = setup({
           fixtureTests: FIXTURE_TESTS,
-          initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+          initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
         });
 
         await userEvent.click(await screen.findByText(testName));
@@ -458,7 +464,7 @@ describe("TestFixturePage", () => {
       async (testName, typeLabel) => {
         const { router } = setup({
           fixtureTests: UNLINKED_FIXTURE_TESTS,
-          initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+          initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
         });
 
         const row = await screen.findByRole("row", {
@@ -470,7 +476,7 @@ describe("TestFixturePage", () => {
         await userEvent.click(within(row).getByText(testName));
 
         expect(router?.location.pathname).toBe(
-          Urls.dataStudioTestFixtureTests(FIXTURE.id),
+          Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
         );
       },
     );
@@ -478,7 +484,7 @@ describe("TestFixturePage", () => {
     it("loads the tests again when the tab is opened again", async () => {
       setup({
         fixtureTests: FIXTURE_TESTS,
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
       });
       const testsUrl = `path:/api/ee/test-fixture/${FIXTURE.id}/tests`;
 
@@ -502,7 +508,7 @@ describe("TestFixturePage", () => {
     it("counts the tests that the user cannot see", async () => {
       setup({
         fixtureTests: { ...FIXTURE_TESTS, unreadable_test_count: 2 },
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
       });
 
       expect(
@@ -516,7 +522,7 @@ describe("TestFixturePage", () => {
     it("says when only tests the user cannot see use the fixture", async () => {
       setup({
         fixtureTests: createMockTestFixtureTests({ unreadable_test_count: 1 }),
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
       });
 
       expect(
@@ -530,7 +536,9 @@ describe("TestFixturePage", () => {
     });
 
     it("does not offer the export on the used by tab", async () => {
-      setup({ initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id) });
+      setup({
+        initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
+      });
 
       expect(
         await screen.findByText("No tests use this fixture"),
@@ -541,7 +549,9 @@ describe("TestFixturePage", () => {
     });
 
     it("says when no test uses the fixture", async () => {
-      setup({ initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id) });
+      setup({
+        initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
+      });
 
       expect(
         await screen.findByText("No tests use this fixture"),
@@ -551,7 +561,7 @@ describe("TestFixturePage", () => {
     it("shows the error when the tests cannot be loaded", async () => {
       setup({
         fixtureTestsStatus: 500,
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
+        initialRoute: Urls.dataStudioTestFixtureTests({ id: FIXTURE.id }),
       });
 
       expect(await screen.findByText("An error occurred")).toBeInTheDocument();

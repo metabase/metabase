@@ -14,7 +14,6 @@
    [metabase.metabot.self.core :as core]
    [metabase.metabot.self.openai.chat-completions :as chat-completions]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.json :as json]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
@@ -85,6 +84,11 @@
    ;; tool turn worked without it on 2026-10-06.
    ;; Max output: 65,536 tokens (`max_completion_tokens`, https://openrouter.ai/api/v1/models).
    "google/gemini-3.8-flash"         {:display-name "Gemini 3.8 Flash"        :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
+   ;; Classified 2026-12-23 from the catalog: reasoning is `mandatory`, with efforts low, high and max.
+   "mistralai/mistral-5-flash"       {:display-name "Mistral 5 Flash"         :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
+   ;; Classified 2026-12-23. The catalog lists effort `none`, but Mistral documents that the model always reasons and
+   ;; rejects `none` (https://docs.mistral.ai/inference/conversations/reasoning).
+   "mistralai/mistral-large-4-0"     {:display-name "Mistral Large 4"         :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
    "mistralai/mistral-medium-3-5"    {:display-name "Mistral Medium 3.5"      :context-window  262144 :reasoning :renderable}
    ;; probed 2026-09-08: OpenRouter honors `reasoning {:enabled false}` for kimi-k3 even though the
    ;; native Moonshot API cannot turn k3's thinking off — a title-shaped forced tool call under the
@@ -195,13 +199,14 @@
   (str/starts-with? (str model) "anthropic/"))
 
 (defn- model-supports-temperature?
-  "Whether an OpenRouter model id accepts an explicit `temperature`. Two families reject it: OpenAI's
-  GPT-5, GPT-6 and o-series, and current-generation Claude ([[claude/model-current-gen?]] once the `anthropic/`
-  prefix is off)."
+  "Whether an OpenRouter model id accepts an explicit `temperature`."
   [model]
   (let [model (str model)]
     (not (or (re-find #"^openai/gpt-[56]" model)
              (re-find #"^openai/o\d" model)
+             ;; "temperature is controlled by reasoning_effort for this model; omit it or use 1.0."
+             ;; https://github.com/langchain-ai/langchain/issues/42541
+             (re-find #"^mistralai/mistral-5" model)
              (and (anthropic-model? model)
                   (claude/model-current-gen? (subs model (count "anthropic/"))))))))
 
@@ -271,19 +276,11 @@
           (reasoning-mandatory? model) body
           :else                        (assoc body :reasoning {:enabled false}))))))
 
-(defn- estimated-prompt-tokens
-  "The estimated prompt tokens of the Chat Completions `body`: its JSON `messages` and `tools` in characters,
-  divided by 4 and rounded up. For example, 700,000 characters of JSON give 175,000.
-
-  OpenRouter's own admission check estimates tokens as characters ÷ 4 (probed in
-  https://github.com/metabase/metabase/pull/82436), and it rejects a request whose prompt plus `max_tokens` exceeds
-  the context length (https://openrouter.ai/docs/api-reference/parameters)."
-  [body]
-  (quot (+ (count (json/encode (select-keys body [:messages :tools]))) 3)
-        4))
-
 (defn- without-unfitting-default-cap
   "Remove the default `:max_tokens` from `body` when it does not fit the context window of `model`.
+
+  OpenRouter rejects a request whose prompt plus `max_tokens` exceeds the context length
+  (https://openrouter.ai/docs/api-reference/parameters).
 
   For example, on Claude Haiku 4.5, a prompt estimated at 175,000 tokens plus the 32,000 default exceeds the
   200,000 window, so the body gets no cap.
@@ -295,7 +292,7 @@
     (cond-> body
       (and (nil? max-tokens)
            window
-           (> (+ (estimated-prompt-tokens body) (:max_tokens body 0)) window))
+           (> (+ (chat-completions/estimated-prompt-tokens body) (:max_tokens body 0)) window))
       ;; With no cap, OpenRouter uses its own per-endpoint default (64000 measured on claude-haiku-4.5).
       (dissoc :max_tokens))))
 

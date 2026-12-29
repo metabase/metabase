@@ -166,6 +166,7 @@
            api-scope
            api.eid-translation
            collections
+           dashboards
            data-apps
            lib.schema
            models
@@ -975,7 +976,8 @@
                     :model/DashboardCard
                     :model/Field
                     :model/ModerationReview
-                    :model/Query}}
+                    :model/Query
+                    :model/Table}}
 
   data-apps
   {:team       "Data Apps"
@@ -2774,6 +2776,7 @@
            metabase.search.index-health
            metabase.search.ingestion
            metabase.search.init
+           metabase.search.lease
            metabase.search.scoring
            metabase.search.spec
            metabase.search.task.search-index}
@@ -5051,7 +5054,7 @@
            util
            util.config}
    :model-exports #{:model/SecurityAdvisory}
-   :model-imports #{:model/DataPermissions :model/Database :model/User}}
+   :model-imports #{:model/User}}
 
   enterprise/serialization
   {:team       "Data Apps"

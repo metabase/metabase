@@ -27,9 +27,17 @@ function useListActionTestsBySubjectQuery(
 }
 
 const ACTION_TEST_URLS: DataTestUrls<ActionTest> = {
-  getTestUrl: (test) => Urls.dataStudioActionTest(test.action_id, test.id),
+  getTestUrl: (test) =>
+    Urls.dataStudioActionTest(
+      { id: test.action_id, name: test.action?.name },
+      test.id,
+    ),
   getTestRunsUrl: (test, params) =>
-    Urls.dataStudioActionTestRuns(test.action_id, test.id, params),
+    Urls.dataStudioActionTestRuns(
+      { id: test.action_id, name: test.action?.name },
+      test.id,
+      params,
+    ),
 };
 
 function useActionName(actionId: WritebackActionId) {
@@ -44,7 +52,7 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   getSubjectId: (test) => test.action_id,
   useTestUrls: () => ACTION_TEST_URLS,
   getSuiteMemberUrl: (member) =>
-    Urls.dataStudioActionTest(member.subject_id, member.test_id),
+    Urls.dataStudioActionTest({ id: member.subject_id }, member.test_id),
   useSubjectName: useActionName,
   testType: "action",
   icon: modelIconMap.action,

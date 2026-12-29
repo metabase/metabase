@@ -111,14 +111,20 @@ describe("TestSuiteRunPage", () => {
       screen.getByRole("link", { name: /Counts refunds as revenue/ }),
     ).toHaveAttribute(
       "href",
-      Urls.transformTest(PAID_ORDERS_TRANSFORM_ID, REFUNDS_TEST.test_id),
+      Urls.transformTest(
+        { id: PAID_ORDERS_TRANSFORM_ID },
+        REFUNDS_TEST.test_id,
+      ),
     );
     expect(
       screen.getByRole("link", { name: /Keeps only paid orders/ }),
     ).toHaveAttribute(
       "href",
       Urls.dataTestRun(
-        Urls.transformTest(PAID_ORDERS_TRANSFORM_ID, PAID_ORDERS_TEST.test_id),
+        Urls.transformTest(
+          { id: PAID_ORDERS_TRANSFORM_ID },
+          PAID_ORDERS_TEST.test_id,
+        ),
         90,
       ),
     );

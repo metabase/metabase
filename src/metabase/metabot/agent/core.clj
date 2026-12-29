@@ -658,8 +658,10 @@
                                 :tool-names (set (keys base-tools))
                                 :request-canceled-chan request-canceled-chan)
                          (memory/add-client-ids (client-content-ids context))
+                         ;; The block gets `state` as it was before this turn, not the state of memory: that one
+                         ;; also holds the queries that this turn's viewed items seeded.
                          (as-> m (memory/set-context-block
-                                  m (messages/render-context-block context m (not full-context-replayed?))))
+                                  m (messages/render-context-block context m (not full-context-replayed?) state)))
                          (memory/set-dialect-preload (messages/dialect-preload context base-tools preloaded-skill-ids)))
         memory-atom  (doto (or external-memory-atom (atom nil)) (reset! memory))
         ;; `profile->tools` keys by name; `->entries` takes the tools themselves and keys them from
@@ -823,8 +825,18 @@
   (comp (record-call-usage-xf provider-and-model)
         (accumulate-usage-xf usage-atom provider-and-model)))
 
-(defn- step-limit-reply-parts
-  "The parts of the last LLM call of a turn that reached its step limit, or nil when there is no such call.
+(def ^:private held-back-part
+  "What the consumer gets in place of a part that it can't have yet.
+  The stream writer sends a keepalive for it, and nothing stores it."
+  {:type :reasoning, :text ""})
+
+(defn- step-limit-reply
+  "Make the last LLM call of a turn that reached its step limit.
+  Returns `[result parts]`, where `parts` is nil when there is no such call.
+
+  The caller decides what to do with the parts once it has them all.
+  Until then, `rf` gets a [[held-back-part]] for each one, so that a proxy sees traffic while the model thinks.
+  The call stops when `rf` returns `reduced`, and the `result` is then still wrapped.
 
   The call asks the model to tell the user what it couldn't do and why. It is not made when the request this turn
   serves was canceled. When building its input or making it throws, its parts are only the usage it reported before
@@ -833,28 +845,36 @@
   lets the model call none of them.
 
   `sent-parts` and `sent-steps` are what the turn's last loop call sent, in the form [[turn-input-parts]] takes."
-  [{:keys [agent iteration usage-atom]} sent-parts sent-steps]
+  [{:keys [agent rf iteration usage-atom]} result sent-parts sent-steps]
   (let [{:keys [profile tools system-msg context memory-atom tracking-opts]} agent
         memory @memory-atom]
-    (when-not (some-> (:request-canceled-chan memory) a/poll!)
+    (if (some-> (:request-canceled-chan memory) a/poll!)
+      [result nil]
       (let [iteration          (inc iteration)
             link-registry-atom (atom (get-in memory [:state :link-registry] {}))
-            parts-atom         (atom [])]
+            parts-atom         (atom [])
+            ;; Kept outside the reduction, so a call that throws keeps what the consumer already got.
+            result-box         (volatile! result)]
         (try
           (let [input-parts (conj (turn-input-parts sent-parts sent-steps context memory tools @link-registry-atom)
                                   {:role :user :content step-limit-instruction})]
-            (u/prog1 (ait/with-llm-call {:ai/iteration iteration
-                                         :ai/model     (:model profile)}
-                       (u/prog1 (into [] (comp (call-usage-xf usage-atom (:model profile))
-                                               (u/tee-xf parts-atom))
-                                      (call-llm memory profile tools system-msg iteration
-                                                (assoc tracking-opts :iteration iteration)
-                                                link-registry-atom input-parts "none"))
-                         (record-response! iteration <>)))
-              (swap! memory-atom memory/set-link-registry @link-registry-atom)))
+            (ait/with-llm-call {:ai/iteration iteration
+                                :ai/model     (:model profile)}
+              ;; Returning `reduced` ends the call.
+              (run! (fn [_part]
+                      (when (reduced? (vswap! result-box rf held-back-part))
+                        (reduced nil)))
+                    (eduction (call-usage-xf usage-atom (:model profile))
+                              (u/tee-xf parts-atom)
+                              (call-llm memory profile tools system-msg iteration
+                                        (assoc tracking-opts :iteration iteration)
+                                        link-registry-atom input-parts "none")))
+              (record-response! iteration @parts-atom))
+            (swap! memory-atom memory/set-link-registry @link-registry-atom)
+            [@result-box @parts-atom])
           (catch Exception e
             (log/warn e "The last call of a turn at its step limit failed")
-            (filterv #(= :usage (:type %)) @parts-atom)))))))
+            [@result-box (filterv #(= :usage (:type %)) @parts-atom)]))))))
 
 (defn- cut-short?
   "Whether a call's `parts` report that it stopped for a reason other than a normal end, such as its output limit or
@@ -873,15 +893,6 @@
        (not (has-tool-calls? parts))
        (not (cut-short? parts))
        (not (errored? parts))))
-
-(defn- result-after-parts
-  "`result` after reducing `parts` into it with `rf`, still wrapped in `reduced` when the consumer stops."
-  [rf result parts]
-  (reduce (fn [acc part]
-            (let [acc (rf acc part)]
-              (cond-> acc (reduced? acc) reduced)))
-          result
-          parts))
 
 (defn- loop-step
   "Execute one iteration of the agent loop. Returns next loop state.
@@ -957,11 +968,12 @@
               (let [reason (finish-reason iteration max-iter terminal-tools parts)]
                 ;; A model that must call a tool can't reply; elsewhere the web chat and Slack show a notice
                 (if (and (= reason :max-iterations) (:required-tool-call? profile))
-                  (let [reply-parts (step-limit-reply-parts loop-state input-parts input-steps)
-                        reply?      (text-reply? reply-parts)]
+                  (let [[result' reply-parts] (step-limit-reply loop-state result' input-parts input-steps)
+                        reply?                (text-reply? reply-parts)]
                     (ended-loop-state loop-state
-                                      (result-after-parts rf result' (cond->> reply-parts
-                                                                       (not reply?) (filter #(= :usage (:type %)))))
+                                      (u/reduce-preserving-reduced
+                                       rf result' (cond->> reply-parts
+                                                    (not reply?) (filter #(= :usage (:type %)))))
                                       reason
                                       (when-not reply? (step-limit-message))))
                   (ended-loop-state loop-state result' reason nil))))))))))

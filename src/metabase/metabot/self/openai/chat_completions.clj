@@ -468,6 +468,16 @@
        temperature (assoc :temperature temperature)
        max-tokens  (assoc :max_tokens max-tokens)))))
 
+(defn estimated-prompt-tokens
+  "The estimated prompt tokens of the Chat Completions `body`: its JSON `messages` and `tools` in characters,
+  divided by 4 and rounded up. For example, 700,000 characters of JSON give 175,000.
+
+  OpenRouter's own admission check estimates tokens this way (probed in
+  https://github.com/metabase/metabase/pull/82436)."
+  [body]
+  (quot (+ (count (json/encode (select-keys body [:messages :tools]))) 3)
+        4))
+
 ;;; Model catalog
 
 (defn malformed-catalog-ex

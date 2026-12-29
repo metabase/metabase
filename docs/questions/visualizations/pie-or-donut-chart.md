@@ -102,3 +102,10 @@ Consider using a bar or row chart (or a [stacked bar chart](./visualization-sett
 - Your data has more than three breakouts
 - Your metrics don't add up to 100% (for example, average rating - prefer a gauge chart in that case)
 - You have a lot of categories in each breakout
+
+## Further reading
+
+- [Treemaps](./treemap.md)
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Pivot tables](./pivot-table.md)
+- [Chart legends](./visualization-settings/legend.md)

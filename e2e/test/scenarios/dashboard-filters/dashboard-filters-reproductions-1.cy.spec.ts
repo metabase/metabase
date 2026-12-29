@@ -1010,8 +1010,7 @@ describe("issue 25908", () => {
     cy.findByText(questionDetails.name).click();
     cy.wait("@dataset");
 
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Title contains Li");
+    H.filterPill("Title contains Li").should("be.visible");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText(`Showing ${CASE_INSENSITIVE_ROWS} rows`);
   });
@@ -1522,7 +1521,9 @@ describe("issue 42829", () => {
 
   function drillAndVerifyResults() {
     H.getDashboardCard().findByText("SQL model-based question").click();
-    cy.findByTestId("qb-filters-panel").findByText("State is 2 selections");
+    cy.findByTestId("qb-filters-panel").within(() => {
+      H.filterPill("State is AK, AR").should("be.visible");
+    });
     cy.findByTestId("scalar-value").should("have.text", "2");
   }
 

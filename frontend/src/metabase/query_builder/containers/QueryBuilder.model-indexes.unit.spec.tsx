@@ -163,6 +163,22 @@ describe("QueryBuilder > model indexes", () => {
   });
 
   describe("indexing a column in the metadata editor", () => {
+    it("shows record search limit under index switch", async () => {
+      setupStatefulModelIndexEndpoints({
+        modelId: MODEL_ID,
+        nextIndexId: CREATED_INDEX_ID,
+      });
+      const { store } = await setupModelPage();
+
+      await editTitleMetadata(store);
+
+      expect(getIndexToggle()).toBeInTheDocument();
+      expect(screen.getByTestId("model-index-alert")).toHaveTextContent(
+        "Record search covers at most 25,000 records of a model. To find any record, use a question with a dropdown filter: pick a value from the list to see its record.",
+      );
+      await waitForQueryToFinish(store);
+    });
+
     it("creates, deletes and re-creates the index of the second column", async () => {
       setupStatefulModelIndexEndpoints({
         modelId: MODEL_ID,

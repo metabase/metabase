@@ -3327,59 +3327,60 @@
 (deftest turn-git-sync-mark-official-off-over-official-content-test
   (mt/with-empty-h2-app-db!
     (encryption-test/with-secret-key nil
-      (doseq [[label {:keys [url-row insert-content!]} expected]
-              [["a URL and an Official collection turn the setting off"
-                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
-                 :insert-content! insert-official-collection!}
-                ["false" "false"]]
-               ["a URL only in the legacy value column counts as set"
-                {:url-row {:value git-sync-url} :insert-content! insert-official-collection!}
-                ["false" "false"]]
-               ["a blank URL doesn't count as set"
-                {:url-row {:value "" :value_with_aad ""} :insert-content! insert-official-collection!}
-                nil]
-               ["an Official collection in another namespace counts"
-                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
-                 :insert-content! #(insert-official-collection! {:namespace "snippets"})}
-                ["false" "false"]]
-               ["an archived Official collection doesn't count"
-                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
-                 :insert-content! #(insert-official-collection! {:archived true})}
-                nil]
-               ["a verified card counts"
-                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
-                 :insert-content! #(insert-reviewed-item! "card" {} ["verified"])}
-                ["false" "false"]]
-               ["a verified dashboard counts"
-                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
-                 :insert-content! #(insert-reviewed-item! "dashboard" {} ["verified"])}
-                ["false" "false"]]
-               ["an archived verified card doesn't count"
-                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
-                 :insert-content! #(insert-reviewed-item! "card" {:archived true} ["verified"])}
-                nil]
-               ["an archived verified dashboard doesn't count"
-                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
-                 :insert-content! #(insert-reviewed-item! "dashboard" {:archived true} ["verified"])}
-                nil]
-               ["a card whose most recent review removed its verification doesn't count"
-                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
-                 :insert-content! #(insert-reviewed-item! "card" {} ["verified" nil])}
-                nil]
-               ["without official content, the setting stays unset"
-                {:url-row {:value git-sync-url :value_with_aad git-sync-url}}
-                nil]
-               ["without a URL, the setting stays unset"
-                {:insert-content! insert-official-collection!}
-                nil]]]
-        (testing (str "yhzlh0 : " label)
-          (impl/test-migrations "yhzlh0" [migrate!]
-            (when url-row
-              (t2/insert! :setting (assoc url-row :key "git-sync-url")))
-            (when insert-content!
-              (insert-content!))
-            (migrate!)
-            (is (= expected (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official")))))))))
+      (impl/with-reusable-migration-start! "yhzlh0"
+        (doseq [[label {:keys [url-row insert-content!]} expected]
+                [["a URL and an Official collection turn the setting off"
+                  {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                   :insert-content! insert-official-collection!}
+                  ["false" "false"]]
+                 ["a URL only in the legacy value column counts as set"
+                  {:url-row {:value git-sync-url} :insert-content! insert-official-collection!}
+                  ["false" "false"]]
+                 ["a blank URL doesn't count as set"
+                  {:url-row {:value "" :value_with_aad ""} :insert-content! insert-official-collection!}
+                  nil]
+                 ["an Official collection in another namespace counts"
+                  {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                   :insert-content! #(insert-official-collection! {:namespace "snippets"})}
+                  ["false" "false"]]
+                 ["an archived Official collection doesn't count"
+                  {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                   :insert-content! #(insert-official-collection! {:archived true})}
+                  nil]
+                 ["a verified card counts"
+                  {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                   :insert-content! #(insert-reviewed-item! "card" {} ["verified"])}
+                  ["false" "false"]]
+                 ["a verified dashboard counts"
+                  {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                   :insert-content! #(insert-reviewed-item! "dashboard" {} ["verified"])}
+                  ["false" "false"]]
+                 ["an archived verified card doesn't count"
+                  {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                   :insert-content! #(insert-reviewed-item! "card" {:archived true} ["verified"])}
+                  nil]
+                 ["an archived verified dashboard doesn't count"
+                  {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                   :insert-content! #(insert-reviewed-item! "dashboard" {:archived true} ["verified"])}
+                  nil]
+                 ["a card whose most recent review removed its verification doesn't count"
+                  {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                   :insert-content! #(insert-reviewed-item! "card" {} ["verified" nil])}
+                  nil]
+                 ["without official content, the setting stays unset"
+                  {:url-row {:value git-sync-url :value_with_aad git-sync-url}}
+                  nil]
+                 ["without a URL, the setting stays unset"
+                  {:insert-content! insert-official-collection!}
+                  nil]]]
+          (testing (str "yhzlh0 : " label)
+            (impl/test-migrations "yhzlh0" [migrate!]
+              (when url-row
+                (t2/insert! :setting (assoc url-row :key "git-sync-url")))
+              (when insert-content!
+                (insert-content!))
+              (migrate!)
+              (is (= expected (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official"))))))))))
 
 (deftest turn-git-sync-mark-official-off-keeps-saved-value-test
   (testing "yhzlh0 : a saved git-sync-mark-official is kept"

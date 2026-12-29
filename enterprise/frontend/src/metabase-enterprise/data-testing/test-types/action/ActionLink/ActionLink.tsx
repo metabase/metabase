@@ -18,7 +18,7 @@ export function ActionLink({ test }: ActionLinkProps) {
   return (
     <Group gap="sm" wrap="nowrap">
       <FixedSizeIcon name="bolt" c="core-brand" />
-      <Anchor component={ForwardRefLink} to={Urls.dataStudioAction(action.id)}>
+      <Anchor component={ForwardRefLink} to={Urls.dataStudioAction(action)}>
         {action.name}
       </Anchor>
     </Group>

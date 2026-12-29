@@ -272,6 +272,8 @@
                    "openai/gpt-5.4-mini" "openai/o1" "openai/o3-mini"]]
       (testing model
         (is (nil? (request-body-temperature model))))))
+  (testing "Mistral 5 controls it by reasoning effort"
+    (is (nil? (request-body-temperature "mistralai/mistral-5-flash"))))
   (testing "neither does current-generation Claude, whose OpenRouter ids use dots for the minor version"
     (doseq [model ["anthropic/claude-fable-5" "anthropic/claude-opus-5" "anthropic/claude-opus-4.8"
                    "anthropic/claude-opus-4.7" "anthropic/claude-sonnet-5"
@@ -282,7 +284,8 @@
 (deftest ^:parallel request-body-keeps-temperature-for-models-that-accept-it-test
   (testing "every other whitelisted model still gets the profile's temperature"
     (doseq [model ["anthropic/claude-opus-4.5" "anthropic/claude-sonnet-4.5" "anthropic/claude-haiku-4.5"
-                   "deepseek/deepseek-v4-pro" "mistralai/mistral-medium-3-5" "z-ai/glm-5.2"]]
+                   "deepseek/deepseek-v4-pro" "mistralai/mistral-large-4-0"
+                   "mistralai/mistral-medium-3-5" "z-ai/glm-5.2"]]
       (testing model
         (is (= 0.3 (request-body-temperature model))))))
   (testing "the 4.6 Claudes accept temperature only while reasoning is off — enabled thinking rejects it"
@@ -441,6 +444,12 @@
     (let [body (body-for {:model "google/gemini-3.8-flash" :schema {:type "object"} :max-tokens 512})]
       (is (= 2048 (:max_tokens body)))
       (is (not (contains? body :reasoning)))))
+  (testing "Mistral's always-reasoning models get the floor and no directive"
+    (doseq [model ["mistralai/mistral-5-flash" "mistralai/mistral-large-4-0"]]
+      (testing model
+        (let [body (body-for {:model model :schema {:type "object"} :max-tokens 512})]
+          (is (= 2048 (:max_tokens body)))
+          (is (not (contains? body :reasoning)))))))
   (testing "a non-mandatory model keeps its cap — it got the disable instead"
     (let [body (body-for {:model "anthropic/claude-sonnet-4.6" :schema {:type "object"} :max-tokens 512})]
       (is (= 512 (:max_tokens body)))
@@ -464,6 +473,7 @@
                                "anthropic/claude-sonnet-5"
                                "anthropic/claude-sonnet-4.6" "deepseek/deepseek-v4-pro" "deepseek/deepseek-v4-pro-0813"
                                "deepseek/deepseek-v4-flash-0731" "google/gemini-3.8-flash"
+                               "mistralai/mistral-5-flash" "mistralai/mistral-large-4-0"
                                "mistralai/mistral-medium-3-5" "moonshotai/kimi-k3" "openai/gpt-5.4" "openai/gpt-5.4-mini"
                                "qwen/qwen3.8-max-0902" "z-ai/glm-5.3" "z-ai/glm-5.3-flash" "z-ai/glm-5.2"}
           renderable-default #{"openai/gpt-6.2-astra" "openai/gpt-6.2-sol" "openai/gpt-5.6-sol" "openai/gpt-5.6-terra"

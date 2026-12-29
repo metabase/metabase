@@ -175,6 +175,7 @@ export const runQuestionQuery = ({
     }
 
     const startTime = new Date();
+    getState().qb.cancelQueryController?.abort();
     const cancelQueryController = new AbortController();
 
     apiRunQuestionQuery(question, {
@@ -185,7 +186,11 @@ export const runQuestionQuery = ({
       editedQuestionId: getPreExistingQuestionId(originalQuestion),
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
-      .catch((error) => dispatch(queryErrored(startTime, error)));
+      .catch((error) => {
+        if (getState().qb.cancelQueryController === cancelQueryController) {
+          dispatch(queryErrored(startTime, error));
+        }
+      });
 
     dispatch({ type: RUN_QUERY_TYPE, payload: { cancelQueryController } });
   };

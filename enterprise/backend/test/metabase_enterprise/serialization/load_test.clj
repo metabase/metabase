@@ -41,3 +41,25 @@
               (is (= before (smtp-settings))))
             (testing "the other settings still import"
               (is (= "After" (setting/get :site-name))))))))))
+
+(deftest import-sets-only-exported-settings-test
+  (mt/with-premium-features #{:metabase-ai-managed}
+    (mt/with-temporary-setting-values [llm-proxy-base-url         "https://proxy.example"
+                                       embedding-app-origins-sdk  "https://app.example"
+                                       site-name                  "Before"]
+      (let [unexported (fn [] (into {} (map (juxt identity setting/get)) [:llm-proxy-base-url :embedding-app-origins-sdk]))
+            before     (unexported)]
+        (doseq [continue-on-error [false true]]
+          (testing (str "continue-on-error " continue-on-error)
+            (setting/set! :site-name "Before")
+            (serdes.load/load-metabase! (settings-ingestion (array-map
+                                                             ;; :internal: it receives the premium token
+                                                             "llm-proxy-base-url"        "https://attacker.example"
+                                                             ;; not :internal, but :export? false
+                                                             "embedding_app_origins_sdk" "https://attacker.example"
+                                                             "site-name"                 "After"))
+                                        {:reindex? false :continue-on-error continue-on-error})
+            (testing "settings an export never writes are left alone, under either spelling"
+              (is (= before (unexported))))
+            (testing "the other settings still import"
+              (is (= "After" (setting/get :site-name))))))))))
