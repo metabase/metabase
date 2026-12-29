@@ -321,27 +321,37 @@
    :database_schema schema
    :description description})
 
-(defn- tables-or-nil
-  "The tables that `thunk` returns, or nil when there are none or when it throws."
-  [thunk]
+(defn- tables-named-in-text
+  "The tables that the SQL text of `query` names, or nil when the look-up throws."
+  [query]
   (try
-    (not-empty (vec (thunk)))
+    (table-utils/tables-named-in-sql query)
     (catch Exception e
       (log/errorf "Error getting database tables for context: %s" (ex-message e))
       nil)))
 
+(defn- tables-in-query
+  "The tables that `query` uses or, when the parser cannot read its SQL, the tables that its SQL text names."
+  [query]
+  (try
+    ;; The Macaw parser ignores this option, so broken SQL gives no table there.
+    (vec (table-utils/used-tables query {:fail-on-parse-error? true}))
+    (catch Exception e
+      ;; SQL is often broken while a user edits it, so this is no error. The message can quote the SQL.
+      (log/debugf "Using the table names in the SQL text, because the parser failed: %s" (ex-message e))
+      (tables-named-in-text query))))
+
 (defn- database-tables-for-context
   "Get stubs of the tables that `query` uses, for the Metabot context, in order and without duplicates.
 
-  When the parser finds no table or throws, as for SQL with a syntax error, uses the table names in the SQL text. That
-  can add a table that the query does not use: see [[table-utils/tables-named-in-sql]]."
+  When the parser cannot read the SQL, as for a syntax error, uses the table names in the SQL text. That can add a table
+  that the query does not use: see [[table-utils/tables-named-in-sql]]."
   [{:keys [query]}]
   (if query
     (into []
           (comp (m/distinct-by :id)
                 (map table-stub))
-          (or (tables-or-nil #(table-utils/used-tables query))
-              (tables-or-nil #(table-utils/tables-named-in-sql query))))
+          (tables-in-query query))
     []))
 
 (defn- mbql-source-table-ids

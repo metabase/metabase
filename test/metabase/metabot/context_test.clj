@@ -17,6 +17,7 @@
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.table-utils :as table-utils]
    [metabase.permissions.core :as perms]
+   [metabase.sql-tools.settings :as sql-tools.settings]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
@@ -41,7 +42,7 @@
   (testing "Used tables become lightweight stubs — id/type/name/schema/description only, never columns"
     (let [used [{:id 1 :name "used1" :schema "public" :description "first"}
                 {:id 2 :name "used2" :schema nil :description nil}]]
-      (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] used)]
+      (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_ _] used)]
         (let [result (#'context/database-tables-for-context {:query users-native-query})]
           (is (= [{:id 1 :type :table :name "used1" :database_schema "public" :description "first"}
                   {:id 2 :type :table :name "used2" :database_schema nil :description nil}]
@@ -51,26 +52,28 @@
               "Stubs must not carry columns — the renderer re-fetches details by id"))))))
 
 (deftest database-tables-for-context-no-used-tables
-  (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] [])]
-    (let [result (#'context/database-tables-for-context {:query (query-without-table-names)})]
-      (is (empty? result) "Should return empty when no used tables"))))
+  (testing "Returns empty when the parser finds no table, also when the SQL text names one"
+    (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [& _] [])]
+      (mt/with-test-user :crowberto
+        (let [query (lib/native-query (mt/metadata-provider) "SELECT * FROM orders")]
+          (is (empty? (#'context/database-tables-for-context {:query query}))))))))
 
 (deftest database-tables-for-context-exception-handling
   (testing "Returns empty when `used-tables` throws and the SQL names no table"
-    (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] (throw (Exception. "boom")))]
+    (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_ _] (throw (Exception. "boom")))]
       (let [result (#'context/database-tables-for-context {:query (query-without-table-names)})]
         (is (empty? result))))))
 
 (deftest database-tables-for-context-nil-used-tables
   (testing "Handles nil used-tables gracefully"
-    (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] nil)]
+    (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_ _] nil)]
       (let [result (#'context/database-tables-for-context {:query (query-without-table-names)})]
         (is (empty? result) "Should return empty when used-tables is nil")))))
 
 (deftest database-tables-for-context-duplicate-ids
   (testing "Deduplicates used tables by id"
     (let [used [{:id 1 :name "a"} {:id 1 :name "a"} {:id 2 :name "b"}]]
-      (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] used)]
+      (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_ _] used)]
         (let [result (#'context/database-tables-for-context {:query users-native-query})]
           (is (= [1 2] (map :id result)) "Should preserve order and remove duplicates"))))))
 
@@ -414,6 +417,11 @@
       (assoc-in [:stages 0 :native] sql)
       lib-be/normalize-query))
 
+(defn- throw-parse-error
+  "A stub for [[table-utils/used-tables]] that throws, as for SQL that the parser cannot read."
+  [& _]
+  (throw (ex-info "parse error" {})))
+
 (defn- query-tables
   "The `[schema name]` of each table that the look-up gives for `query`, without the rest of the context."
   [query]
@@ -546,7 +554,7 @@
    :postgres [{:schema "public" :name "orders"}]
    (fn [mp]
      ;; The parser is not under test here, so the time is the time of the look-up only.
-     (mt/with-dynamic-fn-redefs [table-utils/used-tables (constantly [])]
+     (mt/with-dynamic-fn-redefs [table-utils/used-tables throw-parse-error]
        (let [repeated (fn [n text] (str/join (repeat n text)))]
          (doseq [[description sql]
                  {"text value of 5,000 characters"    (str "SELECT '" (repeated 5000 "x") "', COUNT(* FROM orders")
@@ -600,7 +608,7 @@
   ;; A test run without the driver plugins does not know drivers such as `:snowflake`.
   (with-redefs [driver.impl/hierarchy (cond-> driver.impl/hierarchy
                                         (not (isa? driver.impl/hierarchy driver :sql)) (derive driver :sql))]
-    (mt/with-dynamic-fn-redefs [table-utils/used-tables  (constantly [])
+    (mt/with-dynamic-fn-redefs [table-utils/used-tables  throw-parse-error
                                 driver.u/database->driver (constantly driver)]
       (query-tables query))))
 
@@ -765,11 +773,12 @@
    :postgres [{:schema "public" :name "orders"}]
    (fn [mp]
      (let [query (lib/native-query mp "mail from orders")]
-       (testing "the text gives the table for a SQL database"
-         (is (= [["public" "orders"]] (query-tables query))))
-       (testing "the same text gives no table for a database that is not SQL"
-         (mt/with-dynamic-fn-redefs [driver.u/database->driver (constantly :mongo)]
-           (is (= [] (query-tables query)))))))))
+       (mt/with-dynamic-fn-redefs [table-utils/used-tables throw-parse-error]
+         (testing "the text gives the table for a SQL database"
+           (is (= [["public" "orders"]] (query-tables query))))
+         (testing "the same text gives no table for a database that is not SQL"
+           (mt/with-dynamic-fn-redefs [driver.u/database->driver (constantly :mongo)]
+             (is (= [] (query-tables query))))))))))
 
 (deftest lookup-after-used-tables-throws-test
   (testing "an exception in `used-tables` does not stop the look-up"
@@ -777,7 +786,7 @@
      :postgres [{:schema "public" :name "orders"}]
      (fn [mp]
        (let [query (lib/native-query mp "SELECT COUNT(* FROM orders")]
-         (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_] (throw (ex-info "boom" {})))]
+         (mt/with-dynamic-fn-redefs [table-utils/used-tables (fn [_ _] (throw (ex-info "boom" {})))]
            (is (= [["public" "orders"]] (query-tables query)))))))))
 
 (deftest lookup-error-gives-no-tables-test
@@ -791,11 +800,25 @@
          (mt/with-dynamic-fn-redefs [metabot.db/query-table-references (fn [& _] (throw (ex-info "boom" {})))]
            (is (= [] (query-tables query)))))))))
 
-(deftest lookup-cte-name-is-a-known-gap-test
-  (testing "valid SQL that reads only a CTE with the name of a real table also gives that table"
-    (mt/with-test-user :crowberto
-      (is (= [["PUBLIC" "ORDERS"]]
-             (sql-tables (mt/metadata-provider) "WITH orders AS (SELECT 1 AS a) SELECT * FROM orders"))))))
+(deftest valid-sql-does-not-use-the-lookup-test
+  (testing "valid SQL that reads only a CTE with the name of a real table does not give that table"
+    (do-with-tables!
+     :postgres [{:schema "public" :name "orders"}]
+     (fn [mp]
+       (doseq [sql ["WITH orders AS (SELECT 1 AS a) SELECT * FROM orders"
+                    "WITH orders AS (SELECT * FROM raw.not_in_metabase) SELECT * FROM orders"]]
+         (testing sql
+           (is (= [] (sql-tables mp sql)))))))))
+
+(deftest no-lookup-without-an-exception-is-a-known-gap-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     (testing "the parser does not read the query in an EXPLAIN, and does not throw"
+       (is (= [] (sql-tables mp "EXPLAIN SELECT * FROM orders"))))
+     (testing "the Macaw parser does not throw for broken SQL"
+       (binding [sql-tools.settings/*parser-backend-override* :macaw]
+         (is (= [] (sql-tables mp "SELECT COUNT(* FROM orders"))))))))
 
 (deftest lookup-table-limit-test
   ;; The order in the SQL is not the order of the IDs, and not the order of the names.

@@ -145,19 +145,25 @@
 
   Args:
   - query: A query map containing :database key and native SQL content
+  - Options map with :fail-on-parse-error? boolean flag: throw when the parser cannot read the SQL, instead of
+    returning no tables
 
   Returns:
   A sequence of table model instances representing all tables used in the query,
   both directly recognized and fuzzy-matched ones."
-  [{:keys [database] :as query}]
-  (let [analysis-result (query-analyzer/tables-for-native query :all-drivers-trusted? true)
-        queried-tables (->> analysis-result
-                            :tables
-                            (map #(set/rename-keys % {:table :name, :table-id :id})))
-        {recognized-tables true, unrecognized-tables false} (group-by t2/instance? queried-tables)
-        recognized-tables (used-tables-from-ids database (keep :id recognized-tables))]
-    (concat recognized-tables
-            (find-matching-tables database unrecognized-tables (map :id recognized-tables)))))
+  ([query]
+   (used-tables query nil))
+  ([{:keys [database] :as query} {:keys [fail-on-parse-error?]}]
+   (let [analysis-result (query-analyzer/tables-for-native query
+                                                           :all-drivers-trusted? true
+                                                           :fail-on-parse-error? (boolean fail-on-parse-error?))
+         queried-tables (->> analysis-result
+                             :tables
+                             (map #(set/rename-keys % {:table :name, :table-id :id})))
+         {recognized-tables true, unrecognized-tables false} (group-by t2/instance? queried-tables)
+         recognized-tables (used-tables-from-ids database (keep :id recognized-tables))]
+     (concat recognized-tables
+             (find-matching-tables database unrecognized-tables (map :id recognized-tables))))))
 
 (def ^:private max-named-tables
   "Maximum number of tables that [[tables-named-in-sql]] returns. The LLM gets the columns of each one."
