@@ -3,6 +3,7 @@
    [clojure.math :as math]
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.funnysql.util :as funnysql.util]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.db :as search.db]
@@ -22,9 +23,8 @@
    ["CREATE UNIQUE INDEX %s_identity_idx ON %s (model, model_id)"]))
 
 (defmethod specialization/batch-delete! :h2
-  ([table model ids] (specialization/batch-delete! nil table model ids))
-  ([conn table model ids]
-   (search.db/delete-index-batch! conn table model ids)))
+  [conn table model ids where]
+  (search.db/delete-index-batch! conn table model ids where))
 
 (def ^:private upsert-lock (Object.))
 
@@ -38,6 +38,35 @@
        (doseq [[model model-entries] (group-by :model entries)]
          (specialization/delete-rows! conn table model (map :model_id model-entries)))
        (search.db/insert-rows! conn table entries)))))
+
+(defn- insert-absent!
+  "Insert those of `entries` whose document has no row in `table`."
+  [conn table entries]
+  (loop [attempts-left 3]
+    (let [kept    (search.db/index-keys conn table entries nil)
+          absent  (remove #(kept [(:model %) (str (:model_id %))]) entries)
+          raced?  (when (seq absent)
+                    (try
+                      (search.db/insert-rows! conn table absent)
+                      false
+                      (catch Exception e
+                        ;; An incremental write whose transaction held one of these keys committed after the read.
+                        ;; Its row is visible now, so read again and leave it.
+                        (if (and (pos? attempts-left) (sql-errors/duplicate-key? e))
+                          true
+                          (throw e)))))]
+      (when raced?
+        (recur (dec attempts-left))))))
+
+(defmethod specialization/batch-upsert-unless-newer! :h2
+  [conn table entries since]
+  ;; H2 makes the conditional delete wait for a row that an uncommitted incremental write holds, then re-checks it
+  ;; once committed, so a newer row survives. Every row left for these keys is newer, or arrived after the delete.
+  ;; The lock keeps an autocommitted incremental write from landing between the read and the insert.
+  (locking upsert-lock
+    (doseq [[model model-entries] (group-by :model entries)]
+      (specialization/delete-rows! conn table model (map :model_id model-entries) [:< :updated_at since]))
+    (insert-absent! conn table entries)))
 
 (defn- wildcard-tokens [search-term]
   (->> (str/split search-term #"\s+")
