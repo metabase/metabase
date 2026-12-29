@@ -2,6 +2,7 @@
   (:require
    [clj-ldap.client :as ldap]
    [diehard.core :as dh]
+   [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.sso.ldap.default-implementation :as default-impl]
    [metabase.sso.settings :as sso.settings]
@@ -183,8 +184,9 @@
      (do-with-ldap-connection (connection-options) #(verify-password % user-info password))))
 
   ([conn user-info password]
-   (let [dn (if (string? user-info) user-info (:dn user-info))]
-     (dh/with-timeout {:timeout-ms (int (* 1000 (sso.settings/ldap-timeout-seconds)))
+   (let [dn      (if (string? user-info) user-info (:dn user-info))
+         timeout (or (::timeout-seconds (meta user-info)) (sso.settings/ldap-timeout-seconds))]
+     (dh/with-timeout {:timeout-ms (int (* 1000 timeout))
                        :interrupt? true}
        (ldap/bind? conn dn password)))))
 
@@ -192,7 +194,8 @@
   "A map of all ldap settings"
   []
   (setting/with-grouped-read
-    {:first-name-attribute (sso.settings/ldap-attribute-firstname)
+    {:timeout-seconds      (sso.settings/ldap-timeout-seconds)
+     :first-name-attribute (sso.settings/ldap-attribute-firstname)
      :last-name-attribute  (sso.settings/ldap-attribute-lastname)
      :email-attribute      (sso.settings/ldap-attribute-email)
      :sync-groups?         (sso.settings/ldap-group-sync)
@@ -207,11 +210,15 @@
   "Get user information for the supplied username."
   ([username :- ms/NonBlankString]
    ;; the server and where to search on it have to come from the same configuration
-   (let [[options settings] (setting/with-grouped-read
-                              [(settings->ldap-options) (ldap-settings)])]
-     ;; in a function, so that printing the metadata doesn't show the bind password
-     (some-> (do-with-ldap-connection options #(find-user % username settings))
-             (vary-meta assoc ::connection-options (constantly options)))))
+   (premium-features/do-with-current-features
+    (fn []
+      (let [[options settings] (setting/with-grouped-read
+                                 [(settings->ldap-options) (ldap-settings)])]
+        ;; Keep the bind password out of printed metadata.
+        (some-> (do-with-ldap-connection options #(find-user % username settings))
+                (vary-meta assoc
+                           ::connection-options (constantly options)
+                           ::timeout-seconds (:timeout-seconds settings)))))))
 
   ([ldap-connection :- (ms/InstanceOfClass LDAPConnectionPool)
     username        :- ms/NonBlankString]
@@ -220,7 +227,7 @@
   ([ldap-connection :- (ms/InstanceOfClass LDAPConnectionPool)
     username        :- ms/NonBlankString
     settings        :- default-impl/LDAPSettings]
-   (dh/with-timeout {:timeout-ms (int (* 1000 (sso.settings/ldap-timeout-seconds)))
+   (dh/with-timeout {:timeout-ms (int (* 1000 (or (:timeout-seconds settings) (sso.settings/ldap-timeout-seconds))))
                      :interrupt? true}
      (default-impl/find-user ldap-connection username settings))))
 

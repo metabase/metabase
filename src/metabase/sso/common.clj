@@ -6,6 +6,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
+   [metabase.settings.core :as setting]
    [metabase.sso.db :as sso.db]
    [metabase.sso.ldap :as ldap]
    [metabase.sso.ldap.default-implementation :as ldap.impl]
@@ -82,12 +83,13 @@
   "The directory entry of `username` when LDAP is enabled and its directory finds `username`, or nil, so that callers
   treat `username` as a local user, also when the lookup fails (for example, when the LDAP server is unavailable)."
   [username :- :string]
-  (when (ldap.settings/ldap-enabled)
-    (try
-      (ldap/find-user username)
-      (catch Throwable e
-        (log/warnf "LDAP user lookup failed: %s" (ex-message e))
-        nil))))
+  (setting/with-grouped-read
+    (when (ldap.settings/ldap-enabled)
+      (try
+        (ldap/find-user username)
+        (catch Throwable e
+          (log/warnf "LDAP user lookup failed: %s" (ex-message e))
+          nil)))))
 
 (mu/defn sso-source-only? :- :boolean
   "Whether a User with `sso-source` signs in only through their SSO provider: the provider is enabled and the User
