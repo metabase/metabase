@@ -944,6 +944,8 @@
     (mt/user->id :rasta)
     (do-with-worktree-index!
      (fn [_worktree-id]
+       ;; The first read after a build syncs, so read once here to keep the next read from syncing in the new locale.
+       (search.index/active-table)
        (binding [i18n/*site-locale-override* (if (= "de" (i18n/site-locale-string)) "fr" "de")]
          (testing "this node still tracks the worktree's index of the old locale"
            (is (some? (search.index/active-table))))

@@ -411,7 +411,7 @@
   (mdb/with-default-worktree-scope
     (with-appdb-lease "locale-change reindex"
       (fn [] (search.engine/reindex! :search.engine/appdb {})))
-    ;; An existing index in this locale missed writes made under the previous locale.
+    ;; A build that is already running may be for the previous locale, so queue another.
     (search.worktree/request-index-builds! {:rebuild? true})))
 
 (defn- request-locale-reindex! []
@@ -442,7 +442,7 @@
     ;; Not left to the rebuild, which runs later: until it finished, searches would read an index that missed writes.
     (when (not= previous-value new-value)
       (search.index/discard-locale-indexes!))
-      (if search.ingestion/*force-sync*
-        (run-locale-reindex!)
-        ;; The event fires inside the settings transaction, whose dynamic bindings a background worker must not inherit.
-        (mdb/do-after-commit request-locale-reindex!)))))
+    (if search.ingestion/*force-sync*
+      (run-locale-reindex!)
+      ;; The event fires inside the settings transaction, whose dynamic bindings a background worker must not inherit.
+      (mdb/do-after-commit request-locale-reindex!))))

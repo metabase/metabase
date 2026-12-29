@@ -126,7 +126,7 @@
     since :- (ms/InstanceOfClass java.time.temporal.Temporal)]
    (assoc (rebuild-context table) :since since)))
 
-(declare exists?)
+(declare exists? request-late-init!)
 
 (defn- database-indexes
   "The index tables of the worktree whose indexes this thread uses that the database metadata names, by status.
@@ -238,16 +238,28 @@
               (search.db/active-index-name nil :appdb (index-version) (i18n/site-locale-string)))
             keyword)))
 
+(defn- untracked-in-prod?
+  "Whether this is a production node that tracks no active table of the default worktree."
+  []
+  (and config/is-prod? (not (mdb/non-default-worktree?)) (nil? (:active (tracked)))))
+
 (defn current-active-table
   "The active index table to search now, or nil when there is none.
 
   [[active-table]] can lag a rebuild on another node, or a change of the site locale, by minutes, and the table it then
   returns gets no more writes.
-  The site locale comes from the settings cache, which can lag a change on another node by a minute."
+  The site locale comes from the settings cache, which can lag a change on another node by a minute.
+  A production node that tracks no table syncs in the background, since a builder can hold the lock that the sync needs
+  across DDL and ANALYZE."
   []
-  ;; This also records that this node still uses its index.
-  (sync-tracking-atoms-if-stale!)
-  (database-active-table))
+  (if (untracked-in-prod?)
+    (u/prog1 (database-active-table)
+      (when <>
+        (request-late-init!)))
+    (do
+      ;; This also records that this node still uses its index.
+      (sync-tracking-atoms-if-stale!)
+      (database-active-table))))
 
 (defn existing-active-table
   "The active index table that the database names now, or nil when it names none or the table is gone.
@@ -397,23 +409,6 @@
   (let [index-state (tracked)]
     (or (:active (sync-tracking-atoms!))
         (index-not-found! index-state cause))))
-
-(defn- untracked-in-prod?
-  "Whether this is a production node that tracks no active table of the default worktree."
-  []
-  (and config/is-prod? (not (mdb/non-default-worktree?)) (nil? (:active (tracked)))))
-
-(defn queryable-table
-  "The table that a search should query, or nil when there is none.
-  This is [[active-table]], except that a production node which tracks none reads its name from the metadata. That read
-  does not wait for the tracking lock, which a builder can hold across DDL and ANALYZE. The sync that needs the lock
-  runs in the background."
-  []
-  (if (untracked-in-prod?)
-    (when-let [table (when-not *mocking-tables* (:active (database-indexes)))]
-      (request-late-init!)
-      table)
-    (active-table)))
 
 (defn- isolate-write!
   "Run `f` directly unless already in a transaction, in which case use a savepoint so the caller can catch an error
