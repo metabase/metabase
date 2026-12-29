@@ -536,3 +536,14 @@
     (testing "a source card that cannot be read counts as joined"
       (is (true? (lib/any-explicit-join-recursive?
                   (assoc-in (sourcing 1) [:stages 0 :source-card] 999)))))))
+
+(deftest ^:parallel any-explicit-join-recursive-cycle-test
+  (testing "cards that source each other end the walk instead of looping"
+    (let [sourcing (fn [card-id]
+                     {:lib/type :mbql/query
+                      :database (meta/id)
+                      :stages   [{:lib/type :mbql.stage/mbql, :source-card card-id}]})
+          card     (fn [id source-id]
+                     {:id id, :name (str "Card " id), :database-id (meta/id), :dataset-query (sourcing source-id)})
+          mp       (lib.tu/mock-metadata-provider meta/metadata-provider {:cards [(card 1 2) (card 2 1)]})]
+      (is (false? (lib/any-explicit-join-recursive? (lib/query mp (sourcing 1))))))))
