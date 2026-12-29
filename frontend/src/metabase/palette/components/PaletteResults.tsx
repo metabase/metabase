@@ -84,6 +84,7 @@ const FullSearchCTA = ({
 type Props = Omit<StackProps, "children"> & {
   locationQuery: SearchQuery;
   searchRequestId?: string;
+  searchFulfilledAt?: number;
   searchResults?: SearchResponse;
   liveSearchTerm: string;
   debouncedSearchTerm: string;
@@ -92,6 +93,7 @@ type Props = Omit<StackProps, "children"> & {
 export const PaletteResults = ({
   locationQuery,
   searchRequestId,
+  searchFulfilledAt,
   searchResults,
   liveSearchTerm,
   debouncedSearchTerm,
@@ -114,11 +116,11 @@ export const PaletteResults = ({
     [results, liveSearchTerm],
   );
 
-  const startedAt = useRef(0);
-  const displayedRequest = useRef<string | undefined>(undefined);
+  // When the user last changed the input, until its results are reported.
+  const startedAt = useRef<number | null>(null);
 
   useLayoutEffect(() => {
-    startedAt.current = performance.now();
+    startedAt.current = Date.now();
   }, [liveSearchTerm, visible]);
 
   useLayoutEffect(() => {
@@ -127,7 +129,11 @@ export const PaletteResults = ({
       !liveSearchTerm ||
       liveSearchTerm !== debouncedSearchTerm ||
       !searchRequestId ||
-      displayedRequest.current === searchRequestId
+      // A background refetch shows results that the user did not wait for.
+      startedAt.current === null ||
+      // Cached results show briefly before the request that replaces them.
+      !searchFulfilledAt ||
+      searchFulfilledAt < startedAt.current
     ) {
       return;
     }
@@ -143,20 +149,21 @@ export const PaletteResults = ({
       return;
     }
 
-    displayedRequest.current = searchRequestId;
     const count = page.filter(
       (item) => typeof item !== "string" && !item.disabled,
     ).length;
     trackPaletteResultsDisplayed(
       searchRequestId,
       count,
-      performance.now() - startedAt.current,
+      Date.now() - startedAt.current,
     );
+    startedAt.current = null;
   }, [
     visible,
     liveSearchTerm,
     debouncedSearchTerm,
     searchRequestId,
+    searchFulfilledAt,
     processedResults,
   ]);
 

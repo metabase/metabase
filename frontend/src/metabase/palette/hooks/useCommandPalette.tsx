@@ -78,6 +78,7 @@ export const useCommandPalette = ({
     isFetching: isSearchLoading,
     error: searchError,
     requestId: searchRequestId,
+    fulfilledTimeStamp: searchFulfilledAt,
   } = useSearchQuery(
     {
       q: debouncedSearchText,
@@ -309,7 +310,10 @@ export const useCommandPalette = ({
 
   return {
     searchRequestId,
-    searchResults,
+    searchFulfilledAt,
+    // While the new text settles, these are still the previous text's results.
+    searchResults:
+      trimmedQuery === debouncedSearchText ? searchResults : undefined,
     liveSearchTerm: trimmedQuery,
     debouncedSearchTerm: debouncedSearchText,
   };

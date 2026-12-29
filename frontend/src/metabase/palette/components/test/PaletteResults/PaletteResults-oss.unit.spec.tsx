@@ -114,6 +114,29 @@ describe("PaletteResults", () => {
     ).toEqual([[expect.objectContaining({ result: "0" })]]);
   });
 
+  it("does not count a background refetch as another display", async () => {
+    const track = jest.spyOn(Analytics, "trackSimpleEvent");
+    setup({ query: "ques" });
+    await screen.findByRole("option", { name: "Bar Question" });
+    const searches = () =>
+      fetchMock.callHistory
+        .calls("path:/api/search")
+        .filter(({ url }) => new URL(url).searchParams.get("q") === "ques");
+    expect(searches()).toHaveLength(1);
+
+    setupSearchEndpoints([
+      createMockSearchResult({ id: 9, name: "New ques", model: "card" }),
+    ]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Invalidate search results" }),
+    );
+    await screen.findByRole("option", { name: "New ques" });
+    expect(searches()).toHaveLength(2);
+    expect(
+      track.mock.calls.filter(([e]) => e.event === "palette_results_displayed"),
+    ).toHaveLength(1);
+  });
+
   it("should not show actions when there is no search query", async () => {
     setup();
     expect(await screen.findByText("Recents")).toBeInTheDocument();
@@ -147,6 +170,41 @@ describe("PaletteResults", () => {
       expect(display?.[0].duration_ms).toBeGreaterThanOrEqual(
         searchDebounceDuration - 10,
       );
+    });
+
+    it("hides the link to the previous results while the new text settles", async () => {
+      setup({ query: "ques" });
+      expect(await screen.findByText(/View and filter/)).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for dashboard" }),
+      );
+      expect(await screen.findByText("Loading...")).toBeInTheDocument();
+      expect(screen.queryByText(/View and filter/)).not.toBeInTheDocument();
+      expect(await screen.findByText(/View and filter/)).toBeInTheDocument();
+    });
+
+    it("reports each request once when the user returns to an earlier search", async () => {
+      const track = jest.spyOn(Analytics, "trackSimpleEvent");
+      setup({ query: "ques" });
+      await screen.findByRole("option", { name: "Bar Question" });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for dashboard" }),
+      );
+      await screen.findByRole("option", { name: "Bar Dashboard" });
+
+      setupSearchEndpoints([
+        createMockSearchResult({ id: 9, name: "New ques", model: "card" }),
+      ]);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for ques" }),
+      );
+      await screen.findByRole("option", { name: "New ques" });
+
+      const displayed = track.mock.calls
+        .map(([e]) => e)
+        .filter((e) => e.event === "palette_results_displayed");
+      expect(displayed.map((e) => e.result)).toEqual(["2", "1", "1"]);
+      expect(new Set(displayed.map((e) => e.event_detail)).size).toBe(3);
     });
 
     it("should surface static actions before the remote search debounce fires", async () => {
