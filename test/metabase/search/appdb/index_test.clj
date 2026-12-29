@@ -134,13 +134,15 @@
           ;; The stemmed copy needs an English configuration, and the setting takes precedence over the locale.
           (mt/with-temporary-setting-values [search-language "english"]
             (binding [search.ingestion/*fail-on-error* true]
-              (testing "PostgreSQL rejects the document"
-                (is (thrown-with-msg? Exception #"too long for tsvector"
-                                      (#'search.index/batch-update! pending (search.db/current-timestamp)
-                                                                    [(second documents)]))))
               (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids every-id]
-                (is (= {"card" 2} (search.index/index-docs! :search/reindexing documents rebuild))))
-              (is (= #{"1" "3"} (t2/select-fn-set :model_id pending))))))))))
+                (is (= {"card" 3} (search.index/index-docs! :search/reindexing documents rebuild)))))
+            (doseq [native? [false true]]
+              (letfn [(matches [q]
+                        (set (map :model_id (search.db/search-index-rows pending q native? [:model_id]))))]
+                (testing "The neighboring documents keep their searchable text"
+                  (is (= #{"1" "3"} (matches "small"))))
+                (testing "The oversized document remains searchable by title"
+                  (is (= #{"2"} (matches "Document 2"))))))))))))
 
 (deftest touch-active-index-outside-transactions-only-test
   (let [touches (atom 0)]

@@ -779,6 +779,31 @@
         (and active (not (exists? conn active)))   (dissoc :active)
         (and pending (not (exists? conn pending))) (dissoc :pending)))))
 
+(defn- upsert-entries!
+  "Isolate a PostgreSQL vector overflow by halving the batch. Retry only the offending row with title text."
+  [conn table write-batch! entries]
+  ;; PostgreSQL aborts the transaction on failure. Roll back each attempt before retrying on the same connection.
+  (let [write! (fn [rows]
+                 (t2.conn/do-with-transaction
+                  conn {}
+                  (fn [_] (write-batch! conn table rows))))]
+    (try
+      (write! entries)
+      (catch Exception e
+        (when-not (and (= :postgres (mdb/db-type))
+                       (sql-errors/program-limit-exceeded? e)
+                       (some #(str/includes? (or (ex-message %) "") "tsvector")
+                             (take-while some? (iterate ex-cause e))))
+          (throw e))
+        (if (next entries)
+          (let [[left right] (split-at (quot (count entries) 2) entries)]
+            (upsert-entries! conn table write-batch! left)
+            (upsert-entries! conn table write-batch! right))
+          (let [{:keys [model model_id name] :as entry} (first entries)]
+            (write! [(merge entry (specialization/extra-entry-fields {:name name :searchable_text name}))])
+            (log/warnf "Search indexed only the title of %s %s because its PostgreSQL text vector was too large"
+                       model model_id)))))))
+
 (defn- safe-batch-upsert!
   "Upsert a batch into `table-name` with `write-batch!`, calling `refresh-table-name!` once if that table is missing.
 
@@ -789,14 +814,7 @@
   [conn table-type table-name refresh-table-name! write-batch! entries]
   (when table-name
     (let [upsert! (fn [t]
-                    ;; A failed statement aborts the surrounding transaction on PostgreSQL. Isolate every attempt in
-                    ;; a savepoint so catching a skippable failure here does not roll back a successful write to the
-                    ;; other index table, and so a stale-table retry can still issue SQL on the same connection.
-                    (t2.conn/do-with-transaction
-                     conn
-                     {}
-                     (fn [_]
-                       (write-batch! conn t entries)))
+                    (upsert-entries! conn t write-batch! entries)
                     t)]
       (try
         (upsert! table-name)
