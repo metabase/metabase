@@ -98,17 +98,14 @@
                                 (some-> (re-find #"^v(\d+)\." (.getId cs)) second parse-long))
                               change-sets)]
         (if (seq majors)
-          ;; Snapshots and `split-legacy-majors-into-deployments!` record the version-less changesets under the first
-          ;; major after the legacy ones. Running as an older version would look like a downgrade.
+          ;; Snapshots record the version-less changesets under the first major after the legacy ones, so setup would
+          ;; refuse to run as an older version. Without a snapshot, setup records them under the version we run as.
           (inc (apply max majors))
           (throw (ex-info "no versioned changesets found" {})))))))
 
 (def ^:private current-major-version
-  ;; We are interested in the latest version we started preparing
-  ;; and we assume that every version has database migrations.
-  ;; (Downgrading and upgrading between versions with identical
-  ;; databases is trivial, so the difference is probably not really
-  ;; interesting.)
+  ;; The version this test runs as. Only legacy changeset ids say which version they belong to, so all the version-less
+  ;; changesets count as one version, and this does not change when a later release adds more of them.
   (delay (liquibase-latest-major-version)))
 
 (defn- fabricate-per-major-version-history!
@@ -143,7 +140,9 @@
                 ;; previous-major boundary); force widens it to the full recorded history. Every target is a recorded
                 ;; version courtesy of [[fabricate-per-major-version-history!]]. The default-window rule itself is
                 ;; covered in metabase.app-db.liquibase-test.
-                (rollback/rollback-major-version! conn liquibase true version))))
+                (rollback/rollback-major-version! conn liquibase true version)
+                (testing "the rollback reached its target"
+                  (is (= version (versions/current-schema-major conn (.getDatabase liquibase))))))))
           (log/info "creating dump" filename)
           (cmd.test-util/seed-h2-dump-file! filename)
           ;; this migrates the DB back to the newest and creates a dump
