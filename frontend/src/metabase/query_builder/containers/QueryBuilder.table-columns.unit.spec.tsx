@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { focusBar, pickColumnAndOperator } from "__support__/filter-bar";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryEndpoint,
@@ -2247,13 +2248,9 @@ describe("QueryBuilder > table columns settings", () => {
       });
       expect(getColumnHeaderNames()).toEqual(["ID", "Created At", "Quantity"]);
 
-      await userEvent.click(screen.getByTestId("question-filter-header"));
-      const popover = await screen.findByRole("dialog");
-      await userEvent.click(within(popover).getByText("Created At"));
+      await focusBar();
       await runAndWait(() =>
-        userEvent.click(
-          within(popover).getByRole("button", { name: "Previous month" }),
-        ),
+        pickColumnAndOperator("Created At", "Previous month"),
       );
       expect(getFilterNamesOfRun()).toEqual([
         "Created At is in the previous month",

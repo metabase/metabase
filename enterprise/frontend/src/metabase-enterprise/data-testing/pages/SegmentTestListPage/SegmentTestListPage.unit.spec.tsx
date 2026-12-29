@@ -125,7 +125,9 @@ function setup({
         initialRoute ??
         (location === "data-model"
           ? Urls.dataStudioDataModelSegmentTestList(DATA_MODEL_PARAMS)
-          : Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, SEGMENT_ID)),
+          : Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, {
+              id: SEGMENT_ID,
+            })),
       storeInitialState,
     },
   );
@@ -233,18 +235,16 @@ describe("SegmentTestListPage", () => {
     {
       id: "table id",
       location: "published table",
-      initialRoute: Urls.dataStudioPublishedTableSegmentTestList(
-        TABLE_ID,
-        SEGMENT_ID,
-      ).replace(`/tables/${TABLE_ID}/`, "/tables/not-a-number/"),
+      initialRoute: Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, {
+        id: SEGMENT_ID,
+      }).replace(`/tables/${TABLE_ID}/`, "/tables/not-a-number/"),
     },
     {
       id: "segment id",
       location: "published table",
-      initialRoute: Urls.dataStudioPublishedTableSegmentTestList(
-        TABLE_ID,
-        SEGMENT_ID,
-      ).replace(`/segments/${SEGMENT_ID}/`, "/segments/not-a-number/"),
+      initialRoute: Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, {
+        id: SEGMENT_ID,
+      }).replace(`/segments/${SEGMENT_ID}/`, "/segments/not-a-number/"),
     },
   ])(
     "says not found when the $id of a $location URL is malformed",
@@ -345,7 +345,7 @@ describe("SegmentTestListPage", () => {
 
     expect(router?.location.pathname).toBe(
       Urls.dataTest(
-        Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+        Urls.dataStudioPublishedTableSegment(TABLE_ID, { id: SEGMENT_ID }),
         5,
       ),
     );
@@ -371,7 +371,7 @@ describe("SegmentTestListPage", () => {
       "href",
       Urls.dataTestRuns(
         Urls.dataTest(
-          Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+          Urls.dataStudioPublishedTableSegment(TABLE_ID, { id: SEGMENT_ID }),
           5,
         ),
       ),

@@ -2,6 +2,7 @@
   "Which models remote sync syncs, how it names their rows, and whether those rows can be written, which synced rows
   can't in a worktree that keeps synced content read-only."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.premium-features.defenterprise :refer [defenterprise]]
    [metabase.remote-sync.spec :as remote-sync.spec]
    [metabase.serialization.core :as serialization]
@@ -55,6 +56,13 @@
   metabase-enterprise.remote-sync.settings
   []
   true)
+
+(defn transforms-writable?
+  "Whether remote sync leaves transforms writable in the worktree the current thread works in: not where synced content
+  is read-only and transforms sync, which they always do in a worktree other than the default one."
+  []
+  (not (and (current-worktree-read-only?)
+            (or (mdb/non-default-worktree?) (transforms-synced?)))))
 
 (defenterprise synced-content-official?
   "Whether synced content is the official content, in place of Official collections and verified content.

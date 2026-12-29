@@ -921,23 +921,135 @@
                (mt/user-http-request :crowberto :post 404 "action"
                                      (assoc (model-less-query-action nil) :model_id Integer/MAX_VALUE))))))))
 
-(deftest action-model-cannot-change-test
-  (testing "an action's model is set on create and can't be changed, added or removed"
+(deftest action-model-changes-test
+  (testing "an action's model can be added and removed"
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-model-cleanup [:model/Action]
         (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
                           {:keys [action-id]} {:type :query}]
           (let [model-less (str "action/" (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil))))
                 of-model   (str "action/" action-id)]
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 model-less {:model_id model-id})))
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 of-model {:model_id nil})))
-            (is (=? {:model_id nil} (mt/user-http-request :crowberto :get 200 model-less)))
-            (is (=? {:model_id model-id} (mt/user-http-request :crowberto :get 200 of-model)))
-            (testing "sending the model it already has is fine"
-              (is (=? {:name "Same model"}
-                      (mt/user-http-request :crowberto :put 200 of-model {:name "Same model" :model_id model-id}))))))))))
+            (is (=? {:model_id model-id}
+                    (mt/user-http-request :crowberto :put 200 model-less {:model_id model-id})))
+            (is (=? {:model_id nil}
+                    (mt/user-http-request :crowberto :put 200 of-model {:model_id nil})))
+            (is (=? {:model_id model-id} (mt/user-http-request :crowberto :get 200 model-less)))
+            (is (=? {:model_id nil} (mt/user-http-request :crowberto :get 200 of-model)))))))))
+
+(defn- convert!
+  "Converts the Action `action-id` into the data actions Collection `collection-id` as `user`, expecting `status`."
+  [user status action-id collection-id]
+  (mt/user-http-request user :post status (str "action/" action-id "/convert") {:collection_id collection-id}))
+
+(deftest convert-action-test
+  (testing "converting an action takes it out of its model into the data actions namespace"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {model-coll-id :id} {}
+                       :model/Collection {actions-coll-id :id} {:namespace "data-actions"}]
+          (mt/with-actions [_                          {:type          :model
+                                                        :collection_id model-coll-id
+                                                        :dataset_query (table-query :categories)}
+                            {query-id :action-id}      {:type :query}
+                            {root-query-id :action-id} {:type :query}
+                            {implicit-id :action-id}   {:type :implicit :kind "row/update"}]
+            (testing "a non-admin can't convert an action"
+              (is (= "You don't have permissions to do that."
+                     (convert! :rasta 403 query-id actions-coll-id))))
+            (testing "an action can't go to a collection outside the data actions namespace"
+              (is (=? {:errors {:collection_id "An action without a model can only go in a data actions or data app collection."}}
+                      (convert! :crowberto 400 query-id model-coll-id))))
+            (testing "a query action goes into a data actions collection"
+              (is (=? {:model_id nil :collection_id actions-coll-id}
+                      (convert! :crowberto 200 query-id actions-coll-id))))
+            (testing "a query action goes into the data actions root"
+              (is (=? {:model_id nil :collection_id nil}
+                      (convert! :crowberto 200 root-query-id nil))))
+            (testing "an implicit action gets its model's table"
+              (is (=? {:model_id nil :collection_id actions-coll-id :table_id (mt/id :categories)}
+                      (convert! :crowberto 200 implicit-id actions-coll-id))))
+            (testing "an action without a model can't be converted"
+              (is (= "Only an action of a model can be converted."
+                     (convert! :crowberto 400 query-id actions-coll-id))))))))))
+
+(deftest convert-action-updates-dashcards-test
+  (testing "the dashboard cards of a converted action lose its model and keep only the mappings of its parameters"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {actions-coll-id :id} {:namespace "data-actions"}]
+          (mt/with-actions [{model-id :id}         {:type :model :dataset_query (table-query :categories)}
+                            {action-id :action-id} {:type :implicit :kind "row/update"}]
+            (let [mapping (fn [parameter-id]
+                            {:parameter_id parameter-id
+                             :target       [:variable [:template-tag parameter-id]]})]
+              (mt/with-temp [:model/Dashboard {dash-id :id} {}
+                             :model/DashboardCard {dashcard-id :id} {:dashboard_id       dash-id
+                                                                     :action_id          action-id
+                                                                     :card_id            model-id
+                                                                     :parameter_mappings [(mapping "name")
+                                                                                          (mapping "gone")]}]
+                (let [dashcard (fn []
+                                 (->> (mt/user-http-request :crowberto :get 200 (str "dashboard/" dash-id))
+                                      :dashcards
+                                      (filter #(= dashcard-id (:id %)))
+                                      first))]
+                  (convert! :crowberto 200 action-id actions-coll-id)
+                  (is (=? {:card_id            nil
+                           :action             {:id action-id}
+                           :parameter_mappings [{:parameter_id "name"}]}
+                          (dashcard)))
+                  (testing "the button stays after the old model is deleted"
+                    (mt/user-http-request :crowberto :delete 204 (str "card/" model-id))
+                    (is (=? {:action {:id action-id}} (dashcard)))))))))))))
+
+(deftest convert-query-action-keeps-dashcard-mappings-test
+  (testing "the dashboard cards of a converted query action keep the mappings to its parameters, whose ids are not the
+            names of their template tags"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-actions [{model-id :id}         {:type :model :dataset_query (table-query :categories)}
+                          {action-id :action-id} {:type       :query
+                                                  :parameters [{:id     "8f7c2b1e-uuid"
+                                                                :slug   "id"
+                                                                :type   "number"
+                                                                :target [:variable [:template-tag "id"]]}]}]
+          (mt/with-temp [:model/Dashboard     {dash-id :id}     {}
+                         :model/DashboardCard {dashcard-id :id} {:dashboard_id       dash-id
+                                                                 :action_id          action-id
+                                                                 :card_id            model-id
+                                                                 :parameter_mappings [{:parameter_id "dash-id"
+                                                                                       :target       [:variable [:template-tag "id"]]}
+                                                                                      {:parameter_id "dash-gone"
+                                                                                       :target       [:variable [:template-tag "gone"]]}]}]
+            (convert! :crowberto 200 action-id nil)
+            (is (=? [{:parameter_id "dash-id"}]
+                    (t2/select-one-fn :parameter_mappings :model/DashboardCard :id dashcard-id)))))))))
+
+(deftest list-actions-model-and-collection-test
+  (testing "GET /api/action returns each action with its model and its collection, or the root of its namespace"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-temp [:model/Collection {model-coll-id :id} {:name "Model collection"}
+                     :model/Collection {data-coll-id :id}  {:name "Data actions folder" :namespace "data-actions"}]
+        (mt/with-model-cleanup [:model/Action]
+          (mt/with-actions [{model-id :id}   {:type          :model
+                                              :name          "Listed model"
+                                              :collection_id model-coll-id
+                                              :dataset_query (table-query :categories)}
+                            {of-model :action-id} {:type :query}]
+            (mt/with-actions [_ {:type :model :dataset_query (table-query :categories)}
+                              {of-root-model :action-id} {:type :query}]
+              (let [in-folder (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action data-coll-id)))
+                    at-root   (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil)))
+                    by-id     (m/index-by :id (mt/user-http-request :crowberto :get 200 "action"))]
+                (is (=? {:model      {:id model-id :name "Listed model"}
+                         :collection {:id model-coll-id :name "Model collection"}}
+                        (get by-id of-model)))
+                (is (=? {:model nil :collection {:id data-coll-id :name "Data actions folder"}}
+                        (get by-id in-folder)))
+                (is (=? {:model {:collection_id nil} :collection {:id "root" :name "Our analytics"}}
+                        (get by-id of-root-model)))
+                (is (=? {:model nil :collection {:id "root" :name "Data actions" :namespace "data-actions"}}
+                        (get by-id at-root)))))))))))
 
 (deftest archiving-directly-test
   (testing "archiving an action through the API marks it as archived directly, and unarchiving clears that"

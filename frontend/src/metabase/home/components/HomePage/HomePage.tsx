@@ -7,6 +7,7 @@ import { useDispatch } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import { useNavigate } from "metabase/router";
 import { useSetting, useUpdateSettingMutation } from "metabase/settings";
+import * as Urls from "metabase/urls";
 
 import { HomeContent } from "../HomeContent";
 import { HomeLayout } from "../HomeLayout";
@@ -35,7 +36,7 @@ const useDashboardRedirect = () => {
   // before firing the redirect (metabase#69917)
   useLayoutEffect(() => {
     if (dashboardId && !isLoading && !dashboard?.archived) {
-      navigate(`/dashboard/${dashboardId}`, {
+      navigate(Urls.dashboard({ id: dashboardId, name: dashboard?.name }), {
         replace: true,
         state: { preserveNavbarState: true },
       });
@@ -65,6 +66,7 @@ const useDashboardRedirect = () => {
     navigate,
     updateSetting,
     dashboard?.archived,
+    dashboard?.name,
     isLoading,
   ]);
 

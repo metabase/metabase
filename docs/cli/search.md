@@ -33,10 +33,6 @@ mb search [query] [flags]
 
 Takes the [output](start.md#output-flags), [list](start.md#list-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
-Agent skills:
-
-- `mb skills get core`: search vs. list
-
 Examples:
 
 ```sh

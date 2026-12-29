@@ -1,9 +1,9 @@
 import { createMockSettingsState, createMockState } from "__support__/state";
 import { act, renderHookWithProviders } from "__support__/ui";
-import type { UpsellAction } from "metabase/common/components/upsells/components/UpsellCta";
 import { createMockUser } from "metabase-types/api/mocks";
 
-import { useDefaultUpsellFlow } from "./use-upgrade-url";
+import type { UpsellAction } from "./components/UpsellCta";
+import { useDefaultUpsellFlow } from "./use-default-upsell-flow";
 
 type SetupOpts = {
   isHosted: boolean;

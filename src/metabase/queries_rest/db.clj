@@ -5,41 +5,56 @@
    [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(def ^:private order-by-name {:order-by [[[:lower :name] :asc]]})
+(mu/defn- cards-by-name-query :- :map
+  "The query part that puts Cards in case-insensitive name order, and keeps only those of `card-type` (when given)."
+  [card-type :- [:maybe ::lib.schema.metadata/card.type]]
+  (cond-> {:order-by [[[:lower :name] :asc]]}
+    card-type (sql.helpers/where [:= :type (name card-type)])))
 
 (mu/defn unarchived-cards
-  "The unarchived Cards, in case-insensitive name order."
-  []
-  (t2/select :model/Card, :archived false, order-by-name))
+  "The unarchived Cards of `card-type` (when given), in case-insensitive name order."
+  [card-type :- [:maybe ::lib.schema.metadata/card.type]]
+  (t2/select :model/Card, :archived false, (cards-by-name-query card-type)))
 
 (mu/defn unarchived-cards-by-creator
-  "The unarchived Cards created by the User with `creator-id`, in case-insensitive name order."
-  [creator-id :- ::lib.schema.id/user]
-  (t2/select :model/Card, :creator_id creator-id, :archived false, order-by-name))
+  "The unarchived Cards created by the User with `creator-id`, of `card-type` (when given), in case-insensitive
+  name order."
+  [creator-id :- ::lib.schema.id/user
+   card-type :- [:maybe ::lib.schema.metadata/card.type]]
+  (t2/select :model/Card, :creator_id creator-id, :archived false, (cards-by-name-query card-type)))
 
 (mu/defn unarchived-cards-for-database
-  "The unarchived Cards of the Database with `database-id`, in case-insensitive name order."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select :model/Card, :database_id database-id, :archived false, order-by-name))
+  "The unarchived Cards of the Database with `database-id`, of `card-type` (when given), in case-insensitive
+  name order."
+  [database-id :- ::lib.schema.id/database
+   card-type :- [:maybe ::lib.schema.metadata/card.type]]
+  (t2/select :model/Card, :database_id database-id, :archived false, (cards-by-name-query card-type)))
 
 (mu/defn unarchived-cards-for-table
-  "The unarchived Cards of the Table with `table-id`, in case-insensitive name order."
-  [table-id :- ::lib.schema.id/table]
-  (t2/select :model/Card, :table_id table-id, :archived false, order-by-name))
+  "The unarchived Cards of the Table with `table-id`, of `card-type` (when given), in case-insensitive
+  name order."
+  [table-id :- ::lib.schema.id/table
+   card-type :- [:maybe ::lib.schema.metadata/card.type]]
+  (t2/select :model/Card, :table_id table-id, :archived false, (cards-by-name-query card-type)))
 
 (mu/defn archived-cards
-  "The archived Cards, in case-insensitive name order."
-  []
-  (t2/select :model/Card, :archived true, order-by-name))
+  "The archived Cards of `card-type` (when given), in case-insensitive name order."
+  [card-type :- [:maybe ::lib.schema.metadata/card.type]]
+  (t2/select :model/Card, :archived true, (cards-by-name-query card-type)))
 
 (mu/defn cards-with-query-like
-  "The Cards whose query matches the SQL LIKE `pattern`, in case-insensitive name order."
-  [pattern :- :string]
-  (t2/select :model/Card (merge order-by-name {:where [:like :dataset_query pattern]})))
+  "The Cards whose query matches the SQL LIKE `pattern`, of `card-type` (when given), in case-insensitive name order."
+  [pattern :- :string
+   card-type :- [:maybe ::lib.schema.metadata/card.type]]
+  (t2/select :model/Card {:where    [:and
+                                     [:like :dataset_query pattern]
+                                     (when card-type [:= :type (name card-type)])]
+                          :order-by [[[:lower :name] :asc]]}))
 
 (mu/defn card-bookmarks-for-user
   "The Card ids bookmarked by the User with `user-id`."
@@ -47,9 +62,10 @@
   (t2/select [:model/CardBookmark :card_id] :user_id user-id))
 
 (mu/defn cards-using-model
-  "The unarchived Cards of the same Database as the model Card with `model-id` whose query mentions it, in
-  case-insensitive name order."
-  [model-id :- ms/PositiveInt]
+  "The unarchived Cards of the same Database as the model Card with `model-id` whose query mentions it, of
+  `card-type` (when given), in case-insensitive name order."
+  [model-id :- ms/PositiveInt
+   card-type :- [:maybe ::lib.schema.metadata/card.type]]
   (t2/select :model/Card {:select [:c.*]
                           :from [[(t2/table-name :model/Card) :m]]
                           :join [[(t2/table-name :model/Card) :c] [:and
@@ -57,7 +73,10 @@
                                                                    [:or
                                                                     [:like :c.dataset_query (format "%%card__%s%%" model-id)]
                                                                     [:like :c.dataset_query (format "%%#%s%%" model-id)]]]]
-                          :where [:and [:= :m.id model-id] [:not :c.archived]]
+                          :where [:and
+                                  [:= :m.id model-id]
+                                  [:not :c.archived]
+                                  (when card-type [:= :c.type (name card-type)])]
                           :order-by [[[:lower :c.name] :asc]]}))
 
 (mu/defn public-cards

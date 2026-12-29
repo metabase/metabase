@@ -215,9 +215,8 @@
                                                                                          small-blocks)
                                                     :field-limit small-field-limit})
           sent                     (set tables)]
-      (testing (str "a Table of the sender inside a covered range was sent, so the receiver never retires one it has "
-                    "not seen")
-        (every? (fn [[k]] (or (not (in-covered? covered k)) (sent k))) (sorted-entries sender))))))
+      ;; a Table of the sender inside a covered range was sent, so the receiver never retires one it has not seen
+      (every? (fn [[k]] (or (not (in-covered? covered k)) (sent k))) (sorted-entries sender)))))
 
 (defspec ^:parallel copies-end-with-the-receiver-equal-to-the-sender-test 200
   (prop/for-all [receiver gen-state

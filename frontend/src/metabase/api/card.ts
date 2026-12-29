@@ -108,7 +108,8 @@ export const cardApi = Api.injectEndpoints({
       getCardQuery: builder.query<Dataset, CardQueryRequest & RtkCacheKeyed>({
         query: ({ cardId, dashboardId, ...body }) => ({
           method: "POST",
-          url: `/api/card/${cardId}/query`,
+          url: "/api/card/:cardId/query",
+          params: { cardId },
           body: {
             ...body,
             dashboard_id: dashboardId,
@@ -123,7 +124,8 @@ export const cardApi = Api.injectEndpoints({
       >({
         query: ({ cardId, dashboardId, ...body }) => ({
           method: "POST",
-          url: `/api/card/pivot/${cardId}/query`,
+          url: "/api/card/pivot/:cardId/query",
+          params: { cardId },
           body: {
             ...body,
             dashboard_id: dashboardId,

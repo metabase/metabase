@@ -400,7 +400,6 @@
    :embedding-setup     ; embedding/SDK setup and preview resource selection
    :entity-picker       ; the entity-picker modal (cards, dashboards, collections, …)
    :library             ; the data-studio Library page (EE)
-   :model-migration     ; the migrate-models admin page (EE)
    :search-app          ; the full-page search results app
    :search-bar          ; the global navbar search typeahead
    :type-filter])       ; the search type-filter dropdown's available-models lookup

@@ -17,6 +17,8 @@ Agent skills:
 
 - `mb skills get data-test`: share input rows between data tests
 
+`--id` is the fixture\'s numeric id, from `mb test-fixture list`. A test names a fixture by its `entity_id` instead: an input `{ "table": { "name": "orders" }, "format": "fixture", "fixture_id": "<entity_id>" }` reads the fixture\'s rows as that table, as if the rows were written in the input. The fixture names no table, so one fixture can stand in for different tables in different tests. Test fixtures need `dataTestFixtures` (v66+, token transforms-testing).
+
 ## mb test-fixture list
 
 List test fixtures.

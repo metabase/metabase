@@ -163,7 +163,7 @@ export type StringFilterParts = {
   operator: StringFilterOperator;
   dimension: DimensionMetadata;
   values: string[];
-  options: StringFilterOptions;
+  options: StringFilterOptions | null;
 };
 
 export type NumberFilterParts = {

@@ -129,9 +129,9 @@ function TransformQueryPageBody({
 
   useEffect(() => {
     if (isEditRoute && readOnly) {
-      navigate(Urls.transform(transform.id), { replace: true });
+      navigate(Urls.transform(transform), { replace: true });
     }
-  }, [readOnly, isEditRoute, transform.id, navigate]);
+  }, [readOnly, isEditRoute, transform, navigate]);
 
   const handleSave = async (request: UpdateTransformRequest) => {
     const { error } = await updateTransform(request);
@@ -146,7 +146,7 @@ function TransformQueryPageBody({
       sendSuccessToast(t`Transform query updated`);
 
       if (isEditMode) {
-        navigate(Urls.transform(transform.id));
+        navigate(Urls.transform(transform));
       }
     }
   };
@@ -180,7 +180,7 @@ function TransformQueryPageBody({
 
   const handleCancel = () => {
     if (isEditMode) {
-      navigate(Urls.transform(transform.id));
+      navigate(Urls.transform(transform));
     }
   };
 

@@ -2,17 +2,17 @@ import { t } from "ttag";
 
 import upsellWhitelabelImage from "assets/img/upsell-whitelabel.png?url";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellBigCard } from "metabase/common/components/upsells/components";
 import S from "metabase/common/components/upsells/components/Upsells.module.css";
 import { useHasTokenFeature } from "metabase/common/hooks";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getDocsUrl, withUtmParams } from "metabase/selectors/settings";
 
 export const UpsellWhitelabel = ({ location }: { location: string }) => {
   const isWhitelabeled = useHasTokenFeature("whitelabel");
   const campaign = "whitelabel";
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
     feature: "whitelabel",

@@ -25,9 +25,17 @@ function useListCardTestsBySubjectQuery(cardId: CardId | typeof skipToken) {
 }
 
 const CARD_TEST_URLS: DataTestUrls<CardTest> = {
-  getTestUrl: (test) => Urls.dataStudioMetricTest(test.card_id, test.id),
+  getTestUrl: (test) =>
+    Urls.dataStudioMetricTest(
+      { id: test.card_id, name: test.card?.name },
+      test.id,
+    ),
   getTestRunsUrl: (test, params) =>
-    Urls.dataStudioMetricTestRuns(test.card_id, test.id, params),
+    Urls.dataStudioMetricTestRuns(
+      { id: test.card_id, name: test.card?.name },
+      test.id,
+      params,
+    ),
 };
 
 function useCardName(cardId: CardId) {
@@ -42,7 +50,7 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   getSubjectId: (test) => test.card_id,
   useTestUrls: () => CARD_TEST_URLS,
   getSuiteMemberUrl: (member) =>
-    Urls.dataStudioMetricTest(member.subject_id, member.test_id),
+    Urls.dataStudioMetricTest({ id: member.subject_id }, member.test_id),
   useSubjectName: useCardName,
   testType: "card",
   icon: modelIconMap.metric,

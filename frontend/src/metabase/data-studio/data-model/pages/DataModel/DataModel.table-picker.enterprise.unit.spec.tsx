@@ -1292,7 +1292,10 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
       within(getTableSection()).getByRole("link", {
         name: /Test transform for animals/,
       }),
-    ).toHaveAttribute("href", "/data-studio/transforms/77");
+    ).toHaveAttribute(
+      "href",
+      "/data-studio/transforms/77-test-transform-for-animals",
+    );
     expect(
       within(getTableSection()).getByPlaceholderText("Select a data source"),
     ).toBeDisabled();

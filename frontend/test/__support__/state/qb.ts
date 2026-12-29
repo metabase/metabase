@@ -83,5 +83,7 @@ export const createMockQueryBuilderState = (
 
   currentState: null,
 
+  history: { past: [], present: null, future: [] },
+
   ...opts,
 });

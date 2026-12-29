@@ -21,8 +21,8 @@ If you want Metabase to support a provider or model that isn't listed here, let 
 ## Anthropic
 
 - Provider key: `anthropic`
-- Default model: `claude-sonnet-4-6`
-- Model for short tasks like naming a conversation: `claude-haiku-4-5-20251001`
+- Default model: `claude-sonnet-5-5`
+- Model for short tasks like naming a conversation: `claude-haiku-5-5`
 
 Supported models:
 
@@ -104,6 +104,8 @@ Supported models:
 | DeepSeek V4 Pro 0423   | `deepseek/deepseek-v4-pro`        | 1,048,576               |
 | DeepSeek V4 Pro 0813   | `deepseek/deepseek-v4-pro-0813`   | 1,048,575               |
 | Gemini 3.8 Flash       | `google/gemini-3.8-flash`         | 1,048,576               |
+| Mistral 5 Flash        | `mistralai/mistral-5-flash`       | 1,048,576               |
+| Mistral Large 4        | `mistralai/mistral-large-4-0`     | 1,048,576               |
 | Mistral Medium 3.5     | `mistralai/mistral-medium-3-5`    | 262,144                 |
 | Kimi K3                | `moonshotai/kimi-k3`              | 1,048,576               |
 | GPT-5.4                | `openai/gpt-5.4`                  | 922,000                 |
@@ -125,6 +127,8 @@ Credentials:
 
 - **API key** (required). [Where do I find this?](https://openrouter.ai/keys) You can also set it with the environment variable `MB_LLM_OPENROUTER_API_KEY`.
 - **API base URL** (advanced). Defaults to `https://openrouter.ai/api`. You can also set it with the environment variable `MB_LLM_OPENROUTER_API_BASE_URL`.
+
+OpenRouter can send requests for the same model to different endpoints. For some models, such as Mistral 5 Flash, one of those endpoints keeps your prompts and may use them for training. Prompts can include your questions, table metadata, and query results. OpenRouter only uses these endpoints if your account allows providers that train on your data. To keep your prompts away from them, turn that off in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy). See [AI privacy](./privacy.md).
 
 ## Mistral
 

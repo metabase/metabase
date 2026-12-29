@@ -408,8 +408,7 @@ categories:
         url: "embedding/ai-agent-resources"
 
   - name: "Administration"
-  - name: "Administration"
-     url: "administration/start"
+    url: "administration/start"
     pages:
       - name: "Installation"
         url: "installation-and-operation/start"
@@ -663,6 +662,8 @@ categories:
             url: "installation-and-operation/development-instance"
           - name: "Serialization"
             url: "installation-and-operation/serialization"
+          - name: "Metabase representations"
+            url: "installation-and-operation/representations"
           - name: "Commands"
             url: "installation-and-operation/commands"
       - name: "Monitoring and auditing"
@@ -732,6 +733,8 @@ categories:
             url: "cli/guides/common-tasks"
           - name: "Find a command and fix a mistyped one"
             url: "cli/guides/find-commands"
+          - name: "Handle errors in a script"
+            url: "cli/guides/handle-errors"
           - name: "Give an agent limited access"
             url: "cli/guides/limited-agent-access"
           - name: "Read and page through output"
@@ -879,6 +882,8 @@ categories:
             url: "troubleshooting-guide/data-permissions"
           - name: "Row and column security"
             url: "troubleshooting-guide/row-and-column-security"
+          - name: "Can't see a question's results"
+            url: "troubleshooting-guide/cant-see-results"
       - name: "Databases"
         pages:
           - name: "Can't connect to a database"

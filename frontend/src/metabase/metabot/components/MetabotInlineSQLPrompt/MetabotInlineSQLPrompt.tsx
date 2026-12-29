@@ -163,6 +163,7 @@ export const MetabotInlineSQLPrompt = ({
             c={
               error?.type === "aborted" ? "text-secondary" : "feedback-negative"
             }
+            style={{ whiteSpace: "pre-line" }}
           >
             {isLocked ? (
               <MetabotManagedProviderLimitHoverCard />
