@@ -403,6 +403,67 @@
             (t2/delete! :model/SearchIndexMetadata :version (search.index/index-version))
             (search.index/delete-obsolete-tables!)))))))
 
+(deftest diagnose-test
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/Collection {coll-id :id :as coll} {}
+                   :model/Card       {card-id :id}          {:name "ibis one"}
+                   :model/Card       {metric-id :id}        {:name "ibis metric", :type :metric, :collection_id coll-id}]
+      (search.engine/reindex! :search.engine/appdb {:in-place? true})
+      (let [ctx           (timing-search-context)
+            diagnose-card (fn [overrides]
+                            (search.engine/diagnose (merge ctx overrides) "card" card-id))]
+        (testing "a row that matches the search is a candidate"
+          (is (= {:type :candidate, :details {:search-string "ibis"}}
+                 (diagnose-card {}))))
+        (testing "a search without text matches every row that the filters admit"
+          (is (= {:type :candidate, :details {:search-string nil}}
+                 (diagnose-card {:search-string nil}))))
+        (testing "a row whose text does not match says what was searched"
+          (is (= {:type :not-matching, :details {:search-string "heron", :search-native-query false}}
+                 (diagnose-card {:search-string "heron"})))
+          (is (= {:type :not-matching, :details {:search-string "heron", :search-native-query true}}
+                 (diagnose-card {:search-string "heron", :search-native-query true}))))
+        (testing "a filtered row names the filter that excludes it"
+          (is (= {:type :filtered, :details {:excluded-by :models}}
+                 (diagnose-card {:models #{"dashboard"}}))))
+        (testing "a row that the user cannot read is excluded by permissions"
+          (mt/with-non-admin-groups-no-collection-perms coll
+            (mt/with-test-user :rasta
+              (is (= {:type :filtered, :details {:excluded-by :permissions}}
+                     (search.engine/diagnose (assoc ctx
+                                                    :current-user-id (mt/user->id :rasta)
+                                                    :is-superuser?   false
+                                                    :models          #{"metric"})
+                                             "metric" metric-id))))))
+        (testing "a row that the index lacks names the index"
+          (let [table (search.index/active-table)]
+            (t2/delete! table :model "card" :model_id (str card-id))
+            (is (= {:type :missing-from-index, :details {:active-table table}}
+                   (diagnose-card {})))))))))
+
+(deftest diagnose-in-a-worktree-test
+  (when config/ee-available?
+    (search.tu/with-temp-index-table
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "diagnose-test-branch"}
+                     :model/Database           {db-id :id}        {}
+                     :model/Table              {shared-table :id} {:db_id db-id}
+                     :model/Table              {own-table :id}    {:db_id db-id}
+                     :model/Card               {card-id :id}      {}]
+        (search.engine/reindex! :search.engine/appdb {:in-place? true})
+        ;; built outside the worktree, where building a search context fails without an index
+        (let [ctx      (assoc (timing-search-context) :search-string nil)
+              diagnose (fn [model id]
+                         (search.engine/diagnose (assoc ctx :models #{model}) model id))]
+          (mdb/with-worktree-scope worktree-id
+            (mt/with-temp [:model/TableUserSettings _ {:table_id own-table}]
+              (testing "documents that every worktree shares are looked up in the default worktree's index"
+                (is (=? {:type :candidate} (diagnose "database" db-id)))
+                (is (=? {:type :candidate} (diagnose "table" shared-table))))
+              (testing "the worktree's own documents are looked up in its own index, which does not exist here"
+                (let [no-index {:type :missing-from-index, :details {:reason :no-active-index}}]
+                  (is (= no-index (diagnose "table" own-table)))
+                  (is (= no-index (diagnose "card" card-id))))))))))))
+
 (deftest indexed-keyword-table-permission-grant-sets-test
   (let [ctx        (assoc (timing-search-context) :is-superuser? false :models #{"table"})
         column     [:cast :search_index.model_id :integer]
