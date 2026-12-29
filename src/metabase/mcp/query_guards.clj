@@ -6,7 +6,7 @@
    three `!` guards run together at every such entry point.
 
    Consumers: the v2 MCP tools and their handle and continuation-token paths run these guards
-   directly. Native detection is [[metabase.metabot.toolkit.native-sql/native-query?]], which raw-scans the
+   directly. Native detection is [[metabase.lib-be.core/raw-native-query?]], which raw-scans the
    payload instead of normalizing it, so a payload too malformed to normalize fails closed.
 
    [[check-mcp-ui-native-query!]] is the odd one out: it guards the ordinary QP endpoints, which the
@@ -17,9 +17,9 @@
    put on it."
   (:require
    [metabase.api.common :as api]
+   [metabase.lib-be.core :as lib-be]
    [metabase.mcp.settings :as mcp.settings]
-   [metabase.metabot.scope :as metabot.scope]
-   [metabase.metabot.toolkit.native-sql :as native-sql]))
+   [metabase.metabot.scope :as metabot.scope]))
 
 (set! *warn-on-reflection* true)
 
@@ -33,7 +33,7 @@
   raw SQL, defeating the scope split and bypassing the execute-sql kill switch. Force native
   execution onto the SQL-execution path, which is correctly scoped."
   [query-map]
-  (when (native-sql/native-query? query-map)
+  (when (lib-be/raw-native-query? query-map)
     ;; No :query-map in ex-data: the rejection can surface to the client, and echoing the decoded
     ;; payload back would bloat the response (and land it in error logs) for no diagnostic gain.
     (throw (ex-info "Native queries are not supported here; use execute_sql instead."
@@ -81,7 +81,7 @@
   ;; Keyed on the credential, not on its scopes claim, so a credential carrying no claim is refused rather than
   ;; waved through — a rolling deploy can hand this node one minted before the claim existed.
   (when-let [claims (:mcp-ui-credential request)]
-    (when (native-sql/native-query? query)
+    (when (lib-be/raw-native-query? query)
       ;; Read per request rather than stamped on the credential, so an admin's denial applies to credentials
       ;; already minted.
       (check-execute-sql-allowed!)

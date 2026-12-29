@@ -9,7 +9,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.queries :as v2.queries]
-   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.util.log :as log]
    [metabase.util.match :as match]))
 
@@ -421,7 +420,7 @@
                  (pos-int? (:database serialized-query))
                  (sequential? (:stages serialized-query))
                  (seq (:stages serialized-query))
-                 (not (native-sql/native-query? serialized-query)))
+                 (not (lib-be/raw-native-query? serialized-query)))
         (try
           (let [mp (lib-be/application-database-metadata-provider (:database serialized-query))]
             (when-not (fan-out-join? mp serialized-query)
@@ -477,7 +476,7 @@
               (pos-int? (:database resolved-query))
               (sequential? (:stages resolved-query))
               (seq (:stages resolved-query))
-              (not (native-sql/native-query? resolved-query)))
+              (not (lib-be/raw-native-query? resolved-query)))
      (when-let [serialized (try
                              (next-page-query resolved-query result-cols last-row)
                              (catch Exception e

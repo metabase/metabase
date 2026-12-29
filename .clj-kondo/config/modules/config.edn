@@ -1913,10 +1913,7 @@
 
   metabot.toolkit
   {:team "Metabot"
-   :api  #{metabase.metabot.toolkit.dashboard-op-schema
-           metabase.metabot.toolkit.dashboard-ops
-           metabase.metabot.toolkit.dashboard-write
-           metabase.metabot.toolkit.native-sql}
+   :api  #{metabase.metabot.toolkit.dashboard-op-schema metabase.metabot.toolkit.dashboard-ops metabase.metabot.toolkit.dashboard-write}
    :uses #{api
            app-db
            dashboards

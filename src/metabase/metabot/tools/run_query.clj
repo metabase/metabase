@@ -16,7 +16,6 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tmpl :as te]
-   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.shared :as shared]
@@ -362,11 +361,6 @@
   (and (pos-int? database-id)
        (boolean (some-> (metabot.db/database database-id) (t2/hydrate :can_read) mi/can-read?))))
 
-(defn- raw-database-id
-  "The database id of `query` as state holds it, under any key spelling [[native-sql/native-query?]] reads."
-  [query]
-  (some (fn [[k v]] (when (= "database" (native-sql/key-token k)) v)) query))
-
 (defn- check-sql-runnable!
   "Refuse a SQL query unless Metabot may run SQL for the current user ([[scope/sql-execution-allowed?]]) and the user
    may run SQL against `database-id`.
@@ -492,19 +486,19 @@
    Permission to run it is left to the QP, which refuses a query the current user may not run.
    `allow-non-sql?` words the refusals: see [[recovery-hint]]."
   [query-id query allow-non-sql?]
-  (let [native? (native-sql/native-query? query)]
+  (let [native? (lib-be/raw-native-query? query)]
     (when native?
-      (check-sql-runnable! query-id (raw-database-id query) false allow-non-sql?))
+      (check-sql-runnable! query-id (lib-be/raw-database-id query) false allow-non-sql?))
     (let [normalized  (lib-be/normalize-query query)
           inline-sql? (or native? (boolean (and (seq normalized) (lib/any-native-stage? normalized))))]
       ;; Normalizing recovers to an empty map from any failure, a missing database or a malformed query alike.
       ;; Only a database the user can read gets the distinct message, so a missing and an unreadable one still
       ;; read the same.
       (when (empty? normalized)
-        (if (readable-database? (raw-database-id query))
+        (if (readable-database? (lib-be/raw-database-id query))
           (unreadable-query! {:query-id query-id, :hint (recovery-hint allow-non-sql?)})
           (database-not-found! {:query-id query-id})))
-      ;; Normalizing can surface a native stage under a spelling [[native-sql/native-query?]] does not follow.
+      ;; Normalizing can surface a native stage under a spelling [[lib-be/raw-native-query?]] does not follow.
       (when (and inline-sql? (not native?))
         (check-sql-runnable! query-id (:database normalized) false allow-non-sql?))
       ;; Normalizing doesn't check whether the database exists, and the QP treats a deleted one as an internal error

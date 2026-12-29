@@ -4,7 +4,7 @@
   provider, so the permission check in [[metabase.metabot.tools.shared.content-store]] runs first
   and this namespace turns its answer into the text the caller renders."
   (:require
-   [metabase.metabot.toolkit.native-sql :as native-sql]
+   [metabase.lib-be.core :as lib-be]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.util :as metabot.u]))
@@ -16,7 +16,7 @@
   Nil when the permission check could not be made and the query is native: a structured query still
   prints then, resolving nothing, but native SQL spells its table and column names out in the text."
   [{:keys [query mp unchecked?]} store]
-  (when-not (and unchecked? (native-sql/native-anywhere? query))
+  (when-not (and unchecked? (lib-be/raw-native-anywhere? query))
     (llm-shape/export-gated-query-for-llm query mp store)))
 
 (defn- source-query-text

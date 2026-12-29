@@ -44,6 +44,17 @@
 
 ;;; TODO (Cam 8/12/25) -- this doesn't really do what I'd expect with keys like `:-` or `:-a` or `:a-` -- it strips
 ;;; out preceding and trailing dashes
+(defn kebab-key-name
+  "The name of keyword or string `k` as MBQL 5 normalization reads a key: namespace kept, `_` read as `-`, lowercased.
+  Unlike [[memoized-kebab-key]], it caches nothing, so it is safe on keys from an untrusted payload."
+  [k]
+  ;; don't use [[u/->kebab-case-en]] here because it converts stuff like `:SuM` to `:su-m` which is not really what
+  ;; we want
+  (-> k
+      u/qualified-name
+      (str/replace #"_" "-")
+      u/lower-case-en))
+
 (def ^{:arglists '([k])} memoized-kebab-key
   "Calculating the kebab-case version of a key every time is pretty slow (even with the LRU caching
   [[u/->kebab-case-en]] has), since the keys here are static and finite we can just memoize them forever and
@@ -52,13 +63,7 @@
    (fn [k]
      ;; sanity check: make sure we're not accidentally using this on a base type
      (assert (not= k :type/Text))
-     ;; don't use [[u/->kebab-case-en]] here because it converts stuff like `:SuM` to `:su-m` which is not really what
-     ;; we want
-     (-> k
-         u/qualified-name
-         (str/replace #"_" "-")
-         u/lower-case-en
-         keyword))))
+     (keyword (kebab-key-name k)))))
 
 (defn map->kebab-case
   "Convert a map to kebab case, for use with `:decode/normalize`."
