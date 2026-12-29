@@ -926,4 +926,150 @@
    :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
                            [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
                            [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
-   :refused      {:reason "unaliased-name-reused" :detail "orders"}}]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}
+
+  ;; With `:alias? false`, replaced tables are not given an alias. The column qualifiers are renamed instead.
+  {:name         "with :alias? false, a reference without an alias stays without one"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql" "oracle"]
+   :sql          "SELECT id FROM orders"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp"}
+
+  {:name         "control: with :alias? true, a reference without an alias takes its own name as alias"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id FROM orders"
+   :replacements {:alias? true
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS orders"}
+
+  {:name         "with :alias? false, an alias in the SQL stays, and so do the qualifiers that name it"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT o.id, orders.id FROM orders o JOIN staging AS orders ON o.id = orders.id"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT o.id, orders.id FROM mb_tmp o JOIN staging AS orders ON o.id = orders.id"}
+
+  {:name         "with :alias? false, a column qualifier that names the table is renamed, also before a wildcard"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT orders.id,  ORDERS.* FROM orders -- orders.id\nWHERE orders.total > 0"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id,  mb_tmp.* FROM mb_tmp -- orders.id\nWHERE mb_tmp.total > 0"}
+
+  {:name         "with :alias? false, a qualifier that names the table is renamed, whether or not it has a schema"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT public.orders.id, orders.total FROM public.orders"
+   :replacements {:alias? false
+                  :tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id, mb_tmp.total FROM mb_tmp"}
+
+  {:name         "with :alias? false, a renamed qualifier includes the replacement's schema"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT public.orders.id, orders.total FROM public.orders"
+   :replacements {:alias? false
+                  :tables [[{:schema "public" :table "orders"} {:schema "other" :table "orders_v2"}]]}
+   :expected     "SELECT other.orders_v2.id, other.orders_v2.total FROM other.orders_v2"}
+
+  {:name         "with :alias? false, a qualifier with a schema that names a table with an alias is renamed too"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT public.orders.id FROM public.orders o"
+   :replacements {:alias? false
+                  :tables [[{:schema "public" :table "orders"} {:schema "other" :table "orders_v2"}]]}
+   :expected     "SELECT other.orders_v2.id FROM other.orders_v2 o"}
+
+  {:name         "with :alias? false, the replacement of a quoted name is quoted, both in FROM and in a qualifier"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT \"Orders\".id FROM \"Orders\""
+   :replacements {:alias? false
+                  :tables [[{:table "Orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"mb_tmp\".id FROM \"mb_tmp\""}
+
+  {:name         "with :alias? false, a table named by a reserved word leaves no quoted alias or qualifier behind"
+   :dialects     ["postgres" "redshift" "mysql"]
+   :sql          "SELECT public.order.id FROM public.order"
+   :replacements {:alias? false
+                  :tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id FROM mb_tmp"}
+
+  {:name         "with :alias? false, a qualifier in a subquery that names the outer query's table is renamed"
+   :dialects     ["postgres" "mysql" "redshift" "tsql"]
+   :sql          "SELECT id FROM orders WHERE EXISTS (SELECT 1 FROM items i WHERE i.order_id = orders.id)"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp WHERE EXISTS (SELECT 1 FROM items i WHERE i.order_id = mb_tmp.id)"}
+
+  {:name         "with :alias? false, neither the table an UPDATE writes nor the table it reads takes an alias"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = staging.total FROM staging WHERE orders.id = staging.id"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]]}
+   :expected     "UPDATE mb_o SET total = mb_s.total FROM mb_s WHERE mb_o.id = mb_s.id"}
+
+  {:name         "with :alias? false, the inheritance star and the parentheses of ONLY stay as written"
+   :dialect      "postgres"
+   :sql          "SELECT orders.id FROM orders* UNION ALL SELECT orders.id FROM ONLY (orders)"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id FROM mb_tmp* UNION ALL SELECT mb_tmp.id FROM ONLY (mb_tmp)"}
+
+  {:name         "with :alias? false, two tables of one name are replaced when every qualifier has a schema"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT a.orders.id FROM a.orders JOIN b.orders ON a.orders.id = b.orders.id"
+   :replacements {:alias? false
+                  :tables [[{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_a"}]
+                           [{:schema "b" :table "orders"} {:db nil :schema nil :table "mb_b"}]]}
+   :expected     "SELECT mb_a.id FROM mb_a JOIN mb_b ON mb_a.id = mb_b.id"}
+
+  {:name         "with :alias? false, a qualifier with no schema is refused when it could name two tables of one name"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT orders.id FROM a.orders UNION ALL SELECT id FROM b.orders"
+   :replacements {:alias? false
+                  :tables [[{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_a"}]
+                           [{:schema "b" :table "orders"} {:db nil :schema nil :table "mb_b"}]]}
+   :refused      {:reason "ambiguous-table-name" :detail "orders"}}
+
+  {:name         "with :alias? false, a qualifier with no schema is refused when something not replaced has its name"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sqls         ["SELECT orders.id FROM public.orders WHERE id IN (SELECT orders.id FROM staging AS orders)"
+                  "WITH orders AS (SELECT orders.id FROM public.orders) SELECT orders.id FROM orders"
+                  "SELECT orders.id FROM public.orders UNION ALL SELECT orders.id FROM archive.orders"]
+   :replacements {:alias? false
+                  :tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}
+
+  {:name         "with :alias? false, a table read by a CTE of its name is replaced when no qualifier has that name"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "WITH orders AS (SELECT id FROM public.orders) SELECT id FROM orders"
+   :replacements {:alias? false
+                  :tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH orders AS (SELECT id FROM mb_tmp) SELECT id FROM orders"}
+
+  ;; SQLGlot reads Oracle's `[SUB]PARTITION (...)` after a table as an alias with a column list.
+  {:name         "with :alias? true, a table with a partition clause gets no alias, and its qualifiers are renamed"
+   :dialect      "oracle"
+   :sql          "SELECT orders.id FROM orders PARTITION (p1) WHERE orders.total > 0"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id FROM mb_tmp PARTITION (p1) WHERE mb_tmp.total > 0"}
+
+  {:name         "with :alias? false, the qualifiers of an Oracle table read with a partition clause are renamed"
+   :dialect      "oracle"
+   :sql          "SELECT orders.id FROM orders PARTITION (p1) WHERE orders.total > 0"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id FROM mb_tmp PARTITION (p1) WHERE mb_tmp.total > 0"}
+
+  {:name         "with :alias? false, the qualifiers of an Oracle table read with a subpartition clause are renamed"
+   :dialect      "oracle"
+   :sql          "SELECT orders.id FROM orders SUBPARTITION (p1) WHERE orders.total > 0"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT mb_tmp.id FROM mb_tmp SUBPARTITION (p1) WHERE mb_tmp.total > 0"}
+
+  {:name         "with :alias? false, an alias named partition, with no column list, stays an alias"
+   :dialect      "oracle"
+   :sql          "SELECT partition.id FROM orders partition"
+   :replacements {:alias? false
+                  :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT partition.id FROM mb_tmp partition"}]}
