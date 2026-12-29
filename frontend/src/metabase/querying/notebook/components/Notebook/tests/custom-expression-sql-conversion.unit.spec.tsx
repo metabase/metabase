@@ -259,6 +259,17 @@ describe("Notebook > custom expression editor > SQL conversion", () => {
     expect(getDatasetRequestCount()).toBe(0);
   });
 
+  it("does not offer a conversion that changes which rows match a SQL NULL comparison", async () => {
+    await setup();
+    const source = "CASE WHEN discount <> NULL THEN 1 ELSE 0 END";
+    await runFormula(source);
+
+    expect(getEditorValue()).toBe(source);
+    expect(
+      screen.queryByRole("button", { name: "Convert to a custom expression" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the hint without the action when the conversion doesn't compile", async () => {
     await setup();
     await runFormula("CASE WHEN price IS NULL THEN 1 ELSE 0 END");

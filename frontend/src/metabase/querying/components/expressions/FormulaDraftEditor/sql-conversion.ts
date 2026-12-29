@@ -251,10 +251,7 @@ const RULES: SqlRule[] = [
   { pattern: /&&/g, convert: () => "AND" },
 ];
 
-const NULL_COMPARISON = new RegExp(
-  String.raw`(${OPERAND})\s*(!?=|<>)\s*NULL\b`,
-  "gi",
-);
+const NULL_COMPARISON = /(?:!?=|<>)\s*NULL\b|\bNULL\s*(?:!?=|<>)/i;
 
 const BARE_WORD = /\b[A-Za-z_][\w.]*\b(?!\s*\()/g;
 
@@ -326,11 +323,6 @@ function getSqlFixes(
       ? convertWithColumnIndex(text, columnIndex, depth + 1)
       : text;
 
-  for (const match of masked.matchAll(NULL_COMPARISON)) {
-    const [operand, operator] = getSourceGroups(source, masked, match);
-    const name = operator === "=" ? "isNull" : "notNull";
-    addFix(match.index, match.index + match[0].length, `${name}(${operand})`);
-  }
   for (const rule of RULES) {
     for (const match of masked.matchAll(rule.pattern)) {
       const maskedGroups = match.slice(1).map((group) => group ?? "");
@@ -385,6 +377,10 @@ export function convertSqlToExpression(
   source: string,
   columnNames: readonly string[],
 ) {
+  // Equality with NULL yields UNKNOWN in SQL. Rewriting it as IS NULL changes which rows match.
+  if (NULL_COMPARISON.test(maskLiterals(source))) {
+    return source;
+  }
   return convertWithColumnIndex(source, getColumnIndex(columnNames), 0);
 }
 
