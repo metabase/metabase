@@ -112,6 +112,9 @@ export async function runQuestionQuerySdk(
         isDirty: isQueryDirty,
         token,
         editedQuestionId: getPreExistingQuestionId(originalQuestion, question),
+        storedCardId: originalQuestion?.isSaved()
+          ? originalQuestion.id()
+          : undefined,
         ...(isGuestEmbed && {
           queryParamsOverride: {
             parameters: JSON.stringify(filteredParameters),

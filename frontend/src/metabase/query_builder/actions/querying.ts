@@ -188,6 +188,9 @@ export const runQuestionQuery = ({
       ignoreCache: ignoreCache,
       isDirty: isQueryDirty,
       editedQuestionId: getPreExistingQuestionId(originalQuestion, question),
+      storedCardId: originalQuestion?.isSaved()
+        ? originalQuestion.id()
+        : undefined,
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
       .catch((error) => {

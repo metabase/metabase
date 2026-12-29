@@ -1,6 +1,7 @@
 import { c } from "ttag";
 
 import { getSaveAsNewRequiredFilterViolation } from "metabase/common/components/SaveQuestionForm/util";
+import { getSavedCardId } from "metabase/querying/run-query";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type { CardId } from "metabase-types/api";
@@ -26,8 +27,12 @@ export function getRequiredFilterState(
       originalQuestion.card().created_at,
       originalQuestion.query(),
     );
+  const savedCardId = getSavedCardId(
+    question,
+    originalQuestion?.isSaved() ? originalQuestion.id() : undefined,
+  );
   const runsAsStored =
-    question.isSaved() &&
+    savedCardId !== undefined &&
     originalQuestion != null &&
     !question.isQueryDirtyComparedTo(originalQuestion);
 
@@ -55,6 +60,12 @@ export function getSaveRequiredFilterViolation({
     originalQuestion.type() === "question" &&
     originalQuestion.canWrite();
   if (canOverwrite) {
+    if (
+      originalQuestion.isSaved() &&
+      !question.isQueryDirtyComparedTo(originalQuestion)
+    ) {
+      return null;
+    }
     return getRequiredFilterState(question, originalQuestion).violation;
   }
 

@@ -98,6 +98,39 @@ describe("getRequiredFilterState", () => {
       violation: null,
     });
   });
+
+  it("does not block a visual-only edit of a saved question when withoutNameAndId strips its id", () => {
+    const { originalQuestion } = setup({
+      savedCard: { created_at: AFTER_RULE },
+    });
+    const visualEdit = originalQuestion.withoutNameAndId().setDisplay("bar");
+    expect(getRequiredFilterState(visualEdit, originalQuestion)).toEqual({
+      isEnforced: true,
+      violation: null,
+    });
+  });
+
+  it("blocks an id-less pivot switch on an unfiltered post-rule copy, while keeping already-saved pivots and saves allowed", () => {
+    const { originalQuestion } = setup({
+      savedCard: { created_at: AFTER_RULE, can_write: true },
+    });
+    const pivotSwitch = originalQuestion.withoutNameAndId().setDisplay("pivot");
+    expect(
+      getRequiredFilterState(pivotSwitch, originalQuestion).violation,
+    ).not.toBeNull();
+    expect(
+      getSaveRequiredFilterViolation({
+        question: pivotSwitch,
+        originalQuestion,
+      }),
+    ).toBeNull();
+
+    const savedPivot = originalQuestion.setDisplay("pivot");
+    expect(getRequiredFilterState(savedPivot, savedPivot)).toEqual({
+      isEnforced: true,
+      violation: null,
+    });
+  });
 });
 
 describe("withRequiredFilterDefault", () => {
