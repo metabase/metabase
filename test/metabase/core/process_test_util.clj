@@ -6,6 +6,7 @@
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
+   [clojure.test :refer [is]]
    [metabase.app-db.core :as mdb]
    [metabase.core.suspend-test-process :as process]
    [metabase.util :as u])
@@ -189,9 +190,14 @@
   [port session text]
   (set (map :name (:data (request port :get (str "search?q=" text) {:session session})))))
 
-;; Each test boots a Metabase from source, which takes about a minute, and brings its own app DB.
-;; So one CI job per edition runs them, and the ones for other app DBs do not.
-(defn run-here?
-  "Whether this test run is the one of its edition that should start Metabase processes."
+(def crac-java-home
+  "The JDK with CRaC that CRAC_JAVA_HOME names, or nil."
+  (not-empty (System/getenv "CRAC_JAVA_HOME")))
+
+(defn check-if-process-tests-run
+  "Whether PROCESS_TESTS is `true`, which asks for the tests that start Metabase processes.
+  Each boots one from source, which takes more time and memory than an ordinary CI job has, so only the job for CRaC
+  sets it. Fails the test if the tests' app DB is not H2, since each test brings its own and one run of them is enough."
   []
-  (= :h2 (mdb/db-type)))
+  (when (= "true" (System/getenv "PROCESS_TESTS"))
+    (is (= :h2 (mdb/db-type)))))

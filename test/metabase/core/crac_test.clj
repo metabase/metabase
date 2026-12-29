@@ -1,7 +1,7 @@
 (ns ^:mb/once metabase.core.crac-test
   "Makes a real image of Metabase, and restores copies of it, with the launcher in .github/crac.
-  It runs only if CRAC_JAVA_HOME names a JDK with CRaC, such as Azul Zulu 25 with CRaC. The tests' app DB must then be
-  H2, or it fails."
+  It runs only if PROCESS_TESTS is `true`. CRAC_JAVA_HOME must then name a JDK with CRaC, such as Azul Zulu 25 with CRaC,
+  and the tests' app DB must be H2, or it fails. .github/scripts/crac-tests.sh runs it as CI does."
   (:require
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
@@ -23,16 +23,12 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private crac-java-home (System/getenv "CRAC_JAVA_HOME"))
-
-(defn- check-if-enabled
-  "Whether to run these tests. Fails the test if CRAC_JAVA_HOME asks for them and the tests' app DB rules them out."
-  []
-  (when (seq crac-java-home)
-    (is (ptu/run-here?) "CRAC_JAVA_HOME is set, so these tests must not be skipped")))
+(defn- check-if-crac-tests-run []
+  (and (ptu/check-if-process-tests-run)
+       (is (some? ptu/crac-java-home) "CRAC_JAVA_HOME must name a JDK with CRaC")))
 
 (defn- start-original! ^Process [image plugins-dir env]
-  (ptu/start-process! crac-java-home
+  (ptu/start-process! ptu/crac-java-home
                       (list* (str "-XX:CRaCCheckpointTo=" image)
                              "--add-opens" "java.desktop/sun.font=ALL-UNNAMED"
                              (ptu/metabase-args 'metabase.core.crac-test-process ".github/crac/src"))
@@ -41,7 +37,7 @@
                              env)))
 
 (defn- start-copy! ^Process [image settings]
-  (ptu/start-process! crac-java-home
+  (ptu/start-process! ptu/crac-java-home
                       [(str "-XX:CRaCRestoreFrom=" image)]
                       {"METABASE_CRAC_COPY" (pr-str settings)}))
 
@@ -66,7 +62,7 @@
   [message ^Process process talk & [cause]]
   (let [exit-code (wait-for-exit process 0)
         threads   (when-not exit-code
-                    (:out (sh/sh "timeout" "20" (str (io/file crac-java-home "bin" "jstack")) (str (.pid process)))))]
+                    (:out (sh/sh "timeout" "20" (str (io/file ptu/crac-java-home "bin" "jstack")) (str (.pid process)))))]
     (kill! process)
     (throw (ex-info (format "%s (%s). The end of its output:\n%s\n%s"
                             message
@@ -307,7 +303,7 @@
       (is (str/includes? (:output result) (str image "-missing"))))))
 
 (deftest ^:synchronized copies-of-one-image-test
-  (when (check-if-enabled)
+  (when (check-if-crac-tests-run)
     (embedded-postgres/with-system [system {::embedded-postgres/db-server {}}]
       (let [db-port (get-in system [::embedded-postgres/db-server ::embedded-postgres/port])
             server  {:connection-uri (format "jdbc:postgresql://localhost:%d/postgres?user=postgres" db-port)}
@@ -392,7 +388,7 @@
                     (run! kill! @processes))))))))))))
 
 (deftest ^:synchronized blocked-checkpoint-test
-  (when (check-if-enabled)
+  (when (check-if-crac-tests-run)
     (testing "an open file and an open socket fail the checkpoint, and the process exits at once and names both"
       (ptu/do-with-private-dir
        (fn [dir]

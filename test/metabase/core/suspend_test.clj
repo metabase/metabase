@@ -1,6 +1,11 @@
 (ns ^:mb/once metabase.core.suspend-test
   "Suspend and resume of a real Metabase, which runs in a process of its own since a suspend would stop what the test
-   JVM shares. Everything is checked from outside that process."
+   JVM shares. Everything is checked from outside that process.
+
+   These tests run only if PROCESS_TESTS is `true`, as in the CI job for CRaC, and pass without assertions otherwise.
+   Any JDK that runs Metabase will do:
+
+     PROCESS_TESTS=true ./bin/test-agent :only '[metabase.core.suspend-test]'"
   (:require
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
@@ -79,7 +84,7 @@
                                          WHERE t.db_id = ? AND f.fingerprint IS NOT NULL" warehouse-id])))
 
 (deftest ^:synchronized suspend-and-resume-on-another-app-db-test
-  (when (ptu/run-here?)
+  (when (ptu/check-if-process-tests-run)
     (embedded-postgres/with-system [system {::embedded-postgres/db-server {}}]
       (let [db-port (get-in system [::embedded-postgres/db-server ::embedded-postgres/port])
             db      #(hash-map :connection-uri (format "jdbc:postgresql://localhost:%d/%s?user=postgres" db-port %))
@@ -167,7 +172,7 @@
                     {:listening? (ptu/listening? port-2), :connections (ptu/connection-count server "copy")})))))))))
 
 (deftest ^:synchronized suspend-and-resume-in-memory-app-db-test
-  (when (ptu/run-here?)
+  (when (ptu/check-if-process-tests-run)
     (testing "an in-memory app DB keeps its contents through a suspend and a resume"
       (let [port-1 (tu/find-free-port)
             port-2 (tu/find-free-port)]
@@ -202,7 +207,7 @@
     (filter listening (open-files pid))))
 
 (deftest ^:synchronized suspend-and-resume-app-db-in-a-file-test
-  (when (and (ptu/run-here?) (.exists (io/file "/proc/self/fd")))
+  (when (and (ptu/check-if-process-tests-run) (.exists (io/file "/proc/self/fd")))
     (testing "a suspend closes the file of an H2 app DB and every listening port, and a resume opens them again"
       (ptu/do-with-private-dir
        (fn [dir]

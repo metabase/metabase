@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Makes an image of Metabase with the JDK at JAVA_HOME, which must have CRaC, and restores copies of it.
+# Also runs the tests of suspend and resume, for which ordinary jobs have too little time and memory.
 # Prints the measurements, also to the job summary in CI. Fails if a test fails, if there are no measurements, or if the
 # image was not deleted. In CI, start it with `exec`: a cancelled job signals only the step's first process.
 set -euo pipefail
 
 export CRAC_JAVA_HOME="${JAVA_HOME:?}"
+# Every test below runs only with this. The measurements show that it had its effect.
+export PROCESS_TESTS=true
 
 # Images hold the memory of a process, secrets included. mktemp makes the directory private.
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/crac.XXXXXX")"
@@ -53,7 +56,7 @@ df -h "$work"
 # Not the :ci alias, whose 12 GB heap would leave no memory for the copies.
 HAWK_MODE=cli/ci timeout --kill-after=30s "$limit" \
   clojure -J-Xmx2g "-J-Djava.io.tmpdir=$work" -X:dev:test:ee:ee-dev \
-  :only '[metabase.core.crac-test]' &
+  :only '[metabase.core.crac-test metabase.core.suspend-test]' &
 tests=$!
 # Bash runs a trap for a signal at once during `wait`, but not while a command runs in the foreground.
 wait "$tests"
