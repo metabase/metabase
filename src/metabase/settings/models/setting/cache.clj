@@ -320,12 +320,14 @@
                  (pos? (unchecked-subtract (long started-at) (long requested-at)))))
         :unchanged
         (let [started-at (System/nanoTime)
+              ;; A commit during the check resets the clock. Never stamp over that invalidation on return.
+              previous   (.getAndSet last-update-check started-at)
               status     (if config/is-prod?
                            (restore-if-out-of-date! state)
                            (binding [t2.pipeline/*call-count-thunk* nil]
                              (restore-if-out-of-date! state)))]
-          (when-not (= status :not-checked)
-            (.set last-update-check started-at)
+          (if (= status :not-checked)
+            (.compareAndSet last-update-check started-at previous)
             (when-not in-transaction?
               (vreset! last-success started-at)))
           status)))

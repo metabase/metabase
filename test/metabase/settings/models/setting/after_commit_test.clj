@@ -136,6 +136,18 @@
       (is (= "old" (get (setting.cache/cache) "after-commit-a")))
       (is (empty? @changes)))))
 
+(deftest commit-during-reload-handler-test
+  (with-ab
+    (let [state (setting.cache/current-state)]
+      (t2/update! :model/Setting :key "after-commit-a" {:value "latest"})
+      (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
+      (mt/with-dynamic-fn-redefs [record-change! (fn [_ new]
+                                                   (when (= "latest" new)
+                                                     (#'setting.cache/publish! state {"after-commit-a" "earlier"})))]
+        (is (= :reloaded (setting.cache/force-restore-cache!))))
+      (is (= "earlier" (get (setting.cache/cache) "after-commit-a")))
+      (is (= "latest" (after-commit-a))))))
+
 (deftest stale-forced-reload-test
   (with-ab
     (let [select! (mt/original-fn #'settings.db/setting-values-by-key)
