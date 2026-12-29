@@ -398,7 +398,10 @@
       (is (re-find #"When the user asks about what they're viewing" rendered))
       (is (re-find #"answer from the query on their screen rather than building another" rendered)))
     (testing "an answer from rows that were cut off says so and offers a query over all of them"
-      (is (re-find #"If you read only its first rows, say so and offer a query over all of them" rendered))))
+      (is (re-find #"If you read only its first rows, say so and offer a query over all of them" rendered)))
+    (testing "figures that differ from the user's are explained by filter values that run_query did not apply"
+      (is (re-find #"`run_query` may not apply filter values set on the question, or that the data may have changed"
+                   rendered))))
   (testing "without run_query it can't read that query, so it is not told to"
     (is (not (re-find #"answer from the query on their screen"
                       (render-internal-template all-yes-perms ["construct_notebook_query"]))))))

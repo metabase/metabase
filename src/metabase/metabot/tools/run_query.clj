@@ -506,8 +506,8 @@
 ;; TODO (Chris 2026-10-08) -- the query builder sends the open query without the filter values the user has set, so
 ;; a question with a filter widget, or one opened from a dashboard, runs here unfiltered and can show different rows
 ;; from the ones on screen. Serializing the query also drops any `:parameters` it holds, so applying the values is
-;; part of that work. Until then `results_visible.selmer` warns the model that they are not applied; that sentence
-;; can go then. See BOT-2318.
+;; part of that work. Until then `results_visible.selmer` and `internal.selmer` warn the model that they are not
+;; applied; those sentences can go then. See BOT-2318.
 
 (defn- runnable-query
   "`{:query :checked-sql :sql-card?}`: the serialized MBQL 5 form of the query stored under `query-id`, which state
