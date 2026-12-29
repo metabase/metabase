@@ -653,12 +653,16 @@
   (let [{:keys [init] :as setting} (resolve-setting setting-definition-or-name)
         ;; the raw value, not the getter's: a custom getter may mask it, and the caller may be reading past the mask
         read-stored                #(binding [*disable-init* true]
-                                      (get-raw-value setting))]
+                                      (get-raw-value setting))
+        ;; H2's cluster lock is local too, but a waiter waits for it without a limit. The other databases need no second
+        ;; lock, and it would deadlock with theirs: a transaction that initialized a setting holds the cluster lock until
+        ;; it ends, so to initialize another it would wait for a thread that holds this lock and waits for that one.
+        local-lock?                #(= (app-db/db-type) :h2)]
     (when init
       (when (not (app-db/db-is-set-up?))
         (throw (ex-info "Cannot initialize setting before the db is set up" {:setting setting})))
       ;; We do not need to interact with the settings cache state's `:restore-lock`, as it is OK to race with it.
-      (if-not (.tryLock init-lock 30 TimeUnit/SECONDS)
+      (if-not (or (not (local-lock?)) (.tryLock init-lock 30 TimeUnit/SECONDS))
         (throw (ex-info "Unable to get initialization lock" {:setting setting-definition-or-name}))
         (try
           (u/or-with some?
@@ -695,7 +699,8 @@
                               (read-stored)))))
                     (throw e)))))
           (finally
-            (.unlock init-lock)))))))
+            (when (local-lock?)
+              (.unlock init-lock))))))))
 
 (defn- realize
   "Parsing a setting may result in a lazy value. Use this to ensure we finish parsing."

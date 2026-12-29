@@ -57,14 +57,15 @@
   (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/Setting :key [:in %]) setting-keys))
 
 (mu/defn initialize-empty-setting! :- :int
-  "Fill a row only while both columns are empty. Both columns must already be encoded."
+  "Set the already encoded `columns` of the Setting row with `setting-key` if both are empty, returning the number of rows
+  updated."
   [setting-key :- :string
    columns     :- [:map [:value :string] [:value_with_aad :string]]]
-  (first (t2/query {:update (t2/table-name :model/Setting)
-                    :set    columns
-                    :where  [:and [:= :key setting-key]
-                             [:or [:= :value_with_aad nil] [:= [:length :value_with_aad] 0]]
-                             [:or [:= :value nil] [:= [:length :value] 0]]]})))
+  (t2/query-one {:update (t2/table-name :model/Setting)
+                 :set    columns
+                 :where  [:and [:= :key setting-key]
+                          [:or [:= :value_with_aad nil] [:= [:length :value_with_aad] 0]]
+                          [:or [:= :value nil] [:= [:length :value] 0]]]}))
 
 (mu/defn update-raw-setting-row!
   "Set the raw `value` and `value-with-aad` of the Setting row with `setting-key`, returning the number of rows

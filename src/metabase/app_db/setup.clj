@@ -281,11 +281,17 @@
   (and (encryption/default-encryption-enabled?)
        (mdb.encryption/legacy-startup-encryption-disabled?)))
 
+(def ^:private readable-states
+  "The encryption states in which every setting row can be read."
+  #{:encrypted :unencrypted :fresh :pre-sentinel})
+
 (defn migrate-legacy-setting!
-  "An older node may insert a setting after startup. Apply the startup conversion to that key alone."
+  "Convert the row of `setting-key` as startup does, if an older node inserted it since. Does nothing where startup would
+  refuse or skip the conversion: with MB_DISABLE_LEGACY_STARTUP_ENCRYPTION and an encryption key set, or in an encryption
+  state where some rows can't be read."
   [setting-key]
   (when (and (not (legacy-conversion-disabled?))
-             (#{:encrypted :unencrypted :fresh :pre-sentinel} (mdb.encryption/encryption-state)))
+             (readable-states (mdb.encryption/encryption-state)))
     (mdb.setting/migrate-settings! setting-key)))
 
 (defn- migrate-settings!
@@ -296,7 +302,7 @@
   never reach `metabase.core.core/init!` -- `migrate up`, the serialization commands, `reset-password`, the
   encryption commands -- and a JVM that skipped the repair would read every setting as nil."
   [db-state]
-  (when (#{:encrypted :unencrypted :fresh :pre-sentinel} db-state)
+  (when (readable-states db-state)
     (when (mdb.db/unmigrated-settings?)
       (if (legacy-conversion-disabled?)
         (throw (ex-info (str "Some settings were saved by an older version of Metabase and would be converted to the "

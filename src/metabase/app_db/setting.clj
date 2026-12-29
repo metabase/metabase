@@ -18,10 +18,11 @@
   (memoize (fn ^bytes [setting-key] (codecs/to-bytes (str "setting." setting-key)))))
 
 (defn migrate-settings!
-  "For one key or all keys, give each setting row that has no `value_with_aad` one, from the legacy `value` column beside it, stored the way
-  the Setting model stores one. Runs from `metabase.app-db.setup/setup-db!` after migrations and before anything reads
-  a setting, whenever the database's encryption state says every row can be read -- a row this cannot decrypt would
-  otherwise be stored as if it were a value.
+  "Give every setting row that has no `value_with_aad`, or only that of `setting-key` when given, one from the legacy
+  `value` column beside it, stored the way the Setting model stores one. Call it only when the database's encryption
+  state says every row can be read -- a row this cannot decrypt would otherwise be stored as if it were a value.
+  `metabase.app-db.setup/setup-db!` runs it for every row, after migrations and before anything reads a setting, and
+  `metabase.app-db.setup/migrate-legacy-setting!` for a row that an older version wrote since.
 
   Only an empty `value_with_aad` is filled in: a row a version predating the column wrote, on the first start after
   the upgrade or while such a version runs alongside this one. A row that has one is left exactly as it is, whatever
