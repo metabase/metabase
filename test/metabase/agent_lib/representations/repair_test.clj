@@ -2381,8 +2381,10 @@
           (is (= (str "Field [\"Sample\" \"PUBLIC\" \"PRODUCTS\" \"CATEGORY\"] is on table \"PRODUCTS\", which has no foreign key "
                       "from the source \"ORDERS\", so it cannot be reached implicitly. "
                       "To group or filter by a column from that table, add an explicit `joins:` entry "
-                      "and reference the field using the join alias. If the foreign key comes from a table you joined "
-                      "in this stage, set `source-field-join-alias` instead. Otherwise use a field from the source.")
+                      "and reference the field using the join alias. Join on a key that is unique in that table: "
+                      "if the key repeats there, rows are counted more than once. "
+                      "If the foreign key comes from a table you joined in this stage, set `source-field-join-alias` "
+                      "instead. Otherwise use a field from the source.")
                  (ex-message e))))))))
 
 (deftest ^:parallel implicit-join-ambiguous-fk-test

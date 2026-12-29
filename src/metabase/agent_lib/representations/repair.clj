@@ -2303,9 +2303,10 @@
 (defn- no-fk-path-error [fk source-label target-table-id extra]
   (ex-info (format (str "Field %s is on table %s, which has no foreign key from the source %s, so it cannot be "
                         "reached implicitly. To group or filter by a column from that table, add an explicit `joins:` "
-                        "entry and reference the field using the join alias. If the foreign key comes from a table you "
-                        "joined in this stage, set `source-field-join-alias` instead. Otherwise use a field from the "
-                        "source.")
+                        "entry and reference the field using the join alias. Join on a key that is unique in that "
+                        "table: if the key repeats there, rows are counted more than once. If the foreign key comes "
+                        "from a table you joined in this stage, set `source-field-join-alias` instead. Otherwise use "
+                        "a field from the source.")
                    (display-portable fk)
                    (display-target-table fk target-table-id)
                    (pr-str source-label))
