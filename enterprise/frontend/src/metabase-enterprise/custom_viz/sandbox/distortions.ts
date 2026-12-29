@@ -22,6 +22,9 @@ const CUSTOM_VIZ_BLOCKED_EVENT_TYPES: ReadonlySet<string> = new Set([
   "message",
 ]);
 
+/** What the plugin gets instead of `value`, or `undefined` to try the next rule. */
+type DistortionRule = (value: object) => object | undefined;
+
 /**
  * Custom-viz Near Membrane distortion callback.
  *
@@ -55,24 +58,38 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
     return addEventListener.call(target, eventType, listener, options);
   }
 
+  const domNodeRule: DistortionRule = (value) =>
+    isDomNode(value)
+      ? getSafeSandboxDomNode(value, pluginId, pluginNodes)
+      : undefined;
+  const activeElementRule: DistortionRule = (value) =>
+    value === ACTIVE_ELEMENT_GETTER
+      ? activeElementDistortion(pluginId)
+      : undefined;
+  const addEventListenerRule: DistortionRule = (value) =>
+    value === ADD_EVENT_LISTENER ? pluginAddEventListener : undefined;
+  const messageRule: DistortionRule = (value) => pluginMessages.distort(value);
+
+  const defaultRule: DistortionRule = (value) =>
+    pluginNodes.distort(value, sharedDistortion(value));
+
+  const rules: DistortionRule[] = [
+    domNodeRule,
+    activeElementRule,
+    addEventListenerRule,
+    messageRule,
+  ];
+
   return function distortionCallback(value: object): object {
-    if (isDomNode(value)) {
-      return getSafeSandboxDomNode(value, pluginId, pluginNodes);
+    // The default is last and always returns, so the loop always returns.
+    // A rule returns `undefined` to pass; any other value (even a falsy one,
+    // like `document.all`) is a real replacement.
+    for (const rule of [...rules, defaultRule]) {
+      const distorted = rule(value);
+      if (distorted !== undefined) {
+        return distorted;
+      }
     }
-
-    if (value === ACTIVE_ELEMENT_GETTER) {
-      return activeElementDistortion(pluginId);
-    }
-
-    if (value === ADD_EVENT_LISTENER) {
-      return pluginAddEventListener;
-    }
-
-    const messageDistortion = pluginMessages.distort(value);
-    if (messageDistortion) {
-      return messageDistortion;
-    }
-
-    return pluginNodes.distort(value, sharedDistortion(value));
+    throw new Error(`[plugin ${pluginId}] no distortion produced`);
   };
 }
