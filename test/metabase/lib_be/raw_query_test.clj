@@ -7,6 +7,7 @@
    [metabase.lib-be.raw-query :as raw-query]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.test :as mt]
    [metabase.util.json :as json]))
 
@@ -218,6 +219,7 @@
 (deftest ^:parallel scan-entity-ids-covers-lib-test
   (let [mp       (mt/metadata-provider)
         venues   (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        card-mp  (lib.tu/metadata-provider-with-cards-for-queries mp [venues])
         category (lib.metadata/field mp (mt/id :categories :name))
         implicit (lib/breakout venues (lib/ref (assoc category :fk-field-id (mt/id :venues :category_id)
                                                       :lib/source :source/implicitly-joinable)))
@@ -230,6 +232,15 @@
         (is (set/subset? (set (lib/all-source-table-ids query)) table))
         (is (set/subset? (set (lib/all-source-card-ids query)) card))
         (is (set/subset? (lib/all-field-ids query) field))))
+    (testing "a card counts as a source, a metric ref and a template tag"
+      (doseq [[description query]
+              {"source"       (lib/query card-mp (lib.metadata/card card-mp 1))
+               "metric ref"   (assoc-in venues [:stages 0 :aggregation] [[:metric {:lib/uuid (str (random-uuid))} 1]])
+               "template tag" (lib/native-query card-mp "SELECT * FROM {{#1}}")}]
+        (testing description
+          (is (= #{1}
+                 (lib/all-source-card-ids query)
+                 (:card (raw-query/scan-entity-ids query)))))))
     (testing "the foreign key of an implicit join counts, which lib/all-field-ids leaves out"
       (is (contains? (:field (raw-query/scan-entity-ids implicit)) (mt/id :venues :category_id))))
     (testing "a field that a parameter targets counts"

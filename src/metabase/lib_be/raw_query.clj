@@ -137,8 +137,8 @@
 (def ^:private field-id-keys [:source-field])
 
 (defn scan-entity-ids
-  "Every Table, Card and Field id that appears in `query`, as `{:table #{} :card #{} :field #{}}`, for a check that must
-  not miss one. A Metric ref counts as a Card."
+  "The Table, Card and Field ids in the sources and refs of `query`, as `{:table #{} :card #{} :field #{}}`.
+  A Metric ref counts as a Card."
   [query]
   ;; Wider on purpose than `lib/all-field-ids` and its siblings, which leave out the `:source-field` of an implicit
   ;; join and the fields that parameters target.
