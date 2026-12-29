@@ -65,8 +65,8 @@
       @executed)))
 
 (deftest mysql-changelog-batch-size-test
-  (let [prefix "INSERT INTO `DATABASECHANGELOG` (`ID`, `AUTHOR`) VALUES "
-        rows   (mapv #(format "('%d','tern')" %) (range 101))]
+  (let [prefix "INSERT INTO `DATABASECHANGELOG` (`ID`, `ORDEREXECUTED`) VALUES "
+        rows   (mapv #(format "('%d',%d)" % %) (range 101))]
     (is (= [(str prefix (str/join "," (pop rows)) ";")
             (str prefix (peek rows) ";")]
            (executed-snapshot-sql! :mysql :mysql (mapv #(str prefix %) rows))))))
