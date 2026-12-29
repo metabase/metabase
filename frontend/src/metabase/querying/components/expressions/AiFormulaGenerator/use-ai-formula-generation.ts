@@ -2,15 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type * as Lib from "metabase-lib";
 
-import {
-  type AiFormulaResult,
-  useAiFormulaGenerator,
-} from "../AiFormulaGeneratorProvider";
-
+import { useAiFormulaGenerator } from "./AiFormulaGeneratorProvider";
 import {
   getAiFormulaRequest,
   truncateErrorMessage,
 } from "./ai-formula-request";
+import type { AiFormulaResult } from "./types";
 
 type UseAiFormulaGenerationOptions = {
   query: Lib.Query;

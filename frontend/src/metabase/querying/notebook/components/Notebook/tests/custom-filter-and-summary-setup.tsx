@@ -13,6 +13,12 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import {
+  type AiFormulaGenerator,
+  AiFormulaGeneratorProvider,
+  type AiFormulaRequest,
+  type AiFormulaResult,
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -24,12 +30,6 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import {
-  type AiFormulaGenerator,
-  AiFormulaGeneratorProvider,
-  type AiFormulaRequest,
-  type AiFormulaResult,
-} from "../../AiFormulaGeneratorProvider";
 import { Notebook } from "../Notebook";
 
 export const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";

@@ -16,6 +16,11 @@ import {
   within,
 } from "__support__/ui";
 import {
+  type AiFormulaResult,
+  type AiFormulaGenerator,
+  AiFormulaGeneratorProvider,
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
+import {
   createProductsQuery,
   getEditorValue,
   getEditorView,
@@ -38,11 +43,6 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import {
-  type AiFormulaResult,
-  type AiFormulaGenerator,
-  AiFormulaGeneratorProvider,
-} from "../../AiFormulaGeneratorProvider";
 import { Notebook } from "../Notebook";
 
 registerVisualizations();

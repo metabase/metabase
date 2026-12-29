@@ -8,3 +8,4 @@ export type {
   AiFormulaGenerator,
   AiFormulaGeneratorAccess,
 } from "./types";
+export { useAiFormulaGeneration } from "./use-ai-formula-generation";

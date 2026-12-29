@@ -12,12 +12,12 @@ import {
 import { createMockEntitiesState } from "__support__/store";
 import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { AggregationPicker } from "metabase/querying/common/components/AggregationPicker";
-import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
-import { AggregateStep } from "metabase/querying/notebook/components/AggregateStep";
 import {
   type AiFormulaGenerator,
   AiFormulaGeneratorProvider,
-} from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
+import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
+import { AggregateStep } from "metabase/querying/notebook/components/AggregateStep";
 import { ExpressionStep } from "metabase/querying/notebook/components/ExpressionStep/ExpressionStep";
 import { FilterStep } from "metabase/querying/notebook/components/FilterStep";
 import { NotebookEditorProvider } from "metabase/querying/notebook/components/NotebookEditorProvider";

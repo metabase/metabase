@@ -10,7 +10,7 @@ import type {
   AiFormulaGeneratorAccess,
   AiFormulaRequest,
   AiFormulaResult,
-} from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { useSetting } from "metabase/settings";
 
 export function useNotebookAiFormulaGenerator(): AiFormulaGenerator {
