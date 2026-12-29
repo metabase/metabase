@@ -8,6 +8,7 @@
   when the feature is not available."
   (:require
    [malli.error :as me]
+   [medley.core :as m]
    [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
    [metabase.metabot.agent.prompts :as prompts]
@@ -433,6 +434,25 @@
              (metabot.settings/metabot-eval-profiles-enabled?))
          (or (nil? required-feature)
              (premium-features/has-feature? required-feature)))))
+
+;; It only asks the user a question, and the `:sql` profile needs it to end a turn when it has no SQL tool.
+(def ^:private always-available-tool-names
+  "The tools of profiles that [[tool-catalog]] leaves out."
+  #{"ask_for_sql_clarification"})
+
+(mu/defn tool-catalog :- [:sequential [:map {:closed true} [:name :string] [:description :string]]]
+  "The tools that an admin can disable for a tenant, sorted by name. Each name is there once, also when several
+  profiles have their own variant of the tool; the description is that of the variant in the first profile by name.
+  The tools of profiles with `:superusers-only?` or `:eval-only?` are left out unless another profile has them."
+  []
+  (->> (vals @*profiles)
+       (remove (some-fn :superusers-only? :eval-only?))
+       (sort-by :name)
+       (mapcat :tools)
+       (map #(select-keys (tools.legacy/declaration-of %) [:name :description]))
+       (m/distinct-by :name)
+       (remove (comp always-available-tool-names :name))
+       (sort-by :name)))
 
 (defn- permission-denied
   "The 403 of [[check-profile-access!]], with `message`. Its error code makes the API send it as JSON, so the chat

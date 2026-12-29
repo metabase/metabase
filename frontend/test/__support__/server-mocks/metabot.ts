@@ -31,6 +31,7 @@ import type {
   MetabotInstanceLimit,
   MetabotTenantLimit,
   MetabotTenantSettings,
+  MetabotToolInfo,
   PurchaseCloudAddOnRequest,
   RegenerateSuggestedMetabotPromptsResponse,
   SuggestedMetabotPrompt,
@@ -679,6 +680,18 @@ export function setupAIControlsTenantSettingsEndpoint(
   fetchMock.removeRoute(AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME);
   fetchMock.get("path:/api/ee/ai-controls/tenant-settings", response, {
     name: AI_CONTROLS_TENANT_SETTINGS_ROUTE_NAME,
+  });
+}
+
+const AI_CONTROLS_TENANT_TOOLS_ROUTE_NAME = "ai-controls-tenant-tools";
+
+/** Replaces the route of an earlier call. A number is the status of a failure. */
+export function setupAIControlsTenantToolsEndpoint(
+  response: MetabotToolInfo[] | number = [],
+) {
+  fetchMock.removeRoute(AI_CONTROLS_TENANT_TOOLS_ROUTE_NAME);
+  fetchMock.get("path:/api/ee/ai-controls/tenant-settings/tools", response, {
+    name: AI_CONTROLS_TENANT_TOOLS_ROUTE_NAME,
   });
 }
 
