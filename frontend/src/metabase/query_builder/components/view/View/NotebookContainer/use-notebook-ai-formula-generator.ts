@@ -4,21 +4,17 @@ import { t } from "ttag";
 import { useGenerateCustomExpressionMutation } from "metabase/api";
 import { isAbortError } from "metabase/api/client";
 import { getErrorMessage } from "metabase/api/utils";
-import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import type {
   AiFormulaGenerator,
-  AiFormulaGeneratorAccess,
   AiFormulaRequest,
   AiFormulaResult,
-} from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
-import { useSetting } from "metabase/settings";
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
+
+import { useAiFormulaAccess } from "../../use-ai-formula-access";
 
 export function useNotebookAiFormulaGenerator(): AiFormulaGenerator {
   const [generateCustomExpression] = useGenerateCustomExpressionMutation();
-  const { hasNlqAccess, isLoading } = useUserMetabotPermissions();
-  // the endpoint runs on the mini model, whose connection can differ from Metabot's
-  const isMiniModelConfigured = !!useSetting("llm-mini-model-configured?");
-
+  const access = useAiFormulaAccess();
   const generate = useCallback(
     async (
       request: AiFormulaRequest,
@@ -51,16 +47,5 @@ export function useNotebookAiFormulaGenerator(): AiFormulaGenerator {
     [generateCustomExpression],
   );
 
-  const access = getAccess(isLoading, hasNlqAccess && isMiniModelConfigured);
   return useMemo(() => ({ access, generate }), [access, generate]);
-}
-
-function getAccess(
-  isLoading: boolean,
-  isAvailable: boolean,
-): AiFormulaGeneratorAccess {
-  if (isLoading) {
-    return "loading";
-  }
-  return isAvailable ? "available" : "unavailable";
 }

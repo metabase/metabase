@@ -479,7 +479,7 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
       .and("include.text", 'SUM("PUBLIC"."PRODUCTS"."PRICE") AS "sum_3"');
   });
 
-  it("should let users remove a column with a long name (metabase#50128)", () => {
+  it("should keep remove controls usable on long clauses (#50128)", () => {
     const CUSTOM_COLUMN_LONG_NAME = "very-very-very-long-name";
 
     // The issue is reproducible on all viewports, but the smaller the viewport is,
@@ -511,7 +511,7 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
         sort: [{ column: CUSTOM_COLUMN_LONG_NAME, order: "asc" }],
       },
     ]);
-    removeColumn();
+    removeColumn(4);
 
     cy.log("legacy filter step");
     cy.window().then(() => {
@@ -522,9 +522,23 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     H.getNotebookStep("filter")
       .findByText(`${CUSTOM_COLUMN_LONG_NAME} is less than 1000000`)
       .should("be.visible");
-    removeColumn();
+    removeColumn(5);
 
-    function removeColumn() {
+    function removeColumn(clauseCount: number) {
+      cy.get(
+        '[data-testid="expression-pill"], [data-testid="notebook-cell-item"]',
+      )
+        .filter(`:contains(${CUSTOM_COLUMN_LONG_NAME})`)
+        .should("have.length", clauseCount)
+        .each(($clause) => {
+          cy.wrap($clause)
+            .findByLabelText("close icon")
+            .should(($icon) => {
+              expect($icon.outerWidth()).to.be.at.least(16);
+              expect($icon.outerHeight()).to.be.at.least(16);
+            });
+        });
+
       H.getNotebookStep("expression")
         .button(`Remove ${CUSTOM_COLUMN_LONG_NAME}`)
         .scrollIntoView()

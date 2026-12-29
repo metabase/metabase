@@ -17,6 +17,10 @@ import {
 } from "__support__/ui";
 import { getDiffControls } from "metabase/querying/components/CodeMirrorEditor/test-utils";
 import {
+  type AiFormulaGenerator,
+  AiFormulaGeneratorProvider,
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
+import {
   getEditorValue,
   getEditorView,
   pasteText,
@@ -32,10 +36,6 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import {
-  type AiFormulaGenerator,
-  AiFormulaGeneratorProvider,
-} from "../../AiFormulaGeneratorProvider";
 import { Notebook } from "../Notebook";
 
 registerVisualizations();

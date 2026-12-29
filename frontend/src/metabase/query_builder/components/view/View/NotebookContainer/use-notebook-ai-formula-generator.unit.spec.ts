@@ -10,7 +10,7 @@ import { act, renderHookWithProviders, waitFor } from "__support__/ui";
 import type {
   AiFormulaRequest,
   AiFormulaResult,
-} from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 
 import { useNotebookAiFormulaGenerator } from "./use-notebook-ai-formula-generator";

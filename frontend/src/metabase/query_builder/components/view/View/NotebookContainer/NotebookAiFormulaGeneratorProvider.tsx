@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { AiFormulaGeneratorProvider } from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
+import { AiFormulaGeneratorProvider } from "metabase/querying/components/expressions/AiFormulaGenerator";
 
 import { useNotebookAiFormulaGenerator } from "./use-notebook-ai-formula-generator";
 

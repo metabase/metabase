@@ -66,7 +66,8 @@ export function NotebookEditorProvider({
 
   const runAfterDiscard = useCallback((action: () => void) => {
     if (isDirtyRef.current) {
-      setPendingAction(() => action);
+      // A delayed pill click must not replace the action that opened the dialog.
+      setPendingAction((pending) => pending ?? action);
     } else {
       action();
     }
@@ -103,19 +104,20 @@ export function NotebookEditorProvider({
     action?.();
   };
 
-  const registerUnappliedDraft = useContext(UnappliedNotebookDraftContext);
+  const unappliedDraftHost = useContext(UnappliedNotebookDraftContext);
   useEffect(
     () =>
-      registerUnappliedDraft?.({
+      unappliedDraftHost?.register({
         hasChanges: () => isDirtyRef.current,
         discard: closeEditor,
         keepEditing: focusActiveEditor,
         cancelPendingAction: () => setPendingAction(null),
+        runAfterDiscard,
       }),
-    [registerUnappliedDraft, closeEditor, focusActiveEditor],
+    [unappliedDraftHost, closeEditor, focusActiveEditor, runAfterDiscard],
   );
   useBeforeUnload(
-    registerUnappliedDraft !== null && isDirty && activeEditor !== null,
+    unappliedDraftHost !== null && isDirty && activeEditor !== null,
   );
 
   useHostDialogGuard({

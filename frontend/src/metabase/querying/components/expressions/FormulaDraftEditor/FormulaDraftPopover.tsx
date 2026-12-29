@@ -4,7 +4,7 @@ import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
-import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpressionEditor/use-ai-formula-generation";
+import { useAiFormulaGeneration } from "../AiFormulaGenerator";
 import { CloseModal, useCloseModal } from "../Editor/CloseModal";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";

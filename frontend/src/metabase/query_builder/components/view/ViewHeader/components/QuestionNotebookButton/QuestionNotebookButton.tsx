@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
+import { useRunAfterUnappliedDraftDiscard } from "metabase/querying/notebook/unapplied-draft";
 import type { DatasetEditorTab, QueryBuilderMode } from "metabase/redux/store";
 import { Button, Icon } from "metabase/ui";
 import * as Lib from "metabase-lib";
@@ -23,11 +24,19 @@ export function QuestionNotebookButton({
   isShowingNotebook,
   setQueryBuilderMode,
 }: QuestionNotebookButtonProps) {
+  const runAfterDraftDiscard = useRunAfterUnappliedDraftDiscard();
+  const toggleNotebook = () => {
+    if (isShowingNotebook) {
+      runAfterDraftDiscard(() => setQueryBuilderMode("view"));
+    } else {
+      setQueryBuilderMode("notebook");
+    }
+  };
+
   useRegisterShortcut([
     {
       id: "query-builder-toggle-notebook-editor",
-      perform: () =>
-        setQueryBuilderMode(isShowingNotebook ? "view" : "notebook"),
+      perform: toggleNotebook,
     },
   ]);
   return (
@@ -45,9 +54,7 @@ export function QuestionNotebookButton({
           <Icon name="pencil_lines" />
         )
       }
-      onClick={() =>
-        setQueryBuilderMode(isShowingNotebook ? "view" : "notebook")
-      }
+      onClick={toggleNotebook}
     >
       {isShowingNotebook ? t`Visualization` : t`Editor`}
     </Button>

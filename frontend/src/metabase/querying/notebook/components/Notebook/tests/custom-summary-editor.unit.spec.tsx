@@ -2,11 +2,10 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { act, fireEvent, screen, waitFor, within } from "__support__/ui";
+import type { AiFormulaResult } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
-
-import type { AiFormulaResult } from "../../AiFormulaGeneratorProvider";
 
 import {
   CLOSE_MODAL_TITLE,

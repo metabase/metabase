@@ -5,7 +5,7 @@ import { useCallback, useMemo, useState } from "react";
 import type {
   AiFormulaGeneratorAccess,
   AiFormulaResult,
-} from "../../../notebook/components/AiFormulaGeneratorProvider";
+} from "../AiFormulaGenerator";
 
 export type EditorMode = "ai" | "code";
 

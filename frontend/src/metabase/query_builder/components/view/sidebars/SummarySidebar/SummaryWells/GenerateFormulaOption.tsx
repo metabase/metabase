@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
+import type { AiFormulaGeneratorAccess } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { Box, Combobox, Icon, Kbd, Loader, Text } from "metabase/ui";
 
-import type { SummaryFormulaAccess } from "../SummaryFormulaGenerator";
 import S from "../SummarySidebar.module.css";
 import type { SummaryWellId } from "../types";
 
@@ -18,7 +18,7 @@ type GenerateFormulaOptionProps = {
   wellId: SummaryWellId;
   prompt: string;
   state: GenerateFormulaState;
-  access: SummaryFormulaAccess;
+  access: AiFormulaGeneratorAccess;
   isBlocked: boolean;
   fallback: ReactNode;
 };

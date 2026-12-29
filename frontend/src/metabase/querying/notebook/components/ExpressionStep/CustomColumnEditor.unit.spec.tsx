@@ -15,6 +15,13 @@ import {
   within,
 } from "__support__/ui";
 import {
+  type AiFormulaRequest,
+  type AiFormulaResult,
+  type AiFormulaGenerator,
+  type AiFormulaGeneratorAccess,
+  AiFormulaGeneratorProvider,
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
+import {
   focusEditor,
   getEditorValue,
   getEditorView,
@@ -31,13 +38,6 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import {
-  type AiFormulaRequest,
-  type AiFormulaResult,
-  type AiFormulaGenerator,
-  type AiFormulaGeneratorAccess,
-  AiFormulaGeneratorProvider,
-} from "../AiFormulaGeneratorProvider";
 import {
   NotebookEditorProvider,
   type NotebookEditorTarget,

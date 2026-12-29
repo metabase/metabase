@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 
 import {
   setupAdhocQueryEndpoint,
@@ -13,6 +13,12 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import {
+  type AiFormulaGenerator,
+  AiFormulaGeneratorProvider,
+  type AiFormulaRequest,
+  type AiFormulaResult,
+} from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -24,12 +30,6 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import {
-  type AiFormulaGenerator,
-  AiFormulaGeneratorProvider,
-  type AiFormulaRequest,
-  type AiFormulaResult,
-} from "../../AiFormulaGeneratorProvider";
 import { Notebook } from "../Notebook";
 
 export const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
@@ -152,8 +152,15 @@ function createAiGenerator() {
   return { generator, requests, answer };
 }
 
-export function setup({ hasAi = false }: { hasAi?: boolean } = {}) {
-  const query = createQuery();
+export function setup({
+  hasAi = false,
+  query = createQuery(),
+  FilterBarStep,
+}: {
+  hasAi?: boolean;
+  query?: Lib.Query;
+  FilterBarStep?: ComponentProps<typeof Notebook>["FilterBarStep"];
+} = {}) {
   const ai = createAiGenerator();
   const onUpdateQuestion = jest.fn<void, [Question]>();
   let setHostQuestion: (
@@ -170,6 +177,7 @@ export function setup({ hasAi = false }: { hasAi?: boolean } = {}) {
     setHostQuestion = setQuestion;
     return (
       <Notebook
+        FilterBarStep={FilterBarStep}
         question={question}
         reportTimezone="UTC"
         isDirty={false}

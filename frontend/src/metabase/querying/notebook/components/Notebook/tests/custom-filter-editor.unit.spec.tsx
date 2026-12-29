@@ -508,8 +508,8 @@ describe("Notebook > custom filter editor > Ask AI", () => {
       expect.objectContaining({
         mode: "filter",
         prompt: "orders with a discount",
-        metrics: undefined,
-        measures: undefined,
+        metrics: [],
+        measures: [],
       }),
     ]);
     await answerAi({

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
+import { useAiFormulaGeneration } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import {
   FormulaDraftEditor,
   useFormulaDraft,
@@ -9,8 +10,6 @@ import * as Lib from "metabase-lib";
 
 import type { NotebookStepDraftPreview } from "../../types";
 import { useNotebookEditor } from "../NotebookEditorProvider";
-
-import { useAiFormulaGeneration } from "./use-ai-formula-generation";
 
 type FormulaDraftOptions = Parameters<typeof useFormulaDraft>[0];
 

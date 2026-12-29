@@ -8,7 +8,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
-import { useAiFormulaGenerator } from "metabase/querying/notebook/components/AiFormulaGeneratorProvider";
+import { useAiFormulaGenerator } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 
 import { NotebookAiFormulaGeneratorProvider } from "./NotebookAiFormulaGeneratorProvider";

@@ -11,13 +11,13 @@ import { useLatest } from "react-use";
 import { t } from "ttag";
 
 import { UNDO_HISTORY_PASSTHROUGH_PROPS } from "metabase/common/undo-history";
+import { truncateErrorMessage } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { Box, Combobox, Icon, PillsInput, useCombobox } from "metabase/ui";
 
 import { useIsFormulaBarOpen } from "../../../FormulaBar";
 import { MatchedLabel } from "../MatchedLabel";
 import type { SummaryFormulaInput } from "../SummaryFormulaBar";
 import type { SummaryFormulaGenerator } from "../SummaryFormulaGenerator";
-import { truncateGenerateErrorMessage } from "../SummaryFormulaGenerator/utils";
 import S from "../SummarySidebar.module.css";
 import type {
   SummaryField,
@@ -150,7 +150,7 @@ export function SummaryWellInput({
       return;
     }
     if (result.status === "invalid" && formulaBarOpenRef.current) {
-      const preview = truncateGenerateErrorMessage(result.source);
+      const preview = truncateErrorMessage(result.source);
       setGenerateState({
         status: "error",
         message: t`Invalid generated formula: ${preview}`,

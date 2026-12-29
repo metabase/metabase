@@ -277,6 +277,31 @@ describe("scenarios > filters", () => {
     });
   });
 
+  it("revises a notebook filter with Ask AI and applies the generated formula", () => {
+    H.setupAnthropicLlmProvider();
+    cy.intercept("POST", "/api/custom-expression/generate", {
+      expression: "[ID] < 4",
+      name: "First three orders",
+    }).as("reviseFilter");
+    H.openOrdersTable({ mode: "notebook" });
+    H.filter({ mode: "notebook" });
+    H.popover().findByText("Custom expression").click();
+    cy.findByRole("radio", { name: "Write an expression" }).click();
+    H.setFormula("[ID] < 2");
+    cy.findByRole("radio", { name: "Ask AI" }).click();
+    cy.findByRole("textbox", { name: "Prompt for AI" }).type(
+      "Include the first three orders",
+    );
+    H.expressionEditorWidget().button("Run").click();
+    cy.wait("@reviseFilter").its("request.body").should("include", {
+      mode: "filter",
+      source: "[ID] < 2",
+    });
+    H.doneNotebookExpression();
+    H.visualize();
+    H.assertQueryBuilderRowCount(3);
+  });
+
   it("should combine GUI and custom expression filters in the notebook and remove one of them (metabase#16198)", () => {
     H.openOrdersTable({ mode: "notebook" });
 
