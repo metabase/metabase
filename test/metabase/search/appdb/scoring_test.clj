@@ -875,18 +875,20 @@
 
 (deftest known-title-prefix-test
   (with-index-contents
-    [{:model "card" :id 1 :name "Revenue, Regional"}
-     {:model "card" :id 2 :name "Annual Revenue Regional"}]
+    ;; Ties go to the lowest ID, so the expected title has the higher one.
+    [{:model "card" :id 1 :name "Annual Revenue Regional"}
+     {:model "card" :id 2 :name "Revenue, Regional"}]
     (doseq [query ["revenue" "revenue reg" "revenue regional"]]
       (testing query
-        (check-known-item-order query {:weights {:prefix 10}} [1 2])))))
+        (check-known-item-order query {:weights {:prefix 10}} [2 1])))))
 
 (deftest known-table-display-name-test
   (with-index-contents
-    [{:model "table" :id 1 :name "activity" :display_name "Visitor Events"}
-     {:model "table" :id 2 :name "accounts" :display_name "Customers"}]
-    (check-known-item-order "visitor events" {} [1])
-    (check-known-item-order "activity" {} [1])))
+    ;; A display name must not outrank an equal physical name. If their scores tie, the lowest ID comes first.
+    [{:model "table" :id 1 :name "visitor events" :display_name "Customers"}
+     {:model "table" :id 2 :name "activity" :display_name "Visitor Events"}]
+    (check-known-item-order "visitor events" {} [1 2])
+    (check-known-item-order "activity" {} [2])))
 
 (deftest known-duplicate-title-test
   (search.tu/with-temp-index-table
