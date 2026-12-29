@@ -186,6 +186,7 @@
                :user-base            "dc=metabase,dc=com"
                :user-filter          "(uid={login})"
                :group-base           nil
+               :membership-filter    "(member={dn})"
                :group-mappings       (sso.settings/ldap-group-mappings)}))))))
 
 (deftest valid-group-mapping

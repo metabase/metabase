@@ -13,6 +13,19 @@
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
+(deftest membership-filter-follows-connection-test
+  (mt/with-premium-features #{:sso-ldap}
+    (ldap.test/with-ldap-server!
+      (mt/with-temporary-setting-values [ldap-group-membership-filter "memberUid={uid}"]
+        (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
+          (mt/with-dynamic-fn-redefs
+            [ldap/do-with-ldap-connection (fn [options f]
+                                            (sso-settings/ldap-group-membership-filter! "(member={dn})")
+                                            (connect options f))]
+            (is (= ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]
+                   (:groups (ldap/find-user "sbrown20")))))
+          (is (= "(member={dn})" (sso-settings/ldap-group-membership-filter))))))))
+
 (deftest find-test
   ;; No attribute allowlist is configured, so `:attributes` is empty for every user.
   (mt/with-premium-features #{:sso-ldap}

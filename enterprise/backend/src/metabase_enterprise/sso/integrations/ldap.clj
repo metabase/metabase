@@ -32,6 +32,12 @@
                            (not (contains? allowlist k-lower))))))
            sso-utils/stringify-valid-attributes))))
 
+(defenterprise-schema group-membership-filter :- ms/NonBlankString
+  "Read the enterprise filter alongside the connection and search settings."
+  :feature :sso-ldap
+  []
+  (ee.sso.settings/ldap-group-membership-filter))
+
 (defenterprise-schema find-user :- [:maybe EEUserInfo]
   "Get user information for the supplied username."
   :feature :sso-ldap
@@ -43,7 +49,7 @@
                           ldap-connection
                           result
                           settings
-                          (ee.sso.settings/ldap-group-membership-filter))]
+                          (:membership-filter settings))]
       (assoc user-info :attributes (syncable-user-attributes result)))))
 
 (defenterprise check-provision-ldap

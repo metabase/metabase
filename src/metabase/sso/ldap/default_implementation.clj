@@ -33,6 +33,7 @@
    [:user-base            ms/NonBlankString]
    [:user-filter          ms/NonBlankString]
    [:group-base           [:maybe ms/NonBlankString]]
+   [:membership-filter    ms/NonBlankString]
    [:group-mappings       [:maybe [:map-of (ms/InstanceOfClass DN) [:sequential ms/PositiveInt]]]]])
 
 ;;; --------------------------------------------------- find-user ----------------------------------------------------
@@ -40,7 +41,10 @@
 (def ^:private filter-placeholder
   "{login}")
 
-(def ^:private group-membership-filter
+(defenterprise-schema group-membership-filter :- ms/NonBlankString
+  "The filter to use for group lookups on the configured LDAP server."
+  metabase-enterprise.sso.integrations.ldap
+  []
   "(member={dn})")
 
 (mu/defn search :- [:maybe :map]
@@ -115,7 +119,7 @@
    username        :- ms/NonBlankString
    settings        :- LDAPSettings]
   (when-let [result (search ldap-connection username settings)]
-    (ldap-search-result->user-info ldap-connection result settings group-membership-filter)))
+    (ldap-search-result->user-info ldap-connection result settings (:membership-filter settings))))
 
 ;;; --------------------------------------------- fetch-or-create-user! ----------------------------------------------
 
