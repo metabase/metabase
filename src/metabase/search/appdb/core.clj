@@ -8,6 +8,7 @@
    [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.global-system.system :as system]
    [metabase.models.interface :as mi]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.query :as appdb.query]
@@ -15,6 +16,7 @@
    [metabase.search.appdb.specialization.postgres :as specialization.postgres]
    [metabase.search.config :as search.config]
    [metabase.search.db :as search.db]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
    [metabase.search.hierarchy :as search.hierarchy]
@@ -30,9 +32,17 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.quick-task :as quick-task]
    [methodical.core :as methodical])
   (:import
-   (java.time OffsetDateTime)))
+   (java.time OffsetDateTime)
+   (java.util.concurrent
+    ArrayBlockingQueue
+    ExecutorService
+    RejectedExecutionException
+    RejectedExecutionHandler
+    ThreadPoolExecutor
+    TimeUnit)))
 
 ;; Register the multimethods for each specialization
 (comment
@@ -62,7 +72,7 @@
           (search.lease/do-with-lease (search.lease/coordinates :search.engine/appdb) thunk {:wait? false})]
       (if acquired?
         result
-        (log/infof "Skipping appdb search %s; another node holds its lease" operation)))))
+        (log/infof "Skipping appdb search %s; a rebuild is already running" operation)))))
 
 (defn- parse-datetime [s]
   (when s (OffsetDateTime/parse s)))
@@ -199,7 +209,7 @@
   (let [unfiltered-context (assoc search-ctx :models search.config/all-models)
         applicable-models  (search.filter/search-context->applicable-models unfiltered-context)
         search-ctx         (assoc search-ctx :models (set applicable-models))]
-    (if-let [index-table (search.index/active-table)]
+    (if-let [index-table (search.index/queryable-table)]
       (into #{}
             (map :model)
             (concat (search.db/distinct-model-rows index-table search-ctx nil)
@@ -234,8 +244,8 @@
 (defn- appdb-diagnose
   [search-ctx model id]
   (let [active (if (and (mdb/non-default-worktree?) (shared-document? model id))
-                 (mdb/with-default-worktree-scope (search.index/active-table))
-                 (search.index/active-table))]
+                 (mdb/with-default-worktree-scope (search.index/queryable-table))
+                 (search.index/queryable-table))]
     (if (nil? active)
       {:type :missing-from-index :details {:reason :no-active-index}}
       (let [index-row (search.db/index-row active model (str id))]
@@ -265,29 +275,44 @@
   [search-ctx model id]
   (appdb-diagnose search-ctx model id))
 
-(defn- populate-index!
-  [context rebuild failure-policy]
+(defn- populate-index! [rebuild failure-policy]
   (binding [search.ingestion/*fail-on-error* failure-policy]
     (let [build-failures (volatile! 0)]
-      (search.index/index-docs! context (search.ingestion/searchable-documents build-failures) rebuild build-failures))))
+      (search.index/index-docs! :search/reindexing (search.ingestion/searchable-documents build-failures)
+                                rebuild build-failures))))
 
 (defmethod search.engine/init! :search.engine/appdb
-  [_ {:keys [re-populate?] :as opts}]
+  [_ {:keys [force-reset? re-populate?] :as opts}]
   (let [index-created (search.index/when-index-created)]
-    (if (and index-created (< 3 (t/time-between (t/instant index-created) (t/instant) :days)))
+    (cond
+      (and index-created (< 3 (t/time-between (t/instant index-created) (t/instant) :days)))
       (do
         (log/info "Forcing early reindex because existing index is old")
         (search.engine/reindex! :search.engine/appdb {}))
-      (let [created? (search.index/ensure-ready! opts)]
+
+      (search.lease/leased?)
+      (when (or force-reset? re-populate? (not (search.index/reusable?)))
+        (search.engine/reindex! :search.engine/appdb {}))
+
+      :else
+      (let [since    (search.db/current-timestamp)
+            created? (search.index/ensure-ready! opts)]
         (when created?
           ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
           ;; writing to it finds it gone.
           (search.index/delete-obsolete-tables!))
-        (when (or created? re-populate?)
+        (when (or created? re-populate? (not (search.index/active-index-complete?)))
           (log/info "Populating index")
-          ;; The table is already active, so aborting on a batch that can never be written would only leave search on
-          ;; a partly filled index.
-          (populate-index! (if created? :search/reindexing :search/updating) nil :except-writes))))))
+          ;; Every production caller holds a lease, so only tests and `dev.search-perf` get here.
+          ;; Skip a batch that can never be written, so the later batches are indexed and completion is recorded; the
+          ;; skipped-batch counter reports the gap. Aborting would leave search querying a partly filled active table,
+          ;; and each later initialization would retry and stop at the same batch.
+          (let [rebuild (search.index/rebuild-context (search.index/active-table) since)]
+            (search.index/invalidate-completion! rebuild)
+            (when-not created?
+              (search.index/clear-active-table! (:table rebuild)))
+            (u/prog1 (populate-index! rebuild :except-writes)
+              (search.index/complete-rebuild! rebuild))))))))
 
 (defmethod search.engine/indexes-worktree? :search.engine/appdb [_]
   (search.index/tracks-a-table?))
@@ -304,11 +329,13 @@
   ;; site locale changed back meanwhile. The build lock keeps other builds from using it.
   (search.index/discard-pending!)
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.
-  (when-not (search.index/maybe-create-pending!)
-    (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))
-  (u/prog1 (populate-index! :search/reindexing nil nil)
-    (when-not (search.index/activate-table!)
-      (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)})))))
+  (let [since (search.db/current-timestamp)
+        table (or (search.index/maybe-create-pending!)
+                  (throw (ex-info "Could not create a pending worktree search index"
+                                  {:worktree-id (mdb/worktree-id)})))]
+    (u/prog1 (populate-index! (search.index/rebuild-context table since) nil)
+      (when-not (search.index/activate-table!)
+        (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)}))))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
@@ -316,21 +343,38 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
-    (search.index/ensure-ready!)
-    (let [table (if in-place?
+    (when-not (and (search.lease/leased?) (not in-place?))
+      (search.index/ensure-ready!))
+    (let [since (search.db/current-timestamp)
+          table (if in-place?
                   (search.index/active-table)
-                  (search.index/maybe-create-pending!))]
+                  (search.index/maybe-create-pending!))
+          ;; With no index to serve searches meanwhile, activate the table before filling it, so that they return what
+          ;; is indexed so far instead of failing. A failed build leaves the partial index active, with no completion
+          ;; time, and later rebuilds replace it once they are full.
+          activate-first? (and (not in-place?)
+                               (not (search.index/exists? (search.index/active-table))))]
       (when-not table
         (throw (ex-info "No destination for search rebuild" {})))
+      (when (and activate-first? (not (search.index/activate-table!)))
+        (throw (ex-info "Search rebuild destination could not be activated" {:table table})))
       ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.
       ;; Drop it before populating, so a node still writing to it finds it gone.
       (search.index/delete-obsolete-tables!)
-      (when in-place?
-        (search.index/clear-active-table! table))
-      (let [rebuild (search.index/rebuild-context table)]
-        (u/prog1 (populate-index! :search/reindexing rebuild true)
+      (let [rebuild (search.index/rebuild-context table since)]
+        (when in-place?
+          (search.index/invalidate-completion! rebuild)
+          (search.index/clear-active-table! table))
+        (u/prog1 (populate-index! rebuild true)
+          (when activate-first?
+            ;; its activation analyzed an empty table
+            (search.index/analyze-table! table))
+          (if (or in-place? activate-first?)
+            (search.index/complete-rebuild! rebuild)
+            (when-not (search.index/activate-table! rebuild)
+              (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild}))))
+          (search.deadline/committed!)
           (when-not in-place?
-            (search.index/activate-table! rebuild)
             (search.index/delete-obsolete-tables!)))))
     (catch Throwable e
       (if (search.lease/expected-abort? e)
@@ -338,21 +382,64 @@
         (log/errorf "Error during reindexing: %s" (ex-message e)))
       (throw e))))
 
+(defn- new-locale-reindex-executor
+  ^ExecutorService []
+  ;; Capacity-1 queue coalesces rapid site-locale writes into at most one follow-up run without a separate queued flag
+  ;; that could stay stuck if a task never gets to run.
+  (ThreadPoolExecutor.
+   1 1 0 TimeUnit/MILLISECONDS
+   (ArrayBlockingQueue. 1)
+   (u/thread-factory "search-locale-reindex-%d")
+   (reify RejectedExecutionHandler
+     (rejectedExecution [_ r executor]
+       (when (.isShutdown executor)
+         (throw (RejectedExecutionException. (str "Task " r " rejected from " executor))))))))
+
+(def ^:private locale-reindex-executor-component
+  (system/mutable-component-handle ::locale-reindex-executor (constantly nil)))
+
+(defn- locale-reindex-executor
+  ^ExecutorService []
+  (system/ensure-started! locale-reindex-executor-component
+                          new-locale-reindex-executor
+                          #(.shutdownNow ^ExecutorService %)))
+
+(defn- run-locale-reindex! []
+  (log/info "Reindexing appdb index because the site locale changed.")
+  ;; the index holds the default worktree's rows, whichever worktree the admin works in
+  (mdb/with-default-worktree-scope
+    (with-appdb-lease "locale-change reindex"
+      (fn [] (search.engine/reindex! :search.engine/appdb {})))
+    ;; An existing index in this locale missed writes made under the previous locale.
+    (search.worktree/request-index-builds! {:rebuild? true})))
+
+(defn- request-locale-reindex! []
+  (try
+    (quick-task/submit-task-on!
+     (locale-reindex-executor)
+     {:timeout-ms Long/MAX_VALUE}
+     (fn []
+       (try
+         (run-locale-reindex!)
+         (catch InterruptedException _
+           (.interrupt (Thread/currentThread)))
+         (catch Throwable e
+           (when-not (search.lease/expected-abort? e)
+             (log/error e "Failed to reindex appdb search after site locale change"))))))
+    (catch Exception e
+      (log/error e "Failed to submit appdb search locale-change reindex")
+      nil)))
+
 (events/derive! :event/setting-update ::settings-changed-event)
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
   [_topic event]
   ;; Metadata is keyed by locale even on databases whose tokenization does not change with it.
-  (when (and (= :site-locale (-> event :details :key)) (supported-db? (mdb/db-type)))
-    (let [reindex! (fn []
-                     (log/info "Reindexing appdb index because the site locale changed.")
-                     ;; the index holds the default worktree's rows, whichever worktree the admin works in
-                     (mdb/with-default-worktree-scope
-                       (with-appdb-lease "locale-change reindex"
-                         (fn [] (search.engine/reindex! :search.engine/appdb {})))
-                       ;; An existing index in this locale missed writes made under the previous locale.
-                       (search.worktree/request-index-builds! {:rebuild? true})))]
+  (let [{setting-key :key} (:details event)]
+    (when (and (= :site-locale setting-key)
+               (not search.ingestion/*disable-updates*)
+               (supported-db? (mdb/db-type)))
       (if search.ingestion/*force-sync*
-        (reindex!)
-        ;; The event fires inside the settings transaction, whose dynamic bindings a future would inherit.
-        (mdb/do-after-commit #(future (reindex!)))))))
+        (run-locale-reindex!)
+        ;; The event fires inside the settings transaction, whose dynamic bindings a background worker must not inherit.
+        (mdb/do-after-commit request-locale-reindex!)))))

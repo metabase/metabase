@@ -29,7 +29,7 @@
         written   (atom [])]
     ;; A budget of 5 bytes puts each of these entries in a batch of its own.
     (mt/with-dynamic-fn-redefs [search.db/mysql-max-allowed-packet (constantly 20)
-                                search.db/mysql-batch-upsert!      (fn [_conn _table batch]
+                                search.db/mysql-batch-upsert!      (fn [_conn _table batch _since]
                                                                      (when (= [oversized] batch)
                                                                        (throw (ex-info "MySQL rejected max_allowed_packet" {})))
                                                                      (swap! written conj batch))]
@@ -52,3 +52,15 @@
       (binding [search.ingestion/*fail-on-error* true]
         (is (thrown-with-msg? Exception #"deadlock"
                               (mysql-batch-upsert! [{:model "card", :model_id "1"}])))))))
+
+(deftest write-order-test
+  (testing "documents are written in key order, across batches too"
+    (let [entries (for [model ["card" "dashboard"], id ["1" "10" "2"]]
+                    {:model model, :model_id id})
+          written (atom [])]
+      ;; A budget of 20 bytes splits these entries into several batches.
+      (mt/with-dynamic-fn-redefs [search.db/mysql-max-allowed-packet (constantly 80)
+                                  search.db/mysql-batch-upsert!      (fn [_conn _table batch _since]
+                                                                       (swap! written into batch))]
+        (mysql-batch-upsert! (reverse entries))
+        (is (= entries @written))))))

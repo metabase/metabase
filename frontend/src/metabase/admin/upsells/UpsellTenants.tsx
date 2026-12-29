@@ -1,10 +1,10 @@
 import { t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
 import { useHasTokenFeature } from "metabase/common/hooks";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Stack } from "metabase/ui";
 
 export const UpsellTenants = ({
@@ -16,7 +16,7 @@ export const UpsellTenants = ({
 }) => {
   const hasTenants = useHasTokenFeature("tenants");
   const campaign = "tenants";
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
     feature: "tenants",

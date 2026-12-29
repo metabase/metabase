@@ -266,6 +266,11 @@
      metabase.util.timer-cache/mark!
      metabase.util.timer-cache/prune!
      metabase.util.timer-cache/record-if-due!
+     ;; Deadline tests isolate run identities and dynamic contexts; scheduling and metrics are thread-safe.
+     metabase.search.deadline/check!
+     metabase.search.deadline/committed!
+     metabase.search.deadline/report!
+     metabase.search.deadline/schedule!
      metabase.util/run-count!
      next.jdbc/execute!
      ;; pure validator: parses a keyword and throws on a bad one, touches no state
@@ -986,9 +991,10 @@
    :name    source-namespaces}
   ;;
   ;; namespaces that may use raw JDBC: drivers and warehouse connections, the app DB's H2 upgrade and result-set
-  ;; protocols, commands, the semantic search DB, partition DDL, the testing API, and the exception middleware's SQL chain.
+  ;; protocols, commands, the search index's MySQL upsert, the semantic search DB, partition DDL, the testing API, and the
+  ;; exception middleware's SQL chain.
   ;;
-  {:pattern "^(?:metabase\\.driver(?:\\..*)?|metabase\\.app-db\\.(?:update-h2|jdbc-protocols)|metabase\\.cmd\\..*|metabase-enterprise\\.search\\.(?:semantic|entity-retrieval)\\..*|metabase\\.audit-app\\.task\\.partitions|metabase\\.testing-api\\..*|metabase\\.server\\.middleware\\.exceptions)$"
+  {:pattern "^(?:metabase\\.driver(?:\\..*)?|metabase\\.app-db\\.(?:update-h2|jdbc-protocols)|metabase\\.cmd\\..*|metabase\\.search\\.db|metabase-enterprise\\.search\\.(?:semantic|entity-retrieval)\\..*|metabase\\.audit-app\\.task\\.partitions|metabase\\.testing-api\\..*|metabase\\.server\\.middleware\\.exceptions)$"
    :name    jdbc-namespaces}
   {:pattern "(?:(?:^metabase\\.cmd.*)|(?:^build.*)|(?:^metabuild-common.*)|(?:^release.*)|(?:^i18n.*)|(?:^lint-migrations-file$))|(?:^mage.*)|(?:^load-namespaces.*)|(?:^dev\\..*)"
    :name    printable-namespaces}

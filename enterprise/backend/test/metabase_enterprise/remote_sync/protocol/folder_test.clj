@@ -7,7 +7,7 @@
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.serialization.core :as serialization])
   (:import
-   (java.io File)
+   (java.io Closeable File)
    (java.net URI)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)
@@ -49,8 +49,8 @@
       "a: 2\n"
       (fn [later-url]
         (is (not= (version! created-url) (version! later-url)))
-        (with-open [repo (remote-sync.tu/with-repository-settings [created-url]
-                           (folder/repository))]
+        (with-open [^Closeable repo (remote-sync.tu/with-repository-settings [created-url]
+                                      (folder/repository))]
           (testing "a repository reads the folder saved when it was created, after another folder is saved"
             (remote-sync.tu/with-repository-settings [later-url]
               (is (= (version! created-url) (protocol/version repo nil)))))))))))

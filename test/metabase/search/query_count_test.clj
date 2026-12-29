@@ -25,7 +25,12 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
-(use-fixtures :once (fixtures/initialize :db :test-users :test-users-personal-collections))
+(use-fixtures :once
+  (fixtures/initialize :db :test-users :test-users-personal-collections)
+  ;; The first call of `(mt/id)` creates the `test-data` Database and caches its id, so make that call before any test.
+  ;; Otherwise the first call happens inside a test's `with-model-cleanup`, which deletes every Database created in it.
+  ;; That delete is raw SQL, which does not reset the cache, so later tests would get the id of a deleted Database.
+  (fn [thunk] (mt/id) (thunk)))
 
 (use-fixtures :each (fn [thunk] (binding [search.ingestion/*force-sync* true]
                                   (search.tu/with-appdb-search-if-available-otherwise-legacy (thunk)))))
@@ -154,17 +159,30 @@
        sort))
 
 (defn- search-count
-  "Searches as rasta for `query` among the `model` results, and returns the number of rows and of app-DB queries."
+  "Searches as rasta for `query` among the `model` results, and returns the number of rows found and of app-DB queries."
   [model query archived?]
   (t2/with-call-count [call-count]
-    {:rows    (count (:data (mt/user-http-request :rasta :get 200 "search"
-                                                  :q query :models model :limit 100 :archived archived?)))
+    {:rows    (:total (mt/user-http-request :rasta :get 200 "search"
+                                            :q query :models model :limit 100 :archived archived?))
      :queries (call-count)}))
+
+(defn- compare-searches
+  "Searches as rasta for `solo-q` and for `batch-q` among the `model` results.
+  Returns the number of rows each search finds and how many more queries the batch search runs than the solo one."
+  [model archived? solo-q batch-q]
+  ;; the first search of each kind loads caches that the measured ones reuse
+  (doseq [q [batch-q solo-q]]
+    (search-count model q archived?))
+  (let [[solo batch] (for [q [solo-q batch-q]]
+                       (let [runs (vec (repeatedly 3 #(search-count model q archived?)))]
+                         {:rows    (:rows (first runs))
+                          :queries (apply min (map :queries runs))}))]
+    {:rows          [(:rows solo) (:rows batch)]
+     :extra-queries (- (:queries batch) (:queries solo))}))
 
 (defn- measure-extra-queries!
   "Makes one `model` row (the solo) and `batch-size` rows (the batch) in a collection rasta can read, or can write
-  when `archived?`, as that is what shows archived rows to rasta. Returns the numbers of rows each search finds and how
-  many more queries the batch search runs than the solo one."
+  when `archived?`, as that is what shows archived rows to rasta. Returns what [[compare-searches]] finds for them."
   [archived? model]
   (let [[solo-q batch-q] (repeatedly 2 mt/random-name)
         make!            (search-row-factories model)]
@@ -176,14 +194,7 @@
       (let [row-attrs (if archived? {:archived true} {})]
         (make! collection [solo-q] row-attrs)
         (make! collection (map #(str batch-q " " %) (range batch-size)) row-attrs))
-      ;; the first search of each kind loads caches that the measured ones reuse
-      (search-count model batch-q archived?)
-      (search-count model solo-q archived?)
-      (let [solo   (search-count model solo-q archived?)
-            batch  (search-count model batch-q archived?)
-            lowest (fn [q] (min (:queries (search-count model q archived?)) (:queries (search-count model q archived?))))]
-        {:rows          [(:rows solo) (:rows batch)]
-         :extra-queries (- (min (:queries batch) (lowest batch-q)) (min (:queries solo) (lowest solo-q)))}))))
+      (compare-searches model archived? solo-q batch-q))))
 
 (defn- check-models!
   "Asserts that every one of `models` returns its solo and batch rows for `archived?`, with no extra queries."
@@ -214,3 +225,15 @@
         (when (search.engine/supported-engine? :search.engine/appdb)
           (testing "appdb"
             (check-engine! models)))))))
+
+(deftest search-query-count-does-not-grow-past-500-matches-test
+  (testing "A search with hundreds of matches runs no more queries than a small one"
+    (mt/with-model-cleanup [:model/Table]
+      (let [[small-q large-q] (repeatedly 2 mt/random-name)
+            make!             (search-row-factories "table")
+            ;; search once checked permissions in batches of 500 rows, and repeated its queries for each batch
+            large-size        520]
+        (make! nil (map #(str small-q " " %) (range batch-size)) {})
+        (make! nil (map #(str large-q " " %) (range large-size)) {})
+        (is (= {:rows [batch-size large-size], :extra-queries 0}
+               (compare-searches "table" false small-q large-q)))))))

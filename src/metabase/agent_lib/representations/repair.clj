@@ -28,6 +28,7 @@
   A card stage calls `lib/visible-columns` once, and only when a reference needs implicit-join repair.
   See [[try-resolve-card-source-info]]."
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [metabase.agent-lib.representations :as repr]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
@@ -1665,28 +1666,139 @@
 ;;; converts the query to legacy MBQL: the converted query fails to load, with
 ;;; `Invalid output: {:query {:order-by ...}}`.
 ;;;
-;;; This pass detects the pattern, structurally matches each `order-by` inner clause against
-;;; the stage's `aggregation` list (ignoring options-map differences), and:
+;;; This pass detects the pattern, matches each `order-by` inner clause against the stage's
+;;; `aggregation` list, and:
 ;;;   * stamps a UUID into the matching aggregation's options (if it doesn't already have one);
 ;;;   * replaces the inline `order-by` aggregation with `["aggregation" {} "<that-uuid>"]`.
+;;;
+;;; Options such as `temporal-unit` and `source-field` change what an aggregation computes, so they
+;;; count in the match. An inline aggregation without a clear match stays inline: a sort by another
+;;; aggregation would return the wrong rows without an error.
+;;;
+;;; The pass runs before and after join inference, see [[repair]].
 ;;;
 ;;; This does NOT introduce general placeholder-UUID handling (Phase 2 step 10 - `@agg-N`
 ;;; references); we only resolve the very specific "order-by re-states the aggregation inline"
 ;;; mistake. If the LLM writes a `["aggregation" {} "..."]` ref directly, we leave it alone.
 ;;; ============================================================
 
-(defn- strip-clause-options
-  "Recursively remove the options map (slot at position 1) from every clause-like vector in
-  `form`. Used as a structural-equality key so we can match an inline `order-by` aggregation
-  against the stage's `aggregation` entry without being thrown off by `lib/uuid` differences
-  or unrelated option keys.
+(def ^:private bookkeeping-options
+  "Options that do not change what a clause computes."
+  #{"lib/uuid" "lib/source-uuid" "lib/source-name" "lib/expression-name" "ident" "name" "display-name"
+    "base-type" "effective-type" "semantic-type" "database-type"})
 
-  Uses the same `clause-like?` predicate as the options-insertion pass, so FK-paths and
-  non-clause vectors are left alone."
+(def ^:private literal-type-options
+  "Options that change how a driver reads the literal of a `value` clause."
+  #{"base-type" "effective-type" "semantic-type" "database-type"})
+
+(def ^:private join-options
+  "Options that name the join a `field` ref goes through."
+  #{"source-field" "source-field-name" "source-field-join-alias" "join-alias"})
+
+(defn- without-bookkeeping
+  "Remove the [[bookkeeping-options]] and the options without a value from every clause in `form`.
+  A `temporal-unit` of \"default\" counts as having no value.
+  A `value` clause keeps its [[literal-type-options]]."
   [form]
-  (match/replace-all form
-    (:and [op #'map? & args] #'clause-like?)
-    (into [op] args)))
+  (let [strip (fn [opts ignored]
+                (into {} (remove (fn [[k v]]
+                                   (or (nil? v)
+                                       (contains? ignored k)
+                                       (= ["temporal-unit" "default"] [k v])))) opts))]
+    (cond
+      (map? form)
+      (strip form bookkeeping-options)
+
+      (and (vector? form) (= "value" (first form)) (map? (second form)))
+      (update form 1 strip (set/difference bookkeeping-options literal-type-options))
+
+      (vector? form)
+      (mapv without-bookkeeping form)
+
+      :else
+      form)))
+
+(defn- same-join?
+  "Whether the refs `x` and `y` name the same join."
+  [[_ x-opts] [_ y-opts]]
+  (= (perf/select-keys x-opts join-options) (perf/select-keys y-opts join-options)))
+
+(defn- same-join-once-filled-in?
+  "Whether the refs `x` and `y` name the same join, or only one of them names a foreign key of `source-table`, which
+  join inference can fill in on the other.
+  False for a `field` when its table is not known here, since inference may still add a join to it. A ref to a column of
+  `source-table` that names no join means the source table's own copy."
+  [source-table [op x-opts path :as x] [_ y-opts :as y]]
+  (if (not= "field" op)
+    (same-join? x y)
+    (and (vector? source-table)
+         (vector? path)
+         (or (same-join? x y)
+             (let [joins (map #(perf/select-keys % join-options) [x-opts y-opts])]
+               (and (some empty? joins)
+                    (not-any? #(or (contains? % "join-alias") (contains? % "source-field-join-alias")) joins)
+                    (not= source-table (vec (take 3 path)))))))))
+
+(defn- repeats-aggregation?
+  "Whether `sort-form` repeats `agg-form`, where `joins-fit?` compares the joins of two clauses.
+  With `omit-unit?`, `sort-form` may leave out a `temporal-unit`."
+  [joins-fit? omit-unit? sort-form agg-form]
+  (let [all-repeat? (fn [xs ys]
+                      (and (= (count xs) (count ys))
+                           (every? true? (map (partial repeats-aggregation? joins-fit? omit-unit?) xs ys))))]
+    (cond
+      (not (and (vector? sort-form) (vector? agg-form)))
+      (= sort-form agg-form)
+
+      (and (map? (second sort-form)) (map? (second agg-form)))
+      (let [[sort-op sort-opts & sort-args] sort-form
+            [agg-op agg-opts & agg-args]    agg-form
+            ignored                         (cond-> join-options
+                                              (and omit-unit? (not (contains? sort-opts "temporal-unit")))
+                                              (conj "temporal-unit"))]
+        (and (= sort-op agg-op)
+             (= (apply dissoc sort-opts ignored) (apply dissoc agg-opts ignored))
+             (joins-fit? sort-form agg-form)
+             (all-repeat? sort-args agg-args)))
+
+      :else
+      (all-repeat? sort-form agg-form))))
+
+(defn- names-default-unit?
+  "Whether some clause in `form` has a `temporal-unit` of \"default\", which asks for no unit."
+  [form]
+  (boolean (some #(and (map? %) (= "default" (get % "temporal-unit")))
+                 (tree-seq vector? identity form))))
+
+(defn- mixes-field-id-kinds?
+  "Whether some `field` refs in `forms` use a numeric id and others a portable path, which cannot be compared here."
+  [forms]
+  (< 1 (count (into #{}
+                    (comp (mapcat #(tree-seq vector? identity %))
+                          (filter #(and (vector? %) (= "field" (first %))))
+                          (map #(number? (peek %))))
+                    forms))))
+
+(defn- matching-aggregation-index
+  "The index in `aggs` of the aggregation that `clause` repeats, or nil when there is none or the choice is unclear.
+  Prefers an equal aggregation, then one whose join `joins-fit?` allows, then one whose `temporal-unit` the clause
+  leaves out."
+  [joins-fit? aggs clause]
+  (let [target     (without-bookkeeping clause)
+        candidates (map-indexed (fn [i agg] [i (without-bookkeeping agg)]) aggs)
+        fitting    (fn [fits?] (not-empty (filter #(fits? target (second %)) candidates)))
+        rivals     (filter #(and (vector? %) (vector? target) (= (first target) (first %))) (map second candidates))
+        matches    (or (fitting =)
+                       (when-not (mixes-field-id-kinds? (cons target rivals))
+                         (or (fitting (partial repeats-aggregation? joins-fit? false))
+                             ;; An aggregation that differs only in its join may turn out to be the one repeated, so
+                             ;; the clause may mean what it says about the unit.
+                             (when-not (or (names-default-unit? clause)
+                                           (fitting (partial repeats-aggregation? (constantly true) false)))
+                               (fitting (partial repeats-aggregation? joins-fit? true))))))]
+    ;; Equal aggregations have equal values, so any of them will do.
+    (when (= 1 (count (distinct (map second matches))))
+      (ffirst matches))))
 
 (defn- ensure-aggregation-uuid
   "Return a tuple `[stamped-aggregation uuid]`. If the aggregation already has a `lib/uuid` in
@@ -1719,50 +1831,43 @@
 (defn- rewrite-order-by-inline-aggs-in-stage
   "Rewrite inline aggregations in a stage's `order-by` clauses.
 
-  Leave the stage unchanged if `order-by` is missing or `aggregation` isn't a list of clauses."
-  [stage]
-  (let [aggs    (get stage "aggregation")
-        ord     (get stage "order-by")]
+  Leave the stage unchanged if `order-by` is missing or `aggregation` isn't a list of clauses.
+  `joins-filled-in?` says whether join inference has run."
+  [stage joins-filled-in?]
+  (let [aggs       (get stage "aggregation")
+        ord        (get stage "order-by")
+        joins-fit? (if joins-filled-in?
+                     same-join?
+                     (partial same-join-once-filled-in? (get stage "source-table")))]
     (if-not (and (vector? aggs) (seq aggs) (every? clause-like? aggs) (vector? ord) (seq ord))
       stage
-      ;; Build a structural-key → index lookup over the aggregations once.
-      (let [agg-key->idx (into {}
-                               (map-indexed (fn [i a] [(strip-clause-options a) i]))
-                               aggs)
-            ;; Mutable-style accumulators: walk order-by, simultaneously collecting any
-            ;; aggregations that need a UUID stamped in.
-            *aggs* (atom aggs)
+      ;; Mutable-style accumulators: walk order-by, simultaneously collecting any
+      ;; aggregations that need a UUID stamped in.
+      (let [*aggs* (atom aggs)
             new-ord
             (mapv
              (fn [direction-clause]
                (if-not (order-by-direction-clause? direction-clause)
                  direction-clause
-                 (let [inner (nth direction-clause 2)]
-                   (cond
-                     ;; Already an aggregation ref - leave it alone.
-                     (aggregation-ref-clause? inner)
+                 (let [inner (nth direction-clause 2)
+                       idx   (when (and (vector? inner) (not (aggregation-ref-clause? inner)))
+                               (matching-aggregation-index joins-fit? aggs inner))]
+                   (if-not idx
                      direction-clause
-
-                     ;; Inline aggregation that matches one of the stage's aggregations.
-                     (and (vector? inner)
-                          (contains? agg-key->idx (strip-clause-options inner)))
-                     (let [idx (get agg-key->idx (strip-clause-options inner))
-                           [stamped uuid] (ensure-aggregation-uuid (nth @*aggs* idx))]
+                     (let [[stamped uuid] (ensure-aggregation-uuid (nth @*aggs* idx))]
                        (swap! *aggs* assoc idx stamped)
-                       (assoc direction-clause 2 ["aggregation" {} uuid]))
-
-                     :else
-                     direction-clause))))
+                       (assoc direction-clause 2 ["aggregation" {} uuid]))))))
              ord)]
         (assoc stage "aggregation" @*aggs* "order-by" new-ord)))))
 
 (defn- rewrite-order-by-inline-aggs*
   "Top-level pass for inline-aggregation-in-order-by repair. Walks every stage in the query
-  (not just `stages[0]`) since the same mistake can appear in multi-stage queries."
-  [query]
+  (not just `stages[0]`) since the same mistake can appear in multi-stage queries.
+  `joins-filled-in?` says whether join inference has run."
+  [query joins-filled-in?]
   (if-not (and (map? query) (vector? (get query "stages")))
     query
-    (update query "stages" #(mapv rewrite-order-by-inline-aggs-in-stage %))))
+    (update query "stages" #(mapv (fn [stage] (rewrite-order-by-inline-aggs-in-stage stage joins-filled-in?)) %))))
 
 ;;; ============================================================
 ;;; Pass 2.8 -- resolve integer-index aggregation references to UUID form
@@ -3701,13 +3806,17 @@
                               (run-pass #'stamp-top-level-database* mp)
                               ;; Before Pass 3: order-by must equal its aggregation, so date bounds are normalized first.
                               (run-pass #'repair-day-and-default-comparisons*)
-                              (run-pass #'rewrite-order-by-inline-aggs*)
+                              (run-pass #'rewrite-order-by-inline-aggs* false)
                               (run-pass #'resolve-aggregation-ref-indexes*)
                               (run-pass #'split-post-agg-filters*)
                               (run-pass #'hoist-temporal-buckets*)
                               (run-pass #'resolve-source-field-join-alias* mp content-store)
                               (run-pass #'resolve-implicit-joins* mp content-store)
-                              (run-pass #'infer-field-types* mp content-store))
+                              (run-pass #'infer-field-types* mp content-store)
+                              ;; Again, for a sort that equals its aggregation only now that joins and names are filled in.
+                              ;; The first run is still needed: a sort may omit a foreign key that its aggregation names,
+                              ;; and join inference throws when it has two to choose from.
+                              (run-pass #'rewrite-order-by-inline-aggs* true))
          repaired         (friendly-errors* repaired)]
      (cond-> repaired
        (instance? clojure.lang.IObj repaired) (vary-meta assoc ::repairs (vec fired))))))

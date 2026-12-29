@@ -1755,7 +1755,7 @@ Backed by the google connection in the admin AI settings provider list: reads an
 ### `MB_LLM_METABOT_PROVIDER`
 
 - Type: string
-- Default: `anthropic/claude-sonnet-4-6`
+- Default: `anthropic/claude-sonnet-5-5`
 - [Configuration file name](./config-file.md): `llm-metabot-provider`
 
 The AI provider connection and model for Metabot. Format: connection-key/model-name, e.g. `anthropic/claude-haiku-4-5`, `openai/gpt-5.4`, `openrouter/anthropic/claude-haiku-4.5`. The connection key names an entry in the `llm-providers` setting and defaults to the provider type.

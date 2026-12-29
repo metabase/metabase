@@ -1,14 +1,14 @@
 import { t } from "ttag";
 
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Text } from "metabase/ui";
 
 import { UpsellCard } from "./UpsellCard";
+import { PLUGIN_UPSELLS } from "./plugins";
 
 const campaign = "advanced-embeds";
 
 export const UpsellEmbedHomepage = ({ location }: { location: string }) => {
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
   });

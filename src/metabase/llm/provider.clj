@@ -47,8 +47,8 @@
   secret everywhere: it is masked on the way out of the API and preserved when a client echoes the mask back."
   [{:type          "anthropic"
     :label         (deferred-tru "Anthropic")
-    :default-model "claude-sonnet-4-6"
-    :mini-model    "claude-haiku-4-5-20251001"
+    :default-model "claude-sonnet-5-5"
+    :mini-model    "claude-haiku-5-5"
     :fields        [{:key         :api-key
                      :label       (deferred-tru "API key")
                      :type        :password
@@ -330,6 +330,8 @@
    {:type          "bedrock"
     :label         (deferred-tru "Amazon Bedrock")
     :default-model "anthropic.claude-opus-4-8"
+    ;; Mantle serves Haiku 5.5 only in us-gov-west-1, so short tasks would run on the Metabot model everywhere else:
+    ;; https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html
     :mini-model    "anthropic.claude-haiku-4-5"
     ;; A connection with a model ID serves that model instead of the catalog.
     :model-fields  [:model-id]
@@ -416,8 +418,8 @@
                      :help  (deferred-tru "Required for Ollama Cloud. Leave blank if your server doesn''t require one.")}]}
    {:type                 "openai-compatible"
     :label                (deferred-tru "OpenAI-compatible API")
-    ;; served by vLLM's adapter, whose connect check adds :model-reasoning to the stored config
-    :stored-config-fields [:model-reasoning]
+    ;; served by vLLM's adapter, whose connect check adds these to the stored config
+    :stored-config-fields [:model-reasoning :forced-tool-calls]
     :default-model        nil
     :model-fields         [:model-id]
     :fields               [{:key         :base-url
@@ -442,6 +444,8 @@
     :label         (deferred-tru "Metabase AI service")
     :managed?      true
     :singleton?    true
+    ;; Usage reporting and the free-tier limit read the token meter named after this model, so it changes only
+    ;; together with the metering.
     :default-model "anthropic/claude-sonnet-4-6"
     ;; The proxy serves one benchmarked model rather than a listable catalog, so the models are fixed here instead
     ;; of fetched. This is also the allow-list `llm-metabot-provider` is validated against.

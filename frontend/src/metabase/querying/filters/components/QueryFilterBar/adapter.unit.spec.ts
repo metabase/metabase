@@ -143,6 +143,37 @@ describe("QueryFilterBar adapter", () => {
     expect(() => JSON.stringify(Lib.toJsQuery(newQuery))).not.toThrow();
   });
 
+  it.each([
+    { values: ["10", ""], operator: ">=", expected: [10] },
+    { values: ["", "20"], operator: "<=", expected: [20] },
+    { values: ["20", "10"], operator: "between", expected: [10, 20] },
+  ])(
+    "builds a between with values $values as $operator",
+    ({ values, operator, expected }) => {
+      const { query, filter } = createQueryWithNumberFilter();
+      const adapter = createQueryAdapter(query, [0]).tree(0);
+      const pill = adapter.toPill(filter);
+      if (pill.type !== "parts") {
+        throw new Error("Expected a pill with parts");
+      }
+      const between = checkNotNull(
+        adapter
+          .operators(pill.parts.column)
+          .flat()
+          .find((option) => option.operator === "between"),
+      );
+
+      const newFilter = checkNotNull(
+        adapter.toFilter({ ...pill.parts, operator: between, values }),
+      );
+
+      expect(Lib.expressionParts(query, 0, newFilter)).toMatchObject({
+        operator,
+        args: [expect.anything(), ...expected],
+      });
+    },
+  );
+
   it("shows the table of an implicitly joined column in an opaque pill", () => {
     const query = createQuery();
     const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));

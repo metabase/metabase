@@ -35,6 +35,10 @@ Try out your changes before deploying to production.
 
 Export your questions, dashboards, and more as YAML files that you can check into version control.
 
+## [Metabase representations](./representations.md)
+
+How the YAML files for your questions, dashboards, and other content work, with examples.
+
 ## [Metabase CLI](./metabase-cli.md)
 
 A command-line client that drives a Metabase instance over its API, on its own or through an AI agent.
