@@ -172,6 +172,14 @@
               ["card" 2 "Sales Revenue Report"]]
              (search-results :exact "sales revenue"))))))
 
+(deftest ^:parallel table-display-name-scores-test
+  (with-index-contents
+    [{:model "table" :id 1 :name "telemetry" :display_name "Pa Events"}
+     {:model "table" :id 2 :name "Summary" :description "Telemetry and Pa Events"}]
+    (doseq [[scorer query] [[:exact "pa events"] [:prefix "pa eve"] [:exact "telemetry"] [:prefix "tele"]]]
+      (testing (str scorer " on " query)
+        (is (= [1 2] (mapv second (search-results scorer query))))))))
+
 (deftest ^:parallel title-scores-respect-accents-test
   (when (#{:mysql :postgres} (mdb/db-type))
     (testing "An accented title that matched only through its description scores no title match"
