@@ -5182,6 +5182,7 @@
            change-log
            collections
            events
+           funnysql
            lib.schema
            models
            permissions
