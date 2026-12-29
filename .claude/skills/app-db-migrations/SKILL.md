@@ -139,15 +139,19 @@ seed data, runs your changeset(s) when you call `migrate!`, and you assert on th
 ```
 
 See the macro's docstring for asserting on the rollback too. Run them on H2 and Postgres, and add MySQL when the
-change touches DDL or JSON columns. Each run is a fresh JVM:
+change touches DDL or JSON columns.
+
+`test-migrations` creates an empty database for each driver in `--drivers`, or only H2 without it. It ignores the app
+DB that `--app-db` or `MB_DB_*` selects, so a run with `--app-db=postgres` alone still tests the migration on H2.
 
 ```sh
-MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
+./bin/test-agent :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
 ./bin/mage start-db postgres latest
-./bin/test-agent --app-db=postgres :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
+MB_POSTGRESQL_TEST_PORT=5433 MB_POSTGRESQL_TEST_USER=metabase MB_POSTGRESQL_TEST_PASSWORD=password \
+  ./bin/test-agent --drivers=postgres :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
 ```
 
-`MB_DB_*` in a worktree's `mise.local.toml` beats `MB_DB_TYPE=h2` in the shell. `--app-db` beats both.
+For MySQL, run `./bin/mage start-db mysql latest`, then use `MB_MYSQL_TEST_PORT=3309` and `--drivers=mysql`.
 
 ## The app DB snapshot
 
