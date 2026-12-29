@@ -555,6 +555,7 @@
                   "50,000 open template tags"         (str "SELECT " (repeated 50000 "{{") " FROM orders")
                   "50,000 open comments"              (str "SELECT * FROM orders " (repeated 50000 "/*"))
                   "50,000 single quotes"              (str "SELECT " (repeated 50000 "'") ", COUNT(* FROM orders")
+                  "50,000 names and two look-ups"     (str "SELECT " (repeated 50000 "a, ") "COUNT(* FROM shop.orders")
                   "50,001 single quotes, one is open" (str "SELECT * FROM orders WHERE a = " (repeated 50001 "'"))}
                  :let [query (tagged-query-with-text mp sql)
                        timer (u/start-timer)]]
@@ -830,15 +831,76 @@
        (is (= [["z" "orders"] ["b" "orders"] ["a" "products"]]
               (sql-tables mp "SELECT COUNT(* FROM orders JOIN products")))))))
 
+(deftest lookup-without-schema-test
+  (testing "a database without schemas, such as MySQL"
+    (do-with-tables!
+     :mysql [{:schema nil :name "customers"}
+             {:schema nil :name "orders"}]
+     (fn [mp]
+       (doseq [[sql expected] {"SELECT COUNT(*) FROM shop.orders"     [[nil "orders"]]
+                               "SELECT COUNT(* FROM shop.orders"      [[nil "orders"]]
+                               "SELECT COUNT(* FROM `shop`.`orders`"  [[nil "orders"]]
+                               "SELECT COUNT(* FROM `shop.orders`"    [[nil "orders"]]
+                               "SELECT COUNT(* FROM shop.orders o JOIN shop.customers c ON o.customer_id = c.id"
+                               [[nil "orders"] [nil "customers"]]
+                               "SELECT shop.orders, COUNT(* FROM shop.other" []
+                               "SELECT COUNT(* FROM shop.ordres"             []}]
+         (testing sql
+           (is (= expected (sql-tables mp sql))))))))
+  (testing "a schema with its catalog, as in Databricks with multi-level schemas"
+    (do-with-tables!
+     :postgres [{:schema "cat.sales" :name "orders"}]
+     (fn [mp]
+       (doseq [sql ["SELECT COUNT(* FROM sales.orders"
+                    "SELECT COUNT(* FROM cat.sales.orders"
+                    "SELECT COUNT(* FROM `cat`.`sales`.`orders`"]]
+         (testing sql
+           (is (= [["cat.sales" "orders"]] (sql-tables mp sql))))))))
+  (testing "SQL Server names in brackets"
+    (do-with-tables!
+     :postgres [{:schema "dbo" :name "Order Details"}]
+     (fn [mp]
+       (doseq [sql ["SELECT COUNT(* FROM [shop].[order details]"
+                    "SELECT COUNT(* FROM shop.[order details]"]]
+         (testing sql
+           (is (= [["dbo" "Order Details"]]
+                  (text-tables-for-driver! :sqlserver (tagged-query-with-text mp sql))))))))))
+
+(deftest lookup-with-schema-match-ignores-other-schemas-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}
+              {:schema "archive" :name "orders"}
+              {:schema "secret" :name "orders" :data_layer :hidden}]
+   (fn [mp]
+     (testing "a table that matches with its schema is the only one"
+       (is (= [["archive" "orders"]] (sql-tables mp "SELECT COUNT(* FROM archive.orders"))))
+     (testing "a table that the user cannot see does not give the table of another schema"
+       (is (= [] (sql-tables mp "SELECT COUNT(* FROM secret.orders")))))))
+
 (deftest lookup-candidate-limit-test
   (do-with-tables!
-   :postgres [{:schema "public" :name "orders"}]
+   :postgres [{:schema "public" :name "orders"}
+              {:schema "public" :name "refunds"}]
    (fn [mp]
-     (doseq [[position expected] {499 [["public" "orders"]]
-                                  500 [["public" "orders"]]
-                                  501 []}]
-       (testing (str "the table is candidate " position)
-         (is (= expected
-                (sql-tables mp (str "SELECT COUNT(*, "
-                                    (str/join ", " (map #(str "t.c" %) (range (dec position))))
-                                    " FROM orders")))))))))
+     (testing "names with a schema use up the limit of the look-up with schemas only"
+       ;; `refunds` always matches with its schema, so the look-up without schemas does not run.
+       (doseq [[position expected] {499 [["public" "refunds"] ["public" "orders"]]
+                                    500 [["public" "refunds"] ["public" "orders"]]
+                                    501 [["public" "refunds"]]}]
+         (testing (str "the table is candidate " position)
+           (is (= expected
+                  (sql-tables mp (str "SELECT COUNT(*, public.refunds, "
+                                      (str/join ", " (map #(str "t.c" %) (range (- position 2))))
+                                      " FROM orders")))))))
+     (testing "the look-up without schemas has its own limit, for names after FROM and JOIN"
+       (is (= [["public" "orders"]]
+              (sql-tables mp (str "SELECT COUNT(*, "
+                                  (str/join ", " (map #(str "t.c" %) (range 500)))
+                                  " FROM orders"))))
+       (doseq [[position expected] {500 [["public" "orders"]]
+                                    501 []}]
+         (testing (str "the table is candidate " position)
+           (is (= expected
+                  (sql-tables mp (str "SELECT COUNT(* FROM "
+                                      (str/join " JOIN " (map #(str "shop.t" %) (range (dec position))))
+                                      " JOIN shop.orders"))))))))))

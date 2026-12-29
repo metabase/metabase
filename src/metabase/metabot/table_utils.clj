@@ -164,7 +164,7 @@
   10)
 
 (def ^:private max-table-references
-  "Maximum number of possible table names from one SQL text that we look up in the app DB."
+  "Maximum number of possible table names from one SQL text that one look-up reads from the app DB."
   500)
 
 (def ^:private sql-name-pattern
@@ -246,28 +246,43 @@
     (subs sql-name 1 (dec (count sql-name)))
     sql-name))
 
+(defn- after-from?
+  "Whether `previous-token` is FROM or JOIN. FORM is a typo of FROM."
+  [previous-token]
+  (contains? #{"from" "form" "join"} (u/lower-case-en previous-token)))
+
 (defn- table-reference
   "The `{:schema … :table …}` that `dotted-name` can mean, or nil. `previous-token` is the token before it.
 
-  A name without a schema counts only directly after FROM or JOIN. FORM is a typo of FROM."
+  A name without a schema counts only directly after FROM or JOIN."
   [previous-token dotted-name]
   (let [parts  (->> (re-seq sql-name-regex dotted-name)
                     (mapcat split-backticks)
                     (map drop-brackets))
         table  (last parts)
         schema (last (butlast parts))]
-    (when (and table
-               (or schema (#{"from" "form" "join"} (u/lower-case-en previous-token))))
+    (when (and table (or schema (after-from? previous-token)))
       {:schema schema, :table table})))
 
+(defn- table-reference-without-schema
+  "Like [[table-reference]], but only for a name directly after FROM or JOIN, and with a nil `:schema`:
+  `FROM shop.orders` gives the table `orders`."
+  [previous-token dotted-name]
+  (when (after-from? previous-token)
+    (some-> (table-reference previous-token dotted-name)
+            (assoc :schema nil))))
+
 (defn- possible-table-references
-  "The names in `sql` that can be tables, in the order of the SQL. Most of them are not tables: `o.status` is one too."
-  [driver sql]
+  "The names in `sql` that can be tables, in the order of the SQL. Most of them are not tables: `o.status` is one too.
+
+  `->reference` makes the reference from a name and the token before it: [[table-reference]] or
+  [[table-reference-without-schema]]."
+  [driver sql ->reference]
   (let [tokens (remove second (re-seq (sql-token-regex driver) sql))]
     (into []
           (comp (keep (fn [[[previous-token] [_ _ dotted-name]]]
                         (when dotted-name
-                          (table-reference previous-token dotted-name))))
+                          (->reference previous-token dotted-name))))
                 (distinct)
                 (take max-table-references))
           (partition 2 1 (cons [""] tokens)))))
@@ -294,6 +309,18 @@
          (sort-by (juxt position :table-id))
          (mapv :table-id))))
 
+(defn- table-ids-named-in-sql
+  "The IDs of the tables that `sql` names, in the order of the SQL. Checks no permissions.
+
+  Ignores the schemas in the SQL when no table matches with its schema, as [[used-tables]] does for a table that it
+  does not recognize."
+  [database-id driver sql]
+  (let [matching-ids #(matching-table-ids database-id (possible-table-references driver sql %))]
+    ;; The schema in the SQL can differ from the schema that we store. For `FROM shop.orders`, MySQL tables have a nil
+    ;; schema. For `FROM sales.orders`, Databricks tables can have the schema `cat.sales`: see `:multi-level-schema`.
+    (or (not-empty (matching-ids table-reference))
+        (matching-ids table-reference-without-schema))))
+
 (defn tables-named-in-sql
   "Return the tables that the text of the native `query` names, in the same shape as [[used-tables]].
 
@@ -301,20 +328,20 @@
 
     SELECT status, COUNT(* FROM orders   ->   the table `orders`
 
-  Finds exact names only, and only tables that the current user can query. Returns at most [[max-named-tables]]
-  tables, in the order of the SQL. Can return a table that the SQL does not use, such as one with the name of a CTE.
+  Finds exact table names only, and only tables that the current user can query. Returns at most [[max-named-tables]]
+  tables, in the order of the SQL. Can return a table that the SQL does not use, such as one with the name of a CTE, or
+  one from another schema when no table matches with its schema.
   Returns nil when the query is not SQL."
   [{:keys [database] :as query}]
   (let [sql    (lib/raw-native-query query)
         driver (driver.u/database->driver database)]
     (when (and (string? sql)
                (isa? driver/hierarchy driver :sql))
-      (when-let [references (not-empty (possible-table-references driver sql))]
-        (let [table-ids (matching-table-ids database references)
-              id->table (u/index-by :id (used-tables-from-ids database table-ids))]
-          (into []
-                (comp (keep id->table) (take max-named-tables))
-                table-ids))))))
+      (let [table-ids (table-ids-named-in-sql database driver sql)
+            id->table (u/index-by :id (used-tables-from-ids database table-ids))]
+        (into []
+              (comp (keep id->table) (take max-named-tables))
+              table-ids)))))
 
 (defn- format-escaped
   [^String identifier ^Writer writer]
