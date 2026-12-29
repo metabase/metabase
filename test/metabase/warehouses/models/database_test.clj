@@ -998,8 +998,13 @@
     (mt/with-premium-features #{}
       (is (nil? (warehouses.serialization/assert-sqlite-not-hosted! {:engine :sqlite :name "x"}))))))
 
+(defn- exported-database
+  "The entity that `database` exports to."
+  [database]
+  (first (serialization/export-batch :model/Database [database])))
+
 (deftest import-keeps-local-connection-and-schedules-test
-  (testing "serialization import updates a Database without touching how this instance connects to it or when it syncs"
+  (testing "import of a Database with the same sync options keeps its local connection details and schedules"
     (let [local {:details                     {:host "local.example.com" :port 5432 :dbname "local" :user "local"
                                                :password "local-password" :let-user-control-scheduling true}
                  :write_data_details          {:user "local-writer" :password "writer-password"}
@@ -1010,7 +1015,7 @@
                                                                       :name        "import-keeps-local"
                                                                       :description "Before"}
                                                                      local)]
-        (let [entity (first (serialization/export-batch :model/Database [database]))]
+        (let [entity (exported-database database)]
           (testing "an export holds none of them"
             (is (= {} (select-keys entity (keys local)))))
           (serialization/load :model/Database [(assoc entity :description "After")])
@@ -1027,7 +1032,7 @@
                             :subprotocol    "postgresql"
                             :classname      "org.postgresql.Driver"}
               details-keys [:details :write_data_details :admin_details]
-              entity       (merge (first (serialization/export-batch :model/Database [existing]))
+              entity       (merge (exported-database existing)
                                   (zipmap details-keys (repeat (merge details low-level))))]
           (doseq [[message db-name] {"creating a Database" "import-low-level-create"
                                      "updating a Database" "import-low-level-update"}]
@@ -1041,7 +1046,7 @@
     (mt/with-model-cleanup [:model/Database]
       (mt/with-temp [:model/Database template {:engine :postgres :name "import-synced-template"
                                                :initial_sync_status "incomplete"}]
-        (let [entity (first (serialization/export-batch :model/Database [template]))]
+        (let [entity (exported-database template)]
           (serialization/load :model/Database [(assoc entity :name "import-synced")])
           (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :name "import-synced"))))))))
 
@@ -1069,30 +1074,38 @@
         @setting/registered-settings))
 
 (deftest import-of-each-database-setting-is-declared-test
-  (testing "each Database-local setting says whether an import replaces or keeps it: add a new one to `imported-settings`"
-    (is (= #{} (set/difference (set (keys (database-local-settings))) (set (keys imported-settings)))))))
+  (let [declared   (set (keys imported-settings))
+        registered (set (keys (database-local-settings)))]
+    (testing "add a new Database-local setting to `imported-settings`"
+      (is (= #{} (set/difference registered declared))))
+    ;; an OSS build lacks the enterprise settings
+    (when config/ee-available?
+      (testing "`imported-settings` lists only existing settings"
+        (is (= #{} (set/difference declared registered)))))))
 
 (deftest import-replaces-or-keeps-each-database-setting-test
   (doseq [[setting-name {setting-type :type}] (database-local-settings)
           :let [[local imported] (case setting-type
-                                   :boolean          [false true]
-                                   :integer          [10 20]
-                                   :positive-integer [10 20]
-                                   :string           ["local" "imported"]
-                                   :csv              ["local" "imported"]
-                                   :json             [["local"] ["imported"]])
+                                   :boolean [false true]
+                                   :integer [10 20]
+                                   :string  ["local" "imported"]
+                                   :json    [["local"] ["imported"]])
                 keep?            (= :keep (imported-settings setting-name))]]
     (testing setting-name
       (mt/with-temp [:model/Database {db-id :id :as database} {:engine   :postgres
                                                                :name     "import-database-setting"
                                                                :settings {setting-name local}}]
-        (let [entity (first (serialization/export-batch :model/Database [database]))]
+        (let [entity (exported-database database)]
           (is (= (when-not keep? {setting-name local})
                  (:settings entity))
               "an export holds only a setting that an import replaces")
           (serialization/load :model/Database [(assoc entity :settings {setting-name imported})])
           (is (= {setting-name (if keep? local imported)}
-                 (t2/select-one-fn :settings :model/Database :id db-id))))))))
+                 (t2/select-one-fn :settings :model/Database :id db-id)))
+          (testing "a file without settings"
+            (serialization/load :model/Database [(dissoc entity :settings)])
+            (is (= (when keep? {setting-name local})
+                   (t2/select-one-fn :settings :model/Database :id db-id)))))))))
 
 (deftest create-database-with-null-details-test
   (testing "Details should get a default value of {} if unspecified"

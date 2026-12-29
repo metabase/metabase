@@ -46,7 +46,7 @@
             (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)
                   target   (name->target db-name)
                   kept     (when (map? target) (select-keys target instance-local-settings))]
-              (if (map? settings)
+              (if (or (nil? settings) (map? settings))
                 (not-empty (merge (apply dissoc settings instance-local-settings) kept))
                 settings)))
           entities values)))
