@@ -144,7 +144,16 @@ export function mockStreamedEndpoint(
   const responseGate = waitForResponse ? defer() : null;
 
   const mock = mockEndpoint(url, async (init) => {
-    await responseGate?.promise;
+    const abortPromise = new Promise<never>((_, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        reject(new DOMException("Stream aborted", "AbortError"));
+      });
+    });
+    // an abort can come when nothing awaits the promise
+    abortPromise.catch(() => {});
+
+    // like `fetch`, reject when the request is aborted before the response
+    await Promise.race([responseGate?.promise, abortPromise]);
     const source =
       stream ||
       (events && createMockSSEStream(events)) ||
@@ -158,11 +167,6 @@ export function mockStreamedEndpoint(
 
     // make the stream abortable
     const reader = source.getReader();
-    const abortPromise = new Promise<never>((_, reject) => {
-      init?.signal?.addEventListener("abort", () => {
-        reject(new DOMException("Stream aborted", "AbortError"));
-      });
-    });
     const body = new ReadableStream({
       async pull(controller) {
         const { value, done } = await Promise.race([

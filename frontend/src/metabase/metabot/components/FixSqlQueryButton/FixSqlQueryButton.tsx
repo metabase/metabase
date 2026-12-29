@@ -48,6 +48,11 @@ export function FixSqlQueryButton() {
       return;
     }
 
+    // such as when the user changes the database
+    if (action.payload.error?.type === "aborted") {
+      return;
+    }
+
     if (action.payload.error?.type === "locked") {
       sendToast(getMetabotManagedProviderLimitToastProps());
       return;

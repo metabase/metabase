@@ -9,6 +9,7 @@ import {
 import {
   type MetabotAgentTurnDisplayError,
   addDeveloperMessage,
+  cancelInflightAgentRequests,
   getMetabotConversation,
   getMetabotConversationId,
   getMetabotSuggestedCodeEdit,
@@ -149,6 +150,9 @@ export function useMetabotSQLSuggestion({
 
   const reset = useCallback(() => {
     setError(undefined);
+    // Before the new conversation starts, since this cancels the current one's
+    // requests. Their SQL would be for the previous database.
+    dispatch(cancelInflightAgentRequests("sql"));
     dispatch(removeSuggestedCodeEdit(bufferId));
     dispatch(startNewConversation({ agentId: "sql" }));
   }, [dispatch, bufferId]);

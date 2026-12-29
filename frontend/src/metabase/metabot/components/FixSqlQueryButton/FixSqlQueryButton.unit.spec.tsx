@@ -129,6 +129,26 @@ describe("FixSqlQueryButton", () => {
     });
   });
 
+  it("should not show a toast when the request is canceled", async () => {
+    mockSubmitInput.mockResolvedValue({
+      type: "metabase/metabot/submitInput/fulfilled",
+      meta: { requestId: "1", requestStatus: "fulfilled" },
+      payload: {
+        success: false,
+        error: { type: "aborted", message: "Canceled" },
+      },
+    });
+    setup();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Have Metabot fix it/ }),
+    );
+
+    await expect(
+      screen.findByTestId("toast-undo", {}, { timeout: 500 }),
+    ).rejects.toThrow();
+  });
+
   it("should show a loading state while the SQL agent is processing", () => {
     setup({ isDoingScience: true });
 
