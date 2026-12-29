@@ -16,6 +16,8 @@ const setup = ({
   auditAppEnabled = false,
   isConfigured = true,
   mcpEnabled = true,
+  hasTenantsFeature = false,
+  isUsingTenants = false,
   initialRoute = "/admin/metabot",
 }: {
   aiFeaturesEnabled?: boolean;
@@ -23,6 +25,8 @@ const setup = ({
   auditAppEnabled?: boolean;
   isConfigured?: boolean;
   mcpEnabled?: boolean;
+  hasTenantsFeature?: boolean;
+  isUsingTenants?: boolean;
   initialRoute?: string;
 } = {}) => {
   mockSettings({
@@ -30,6 +34,7 @@ const setup = ({
     "token-features": createMockTokenFeatures({
       ai_controls: aiControlsEnabled,
       audit_app: auditAppEnabled,
+      tenants: hasTenantsFeature,
     }),
   });
 
@@ -45,6 +50,7 @@ const setup = ({
           "ai-features-enabled?": aiFeaturesEnabled,
           "llm-metabot-configured?": isConfigured,
           "mcp-enabled?": mcpEnabled,
+          "use-tenants": isUsingTenants,
         }),
       },
     },
@@ -171,6 +177,57 @@ describe("MetabotNavPane", () => {
       "/admin/metabot/usage-controls/ai-feature-access",
       "/admin/metabot/usage-controls/ai-usage-limits",
     ]);
+  });
+
+  it("lists Metabot tools access after MCP tools access when tenants are on", async () => {
+    setup({
+      aiControlsEnabled: true,
+      hasTenantsFeature: true,
+      isUsingTenants: true,
+      initialRoute: "/admin/metabot/usage-controls/ai-feature-access",
+    });
+
+    expect(
+      await screen.findByRole("link", { name: "Metabot tools access" }),
+    ).toBeInTheDocument();
+    expect(getUsageControlLinks()).toEqual([
+      "/admin/metabot/usage-controls/ai-feature-access",
+      "/admin/metabot/usage-controls/mcp-tools-access",
+      "/admin/metabot/usage-controls/metabot-tools-access",
+      "/admin/metabot/usage-controls/ai-usage-limits",
+    ]);
+  });
+
+  it.each([
+    {
+      condition: "the tenants feature is missing",
+      opts: { hasTenantsFeature: false, isUsingTenants: true },
+    },
+    {
+      condition: "tenants are off",
+      opts: { hasTenantsFeature: true, isUsingTenants: false },
+    },
+    {
+      condition: "Metabot is not configured",
+      opts: {
+        hasTenantsFeature: true,
+        isUsingTenants: true,
+        isConfigured: false,
+      },
+    },
+  ])("does not list Metabot tools access when $condition", async ({ opts }) => {
+    setup({
+      aiControlsEnabled: true,
+      ...opts,
+      initialRoute: "/admin/metabot/usage-controls/mcp-tools-access",
+    });
+
+    expect(
+      await screen.findByRole("link", { name: "MCP tools access" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Metabot tools access" }),
+    ).not.toBeInTheDocument();
   });
 
   it("links each system prompt page from the System prompts folder", async () => {

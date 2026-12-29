@@ -5,6 +5,7 @@ import type {
   MetabotPermissionsResponse,
   MetabotTenantLimit,
   MetabotTenantSettings,
+  MetabotToolInfo,
   UpdateMcpToolPermissionsRequest,
   UpdateMetabotPermissionsRequest,
   UpdateMetabotTenantSettingsRequest,
@@ -166,6 +167,12 @@ export const aiControlsApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: () => [listTag("ai-controls-tenant-settings")],
     }),
+    getAIControlsTenantTools: builder.query<MetabotToolInfo[], void>({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/ai-controls/tenant-settings/tools",
+      }),
+    }),
     updateAIControlsTenantSettings: builder.mutation<
       MetabotTenantSettings,
       UpdateMetabotTenantSettingsRequest
@@ -215,5 +222,6 @@ export const {
   useGetAIControlsTenantLimitsQuery,
   useUpdateAIControlsTenantLimitMutation,
   useGetAIControlsTenantSettingsQuery,
+  useGetAIControlsTenantToolsQuery,
   useUpdateAIControlsTenantSettingsMutation,
 } = aiControlsApi;

@@ -275,5 +275,6 @@ export const createMockMetabotTenantSettings = (
   chat_system_prompt: null,
   nlq_system_prompt: null,
   sql_system_prompt: null,
+  disabled_tools: null,
   ...opts,
 });

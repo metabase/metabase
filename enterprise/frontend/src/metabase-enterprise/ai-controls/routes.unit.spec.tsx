@@ -85,4 +85,18 @@ describe("getAiControlsRoutes", () => {
       await screen.findByRole("textbox", { name: label }),
     ).toBeInTheDocument();
   });
+
+  it("renders the Metabot tools access page", async () => {
+    setup({
+      initialRoute: "/admin/metabot/usage-controls/metabot-tools-access",
+      isUsingTenants: true,
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Metabot tools access",
+        level: 1,
+      }),
+    ).toBeInTheDocument();
+  });
 });

@@ -1,6 +1,6 @@
 (ns metabase-enterprise.metabot.models.metabot-tenant-settings
-  "The AI settings of a tenant. For the users of the tenant, its models replace those of the instance, and its prompt
-  instructions follow those of the instance."
+  "The AI settings of a tenant. For the users of the tenant, its models replace those of the instance, its prompt
+  instructions follow those of the instance, and its disabled tools are not available."
   (:require
    [metabase-enterprise.metabot.db :as metabot.db]
    [metabase-enterprise.metabot.schema :as metabot-ee.schema]
@@ -22,7 +22,8 @@
 (t2/deftransforms :model/MetabotTenantSettings
   {:chat_system_prompt (mi/transform-encrypted-text "metabot_tenant_settings.chat_system_prompt")
    :nlq_system_prompt  (mi/transform-encrypted-text "metabot_tenant_settings.nlq_system_prompt")
-   :sql_system_prompt  (mi/transform-encrypted-text "metabot_tenant_settings.sql_system_prompt")})
+   :sql_system_prompt  (mi/transform-encrypted-text "metabot_tenant_settings.sql_system_prompt")
+   :disabled_tools     mi/transform-json})
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 

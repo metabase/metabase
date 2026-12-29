@@ -1,0 +1,10 @@
+.disabledToolsHeader {
+  width: 70%;
+}
+
+/* Takes the width of its cell. Otherwise a long list would widen the table. */
+.disabledTools {
+  width: 0;
+  /* over the inline min-width of Ellipsified */
+  min-width: 100% !important;
+}

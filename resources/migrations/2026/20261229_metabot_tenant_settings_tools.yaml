@@ -1,0 +1,13 @@
+databaseChangeLog:
+  - changeSet:
+      id: cnsbt3
+      author: lbrdnk
+      comment: Add disabled_tools to metabot_tenant_settings
+      changes:
+        - addColumn:
+            tableName: metabot_tenant_settings
+            columns:
+              - column:
+                  name: disabled_tools
+                  type: ${text.type}
+                  remarks: JSON list of the names of the Metabot tools that the users of the tenant do not get. Null disables no tool

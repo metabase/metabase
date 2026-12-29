@@ -9,8 +9,8 @@ import { PATHS, adminAiPath, tenantPromptPath } from "./paths";
 /**
  * The AI settings pages, each in its own chunk.
  *
- * The thirteen loaders below resolve to five page modules, and those five share
- * under a tenth of their weight, so one chunk for the section would make a
+ * The fourteen loaders below resolve to six page modules, and those six share
+ * little of their weight, so one chunk for the section would make a
  * visit to any single tab pay for all of them.
  *
  * The gates are not split. They redirect away when their feature is off, so
@@ -32,6 +32,13 @@ const mcpToolsAccessPage = () =>
   import(
     /* webpackChunkName: "mcp-tools-access" */ "./pages/McpToolsAccessPage"
   ).then(({ McpToolsAccessPage }) => ({ Component: McpToolsAccessPage }));
+
+const metabotToolsAccessPage = () =>
+  import(
+    /* webpackChunkName: "metabot-tools-access" */ "./pages/MetabotToolsAccessPage"
+  ).then(({ MetabotToolsAccessPage }) => ({
+    Component: MetabotToolsAccessPage,
+  }));
 
 const metabotUsageLimitsPage = () =>
   import(
@@ -115,6 +122,10 @@ const metabotSystemPromptsUpsellPage = () =>
 export function registerAiControlsPagePrefetch(): void {
   registerPagePrefetch(adminAiPath(PATHS.featureAccess), aiFeatureAccessPage);
   registerPagePrefetch(adminAiPath(PATHS.mcpToolsAccess), mcpToolsAccessPage);
+  registerPagePrefetch(
+    adminAiPath(PATHS.metabotToolsAccess),
+    metabotToolsAccessPage,
+  );
   registerPagePrefetch(adminAiPath(PATHS.usageLimits), metabotUsageLimitsPage);
   registerPagePrefetch(
     adminAiPath(PATHS.customization),
@@ -149,6 +160,11 @@ export function getAiControlsRoutes() {
         key="ai-feature-access"
         path={PATHS.featureAccess}
         lazy={aiFeatureAccessPage}
+      />
+      <Route
+        key="metabot-tools-access"
+        path={PATHS.metabotToolsAccess}
+        lazy={metabotToolsAccessPage}
       />
       <Route
         key="ai-usage-limits"
