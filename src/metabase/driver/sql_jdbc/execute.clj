@@ -1044,25 +1044,39 @@
 ;;; |                                                 Actions Stuff                                                  |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(mu/defmethod driver/execute-write-query! :sql-jdbc
+(defn- execute-update!
+  "Execute `stmt`, a plain statement for `sql` or a prepared statement, and return the number of rows it affected."
+  [^Statement stmt ^String sql]
+  (if (instance? PreparedStatement stmt)
+    (.executeUpdate ^PreparedStatement stmt)
+    (.executeUpdate stmt sql)))
+
+(mu/defn execute-write-query-with!
+  "Run a native write query against the current database and return `{:rows-affected n}`.
+  Calls `(execute! stmt sql)` to execute the statement and return `n`.
+  `stmt` is a `PreparedStatement` if the query has params, and may be a plain `Statement` otherwise."
   [driver                                    :- :keyword
-   {[{sql :native, :keys [params]}] :stages} :- ::lib.schema/native-only-query]
+   {[{sql :native, :keys [params]}] :stages} :- ::lib.schema/native-only-query
+   execute!                                  :- fn?]
   {:pre [(string? sql)]}
   (try
-    (do-with-connection-with-options
-     driver
-     (driver-api/database (driver-api/metadata-provider))
-     {:write? true
-      :session-timezone (driver-api/report-timezone-id-if-supported driver (driver-api/database (driver-api/metadata-provider)))}
-     (fn [^Connection conn]
-       (with-open [stmt (statement-or-prepared-statement driver conn sql params nil)]
-         {:rows-affected (if (instance? PreparedStatement stmt)
-                           (.executeUpdate ^PreparedStatement stmt)
-                           (.executeUpdate stmt sql))})))
+    (let [database (driver-api/database (driver-api/metadata-provider))]
+      (do-with-connection-with-options
+       driver
+       database
+       {:write?           true
+        :session-timezone (driver-api/report-timezone-id-if-supported driver database)}
+       (fn [^Connection conn]
+         (with-open [stmt (statement-or-prepared-statement driver conn sql params nil)]
+           {:rows-affected (execute! stmt sql)}))))
     (catch Throwable e
       (throw (ex-info (tru "Error executing write query: {0}" (ex-message e))
                       {:sql sql, :params params, :type driver-api/qp.error-type.invalid-query}
                       e)))))
+
+(defmethod driver/execute-write-query! :sql-jdbc
+  [driver query]
+  (execute-write-query-with! driver query execute-update!))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               Transform Stuff                                                  |
@@ -1071,9 +1085,7 @@
 (defn- create-and-execute-statement!
   [driver conn sql params]
   (with-open [stmt (statement-or-prepared-statement driver conn sql params (driver-api/canceled-chan))]
-    {:rows-affected (if (instance? PreparedStatement stmt)
-                      (.executeUpdate ^PreparedStatement stmt)
-                      (.executeUpdate stmt sql))}))
+    {:rows-affected (execute-update! stmt sql)}))
 
 (defmethod driver/do-with-test-connection :sql-jdbc
   [driver database f]

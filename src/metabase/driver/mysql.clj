@@ -43,7 +43,7 @@
   (:import
    (java.io File)
    (java.net MalformedURLException URL URLDecoder)
-   (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData SQLException Statement Types)
+   (java.sql Connection DatabaseMetaData PreparedStatement ResultSet ResultSetMetaData SQLException Statement Types)
    (java.time LocalDateTime OffsetDateTime OffsetTime ZonedDateTime ZoneOffset)
    (java.time.format DateTimeFormatter)
    (java.util.regex Pattern)))
@@ -1005,26 +1005,20 @@
   (fn read-long-text-thunk []
     (.getString rs i)))
 
+(defn- execute-allowing-rows!
+  "Execute `stmt` and return the number of rows it affected, or 0 if it returned rows, as a `CALL` can."
+  [^Statement stmt ^String sql]
+  (let [returned-rows? (if (instance? PreparedStatement stmt)
+                         (.execute ^PreparedStatement stmt)
+                         (.execute stmt sql))]
+    (if returned-rows?
+      0
+      (max 0 (.getUpdateCount stmt)))))
+
 (defmethod driver/execute-write-query! :mysql
-  [driver {[{sql :native, :keys [params]}] :stages}]
-  ;; Like the `:sql-jdbc` method, but with `.execute`. In Connector/J 3.x `.executeUpdate` throws when the statement
-  ;; returns rows, such as a `CALL`, and by then its writes are committed.
-  (try
-    (let [database (driver-api/database (driver-api/metadata-provider))]
-      (sql-jdbc.execute/do-with-connection-with-options
-       driver
-       database
-       {:write? true, :session-timezone (driver-api/report-timezone-id-if-supported driver database)}
-       (fn [^Connection conn]
-         (with-open [^Statement stmt (sql-jdbc.execute/statement-or-prepared-statement driver conn sql params nil)]
-           (let [returned-rows? (if (instance? java.sql.PreparedStatement stmt)
-                                  (.execute ^java.sql.PreparedStatement stmt)
-                                  (.execute stmt sql))]
-             {:rows-affected (if returned-rows? 0 (max 0 (.getUpdateCount stmt)))})))))
-    (catch Throwable e
-      (throw (ex-info (tru "Error executing write query: {0}" (ex-message e))
-                      {:sql sql, :params params, :type driver-api/qp.error-type.invalid-query}
-                      e)))))
+  [driver query]
+  ;; The MariaDB client's `.executeUpdate` throws when the statement returns rows, and by then its writes are committed.
+  (sql-jdbc.execute/execute-write-query-with! driver query execute-allowing-rows!))
 
 ;; Mysql 8.1+ returns results of YEAR(..) function having a YEAR type. In Mysql 8.0.33, return value of that function
 ;; has an integral type. Let's make the returned values consistent over mysql versions.
