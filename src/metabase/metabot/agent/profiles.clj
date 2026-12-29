@@ -16,6 +16,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.skills :as skills]
+   [metabase.metabot.tenant-settings :as tenant-settings]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.explorations :as tools.explorations]
@@ -379,6 +380,13 @@
                   (api-scope/scope-matches? scope/*current-user-scope* required-scope))))
           tools))
 
+(defn- filter-by-tenant
+  "Filter tools by the AI settings of the current user's tenant.
+  Removes tools whose model-facing name is in the tenant's `:disabled_tools`."
+  [tools]
+  (let [disabled (set (:disabled_tools (tenant-settings/current-tenant-settings)))]
+    (remove #(disabled (:name (tools.legacy/declaration-of %))) tools)))
+
 (defn- tool-map
   "Create a map of model-facing tool name -> tool from a sequence of tools.
 
@@ -489,7 +497,8 @@
     (log/warnf "No metabot profile registered for %s" profile-id)))
 
 (defn profile->tools
-  "Tool registry for an ALREADY-RESOLVED profile, filtered by capabilities and `*current-user-scope*`.
+  "Tool registry for an ALREADY-RESOLVED profile, filtered by capabilities, `*current-user-scope*` and the tools that
+  the current user's tenant disables.
   Returns a map of tool-name -> tool-var.
   Takes the resolved profile (not an id) so callers that also need the profile's prompt resolve it once via
   [[get-profile]] — its nlq availability redirect must be probed a single time, or the prompt and tools
@@ -501,6 +510,7 @@
                        :tools
                        (filter-by-capabilities capabilities)
                        filter-by-scope
+                       filter-by-tenant
                        tool-map)
           manifest (skills/build-skill-manifest profile (keys base) capabilities)]
       (cond-> base
