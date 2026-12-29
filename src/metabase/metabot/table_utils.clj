@@ -171,8 +171,16 @@
   "One SQL name: `\"my table\"`, `` `my table` `` or `my_table`."
   "(?:\"(?:\"\"|[^\"]++)*+\"|`(?:``|[^`]++)*+`|[\\p{L}_][\\p{L}\\p{N}_$]*+)")
 
+(def ^:private bracket-name-pattern
+  "One SQL Server name in brackets: `[my table]`."
+  ;; https://learn.microsoft.com/en-us/sql/relational-databases/databases/database-identifiers#bracket-delimited-identifiers
+  ;; Does not support a bracket inside a name, such as `[a]]b]`. Metabase uses `[[ ]]` for optional clauses:
+  ;; `[[JOIN [orders]]]` has the name `[orders]`, not `[orders]]]`. The lookbehind skips the second `[` of `[[`.
+  "(?<!\\[)\\[[^\\[\\]]++\\]")
+
 (def ^:private sql-name-regex
-  (re-pattern sql-name-pattern))
+  "Matches each part of a name that [[sql-token-regex]] found, in the SQL of any driver."
+  (re-pattern (str bracket-name-pattern "|" sql-name-pattern)))
 
 (defn- line-comment-start
   "The pattern for the start of a comment that ends with the line, such as `-- a comment`, in the SQL of `driver`."
@@ -197,6 +205,13 @@
       :else
       "--")))
 
+(defn- name-pattern
+  "The pattern for one name in the SQL of `driver`. Only SQL Server names can be in brackets."
+  [driver]
+  (if (isa? driver/hierarchy driver :sqlserver)
+    (str "(?:" bracket-name-pattern "|" sql-name-pattern ")")
+    sql-name-pattern))
+
 (defn- sql-token-regex
   "Matches one token of a SQL text for `driver`. Group 1 is a comment. Group 2 is a name, with its dots:
   `schema.table`."
@@ -209,7 +224,7 @@
                    "|'(?:''|[^']++)*+'"
                    "|\\{\\{[^{}]*+\\}\\}"
                    "|\\{\\{\\s*+#"
-                   "|(" sql-name-pattern "(?:\\s*+\\.\\s*+" sql-name-pattern ")*+)"
+                   "|(" (name-pattern driver) "(?:\\s*+\\.\\s*+" (name-pattern driver) ")*+)"
                    "|\\S")))
 
 (defn- split-backticks
@@ -222,12 +237,23 @@
          (str/split (subs sql-name 1 (dec (count sql-name))) #"\."))
     [sql-name]))
 
+(defn- drop-brackets
+  "`[my table]` -> `my table`. Return other names unchanged."
+  ;; Without quotes, the look-up ignores case. SQL Server does too, unless the collation of the database is
+  ;; case-sensitive. https://learn.microsoft.com/en-us/sql/relational-databases/databases/database-identifiers
+  [sql-name]
+  (if (str/starts-with? sql-name "[")
+    (subs sql-name 1 (dec (count sql-name)))
+    sql-name))
+
 (defn- table-reference
   "The `{:schema … :table …}` that `dotted-name` can mean, or nil. `previous-token` is the token before it.
 
   A name without a schema counts only directly after FROM or JOIN. FORM is a typo of FROM."
   [previous-token dotted-name]
-  (let [parts  (mapcat split-backticks (re-seq sql-name-regex dotted-name))
+  (let [parts  (->> (re-seq sql-name-regex dotted-name)
+                    (mapcat split-backticks)
+                    (map drop-brackets))
         table  (last parts)
         schema (last (butlast parts))]
     (when (and table

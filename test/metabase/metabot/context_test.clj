@@ -658,6 +658,46 @@
          (is (= [["public" "orders"]] (text-tables-for-driver! driver query)))
          (is (< (u/since-ms timer) 5000)))))))
 
+(deftest lookup-sql-server-brackets-test
+  (do-with-tables!
+   :postgres [{:schema "dbo" :name "Orders"}
+              {:schema "dbo" :name "refunds"}
+              {:schema "dbo" :name "Order Details"}]
+   (fn [mp]
+     (let [tables (fn [driver sql]
+                    (text-tables-for-driver! driver (tagged-query-with-text mp sql)))]
+       (testing "SQL Server: a name in brackets gives the table"
+         (doseq [[sql expected] {"SELECT [status], COUNT(* FROM [dbo].[orders]"  [["dbo" "Orders"]]
+                                 "SELECT COUNT(* FROM [Orders]"                  [["dbo" "Orders"]]
+                                 "SELECT COUNT(* FROM dbo.[Orders]"              [["dbo" "Orders"]]
+                                 "SELECT COUNT(* FROM [shop].[dbo].[Orders]"     [["dbo" "Orders"]]
+                                 "SELECT COUNT(* FROM [dbo].[Order Details]"     [["dbo" "Order Details"]]
+                                 "SELECT [status, COUNT(*) FROM [dbo].[Orders]"  [["dbo" "Orders"]]}]
+           (testing sql
+             (is (= expected (tables :sqlserver sql))))))
+       (testing "SQL Server: the [[ ]] of an optional clause is not a name"
+         (doseq [clause ["[[JOIN dbo.refunds r ON r.id = {{x}}]]"
+                         "[[JOIN [dbo].[refunds]]]"]]
+           (testing clause
+             (is (= [["dbo" "Orders"] ["dbo" "refunds"]]
+                    (tables :sqlserver (str "SELECT COUNT(* FROM dbo.orders " clause)))))))
+       (testing "Postgres: brackets are not quotes"
+         (is (= [] (tables :postgres "SELECT COUNT(* FROM [Orders]")))
+         (is (= [["dbo" "Orders"]]
+                (tables :postgres "SELECT COUNT(*, ARRAY[(SELECT MAX(id) FROM dbo.orders)] FROM other"))))))))
+
+(deftest lookup-survives-long-brackets-test
+  (do-with-tables!
+   :postgres [{:schema "dbo" :name "orders"}]
+   (fn [mp]
+     (doseq [text ["[" "[ " "[x" "[[x" "]" "[x]" "[x]." "[x] ." "x"]
+             :let [sql   (str "SELECT COUNT(* FROM [dbo].[orders] [" (str/join (repeat 50000 text)))
+                   query (tagged-query-with-text mp sql)
+                   timer (u/start-timer)]]
+       (testing (str "50,000 times " (pr-str text))
+         (is (= [["dbo" "orders"]] (text-tables-for-driver! :sqlserver query)))
+         (is (< (u/since-ms timer) 5000)))))))
+
 (deftest lookup-splits-only-backticks-at-inner-dots-test
   (do-with-tables!
    :postgres [{:schema "DS" :name "ORDERS"}]
