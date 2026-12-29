@@ -77,10 +77,10 @@
   "Returns a set of table identifiers that (may) be referenced in the given card's query.
   Errs on the side of optimism: i.e., it may return tables that are *not* in the query, and is unlikely to fail
   to return tables that are in the query."
-  [driver query & {:keys [_mode]}]
+  [driver query opts]
   (let [db-id (:database query)
         sql-str (:query (nqa.sub/replace-tags query))
-        tables (sql-tools/referenced-tables-raw driver sql-str)]
+        tables (sql-tools/referenced-tables-raw driver sql-str (select-keys opts [:fail-on-parse-error?]))]
     {:tables (table-refs-for-query tables db-id)}))
 
 ;; Keeping this multimethod private for now, need some hammock time on what to expose to drivers.
@@ -108,7 +108,8 @@
 (defn tables-for-native
   "Returns a set of table identifiers that (may) be referenced in the given card's query.
   Takes an options :mode option, which determines the complexity of queries it can handle, and what types of false
-  positives it may return."
+  positives it may return.
+  With `:fail-on-parse-error?`, throws when the parser cannot read the SQL, instead of returning no tables."
   [query & {:as opts}]
   (let [driver (driver.u/database->driver (:database query))]
     (tables-for-native* driver query opts)))
