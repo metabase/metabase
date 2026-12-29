@@ -470,7 +470,7 @@
                     rollback-count (some-> *end-callbacks* deref (pending-callbacks :after-rollback) count)
                     state-snapshot (when (and *transaction-state* (> *transaction-depth* 1))
                                      @*transaction-state*)]
-                (letfn [(rollback! []
+                (letfn [(rollback-state! []
                           ;; Rollback callbacks and transaction state together with the DB writes, whether the rollback
                           ;; is explicit or caused by an exception.
                           (when after-count  (discard-after-commit-callbacks-after! after-count))
@@ -487,10 +487,18 @@
                               (throw rollback-e))
                             (finally
                               (when state-snapshot
-                                (reset! *transaction-state* state-snapshot))
-                              ;; The outermost transaction runs its own once it has ended.
-                              (when (and rollback-count (> *transaction-depth* 1))
-                                (run-rollback-callbacks-after! rollback-count)))))
+                                (reset! *transaction-state* state-snapshot)))))
+                        (rollback! []
+                          ;; A future sharing this savepoint can still be registering callbacks for its last write.
+                          ;; Restore the snapshot and discard those callbacks together, after the writer finishes.
+                          (if state-snapshot
+                            (try
+                              (locking *transaction-state*
+                                (rollback-state!))
+                              (finally
+                                (when rollback-count
+                                  (run-rollback-callbacks-after! rollback-count))))
+                            (rollback-state!)))
                         (rollback-after-error! [txn-e]
                           (try
                             (rollback!)

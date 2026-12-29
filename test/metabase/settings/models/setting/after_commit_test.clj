@@ -122,21 +122,25 @@
   (with-ab
     (let [loaded  (promise)
           resume  (promise)
+          checks  (atom 0)
           select! (mt/original-fn #'settings.db/setting-values-by-key)
           reload  (t2/with-transaction [_conn nil {:rollback-only true}]
                     (after-commit-a! "private")
                     (let [result (future
-                                   (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key
+                                   (mt/with-dynamic-fn-redefs [setting.cache/stored-marker
+                                                               (fn [] (swap! checks inc) "changed")
+                                                               settings.db/setting-values-by-key
                                                                (fn []
                                                                  (let [values (select!)]
                                                                    (deliver loaded (get values "after-commit-a"))
                                                                    (deref resume 10000 nil)
                                                                    values))]
-                                     (setting.cache/restore-cache!)))]
+                                     (setting.cache/force-restore-cache!)))]
                       (is (= "private" (deref loaded 5000 ::timeout)))
                       result))]
       (deliver resume true)
       (is (= :not-checked (deref reload 5000 ::timeout)))
+      (is (= 1 @checks) "do not retry on a connection returned to the pool")
       (is (= "old" (get (setting.cache/cache) "after-commit-a")))
       (is (empty? @changes)))))
 
@@ -315,6 +319,46 @@
         (is (= ["old" "old"] (ab)))
         (after-commit-b! "outer"))
       (is (= ["old" "outer"] (ab) (on-other-thread ab))))))
+
+(deftest savepoint-rollback-during-write-test
+  (with-ab
+    (t2/with-transaction [_conn]
+      (let [written (promise)
+            resume  (promise)
+            scope   (future
+                      (t2/with-transaction [_inner nil {:rollback-only true}]
+                        (let [writer (future
+                                       (setting.cache/write-in-transaction!
+                                        (fn [_]
+                                          (t2/update! :model/Setting :key "after-commit-a" {:value "inner"})
+                                          (deliver written true)
+                                          (deref resume 10000 nil)
+                                          {"after-commit-a" "inner"})
+                                        true))]
+                          (deref written 5000 nil)
+                          writer)))]
+        (try
+          (is (true? (deref written 5000 false)))
+          (is (= ::waiting (deref scope 200 ::waiting)))
+          (finally
+            (deliver resume true)))
+        @@scope
+        (is (= "old" (after-commit-a)))))
+    (is (= "old" (settings.db/setting-value "after-commit-a")))
+    (is (await-for 5000 (:handlers (setting.cache/current-state))))
+    (is (empty? @changes))))
+
+(deftest concurrent-first-marker-test
+  (with-ab
+    (t2/delete! (t2/table-name :model/Setting) :key setting.cache/settings-last-updated-key)
+    (let [start (promise)
+          a     (future @start (setting/set-many! {:after-commit-a "first"}))
+          b     (future @start (setting/set-many! {:after-commit-b "second"}))]
+      (deliver start true)
+      @a
+      @b
+      (is (some? (setting.cache/stored-marker)))
+      (is (= ["first" "second"] (ab))))))
 
 (deftest marker-commits-with-the-writes-test
   (with-ab

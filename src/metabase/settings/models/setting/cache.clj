@@ -3,7 +3,6 @@
   lookup."
   (:require
    [clojure.core :as core]
-   [clojure.string :as str]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.setting :as mdb.setting]
    [metabase.config.core :as config]
@@ -204,19 +203,7 @@
   ;; `value_with_aad` compares in SQL. `value_with_aad` is encrypted under the marker's AAD like any other setting's.
   (let [value          (settings.db/current-timestamp-string)
         value-with-aad (encryption/maybe-encrypt value {:aad (mdb.setting/setting-aad settings-last-updated-key)})]
-    ;; attempt to UPDATE the existing row. If no row exists, `t2/update!` will return 0...
-    (or (pos? (settings.db/update-raw-setting-row! settings-last-updated-key value value-with-aad))
-        ;; ...at which point we will try to INSERT a new row. Note that it is entirely possible two instances can both
-        ;; try to INSERT it at the same time; one instance would fail because it would violate the PK constraint on
-        ;; `key`, and throw a SQLException. As long as one instance updates the value, we are fine, so we can go ahead
-        ;; and ignore that Exception if one is thrown.
-        (try
-          (settings.db/insert-raw-setting-row! settings-last-updated-key value value-with-aad)
-          (catch java.sql.SQLException e
-            ;; go ahead and log the whole SQLException message chain anyway on the off chance that it *wasn't* just a
-            ;; race condition issue
-            (log/errorf "Error updating Settings last updated value: %s"
-                        (str/join "; " (keep ex-message (take-while some? (iterate #(.getNextException ^java.sql.SQLException %) e))))))))))
+    (settings.db/upsert-raw-setting! settings-last-updated-key value value-with-aad)))
 
 (defn- publish!
   "Put the committed `writes`, a map of setting name to string or nil, in the cache in `state`, all at once.
@@ -310,12 +297,14 @@
   "Check the cache, and reload it if it is out of date. Return `:unchanged` or `:reloaded`, or `:not-checked` if a
   concurrent change made each of `attempts` reloads obsolete."
   [state attempts]
-  (loop [attempts attempts]
-    (cond
-      (not (cache-out-of-date? state))           :unchanged
-      (not= :not-checked (restore-cache! state)) :reloaded
-      (> attempts 1)                             (recur (dec attempts))
-      :else                                      :not-checked)))
+  (let [txn (mdb/transaction-state)]
+    (loop [remaining attempts]
+      (cond
+        (not (identical? txn (mdb/transaction-state))) :not-checked
+        (not (cache-out-of-date? state))               :unchanged
+        (not= :not-checked (restore-cache! state))     :reloaded
+        (> remaining 1)                                (recur (dec remaining))
+        :else                                          :not-checked))))
 
 (def ^:private forced-reload-attempts
   "How many reloads a forced check tries. Its caller may fail a request if none succeeds."
