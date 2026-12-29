@@ -3,6 +3,7 @@ collection_id: null
 data_authority: null
 data_layer: null
 data_source: null
+default_segment_id: null
 description: null
 display_name: null
 entity_type: null
@@ -11,6 +12,8 @@ is_published: null
 owner_email: null
 owner_user_id: null
 points_of_interest: null
+required_filter_default: null
+required_filter_field_id: null
 show_in_getting_started: null
 table_id:
 - Fixture Database

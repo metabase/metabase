@@ -6,11 +6,18 @@ import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
 import { getTranslatedFilterDisplayName } from "metabase/querying/filters/utils/display";
+import {
+  getRequiredColumnName,
+  isLockedRequiredFilter,
+} from "metabase/querying/required-filter";
 import { memoize } from "metabase/utils/memoize";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
 import { ClauseStep } from "../ClauseStep";
+import { ClausePopover } from "../ClauseStep/ClausePopover";
+import { useRequiredFilterState } from "../Notebook/context";
+import { NotebookCellItem } from "../NotebookCell";
 
 export function FilterStep({
   query,
@@ -21,6 +28,7 @@ export function FilterStep({
   updateQuery,
 }: NotebookStepProps) {
   const { stageIndex } = step;
+  const requiredFilter = useRequiredFilterState();
   const tc = useTranslateContent();
   const { locale } = useLocale();
 
@@ -73,11 +81,42 @@ export function FilterStep({
     updateQuery(nextQuery);
   };
 
+  const missingRequiredFilter =
+    stageIndex === 0 && !readOnly ? requiredFilter?.violation : null;
+  const requiredColumnName =
+    missingRequiredFilter &&
+    getRequiredColumnName(query, missingRequiredFilter);
+
   return (
     <ErrorBoundary>
       <ClauseStep
         items={filters}
-        initialAddText={t`Add filters to narrow your answer`}
+        isItemRemovable={(filter) =>
+          !isLockedRequiredFilter(requiredFilter, query, stageIndex, filter)
+        }
+        leadingContent={
+          requiredColumnName && (
+            <ClausePopover
+              renderItem={(onOpen) => (
+                <NotebookCellItem color={color} inactive onClick={onOpen}>
+                  {t`Add a filter on ${requiredColumnName} (required)`}
+                </NotebookCellItem>
+              )}
+              renderPopover={(onClose) => (
+                <FilterPopover
+                  query={query}
+                  stageIndex={stageIndex}
+                  onAddFilter={handleAddFilter}
+                  onUpdateFilter={handleUpdateFilter}
+                  onClose={onClose}
+                />
+              )}
+            />
+          )
+        }
+        initialAddText={
+          requiredColumnName ? undefined : t`Add filters to narrow your answer`
+        }
         readOnly={readOnly}
         color={color}
         isLastOpened={isLastOpened}

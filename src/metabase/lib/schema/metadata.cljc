@@ -1077,6 +1077,28 @@
    [:collection-id {:optional true} [:maybe ::lib.schema.id/collection]]
    [:template-tags {:optional true} [:maybe [:ref ::lib.schema.template-tag/template-tag-map]]]])
 
+(def ^:private relative-date-unit
+  "The units of a relative date, as strings."
+  (into [:enum] (sort (map name lib.schema.temporal-bucketing/datetime-interval-units))))
+
+(mr/def ::table.required-filter-default
+  "The default value of a Table's required filter: a relative date, as the parts that Lib's relative date filter
+  builder takes. An offset has both its value and its unit, and cannot go with `include_current`."
+  [:and
+   [:map {:closed true}
+    [:type            [:= "relative-date"]]
+    [:value           :int]
+    [:unit            relative-date-unit]
+    [:offset_value    {:optional true} :int]
+    [:offset_unit     {:optional true} relative-date-unit]
+    [:include_current {:optional true} :boolean]]
+   [:fn
+    {:error/message "An offset needs both offset_value and offset_unit."}
+    #(= (contains? % :offset_value) (contains? % :offset_unit))]
+   [:fn
+    {:error/message "include_current cannot go with an offset."}
+    #(not (and (contains? % :include_current) (contains? % :offset_value)))]])
+
 (mr/def ::table
   "Schema for metadata about a specific [[metabase.warehouse-schema.models.table]]. More or less the same but with
   kebab-case keys."
@@ -1115,7 +1137,11 @@
    [:data-layer              {:optional true} [:maybe [:or :keyword :string]]]
    [:owner-email             {:optional true} [:maybe :string]]
    [:owner-user-id           {:optional true} [:maybe ::lib.schema.id/user]]
-   [:transform-target        {:optional true} [:maybe :boolean]]])
+   [:transform-target        {:optional true} [:maybe :boolean]]
+   [:required-filter-field-id {:optional true} [:maybe ::lib.schema.id/field]]
+   [:required-filter-default  {:optional true} [:maybe ::table.required-filter-default]]
+   [:required-filter-set-at   {:optional true} [:maybe [:or :string #?(:clj (lib.schema.common/instance-of-class java.time.temporal.Temporal))]]]
+   [:default-segment-id       {:optional true} [:maybe ::lib.schema.id/segment]]])
 
 (mr/def ::database
   "Malli schema for the DatabaseMetadata as returned by `GET /api/database/:id/metadata` -- what should be available to

@@ -9,10 +9,12 @@ import {
   Group,
   Icon,
   Loader,
+  Modal,
   Stack,
   type StackProps,
   Text,
   Tooltip,
+  rem,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { FieldId, Table } from "metabase-types/api";
@@ -21,6 +23,7 @@ import { FieldOrderPicker } from "../FieldOrderPicker";
 import { NameDescriptionInput } from "../NameDescriptionInput";
 import { ResponsiveButton } from "../ResponsiveButton";
 import { TableFieldList } from "../TableFieldList";
+import { TableRequiredFilterSettings } from "../TableRequiredFilterSettings";
 import { TableSortableFieldList } from "../TableSortableFieldList";
 
 import S from "./TableSection.module.css";
@@ -50,6 +53,7 @@ const TableSectionBase = ({
     isUpdatingSorting,
   } = useTableUpdateHandlers({ table });
   const [isSorting, setIsSorting] = useState(false);
+  const [isRequiredFilterOpen, setIsRequiredFilterOpen] = useState(false);
   const hasFields = Boolean(table.fields && table.fields.length > 0);
   const readOnly = !table.can_write;
   const canSort = hasFields && !readOnly;
@@ -58,9 +62,11 @@ const TableSectionBase = ({
     showButtonLabel,
     setDoneButtonWidth,
     setSortingButtonWidth,
+    setRequiredFilterButtonWidth,
     setSyncButtonWidth,
   } = useResponsiveButtons({
     canSort,
+    readOnly,
     isSorting,
     isUpdatingSorting,
   });
@@ -134,6 +140,15 @@ const TableSectionBase = ({
               >{t`Sorting`}</ResponsiveButton>
             )}
 
+            {!isSorting && !readOnly && (
+              <ResponsiveButton
+                icon="filter"
+                showLabel={showButtonLabel}
+                onClick={() => setIsRequiredFilterOpen(true)}
+                onRequestWidth={setRequiredFilterButtonWidth}
+              >{t`Required filter`}</ResponsiveButton>
+            )}
+
             {!isSorting && !table.db?.is_attached_dwh && (
               <ResponsiveButton
                 icon="gear_settings_filled"
@@ -186,6 +201,16 @@ const TableSectionBase = ({
           )}
         </Stack>
       </Stack>
+
+      <Modal
+        density="relaxed"
+        opened={isRequiredFilterOpen}
+        size={rem(512)}
+        title={t`Required filter`}
+        onClose={() => setIsRequiredFilterOpen(false)}
+      >
+        <TableRequiredFilterSettings table={table} layout="stacked" />
+      </Modal>
     </Stack>
   );
 };

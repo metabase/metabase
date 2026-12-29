@@ -4,6 +4,8 @@ data_source_set:
   unexpected: true
 description_set:
   unexpected: true
+required_filter_set:
+  unexpected: true
 table_id:
 - Fixture Database
 - PUBLIC

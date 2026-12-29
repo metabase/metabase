@@ -11,6 +11,12 @@ import { EmptyState } from "metabase/common/components/EmptyState";
 import { DetailsGroup, Header } from "metabase/detail-view/components";
 import { getEntityIcon, getHeaderColumns } from "metabase/detail-view/utils";
 import { useMetadataProviderUnfiltered } from "metabase/metadata-store";
+import {
+  DefaultFilterNote,
+  RequiredFilterEmptyState,
+  type TableQueryWithRequiredFilter,
+  withRequiredFilterDefault,
+} from "metabase/querying/required-filter";
 import { Box, Repeat, Skeleton, Stack, rem } from "metabase/ui";
 import { extractRemappedColumns } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
@@ -41,7 +47,7 @@ const ObjectDetailPreviewBase = ({
   fieldId,
   tableId,
 }: Props) => {
-  const { error, isFetching, rawSeries } = useDataSample({
+  const { error, isFetching, rawSeries, sampleQuery } = useDataSample({
     databaseId,
     field,
     fieldId,
@@ -57,6 +63,15 @@ const ObjectDetailPreviewBase = ({
 
   const headerColumns = useMemo(() => getHeaderColumns(columns), [columns]);
   const icon = getEntityIcon(field.table?.entity_type);
+
+  if (sampleQuery?.type === "needs-value") {
+    return (
+      <RequiredFilterEmptyState
+        query={sampleQuery.query}
+        violation={sampleQuery.violation}
+      />
+    );
+  }
 
   if (isFetching) {
     return (
@@ -95,6 +110,12 @@ const ObjectDetailPreviewBase = ({
           <DetailsGroup columns={columns} row={row} responsive />
         </Box>
       )}
+
+      {sampleQuery?.defaultFilterName != null && (
+        <Box pt="lg">
+          <DefaultFilterNote filterName={sampleQuery.defaultFilterName} />
+        </Box>
+      )}
     </Stack>
   );
 };
@@ -103,7 +124,7 @@ function getDataSampleQuery(
   metadataProvider: Lib.MetadataProvider,
   tableId: TableId,
   fieldId: FieldId,
-) {
+): TableQueryWithRequiredFilter | undefined {
   const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
   const field = Lib.fieldMetadata(metadataProvider, fieldId);
   if (table == null || field == null) {
@@ -111,15 +132,22 @@ function getDataSampleQuery(
   }
 
   const tableQuery = Lib.queryFromTableOrCardMetadata(metadataProvider, table);
+  const withDefault = withRequiredFilterDefault(tableQuery);
+  if (withDefault.type === "needs-value") {
+    return withDefault;
+  }
   const stageIndex = 0;
-  return Lib.filter(
-    tableQuery,
-    stageIndex,
-    Lib.defaultFilterClause({
-      operator: "not-null",
-      column: field,
-    }),
-  );
+  return {
+    ...withDefault,
+    query: Lib.filter(
+      withDefault.query,
+      stageIndex,
+      Lib.defaultFilterClause({
+        operator: "not-null",
+        column: field,
+      }),
+    ),
+  };
 }
 
 function useDataSample({ databaseId, field, fieldId, tableId }: Props) {
@@ -127,12 +155,13 @@ function useDataSample({ databaseId, field, fieldId, tableId }: Props) {
   const metadataProvider = useMetadataProviderUnfiltered(databaseId);
   const metadataProviderRef = useRef(metadataProvider);
   metadataProviderRef.current = metadataProvider;
-  const query = useMemo(
+  const sampleQuery = useMemo(
     () => getDataSampleQuery(metadataProviderRef.current, tableId, fieldId),
     // databaseId is not read above, but it selects the provider held in the ref
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [databaseId, tableId, fieldId],
   );
+  const query = sampleQuery?.type === "query" ? sampleQuery.query : undefined;
 
   const { data, ...rest } = useGetAdhocQueryQuery(
     query
@@ -148,6 +177,7 @@ function useDataSample({ databaseId, field, fieldId, tableId }: Props) {
     ...rest,
     error: rest.error ? getErrorMessage(rest.error) : undefined,
     rawSeries: undefined,
+    sampleQuery,
   };
 
   if (rest?.status === "rejected" && is403Error(rest.error)) {
@@ -160,7 +190,7 @@ function useDataSample({ databaseId, field, fieldId, tableId }: Props) {
 
   if (data?.status === "failed") {
     return {
-      ...rest,
+      ...base,
       error: getDataErrorMessage(data),
       isError: true,
       rawSeries: undefined,
@@ -183,7 +213,7 @@ function useDataSample({ databaseId, field, fieldId, tableId }: Props) {
   ];
 
   return {
-    ...rest,
+    ...base,
     error: undefined,
     rawSeries,
   };

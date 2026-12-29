@@ -7,6 +7,7 @@ import type { OmniPickerItem } from "metabase/common/components/Pickers";
 import { ResizeHandle } from "metabase/common/components/ResizeHandle";
 import { NativeQueryEditor } from "metabase/querying/components/NativeQueryEditor";
 import { Notebook } from "metabase/querying/notebook/components/Notebook";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import type { QueryModalType } from "metabase/redux/store";
 import { useSetting } from "metabase/settings";
 import { Box } from "metabase/ui";
@@ -14,6 +15,7 @@ import type * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type {
   BaseRecentCollectionItem,
+  CardId,
   NativeQuerySnippet,
 } from "metabase-types/api";
 
@@ -81,6 +83,8 @@ type QueryEditorBodyProps = {
   hidePreviewQueryButton?: boolean;
   topBarInnerContent?: ReactNode;
   availableHeight?: number;
+  requiredFilter?: RequiredFilterState;
+  editedQuestionId?: CardId;
 };
 
 export function QueryEditorBody({
@@ -120,6 +124,8 @@ export function QueryEditorBody({
   hidePreviewQueryButton,
   topBarInnerContent,
   availableHeight,
+  requiredFilter,
+  editedQuestionId,
 }: QueryEditorBodyProps) {
   const [isResizing, setIsResizing] = useState(false);
   const reportTimezone = useSetting("report-timezone-long");
@@ -239,6 +245,8 @@ export function QueryEditorBody({
           updateQuestion={setQuestion}
           runQuestionQuery={onRunQuery}
           dataPickerOptions={dataPickerOptions}
+          requiredFilter={requiredFilter}
+          editedQuestionId={editedQuestionId}
         />
         {!readOnly && !hideRunButton && isRunnable && !isResultDirty ? (
           <Box p="md" pos="absolute" right={0} bottom={0}>

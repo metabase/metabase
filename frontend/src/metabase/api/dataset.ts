@@ -1,5 +1,6 @@
 import * as Lib from "metabase-lib";
 import type {
+  CardId,
   CardQueryMetadata,
   Dataset,
   DatasetQuery,
@@ -38,6 +39,17 @@ export type MetabotChartRun = {
 interface MetabotChartRunArg {
   metabot_run?: MetabotChartRun;
 }
+
+/**
+ * The saved question that the query is an unsaved edit of. The server exempts the run from a Table's required filter
+ * when that question predates the rule.
+ */
+interface EditedQuestionArg {
+  question_id?: CardId;
+}
+
+const getEditedQuestionParams = (questionId: CardId | undefined) =>
+  questionId != null ? { "question-id": questionId } : undefined;
 
 /* eslint-disable metabase/no-literal-metabase-strings -- request header names */
 const METABOT_CONVERSATION_ID_HEADER = "X-Metabase-Metabot-Conversation-Id";
@@ -92,11 +104,13 @@ export const datasetApi = Api.injectEndpoints({
       (JsonQuery | InternalDatasetQuery) &
         RtkCacheKeyed &
         IgnorableError &
-        MetabotChartRunArg
+        MetabotChartRunArg &
+        EditedQuestionArg
     >({
-      query: ({ ignore_error, metabot_run, ...body }) => ({
+      query: ({ ignore_error, metabot_run, question_id, ...body }) => ({
         method: "POST",
         url: "/api/dataset",
+        params: getEditedQuestionParams(question_id),
         body,
         headers: metabot_run
           ? getMetabotChartRunHeaders(metabot_run)
@@ -121,11 +135,13 @@ export const datasetApi = Api.injectEndpoints({
         show_row_totals?: boolean;
         show_column_totals?: boolean;
       } & RtkCacheKeyed &
-        IgnorableError
+        IgnorableError &
+        EditedQuestionArg
     >({
-      query: ({ ignore_error, ...body }) => ({
+      query: ({ ignore_error, question_id, ...body }) => ({
         method: "POST",
         url: "/api/dataset/pivot",
+        params: getEditedQuestionParams(question_id),
         body,
         noEvent: ignore_error,
       }),

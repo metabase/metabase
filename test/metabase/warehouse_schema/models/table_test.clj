@@ -2,6 +2,7 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.models.interface :as mi]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
@@ -866,6 +867,38 @@
                 new-name  (mt/random-name)]
             (serialization/load :model/Table [(assoc extracted :name new-name :data_authority "authoritative")])
             (is (= :ingested (t2/select-one-fn :data_authority :model/Table :db_id db-id :name new-name)))))))))
+
+(deftest required-filter-set-at-serdes-import-test
+  (mt/with-temp [:model/Database {db-id :id}    {}
+                 :model/Table    {table-id :id} {:db_id db-id}
+                 :model/Field    {field-id :id} {:table_id table-id :base_type :type/DateTime}
+                 :model/Field    {other-id :id} {:table_id table-id :base_type :type/DateTime}]
+    (let [set-rule! #(t2/update! :model/Table :id table-id
+                                 {:required_filter_field_id %
+                                  :required_filter_default  (when % {:type "relative-date" :value -30 :unit "day"})
+                                  :required_filter_set_at   (when % (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0)))})
+          rule      #(t2/select-one [:model/Table :required_filter_field_id :required_filter_set_at] :id table-id)
+          _         (set-rule! field-id)
+          entity    (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))
+          stored    (rule)
+          import!   (fn [entity]
+                      (let [before (t/minus (t/offset-date-time) (t/seconds 1))]
+                        (serialization/load :model/Table [entity])
+                        before))]
+      (testing "an import that keeps the required filter field keeps the time it was set"
+        (import! entity)
+        (is (= stored (rule))))
+      (testing "an import that changes the field sets the time to the import time"
+        (set-rule! other-id)
+        (let [before (import! entity)]
+          (is (=? {:required_filter_field_id field-id :required_filter_set_at #(t/after? % before)} (rule)))))
+      (testing "an import that sets the field sets the time to the import time"
+        (set-rule! nil)
+        (let [before (import! entity)]
+          (is (=? {:required_filter_field_id field-id :required_filter_set_at #(t/after? % before)} (rule)))))
+      (testing "an import that clears the field clears the time"
+        (import! (assoc entity :required_filter_field_id nil :required_filter_default nil))
+        (is (=? {:required_filter_field_id nil :required_filter_set_at nil} (rule)))))))
 
 (deftest curation-column-defaults-test
   (testing "a new table gets consistent non-null data_layer and data_authority defaults"

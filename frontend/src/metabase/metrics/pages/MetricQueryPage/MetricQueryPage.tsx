@@ -150,6 +150,7 @@ function MetricQueryPageBody({
         <Card withBorder shadow="none" flex={1} p={0}>
           <MetricQueryEditor
             query={question.query()}
+            originalQuestion={cardQuestion}
             uiState={uiState}
             readOnly={!card.can_write}
             onChangeQuery={handleChangeQuery}

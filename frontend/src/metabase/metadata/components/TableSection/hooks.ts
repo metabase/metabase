@@ -7,21 +7,28 @@ const FIELD_ORDER_PICKER_WIDTH = 136;
 
 export const useResponsiveButtons = ({
   canSort,
+  readOnly,
   isSorting,
   isUpdatingSorting,
 }: {
   canSort: boolean;
+  readOnly: boolean;
   isSorting: boolean;
   isUpdatingSorting: boolean;
 }) => {
   const { ref: buttonsContainerRef, width: buttonsContainerWidth } =
     useElementSize();
   const [sortingButtonWidth, setSortingButtonWidth] = useState(0);
+  const [requiredFilterButtonWidth, setRequiredFilterButtonWidth] = useState(0);
   const [syncButtonWidth, setSyncButtonWidth] = useState(0);
   const [doneButtonWidth, setDoneButtonWidth] = useState(0);
   const requiredWidth = getRequiredWidth();
   const isWidthInitialized =
-    sortingButtonWidth + syncButtonWidth + doneButtonWidth > 0;
+    sortingButtonWidth +
+      requiredFilterButtonWidth +
+      syncButtonWidth +
+      doneButtonWidth >
+    0;
   const showButtonLabel = isWidthInitialized
     ? buttonsContainerWidth >= requiredWidth
     : true;
@@ -43,6 +50,10 @@ export const useResponsiveButtons = ({
       if (canSort) {
         width += sortingButtonWidth + BUTTONS_GAP;
       }
+
+      if (!readOnly) {
+        width += requiredFilterButtonWidth + BUTTONS_GAP;
+      }
     }
 
     return width;
@@ -53,6 +64,7 @@ export const useResponsiveButtons = ({
     showButtonLabel,
     setDoneButtonWidth,
     setSortingButtonWidth,
+    setRequiredFilterButtonWidth,
     setSyncButtonWidth,
   };
 };

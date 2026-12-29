@@ -35,7 +35,8 @@ export function getPkFilterValue(call: CallLog, pkFieldId: FieldId): unknown {
   return pkFilter?.[3];
 }
 
-function getFirstStageFilters(query: unknown): unknown[] {
+/** The first-stage filters of an ad-hoc query request body. */
+export function getFirstStageFilters(query: unknown): unknown[] {
   if (
     typeof query !== "object" ||
     query === null ||

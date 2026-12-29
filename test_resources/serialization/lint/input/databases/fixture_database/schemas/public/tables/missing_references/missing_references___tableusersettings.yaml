@@ -3,6 +3,7 @@ collection_id: missing_0000000000314
 data_authority: unconfigured
 data_layer: internal
 data_source: metabase-transform
+default_segment_id: missing_0000000000347
 description: text
 display_name: text
 entity_type: entity/GenericTable
@@ -11,6 +12,11 @@ is_published: false
 owner_email: text
 owner_user_id: user@example.com
 points_of_interest: text
+required_filter_field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- MISSING_348
 show_in_getting_started: false
 table_id:
 - Fixture Database

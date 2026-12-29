@@ -23,6 +23,7 @@
   card — which is what we want, given the alternative is leaking every column."
   (:require
    [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase.api.common :as api]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -127,3 +128,28 @@
   :feature :sandboxes
   [fields-by-table]
   (batch-filter-fields-by-table fields-by-table))
+
+(defenterprise sandbox-keeps-field?
+  "Whether the current user's column sandbox on the Table of `field`, a Lib column, keeps it, by the same filter as
+  [[filter-sandboxed-fields]]."
+  :feature :sandboxes
+  [{:keys [table-id] :as field}]
+  (or api/*is-superuser?*
+      (boolean (seq (filter-fields-for-table table-id [(select-keys field [:id :name])])))))
+
+(defenterprise hide-sandboxed-required-filters
+  "`tables` with the required filter set to nil on each Table whose required field the current user's column sandbox
+  hides, by the filter of [[filter-sandboxed-fields]]."
+  :feature :sandboxes
+  [tables]
+  (let [cards (when-let [table-ids (not-empty (into #{} (comp (filter :required_filter_field_id) (map :id)) tables))]
+                (find-sandbox-source-cards table-ids))]
+    (if (empty? cards)
+      tables
+      (let [fields  (sandbox.db/fields-by-id (into [] (keep #(when (cards (:id %)) (:required_filter_field_id %)))
+                                                   tables))
+            hidden? (fn [{:keys [id required_filter_field_id]}]
+                      (when-let [card (cards id)]
+                        (empty? (filter-fields-by-card card [(get fields required_filter_field_id
+                                                                  {:id required_filter_field_id})]))))]
+        (mapv #(cond-> % (hidden? %) (assoc :required_filter_field_id nil :required_filter_default nil)) tables)))))

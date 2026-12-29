@@ -16,6 +16,7 @@ import {
   isQuestionDirty,
   isQuestionRunnable,
 } from "metabase/querying/common/utils/question";
+import { getRequiredFilterState as getRequiredFilterStateForQuestion } from "metabase/querying/required-filter";
 import type {
   MetabotCardBaseline,
   QuestionHistorySnapshot,
@@ -675,9 +676,18 @@ export const getIsDirty = createSelector(
   isQuestionDirty,
 );
 
+export const getRequiredFilterState = createSelector(
+  [getQuestion, getOriginalQuestion],
+  (question, originalQuestion) =>
+    question
+      ? getRequiredFilterStateForQuestion(question, originalQuestion)
+      : undefined,
+);
+
 export const getIsRunnable = createSelector(
-  [getQuestion, getIsDirty],
-  isQuestionRunnable,
+  [getQuestion, getIsDirty, getRequiredFilterState],
+  (question, isDirty, requiredFilterState) =>
+    isQuestionRunnable(question, isDirty) && !requiredFilterState?.violation,
 );
 
 export const getResultsMetadata = createSelector(

@@ -100,7 +100,7 @@
                             "Use a numeric table ID from browse_data or a numeric card ID in source-card.")])))
       (query-guards/reject-native-query! query)
       (let [{resolved :query, :keys [notebook-warnings]}
-            (:structured-output (v2.queries/execute-representations-query query))]
+            (:structured-output (v2.queries/execute-representations-query query {:required-filter-default? true}))]
         {:query             (v2.query/strip-caller-keyset-markers (lib/prepare-for-serialization resolved))
          :prompt            prompt
          :notebook-warnings notebook-warnings}))

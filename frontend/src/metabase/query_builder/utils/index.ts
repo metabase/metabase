@@ -106,10 +106,12 @@ export function getTableUrlForPristineQuestion(
   }
 
   const card = question.card();
-  const defaultCard = buildDraftQuestion({
+  const draftQuestion = buildDraftQuestion({
     DEPRECATED_RAW_MBQL_databaseId: Lib.databaseID(query) ?? undefined,
     DEPRECATED_RAW_MBQL_tableId: sourceTableId,
-  })
+  });
+  const defaultCard = draftQuestion
+    .setQuery(Lib.applyNewQueryDefaults(draftQuestion.query()).query)
     .setDefaultDisplay()
     .card();
   const isPristine =

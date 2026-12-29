@@ -301,8 +301,9 @@
                                         mp    (lib-be/application-database-metadata-provider (:db_id table))]
                                     (automagic-dashboards.core/automagic-analysis
                                      table
-                                     {:show         :all
-                                      :query-filter [(lib/= (lib.metadata/field mp linked-field-id) model-pk)]})))
+                                     {:show           :all
+                                      :query-filter   [(lib/= (lib.metadata/field mp linked-field-id) model-pk)]
+                                      :query-defaults :required-filter})))
                                 linked-tables)
           seed-dashboard   (-> (first child-dashboards)
                                (merge
@@ -448,8 +449,9 @@
   (let [left      (->entity entity entity-id-or-query)
         right     (->entity comparison-entity comparison-entity-id-or-query)
         dashboard (automagic-dashboards.core/automagic-analysis left {:show         (coerce-show show)
-                                                                      :query-filter nil
-                                                                      :comparison?  true})]
+                                                                      :query-filter   nil
+                                                                      :query-defaults :deferred
+                                                                      :comparison?    true})]
     (automagic-dashboards.comparison/comparison-dashboard dashboard left right {})))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -478,6 +480,7 @@
         dashboard (automagic-dashboards.core/automagic-analysis left {:show               (coerce-show show)
                                                                       :dashboard-template ["table" prefix dashboard-template]
                                                                       :query-filter       nil
+                                                                      :query-defaults     :deferred
                                                                       :comparison?        true})]
     (automagic-dashboards.comparison/comparison-dashboard dashboard left right {})))
 
@@ -504,8 +507,9 @@
   (let [left      (->entity entity entity-id-or-query)
         right     (->entity comparison-entity comparison-entity-id-or-query)
         dashboard (automagic-dashboards.core/automagic-analysis left {:show         (coerce-show show)
-                                                                      :query-filter nil
-                                                                      :comparison?  true})]
+                                                                      :query-filter   nil
+                                                                      :query-defaults :deferred
+                                                                      :comparison?    true})]
     (automagic-dashboards.comparison/comparison-dashboard dashboard left right {:left {:cell-query cell-query}})))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -536,5 +540,6 @@
         right     (->entity comparison-entity comparison-entity-id-or-query)
         dashboard (automagic-dashboards.core/automagic-analysis left {:show               (coerce-show show)
                                                                       :dashboard-template ["table" prefix dashboard-template]
-                                                                      :query-filter       nil})]
+                                                                      :query-filter       nil
+                                                                      :query-defaults     :deferred})]
     (automagic-dashboards.comparison/comparison-dashboard dashboard left right {:left {:cell-query cell-query}})))

@@ -22,6 +22,7 @@ export * from "./native";
 export * from "./order_by";
 export * from "./page";
 export * from "./query";
+export * from "./required_filter";
 export * from "./segments";
 export * from "./temporal_bucket";
 export * from "./types";

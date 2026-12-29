@@ -1,6 +1,10 @@
 import cx from "classnames";
 import { useMemo } from "react";
 
+import {
+  type RequiredFilterState,
+  isLockedRequiredFilter,
+} from "metabase/querying/required-filter";
 import { Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
@@ -10,11 +14,17 @@ import { getFilterItems } from "./utils";
 
 interface FilterPanelProps {
   query: Lib.Query;
+  requiredFilter?: RequiredFilterState;
   onChange: (query: Lib.Query) => void;
   className?: string;
 }
 
-export function FilterPanel({ query, onChange, className }: FilterPanelProps) {
+export function FilterPanel({
+  query,
+  requiredFilter,
+  onChange,
+  className,
+}: FilterPanelProps) {
   const items = useMemo(() => getFilterItems(query), [query]);
 
   const handleChange = (query: Lib.Query) => {
@@ -41,6 +51,9 @@ export function FilterPanel({ query, onChange, className }: FilterPanelProps) {
           stageIndex={stageIndex}
           filter={filter}
           filterIndex={filterIndex}
+          isRemovable={
+            !isLockedRequiredFilter(requiredFilter, query, stageIndex, filter)
+          }
           onChange={handleChange}
         />
       ))}

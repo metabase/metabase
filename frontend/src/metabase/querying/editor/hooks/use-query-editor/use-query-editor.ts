@@ -1,3 +1,4 @@
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import * as Lib from "metabase-lib";
 import type { DatasetQuery } from "metabase-types/api";
 
@@ -27,6 +28,9 @@ export function useQueryEditor({
   const { question, setQuestion, setParameterValues, parameterValues } =
     useQueryQuestion(query, uiOptions, onChangeQuery);
   const { isLoading, error } = useQueryMetadata(question);
+  const editedQuestionId = getPreExistingQuestionId(
+    uiOptions?.requiredFilter?.originalQuestion,
+  );
   const {
     result,
     rawSeries,
@@ -35,7 +39,13 @@ export function useQueryEditor({
     isResultDirty,
     runQuery,
     cancelQuery,
-  } = useQueryResults(question, uiState, onChangeUiState, onRunQueryStart);
+  } = useQueryResults(
+    question,
+    uiState,
+    onChangeUiState,
+    onRunQueryStart,
+    editedQuestionId,
+  );
   const {
     selectedText,
     openModal,
@@ -54,6 +64,7 @@ export function useQueryEditor({
 
   return {
     question,
+    editedQuestionId,
     error,
     result,
     rawSeries,

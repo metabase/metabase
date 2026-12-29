@@ -1,12 +1,15 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
+import { useGetTableQuery, useGetTableQueryMetadataQuery } from "metabase/api";
 import {
   useMetadataProvider,
   useQuestionFromOptsBuilder,
 } from "metabase/metadata-store";
-import { useDispatch } from "metabase/redux";
-import { fetchTableMetadata } from "metabase/redux/tables";
+import {
+  getRequiredFilterState,
+  withRequiredFilterDefault,
+} from "metabase/querying/required-filter";
 import type { Location } from "metabase/router";
 import { useNavigate } from "metabase/router";
 import { b64url_to_utf8, utf8_to_b64url } from "metabase/utils/encoding";
@@ -26,7 +29,6 @@ export const useAdHocTableQuery = ({
   location,
 }: UseAdHocTableQueryProps) => {
   const buildQuestion = useQuestionFromOptsBuilder();
-  const dispatch = useDispatch();
   const navigate = useNavigate();
 
   const queryParam = useMemo(() => {
@@ -40,23 +42,38 @@ export const useAdHocTableQuery = ({
     [metadataProvider, tableId],
   );
 
-  useEffect(() => {
-    dispatch(fetchTableMetadata({ id: tableId }));
-  }, [dispatch, tableId]);
+  // Lib finds the rule only once the required field is loaded, so a Table with a rule waits for its fields.
+  const { data: tableInfo, isLoading: isTableLoading } = useGetTableQuery({
+    id: tableId,
+  });
+  const { isLoading: isTableMetadataLoading } = useGetTableQueryMetadataQuery({
+    id: tableId,
+  });
+  const isLoading =
+    isTableLoading ||
+    (tableInfo?.required_filter_field_id != null && isTableMetadataLoading);
 
   const tableQuestion = useMemo(() => {
+    if (isLoading) {
+      return;
+    }
+
     if (queryParam != null) {
       const query = Lib.fromJsQuery(metadataProvider, queryParam);
       if (Lib.primarySourceTableId(query) === tableId) {
-        return buildQuestion({ dataset_query: Lib.toJsQuery(query) });
+        // A query from the URL that already filters on the required field gets no default.
+        const { query: tableQuery } = withRequiredFilterDefault(query);
+        return buildQuestion({ dataset_query: Lib.toJsQuery(tableQuery) });
       }
     }
 
     if (table != null) {
-      const query = Lib.queryFromTableOrCardMetadata(metadataProvider, table);
+      const { query } = withRequiredFilterDefault(
+        Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+      );
       return buildQuestion({ dataset_query: Lib.toJsQuery(query) });
     }
-  }, [tableId, table, queryParam, buildQuestion, metadataProvider]);
+  }, [isLoading, tableId, table, queryParam, buildQuestion, metadataProvider]);
 
   const handleTableQuestionChange = useCallback(
     (newQuestion: Question) => {
@@ -76,15 +93,24 @@ export const useAdHocTableQuery = ({
     [navigate],
   );
 
+  const requiredFilter = useMemo(
+    () =>
+      tableQuestion ? getRequiredFilterState(tableQuestion, null) : undefined,
+    [tableQuestion],
+  );
+
   const tableQuery = useMemo(() => {
-    if (tableQuestion) {
+    // A query with no required filter is not sent: its Table's rule has no default value.
+    if (tableQuestion && !requiredFilter?.violation) {
       return Lib.toJsQuery(tableQuestion.query());
     }
-  }, [tableQuestion]);
+  }, [tableQuestion, requiredFilter]);
 
   return {
+    isLoading,
     tableQuestion,
     tableQuery,
+    requiredFilter,
     handleTableQuestionChange,
   };
 };

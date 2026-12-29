@@ -5,7 +5,7 @@ import { useLazyGetAdhocQueryQuery } from "metabase/api";
 import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
 import { normalizeParameters } from "metabase-lib/v1/parameters/utils/parameter-values";
-import type { Dataset, DatasetQuery } from "metabase-types/api";
+import type { CardId, Dataset, DatasetQuery } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 import type { QueryEditorUiState, SelectionRange } from "../../types";
@@ -16,6 +16,7 @@ export function useQueryResults(
   uiState: QueryEditorUiState,
   onChangeUiState: (newUiState: QueryEditorUiState) => void,
   onRunQueryStart?: (query: DatasetQuery) => boolean | void,
+  editedQuestionId?: CardId,
 ) {
   const { lastRunResult, lastRunQuery } = uiState;
   const [runAdhocQuery, { isFetching: isRunning = false }] =
@@ -63,6 +64,7 @@ export function useQueryResults(
     const action = runAdhocQuery({
       ...lastRunQuery,
       parameters: normalizeParameters(runQuestion.parameters()),
+      question_id: editedQuestionId,
     });
     abortRef.current = action.abort;
     const { data, error } = await action;

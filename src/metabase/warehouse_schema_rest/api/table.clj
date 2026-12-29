@@ -2,6 +2,8 @@
   "/api/table endpoints."
   (:require
    [clojure.java.io :as io]
+   [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -14,6 +16,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -102,7 +105,7 @@
        [:can-query {:optional true} [:maybe ms/BooleanValue]]
        [:include-editable-data-model {:optional true} [:maybe ms/BooleanValue]]
        [:include-transform-targets {:optional true} [:maybe ms/BooleanValue]]]]
-  (let [hydrations (cond-> [:db :collection]
+  (let [hydrations (cond-> [:db :collection :default_segment_id]
                      (premium-features/any-transforms-enabled?) (conj :transform))]
     (as-> (warehouse-schema-rest.db/matching-tables
            {:term                       term
@@ -137,7 +140,7 @@
   (let [api-perm-check-fn (if include_editable_data_model
                             schema.table/check-data-model-perms
                             api/read-check)
-        hydrations        (cond-> [:db :pk_field :collection]
+        hydrations        (cond-> [:db :pk_field :collection :default_segment_id]
                             (premium-features/any-transforms-enabled?) (conj :transform))]
     (as-> (api/check-404 (warehouse-schema-rest.db/table id)) table
       (api-perm-check-fn table)
@@ -183,13 +186,24 @@
         db-id (:db_id table)]
     (api/query-check table)
     (qp.store/with-metadata-provider db-id
-      (let [mp       (qp.store/metadata-provider)
-            query    (-> (lib/query mp (lib.metadata/table mp table-id))
-                         (update-in [:middleware :js-int-to-string?] (fnil identity true))
-                         qp/userland-query-with-default-constraints
-                         (update :info merge {:executed-by api/*current-user-id*
-                                              :context     :table-grid
-                                              :card-id     nil}))]
+      (let [mp        (qp.store/metadata-provider)
+            new-query (lib/query mp (lib.metadata/table mp table-id))
+            violation (lib/required-filter-violation new-query)
+            ;; the default filter would show a field that the user's column sandbox hides
+            hidden?   (some-> violation :field perms/sandbox-keeps-field? not)
+            {query       :query
+             needs-value :needs-value} (if hidden?
+                                         {:needs-value violation}
+                                         (lib/apply-new-query-defaults new-query))
+            _         (when needs-value
+                        (analytics/inc! :metabase-required-filter/rejections {:source "table-data"})
+                        (throw (lib/required-filter-violation-error needs-value (not hidden?))))
+            query     (-> query
+                          (update-in [:middleware :js-int-to-string?] (fnil identity true))
+                          qp/userland-query-with-default-constraints
+                          (update :info merge {:executed-by api/*current-user-id*
+                                               :context     :table-grid
+                                               :card-id     nil}))]
         (events/publish-event! :event/table-read {:object  table
                                                   :user-id api/*current-user-id*})
         (span/with-span!
@@ -220,9 +234,15 @@
    [:owner_user_id           {:optional true} [:maybe :int]]
    [:collection_id           {:optional true} [:maybe ms/PositiveInt]]])
 
+(def ^:private required-filter-entries
+  "The required filter and default segment of a Table, as optional `:map` entries, which the bulk update leaves out."
+  [[:required_filter_field_id {:optional true} [:maybe ms/PositiveInt]]
+   [:required_filter_default  {:optional true} [:maybe ::lib.schema.metadata/table.required-filter-default]]
+   [:default_segment_id       {:optional true} [:maybe ms/PositiveInt]]])
+
 (def ^:private TableUpdateBodySingle
   "Body of `PUT /api/table/:id`."
-  (into [:map {:closed true}] table-update-entries))
+  (into [:map {:closed true}] (concat table-update-entries required-filter-entries)))
 
 (def ^:private TableUpdateBodyBulk
   "Body of the deprecated `PUT /api/table/`."
@@ -230,18 +250,41 @@
          [:ids [:sequential ms/PositiveInt]]]
         table-update-entries))
 
+(defn- with-required-filter
+  "`changes` with all three required filter columns, which a settings row records together, from the request `body`
+  and the stored `table`, or without them when they equal what `table` holds. Clearing the field clears the default
+  and the time; the time moves only when the field changes."
+  [changes body {stored-field :required_filter_field_id
+                 stored-default :required_filter_default
+                 stored-set-at :required_filter_set_at}]
+  (let [field-id (get body :required_filter_field_id stored-field)
+        columns  (if (nil? field-id)
+                   {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                   {:required_filter_field_id field-id
+                    :required_filter_default  (get body :required_filter_default (when stored-field stored-default))
+                    :required_filter_set_at   (if (= field-id stored-field) stored-set-at (t/offset-date-time))})]
+    (if (= columns {:required_filter_field_id stored-field
+                    :required_filter_default  stored-default
+                    :required_filter_set_at   stored-set-at})
+      (apply dissoc changes (keys columns))
+      (merge changes columns))))
+
 (mu/defn ^:private update-existing-tables!
   "Takes the existing tables and the changes, updates them all in the database with one write of their user settings,
-  and returns them as the database holds them, read once, hydrating the Fields of those whose field order changed."
+  and returns them as the database holds them, read once, hydrating the Fields of those whose field order changed.
+  Only the body of one Table sets its required filter."
   [existing-tables :- [:sequential :metabase.warehouse-schema.schema/table]
    body            :- [:or TableUpdateBodySingle TableUpdateBodyBulk]]
   (when-let [changes (-> body
                          (u/select-keys-when
                           :non-nil [:display_name :show_in_getting_started :entity_type :field_order :collection_id]
                           :present [:description :caveats :points_of_interest
-                                    :data_layer :data_authority :data_source :owner_email :owner_user_id])
+                                    :data_layer :data_authority :data_source :owner_email :owner_user_id
+                                    :required_filter_field_id :required_filter_default :default_segment_id])
                          (u/update-some :data_layer keyword)
                          (u/update-some :data_source keyword)
+                         (cond-> (some #(contains? body %) [:required_filter_field_id :required_filter_default])
+                           (with-required-filter body (first existing-tables)))
                          not-empty)]
     (schema.table-user-settings/upsert-table-user-settings-for-tables! (into #{} (map :id) existing-tables) changes))
   (let [updated-by-id (u/index-by :id (warehouse-schema-rest.db/tables-by-ids (mapv :id existing-tables)))
@@ -262,6 +305,42 @@
                    (tru "Tables can only be published to Semantic layer/Data collections."))
     (api/check-403 (every? mi/can-query? (t2/hydrate tables :can_query)))))
 
+(defn- check-required-filter
+  "Throws a 400 unless the required filter and default segment that `body` sets on `table` satisfy these rules:
+
+  - the required field is a Field of the Table, active, and neither sensitive nor retired
+  - a default value has a required field, and that field has a date or datetime effective type
+  - the default segment is a Segment of the Table, and not archived"
+  [{table-id :id :as table} body]
+  (when (or (contains? body :required_filter_field_id) (contains? body :required_filter_default))
+    (let [field-id (get body :required_filter_field_id (:required_filter_field_id table))
+          field    (when field-id (warehouse-schema-rest.db/field field-id))
+          ;; a Table whose required field is gone has no default
+          stored   (when (:required_filter_field_id table) (:required_filter_default table))
+          default  (if (and (contains? body :required_filter_field_id) (nil? field-id))
+                     (:required_filter_default body)
+                     (get body :required_filter_default stored))]
+      (when (some? (:required_filter_field_id body))
+        (api/check-400 (= table-id (:table_id field))
+                       (tru "The required filter field must be a field of this table."))
+        (api/check-400 (:active field)
+                       (tru "The required filter field must be active."))
+        (api/check-400 (not= :sensitive (keyword (:visibility_type field)))
+                       (tru "The required filter field must not be sensitive."))
+        (api/check-400 (not= :retired (keyword (:visibility_type field)))
+                       (tru "The required filter field must not be retired.")))
+      (when (some? default)
+        (api/check-400 field
+                       (tru "A default value needs a required filter field."))
+        (api/check-400 (isa? (:effective_type field) :type/HasDate)
+                       (tru "A relative date default needs a required filter field of a date or datetime type.")))))
+  (when-let [segment-id (:default_segment_id body)]
+    (let [segment (warehouse-schema-rest.db/segment segment-id)]
+      (api/check-400 (= table-id (:table_id segment))
+                     (tru "The default segment must be a segment of this table."))
+      (api/check-400 (not (:archived segment))
+                     (tru "The default segment must not be archived.")))))
+
 (defn- update-tables!
   [ids {:keys [collection_id data_layer] :as body}]
   (let [existing-tables (warehouse-schema-rest.db/tables-by-ids ids)]
@@ -269,7 +348,9 @@
     (run! api/write-check (t2/hydrate existing-tables :can_write))
     (when collection_id
       (check-can-publish-tables-to-collection! existing-tables collection_id))
-    (let [updated-tables (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
+    (run! #(check-required-filter % body) existing-tables)
+    (let [updated-tables (t2/hydrate (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
+                                     :default_segment_id)
           newly-unhidden (when (and (contains? body :data_layer) (not= :hidden (keyword data_layer)))
                            (into [] (filter #(= :hidden (:data_layer %))) existing-tables))]
       (sync/sync-tables-in-background! newly-unhidden)

@@ -16,10 +16,12 @@ import {
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { getMetabotVisible } from "metabase/metabot/state";
 import { NativeQueryEditor } from "metabase/querying/components/NativeQueryEditor";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { useSelector } from "metabase/redux";
 import { Box } from "metabase/ui";
 import { isReducedMotionPreferred } from "metabase/utils/dom";
 import * as Lib from "metabase-lib";
+import type { CardId } from "metabase-types/api";
 
 import { DatasetNotebook } from "./DatasetNotebook";
 import S from "./DatasetQueryEditor.module.css";
@@ -45,6 +47,8 @@ type DatasetQueryEditorProps = ComponentProps<typeof NativeQueryEditor> & {
   // the container has been laid out (e.g. on first render and in jsdom).
   availableHeight?: number;
   onResizeStop: ResizableBoxProps["onResizeStop"];
+  requiredFilter?: RequiredFilterState;
+  editedQuestionId?: CardId;
 };
 
 type DatasetNativeQueryEditorProps = Omit<DatasetQueryEditorProps, "height"> & {
@@ -102,6 +106,8 @@ function DatasetQueryEditorInner({
   isActive,
   height,
   onSetDatabaseId,
+  requiredFilter,
+  editedQuestionId,
   ...props
 }: DatasetQueryEditorProps) {
   const { isNative } = Lib.queryDisplayInfo(question.query());
@@ -160,6 +166,8 @@ function DatasetQueryEditorInner({
         <DatasetNotebook
           {...props}
           question={question}
+          requiredFilter={requiredFilter}
+          editedQuestionId={editedQuestionId}
           isResizing={isResizing}
           resizableBoxProps={resizableBoxProps}
         />

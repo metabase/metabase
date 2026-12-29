@@ -45,6 +45,8 @@ export type ClauseStepProps<T> = {
   hasAddButton?: boolean;
   isAddButtonDisabled?: boolean;
   hasRemoveButton?: boolean;
+  isItemRemovable?: (item: T, index: number) => boolean;
+  leadingContent?: ReactNode;
   renderName: (item: T, index: number) => JSX.Element | string;
   renderPopover: (opts: RenderPopoverOpts<T>) => JSX.Element | null;
   onRemove: (item: T, index: number) => void;
@@ -61,6 +63,8 @@ export const ClauseStep = <T,>({
   hasAddButton = !readOnly,
   isAddButtonDisabled = false,
   hasRemoveButton = !readOnly,
+  isItemRemovable,
+  leadingContent,
   renderName,
   renderPopover,
   onRemove,
@@ -81,7 +85,7 @@ export const ClauseStep = <T,>({
         hasPopover={hasPopover}
       >
         {renderName(item, index)}
-        {hasRemoveButton && (
+        {hasRemoveButton && (isItemRemovable?.(item, index) ?? true) && (
           <Icon
             className={S.closeIcon}
             name="close"
@@ -106,6 +110,7 @@ export const ClauseStep = <T,>({
 
   return (
     <NotebookCell color={color} data-testid={props["data-testid"]}>
+      {leadingContent}
       <ClauseStepDndContext items={items} onReorder={onReorder}>
         {items.map((item, index) => (
           <ClausePopover

@@ -68,6 +68,12 @@ This will help avoid errors due to unexpected data types or formats.
 
 ### Description
 {{table_description|safe}}
+{% if table_new_query_rule %}
+
+### Rules for new queries
+
+{{table_new_query_rule|safe}}
+{% endif %}
 {% if table_fields_xml %}
 
 ### Fields

@@ -8,6 +8,7 @@ import { Route } from "metabase/router";
 import type { FieldId, Table } from "metabase-types/api";
 import { createMockDatabase, createMockTable } from "metabase-types/api/mocks";
 import {
+  createOrdersCreatedAtField,
   createOrdersQuantityField,
   createOrdersTable,
 } from "metabase-types/api/mocks/presets";
@@ -76,6 +77,33 @@ describe("TableSection", () => {
     expect(screen.queryByText("Sync options")).not.toBeInTheDocument();
   });
 
+  it("opens the required filter settings in a modal", async () => {
+    const createdAt = createOrdersCreatedAtField();
+    setup({
+      table: createOrdersTable({
+        fields: [createdAt],
+        required_filter_field_id: createdAt.id,
+      }),
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Required filter/ }),
+    );
+
+    const modal = await screen.findByRole("dialog", {
+      name: "Required filter",
+    });
+    expect(
+      within(modal).getByRole("combobox", { name: "Required field" }),
+    ).toBeInTheDocument();
+    expect(
+      within(modal).getByRole("button", { name: "Default value" }),
+    ).toBeInTheDocument();
+    expect(
+      within(modal).getByRole("combobox", { name: "Default segment" }),
+    ).toBeInTheDocument();
+  });
+
   describe("error handling", () => {
     it("shows an error toast when updating the table name fails", async () => {
       setup({ table: ORDERS_TABLE });
@@ -131,6 +159,9 @@ describe("TableSection", () => {
       expect(screen.getByLabelText("Go to this table")).toBeInTheDocument();
       expect(
         screen.queryByRole("button", { name: /Sorting/ }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Required filter/ }),
       ).not.toBeInTheDocument();
       expect(
         screen.getByPlaceholderText("Give this field a name"),

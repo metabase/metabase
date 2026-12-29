@@ -115,6 +115,7 @@
 
 (defn- table-details [table]
   (-> (merge (mt/obj->json->obj (mt/object-defaults :model/Table))
+             {:default_segment_id nil}
              (select-keys table [:active :created_at :db_id :description :display_name :entity_type
                                  :id :name :rows :schema :updated_at :initial_sync_status
                                  :is_writable]))
@@ -1290,6 +1291,7 @@
                                     (mt/obj->json->obj (mt/object-defaults :model/Table))
                                     (t2/select-one [:model/Table :created_at :updated_at :is_writable] :id (mt/id :categories))
                                     {:schema              "PUBLIC"
+                                     :default_segment_id  nil
                                      :name                "CATEGORIES"
                                      :display_name        "Categories"
                                      :entity_type         "entity/GenericTable"
@@ -1424,6 +1426,28 @@
             (is (contains? (venues-field-names (metadata :crowberto :include_sensitive_fields true)) "PRICE")))
           (testing "does not include sensitive fields for other users"
             (is (not (contains? (venues-field-names (metadata :rasta :include_sensitive_fields true)) "PRICE")))))))))
+
+(deftest database-endpoints-return-default-segment-id-test
+  (mt/with-temp [:model/Table   {table-id :id}   {:db_id (mt/id) :schema "PUBLIC" :name "DEFAULT_SEGMENT_TABLE"}
+                 :model/Segment {segment-id :id} {:definition (let [mp (lib-be/application-database-metadata-provider (mt/id))]
+                                                                (-> (lib/query mp (lib.metadata/table mp table-id))
+                                                                    (lib/filter (lib/= 1 1))))}]
+    (mt/user-http-request :crowberto :put 200 (str "table/" table-id) {:default_segment_id segment-id})
+    (let [table-of (fn [tables] (m/find-first #(= table-id (:id %)) tables))]
+      (testing "GET /api/database/:id/metadata"
+        (is (=? {:default_segment_id segment-id}
+                (table-of (:tables (mt/user-http-request :crowberto :get 200 (format "database/%d/metadata" (mt/id))))))))
+      (testing "GET /api/database/:id?include=tables"
+        (is (=? {:default_segment_id segment-id}
+                (table-of (:tables (mt/user-http-request :crowberto :get 200 (format "database/%d" (mt/id))
+                                                         :include "tables"))))))
+      (testing "GET /api/database?include=tables"
+        (is (=? {:default_segment_id segment-id}
+                (table-of (mapcat :tables (:data (mt/user-http-request :crowberto :get 200 "database"
+                                                                       :include "tables")))))))
+      (testing "GET /api/database/:id/schema/:schema"
+        (is (=? {:default_segment_id segment-id}
+                (table-of (mt/user-http-request :crowberto :get 200 (format "database/%d/schema/PUBLIC" (mt/id))))))))))
 
 (deftest fetch-database-metadata-remove-inactive-test
   (mt/with-temp [:model/Database {db-id :id} {}

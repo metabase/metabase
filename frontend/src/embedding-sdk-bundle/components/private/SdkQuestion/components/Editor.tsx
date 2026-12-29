@@ -8,6 +8,10 @@ import {
   isQuestionRunnable,
 } from "metabase/querying/common/utils/question";
 import { Notebook as QBNotebook } from "metabase/querying/notebook/components/Notebook";
+import {
+  getPreExistingQuestionId,
+  getRequiredFilterState,
+} from "metabase/querying/required-filter";
 import { useSelector } from "metabase/redux";
 import { getSetting } from "metabase/settings";
 import { ScrollArea } from "metabase/ui";
@@ -57,9 +61,14 @@ export const Editor = ({
     return isQuestionDirty(question, originalQuestion);
   }, [question, originalQuestion]);
 
+  const requiredFilter = useMemo(
+    () => question && getRequiredFilterState(question, originalQuestion),
+    [question, originalQuestion],
+  );
+
   const isRunnable = useMemo(() => {
-    return isQuestionRunnable(question, isDirty);
-  }, [question, isDirty]);
+    return isQuestionRunnable(question, isDirty) && !requiredFilter?.violation;
+  }, [question, isDirty, requiredFilter]);
 
   const reportTimezone = useSelector((state) =>
     getSetting(state, "report-timezone-long"),
@@ -101,6 +110,8 @@ export const Editor = ({
         }}
         setQueryBuilderMode={() => {}}
         hasVisualizeButton={hasVisualizeButton}
+        requiredFilter={requiredFilter}
+        editedQuestionId={getPreExistingQuestionId(originalQuestion)}
       />
     </ScrollArea>
   );

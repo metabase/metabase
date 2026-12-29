@@ -7,6 +7,7 @@ import {
   selectQuestionFromOptsBuilder,
 } from "metabase/metadata-store";
 import { Notebook } from "metabase/querying/notebook/components/Notebook";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
 import { getSetting } from "metabase/settings";
@@ -37,9 +38,16 @@ export const CreateStructuredQuestionModal = ({
     getSetting(state, "report-timezone-long"),
   );
 
-  const canSave = useMemo(
-    () => Lib.canSave(modifiedQuestion.query(), modifiedQuestion.type()),
+  const requiredFilter = useMemo(
+    () => getRequiredFilterState(modifiedQuestion, null),
     [modifiedQuestion],
+  );
+
+  const canSave = useMemo(
+    () =>
+      Lib.canSave(modifiedQuestion.query(), modifiedQuestion.type()) &&
+      !requiredFilter.violation,
+    [modifiedQuestion, requiredFilter],
   );
 
   const handleUpdateQuestion = async (newQuestion: Question) => {
@@ -126,6 +134,7 @@ export const CreateStructuredQuestionModal = ({
           reportTimezone={reportTimezone}
           hasVisualizeButton={false}
           updateQuestion={handleUpdateQuestion}
+          requiredFilter={requiredFilter}
         />
       </Box>
       <Modal.Footer>

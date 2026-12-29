@@ -44,6 +44,8 @@ export type QueryVisualizationProps = VisualizationPassThroughProps & {
   hideLegend?: boolean;
   noResultsAction?: ReactNode;
   errorAction?: ReactNode;
+  /** Replaces the text that shows before the first run. */
+  emptyStateMessage?: string;
 
   // query-builder-specific props injected by callers via `useVisualizationResultQBProps`
   isRawTable?: boolean;

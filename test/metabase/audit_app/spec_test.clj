@@ -100,7 +100,7 @@
     :pulse-create
     :segment-create :segment-delete :segment-update
     :subscription-create :subscription-update
-    :table-publish :table-unpublish
+    :table-filter-settings-update :table-publish :table-unpublish
     :transform-create :transform-delete :update-transform
     :user-deactivated :user-reactivated :user-update})
 

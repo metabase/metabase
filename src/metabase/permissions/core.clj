@@ -70,6 +70,7 @@
   permission-implications
   permissions-for-user
   enforced-sandboxes-for-groups
+  sandbox-keeps-field?
   sandboxes-for-user
   with-sandboxes-for-user
   some-table-in-database-permissions-for-user
