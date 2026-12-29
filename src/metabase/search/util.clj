@@ -161,15 +161,18 @@
   (str/replace expression #"(\S+)(?=\s*$)" "$1:*"))
 
 (defn search-clauses
-  "Split a search query into OR clauses of required words and quoted phrases, discarding unquoted AND."
+  "Split a search query into OR clauses of required words and quoted phrases, treating a lone AND or OR as a word."
   [input]
-  (->> (split-preserving-quotes (or input ""))
-       (remove str/blank?)
-       (partition-by #{"or"})
-       (remove #(= (first %) "or"))
-       (map #(remove #{"and" "\""} %))
-       (remove empty?)
-       (mapv vec)))
+  (let [terms (remove str/blank? (split-preserving-quotes (or input "")))]
+    ;; A lone operator can be the beginning of a name, as in "or" for "orders".
+    (if (and (not (next terms)) (#{"and" "or"} (first terms)))
+      [[(first terms)]]
+      (->> terms
+           (partition-by #{"or"})
+           (remove #(= (first %) "or"))
+           (map #(remove #{"and" "\""} %))
+           (remove empty?)
+           (mapv vec)))))
 
 (defn to-tsquery-expr
   "Given the user input, construct a query in the Postgres tsvector query language."

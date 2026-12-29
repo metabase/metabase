@@ -50,6 +50,14 @@
                                   :models        #{"card"}}
                            id->label)))))))
 
+(deftest lone-prefix-test
+  (let [docs {:orders {:name "Orders"} :theaters {:name "Theaters"}}]
+    (check-appdb-query! "simple" docs "or" #{:orders})
+    (when (= :postgres (mdb/db-type))
+      (check-appdb-query! "english" docs "or" #{:orders})
+      (check-appdb-query! "english" docs "the" #{:theaters})
+      (check-appdb-query! "english" docs "the orders" #{:orders}))))
+
 (def ^:private in-place-divergences
   "In-place results that differ from the PostgreSQL reference, keyed by app database type and scenario ID."
   ;; MySQL/MariaDB collations ignore accents, broadening the matches in these scenarios.

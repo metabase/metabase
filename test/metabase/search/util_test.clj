@@ -38,6 +38,10 @@
 (def search-expr #'search.util/to-tsquery-expr)
 
 (deftest to-tsquery-expr-test
+  (testing "A lone operator is a prefix, but operators between terms still separate clauses"
+    (is (= "'or':*" (search-expr " OR ")))
+    (is (= "'and':*" (search-expr "and")))
+    (is (= "'orders' | 'returns':*" (search-expr "orders OR returns"))))
   (is (= "'a' & 'b' & 'c':*"
          (search-expr "a b c")))
   (is (= "'a' & 'b' & 'c':*"
