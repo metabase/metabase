@@ -19,7 +19,7 @@
 (def ^:private features #{:sso-saml})
 
 (defn- save-on-another-thread!
-  "Saves `settings` on a thread that inherits nothing, so neither a transaction nor a grouped read of this one."
+  "Save on a thread outside the caller's transaction and grouped read."
   [settings]
   (let [result (promise)]
     (.start (Thread. #(deliver result (try
@@ -47,19 +47,23 @@
   (mt/with-premium-features features
     (doseq [read-keystore [#'providers.saml/sp-cert-keystore-details #'integrations.saml/sp-cert-keystore-details]]
       (testing read-keystore
-        (mt/discard-setting-changes [saml-keystore-path saml-keystore-password saml-keystore-alias]
-          (is (= {:filename "old" :password "old" :alias "old"}
-                 (with-save-before ee.sso.settings/saml-keystore-password
-                   {:saml-keystore-path "old" :saml-keystore-password "old" :saml-keystore-alias "old"}
-                   {:saml-keystore-path "new" :saml-keystore-password "new" :saml-keystore-alias "new"}
-                   (read-keystore)))))))))
+        (mt/with-temp-env-var-value! [mb-saml-keystore-path nil mb-saml-keystore-password nil mb-saml-keystore-alias nil]
+          (mt/with-temporary-raw-setting-values [saml-keystore-path "old"
+                                                 saml-keystore-password "old"
+                                                 saml-keystore-alias "old"]
+            (is (= {:filename "old" :password "old" :alias "old"}
+                   (with-save-before ee.sso.settings/saml-keystore-password
+                     {:saml-keystore-path "old" :saml-keystore-password "old" :saml-keystore-alias "old"}
+                     {:saml-keystore-path "new" :saml-keystore-password "new" :saml-keystore-alias "new"}
+                     (read-keystore))))))))))
 
 (deftest slack-connect-test
   ;; The public getter masks the secret. Restore the original rows without passing through it.
-  (mt/with-temporary-raw-setting-values [slack-connect-client-id "old"
-                                         slack-connect-client-secret "old"]
-    (is (=? {:client-id "old" :client-secret "old"}
-            (with-save-before sso.settings/unobfuscated-slack-connect-client-secret
-              {:slack-connect-client-id "old" :slack-connect-client-secret "old"}
-              {:slack-connect-client-id "new" :slack-connect-client-secret "new"}
-              (#'slack-connect/build-slack-oidc-config {}))))))
+  (mt/with-temp-env-var-value! [mb-slack-connect-client-id nil mb-slack-connect-client-secret nil]
+    (mt/with-temporary-raw-setting-values [slack-connect-client-id "old"
+                                           slack-connect-client-secret "old"]
+      (is (=? {:client-id "old" :client-secret "old"}
+              (with-save-before sso.settings/unobfuscated-slack-connect-client-secret
+                {:slack-connect-client-id "old" :slack-connect-client-secret "old"}
+                {:slack-connect-client-id "new" :slack-connect-client-secret "new"}
+                (#'slack-connect/build-slack-oidc-config {})))))))
