@@ -55,17 +55,23 @@
     (and (string? op)
          (map? options)
          (case op
-           ;; The argument of a field is its path, not a clause. A map at the end counts as misplaced options, which the
-           ;; query builder accepts.
-           "field"        (= 1 (count (remove map? args)))
+           ;; A field names a column, holds another field, or holds a path of at least 4 items, such as
+           ;; `["DB", "SCHEMA", "TABLE", "COLUMN"]`. Any value can follow, since the query builder ignores it.
+           "field"        (let [[target] (remove map? args)]
+                            (if (sequential? target)
+                              (or (<= 4 (count target)) (clause? target))
+                              (some? target)))
            ("asc" "desc") (and (= 1 (count (remove map? args)))
                                (every? clause? (filter sequential? args)))
            (every? clause? (filter sequential? args))))))
 
 (defn- possible-query?
   "Whether `arguments` hold a notebook `query` whose stages list only clauses.
-  Each check must be one that every query that the query builder accepts passes. A stricter check could drop the query
-  that the model meant, and leave a wrong one as the only one."
+
+  Use this only to choose between the places for a missing `]`. The query builder also accepts queries that this
+  rejects, such as one with the filter `[\"=\", field, 1]`, which has no options. Such a filter
+  stays wrong wherever the `]` goes, so every place is rejected. But a `}` at another place can move all the `filters`
+  into `expressions`, which this does not check."
   [arguments]
   (let [stages (when (map? arguments)
                  (get-in arguments [:query :stages]))]
@@ -90,15 +96,23 @@
   `\"filters\": [[\"or\", {}, a, b, c]}`, the `]` can go after `a`, `b` or `c`, and each is another filter, so the
   result is nil.
 
+  A missing `}` is added only when a single place for it gives valid JSON. In
+  `{\"expressions\": {\"x\": a, \"filters\": [b]]`, it can go before `, \"filters\"` or after `[b]`, so the
+  result is nil.
+
   A missing bracket is found only when a closing bracket of the other type follows it. So
   `{\"query\": {\"stages\": []}` gives nil, since a reply that was cut off looks the same."
   [s]
-  (let [text-by-value (into {}
-                            (keep (fn [[index bracket]]
-                                    (let [text      (str (subs s 0 index) bracket (subs s index))
-                                          arguments (decoded text)]
-                                      (when (possible-query? arguments)
-                                        [arguments text]))))
-                            (missing-bracket-places s))]
-    (when (= 1 (count text-by-value))
-      (val (first text-by-value)))))
+  (let [places         (missing-bracket-places s)
+        text-by-value  (into {}
+                             (keep (fn [[index bracket]]
+                                     (let [text (str (subs s 0 index) bracket (subs s index))]
+                                       (when-let [arguments (decoded text)]
+                                         [arguments text]))))
+                             places)
+        possible       (filter possible-query? (keys text-by-value))
+        ;; Only one bracket is missing, so it is the same one at every place.
+        missing-brace? (= \} (peek (first places)))]
+    (when (and (= 1 (count possible))
+               (or (not missing-brace?) (= 1 (count text-by-value))))
+      (text-by-value (first possible)))))

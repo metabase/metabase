@@ -33,8 +33,15 @@
       (call-text (str "\"order-by\": [[\"asc\", {}, " field-a "]^], \"limit\": 5"))
       ;; the `]` of a clause in the list
       (call-text (str "\"order-by\": [[\"desc\", {}, " field-a "^], [\"asc\", {}, " field-b "]]"))
+      ;; a field given by a nested field or by a column name
+      (call-text "\"order-by\": [[\"asc\", {}, [\"field\", {\"temporal-unit\": \"month\"}, [\"field\", {}, \"A\"]]]^]")
       ;; the `}` of the stage
-      (str "{\"query\": {\"stages\": [{\"filters\": [" filter-a "]^}]}, \"chart\": {\"title\": \"T\"}}")))
+      (str "{\"query\": {\"stages\": [{\"filters\": [" filter-a "]^}]}, \"chart\": {\"title\": \"T\"}}")
+      ;; also when an object in the stage is closed
+      (str "{\"query\": {\"stages\": [{\"expressions\": {\"x\": [\"+\", {}, " field-a ", 1]}, "
+           "\"filters\": [" filter-a "]^}]}}")
+      ;; the `}` of a join
+      (call-text (str "\"joins\": [{\"alias\": \"J\", \"conditions\": [[\"=\", {}, " field-a ", " field-b "]]^}]"))))
   (testing "brackets and quotes inside strings do not count"
     (let [[text repaired] (without-bracket-at (call-text "\"filters\": [[\"=\", {}, [\"field\", {}, \"]}\\\"[\"], \"[\"]^]"))]
       (is (= repaired (json-repair/add-missing-bracket text))))))
@@ -54,6 +61,25 @@
     (is (nil? (json-repair/add-missing-bracket
                (call-text (str "\"filters\": [[\"=\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], {\"temporal-unit\": \"day\"}], "
                                field-b "]")))))))
+
+(deftest ^:parallel add-missing-bracket-refuses-ambiguous-closing-brace-test
+  (testing "without the `}` of `expressions`, the filters can also be in `expressions`, where the builder drops them"
+    ;; The query builder accepts each of these filters.
+    (are [filter-clause] (nil? (json-repair/add-missing-bracket
+                                (call-text (str "\"expressions\": {\"x\": [\"+\", {}, " field-a ", 1], "
+                                                "\"filters\": [" filter-clause "]"))))
+      filter-a
+      (str "[\"in\", {}, " field-a ", [1, 2]]")
+      ;; no options
+      (str "[\"=\", " field-a ", 1]")
+      (str "[\">\", {}, [\"case\", {}, [[" filter-a ", 1]], 0], 0]"))))
+
+(deftest ^:parallel add-missing-bracket-refuses-field-with-more-arguments-test
+  (testing "the query builder ignores what follows the path of a field, so a value there can belong to the field"
+    (are [clause] (nil? (json-repair/add-missing-bracket (call-text (str "\"filters\": [" clause "]"))))
+      ;; `A = 1`, or `A is null or A = 1`
+      "[\"=\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], null, 1]"
+      "[\"=\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], 5, 1]")))
 
 (deftest ^:parallel add-missing-bracket-leaves-other-text-test
   (are [text] (nil? (json-repair/add-missing-bracket text))
