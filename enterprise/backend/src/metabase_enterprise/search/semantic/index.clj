@@ -676,6 +676,15 @@
         in-scope
         [:and in-scope [:not= :model [:inline "table"]]]))))
 
+(defn- collection-scope-pred
+  "Predicate keeping the documents that [[collection-scope-filter]] keeps, or nil without a `:collection-id` filter."
+  [search-context]
+  (when-let [ids (::collection-scope-ids (with-collection-scope search-context))]
+    (let [tables? (premium-features/has-feature? :library)]
+      (fn [{:keys [model collection_id]}]
+        (and (contains? ids collection_id)
+             (or tables? (not= "table" model)))))))
+
 (defn- filter-conditions
   "Named predicates for structural filters in semantic search.
   The `:collection-id` filter is applied here by Collection ID, and again after hydration by
@@ -1095,36 +1104,23 @@
     (analytics/inc! :metabase-search/semantic-permission-filter-ms time-ms)
     result))
 
-(defn- filter-by-collection-id
-  "Filter documents by collection and all descendant collections."
-  [docs collection-id]
-  (let [collection-ids (keep :collection_id docs)
-        collections-map (when (seq collection-ids)
-                          (u/index-by :id (semantic-search.db/collection-locations collection-ids)))]
-    (filterv (fn [doc]
-               (let [doc-collection-id (:collection_id doc)]
-                 (or (= doc-collection-id collection-id)
-                     (when doc-collection-id
-                       (when-let [collection (get collections-map doc-collection-id)]
-                         (str/includes? (:location collection) (str "/" collection-id "/")))))))
-             docs)))
-
 (defn- apply-collection-id-filter
-  "Apply collection ID filtering with logging."
+  "The `docs` in the collection scope of `search-context`, or all of them without a `:collection-id` filter."
   [search-context docs]
-  (let [collection-id (get-in search-context [:filters :collection-id])]
-    (if (nil? collection-id)
-      docs
-      (let [timer (u/start-timer)
-            filtered-docs (filter-by-collection-id docs collection-id)
-            time-ms (u/since-ms timer)]
-        (log/debug "Collection filter" {:collection-id collection-id
-                                        :before        (count docs)
-                                        :after         (count filtered-docs)
-                                        :dropped       (- (count docs) (count filtered-docs))
-                                        :time_ms       time-ms})
-        (analytics/inc! :metabase-search/semantic-collection-id-filter-ms time-ms)
-        filtered-docs))))
+  (if-let [in-scope? (collection-scope-pred search-context)]
+    (let [timer         (u/start-timer)
+          filtered-docs (filterv in-scope? docs)
+          dropped       (- (count docs) (count filtered-docs))]
+      ;; The SQL already applied the scope, so a drop means that an arm of the query lost its filter, or that an index
+      ;; row's `legacy_input` disagrees with its columns.
+      (when (pos? dropped)
+        (log/warn "Semantic search returned documents outside its collection scope"
+                  {:collection-id (get-in search-context [:filters :collection-id])
+                   :before        (count docs)
+                   :dropped       dropped}))
+      (analytics/inc! :metabase-search/semantic-collection-id-filter-ms (u/since-ms timer))
+      filtered-docs)
+    docs))
 
 (def ^:private default-vector-k
   "How many vector hits `:floor` tops a search up to when the search context names no `:vector-k`."
@@ -1457,7 +1453,8 @@
         (not (search.impl/check-result-permissions search-context doc)))
     :permissions
 
-    (empty? (apply-collection-id-filter search-context [doc]))
+    (when-let [in-scope? (collection-scope-pred search-context)]
+      (not (in-scope? doc)))
     :collection
 
     :else

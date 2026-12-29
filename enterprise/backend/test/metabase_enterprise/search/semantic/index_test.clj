@@ -943,27 +943,36 @@
           (is (= [] (#'semantic.index/filter-read-permitted []))))))))
 
 (deftest ^:synchronized collection-scope-filter-tables-test
-  (testing "The SQL collection scope keeps tables only with the :library feature, as the appdb engine does"
+  (testing "The SQL condition and the check on the results keep the same documents, and tables only with :library"
     (mt/with-premium-features #{:semantic-search}
       (with-open [_ (semantic.tu/open-temp-index!)]
-        (mt/with-temp [:model/Collection {scope-id :id} {}]
-          (let [card (first (semantic.tu/mock-documents))]
-            (semantic.tu/upsert-index!
-             [(assoc card :id 1, :collection_id scope-id)
-              (assoc card :id 2, :model "table", :collection_id scope-id)])
-            (let [models (fn []
+        (mt/with-temp [:model/Collection {scope-id :id}   {}
+                       :model/Collection {child-id :id}   {:location (str "/" scope-id "/")}
+                       :model/Collection {outside-id :id} {}]
+          (let [card     (first (semantic.tu/mock-documents))
+                placed   (fn [id model collection-id]
+                           (assoc card :id id, :model model, :collection_id collection-id))
+                docs     [(placed 1 "card" scope-id)
+                          (placed 2 "table" scope-id)
+                          (placed 3 "card" child-id)
+                          (placed 4 "card" outside-id)
+                          (placed 5 "card" nil)]
+                context  {:filters {:collection-id scope-id}}
+                sql-kept (fn []
                            (->> (jdbc/execute! (semantic.env/get-pgvector-datasource!)
                                                (semantic.index/sql-format-quoted
-                                                {:select   [:model]
+                                                {:select   [:model_id]
                                                  :from     [(keyword (:table-name semantic.tu/mock-index))]
-                                                 :where    (#'semantic.index/collection-scope-filter
-                                                            {:filters {:collection-id scope-id}})
-                                                 :order-by [:model]})
+                                                 :where    (#'semantic.index/collection-scope-filter context)
+                                                 :order-by [:model_id]})
                                                {:builder-fn jdbc.rs/as-unqualified-lower-maps})
-                                (mapv :model)))]
-              (mt/with-premium-features #{:semantic-search :library}
-                (is (= ["card" "table"] (models))))
-              (is (= ["card"] (models))))))))))
+                                (mapv (comp parse-long :model_id))))
+                kept     (fn []
+                           (mapv :id (#'semantic.index/apply-collection-id-filter context docs)))]
+            (semantic.tu/upsert-index! docs)
+            (mt/with-premium-features #{:semantic-search :library}
+              (is (= [1 2 3] (sql-kept) (kept))))
+            (is (= [1 3] (sql-kept) (kept)))))))))
 
 (deftest ^:synchronized analytics-cards-filter-test
   (testing "Cards in the audit app's collections are dropped in SQL, so they cannot take the slots under the results limit"
