@@ -129,6 +129,44 @@
         (is (= 1 (search.db/delete-unused-index-metadata!
                   conn {:engine :mutation-test :version "ours" :lang-code "en"} hour-millis)))))))
 
+(deftest orphan-index-table-names-test
+  (let [suffix       (System/nanoTime)
+        orphan       (str "search_index__orphan_" suffix)
+        tracked      (str "search_index__tracked_" suffix)
+        other-engine (str "search_index__other_engine_" suffix)
+        temp         (str "search_index__" suffix "_temp")
+        unrelated    (str "search_index_unrelated_" suffix)
+        legacy       "search_index_retired"
+        tables       [orphan tracked other-engine temp unrelated legacy]
+        drop-tables! (fn []
+                       (doseq [table tables]
+                         (t2/query [(str "DROP TABLE IF EXISTS " table)])))]
+    ;; The legacy name is fixed, so an earlier run or an old index may have left the table behind.
+    (drop-tables!)
+    (try
+      (doseq [table tables]
+        (t2/query [(format "CREATE TABLE %s (id INT)" table)]))
+      ;; Created before the transaction, since DDL would commit it on H2 and MySQL.
+      (t2/with-transaction [_conn t2.connection/*current-connectable* {:rollback-only true}]
+        (doseq [[engine index-name] [["appdb" tracked] ["mutation-test" other-engine]]]
+          (t2/insert! :search_index_metadata
+                      {:engine     engine
+                       :version    "mutation-test"
+                       :lang_code  "en"
+                       :status     "active"
+                       :index_name index-name
+                       :created_at [:current-timestamp-plus-ms 0]
+                       :updated_at [:current-timestamp-plus-ms 0]}))
+        (testing "only current and legacy index tables without appdb metadata are orphans, and temp tables never are"
+          (is (= #{orphan other-engine legacy}
+                 (into #{}
+                       (comp (map (comp u/lower-case-en :table_name))
+                             ;; The app DB may hold orphans of its own.
+                             (filter (set tables)))
+                       (search.db/orphan-index-table-names))))))
+      (finally
+        (drop-tables!)))))
+
 (deftest table-exists-in-the-app-database-only-test
   (when (= :mysql (mdb/db-type))
     (testing "A table of the same name in another database on the server does not count"
