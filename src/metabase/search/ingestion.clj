@@ -516,8 +516,6 @@
     (:op message)
     :reindex))
 
-(declare reindex!)
-
 (defn- first-failure
   "Call `f` on each of `xs` in order, and return the first failure, or nil.
   A call that throws an exception, or fails an `assert` or `:pre` check, is passed with its `x` to
@@ -610,30 +608,110 @@
        (fn [{:keys [model id]}]
          (or (not= "table" model) (contains? @own (str id))))])))
 
+(def ^:private max-rechecks
+  "How many times one write of documents is repeated because their rows changed meanwhile.
+  Past it the last write stands, until the change that caused it is indexed or the next rebuild."
+  3)
+
+(def ^:private recheck-batch-size
+  "Ids read per statement when checking documents after a write."
+  500)
+
+(defn- note-version
+  "Add to `versions` that the document `[model id]` was read from a row with `version`.
+  A document read with two versions gets `::mixed`, which no row has, since it is unknown which one was written."
+  [versions model id version]
+  (let [k [model (str id)]]
+    (assoc versions k (if (= version (get versions k version)) version ::mixed))))
+
+(defn- noting-versions
+  "A transducer on rows that notes the version of each in the volatile `versions`."
+  [versions]
+  (map (fn [row]
+         (let [row (t2.realize/realize row)]
+           (vswap! versions note-version (:model row) (:id row) (hash (into {} row)))
+           row))))
+
+(defn- current-versions
+  "The versions of the rows that `search-model`'s documents with `ids` are built from now, by `[model id]`, without the
+  documents that the index of the worktree this thread works in leaves out."
+  [search-model ids]
+  (let [versions   (volatile! {})
+        [_ keep?]  (own-updates [])
+        ;; A selector on a compound id takes strings, and one on an integer column integers.
+        ids        (map #(or (parse-long (str %)) %) ids)]
+    (doseq [batch (partition-all recheck-batch-size ids)]
+      (run! identity (eduction (comp (filter keep?) (noting-versions versions))
+                               (spec-index-reducible search-model (doc-id-selector search-model batch)))))
+    @versions))
+
+(defn- write-documents!
+  "Index the documents the re-index messages `updates` select, and purge the ones that no longer resolve, once.
+  Returns the version of the row behind each document written, by `[model id]`, or nil for one purged."
+  [updates keep?]
+  (let [versions         (volatile! {})
+        documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
+                                (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
+                              ;; [[own-updates]] can leave no messages, so start from an empty collection
+                              (reduce u/rconcat [])
+                              ;; before the documents are built, which is the costly part
+                              (eduction (comp (filter keep?) (noting-versions versions)))
+                              query->documents)
+        passed-documents (remove nil? (map extract-model-and-id updates))
+        ;; Keep only [model id] pairs, not whole documents; the eduction replays the streaming query when update!
+        ;; consumes it.
+        indexed-pairs    (into #{} (map (juxt :model (comp str :id))) documents)
+        ;; Only `:this.id` selectors name a document here, so this diff never purges documents reached through a
+        ;; relationship or keyed by a compound id, nor one that `keep?` rejects under an `:in` selector.
+        ;; Deletes enumerate those up front instead, see [[metabase.search.core/cascading-documents]] and [[tombstone]].
+        to-delete        (into [] (comp (remove indexed-pairs) (distinct)) passed-documents)]
+    (update! documents to-delete)
+    (into @versions (map (fn [k] [k nil])) to-delete)))
+
+(defn- recheck!
+  "Repeat the write of the documents whose rows are no longer at the version `written` holds, by `[model id]`, with nil
+  for a document that was removed."
+  ;; Another node, or a write on another thread, can index a newer row between this thread's read and its write, which
+  ;; then puts the older document back. This read follows the write, so it sees whatever row that write was made from.
+  ;; Whichever thread writes a document last checks it last.
+  [written]
+  (loop [written   written
+         remaining max-rechecks]
+    (let [stale (into {}
+                      (for [[search-model ks] (group-by first (keys written))
+                            :let [ids     (map second ks)
+                                  current (current-versions search-model ids)
+                                  changed (remove #(= (get written %) (get current %)) ks)]
+                            :when (seq changed)]
+                        [search-model {:gone  (map second (remove current changed))
+                                       :alive (map second (filter current changed))}]))]
+      (when (seq stale)
+        (if (zero? remaining)
+          (log/warnf "Search documents still changing after %d repeated writes: %s" max-rechecks (update-vals stale vals))
+          (let [[_ keep?] (own-updates [])]
+            (recur (reduce-kv (fn [acc search-model {:keys [gone alive]}]
+                                (when (seq gone)
+                                  (apply-tombstones! [(tombstone search-model gone)]))
+                                (cond-> (into acc (map (fn [id] [[search-model id] nil])) gone)
+                                  (seq alive)
+                                  (into (write-documents!
+                                         [[search-model (doc-id-selector search-model
+                                                                         (map #(or (parse-long %) %) alive))]]
+                                         keep?))))
+                              {}
+                              stale)
+                   (dec remaining))))))))
+
 (defn- reindex!
   "Re-index the documents the re-index messages `updates` select, and purge the ones that no longer resolve.
   Indexes only the documents whose rows `keep?` accepts, by `:model` and `:id`; the others, when a message names them,
   are purged.
-  Otherwise takes `updates` as they are, without narrowing them to the documents this thread's worktree index holds."
+  Otherwise takes `updates` as they are, without narrowing them to the documents this thread's worktree index holds.
+  Then repeats the write of any whose rows changed meanwhile, see [[recheck!]]."
   ([updates]
    (reindex! updates (constantly true)))
   ([updates keep?]
-   (let [documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
-                                 (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
-                               ;; [[own-updates]] can leave no messages, so start from an empty collection
-                               (reduce u/rconcat [])
-                               ;; before the documents are built, which is the costly part
-                               (eduction (filter keep?))
-                               query->documents)
-         passed-documents (map extract-model-and-id updates)
-         ;; Keep only [model id] pairs, not whole documents; the eduction replays the streaming query when update!
-         ;; consumes it.
-         indexed-pairs    (into #{} (map (juxt :model (comp str :id))) documents)
-         ;; Only `:this.id` selectors name a document here, so this diff never purges documents reached through a
-         ;; relationship or keyed by a compound id, nor one that `keep?` rejects under an `:in` selector.
-         ;; Deletes enumerate those up front instead, see [[metabase.search.core/cascading-documents]] and [[tombstone]].
-         to-delete        (remove indexed-pairs passed-documents)]
-     (update! documents to-delete))))
+   (recheck! (write-documents! updates keep?))))
 
 (defn- ingest-updates!
   "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve."
@@ -661,7 +739,8 @@
                                 ;; reading it as "none survived" would purge live documents.
                                 (when-some [alive (existing-doc-ids search-model chunk)]
                                   (when-let [gone (not-empty (set/difference (set chunk) alive))]
-                                    (apply-tombstones! [(tombstone search-model gone)]))
+                                    (apply-tombstones! [(tombstone search-model gone)])
+                                    (recheck! (into {} (map (fn [id] [[search-model (str id)] nil])) gone)))
                                   alive)))
                         (partition-all reconcile-batch-size ids))]
     (doseq [alive survivors

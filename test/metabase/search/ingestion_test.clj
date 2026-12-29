@@ -10,6 +10,7 @@
    [metabase.queries.models.card :as card]
    [metabase.queue-listener.core :as queue-listener]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
@@ -698,3 +699,46 @@
             (is (= #{} (search.ingestion/existing-doc-ids "indexed-entity" [(str mi-id suffix)])))))
         (finally
           (t2/delete! :model/ModelIndex :id mi-id))))))
+
+(defn- do-with-competing-write
+  "Call `thunk`, running `competing!` on another thread, as another node would, between the first read and write of the
+  `search-model` document with `id`. Return whether it ran."
+  [search-model id competing! thunk]
+  (let [upsert! specialization/batch-upsert!
+        ran?    (atom false)]
+    (with-redefs [specialization/batch-upsert!
+                  (fn [& args]
+                    (when (and (some #(= [search-model (str id)] [(:model %) (str (:model_id %))]) (last args))
+                               (compare-and-set! ran? false true))
+                      ;; A plain thread shares neither this one's connection nor its transaction.
+                      (let [error (promise)]
+                        (.start (Thread. ^Runnable (fn [] (deliver error (try (competing!) nil (catch Throwable e e))))))
+                        (when-some [e (deref error 20000 (ex-info "The competing write timed out" {}))]
+                          (throw e))))
+                    (apply upsert! args))]
+      (thunk))
+    @ran?))
+
+(deftest ^:synchronized stale-write-is-repeated-test
+  (search.index/ensure-ready!)
+  (search.tu/with-sync-search-indexing
+    (let [reindex!     (fn [id] (search.ingestion/bulk-ingest! [["collection" [:= :this.id id]]]))
+          indexed-name (fn [id] (t2/select-one-fn :name (search.index/active-table) :model "collection" :model_id (str id)))]
+      (doseq [[change write! expected] [["renames" #(t2/update! :model/Collection % {:name "Newer name"}) "Newer name"]
+                                        ["deletes" #(t2/delete! :model/Collection %) nil]]]
+        (testing (str "when another node " change " a collection and indexes that before this node's write lands")
+          ;; Committed, unlike the rows of `mt/with-temp`, so that the other thread sees it.
+          (let [id (t2/insert-returning-pk! :model/Collection (assoc (mt/with-temp-defaults :model/Collection)
+                                                                     :name "Older name"))]
+            (try
+              (reindex! id)
+              (is (= "Older name" (indexed-name id)))
+              (is (true? (do-with-competing-write "collection" id
+                                                  (fn []
+                                                    (write! id)
+                                                    (reindex! id)
+                                                    (is (= expected (indexed-name id))))
+                                                  #(reindex! id))))
+              (is (= expected (indexed-name id)))
+              (finally
+                (t2/delete! :model/Collection :id id)))))))))
