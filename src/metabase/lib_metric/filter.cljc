@@ -334,12 +334,10 @@
   (lib/ensure-uuid
    (case operator
      (:is-empty :not-empty) [operator {} (dimension-ref dimension)]
-     ;; Operators that take a single value and may have options
+     ;; Operators that may have options
      (:contains :does-not-contain :starts-with :ends-with)
-     (if (seq options)
-       [operator options (dimension-ref dimension) (first values)]
-       [operator {} (dimension-ref dimension) (first values)])
-     ;; Equality operators can have multiple values
+     (into [operator (or options {}) (dimension-ref dimension)] values)
+     ;; Equality operators
      (:= :!=) (into [operator {} (dimension-ref dimension)] values))))
 
 (defn string-filter-parts
@@ -365,7 +363,7 @@
                       clean-opts (dissoc opts :lib/uuid)]
                   {:operator  operator
                    :dimension dimension
-                   :values    [(nth filter-clause 3)]
+                   :values    (perf/dropv 3 filter-clause)
                    :options   clean-opts})
                 ;; Equality operators
                 {:operator  operator

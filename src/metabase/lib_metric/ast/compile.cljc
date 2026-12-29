@@ -72,10 +72,10 @@
    min max])
 
 (defmethod compile-filter-node :filter/string
-  [{:keys [operator dimension value options]} mappings]
-  [operator (merge {:lib/uuid (random-uuid-str)} options)
-   (resolve-dimension-or-expression dimension mappings)
-   value])
+  [{:keys [operator dimension values options]} mappings]
+  (into [operator (merge {:lib/uuid (random-uuid-str)} options)
+         (resolve-dimension-or-expression dimension mappings)]
+        values))
 
 (defmethod compile-filter-node :filter/null
   [{:keys [operator dimension]} mappings]

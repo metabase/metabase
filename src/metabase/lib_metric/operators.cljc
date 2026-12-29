@@ -83,10 +83,10 @@
    :>=               {:display-name "is at least"        :arity 1         :ast-node-type :filter/comparison}
    :between          {:display-name "is between"         :arity 2         :ast-node-type :filter/between}
    :inside           {:display-name "is inside"          :arity 4         :ast-node-type :filter/inside}
-   :contains         {:display-name "contains"           :arity 1         :ast-node-type :filter/string}
-   :does-not-contain {:display-name "does not contain"   :arity 1         :ast-node-type :filter/string}
-   :starts-with      {:display-name "starts with"        :arity 1         :ast-node-type :filter/string}
-   :ends-with        {:display-name "ends with"          :arity 1         :ast-node-type :filter/string}
+   :contains         {:display-name "contains"           :arity :variadic :ast-node-type :filter/string}
+   :does-not-contain {:display-name "does not contain"   :arity :variadic :ast-node-type :filter/string}
+   :starts-with      {:display-name "starts with"        :arity :variadic :ast-node-type :filter/string}
+   :ends-with        {:display-name "ends with"          :arity :variadic :ast-node-type :filter/string}
    :time-interval    {:display-name "is"                 :arity 2         :ast-node-type :filter/temporal}
    :relative-time-interval {:display-name "is"           :arity 2         :ast-node-type :filter/temporal}
    :in               {:display-name "is"                 :arity :variadic :ast-node-type :filter/in}

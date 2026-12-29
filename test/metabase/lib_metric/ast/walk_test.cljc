@@ -28,7 +28,7 @@
   {:node/type :filter/string
    :operator  operator
    :dimension dim-ref
-   :value     value})
+   :values    [value]})
 
 (defn- and-filter
   "Create an AND filter node for testing."

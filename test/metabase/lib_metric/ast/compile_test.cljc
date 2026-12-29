@@ -173,17 +173,20 @@
     (is (= 100 (nth filter 4)))))
 
 (deftest ^:parallel compile-string-filter-test
-  (let [ast-with-filter (assoc sample-ast :filter
-                               {:node/type :filter/string
-                                :operator  :contains
-                                :dimension dim-ref-1
-                                :value     "foo"
-                                :options   {:case-sensitive false}})
-        result          (ast.compile/compile-to-mbql ast-with-filter)
-        filter          (first (get-in result [:stages 0 :filters]))]
-    (is (= :contains (first filter)))
-    (is (= false (get-in filter [1 :case-sensitive])))
-    (is (= "foo" (nth filter 3)))))
+  (doseq [op     [:contains :does-not-contain :starts-with :ends-with]
+          values [["foo"] ["foo" "bar"]]]
+    (testing (pr-str op values)
+      (let [ast-with-filter (assoc sample-ast :filter
+                                   {:node/type :filter/string
+                                    :operator  op
+                                    :dimension dim-ref-1
+                                    :values    values
+                                    :options   {:case-sensitive false}})
+            result          (ast.compile/compile-to-mbql ast-with-filter)
+            filter          (first (get-in result [:stages 0 :filters]))]
+        (is (= op (first filter)))
+        (is (= false (get-in filter [1 :case-sensitive])))
+        (is (= values (drop 3 filter)))))))
 
 (deftest ^:parallel compile-null-filter-test
   (let [ast-with-filter (assoc sample-ast :filter
