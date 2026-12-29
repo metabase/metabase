@@ -32,11 +32,12 @@
   (met/with-gtaps! {:gtaps {:products {:query (widgets-only-query)}}}
     (try
       (testing "the prompt lists only the values that the user's sandbox shows"
-        (metabot.tu/with-fake-llm! [sent {:status "rejected", :reason "No filter.", :filters []}]
+        (metabot.tu/with-fake-llm! [sent (filters.tu/model-answer {:status "rejected", :filters []})]
           (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" (request-body "gadgets"))
           (is (=? [{:name "Category", :known_values ["Widget"]}] (filters.tu/prompt-columns sent)))))
       (testing "a value that the sandboxed list lacks is dropped, so the filter fails instead of matching no row"
-        (metabot.tu/with-fake-llm! [_sent {:status "ok", :filters [{:column "c0" :operator "=" :values ["Gadget"]}]}]
+        (metabot.tu/with-fake-llm! [_sent (filters.tu/model-answer
+                                           {:filters [{:column "c0" :operator "=" :values ["Gadget"]}]})]
           (is (=? {:error-code "invalid_filters"}
                   (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" (request-body "gadgets"))))))
       (finally

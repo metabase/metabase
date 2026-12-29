@@ -17,7 +17,7 @@
        (try
          (let [query  str-query
                column (some #(when (= field-id (:id %)) %) (lib/filterable-columns query 0))]
-           (metabot.tu/with-fake-llm! [sent {:status "rejected", :reason "No filter.", :filters []}]
+           (metabot.tu/with-fake-llm! [sent (filters.tu/model-answer {:status "rejected", :filters []})]
              (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
                                    {:prompt  "a request"
                                     :query   (dissoc query :lib/metadata)

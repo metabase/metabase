@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.filters.ask-ai.clauses :as ask-ai.clauses]
+   [metabase.filters.test-util :as filters.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]))
@@ -11,7 +12,7 @@
   (t/zoned-date-time 2026 12 21 15 30 0 0 "UTC"))
 
 (defn- filter-clauses [columns answer]
-  (ask-ai.clauses/filter-clauses columns answer now))
+  (ask-ai.clauses/filter-clauses columns (filters.tu/model-answer answer) now))
 
 (def ^:private boolean-mp
   "Venues with a Price column of type boolean, since the test metadata has no boolean column."
@@ -32,7 +33,7 @@
       :operators ["=" "<" "between" "not-null"]}]))
 
 (defn- clauses [& filters]
-  (filter-clauses (prompt-columns) {:status "ok", :filters (vec filters)}))
+  (filter-clauses (prompt-columns) {:filters (vec filters)}))
 
 (defn- error-data [thunk]
   (try (thunk) nil (catch clojure.lang.ExceptionInfo e (assoc (ex-data e) :message (ex-message e)))))
@@ -113,6 +114,11 @@
     (is (= 300 (count (:message (error-data #(filter-clauses
                                               (prompt-columns)
                                               {:status "rejected", :filters [], :reason (apply str (repeat 400 "x"))})))))))
+  (testing "an answer that names words which no filter expresses is rejected, whatever its status"
+    (is (= {:status-code 422, :error-code "rejected", :message "Ask AI could not turn this request into filters."}
+           (error-data #(filter-clauses (prompt-columns)
+                                        {:filters     [{:column "c0" :operator "=" :values ["Red Medicine"]}]
+                                         :not_covered ["closed"]})))))
   (testing "no reason, or no filters, gives a fixed message"
     (is (= "Ask AI could not turn this request into filters."
            (:message (error-data #(filter-clauses (prompt-columns) {:status "rejected", :filters []})))
@@ -136,7 +142,7 @@
              (try (clauses a-filter) (catch clojure.lang.ExceptionInfo e (ex-data e))))))))
 
 (defn- logic-clauses [logic & filters]
-  (filter-clauses (prompt-columns) {:status "ok", :filters (vec filters), :logic logic}))
+  (filter-clauses (prompt-columns) {:filters (vec filters), :logic logic}))
 
 (deftest ^:parallel logic-test
   (let [red   {:column "c0" :operator "=" :values ["Red Medicine"]}
@@ -155,15 +161,13 @@
                  [:< {} [:field {} (meta/id :venues :category-id)] 2]]
                 [:> {} [:field {} (meta/id :venues :latitude)] 40]]]
               (logic-clauses "0 and 1 or 2" red low north))))
-    (testing "a blank logic joins all the filters with and"
-      (is (= 2 (count (logic-clauses " " red low)))))
     (testing "the filter bar reads an or clause back as a group"
       (let [[clause] (logic-clauses "0 or 1" red low)]
         (is (= :or (:operator (lib/expression-parts (lib/query meta/metadata-provider (meta/table-metadata :venues))
                                                     0
                                                     clause))))))
-    (testing "an invalid logic fails the request and never falls back to and"
-      (doseq [logic ["0 or 1" "0 or 1 or 1" "0 xor 1 or 2"]]
+    (testing "a blank or invalid logic fails the request and never falls back to and"
+      (doseq [logic ["" " " "0 or 1" "0 or 1 or 1" "0 xor 1 or 2"]]
         (is (= {:status-code 422, :error-code "invalid_filters"
                 :message     "Some of these filters could not be created with the columns of this question."}
                (error-data #(logic-clauses logic red low north))))))))
@@ -177,8 +181,7 @@
     (testing "a date filter becomes the clause of its date operator"
       (is (=? [[:time-interval {} [:field {} (meta/id :checkins :date)] -45 :day]
                [:< {} [:field {} (meta/id :checkins :date)] "1986-12-21"]]
-              (filter-clauses columns {:status  "ok"
-                                       :filters [{:column "c0" :operator "previous" :values ["45" "day"]}
+              (filter-clauses columns {:filters [{:column "c0" :operator "previous" :values ["45" "day"]}
                                                  {:column "c0" :operator "more-than-ago" :values ["40" "year"]}]}))))
     (testing "a date value that doesn't fit its operator fails the request"
       (doseq [a-filter [{:column "c0" :operator "previous" :values ["45"]}
@@ -186,4 +189,4 @@
                         {:column "c0" :operator "between" :values ["2025-01-01" "later"]}]]
         (is (= {:status-code 422, :error-code "invalid_filters"
                 :message     "Some of these filters could not be created with the columns of this question."}
-               (error-data #(filter-clauses columns {:status "ok", :filters [a-filter]}))))))))
+               (error-data #(filter-clauses columns {:filters [a-filter]}))))))))

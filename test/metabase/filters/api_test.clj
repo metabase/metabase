@@ -21,7 +21,7 @@
 
 (def ^:private rejected
   "An answer that rejects the request, for tests that only look at the prompt."
-  {:status "rejected", :reason "No column fits.", :filters []})
+  (filters.tu/model-answer {:status "rejected", :reason "No column fits.", :filters []}))
 
 (defn- table-query [table]
   (let [mp (mt/metadata-provider)]
@@ -45,9 +45,9 @@
 
 (defn- ask-ai!
   "The response of a request on `table` that sends the columns with `column-names`, the model answering `answer`,
-  with the status `ok` unless `answer` has one."
+  completed by [[filters.tu/model-answer]]."
   [expected-status table column-names answer]
-  (metabot.tu/with-fake-llm! [_sent (merge {:status "ok"} answer)]
+  (metabot.tu/with-fake-llm! [_sent (filters.tu/model-answer answer)]
     (mt/user-http-request :rasta :post expected-status "filter-bar/ask-ai"
                           (request-body "a request" table column-names))))
 
@@ -232,9 +232,9 @@
 
 (deftest ask-ai-legacy-refs-test
   (testing "the request may name its columns with legacy field refs, which is what the frontend's Lib gives"
-    (metabot.tu/with-fake-llm! [sent {:status  "ok"
-                                      :filters [{:column "c0" :operator "=" :values ["Widget"]}
-                                                {:column "c1" :operator "<" :values ["30"]}]}]
+    (metabot.tu/with-fake-llm! [sent (filters.tu/model-answer
+                                      {:filters [{:column "c0" :operator "=" :values ["Widget"]}
+                                                 {:column "c1" :operator "<" :values ["30"]}]})]
       (let [body     (assoc (request-body "widgets under 30" :products ["Category" "Price"])
                             :columns [{:column    ["field" (mt/id :products :category) {"base-type" "type/Text"}]
                                        :operators bar-operators}
@@ -431,6 +431,14 @@
             (ask-ai! 422 :products ["Price"] {:filters [{:column "c0" :operator "<" :values ["30"]}
                                                         {:column "c0" :operator ">" :values ["80"]}]
                                               :logic   "0"}))))
+  (testing "an answer without a logic is an error, because the model may have forgotten an `or`"
+    (metabot.tu/with-fake-llm! [_sent (dissoc (filters.tu/model-answer
+                                               {:filters [{:column "c0" :operator "<" :values ["30"]}
+                                                          {:column "c0" :operator ">" :values ["80"]}]})
+                                              :logic)]
+      (is (=? {:error-code "structured-output-invalid"}
+              (mt/user-http-request :rasta :post 502 "filter-bar/ask-ai"
+                                    (request-body "a request" :products ["Price"]))))))
   (testing "an answer that does not match the answer schema gets the error of the model call"
     (is (=? {:error-code string?}
             (ask-ai! 502 :products ["Price"] {:filters [{:column "c0" :operator "<"}]})))))

@@ -33,10 +33,11 @@
   300)
 
 (defn- check-not-rejected
-  "Throws a 422 with the error code `rejected` when `answer` is rejected or has no filters. Its message is the model's
-  reason, cut to [[max-reason-chars]], or a fixed sentence when there is none."
-  [{:keys [status reason filters]}]
-  (when (or (= "rejected" status) (empty? filters))
+  "Throws a 422 with the error code `rejected` when `answer` is rejected, has no filters, or names words of the request
+  that no filter expresses. Its message is the model's reason, cut to [[max-reason-chars]], or a fixed sentence when
+  there is none."
+  [{:keys [status reason filters not_covered]}]
+  (when (or (= "rejected" status) (empty? filters) (seq not_covered))
     (let [reason (some-> reason str/trim not-empty)]
       (throw (ex-info (if reason
                         (u/truncate reason max-reason-chars)
@@ -124,14 +125,12 @@
       (non-date-clause column column-key operator values))))
 
 (defn- logic-tree
-  "The tree of the answer's `logic` for `filter-count` filters, as [[ask-ai.logic/parse]] returns it. A blank logic
-  joins all the filters with `and`. Throws a 422 for a logic that doesn't parse: it never falls back to `and`, because
-  the user asked for something else."
+  "The tree of the answer's `logic` for `filter-count` filters, as [[ask-ai.logic/parse]] returns it. Throws a 422 for a
+  logic that is blank or doesn't parse: it never falls back to `and`, because the user may have asked for something
+  else."
   [logic filter-count]
-  (if (str/blank? logic)
-    (into [:and] (range filter-count))
-    (or (ask-ai.logic/parse logic filter-count)
-        (throw (invalid-answer "invalid logic" {:logic logic, :filter-count filter-count})))))
+  (or (ask-ai.logic/parse logic filter-count)
+      (throw (invalid-answer "invalid logic" {:logic logic, :filter-count filter-count}))))
 
 (defn- combined
   [clauses tree]
@@ -145,8 +144,8 @@
   [[metabase.filters.ask-ai.columns/prompt-columns]] returned. Its `:filters` combine as its `:logic` says: each part of
   a top-level `and` is a clause of its own, and an `or` is one clause. `now` is the current `ZonedDateTime` in the zone
   the query runs in, for the date operators that count back from today. Throws a 422 with the error code `rejected`
-  when the answer is rejected or has no filters, and one with `invalid_filters` when the logic is invalid or any filter
-  can't be built."
+  when the answer is rejected, has no filters or has words in `:not_covered`, and one with `invalid_filters` when the
+  logic is blank or invalid or any filter can't be built."
   [columns                            :- [:sequential ::ask-ai.columns/prompt-column]
    {:keys [filters logic] :as answer} :- ask-ai.prompt/answer-schema
    now                                :- (ms/InstanceOfClass java.time.ZonedDateTime)]

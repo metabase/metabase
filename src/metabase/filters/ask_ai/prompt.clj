@@ -20,14 +20,14 @@ Rules:
   joins these tables. A column name like \"Product → Category\" names the Category column of the Product table.
 - When many columns fit, pick the most direct one.
 - When the request names a table, like \"product price\", use the column of that table.
-- All the filters apply together by default: a row must match every filter.
+- Always set `logic`. It says how the filters combine, by their index, starting at 0. One filter is `0`. Two filters
+  that a row must both match are `0 and 1`. Leave it empty only when there are no filters.
 - For alternatives on one column, like \"US or Canada\", use one filter with the `=` operator and many values. Do not
   make two filters on the same column for this.
-- For alternatives that one filter cannot express, set `logic`. It combines the filters by their index, starting at
-  0, with `and`, `or` and parentheses. `and` binds stronger than `or`. Use each filter index exactly once. Example:
-  \"open tickets or tickets from VIP customers\" is filter 0: Status = Open, filter 1: Tier = VIP, and the logic
-  `0 or 1`. \"Open tickets from the web or email channel\" needs no `or`: it is Status = Open and Channel = Web,
-  Email.
+- For alternatives that one filter cannot express, use `or` in `logic`. It takes `and`, `or` and parentheses. `and`
+  binds stronger than `or`. Use each filter index exactly once. Example: \"open tickets or tickets from VIP
+  customers\" is filter 0: Status = Open, filter 1: Tier = VIP, and the logic `0 or 1`. \"Open tickets from the web
+  or email channel\" needs no `or`: it is Status = Open and Channel = Web, Email.
 - The operators of text, number and boolean columns take these values:
   - `is-empty`, `not-empty`, `is-null`, `not-null`, `true`, `false`: no values.
   - `between`: exactly 2 values, the start first.
@@ -65,6 +65,10 @@ Rules:
   property. When no column holds it, reject the request; do not search for the word in a text column that holds names,
   such as the name of a person, a product or a company. Use `contains`, `does-not-contain`, `starts-with` and
   `ends-with` only when the request asks for text in a named column, like \"tickets with 'refund' in the subject\".
+- After the filters, compare them with the request again. In `not_covered`, list each word of the request that asks for
+  something that no filter expresses: a value that is not one of the known values, or a word such as \"urgent\" in
+  \"urgent invoices\" without a filter for it. Leave out words that only name the rows, like \"tickets\". When the
+  filters express the whole request, the list is empty. When it is not empty, the status is `rejected`.
 - Return `rejected`, with no filters, when the request is gibberish, is not a filter, or a part of it cannot be
   expressed with the given columns and operators. Do not guess a column for it. Give a short, neutral reason that
   names the part that you could not express.
@@ -85,10 +89,14 @@ Rules:
       [:operator {:description "One of the operators of that column."} :string]
       [:values {:description "The values, as strings. Empty for an operator that takes no values."}
        [:sequential :string]]]]]
+   ;; required, also when all the filters apply: a missing logic can mean that the model forgot an `or`
    [:logic
-    {:optional    true
-     :description "How the filters combine by index, like `0 or (1 and 2)`. Leave it out when they all apply."}
+    {:description "How the filters combine by index, like `0`, `0 and 1` or `0 or (1 and 2)`."}
     :string]
+   ;; before the status, so that the model names what it left out before it decides the status
+   [:not_covered
+    {:description "The words of the request that no filter expresses. Empty when the filters express all of it."}
+    [:sequential :string]]
    ;; after the filters, so that the model builds them before it decides the status
    [:status
     {:description "`ok`, or `rejected` when the request is unclear or the columns can't express a part of it."}

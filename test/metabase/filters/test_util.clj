@@ -4,6 +4,12 @@
    [clojure.string :as str]
    [metabase.util.json :as json]))
 
+(defn model-answer
+  "A model answer that matches the answer schema: `answer`, which has `:filters`, over the status `ok`, a logic that
+  joins all its filters with `and`, and nothing left uncovered."
+  [{:keys [filters] :as answer}]
+  (merge {:status "ok", :logic (str/join " and " (range (count filters))), :not_covered []} answer))
+
 (defn- prompt-block
   "The maps from the JSON lines of the `tag` block that the model saw in the first request in `sent`, or nil when the
   prompt has no such block."
