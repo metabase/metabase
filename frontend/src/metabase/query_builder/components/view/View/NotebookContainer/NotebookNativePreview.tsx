@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { skipToken, useGetCardDashboardsQuery } from "metabase/api";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { NotebookNativePreview as ControlledNotebookNativePreview } from "metabase/querying/notebook/components/NotebookNativePreview";
+import { useRunAfterUnappliedDraftDiscard } from "metabase/querying/notebook/unapplied-draft";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import { checkNotNull } from "metabase/utils/types";
@@ -30,14 +31,17 @@ export const NotebookNativePreview = () => {
 
   const [pendingQuestion, setPendingQuestion] = useState<Question | null>(null);
 
+  const runAfterDiscard = useRunAfterUnappliedDraftDiscard();
   const performConvert = useCallback(
     (newQuestion: Question) => {
-      dispatch(
-        updateQuestion(newQuestion, { shouldUpdateUrl: true, run: true }),
-      );
-      dispatch(setUIControls({ isNativeEditorOpen: true }));
+      runAfterDiscard(() => {
+        dispatch(
+          updateQuestion(newQuestion, { shouldUpdateUrl: true, run: true }),
+        );
+        dispatch(setUIControls({ isNativeEditorOpen: true }));
+      });
     },
-    [dispatch],
+    [dispatch, runAfterDiscard],
   );
 
   const handleConvertClick = useCallback(
