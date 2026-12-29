@@ -123,7 +123,7 @@
            :model/Segment   _ {:name (str "segment 1 " large)}
            :model/Segment   _ {:name (str "segment 2 " large)}
            :model/Segment   _ {:name (str "segment 3 " large)}]
-          (search/reindex! {:async? false :in-place? true})
+          (search.tu/sync-reindex!)
           (mt/with-current-user (mt/user->id :crowberto)
             (let [counted (fn [search-string]
                             (binding [config/*request-id* (random-uuid)]
@@ -500,7 +500,7 @@
                                        :search-string "orders"
                                        :model-counts? true
                                        :limit-int     0})
-        ranked (with-meta [{:model "card"}] {::search.impl/capped? true})]
+        ranked [{:model "card"}]]
     (mt/with-dynamic-fn-redefs [search.engine/fallback-engine (constantly :search.engine/appdb)]
       (is (=? {:total_capped     true
                :model_counts     {"card" 1}
@@ -510,7 +510,8 @@
                                             (is (= :search.engine/appdb (:search-engine lookup)))
                                             (is (= "orders" (:search-string lookup)))
                                             #{"dashboard"})
-                                          ranked))))))
+                                          ranked
+                                          {:capped? true}))))))
 
 (deftest ranked-results-timing-test
   (doseq [[ctx-overrides timed?] [[{:telemetry-caller :api, :search-string "orders"} true]

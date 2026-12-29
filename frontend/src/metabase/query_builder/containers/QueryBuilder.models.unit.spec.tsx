@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { pickColumnAndOperator, typeText } from "__support__/filter-bar";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryEndpoint,
@@ -1458,12 +1459,9 @@ describe("QueryBuilder > questions based on a model", () => {
     const initialRuns = getDatasetQueries().length;
 
     await userEvent.click(screen.getByRole("button", { name: /Filter/ }));
-    const popover = await screen.findByRole("dialog");
-    await userEvent.click(within(popover).getByText("Discount"));
-    await userEvent.type(within(popover).getByPlaceholderText("Min"), "1");
-    await userEvent.click(
-      within(popover).getByRole("button", { name: "Apply filter" }),
-    );
+    await pickColumnAndOperator("Discount", "greater than or equal to");
+    await typeText("1");
+    await userEvent.keyboard("{Enter}");
     await waitFor(() =>
       expect(getDatasetQueries()).toHaveLength(initialRuns + 1),
     );
@@ -1695,12 +1693,9 @@ describe("QueryBuilder > questions based on a model", () => {
     const initialRuns = getDatasetQueries().length;
 
     await userEvent.click(screen.getByRole("button", { name: /Filter/ }));
-    const popover = await screen.findByRole("dialog");
-    await userEvent.click(within(popover).getByText("PRICE"));
-    await userEvent.type(within(popover).getByPlaceholderText("Min"), "1");
-    await userEvent.click(
-      within(popover).getByRole("button", { name: "Apply filter" }),
-    );
+    await pickColumnAndOperator("PRICE", "greater than or equal to");
+    await typeText("1");
+    await userEvent.keyboard("{Enter}");
     await waitFor(() =>
       expect(getDatasetQueries()).toHaveLength(initialRuns + 1),
     );

@@ -36,7 +36,7 @@ For an introduction to expressions, check out the [overview of custom expression
     - [case](./expressions/case.md)
     - [coalesce](./expressions/coalesce.md)
     - [if](./expressions/case.md)
-    - [in](#in)
+    - [in](./expressions/in.md)
     - [isNull](./expressions/isnull.md)
     - [notIn](#notin)
     - [notNull](#notnull)
@@ -303,7 +303,7 @@ Syntax: `if(condition, output, ...)`
 
 Example: `if([Weight] > 200, "Large", [Weight] > 150, "Medium", "Small")` If a `Weight` is 250, the expression would return "Large". In this case, the default value is "Small", so any `Weight` 150 or less would return "Small".
 
-### in
+### [in](./expressions/in.md)
 
 Returns true if `value1` equals `value2` (or `value3`, etc., if specified).
 
@@ -1129,5 +1129,12 @@ Limitations are noted for each aggregation and function above, and here they are
 If you're using or maintaining a third-party database driver, check the [driver changelog](../../developers-guide/driver-changelog.md) to see how your driver might be impacted.
 
 Check out our tutorial on [custom expressions in the query builder](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/questions/custom-expressions) to learn more.
+
+## Further reading
+
+- [Custom expressions](./expressions.md)
+- [Filtering](./filters.md)
+- [Summarizing and grouping](./summarizing-and-grouping.md)
+- [Database feature support](../../databases/feature-support.md)
 
 [expressions]: ./expressions.md

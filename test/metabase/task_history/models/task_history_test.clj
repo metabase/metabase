@@ -223,7 +223,7 @@
     (testing "logs are truncated when threshold is exceeded"
       (let [task-name (mt/random-name)
             threshold 5]
-        (with-redefs [task-history/log-capture-truncation-threshold threshold]
+        (with-redefs [task-history/max-captured-log-lines threshold]
           (binding [task-history/*log-capture-clock* (Clock/fixed (Instant/ofEpochMilli 1000) (ZoneId/of "UTC"))]
             (task-history/with-task-history {:task task-name}
               ;; Generate more messages than the threshold

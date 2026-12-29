@@ -847,6 +847,15 @@ Allow users to explore data using X-rays.
 
 How many exploration queries a single Metabase node runs at once.
 
+### `MB_FINGERPRINT_DRIVER_TIMEOUT_SECONDS`
+
+- Type: integer
+- Default: `60`
+
+The time limit, in seconds, of a driver call that sync's fingerprint step can do without, such as the catalog
+  statistics of a table or a sample better than its first rows. When the call takes longer, the step goes on without the answer, and does not make that call
+  for the tables of that database for the rest of the run.
+
 ### `MB_FINGERPRINT_MAX_FIELDS_PER_TABLE`
 
 - Type: integer
@@ -970,6 +979,16 @@ How long, in seconds, git integration waits for the git repository to respond.
 - [Configuration file name](./config-file.md): `git-sync-token`
 
 An access token for the git repository, such as a personal access token.
+
+### `MB_GIT_SYNC_TRANSFORMS`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `false`
+- [Configuration file name](./config-file.md): `git-sync-transforms`
+
+Whether git integration syncs transforms, with their folders, tags and tests, and Python libraries.
 
 ### `MB_GIT_SYNC_TYPE`
 
@@ -1736,7 +1755,7 @@ Backed by the google connection in the admin AI settings provider list: reads an
 ### `MB_LLM_METABOT_PROVIDER`
 
 - Type: string
-- Default: `anthropic/claude-sonnet-4-6`
+- Default: `anthropic/claude-sonnet-5-5`
 - [Configuration file name](./config-file.md): `llm-metabot-provider`
 
 The AI provider connection and model for Metabot. Format: connection-key/model-name, e.g. `anthropic/claude-haiku-4-5`, `openai/gpt-5.4`, `openrouter/anthropic/claude-haiku-4.5`. The connection key names an entry in the `llm-providers` setting and defaults to the provider type.
@@ -3253,7 +3272,7 @@ Note: This setting is not an idle/inactivity timeout. If you set this to 15 minu
 
 Use [MB_SESSION_COOKIES](#mb_session_cookies) to also expire sessions, when browser is closed.
 
-Also see the [Changing session expiration](../people-and-groups/changing-session-expiration.md) documentation page.
+Also see the [Changing session expiration](../authentication/session-expiration.md) documentation page.
 
 ### `MB_APPLICATION_DB_IDLE_CONNECTION_TEST_PERIOD_SECONDS`
 
@@ -3740,7 +3759,7 @@ Default: `null`
 
 Port to serve Prometheus metrics from. If set, Prometheus collectors are registered and served from `localhost:<port>/metrics`.
 
-See [Observability with Prometheus](../installation-and-operation/observability-with-prometheus.md).
+See [Observability with Prometheus](../monitor/observability-with-prometheus.md).
 
 ### `MB_QP_CACHE_BACKEND`
 

@@ -10,7 +10,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [dev.kondo-ratchet :as kondo-ratchet]
-   [metabase.test :as mt]))
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]))
 
 (set! *warn-on-reflection* true)
 
@@ -389,7 +389,7 @@
           budgets (doto (io/file dir "ratchets.edn") (spit "{:disabled true}\n"))]
       (binding [kondo-ratchet/*ratchets-file* (.getPath budgets)]
         (is (kondo-ratchet/disabled?))
-        (mt/with-dynamic-fn-redefs
+        (dynamic-redefs/with-dynamic-fn-redefs
           [kondo-ratchet/known-linters         #(throw (AssertionError. "read the known linters"))
            kondo-ratchet/scan                  #(throw (AssertionError. "scanned the source tree"))
            kondo-ratchet/config-suppressions   #(throw (AssertionError. "counted config suppressions"))
@@ -419,10 +419,10 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:free})
-                                  kondo-ratchet/scan                  (constantly occurrences)
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:free})
+                                              kondo-ratchet/scan                  (constantly occurrences)
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (is (= ["seeded :free at 2"
                 "WARNING: :free has no inline ignores -- nothing to seed"
                 (str "wrote " (.getPath budgets))]
@@ -448,8 +448,8 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters (constantly #{:free})
-                                  kondo-ratchet/scan          (fn [] (throw (AssertionError. "scanned before validating the seed")))]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters (constantly #{:free})
+                                              kondo-ratchet/scan          (fn [] (throw (AssertionError. "scanned before validating the seed")))]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo
                               #"^cannot seed :bogus: not a known linter -- policies must name"
                               (kondo-ratchet/fix! {:seed ":bogus"})))
@@ -472,10 +472,10 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:free :empty :gone :zero})
-                                  kondo-ratchet/scan                  (constantly occurrences)
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:free :empty :gone :zero})
+                                              kondo-ratchet/scan                  (constantly occurrences)
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (is (= ["dropped :gone (no ignores left)"
                 "dropped :zero (no ignores left)"
                 "WARNING: :unlimited policies with no ignores left: :empty -- delete an entry by hand once its linter no longer needs one"
@@ -512,10 +512,10 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var})
-                                  kondo-ratchet/scan                  (constantly occurrences)
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var})
+                                              kondo-ratchet/scan                  (constantly occurrences)
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (testing "a discouraged-var ignore with no :attribute throws rather than reading as zero"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"needs a kondo run"
                                 (kondo-ratchet/fix!))))
@@ -548,11 +548,11 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters          (constantly #{:discouraged-var})
-                                  kondo-ratchet/discouraged-count-keys (constantly #{:a/x})
-                                  kondo-ratchet/scan                   (constantly occurrences)
-                                  kondo-ratchet/config-suppressions    (constantly {})
-                                  kondo-ratchet/module-escape-hatches  (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters          (constantly #{:discouraged-var})
+                                              kondo-ratchet/discouraged-count-keys (constantly #{:a/x})
+                                              kondo-ratchet/scan                   (constantly occurrences)
+                                              kondo-ratchet/config-suppressions    (constantly {})
+                                              kondo-ratchet/module-escape-hatches  (constantly {})]
         (is (= ["seeded :a/x at 1"
                 "seeded :a/x at 2"
                 (str "wrote " (.getPath budgets))
@@ -582,11 +582,11 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters          (constantly #{:discouraged-var})
-                                  kondo-ratchet/discouraged-count-keys (constantly #{:a/x :a/y :a/z})
-                                  kondo-ratchet/scan                   (constantly occurrences)
-                                  kondo-ratchet/config-suppressions    (constantly {})
-                                  kondo-ratchet/module-escape-hatches  (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters          (constantly #{:discouraged-var})
+                                              kondo-ratchet/discouraged-count-keys (constantly #{:a/x :a/y :a/z})
+                                              kondo-ratchet/scan                   (constantly occurrences)
+                                              kondo-ratchet/config-suppressions    (constantly {})
+                                              kondo-ratchet/module-escape-hatches  (constantly {})]
         (is (= ["seeded :a/x at 1"
                 "WARNING: :a/y has no inline ignores -- dropping its policy"
                 "dropped :a/gone (no ignores left)"
@@ -615,11 +615,11 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var})
-                                  kondo-ratchet/discouraged-symbols   (constantly '#{a/x b/y})
-                                  kondo-ratchet/scan                  (constantly occurrences)
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var})
+                                              kondo-ratchet/discouraged-symbols   (constantly '#{a/x b/y})
+                                              kondo-ratchet/scan                  (constantly occurrences)
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (with-out-str
           (kondo-ratchet/fix! {:seed      ":discouraged-var/b/y"
                                :attribute (constantly [attribution no-findings])
@@ -642,11 +642,11 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var})
-                                  kondo-ratchet/discouraged-symbols   (constantly '#{a/x b/y})
-                                  kondo-ratchet/scan                  (constantly [])
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var})
+                                              kondo-ratchet/discouraged-symbols   (constantly '#{a/x b/y})
+                                              kondo-ratchet/scan                  (constantly [])
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (is (= ["WARNING: :a/x (also counts :b/y) has no inline ignores -- dropping its policy"
                 "dropped :b/y (no ignores left)"
                 "WARNING: :a/x (also counts :b/y) has no inline ignores -- nothing to seed"
@@ -673,11 +673,11 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var})
-                                  kondo-ratchet/discouraged-symbols   (constantly '#{a/x b/y})
-                                  kondo-ratchet/scan                  (constantly occurrences)
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var})
+                                              kondo-ratchet/discouraged-symbols   (constantly '#{a/x b/y})
+                                              kondo-ratchet/scan                  (constantly occurrences)
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (is (= [(str "WARNING: :a/x (also counts :b/y) is over budget (1 recorded, 2 actual) -- remove ignores,"
                      " or accept them all with `--seed :discouraged-var/a/x`")
                 "unchanged"]
@@ -698,12 +698,12 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{})
-                                  kondo-ratchet/kondo-config          (constantly '{:linters {:discouraged-var {a/x          {}
-                                                                                                                metabase.a/x {}}}})
-                                  kondo-ratchet/scan                  (constantly [])
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{})
+                                              kondo-ratchet/kondo-config          (constantly '{:linters {:discouraged-var {a/x          {}
+                                                                                                                            metabase.a/x {}}}})
+                                              kondo-ratchet/scan                  (constantly [])
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"share the ratchet key :a/x"
                               (kondo-ratchet/fix! {:attribute (constantly [no-findings no-findings])}))
             "an unseeded shrink refuses two symbols on one key rather than merging their budgets")
@@ -728,10 +728,10 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var :a})
-                                  kondo-ratchet/scan                  (constantly occurrences)
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:discouraged-var :a})
+                                              kondo-ratchet/scan                  (constantly occurrences)
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (is (= [(str "dropped stale :ignore-counts entry for :discouraged-var in " (.getPath budgets)
                      " (tracked per-symbol in :discouraged-var-counts now)")
                 (str "wrote " (.getPath budgets))]
@@ -757,10 +757,10 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{})
-                                  kondo-ratchet/scan                  (constantly [])
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {:api-any 1, :friend-edges 4, :uses-any 0})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{})
+                                              kondo-ratchet/scan                  (constantly [])
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {:api-any 1, :friend-edges 4, :uses-any 0})]
         (is (= ["lowered module :api-any 2 -> 1"
                 "lowered module :friend-edges 5 -> 4"
                 "dropped module :uses-any (no escape hatches left)"
@@ -785,10 +785,10 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:a})
-                                  kondo-ratchet/scan                  (constantly occurrences)
-                                  kondo-ratchet/config-suppressions   (constantly {})
-                                  kondo-ratchet/module-escape-hatches (constantly {})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters         (constantly #{:a})
+                                              kondo-ratchet/scan                  (constantly occurrences)
+                                              kondo-ratchet/config-suppressions   (constantly {})
+                                              kondo-ratchet/module-escape-hatches (constantly {})]
         (is (= ["lowered :a 5 -> 2"
                 "lowered :a 5 -> 1"
                 (str "wrote " (.getPath budgets))
@@ -815,7 +815,7 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters (constantly #{})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters (constantly #{})]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo
                               (re-pattern (str "^" (java.util.regex.Pattern/quote (.getPath test-budgets))
                                                " names 1 unknown linter: :bogus"))
@@ -835,7 +835,7 @@
     (binding [kondo-ratchet/*ratchets-file*        (.getPath budgets)
               kondo-ratchet/*module-ratchets-file* (.getPath modules)
               kondo-ratchet/*test-ratchets-file*   (.getPath test-budgets)]
-      (mt/with-dynamic-fn-redefs [kondo-ratchet/known-linters (constantly #{:a})]
+      (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/known-linters (constantly #{:a})]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo
                               (re-pattern (str (java.util.regex.Pattern/quote (.getPath test-budgets))
                                                " must not set :config-counts -- config-level suppressions"
@@ -935,7 +935,7 @@
   (is (= #{} (kondo-ratchet/discouraged-in-ignore-counts {:a 1, :b 2}))))
 
 (deftest resolve-seed-test
-  (mt/with-dynamic-fn-redefs [kondo-ratchet/discouraged-count-keys (constantly #{:a/x :ee.b/y})]
+  (dynamic-redefs/with-dynamic-fn-redefs [kondo-ratchet/discouraged-count-keys (constantly #{:a/x :ee.b/y})]
     (testing "an ordinary linter seeds itself in :ignore-counts"
       (is (= {:ignore-counts [:some-linter]}
              (#'kondo-ratchet/resolve-seed ":some-linter"))))
@@ -1358,7 +1358,7 @@
 (deftest ^:synchronized shrink-pr-body-test
   (let [before {:ignore-counts {:case-symbol-test 2}}
         after  {:ignore-counts {:case-symbol-test 1}}
-        body   #(mt/with-dynamic-fn-redefs [rand-nth (constantly %)]
+        body   #(dynamic-redefs/with-dynamic-fn-redefs [rand-nth (constantly %)]
                   (kondo-ratchet/shrink-pr-body before after "https://example.test/run/1"))]
     (is (str/includes? (body ["# still our problem" ". fixed, so no longer our problem"])
                        "{:case-symbol-test  2 => 1}"))

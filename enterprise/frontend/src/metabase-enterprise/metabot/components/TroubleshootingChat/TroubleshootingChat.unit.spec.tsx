@@ -10,15 +10,19 @@ import {
 import { mockSettings } from "__support__/settings";
 import { screen, within } from "__support__/ui";
 import { METABOT_ERR_MSG } from "metabase/metabot/constants";
+import { getIncompleteTurnMessage } from "metabase/metabot/state";
 import {
   DraftProbe,
   enterChatMessage,
+  feedbackModal,
   forkButton,
+  incompleteResponse,
   input,
   lastChatMessage,
   lastReqBody,
   mockAgentEndpoint,
   setup as setupMetabot,
+  thumbsUp,
   whoIsYourFavoriteResponse,
 } from "metabase/metabot/tests/utils";
 import { checkNotNull } from "metabase/utils/types";
@@ -68,16 +72,18 @@ function setup({
 }
 
 describe("TroubleshootingChat", () => {
-  it("names the chat after the Metabot and says what it reads and where the text goes", async () => {
+  it("says what the chat reads and where the text goes", async () => {
     setup();
 
     expect(
       await screen.findByRole("heading", {
-        name: `Troubleshoot with ${METABOT_NAME}`,
+        name: "Get help from an AI assistant",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/looks at this instance/)).toHaveTextContent(
-      `${METABOT_NAME} looks at this instance to help find the cause of a problem, without changing your settings or content. Your messages and what it reads, including some of your data, go to your AI provider.`,
+    expect(
+      screen.getByText(/look at the state of your instance/),
+    ).toHaveTextContent(
+      "The AI assistant will look at the state of your instance and its content to help find the cause of a problem. It will not change any settings or content. Your messages and the information the assistant reads, including some of your data, will be sent to your AI provider.",
     );
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
@@ -87,9 +93,14 @@ describe("TroubleshootingChat", () => {
 
     expect(
       await screen.findByText(
-        `${METABOT_NAME} isn't perfect. Double-check results.`,
+        "The AI assistant isn't perfect. Double-check results.",
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        `${METABOT_NAME} isn't perfect. Double-check results.`,
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("sends each message to the doctor profile and shows the reply", async () => {
@@ -245,9 +256,52 @@ describe("TroubleshootingChat", () => {
 
     expect(
       screen.queryByRole("heading", {
-        name: `Troubleshoot with ${METABOT_NAME}`,
+        name: "Get help from an AI assistant",
       }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("names the assistant `AI assistant`, not the Metabot name", () => {
+    it("in the alert of a turn that stopped at the step limit", async () => {
+      mockAgentEndpoint({ events: incompleteResponse("tool-calls") });
+      setup();
+
+      await enterChatMessage("Why does sync fail?");
+
+      expect(
+        await screen.findByText(
+          getIncompleteTurnMessage("step-limit", "AI assistant"),
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("in the error of a request that is not authenticated", async () => {
+      setup();
+      fetchMock.post("path:/api/metabot/agent-streaming", 401);
+
+      await enterChatMessage("Why does sync fail?");
+
+      expect(
+        await screen.findByText(
+          METABOT_ERR_MSG.unauthenticated("AI assistant"),
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("in the title of the feedback modal", async () => {
+      mockAgentEndpoint({ events: whoIsYourFavoriteResponse });
+      setup();
+
+      await enterChatMessage("Why does sync fail?");
+      await screen.findByText("You, but don't tell anyone.");
+      await userEvent.click(
+        await thumbsUp(checkNotNull(await lastChatMessage())),
+      );
+
+      expect(
+        within(await feedbackModal()).getByText("AI assistant feedback"),
+      ).toBeInTheDocument();
+    });
   });
 
   it("asks the admin to connect to a model when no AI provider is set", async () => {
@@ -258,6 +312,9 @@ describe("TroubleshootingChat", () => {
     expect(
       await screen.findByRole("button", { name: "connect to a model" }),
     ).toBeInTheDocument();
+    expect(screen.getByText(/To use the AI assistant/)).toHaveTextContent(
+      "To use the AI assistant, please connect to a model.",
+    );
     expect(screen.queryByTestId("metabot-chat-input")).not.toBeInTheDocument();
     expect(screen.queryByText(/isn't perfect/)).not.toBeInTheDocument();
     expect(

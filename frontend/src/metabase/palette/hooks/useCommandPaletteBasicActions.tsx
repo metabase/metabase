@@ -207,7 +207,7 @@ export const useCommandPaletteBasicActions = ({
       icon: "document",
       perform: () => {
         dispatch(closeNavbar());
-        navigate(Urls.newDocument());
+        navigate(Urls.newDocument({ collectionId }));
       },
     });
 
@@ -292,7 +292,8 @@ export const useCommandPaletteBasicActions = ({
     if (personalCollectionId) {
       actions.push({
         id: "navigate-personal-collection",
-        perform: () => navigate(`/collection/${personalCollectionId}`),
+        perform: () =>
+          navigate(Urls.collection({ id: personalCollectionId, name: "" })),
       });
     }
 

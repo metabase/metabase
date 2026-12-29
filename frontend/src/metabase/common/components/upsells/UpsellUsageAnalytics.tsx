@@ -2,12 +2,12 @@ import { t } from "ttag";
 
 import usageAnalyticsIllustrationSource from "assets/img/usage-analytics.png?url";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getDocsUrl } from "metabase/selectors/settings";
 import { Box, type BoxProps, Text } from "metabase/ui";
 
 import { UpsellCard, type UpsellCardProps } from "./UpsellCard";
+import { PLUGIN_UPSELLS } from "./plugins";
 
 export const UpsellUsageAnalytics = (
   props: BoxProps &
@@ -18,7 +18,7 @@ export const UpsellUsageAnalytics = (
 ) => {
   const campaign = "usage_analytics";
   const { location } = props;
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
     feature: "audit_app",
@@ -26,7 +26,7 @@ export const UpsellUsageAnalytics = (
   const usageAnalyticsUrl = useSelector((state) =>
     // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Upsell component only visible to admins
     getDocsUrl(state, {
-      page: "usage-and-performance-tools/usage-analytics",
+      page: "monitor/usage-analytics",
     }),
   );
   return (

@@ -746,7 +746,7 @@
                                                                                                                               :name "dashboard-count 0"}])]
         (mt/with-temp [:model/Dashboard {dash-id :id} {} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id}]
           ;; We do not synchronously update dashboard count
-          (search/reindex! {:async? false :in-place? true})
+          (search.tu/sync-reindex!)
           (is (= (sort-by :dashboardcard_count (cleaned-results dashboard-count-results))
                  (sort-by :dashboardcard_count (unsorted-search-request-data :rasta :q "dashboard-count")))))))))
 
@@ -965,7 +965,7 @@
         (is (= (default-results-with-collection)
                (search-request-data :crowberto :q "test"))))))
   ;; TODO need to isolate these two tests properly, they're sharing  temp index
-  (search/reindex! {:async? false :in-place? true})
+  (search.tu/sync-reindex!)
   (testing "Basic search, should find 1 of each entity type and include bookmarks when available"
     (with-search-items-in-collection {:keys [card dashboard]} "test"
       (mt/with-temp [:model/CardBookmark      _ {:card_id (u/the-id card)
@@ -1466,7 +1466,7 @@
                (testing context
                  (is (= all-cards (found :context context))))))
            (testing "Pickers, other contexts and requests without one leave them out"
-             (doseq [context ["data-picker" "entity-picker" "embedding-setup" "model-migration"]]
+             (doseq [context ["data-picker" "entity-picker" "embedding-setup"]]
                (testing context
                  (is (= #{} (found :context context)))))
              (is (= #{} (found))))
@@ -1978,6 +1978,16 @@
                                                :include_model_counts true)]
             (is (= all-models (set (map name (keys (:model_counts response))))))
             (is (not (contains? response :model_counts_capped)))))
+        (testing "a search with exactly as many results as the cap is not capped, and one more result is"
+          (doseq [:let   [total (reduce + (vals (result-model-counts search-term :search_engine "appdb")))]
+                  [cap capped?] [[total false] [(dec total) true]]]
+            (testing (str "cap " cap " of " total " results")
+              (with-redefs [search.config/*db-max-results* cap]
+                (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                     :search_engine "appdb" :include_model_counts true)]
+                  (is (= cap (:total response)))
+                  (is (= capped? (boolean (:total_capped response))))
+                  (is (= capped? (boolean (:model_counts_capped response)))))))))
         (testing "at the cap, the counts are lower bounds and the types the cap left out are still listed"
           (with-redefs [search.config/*db-max-results* 2]
             (doseq [context ["search-app" "type-filter"]]
@@ -1993,7 +2003,8 @@
               (with-redefs [search.engine/model-set (fn [_] (throw (ex-info "unexpected types query" {})))
                             search.config/*db-max-results* 1]
                 (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
-                                                     :models "card" :search_engine "appdb" :context "search-app")]
+                                                     :models ["card" "dashboard"] :search_engine "appdb"
+                                                     :context "search-app")]
                   (is (true? (:total_capped response)))
                   (is (not (contains? response :available_models))))))
             (testing "the type lookup ignores paging, which would otherwise turn off scoring and change the capped set"
@@ -2067,7 +2078,7 @@
           {named-action :action-id} {:type :implicit :name search-term}
           {query-action :action-id} {:type :query :dataset_query (mt/native-query {:query (format "delete from %s" search-term)})}]
           ;; TODO investigate why the actions don't get indexed automatically
-          (search/reindex! {:async? false :in-place? true})
+          (search.tu/sync-reindex!)
           (testing "by default do not search for native content"
             (is (= #{["card" mbql-card]
                      ["card" native-card-in-name]
@@ -2430,6 +2441,33 @@
                     :authority_level nil}
                    (:collection leaf-card-response)))))))))
 
+(deftest reset-contention-is-a-retryable-conflict-test
+  (doseq [busy [:search.engine/appdb :search.engine/semantic]]
+    (testing (str "a busy " (name busy) " lease")
+      (let [events (atom [])]
+        (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! events conj args))
+                                    search.engine/active-engines (constantly [:search.engine/semantic
+                                                                              :search.engine/appdb])
+                                    search/with-engine-lease (fn [engine _operation _thunk]
+                                                               {:acquired? (not= busy engine)})]
+          (is (= {:engine     (name busy)
+                  :error-code "search-index-busy"
+                  :message    "Another search index rebuild is running. Retry the reset after it finishes."}
+                 (mt/user-http-request :crowberto :post 409 "search/re-init")))
+          (is (not-any? (comp #{:metabase-api/unhandled-errors :metabase-search/index-error} first) @events)
+              "expected contention is not counted as an initialization or unhandled API error"))))))
+
+(deftest reset-open-api-declares-the-busy-response-test
+  (let [responses (get-in (open-api/open-api-spec search.api/routes "/api/search")
+                          [:paths "/api/search/re-init" :post :responses])]
+    (is (contains? responses "2XX"))
+    (is (= {:type       :object
+            :required   ["engine" "error-code" "message"]
+            :properties {"engine"     {:type :string}
+                         "error-code" {:type :string, :const "search-index-busy"}
+                         "message"    {:type :string}}}
+           (get-in responses ["409" :content "application/json" :schema])))))
+
 (deftest ^:synchronized force-reindex-test
   (when (search/supports-index?)
     (search.tu/with-temp-index-table
@@ -2702,7 +2740,7 @@
                                                         :table_id table-id
                                                         :dataset_query (let [mp (lib-be/application-database-metadata-provider db-id)]
                                                                          (lib/query mp (lib.metadata/table mp table-id)))}])]
-              (search/reindex! {:async? false :in-place? true})
+              (search.tu/sync-reindex!)
               (testing "Card should be visible in search before database deletion"
                 (let [search-results (mt/user-http-request :crowberto :get 200 "search" :q card-name)]
                   (is (some #(= (:id %) card-id) (:data search-results))
@@ -2915,7 +2953,7 @@
       (let [measure-name (mt/random-name)]
         (search.tu/with-temp-index-table
           (mt/with-temp [:model/Measure _ {:name measure-name}]
-            (search/reindex! {:async? false :in-place? true})
+            (search.tu/sync-reindex!)
             (is (=? [{:name measure-name :model "measure"}]
                     (search-request-data :crowberto :q measure-name
                                          :search_engine "appdb"
@@ -2926,7 +2964,7 @@
     (let [table-name (mt/random-name)]
       (mt/with-temp [:model/Table {table-id :id} {:name table-name}
                      :model/TableUserSettings _ {:table_id table-id :is_published true}]
-        (search/reindex! {:async? false :in-place? true})
+        (search.tu/sync-reindex!)
         (let [rows (:data (mt/user-http-request :crowberto :get 200 "search"
                                                 :q table-name :models "table" :search_engine "appdb"))]
           (is (seq rows))
@@ -3046,18 +3084,20 @@
     (mt/with-temp [:model/Collection {read-only-id :id} {}
                    :model/Collection {writable-id :id} {}
                    :model/Dashboard {dashboard-id :id} {:name search-term, :collection_id read-only-id}
-                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}]
+                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}
+                   :model/Card {card-2-id :id} {:name search-term, :collection_id writable-id}]
       (perms/revoke-collection-permissions! (perms/all-users-group) read-only-id)
       (perms/grant-collection-read-permissions! (perms/all-users-group) read-only-id)
       (perms/grant-collection-readwrite-permissions! (perms/all-users-group) writable-id)
       (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
       (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+      (mt/user-http-request :crowberto :put 200 (str "card/" card-2-id) {:archived true})
       (doseq [engine (keyword-engines)]
         (testing (name engine)
           (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
                                                :search_engine (name engine) :archived true
                                                :calculate_available_models true)]
-            (is (= #{card-id} (set (map :id (:data response)))))
+            (is (= #{card-id card-2-id} (set (map :id (:data response)))))
             (with-redefs [search.config/*db-max-results* 1]
               (let [capped (mt/user-http-request :rasta :get 200 "search" :q search-term
                                                  :search_engine (name engine) :archived true

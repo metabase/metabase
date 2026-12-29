@@ -13,8 +13,8 @@ import type {
   EmbeddingParameterVisibility,
   Parameter,
   ParameterId,
+  ParameterValueOrArray,
   ParameterValuesConfig,
-  RowValue,
   TemplateTag,
   TemplateTagId,
 } from "metabase-types/api";
@@ -38,7 +38,10 @@ interface TagEditorSidebarProps {
     tag: TemplateTag,
     config: ParameterValuesConfig,
   ) => void;
-  setParameterValue: (tagId: TemplateTagId, value: RowValue) => void;
+  setParameterValue: (
+    tagId: TemplateTagId,
+    value: ParameterValueOrArray | null,
+  ) => void;
   onClose: () => void;
   getEmbeddedParameterVisibility: GetEmbeddedParamVisibility;
   parametersAreUserVisible?: boolean;
@@ -119,7 +122,10 @@ interface SettingsPaneProps {
     tag: TemplateTag,
     config: ParameterValuesConfig,
   ) => void;
-  setParameterValue: (tagId: TemplateTagId, value: RowValue) => void;
+  setParameterValue: (
+    tagId: TemplateTagId,
+    value: ParameterValueOrArray | null,
+  ) => void;
   getEmbeddedParameterVisibility: GetEmbeddedParamVisibility;
   parametersAreUserVisible?: boolean;
 }

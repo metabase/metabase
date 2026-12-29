@@ -1,6 +1,7 @@
 ---
 title: Building custom visualizations
 summary: Use the Custom Visualizations SDK to build, develop, and package your own chart types for Metabase.
+nav: false
 ---
 
 # Building custom visualizations

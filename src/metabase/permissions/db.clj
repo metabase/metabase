@@ -125,21 +125,48 @@
                             :where  [:= :pgm.user_id user-id]}
                            :i]]}))
 
+(defn- database-most-restrictive-rank-pairs-query
+  "The query of [[database-most-restrictive-rank-pairs]] on the Databases with `ids`, for the groups that the rows of
+  `groups`, a FROM item aliased `pgm` with a `group_id` column, filtered by `where`, give."
+  [groups where perm-type ids]
+  {:select   [:i.db_id [[:min :i.worst] :mn] [[:max :i.worst] :mx]]
+   :from     [[^:allow-subquery
+               {:select [[:d.id :db_id] [(worst-rank-case perm-type (conj (scope-clauses perm-type {}) [:= :p.db_id :d.id])) :worst]]
+                :from   [groups]
+                :join   [[(t2/table-name :model/Database) :d] [:in :d.id ids]]
+                :where  where}
+               :i]]
+   :group-by [:i.db_id]})
+
 (mu/defn database-most-restrictive-rank-pairs :- [:sequential [:map [:db_id :int] [:mn [:maybe :int]] [:mx [:maybe :int]]]]
   "[[most-restrictive-rank-pair]] of the scope of each of the Databases with `db-ids`, probed for all of them at once."
   [user-id   :- [:maybe ::lib.schema.id/user]
    perm-type :- ::permissions.schema/data-permission-type
    db-ids    :- [:sequential ::lib.schema.id/database]]
   (mdb/select-batched
-   (fn [ids]
-     (t2/query {:select   [:i.db_id [[:min :i.worst] :mn] [[:max :i.worst] :mx]]
-                :from     [[^:allow-subquery
-                            {:select [[:d.id :db_id] [(worst-rank-case perm-type (conj (scope-clauses perm-type {}) [:= :p.db_id :d.id])) :worst]]
-                             :from   [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
-                             :join   [[(t2/table-name :model/Database) :d] [:in :d.id ids]]
-                             :where  [:= :pgm.user_id user-id]}
-                            :i]]
-                :group-by [:i.db_id]}))
+   #(t2/query (database-most-restrictive-rank-pairs-query [(t2/table-name :model/PermissionsGroupMembership) :pgm]
+                                                          [:= :pgm.user_id user-id]
+                                                          perm-type
+                                                          %))
+   db-ids))
+
+(mu/defn groups-database-most-restrictive-rank-pairs :- [:sequential [:map {:closed true}
+                                                                      [:db_id :int]
+                                                                      [:mn [:maybe :int]]
+                                                                      [:mx [:maybe :int]]]]
+  "[[database-most-restrictive-rank-pairs]] for the groups with `group-ids` in place of the groups of a User."
+  [group-ids :- [:set ms/PositiveInt]
+   perm-type :- ::permissions.schema/data-permission-type
+   db-ids    :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched
+   #(t2/query (database-most-restrictive-rank-pairs-query [^:allow-subquery
+                                                           {:select [[:id :group_id]]
+                                                            :from   [(t2/table-name :model/PermissionsGroup)]
+                                                            :where  [:in :id group-ids]}
+                                                           :pgm]
+                                                          nil
+                                                          perm-type
+                                                          %))
    db-ids))
 
 (defn- database-level-values-query

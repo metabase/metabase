@@ -47,8 +47,8 @@
   secret everywhere: it is masked on the way out of the API and preserved when a client echoes the mask back."
   [{:type          "anthropic"
     :label         (deferred-tru "Anthropic")
-    :default-model "claude-sonnet-4-6"
-    :mini-model    "claude-haiku-4-5-20251001"
+    :default-model "claude-sonnet-5-5"
+    :mini-model    "claude-haiku-5-5"
     :fields        [{:key         :api-key
                      :label       (deferred-tru "API key")
                      :type        :password
@@ -218,9 +218,11 @@
                     {:id "google/gemini-3.8-flash"             :display_name "Gemini 3.8 Flash"}
                     {:id "anthropic/claude-fable-5-1"          :display_name "Claude Fable 5.1"}
                     {:id "anthropic/claude-fable-5"            :display_name "Claude Fable 5"}
+                    {:id "anthropic/claude-opus-5-6"           :display_name "Claude Opus 5.6"}
                     {:id "anthropic/claude-opus-5-5"           :display_name "Claude Opus 5.5"}
                     {:id "anthropic/claude-opus-5"             :display_name "Claude Opus 5"}
                     {:id "anthropic/claude-opus-4-6"           :display_name "Claude Opus 4.6"}
+                    {:id "anthropic/claude-sonnet-5-6"         :display_name "Claude Sonnet 5.6"}
                     {:id "anthropic/claude-sonnet-5-5"         :display_name "Claude Sonnet 5.5"}
                     {:id "anthropic/claude-sonnet-5"           :display_name "Claude Sonnet 5"}
                     {:id "anthropic/claude-sonnet-4-6"         :display_name "Claude Sonnet 4.6"}
@@ -328,6 +330,8 @@
    {:type          "bedrock"
     :label         (deferred-tru "Amazon Bedrock")
     :default-model "anthropic.claude-opus-4-8"
+    ;; Mantle serves Haiku 5.5 only in us-gov-west-1, so short tasks would run on the Metabot model everywhere else:
+    ;; https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html
     :mini-model    "anthropic.claude-haiku-4-5"
     ;; A connection with a model ID serves that model instead of the catalog.
     :model-fields  [:model-id]
@@ -414,8 +418,8 @@
                      :help  (deferred-tru "Required for Ollama Cloud. Leave blank if your server doesn''t require one.")}]}
    {:type                 "openai-compatible"
     :label                (deferred-tru "OpenAI-compatible API")
-    ;; served by vLLM's adapter, whose connect check adds :model-reasoning to the stored config
-    :stored-config-fields [:model-reasoning]
+    ;; served by vLLM's adapter, whose connect check adds these to the stored config
+    :stored-config-fields [:model-reasoning :forced-tool-calls]
     :default-model        nil
     :model-fields         [:model-id]
     :fields               [{:key         :base-url
@@ -440,6 +444,8 @@
     :label         (deferred-tru "Metabase AI service")
     :managed?      true
     :singleton?    true
+    ;; Usage reporting and the free-tier limit read the token meter named after this model, so it changes only
+    ;; together with the metering.
     :default-model "anthropic/claude-sonnet-4-6"
     ;; The proxy serves one benchmarked model rather than a listable catalog, so the models are fixed here instead
     ;; of fetched. This is also the allow-list `llm-metabot-provider` is validated against.
@@ -1383,6 +1389,15 @@
                         (update field-key setting/obfuscate-value)))
                     (or config' {})
                     (secret-or-unknown-field-keys type config)))))
+
+(defn connection-secret-values
+  "The value of each secret field of each of `connections`, a decoded value of the `llm-providers` setting: the fields
+  that [[redact]] masks."
+  [connections]
+  (into []
+        (mapcat (fn [{:keys [type config]}]
+                  (filter string? (map #(get config %) (secret-or-unknown-field-keys type config)))))
+        connections))
 
 (defn merge-config
   "Layer a client-supplied `config` over the `existing` one, keeping the stored secret whenever the client echoed

@@ -28,9 +28,9 @@
   [ids]
   (let [ids (into #{} (filter int?) ids)]
     (when (seq ids)
-      (into {} (for [card  (t2/hydrate (toolkit.db/cards ids) :can_read)
-                     :when (mi/can-read? card)]
-                 [(:id card) card])))))
+      (u/for-map [card  (t2/hydrate (toolkit.db/cards ids) :can_read)
+                  :when (mi/can-read? card)]
+        [(:id card) card]))))
 
 (defn- normalize-parameters
   "Coerce the compiled `:parameters` in `m` from their JSON shape to the internal keyword shape.

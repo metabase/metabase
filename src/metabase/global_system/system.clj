@@ -19,8 +19,7 @@
   (:import
    (clojure.lang IDeref)
    (java.io Writer)
-   (java.util.concurrent ConcurrentHashMap)
-   (java.util.function Function)))
+   (java.util.concurrent ConcurrentHashMap)))
 
 (set! *warn-on-reflection* true)
 
@@ -65,7 +64,7 @@
 (defn- root-lock
   "The lock for the root slot of `k`, the same object every time for a given `k`."
   [k]
-  (.computeIfAbsent ^ConcurrentHashMap root-locks k (reify Function (apply [_ _] (Object.)))))
+  (.computeIfAbsent ^ConcurrentHashMap root-locks k (fn [_] (Object.))))
 
 (defmacro ^:private with-root-lock
   "Run `body` holding the lock for the root slot of `k`."

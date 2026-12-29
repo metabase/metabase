@@ -69,6 +69,7 @@
     :swap-tables              value
     :ambiguous-comment        value
     :unparsed-commands        value
+    :statement-types          value
     :transpile-sql            (if (= "success" (:status value))
                                 (update value :transpiled_sql sql-tokens)
                                 (select-keys value [:status :reason]))))
@@ -269,6 +270,8 @@
         (run ctx :ambiguous-comment dialect sql [] #(protocol/ambiguous-comment % dialect sql)))
       (unparsed-commands [_ dialect sql]
         (run ctx :unparsed-commands dialect sql [] #(protocol/unparsed-commands % dialect sql)))
+      (statement-types [_ dialect sql]
+        (run ctx :statement-types dialect sql [] #(protocol/statement-types % dialect sql)))
       (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?]
         (run ctx :single-stmt-of-type dialect sql [stmt-type]
              #(protocol/single-stmt-of-type % dialect sql stmt-type check-rebuild?)))

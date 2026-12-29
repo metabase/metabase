@@ -66,7 +66,7 @@ function setup({
     parameters: actionParameters,
   }),
   runError,
-  initialRoute = Urls.dataStudioActionTest(1, test.id),
+  initialRoute = Urls.dataStudioActionTest({ id: 1 }, test.id),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
@@ -117,7 +117,7 @@ describe("ActionTestOverviewPage", () => {
     ).toHaveLength(2);
     expect(
       await screen.findByRole("link", { name: "Refund order" }),
-    ).toHaveAttribute("href", "/data-studio/actions/1/tests");
+    ).toHaveAttribute("href", "/data-studio/actions/1-refund-order/tests");
   });
 
   it("selects the Overview tab", async () => {
@@ -163,7 +163,8 @@ describe("ActionTestOverviewPage", () => {
         action_id: 1,
         can_run: false,
         database_refusal: {
-          message: "Data tests on this database require a writable connection.",
+          message:
+            "Action tests on this database require a writable connection.",
           error_code: "action-test.shared-write-login",
           database_id: 1,
         },
@@ -174,12 +175,12 @@ describe("ActionTestOverviewPage", () => {
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
     expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
-      "Data tests on this database require a writable connection.",
+      "Action tests on this database require a writable connection.",
     );
   });
 
   it("shows the error when the action can't be loaded", async () => {
-    setup({ initialRoute: Urls.dataStudioActionTest(5, 2) });
+    setup({ initialRoute: Urls.dataStudioActionTest({ id: 5 }, 2) });
 
     expect(
       await screen.findByText("You can't see this action"),
@@ -187,13 +188,13 @@ describe("ActionTestOverviewPage", () => {
   });
 
   it("shows the error when the test can't be loaded", async () => {
-    setup({ initialRoute: Urls.dataStudioActionTest(1, 99) });
+    setup({ initialRoute: Urls.dataStudioActionTest({ id: 1 }, 99) });
 
     expect(await screen.findByText("No such test")).toBeInTheDocument();
   });
 
   it("shows a loading indicator while the test loads", async () => {
-    setup({ initialRoute: Urls.dataStudioActionTest(1, SLOW_TEST_ID) });
+    setup({ initialRoute: Urls.dataStudioActionTest({ id: 1 }, SLOW_TEST_ID) });
 
     expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
     expect(
@@ -228,7 +229,7 @@ describe("ActionTestOverviewPage", () => {
     );
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
-      "/data-studio/actions/1/tests/2/runs",
+      "/data-studio/actions/1-refund-order/tests/2/runs",
     );
   });
 
@@ -366,7 +367,7 @@ describe("ActionTestOverviewPage", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(/The real tables aren't touched/),
+      screen.queryByText(/in place of the tables it reads/),
     ).not.toBeInTheDocument();
   });
 

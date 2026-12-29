@@ -64,39 +64,6 @@ export const getItemsByStatus = (
   status: HealthCheckStatus,
 ) => items.filter((item) => item.status === status);
 
-type HealthCheckItemAction = {
-  label: string;
-  url: string;
-};
-
-export const getHealthCheckItemAction = (
-  checkId: HealthCheckId,
-  item: HealthCheckItem,
-): HealthCheckItemAction | null =>
-  match({ checkId, item })
-    .with(
-      { checkId: "all-users-permissions", item: { entity_type: "collection" } },
-      ({ item }) => ({
-        label: t`Open permissions`,
-        url: Urls.collectionPermissions(item.entity_id),
-      }),
-    )
-    .with(
-      { checkId: "all-users-permissions", item: { entity_type: "database" } },
-      ({ item }) => ({
-        label: t`Open permissions`,
-        url: Urls.databaseDataPermissions(item.entity_id),
-      }),
-    )
-    .with(
-      { checkId: "all-users-permissions", item: { entity_type: "group" } },
-      ({ item }) => ({
-        label: t`Open permissions`,
-        url: Urls.groupDataPermissions(item.entity_id),
-      }),
-    )
-    .otherwise(() => null);
-
 export const getHealthCheckSettingsUrl = (checkId: HealthCheckId) =>
   match(checkId)
     .with("https-site-url", "https-redirect", () => Urls.generalSettings())

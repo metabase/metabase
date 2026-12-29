@@ -9,7 +9,7 @@ summary: How to hide and protect sensitive data in different types of embeds.
 
 There are two basic ways to secure stuff on the internet:
 
-1. **Authentication** looks at _who_ someone is (using standards such as [JWT](../people-and-groups/authenticating-with-jwt.md) or [SAML](../people-and-groups/authenticating-with-saml.md)).
+1. **Authentication** looks at _who_ someone is (using standards such as [JWT](../authentication/jwt.md) or [SAML](../authentication/saml.md)).
 2. **Authorization** looks at _what_ someone has access to (using standards such as OAuth 2.0).
 
 In this guide, we'll talk primarily about authentication.
@@ -73,7 +73,7 @@ Without a Metabase account, however, Metabase won't have a way to remember a use
 
 - Metabase [permissions](../permissions/introduction.md) and [row and column security](../permissions/row-and-column-security.md) won't work --- if you need to lock down sensitive data, you must set up [locked parameters](#example-securing-data-with-locked-parameters-on-a-guest-embed) for _each_ of your guest embeds.
 - Any filter selections in a guest embed will reset once the signed JWT expires, _unless_ you configure [JWT refresh](./guest-embedding.md#refreshing-or-initializing-the-jwt-from-your-server) so the embed swaps in a fresh token without reloading.
-- All guest embed usage will show up in [usage analytics](../usage-and-performance-tools/usage-analytics.md) under "External user".
+- All guest embed usage will show up in [usage analytics](../monitor/usage-analytics.md) under "External user".
 
 ## Security in guest embedding vs. modular and full app embedding
 
@@ -165,7 +165,7 @@ The flow might look something like this:
 
 {% include plans-blockquote.html feature="Authenticated embeds" is_plural=true %}
 
-Modular embedding (including using the [SDK](./sdk/introduction.md)), and [full-app embedding](./full-app-embedding.md) integrate with SSO (either [JWT](../people-and-groups/authenticating-with-jwt.md) or [SAML](../people-and-groups/authenticating-with-saml.md)) to authenticate and authorize people in one flow. The auth integration makes it easy to map user attributes (such as a person's role or department) to granular levels of data access, including:
+Modular embedding (including using the [SDK](./sdk/introduction.md)), and [full-app embedding](./full-app-embedding.md) integrate with SSO (either [JWT](../authentication/jwt.md) or [SAML](../authentication/saml.md)) to authenticate and authorize people in one flow. The auth integration makes it easy to map user attributes (such as a person's role or department) to granular levels of data access, including:
 
 - [Tables](../permissions/data.md)
 - [Rows](../permissions/row-and-column-security.md#row-level-security-filter-by-a-column-in-the-table)
@@ -174,7 +174,7 @@ Modular embedding (including using the [SDK](./sdk/introduction.md)), and [full-
 
 ![Full app embedding with SSO.](https://cdn.metabase.com/docs/131d6f82f5f445d7a4b64fdbc63faa39db0c179afeb565fe1d67960bf9b44a61/full-app-embedding-sso.png)
 
-This diagram shows you how a full app embed gets secured with [SSO](../people-and-groups/start.md#sso-for-metabase-pro-and-enterprise-plans):
+This diagram shows you how a full app embed gets secured with [SSO](../authentication/start.md#sso-for-metabase-pro-and-enterprise-plans):
 
 1. **Visitor arrives**: your frontend gets a request to display all content, including a Metabase component (such as a React component).
 2. **Load embed**: your frontend component loads the Metabase frontend using your [embedding URL](./full-app-embedding.md#pointing-an-iframe-to-a-metabase-url).
@@ -187,13 +187,13 @@ This diagram shows you how a full app embed gets secured with [SSO](../people-an
 6. **Response**: your Metabase backend returns data based on the user attributes encoded in the session info.
 7. **Success**: your frontend component displays the embedded Metabase page with the correct data for the logged-in visitor.
 
-The mechanics of step 4 will vary a bit depending on whether you use [JWT](../people-and-groups/authenticating-with-jwt.md) or [SAML](../people-and-groups/authenticating-with-saml.md) for SSO.
+The mechanics of step 4 will vary a bit depending on whether you use [JWT](../authentication/jwt.md) or [SAML](../authentication/saml.md) for SSO.
 
 ### Example: securing data with SSO and row and column security
 
 In our guest embedding example, we used [locked parameters](#example-securing-data-with-locked-parameters-on-a-guest-embed) to display secure filtered views of the Accounts table.
 
-The nice thing about modular and full app embedding and [SSO](../people-and-groups/start.md#sso-for-metabase-pro-and-enterprise-plans) integration is that we don't have to manually manage locked parameters for each embed. Instead, we can map user attributes from our identity provider (IdP) to [permissions](../permissions/introduction.md) and [row and column security](../permissions/row-and-column-security.md) in Metabase. People can get authenticated and authorized to self-serve specific subsets of data from their very first login.
+The nice thing about modular and full app embedding and [SSO](../authentication/start.md#sso-for-metabase-pro-and-enterprise-plans) integration is that we don't have to manually manage locked parameters for each embed. Instead, we can map user attributes from our identity provider (IdP) to [permissions](../permissions/introduction.md) and [row and column security](../permissions/row-and-column-security.md) in Metabase. People can get authenticated and authorized to self-serve specific subsets of data from their very first login.
 
 Let's expand on our Accounts example to include a Tenant ID. The Tenant ID represents the parent org for a group of customers:
 

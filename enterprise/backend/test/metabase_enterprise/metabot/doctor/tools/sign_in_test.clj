@@ -47,8 +47,8 @@
   (testing "an email address also matches the accounts with the same part before @, so a mistyped domain shows"
     (mt/with-temp [:model/User _ {:first_name "Ibis" :last_name "Glossy" :email "ibis.glossy@exmaple.com"}]
       (let [out (user-status "ibis.glossy@example.com")]
-        (is (str/includes? out (str "Accounts whose email or name contains \"ibis.glossy@example.com\" or "
-                                    "\"ibis.glossy\" (1):")))
+        (is (str/includes? out (str "Accounts whose email or name contains the `query` of the call or its part "
+                                    "before the `@` (1):")))
         (is (str/includes? out "- \"Ibis Glossy\", ibis.glossy@exmaple.com (user id ")))))
   (testing "with no match, it says how to search again"
     (is (str/includes? (user-status "nobody.at.all@example.com")
@@ -75,7 +75,7 @@
        rows
        (fn []
          (let [out (user-status "plover")]
-           (is (str/includes? out "\"plover\" (10 shown):"))
+           (is (str/includes? out "the `query` of the call (10 shown):"))
            (is (= 10 (count (re-seq #"(?m)^- \"Plover Number \d+\", " out))))
            (is (str/includes? out "(More accounts match. Call again with a longer part of the name or the email address.)"))))))
     (testing "with exactly 10 matching accounts, it shows all and says nothing more"
@@ -83,7 +83,7 @@
        (take 10 rows)
        (fn []
          (let [out (user-status "plover")]
-           (is (str/includes? out "\"plover\" (10):"))
+           (is (str/includes? out "the `query` of the call (10):"))
            (is (not (str/includes? out "More accounts match")))))))))
 
 (deftest user-status-account-test
@@ -466,7 +466,9 @@
             (let [out (status-out)]
               (is (str/includes? out "2032-02-05T21:00:23Z, so it expired. Metabase does not check this date"))
               (is (str/includes? out "when SAML sign-in fails since about that date, that new certificate"))
-              (is (str/includes? out "\"SAML response validation failed\"")))))))))
+              (is (str/includes? out "\"SAML response validation failed\""))
+              (testing "and it rules the certificate out when a tenant or group message follows that line"
+                (is (str/includes? out "the signature passed, so the certificate is not the cause"))))))))))
 
 (deftest sign-in-status-unreadable-saml-certificate-test
   (testing "a certificate that Metabase cannot read"

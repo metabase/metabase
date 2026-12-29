@@ -40,6 +40,9 @@
 (defmulti results
   "Return a reducible of the search result matching a given query.
 
+  An engine that applies its own row limit before filtering, so that search cannot see how many rows the limit cut,
+  marks the result with `::truncated?` in its metadata when it reached that limit.
+
   When the engine has no index that can serve the query, it throws an ex-info with `:search/index-not-found? true`
   in its ex-data. Callers check it with `metabase.search.core/index-not-found?`."
   {:arglists '([search-context])}
@@ -202,15 +205,6 @@
               (str (removal-notice engine) " A search asked for it, with the search_engine parameter or the cookie"
                    " that parameter sets, and is served as if it named no engine.")))
 
-(def ^:private setting-removal-advice
-  "What each setting's warning tells the operator to change when the setting names a removed engine."
-  {:search-engine             "Unset MB_SEARCH_ENGINE to use the default engine without this warning."
-   :additional-search-engines "Remove it from additional-search-engines to stop this warning."})
-
-(defn- warn-removed-engine-configured! [setting engine]
-  (warn-once! [:removed setting engine]
-              (str (removal-notice engine) " " (setting-removal-advice setting))))
-
 (defn canonical-engine
   "Coerce an engine name (string or keyword) to its canonical engine keyword.
   Resolves legacy names and tolerates the qualified search.engine/ prefix the API echoes in responses.
@@ -222,6 +216,36 @@
         stripped    (str/replace raw #"^search\.engine/" "")
         engine-name (if (str/blank? stripped) raw stripped)]
     (keyword "search.engine" (get legacy-engine-names engine-name engine-name))))
+
+(defn- unconfigured-default-engine
+  "The engine that would serve search with no engine configured, or appdb when none is registered yet."
+  []
+  (or (first (filter supported-engine? (filter known-engine? default-engine-precedence)))
+      :search.engine/appdb))
+
+(defn- setting-removal-advice
+  "What to change to stop the warning that `setting` names the removed `engine`.
+  A search-engine value can come from `MB_SEARCH_ENGINE`, or from an app DB row stored before the setting became
+  read-only, which nothing can now change, but which the environment variable overrides.
+  When both name `engine`, unsetting the variable would leave the stored row in effect, so the advice is the app DB's."
+  [setting engine]
+  (cond
+    (= :additional-search-engines setting)
+    "Remove it from additional-search-engines to stop this warning."
+
+    (and (= :env (settings/configured-search-engine-source))
+         (not= engine (some-> (settings/stored-search-engine) canonical-engine)))
+    "Unset MB_SEARCH_ENGINE to use the default engine without this warning."
+
+    :else
+    (str "It is configured in the app database, where it can no longer be changed. Set MB_SEARCH_ENGINE to "
+         (name (unconfigured-default-engine)) ", which overrides it, to stop this warning.")))
+
+(defn- warn-removed-engine-configured! [setting engine]
+  (let [warning-key [:removed setting engine]]
+    ;; This runs on every read of the setting, so only work out the advice for the one time it is logged.
+    (when-not (contains? @warned-engine-values warning-key)
+      (warn-once! warning-key (str (removal-notice engine) " " (setting-removal-advice setting engine))))))
 
 (defn- validated-engine
   "Coerce an engine name configured in `setting` to a known engine keyword.
@@ -313,13 +337,15 @@
 
 (defn active-engines
   "The engines for which we maintain an index, default engine first.
-  The default engine and any [[settings/additional-search-engines]], plus their supported [[dependencies]]."
-  []
-  (if-let [default (default-engine)]
-    (->> (concat [default] (additional-engines))
-         (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
-         distinct)
-    []))
+  The default engine and any [[settings/additional-search-engines]], plus their supported [[dependencies]].
+  Pass `default` to stay consistent with an earlier read of [[default-engine]]. When it is nil, there are none."
+  ([] (active-engines (default-engine)))
+  ([default]
+   (if default
+     (->> (concat [default] (additional-engines))
+          (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
+          distinct)
+     [])))
 
 (defn writing-engines
   "The active engines whose indexes a write in this thread's remote sync worktree updates.
@@ -331,14 +357,17 @@
 
 (defn engine-status
   "Whether the engine can serve queries, and if not, why: :ok, :unknown, :unsupported, or :inactive.
-  An engine serves only while it is in [[active-engines]].
+  An engine serves only while it is in `active`, which defaults to [[active-engines]].
+  Pass a snapshot to judge several engines against the same one.
   Membership is exact: callers must resolve engine aliases before asking."
-  [engine]
-  (cond
-    (not (known-engine? engine))              :unknown
-    (not (supported-engine? engine))          :unsupported
-    (contains? (set (active-engines)) engine) :ok
-    :else                                     :inactive))
+  ([engine] (engine-status engine nil))
+  ([engine active]
+   ;; Read `active` last: probing for it can hit the app DB, and these cases do not need it.
+   (cond
+     (not (known-engine? engine))                          :unknown
+     (not (supported-engine? engine))                      :unsupported
+     (contains? (set (or active (active-engines))) engine) :ok
+     :else                                                 :inactive)))
 
 (defn fallback-engine
   "The engine to mix results with and fall back to when `engine` cannot serve alone.

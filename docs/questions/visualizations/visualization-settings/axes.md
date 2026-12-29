@@ -183,3 +183,11 @@ For the x-axis (values), you can:
 - Show or hide the lines and marks.
 
 Row charts don't have the options to split the value axis, unpin it from zero, set the number of tick marks, or compact or rotate the category labels.
+
+## Further reading
+
+- [Series and display settings](./series.md)
+- [Goal lines](./goal-lines.md)
+- [Formatting values on a chart](./formatting.md)
+- [Line, bar, area, and row charts](../line-bar-and-area-charts.md)
+- [Scatterplots and bubble charts](../scatterplot-or-bubble-chart.md)

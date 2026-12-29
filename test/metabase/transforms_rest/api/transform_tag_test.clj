@@ -113,8 +113,8 @@
                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
                  (testing "an analyst, for a tag that no transform carries"
                    (is (true? (can-write :lucky))))
-                 (testing "an analyst where synced content is read-only"
-                   (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+                 (testing "an analyst where remote sync keeps transforms read-only"
+                   (mt/with-dynamic-fn-redefs [remote-sync/transforms-writable? (constantly false)]
                      (is (false? (can-write :lucky))))))))))))))
 
 (deftest permissions-test

@@ -85,49 +85,49 @@
   (let [{:keys [same-query translations]} (stats/summary fixtures/cases)]
     (testing "same query"
       (is (= {:count     72
-              :all-equal 9
+              :all-equal 8
               :mean-hits {:appdb-h2               55/36
                           :appdb-mysql            125/72
                           :appdb-postgres         61/36
-                          :semantic-only          21/8
-                          :semantic-with-fallback 211/72}
+                          :semantic-only          247/72
+                          :semantic-with-fallback 253/72}
               :pairwise  {[:appdb-h2 :appdb-mysql]                  [32 19 18 3]
                           [:appdb-h2 :appdb-postgres]               [30 19 20 3]
-                          [:appdb-h2 :semantic-only]                [14 14 40 4]
-                          [:appdb-h2 :semantic-with-fallback]       [14 11 45 2]
+                          [:appdb-h2 :semantic-only]                [9 9 53 1]
+                          [:appdb-h2 :semantic-with-fallback]       [9 9 54 0]
                           [:appdb-mysql :appdb-postgres]            [60 7 5 0]
-                          [:appdb-mysql :semantic-only]             [16 10 42 4]
-                          [:appdb-mysql :semantic-with-fallback]    [22 3 47 0]
-                          [:appdb-postgres :semantic-only]          [18 9 41 4]
-                          [:appdb-postgres :semantic-with-fallback] [26 1 45 0]
-                          [:semantic-only :semantic-with-fallback]  [60 0 12 0]}}
+                          [:appdb-mysql :semantic-only]             [14 5 51 2]
+                          [:appdb-mysql :semantic-with-fallback]    [17 2 53 0]
+                          [:appdb-postgres :semantic-only]          [15 3 52 2]
+                          [:appdb-postgres :semantic-with-fallback] [18 0 54 0]
+                          [:semantic-only :semantic-with-fallback]  [67 0 5 0]}}
              (compact same-query))))
     (testing "adapted queries and the original queries scored against the correct results"
       (is (= {:count        20
-              :all-equal    2
+              :all-equal    1
               :mean-hits    {:appdb-h2               59/20
                              :appdb-mysql            13/5
                              :appdb-postgres         13/5
-                             :semantic-only          17/5
-                             :semantic-with-fallback 71/20}
+                             :semantic-only          41/10
+                             :semantic-with-fallback 83/20}
               :pairwise     {[:appdb-h2 :appdb-mysql]                  [8 8 4 0]
                              [:appdb-h2 :appdb-postgres]               [8 8 4 0]
-                             [:appdb-h2 :semantic-only]                [7 3 8 2]
-                             [:appdb-h2 :semantic-with-fallback]       [7 2 10 1]
+                             [:appdb-h2 :semantic-only]                [5 0 12 3]
+                             [:appdb-h2 :semantic-with-fallback]       [5 0 13 2]
                              [:appdb-mysql :appdb-postgres]            [20 0 0 0]
-                             [:appdb-mysql :semantic-only]             [9 1 10 0]
-                             [:appdb-mysql :semantic-with-fallback]    [7 1 12 0]
-                             [:appdb-postgres :semantic-only]          [9 1 10 0]
-                             [:appdb-postgres :semantic-with-fallback] [7 1 12 0]
-                             [:semantic-only :semantic-with-fallback]  [17 0 3 0]}
+                             [:appdb-mysql :semantic-only]             [3 1 16 0]
+                             [:appdb-mysql :semantic-with-fallback]    [3 1 16 0]
+                             [:appdb-postgres :semantic-only]          [3 1 16 0]
+                             [:appdb-postgres :semantic-with-fallback] [3 1 16 0]
+                             [:semantic-only :semantic-with-fallback]  [19 0 1 0]}
               :scores       {:appdb-h2               [511/600 47/50 17147/19800 8]
                              :appdb-mysql            [59/60 1 99/100 19]
                              :appdb-postgres         [59/60 1 99/100 19]
-                             :semantic-only          [457/600 99/100 114991/138600 9]
-                             :semantic-with-fallback [859/1200 99/100 110767/138600 7]}
+                             :semantic-only          [241/400 99/100 198643/277200 3]
+                             :semantic-with-fallback [119/200 99/100 98579/138600 3]}
               :typed-scores {:appdb-h2               [57/80 253/600 2071/4200 3]
                              :appdb-mysql            [923/1200 803/1200 67/100 7]
                              :appdb-postgres         [291/400 143/200 409/600 8]
-                             :semantic-only          [863/1200 24/25 11909/15400 7]
-                             :semantic-with-fallback [199/300 99/100 11799/15400 5]}}
+                             :semantic-only          [117/200 99/100 195343/277200 2]
+                             :semantic-with-fallback [227/400 99/100 13759/19800 2]}}
              (compact translations))))))

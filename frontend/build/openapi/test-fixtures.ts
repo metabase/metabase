@@ -54,6 +54,35 @@ export const COMPILER_OPTIONS: ts.CompilerOptions = {
   lib: ["lib.esnext.d.ts", "lib.dom.d.ts"],
 };
 
+const LIB_DIRECTORY = path.dirname(ts.getDefaultLibFilePath(COMPILER_OPTIONS));
+const defaultLibs = new Map<string, ts.SourceFile>();
+
+function defaultFixtureHost(options: ts.CompilerOptions): ts.CompilerHost {
+  const host = ts.createCompilerHost(options);
+  const getSourceFile = host.getSourceFile;
+  // Share the built-in declarations, not the checker's merged global symbols.
+  host.getSourceFile = (...args) => {
+    const [fileName, , , shouldCreateNewSourceFile] = args;
+    if (
+      shouldCreateNewSourceFile ||
+      path.dirname(fileName) !== LIB_DIRECTORY ||
+      !/^lib\..+\.d\.ts$/.test(path.basename(fileName))
+    ) {
+      return getSourceFile(...args);
+    }
+
+    let source = defaultLibs.get(fileName);
+    if (!source) {
+      source = getSourceFile(...args);
+      if (source) {
+        defaultLibs.set(fileName, source);
+      }
+    }
+    return source;
+  };
+  return host;
+}
+
 /**
  * Writes the fixture files to a temporary directory and compiles them.
  * Semantic errors in `checked` files fail the fixture, except an unresolved name (TS2304),
@@ -76,10 +105,14 @@ export function programFrom(
       return [name, file];
     }),
   );
-  const program = ts.createProgram(Object.values(files), {
-    ...COMPILER_OPTIONS,
-    ...options,
-  });
+  const compilerOptions = { ...COMPILER_OPTIONS, ...options };
+  const program = ts.createProgram(
+    Object.values(files),
+    compilerOptions,
+    Object.keys(options).length === 0
+      ? defaultFixtureHost(compilerOptions)
+      : undefined,
+  );
   for (const name of checked) {
     const file = files[name];
     const source = file && program.getSourceFile(file);

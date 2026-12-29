@@ -2,10 +2,11 @@
   "The search indexes of remote sync worktrees other than the default one.
   A worktree's index is built when the worktree is created, and after the default worktree's index is initialized, as
   after an upgrade. A search that finds no index of its worktree also requests the build.
-  Once built, the writes made in the worktree keep its index current. Each rebuild of the default worktree's index,
-  hourly and on request, and each change of the site locale rebuilds the worktrees' indexes too: as the default
-  worktree's does, the rebuild repairs what incremental updates miss, such as a failed batch, and refreshes view
-  counts, which are written without an event."
+  Once built, the writes made in the worktree, and the writes to Tables and Databases made in any worktree, keep its
+  index current; see [[metabase.search.events]]. Each rebuild of the default worktree's index, hourly and on request,
+  and each change of the site locale rebuilds the worktrees' indexes too: as the default worktree's does, the rebuild
+  repairs what incremental updates miss, such as a failed batch, and refreshes view counts, which are written without
+  an event."
   (:require
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
@@ -36,7 +37,7 @@
                           #(.shutdownNow ^ExecutorService %)))
 
 ;; Rebuilds of every worktree's index queue on another, so that the first build of a worktree with no index does not
-;; wait behind them. The cluster lock still lets the nodes build one index at a time.
+;; wait behind them. Each worktree's build lock lets one node at a time build that worktree's index.
 (def ^:private rebuild-executor-component
   (system/mutable-component-handle ::rebuild-executor (constantly nil)))
 
@@ -61,18 +62,24 @@
 
 (def ^:private max-build-retry-delay-ns (long (* 60 #_minutes 60 #_seconds 1e9)))
 
-(def ^:private build-lock ::index-build-lock)
+(defn- build-lock
+  "The cluster lock that builds of the index of the worktree with `worktree-id` take.
+  Each worktree has a lock of its own, so a node's rebuilds of other worktrees never hold up the first build of a new
+  one, which tries the lock only once."
+  [worktree-id]
+  (keyword (namespace ::index-build-lock) (str (name ::index-build-lock) "-" worktree-id)))
 
 (defn- do-with-build-lock
-  "Call `thunk` holding the cluster lock that worktree index builds take, so that the nodes build one at a time.
-  Throws an ex-info with `:lock-names` in its ex-data when another build holds the lock."
+  "Call `thunk` holding the cluster lock that builds of the index of the worktree this thread works in take, so that
+  one node at a time builds it.
+  Throws an ex-info with `:lock-names` in its ex-data when another build of that index holds the lock."
   [rebuild? thunk]
   ;; The lock stays on a connection of its own, so the build's writes commit as they go, as a rebuild of the default
   ;; worktree's index does, see `metabase.search.task.search-index`. The build writes its batches on other connections,
   ;; which could not see a table and metadata row left uncommitted in the lock's transaction, and MySQL index DDL
   ;; commits implicitly, which would end that transaction and release the lock.
   ;; Searches can request a missing index again. Give a scheduled or explicit rebuild time to acquire the lock.
-  (cluster-lock/with-detached-cluster-lock (cond-> {:lock build-lock}
+  (cluster-lock/with-detached-cluster-lock (cond-> {:lock (build-lock (mdb/worktree-id))}
                                              (not rebuild?) (assoc :retry-config {:max-retries 0}))
     (thunk)))
 

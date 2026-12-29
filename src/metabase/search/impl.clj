@@ -444,9 +444,8 @@
     (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
     (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
 
-(defn- result-counts [ctx model-set-fn ranked types-only?]
-  (let [capped? (::capped? (meta ranked))
-        counts  (when (:model-counts? ctx) (frequencies (map :model ranked)))
+(defn- result-counts [ctx model-set-fn ranked capped? types-only?]
+  (let [counts  (when (:model-counts? ctx) (frequencies (map :model ranked)))
         models  (cond
                   (and types-only? counts (not capped?))
                   (set (keys counts))
@@ -481,28 +480,33 @@
   [[ranked-results]] for a single search, or a combination of several. `:total` reports the size of
   the ranked set it was handed, so a caller that fuses rankings gets the total for the fused set.
 
-  Include matching types when requested or when a cap can leave types out of the requested counts."
-  [search-ctx model-set-fn ranked]
-  ;; Slice the ranked window down to the requested page *before* hydration/serialization so
-  ;; display-only work (including the expensive per-row `:can_write` permission check) only runs
-  ;; on the rows we actually return. The pagination of search is for UI improvement, not for
-  ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
-  ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
-  ;; of the full cap.
-  (let [page (search.instrumentation/with-stage search-ctx :page
-               (fn []
-                 (cond->> (paginate-results search-ctx ranked)
-                   true hydrate-dashboards
-                   true hydrate-user-metadata
-                   (:include-metadata? search-ctx) (add-metadata)
-                   true (add-collection-effective-location)
-                   true (hydrate-checks search-ctx :page)
-                   true (hydrate-json-access)
-                   true (map (partial add-can-write search-ctx))
-                   true (map serialize)
-                   true vec)))]
-    (merge (response search-ctx ranked page)
-           (result-counts search-ctx model-set-fn ranked false))))
+  Pass `:capped? true` when a cap left rows out of `ranked`.
+  The response then has `:total_capped`, and its counts are lower bounds.
+  When `search-ctx` asks for counts, a capped response also lists the matching types the cap may have left out.
+  It lists the matching types whenever `search-ctx` asks for them."
+  ([search-ctx model-set-fn ranked]
+   (search-results search-ctx model-set-fn ranked nil))
+  ([search-ctx model-set-fn ranked {:keys [capped?]}]
+   ;; Slice the ranked window down to the requested page *before* hydration/serialization so
+   ;; display-only work (including the expensive per-row `:can_write` permission check) only runs
+   ;; on the rows we actually return. The pagination of search is for UI improvement, not for
+   ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
+   ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
+   ;; of the full cap.
+   (let [page (search.instrumentation/with-stage search-ctx :page
+                (fn []
+                  (cond->> (paginate-results search-ctx ranked)
+                    true hydrate-dashboards
+                    true hydrate-user-metadata
+                    (:include-metadata? search-ctx) (add-metadata)
+                    true (add-collection-effective-location)
+                    true (hydrate-checks search-ctx :page)
+                    true (hydrate-json-access)
+                    true (map (partial add-can-write search-ctx))
+                    true (map serialize)
+                    true vec)))]
+     (merge (response search-ctx ranked page)
+            (result-counts search-ctx model-set-fn ranked capped? false)))))
 
 (defn- compare-results
   "Compare two search results by `:score`. Returns a negative number, zero, or a positive number.
@@ -522,12 +526,44 @@
   `:score`, in descending score order, breaking ties by model, ID and model index ID.
   The caller must bound the input."
   [reducible-results max-results xf]
-  ;; ranked-results already caps the input at *db-max-results*. Sorting that bounded batch
+  ;; ranked-results* already caps the input at *db-max-results*. Sorting that bounded batch
   ;; takes advantage of the score order from AppDB, especially when many rows tie.
   (->> (into [] xf reducible-results)
        (sort #(compare-results %2 %1))
        (take max-results)
        (map #(dissoc % :score))))
+
+(mu/defn- ranked-results* :- [:map [:ranked sequential?] [:capped? :boolean]]
+  "The rows of [[ranked-results]] as `:ranked`, and as `:capped?` whether a cap left matching rows out of them.
+  The cap is [[search.config/*db-max-results*]], an engine's own limit (see [[search.engine/results]]), or
+  [[search.config/max-filtered-results]]."
+  [search-ctx :- SearchContext]
+  (let [max-raw   search.config/*db-max-results*
+        max-kept  search.config/max-filtered-results
+        raw-count (volatile! 0)
+        capped?   (volatile! false)
+        phase     (if (:archived? search-ctx) :archived :read)
+        ranked    (search.instrumentation/with-stage search-ctx :rank
+                    (fn []
+                      (let [reducible-results (search.engine/results search-ctx)
+                            xf                (comp
+                                               ;; The engines fetch one row past the cap, which shows whether the
+                                               ;; cap cut the result short. That row is counted but not ranked.
+                                               (take (inc max-raw))
+                                               (filter (fn [_] (<= (vswap! raw-count inc) max-raw)))
+                                               (map normalize-result)
+                                               ;; One batch for all the rows, because each batch repeats the permission
+                                               ;; queries of every model in it.
+                                               (partition-all max-raw)
+                                               (mapcat (partial hydrate-checks search-ctx phase))
+                                               (filter (partial check-permissions-for-model search-ctx))
+                                               (map (partial normalize-result-more search-ctx)))
+                            top               (top-results reducible-results (inc max-kept) xf)]
+                        (vreset! capped? (or (::search.engine/truncated? (meta reducible-results))
+                                             (> @raw-count max-raw)
+                                             (> (count top) max-kept)))
+                        (take max-kept top))))]
+    {:ranked ranked, :capped? @capped?}))
 
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
@@ -537,35 +573,25 @@
   Exposed as its own step so a caller holding several ranked sets can combine them (e.g. fusing
   the rankings of several queries) and paginate the combination *before* anything is hydrated.
   Hydration is the expensive part, so it should only ever run on the rows actually returned.
-  Pass the result to [[search-results]] for the API response shape; [[search]] composes the two."
+  Pass the result to [[search-results]] for the API response shape; [[search]] composes the two.
+  It does not say whether a cap left rows out, so the response of such a caller has no `:total_capped`."
   [search-ctx :- SearchContext]
-  (search.instrumentation/with-stage search-ctx :rank
-    (fn []
-      (let [reducible-results (search.engine/results search-ctx)
-            raw-count         (volatile! 0)
-            xf                (comp
-                               (take search.config/*db-max-results*)
-                               (map #(do (vswap! raw-count inc) (normalize-result %)))
-                               (partition-all 500)
-                               (mapcat (partial hydrate-checks search-ctx (if (:archived? search-ctx) :archived :read)))
-                               (filter (partial check-permissions-for-model search-ctx))
-                               (map (partial normalize-result-more search-ctx)))
-            ranked            (top-results reducible-results search.config/max-filtered-results xf)]
-        (vary-meta ranked assoc ::capped? (or (>= @raw-count search.config/*db-max-results*)
-                                              (>= (count ranked) search.config/max-filtered-results)))))))
+  (:ranked (ranked-results* search-ctx)))
 
 (mu/defn search
   "Builds a search query that includes all the searchable entities, and runs it."
   [search-ctx :- SearchContext]
   (search.instrumentation/with-stage search-ctx :request
-    #(search-results search-ctx search.engine/model-set (ranked-results search-ctx))))
+    (fn []
+      (let [{:keys [ranked capped?]} (ranked-results* search-ctx)]
+        (search-results search-ctx search.engine/model-set ranked {:capped? capped?})))))
 
 (mu/defn available-models
   "Return matching types without hydrating a page."
   [search-ctx :- SearchContext]
   (search.instrumentation/with-stage search-ctx :request
     (fn []
-      (let [ctx    (-> search-ctx (dissoc :limit-int :offset-int) (assoc :model-counts? true))
-            ranked (ranked-results ctx)]
+      (let [ctx                      (-> search-ctx (dissoc :limit-int :offset-int) (assoc :model-counts? true))
+            {:keys [ranked capped?]} (ranked-results* ctx)]
         (merge (response (assoc ctx :limit-int 0) ranked [])
-               (result-counts ctx search.engine/model-set ranked true))))))
+               (result-counts ctx search.engine/model-set ranked capped? true))))))

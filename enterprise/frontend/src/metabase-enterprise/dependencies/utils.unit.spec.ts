@@ -237,7 +237,7 @@ describe("getNodeLink", () => {
       }),
       expectedLink: {
         label: "View this segment",
-        url: "/data-studio/data/database/1/schema/1:public/table/1/segments/1",
+        url: "/data-studio/data/database/1/schema/1:public/table/1/segments/1-segment",
       },
     },
     {
@@ -247,7 +247,7 @@ describe("getNodeLink", () => {
       }),
       expectedLink: {
         label: "View this action",
-        url: "/data-studio/actions/1",
+        url: "/data-studio/actions/1-action",
       },
     },
     {
@@ -309,7 +309,7 @@ describe("getNodeLink", () => {
       });
       expect(getNodeLink(node)).toEqual({
         label: "View this metric",
-        url: "/data-studio/library/metrics/1",
+        url: "/data-studio/library/metrics/1-my-metric",
       });
     });
 
@@ -1357,7 +1357,7 @@ describe("tests and test fixtures", () => {
         }),
         expected: {
           label: "View this test",
-          url: "/data-studio/transforms/3/tests/7",
+          url: "/data-studio/transforms/3-transform/tests/7",
         },
       },
       {
@@ -1371,7 +1371,7 @@ describe("tests and test fixtures", () => {
         }),
         expected: {
           label: "View this test",
-          url: "/data-studio/library/metrics/3/tests/7",
+          url: "/data-studio/library/metrics/3-revenue/tests/7",
         },
       },
       {
@@ -1398,7 +1398,7 @@ describe("tests and test fixtures", () => {
         }),
         expected: {
           label: "View this test",
-          url: "/data-studio/data/database/2/schema/2:public/table/5/segments/3/tests/7",
+          url: "/data-studio/data/database/2/schema/2:public/table/5/segments/3-google/tests/7",
         },
       },
       {
@@ -1419,7 +1419,7 @@ describe("tests and test fixtures", () => {
         }),
         expected: {
           label: "View this test",
-          url: "/data-studio/actions/3/tests/7",
+          url: "/data-studio/actions/3-rename/tests/7",
         },
       },
       {
@@ -1446,7 +1446,7 @@ describe("tests and test fixtures", () => {
         }),
         expected: {
           label: "View this test",
-          url: "/data-studio/data/database/2/schema/2:public/table/5/measures/3/tests/7",
+          url: "/data-studio/data/database/2/schema/2:public/table/5/measures/3-google-people/tests/7",
         },
       },
       {
@@ -1478,7 +1478,12 @@ describe("tests and test fixtures", () => {
         ),
       ).toEqual({
         icon: "transform",
-        links: [{ label: "Orders summary", url: "/data-studio/transforms/3" }],
+        links: [
+          {
+            label: "Orders summary",
+            url: "/data-studio/transforms/3-orders-summary",
+          },
+        ],
       });
     });
 
@@ -1508,7 +1513,7 @@ describe("tests and test fixtures", () => {
         );
       expect(testOf(null)).toEqual({
         icon: "bolt",
-        links: [{ label: "Rename", url: "/data-studio/actions/3" }],
+        links: [{ label: "Rename", url: "/data-studio/actions/3-rename" }],
       });
       expect(testOf(4)).toBeNull();
     });
@@ -1531,7 +1536,7 @@ describe("tests and test fixtures", () => {
         links: [
           {
             label: "Google people",
-            url: "/data-studio/data/database/2/schema/2:public/table/5/measures/3",
+            url: "/data-studio/data/database/2/schema/2:public/table/5/measures/3-google-people",
           },
         ],
       });
@@ -1597,7 +1602,9 @@ describe("tests and test fixtures", () => {
           ),
         ).toEqual({
           icon: "metric",
-          links: [{ label: "Revenue", url: "/data-studio/library/metrics/3" }],
+          links: [
+            { label: "Revenue", url: "/data-studio/library/metrics/3-revenue" },
+          ],
         });
       });
     });

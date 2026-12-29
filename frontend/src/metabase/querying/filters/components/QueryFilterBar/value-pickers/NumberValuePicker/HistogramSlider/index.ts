@@ -1,0 +1,1 @@
+export { HistogramSlider } from "./HistogramSlider";

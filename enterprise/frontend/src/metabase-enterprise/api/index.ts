@@ -38,6 +38,7 @@ export * from "./support-access-grants";
 export * from "./table";
 export * from "./tags";
 export * from "./tenants";
+export * from "./test-suite";
 export * from "./test-fixture";
 export * from "./transform-test";
 export * from "./upload-management";
