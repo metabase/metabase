@@ -33,6 +33,11 @@
 
 (def ^:private copy-variable "METABASE_CRAC_COPY")
 
+(defn copy-settings
+  "The settings of this copy, or nil in the original process."
+  []
+  (some-> (System/getenv copy-variable) edn/read-string))
+
 (defn- log [& xs]
   (.println System/err (apply str "[crac] " xs)))
 
@@ -144,12 +149,11 @@
       (close-log-files!))
     (afterRestore [_ _context]
       ;; the JVM also calls this in the original process when a checkpoint fails, and that process has no copy to be
-      (when-let [settings (System/getenv copy-variable)]
-        (let [{:keys [number resume log-dir]} (edn/read-string settings)]
-          (diverge-random-state! number)
-          (open-log-files! log-dir)
-          ((requiring-resolve 'metabase.core.core/resume!) resume)
-          (log "copy " number " is running"))))))
+      (when-let [{:keys [number resume log-dir]} (copy-settings)]
+        (diverge-random-state! number)
+        (open-log-files! log-dir)
+        ((requiring-resolve 'metabase.core.core/resume!) resume)
+        (log "copy " number " is running")))))
 
 ;; The JVM holds only a weak reference, and skips a resource that was garbage collected.
 (defonce ^:private registered-resource (resource))
@@ -161,9 +165,12 @@
   (try
     (set-open-file-policies!)
     (.register (Core/getGlobalContext) registered-resource)
-    (Core/checkpointRestore)
-    (when-not (System/getenv copy-variable)
-      (throw (ex-info (str copy-variable " is not set, so this copy has no settings") {})))
+    (let [class-path (System/getProperty "java.class.path")]
+      (Core/checkpointRestore)
+      (when-not (copy-settings)
+        (throw (ex-info (str copy-variable " is not set, so this copy has no settings") {})))
+      ;; a restore empties it, and tests that start a JVM read it
+      (System/setProperty "java.class.path" class-path))
     (catch Throwable e
       (fail! "The checkpoint or restore failed:" e))))
 

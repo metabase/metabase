@@ -189,9 +189,32 @@ backend_all: &backend_all
   - *default
   - ".github/crac/**"
   - ".github/scripts/crac-tests.sh"
+  - ".github/scripts/run-backend-test-copies.sh"
   - *backend_ci
   - *backend_sources
   - *backend_specs
+
+# What the `CRaC tests` job tests: the tooling, and the modules that hold something open that suspending must close.
+crac_tests:
+  - ".github/crac/**"
+  - ".github/scripts/crac-tests.sh"
+  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-jdk/**"
+  - "deps.edn"
+  - "src/metabase/analytics/prometheus.clj"
+  - "src/metabase/app_db/*.clj"
+  - "src/metabase/batch_processing/**"
+  - "src/metabase/core/*.clj"
+  - "src/metabase/driver/sql_jdbc/connection.clj"
+  - "src/metabase/global_system/**"
+  - "src/metabase/mq/**"
+  - "src/metabase/notification/send.clj"
+  - "src/metabase/search/lease.clj"
+  - "src/metabase/server/*.clj"
+  - "src/metabase/task/**"
+  - "src/metabase/transforms/core.clj"
+  - "src/metabase/util/{connection,files,quick_task}.clj"
+  - "test/metabase/core/{crac,process,random,suspend}_test*.clj"
 
 # Shared backend dependency manifests: bumps here may change JDBC or DB client packages, so PRs
 # touching them run all DB versions across app-db, semantic-search, and driver suites.

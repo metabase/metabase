@@ -32,7 +32,7 @@ jobs:
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all cljfmt_config mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
+      filters: backend_all crac_tests cljfmt_config mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
 
   # Generated static-viz output can shift without any backend source changing, so the suite follows
   # it too. Only worth probing when nothing else has already decided the suite.
@@ -244,6 +244,8 @@ jobs:
               :only '["test" ".clj-kondo/test"]'
               :partition/total 2
               :partition/index 0
+            # In the CRaC mode, run this many copies of one JVM.
+            crac-copies: 2
           - name: EE App DB Tests (Part 2)
             edition: ee
             test-group-name: ee-app-db-2
@@ -276,6 +278,7 @@ jobs:
         uses: ./.github/actions/prepare-backend
         with:
           java-version: "${{ matrix.java-version }}"
+          crac-jdk: ${{ needs.gate.outputs.crac == 'true' && matrix.job.crac-copies != '' }}
           restore-app-db-snapshots: "true"
       - name: Download static-viz bundle
         uses: ./.github/actions/download-static-viz
@@ -343,6 +346,11 @@ jobs:
             failed_tests=$(cat target/failed-tests)
             echo "Granular rerun of previously-failed tests: $failed_tests"
             test_args=(:only "$failed_tests")
+          elif [ -n "$TEST_COPIES" ]; then
+            # `exec`, because a cancelled job signals only this process, and the script must then delete its image.
+            # It sets the `incomplete` output itself.
+            export CLOJURE_ALIASES="$aliases"
+            exec .github/scripts/run-backend-test-copies.sh "${test_args[@]}"
           fi
           clojure "-X:$aliases" "${test_args[@]}" || rc=$?
           if [ "$rc" -ne 0 ] && [ ! -f target/junit/mb_hawk_summary.json ]; then
@@ -360,6 +368,8 @@ jobs:
           # nothing.
           PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
           ONLY_TESTS: ${{ github.event.inputs.tests }}
+          # Empty unless this job runs from a CRaC image.
+          TEST_COPIES: ${{ needs.gate.outputs.crac == 'true' && matrix.job.crac-copies || '' }}
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 
@@ -427,7 +437,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-logs-${{ matrix.java-version }}-${{ matrix.job.edition }}-${{ github.job }}-${{ matrix.job.test-group-name }}
-          path: logs/test-log.json
+          # Glob: copies restored from a CRaC image write `logs/test-log-copy-<number>.json` each.
+          path: logs/test-log*.json
           retention-days: 1
 
   # checks that all the namespaces we actually ship can be compiled, without any dependencies that we don't ship (such
@@ -449,11 +460,13 @@ jobs:
       - name: Check namespaces
         run: clojure -M:ee:drivers:load-namespaces
 
-  # mb-3nt.5 decides whether this job stays.
+  # Runs only for changes to what it tests, so that the CRaC mode adds no job to other pull requests.
   # Uploads and caches nothing: an image holds the memory of a process, and artifacts are public.
   crac-tests:
     needs: [gate, runners]
-    if: ${{ needs.gate.outputs.run == 'true' && needs.gate.outputs.crac == 'true' }}
+    if: >-
+      ${{ needs.gate.outputs.run == 'true' && needs.gate.outputs.crac == 'true'
+      && contains(fromJSON(needs.gate.outputs.matched), 'crac_tests') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - crac-tests'] }}
     timeout-minutes: 40
     name: CRaC tests
