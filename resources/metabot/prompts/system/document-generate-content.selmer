@@ -19,8 +19,8 @@ THEN read the columns of the best hit with `read_resource`: its `uri` plus `/fie
 `/dimensions` for a metric.
 THEN use the `document_construct_model_chart` tool to generate the chart.
 {% if has_document_sql %}OR use the `document_schema_collect` tool (IF a relevant model or metric is NOT found) as a first step to generating a SQL chart.
-{% else %}IF no metric or model fits the request, you cannot build this chart. Do not search again, and do not repeat
-a call that failed.
+{% else %}IF no metric or model fits the request, search once more with shorter `keyword_queries`. If that also finds
+nothing that fits, you cannot build this chart. Do not search again, and do not repeat a call that failed.
 {% endif %}
 In the `query` of `document_construct_model_chart`, a model goes in `source-card` as the `portable_entity_id` of its
 hit. A metric goes in `aggregation` as `["metric", {}, "<portable_entity_id>"]`, on the source its hit names. Load the

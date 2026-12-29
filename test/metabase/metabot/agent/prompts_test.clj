@@ -273,7 +273,9 @@
         (testing "without it"
           (let [content (render #{})]
             (is (not (str/includes? content "document_schema_collect")))
-            (is (str/includes? content "no metric or model fits the request, you cannot build this chart"))
+            (is (str/includes? content "search once more with shorter `keyword_queries`")
+                "an empty search result asks for one retry too")
+            (is (str/includes? content "you cannot build this chart. Do not search again, and do not repeat a call"))
             (is (not (str/includes? content "reply in one sentence"))
                 "the profile requires a tool call in each step, so the model cannot reply in text")))
         (testing "the chart rules are there with and without the SQL capability"
