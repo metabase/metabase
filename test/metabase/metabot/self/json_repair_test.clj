@@ -81,6 +81,36 @@
       "[\"=\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], null, 1]"
       "[\"=\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], 5, 1]")))
 
+(deftest ^:parallel add-missing-bracket-to-compared-field-test
+  (testing "the value after a field without its `]` is not part of the field, since a comparison needs two arguments"
+    (are [op] (let [[text repaired] (without-bracket-at
+                                     (call-text (str "\"filters\": [[\"" op "\", {}, "
+                                                     "[\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"]^], 1]]")))]
+                (= repaired (json-repair/add-missing-bracket text)))
+      "=" "!=" "<" "<=" ">" ">=" "in" "not-in")))
+
+(deftest ^:parallel add-missing-bracket-after-nested-field-test
+  (testing "the path of a field does not hold a list, so the `]` goes after the nested field"
+    (let [[text repaired] (without-bracket-at
+                           (call-text (str "\"breakout\": [[\"field\", {\"temporal-unit\": \"month\"}, " field-a "]^], "
+                                           "\"order-by\": [[\"asc\", {}, [\"field\", {}, \"A\"]]]")))]
+      (is (= repaired (json-repair/add-missing-bracket text))))))
+
+(deftest ^:parallel add-missing-bracket-refuses-field-before-list-test
+  (testing "a list after a field without its `]` can be the value of the comparison, so it is not left in the field"
+    ;; The query builder accepts the query that each text means. It also accepts the one with the list in the field,
+    ;; but it ignores the list there.
+    (are [clauses] (nil? (json-repair/add-missing-bracket (call-text (str "\"filters\": [" clauses "]"))))
+      ;; two filters, or `A = (B = 2)`
+      (str "[\"in\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], [\"x\", \"y\"]], " filter-b)
+      ;; a clause without options
+      "[\"in\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], [\"now\"], \"2024-01-01\"]")))
+
+(deftest ^:parallel add-missing-bracket-refuses-comparison-in-order-by-test
+  (testing "the query builder accepts a comparison with one argument in `order-by`, so the value can be in the field"
+    (is (nil? (json-repair/add-missing-bracket
+               (call-text "\"order-by\": [[\"asc\", {}, [\"<\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], 1]]]"))))))
+
 (deftest ^:parallel add-missing-bracket-leaves-other-text-test
   (are [text] (nil? (json-repair/add-missing-bracket text))
     ;; balanced

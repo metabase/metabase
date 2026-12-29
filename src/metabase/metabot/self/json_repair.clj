@@ -55,30 +55,44 @@
     (and (string? op)
          (map? options)
          (case op
-           ;; A field names a column, holds another field, or holds a path of at least 4 items, such as
-           ;; `["DB", "SCHEMA", "TABLE", "COLUMN"]`. Any value can follow, since the query builder ignores it.
-           "field"        (let [[target] (remove map? args)]
-                            (if (sequential? target)
-                              (or (<= 4 (count target)) (clause? target))
-                              (some? target)))
+           ;; A field names a column, holds another field, or holds a path of at least 4 names, such as
+           ;; `["DB", "SCHEMA", "TABLE", "COLUMN"]`. A value can follow, since the query builder ignores it. But a list
+           ;; there that is not a clause, such as `[1, 2]`, can be the value of the comparison around the field.
+           "field"        (let [[target & ignored] (remove map? args)]
+                            (and (if (sequential? target)
+                                   (or (clause? target)
+                                       (and (<= 4 (count target)) (not-any? sequential? target)))
+                                   (some? target))
+                                 (every? clause? (filter sequential? ignored))))
            ("asc" "desc") (and (= 1 (count (remove map? args)))
                                (every? clause? (filter sequential? args)))
            (every? clause? (filter sequential? args))))))
 
+(defn- lone-comparison?
+  "Whether `clauses` hold, at any depth, a comparison with nothing to compare to, such as `[\"=\", {}, field]`."
+  [clauses]
+  (some (fn [[op options & args]]
+          (and (contains? #{"=" "!=" "<" "<=" ">" ">=" "in" "not-in"} op)
+               (map? options)
+               (empty? (rest args))))
+        (filter sequential? (tree-seq sequential? seq clauses))))
+
 (defn- possible-query?
-  "Whether `arguments` hold a notebook `query` whose stages list only clauses.
+  "Whether `arguments` hold a notebook `query` whose stages list only clauses that the query builder can accept.
 
   Use this only to choose between the places for a missing `]`. The query builder also accepts queries that this
-  rejects, such as one with the filter `[\"=\", field, 1]`, which has no options. Such a filter
-  stays wrong wherever the `]` goes, so every place is rejected. But a `}` at another place can move all the `filters`
-  into `expressions`, which this does not check."
+  rejects, such as one with the filter `[\"=\", field, 1]`, which has no options, or `[\"=\", {}, field, [1, 2]]`, whose
+  list is not a clause. Such a filter stays wrong wherever the `]` goes, so every place is rejected. But a `}` at
+  another place can move all the `filters` into `expressions`, which this does not check."
   [arguments]
   (let [stages (when (map? arguments)
                  (get-in arguments [:query :stages]))]
     (and (sequential? stages)
          (every? map? stages)
          (every? #(and (sequential? %) (every? clause? %))
-                 (mapcat #(vals (select-keys % [:filters :aggregation :breakout :order-by])) stages)))))
+                 (mapcat #(vals (select-keys % [:filters :aggregation :breakout :order-by])) stages))
+         ;; The query builder refuses a comparison with one argument here, but accepts `["<", {}, field]` in `order-by`.
+         (not-any? lone-comparison? (mapcat (juxt :filters :aggregation) stages)))))
 
 (defn- decoded
   "The JSON value that is all of `s`, or nil when `s` is not valid JSON."
