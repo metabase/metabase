@@ -468,8 +468,8 @@
             (qp/process-query failure-query)
             (catch Exception _))
           (qp/process-query success-query)
-          (is (= 3.0 (mt/metric-value system :metabase-query-processor/query {:driver driver/*driver* :status "success"})))
-          (is (= 2.0 (mt/metric-value system :metabase-query-processor/query {:driver driver/*driver* :status "failure"}))))))))
+          (is (= 3.0 (mt/metric-value system :metabase-query-processor/query {:driver driver/*driver* :status "success" :is-stats false})))
+          (is (= 2.0 (mt/metric-value system :metabase-query-processor/query {:driver driver/*driver* :status "failure" :is-stats false}))))))))
 
 (deftest python-transform-drivers-multimethods-support
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/python)

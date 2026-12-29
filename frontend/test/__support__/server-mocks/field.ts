@@ -64,6 +64,10 @@ export function setupFieldValuesEndpoint(fieldValues: GetFieldValuesResponse) {
   );
 }
 
+export function setupFieldValuesErrorEndpoint(fieldId: FieldId) {
+  fetchMock.get(`path:/api/field/${fieldId}/values`, { status: 500 });
+}
+
 export function setupRemappedFieldValueEndpoint(
   fieldId: FieldId,
   remappedFieldId: FieldId,
@@ -97,16 +101,25 @@ export function setupFieldsValuesEndpoints(
   fieldsValues.forEach((fieldValues) => setupFieldValuesEndpoint(fieldValues));
 }
 
+export function setupFieldSearchValuesErrorEndpoint(
+  fieldId: FieldId,
+  searchFieldId: FieldId,
+) {
+  fetchMock.get(`path:/api/field/${fieldId}/search/${searchFieldId}`, {
+    status: 500,
+  });
+}
+
 export function setupFieldSearchValuesEndpoint(
   fieldId: FieldId,
   searchFieldId: FieldId,
-  searchValue: string,
+  searchValue: string | undefined,
   result: FieldValue[] = [],
 ) {
   fetchMock.get({
     url: `path:/api/field/${fieldId}/search/${searchFieldId}`,
     query: {
-      value: searchValue,
+      ...(searchValue !== undefined && { value: searchValue }),
       limit: 100, // corresponds to MAX_SEARCH_RESULTS in FieldValuesWidget
     },
     response: {

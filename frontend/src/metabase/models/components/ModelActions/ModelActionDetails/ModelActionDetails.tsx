@@ -93,7 +93,7 @@ export function ModelActionDetails({ model }: ModelActionDetailsProps) {
 
   const renderActionListItem = useCallback(
     (action: WritebackAction) => {
-      const actionUrl = Urls.action(model.card(), action.id);
+      const actionUrl = Urls.action(model.card(), action);
 
       return (
         <li key={action.id} aria-label={action.name}>

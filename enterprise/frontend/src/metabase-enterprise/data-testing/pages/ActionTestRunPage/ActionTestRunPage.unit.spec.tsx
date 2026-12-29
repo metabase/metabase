@@ -84,7 +84,10 @@ function setup({ runId = 7 }: SetupOpts = {}) {
     />,
     {
       withRouter: true,
-      initialRoute: Urls.dataTestRun(Urls.dataStudioActionTest(1, 2), runId),
+      initialRoute: Urls.dataTestRun(
+        Urls.dataStudioActionTest({ id: 1 }, 2),
+        runId,
+      ),
     },
   );
 }
@@ -122,10 +125,13 @@ describe("ActionTestRunPage", () => {
     ).getByTestId("data-studio-breadcrumbs");
     expect(
       await within(breadcrumbs).findByRole("link", { name: "Runs" }),
-    ).toHaveAttribute("href", "/data-studio/actions/1/tests/2/runs");
+    ).toHaveAttribute(
+      "href",
+      "/data-studio/actions/1-refund-order/tests/2/runs",
+    );
     const page = screen.getByTestId("data-test-run");
     expect(
       await within(page).findByRole("link", { name: "Refund order" }),
-    ).toHaveAttribute("href", "/data-studio/actions/1");
+    ).toHaveAttribute("href", "/data-studio/actions/1-refund-order");
   });
 });

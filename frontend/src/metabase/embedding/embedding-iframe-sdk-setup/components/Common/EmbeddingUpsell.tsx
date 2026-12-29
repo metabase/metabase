@@ -1,9 +1,9 @@
 import { t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellCard } from "metabase/common/components/upsells/UpsellCard";
 import { UTM_LOCATION } from "metabase/embedding/embedding-iframe-sdk-setup/analytics";
 import { useSdkIframeEmbedSetupContext } from "metabase/embedding/embedding-iframe-sdk-setup/context";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 
 type Props = {
   campaign: string;
@@ -11,7 +11,7 @@ type Props = {
 
 export const EmbeddingUpsell = ({ campaign }: Props) => {
   const { isSimpleEmbedFeatureAvailable } = useSdkIframeEmbedSetupContext();
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location: UTM_LOCATION,
   });

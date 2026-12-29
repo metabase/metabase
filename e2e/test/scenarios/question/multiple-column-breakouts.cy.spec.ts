@@ -708,14 +708,15 @@ describe("scenarios > question > multiple column breakouts", () => {
           columnMinValue: string;
           columnMaxValue: string;
         }) {
+          H.popover().findByText(columnName).click();
+          H.popover().findByText("Fixed date range…").click();
           H.popover().within(() => {
-            cy.findByText(columnName).click();
-            cy.findByText("Fixed date range…").click();
             cy.findByText("Between").click();
             cy.findByLabelText("Start date").clear().type(columnMinValue);
             cy.findByLabelText("End date").clear().type(columnMaxValue);
-            cy.button("Add filter").click();
+            cy.button("Apply").click();
           });
+          H.blurFilterBar();
         }
 
         function testDatePostAggregationFilter({
@@ -747,7 +748,9 @@ describe("scenarios > question > multiple column breakouts", () => {
           });
 
           cy.log("add a filter for the second column");
-          H.getNotebookStep("filter", { stage: 1 }).icon("add").click();
+          H.getNotebookStep("filter", { stage: 1 })
+            .find(".ProseMirror")
+            .focus();
           addDateBetweenFilter({
             columnName: column2Name,
             columnMinValue: column2MinValue,
@@ -768,8 +771,16 @@ describe("scenarios > question > multiple column breakouts", () => {
           columnMinValue: number;
           columnMaxValue: number;
         }) {
+          if (!columnName.startsWith("Latitude")) {
+            H.addFilterBarFilter({
+              column: columnName,
+              operator: "between",
+              values: [String(columnMinValue), String(columnMaxValue)],
+            });
+            return;
+          }
+          H.popover().findByText(columnName).click();
           H.popover().within(() => {
-            cy.findByText(columnName).click();
             cy.findByPlaceholderText("Min")
               .clear()
               .type(String(columnMinValue));
@@ -778,6 +789,7 @@ describe("scenarios > question > multiple column breakouts", () => {
               .type(String(columnMaxValue));
             cy.button("Add filter").click();
           });
+          H.blurFilterBar();
         }
 
         function testNumericPostAggregationFilter({
@@ -809,7 +821,9 @@ describe("scenarios > question > multiple column breakouts", () => {
           });
 
           cy.log("add a filter for the second column");
-          H.getNotebookStep("filter", { stage: 1 }).icon("add").click();
+          H.getNotebookStep("filter", { stage: 1 })
+            .find(".ProseMirror")
+            .focus();
           addNumericBetweenFilter({
             columnName: column2Name,
             columnMinValue: column2MinValue,

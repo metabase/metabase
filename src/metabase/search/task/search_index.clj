@@ -3,7 +3,6 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.simple :as simple]
    [clojurewerkz.quartzite.triggers :as triggers]
-   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.queue-listener.core :as queue-listener]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
@@ -19,7 +18,6 @@
 
 (def ^:private init-stem "metabase.task.search-index.init")
 (def ^:private reindex-stem "metabase.task.search-index.reindex")
-(def ^:private cluster-lock-name ::search-index-lock)
 
 (def init-job-key
   "Key used to define and trigger a job that ensures there is an active index."
@@ -31,25 +29,12 @@
 
 ;; We define the job bodies outside the defrecord, so that we can redefine them live from the REPL
 
-(defn- do-with-index-lock [thunk]
-  ;; Keep the cluster lock on a separate connection, so the rebuild's writes commit as they go rather than waiting in
-  ;; the lock's transaction:
-  ;; - MySQL index DDL commits implicitly, which would end that transaction and release the lock.
-  ;; - On Postgres, `search_index_metadata` rows and DDL left uncommitted there block any other index writer that
-  ;;   holds the index slot lock, while the rebuild waits for that slot lock. Neither the JVM nor Postgres sees that
-  ;;   deadlock.
-  ;; On Postgres and MySQL a rebuild then holds three app DB connections at once: the lock's, the transaction that
-  ;; streams source rows, and the one that writes batches. With a pool smaller than that, the rebuild times out waiting
-  ;; for a connection.
-  (cluster-lock/with-detached-cluster-lock {:lock cluster-lock-name}
-    (thunk)))
-
 (defn init!
   "Create a new index, if necessary"
   []
   (when (search/supports-index?)
     (tracing/with-span :search "search.task.init" {}
-      (do-with-index-lock #(search/init-index! {:force-reset? false, :re-populate? false})))))
+      (search/init-index! {:force-reset? false, :re-populate? false}))))
 
 (task/defjob SearchIndexReindex
   "Populate a new Search Index"
@@ -57,7 +42,7 @@
    :concurrent? false
    :worktree-scope :main}
   [_ctx]
-  (do-with-index-lock #(search/reindex! {:async? false})))
+  (search/reindex! {:async? false}))
 
 (task/defjob SearchIndexInit
   "Ensure indexes exist for the active engines"

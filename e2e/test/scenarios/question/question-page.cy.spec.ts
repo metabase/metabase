@@ -14,7 +14,7 @@ describe("scenarios > question > page", () => {
 
     it("/question/entity/${entity_id} and /question/entity/${entity_id}/notebook should redirect to /question/${id} and /question/${id}/notebook", () => {
       cy.visit(`/question/entity/${ORDERS_QUESTION_ENTITY_ID}`);
-      cy.url().should("contain", `/question/${ORDERS_QUESTION_ID}`);
+      cy.url().should("contain", `/question/${ORDERS_QUESTION_ID}-orders`);
 
       // Making sure the question loads
       H.main()
@@ -23,7 +23,10 @@ describe("scenarios > question > page", () => {
       cy.title().should("eq", "Orders · Metabase");
 
       cy.visit(`/question/entity/${ORDERS_QUESTION_ENTITY_ID}/notebook`);
-      cy.url().should("contain", `/question/${ORDERS_QUESTION_ID}/notebook`);
+      cy.url().should(
+        "contain",
+        `/question/${ORDERS_QUESTION_ID}-orders/notebook`,
+      );
 
       H.queryBuilderHeader().should("contain", "Orders");
     });

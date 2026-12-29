@@ -1,3 +1,5 @@
+import type { ComponentType } from "react";
+
 import type { DataPickerValue } from "metabase/common/components/Pickers/DataPicker";
 import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { useDispatch } from "metabase/redux";
@@ -9,6 +11,7 @@ import type { CardId } from "metabase-types/api";
 import type {
   NotebookDataPickerOptions,
   NotebookQueryUpdateOptions,
+  NotebookStepProps,
 } from "../../types";
 import { NotebookStepList } from "../NotebookStepList";
 
@@ -33,6 +36,7 @@ export type NotebookProps = {
   dataPickerOptions?: NotebookDataPickerOptions;
   requiredFilter?: RequiredFilterState;
   editedQuestionId?: CardId;
+  FilterBarStep?: ComponentType<NotebookStepProps>;
 };
 
 export const Notebook = ({
@@ -50,6 +54,7 @@ export const Notebook = ({
   dataPickerOptions,
   requiredFilter,
   editedQuestionId,
+  FilterBarStep,
 }: NotebookProps) => {
   const dispatch = useDispatch();
 
@@ -67,6 +72,7 @@ export const Notebook = ({
       dataPickerOptions={dataPickerOptions}
       requiredFilter={requiredFilter}
       editedQuestionId={editedQuestionId}
+      FilterBarStep={FilterBarStep}
     >
       <Box pos="relative" p={{ base: "1rem", sm: "2rem" }}>
         <NotebookStepList

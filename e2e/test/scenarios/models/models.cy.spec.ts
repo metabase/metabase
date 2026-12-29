@@ -35,12 +35,11 @@ describe("scenarios > models", () => {
     H.openQuestionActions();
     assertIsModel();
 
-    H.filter();
-    H.popover().findByText("Vendor").click();
-    H.selectFilterOperator("Contains");
-    H.popover().within(() => {
-      cy.findByLabelText("Filter value").type("Fisher");
-      cy.button("Apply filter").click();
+    H.focusFilterBar();
+    H.addFilterBarFilter({
+      column: "Vendor",
+      operator: "contains",
+      values: ["Fisher"],
     });
     cy.wait("@dataset");
 

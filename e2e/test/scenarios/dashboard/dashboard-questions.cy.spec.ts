@@ -31,12 +31,12 @@ describe("Dashboard > Dashboard Questions", () => {
         cy.findByText("Our analytics").click();
         cy.findByText("Orders Model").click();
       });
-      H.getNotebookStep("filter")
-        .findByText("Add filters to narrow your answer")
-        .click();
-      H.popover().findByText("Discount").click();
-      cy.findByPlaceholderText("Min").type("1");
-      H.popover().button("Add filter").click();
+      H.getNotebookStep("filter").find(".ProseMirror").focus();
+      H.addFilterBarFilter({
+        column: "Discount",
+        operator: "greater than or equal to",
+        values: ["1"],
+      });
       cy.button("Visualize").click();
 
       cy.findByTestId("qb-save-button").click();

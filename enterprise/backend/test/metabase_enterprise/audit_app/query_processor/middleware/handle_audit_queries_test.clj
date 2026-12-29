@@ -61,3 +61,16 @@
              (rest (csv/read-csv (mt/user-http-request :crowberto :post 200 "dataset/csv"
                                                        {:query {:type "internal"
                                                                 :fn   (u/qualified-name ::export-query-fn)}}))))))))
+
+(deftest stats-internal-query-prometheus-test
+  (testing "an internal query sent to POST /api/dataset/stats is counted as a stats query"
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-prometheus-system! [_ system]
+        (let [query-count (fn [is-stats]
+                            (mt/metric-value system :metabase-query-processor/query
+                                             {:driver nil, :status "success", :is-stats is-stats}))]
+          (mt/user-http-request :crowberto :post 202 "dataset/stats"
+                                {:type "internal"
+                                 :fn   (u/qualified-name ::export-query-fn)})
+          (is (= 1.0 (query-count true)))
+          (is (= 0.0 (query-count false))))))))

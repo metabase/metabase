@@ -211,6 +211,7 @@
 
 (defn- validate-only-response!
   [session-id serialized-query prompt warnings]
+  (v2.queries/check-query-runnable! serialized-query)
   (let [counts (cond-> {:query_handle (mint-handle! session-id serialized-query prompt)
                         :returned     0
                         :truncated    false}
@@ -259,7 +260,7 @@
    [:prompt {:optional true}
     [:maybe [:string {:min 1 :max 10000 :description "The user's original request, stored with the minted query_handle and carried along its cursor pages."}]]]
    [:validate_only {:optional true}
-    [:maybe [:boolean {:description "true validates against schema + database metadata and mints a query_handle without executing (default false)."}]]]
+    [:maybe [:boolean {:description "true validates against schema + database metadata, checks that the user can run the query, and mints a query_handle without executing (default false)."}]]]
    [:row_limit {:optional true}
     [:maybe [:int {:min 1 :max max-row-limit :description "Maximum rows to return in this call (default 100, max 2000) — the page size, not a bound on the result; the bound is limit: N in the query's stage."}]]]])
 
@@ -436,6 +437,7 @@ Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/t
 
 (defn- validate-sql-response!
   [session-id serialized-query prompt hint]
+  (v2.queries/check-query-runnable! serialized-query)
   (let [counts (cond-> {:query_handle (mint-handle! session-id serialized-query prompt)
                         :returned     0
                         :truncated    false}

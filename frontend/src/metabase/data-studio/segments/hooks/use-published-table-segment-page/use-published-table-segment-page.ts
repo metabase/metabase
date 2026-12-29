@@ -68,19 +68,17 @@ export function usePublishedTableSegmentPage(
     if (tableId == null || segmentId == null) {
       return null;
     }
+    const opts = { id: segmentId, name: segment?.name };
     return {
-      definition: Urls.dataStudioPublishedTableSegment(tableId, segmentId),
-      revisions: Urls.dataStudioPublishedTableSegmentRevisions(
-        tableId,
-        segmentId,
-      ),
+      definition: Urls.dataStudioPublishedTableSegment(tableId, opts),
+      revisions: Urls.dataStudioPublishedTableSegmentRevisions(tableId, opts),
       dependencies: Urls.dataStudioPublishedTableSegmentDependencies(
         tableId,
-        segmentId,
+        opts,
       ),
-      tests: Urls.dataStudioPublishedTableSegmentTestList(tableId, segmentId),
+      tests: Urls.dataStudioPublishedTableSegmentTestList(tableId, opts),
     };
-  }, [tableId, segmentId]);
+  }, [tableId, segmentId, segment?.name]);
 
   return {
     isLoading,

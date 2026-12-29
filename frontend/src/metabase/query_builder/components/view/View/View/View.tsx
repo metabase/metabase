@@ -43,6 +43,7 @@ import { DatasetEditor } from "../../../DatasetEditor";
 import { QueryModals } from "../../../QueryModals";
 import { SavedQuestionIntroModal } from "../../../SavedQuestionIntroModal";
 import { FormulaBarSlotProvider } from "../../FormulaBar";
+import { QueryBuilderUndoHistory } from "../../QueryBuilderUndoHistory";
 import { ResizableSummaryPanel } from "../../ResizableSummaryPanel";
 import { ViewSidebar } from "../../ViewSidebar";
 import { NotebookContainer } from "../NotebookContainer";
@@ -361,7 +362,11 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
         />
       </div>
     );
-    return <FormulaBarSlotProvider>{content}</FormulaBarSlotProvider>;
+    return (
+      <QueryBuilderUndoHistory>
+        <FormulaBarSlotProvider>{content}</FormulaBarSlotProvider>
+      </QueryBuilderUndoHistory>
+    );
   },
 );
 

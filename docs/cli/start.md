@@ -9,11 +9,11 @@ summary: "Each mb command, with its arguments, flags, examples, and the Metabase
 
 `mb` is the command-line client for Metabase. To install it and log in, see [Metabase CLI](../installation-and-operation/metabase-cli.md).
 
-These pages describe version 0.10.1 of the CLI.
+These pages describe version 0.10.3 of the CLI.
 
 Agent skills:
 
-- `mb skills get core`: auth, conventions, and per-resource footguns
+- `mb skills get core`: auth, and the conventions every command shares
 - `mb skills get data-workflow`: guided end-to-end: raw data → clean tables → metrics → answers → dashboards
 
 ## Guides
@@ -22,6 +22,7 @@ Agent skills:
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Get common tasks done](guides/common-tasks.md)                  | Short command sequences that log in from CI or to several instances, set up an AI agent to build content, save query results to a file, run a transform and its tests, sync content with git, and check a branch before merging. |
 | [Find a command and fix a mistyped one](guides/find-commands.md) | How to look up a command or a flag, and how to read the error and the suggestion that the CLI prints for one it doesn\'t know.                                                                                                   |
+| [Handle errors in a script](guides/handle-errors.md)             | What a command\'s exit code means, how a failure prints as JSON, and which error codes to branch on.                                                                                                                             |
 | [Give an agent limited access](guides/limited-agent-access.md)   | Give an agent an API key that reaches only what it needs, and keep All Users from granting it more.                                                                                                                              |
 | [Read and page through output](guides/output.md)                 | How list and get commands print what they find, how to narrow it, cap it, and read the rest, and what a command shows while it waits.                                                                                            |
 
@@ -123,7 +124,7 @@ Many commands take one or more of these flag sets. Each page names the sets its 
 | `--body <value>` | Inline JSON body.       |
 | `--file <value>` | Path to JSON body file. |
 
-To read the body from stdin, pass `--file -`. With neither flag, piped stdin is the body if it starts within 500 ms, so pass `--file -` for a slower pipe.
+To read the body from stdin, pass `--file -`. With neither flag, piped stdin is the body if it starts within 500 ms, so pass `--file -` for a slower pipe. Under `--api-key -`, stdin holds the key, so pass the body with `--body` or a `--file` path.
 
 ### Profile flags
 
@@ -136,12 +137,20 @@ To read the body from stdin, pass `--file -`. With neither flag, piped stdin is 
 | Flag                 | Description                                                                                            |
 | -------------------- | ------------------------------------------------------------------------------------------------------ |
 | `--url <value>`      | Metabase URL.                                                                                          |
-| `--api-key <value>`  | API key.                                                                                               |
+| `--api-key <value>`  | API key, or `-` to read it from stdin.                                                                 |
 | `--worktree <value>` | Remote-sync worktree to work in: main, or a worktree id (default: the one you checked out, else main). |
 | `--skip-preflight`   | Skip the client\'s version and license checks made before a request, and let the server answer.        |
 
 `--url` includes any subpath the instance is served under (`https://example.com/metabase`).
 
-A flag you leave out takes its value from the environment, then from the profile: `--url` from `$MB_URL`, `--api-key` from `$MB_API_KEY` and `--worktree` from `$MB_WORKTREE_ID`. The profile\'s worktree applies only while the CLI connects to the profile\'s own URL. With no worktree from either place, the CLI works in the one you checked out, else in `main`.
+A flag you leave out takes its value from the environment, then from the profile: `--url` from `$MB_URL`, `--api-key` from `$MB_API_KEY` and `--worktree` from `$MB_WORKTREE_ID`. The profile\'s worktree applies only while the CLI connects to the profile\'s own URL. With no worktree from either place, the CLI works in the one you checked out, else in `main`. A worktree id needs `remoteSyncWorktrees` (v66+, token remote_sync); `main` works on every server.
 
-`MB_CLI_SKIP_PREFLIGHT=1` does the same as `--skip-preflight`.
+A key passed as `--api-key <value>` shows in `ps` and in shell history; `$MB_API_KEY` or `--api-key -` with the key piped in keeps it out of `ps`, and out of shell history too when the key comes from a file, a secret manager or a variable set outside the shell rather than being typed.
+
+Every `MB_` variable also has a deprecated `METABASE_` name, which the CLI reads, with a warning, when the `MB_` one is unset.
+
+The CLI is built against Metabase 58 through 66. On a release outside that range, commands still run, with a notice on stderr.
+
+The CLI refuses a request before it sends it only when a server without the feature would give a wrong answer instead of an error. `--skip-preflight` sends the request anyway, with a warning on stderr.
+
+`MB_CLI_SKIP_PREFLIGHT=1` does the same as `--skip-preflight` on every command, and `--no-skip-preflight` overrides it for one.

@@ -72,10 +72,12 @@ import {
   getOriginalQuestion,
   getParameters,
   getQuestion,
+  getQuestionHistorySnapshot,
   getSubmittableQuestion,
   isBasedOnExistingQuestion,
 } from "../../store/selectors";
 import { isLegacyTimelineEventsSource } from "../../utils/timeline-events";
+import { recordQuestionChange } from "../history/record";
 import { runDirtyQuestionQuery, runQuestionQuery } from "../querying";
 import { updateUrl } from "../url";
 import { zoomInRow } from "../zoom";
@@ -208,9 +210,15 @@ export const navigateToNewCardInsideQB = createThunkAction(
             // clear the query result so we don't try to display the new visualization before running the new query
             dispatch(clearQueryResult());
           }
+          const snapshotBeforeDrill = getQuestionHistorySnapshot(getState());
           // When the dataset query changes, we should change the type,
           // to start building a new ad-hoc question based on a dataset
-          dispatch(setCardAndRun({ ...cardAfterClick, type: "question" }));
+          await dispatch(
+            setCardAndRun({ ...cardAfterClick, type: "question" }),
+          );
+          dispatch(
+            recordQuestionChange(snapshotBeforeDrill, { source: "drill" }),
+          );
         }
 
         if (objectId !== undefined) {
@@ -424,7 +432,9 @@ export const setParameterValueToDefault = createThunkAction(
     const defaultValue = parameter?.default;
 
     if (defaultValue) {
+      const before = getQuestionHistorySnapshot(getState());
       dispatch(setParameterValue(parameterId, defaultValue));
+      dispatch(recordQuestionChange(before, { source: "parameter" }));
     }
   },
 );

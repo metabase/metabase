@@ -48,7 +48,7 @@ export interface UploadFileProps {
   file: File;
   collectionId?: CollectionId;
   tableId?: TableId;
-  modelId?: CardId;
+  cardId?: CardId;
   uploadMode: UploadMode;
   onUploadComplete?: () => void;
 }
@@ -79,7 +79,7 @@ export const uploadFile = createThunkAction(
     file,
     collectionId,
     tableId,
-    modelId,
+    cardId,
     uploadMode,
     onUploadComplete,
   }: UploadFileProps) =>
@@ -151,7 +151,7 @@ export const uploadFile = createThunkAction(
           uploadEnd({
             id,
             uploadMode,
-            modelId: response || modelId,
+            cardId: response || cardId,
           }),
         );
 

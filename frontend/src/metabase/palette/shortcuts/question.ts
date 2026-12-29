@@ -15,6 +15,13 @@ export const questionShortcuts = {
     shortcut: ["f"],
     shortcutGroup: "question" as const,
   },
+  "query-builder-toggle-filter-bar": {
+    get name() {
+      return t`Show or hide filters`;
+    },
+    shortcut: ["Shift+f"],
+    shortcutGroup: "question" as const,
+  },
   "query-builder-toggle-summarize-sidebar": {
     get name() {
       return t`Open summarize sidebar`;

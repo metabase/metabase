@@ -1,4 +1,5 @@
 import {
+  type ComponentType,
   type PropsWithChildren,
   createContext,
   useContext,
@@ -9,7 +10,7 @@ import type { DataPickerValue } from "metabase/common/components/Pickers/DataPic
 import type { RequiredFilterState } from "metabase/querying/required-filter";
 import type { CardId } from "metabase-types/api";
 
-import type { NotebookDataPickerOptions } from "../../types";
+import type { NotebookDataPickerOptions, NotebookStepProps } from "../../types";
 
 export type NotebookContextType = {
   modelsFilterList: DataPickerValue["model"][];
@@ -18,6 +19,7 @@ export type NotebookContextType = {
   requiredFilter?: RequiredFilterState;
   /** The saved question that the notebook edits, sent with step previews. */
   editedQuestionId?: CardId;
+  FilterBarStep?: ComponentType<NotebookStepProps>;
 };
 
 export const NotebookContext = createContext<NotebookContextType | undefined>(
@@ -29,6 +31,7 @@ export const NotebookProvider = ({
   dataPickerOptions,
   requiredFilter,
   editedQuestionId,
+  FilterBarStep,
   children,
 }: PropsWithChildren<Partial<NotebookContextType>>) => {
   const value = useMemo(
@@ -37,8 +40,15 @@ export const NotebookProvider = ({
       dataPickerOptions,
       requiredFilter,
       editedQuestionId,
+      FilterBarStep,
     }),
-    [modelsFilterList, dataPickerOptions, requiredFilter, editedQuestionId],
+    [
+      modelsFilterList,
+      dataPickerOptions,
+      requiredFilter,
+      editedQuestionId,
+      FilterBarStep,
+    ],
   );
 
   return (

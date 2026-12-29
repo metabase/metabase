@@ -100,7 +100,7 @@ function NewQueryActionPageBody({ databases }: NewQueryActionPageBodyProps) {
 
   const handleCreate = (action: WritebackAction) => {
     isSavedRef.current = true;
-    navigate(Urls.dataStudioAction(action.id));
+    navigate(Urls.dataStudioAction(action));
   };
 
   const isLocationAllowed = useCallback(
@@ -188,7 +188,7 @@ function NewImplicitActionPage({ initialTableId }: NewImplicitActionPageProps) {
 
   const handleCreate = (action: WritebackAction) => {
     isSavedRef.current = true;
-    navigate(Urls.dataStudioAction(action.id));
+    navigate(Urls.dataStudioAction(action));
   };
 
   const isLocationAllowed = useCallback(

@@ -136,8 +136,10 @@
  [metabase.settings.models.setting.cache
   cache-update-check-interval-ms
   cached-marker
+  force-restore-cache!
   restore-cache!
-  restore-cache-if-needed!]
+  restore-cache-if-needed!
+  stored-marker]
  [metabase.settings.models.setting.multi-setting
   define-multi-setting
   define-multi-setting-impl]

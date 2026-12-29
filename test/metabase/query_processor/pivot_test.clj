@@ -199,6 +199,16 @@
            {:pivot-rows [0 1 2]
             :pivot-cols []})))
 
+(deftest pivot-subqueries-are-not-counted-test
+  (testing "the subqueries of a pivot query do not add to the query counter"
+    (mt/with-temporary-setting-values [use-native-pivot-tables false]
+      (qp.pivot.test-util/without-pivot-parity-check
+       (mt/with-prometheus-system! [_ system]
+         (is (=? {:status :completed}
+                 (qp.pivot/run-pivot-query (test-query))))
+         (is (= 0.0 (mt/metric-value system :metabase-query-processor/query
+                                     {:driver :h2, :status "success", :is-stats false}))))))))
+
 (deftest ^:parallel allow-snake-case-test
   (testing "make sure the stuff works with either normal lisp-case keys or snake_case"
     (is (= (mt/rows (qp.pivot/run-pivot-query (test-query)))

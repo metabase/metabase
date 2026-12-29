@@ -12,6 +12,7 @@ import { createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
 import { Route } from "metabase/router";
 import type {
+  CollectionId,
   Database,
   Settings,
   User,
@@ -28,6 +29,7 @@ import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 import { NewItemMenu } from "./NewItemMenu";
 
 type SetupOpts = {
+  collectionId?: CollectionId;
   databases?: Database[];
   user?: User;
   settings?: Settings;
@@ -35,6 +37,7 @@ type SetupOpts = {
 };
 
 function setupMenu({
+  collectionId,
   databases = [createSampleDatabase()],
   user = createMockUser({
     permissions: createMockUserPermissions({
@@ -60,7 +63,10 @@ function setupMenu({
         element={
           <>
             <h1>Page</h1>
-            <NewItemMenu trigger={<button>New</button>} />
+            <NewItemMenu
+              collectionId={collectionId}
+              trigger={<button>New</button>}
+            />
           </>
         }
       />
@@ -240,6 +246,14 @@ describe("NewItemMenu", () => {
       expect(
         screen.getByRole("menuitem", { name: /Document$/ }),
       ).toHaveAttribute("href", "/document/new");
+    });
+
+    it("links to document creation in the current collection", async () => {
+      await setup({ collectionId: 5 });
+
+      expect(
+        screen.getByRole("menuitem", { name: /Document$/ }),
+      ).toHaveAttribute("href", "/document/new?collectionId=5");
     });
   });
 

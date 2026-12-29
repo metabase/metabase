@@ -11,9 +11,7 @@ Manage timelines (events annotating time-series charts).
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
-Agent skills:
-
-- `mb skills get core`: collection scoping — events render only on questions in the timeline\'s collection
+A time-series chart draws a timeline\'s events whose `timestamp` falls inside its range. A saved question draws the timelines its `visualization_settings` list on a server with `timelineSelectionOnSavedQuestions` (v65+), and those in its own collection on any other (a `collection_id` of `null` is the root, and sub-collections don\'t count). A dashboard card draws the timelines its card\'s `visualization_settings` list on a server with `timelineEventsOnDashboardCards` (v64+), and none on any other. To cover every case, keep the card in the timeline\'s collection and set `"timeline.selected_timeline_ids": [<timeline-id>]` in its `visualization_settings`.
 
 ## mb timeline list
 

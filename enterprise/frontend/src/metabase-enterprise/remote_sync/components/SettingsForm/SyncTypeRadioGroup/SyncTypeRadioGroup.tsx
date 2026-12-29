@@ -16,13 +16,11 @@ import { getHasOverwriteWarning } from "./utils";
 type SyncTypeRadioGroupProps = {
   label?: string;
   hasSyncedContent: boolean;
-  hasNonDefaultWorktrees: boolean;
 };
 
 export function SyncTypeRadioGroup({
   label,
   hasSyncedContent,
-  hasNonDefaultWorktrees,
 }: SyncTypeRadioGroupProps) {
   const applicationName = useSelector(getApplicationName);
   const { values } = useFormikContext<SettingsFormValues>();
@@ -44,11 +42,7 @@ export function SyncTypeRadioGroup({
         <Radio
           value="read-only"
           label={t`Read-only`}
-          description={getReadOnlyDescription(
-            applicationName,
-            hasNonDefaultWorktrees,
-          )}
-          disabled={hasNonDefaultWorktrees}
+          description={t`Content from your synced git repo will appear in ${applicationName}'s navigation, and won't be editable.`}
         />
         <Radio
           value="read-write"
@@ -73,14 +67,4 @@ export function SyncTypeRadioGroup({
       </Stack>
     </FormRadioGroup>
   );
-}
-
-function getReadOnlyDescription(
-  applicationName: string,
-  hasNonDefaultWorktrees: boolean,
-): string {
-  if (hasNonDefaultWorktrees) {
-    return t`Delete the worktrees first: only git-backed version control can work in worktrees.`;
-  }
-  return t`Content from your synced git repo will appear in ${applicationName}'s navigation, and won't be editable.`;
 }
