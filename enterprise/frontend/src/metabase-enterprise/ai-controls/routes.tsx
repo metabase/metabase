@@ -5,12 +5,13 @@ import {
   RequireMcpEnabled,
   RequireMetabotConfigured,
 } from "./components/RequireMetabotConfigured";
+import { TENANTS_PATH } from "./pages/TenantsPage/urls";
 
 /**
  * The AI settings pages, each in its own chunk.
  *
- * The ten loaders below resolve to five page modules, and those five share
- * under a tenth of their weight, so one chunk for the section would make a
+ * The eleven loaders below resolve to six page modules, and those six share
+ * little of their weight, so one chunk for the section would make a
  * visit to any single tab pay for all of them.
  *
  * The gates are not split. They redirect away when their feature is off, so
@@ -80,6 +81,11 @@ const metabotSystemPromptsUpsellPage = () =>
     Component: MetabotSystemPromptsUpsellPage,
   }));
 
+const tenantPage = () =>
+  import(/* webpackChunkName: "metabot-tenants" */ "./pages/TenantsPage").then(
+    ({ TenantPage }) => ({ Component: TenantPage }),
+  );
+
 /**
  * One spelling of each path, used by the routes below and by the prefetch
  * registrations. The registry matches a hovered link against a literal prefix,
@@ -95,6 +101,7 @@ const PATHS = {
   chatPrompt: "system-prompts/metabot-chat",
   naturalLanguagePrompt: "system-prompts/natural-language-queries",
   sqlGenerationPrompt: "system-prompts/sql-generation",
+  tenants: TENANTS_PATH,
 } as const;
 
 const adminAiPath = (path: string) => `${Urls.adminAiSettings()}/${path}`;
@@ -172,6 +179,11 @@ export function getAiControlsRoutes() {
         key="system-prompts-sql-generation"
         path={PATHS.sqlGenerationPrompt}
         lazy={sqlGenerationPromptPage}
+      />
+      <Route
+        key="tenant"
+        path={`${PATHS.tenants}/:tenantId`}
+        lazy={tenantPage}
       />
     </Route>
   );
