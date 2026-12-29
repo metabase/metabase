@@ -133,6 +133,14 @@ To run a single test, use [`mb test run`](../../cli/test.md#mb-test-run):
 mb test run --id transform-test:YOUR_TEST_ID
 ```
 
+To run a [test suite](#test-suites), use [`mb test-suite run`](../../cli/test-suite.md#mb-test-suite-run):
+
+```sh
+mb test-suite run --id YOUR_SUITE_ID --timeout 300000
+```
+
+The `--timeout` is in milliseconds, and covers the whole suite. The default is 30 seconds, so set a longer timeout if your suite takes longer to run.
+
 ### Test a branch before merging
 
 If you use [Git integration](../semantic-layer/git-integration.md), your tests are saved in your Git repository along with the entities they test. In CI, [`mb ci run`](../../cli/ci.md#mb-ci-run) tests a branch before you merge it. `mb ci run` runs the tests of all the entities that were changed on the branch, using the branch's content as you pushed it, and checks your content for broken references. To set up the CI job, see [Check a branch before merging](../../cli/guides/common-tasks.md#check-a-branch-before-merging).
@@ -310,11 +318,19 @@ For a transform that keeps the orders from the last 30 days, order 1 is always 5
 
 A test suite is a list of tests that run together, in order. For example, a suite can hold the tests of every transform and segment that a dashboard depends on, so you can check all of them with one click.
 
-To see your suites, go to _Data Studio > Tools > Tests_. The **Suites** tab lists each suite with its number of tests, its last run, and the status of that run. Click a suite to see its tests and each test's **Last result** on the **Overview** tab.
+To see your suites, go to _Data Studio > Tools > Tests_. The **Suites** tab lists each suite with its number of tests, its last run, and the status of that run. Click a suite to see its tests on the **Overview** tab. **Last result** is each test's result from the suite's last run, so it doesn't change when you run a test on its own.
 
-To run a suite, open the suite and click **Run now**. Metabase runs each test in the suite on the test's own test data. The suite run passes only when every test passes. Metabase skips the tests that you can't run (see [Prerequisites and permissions for tests](#prerequisites-and-permissions-for-tests)) and the tests that no longer exist. A skipped test counts as not passed, so a suite with a skipped test doesn't pass. If a suite has data action tests, read about [their risks](#prerequisites-and-permissions-for-tests) before you run the suite.
+To run a suite, open the suite and click **Run now**. Metabase runs each test in the suite on the test's own test data. The suite run passes only when every test passes.
 
-To see a suite's past runs, open the suite and click the **Runs** tab. Click a run to see the **Result** of each test in that run.
+In a suite, a test's result can be **Passed**, **Failed**, or **Error**, like when you [run the test on its own](#run-a-test), or one of these:
+
+- **No access**: you don't have permission to run the test, so Metabase skipped it.
+- **Missing**: the test, or the entity it tests, no longer exists, so Metabase skipped it.
+- **Couldn't run**: Metabase refused to run the test, for example because an input is missing a column.
+
+If a suite has data action tests, read about [the risks of data action tests](#prerequisites-and-permissions-for-tests) before you run the suite.
+
+To see a suite's past runs, open the suite and click the **Runs** tab. Click a run to see the **Result** of each test in that run. To see why a test failed, click the test.
 
 You can't create or edit suites in Metabase. To create and change suites, use the [`mb test-suite`](../../cli/test-suite.md) commands or [Git integration](../semantic-layer/git-integration.md), or ask your AI agent.
 
