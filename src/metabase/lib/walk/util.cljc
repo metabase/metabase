@@ -176,16 +176,15 @@
   "Like [[any-explicit-join?]], but follows the source Card into its own query, at any depth.
   A source Card whose query is missing counts as having a join, since nothing shows that it has none."
   [query :- ::lib.schema/query]
-  (loop [query query, seen #{}]
-    (let [card-id (lib.util/source-card-id query)]
+  (loop [current query, seen #{}]
+    (let [card-id (lib.util/source-card-id current)]
       (cond
-        (any-explicit-join? query) true
-        (nil? card-id)             false
-        (contains? seen card-id)   false
+        (any-explicit-join? current) true
+        (nil? card-id)               false
+        (contains? seen card-id)     false
         :else
         (if-let [card-query (-> (lib.metadata/card query card-id) :dataset-query not-empty)]
-          ;; the Card's query may still be legacy MBQL
-          (recur (lib.query/query query card-query) (conj seen card-id))
+          (recur card-query (conj seen card-id))
           true)))))
 
 (mu/defn any-native-stage-not-introduced-by-sandbox?
