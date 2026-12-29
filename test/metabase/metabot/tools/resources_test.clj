@@ -2531,6 +2531,30 @@
         (is (not (str/includes? orders reference)))
         (is (str/includes? reviews reference))))))
 
+(deftest read-resource-linked-field-database-type-test
+  (testing "a linked field shows its database type when the short type hides a time zone or a UUID"
+    (mt/with-temp [:model/Database {db-id :id}      {:engine :postgres}
+                   :model/Table    {account-id :id} {:db_id db-id :name "account" :schema "public"}
+                   :model/Field    {pk-id :id}      {:table_id account-id :name "id" :base_type :type/UUID
+                                                     :database_type "uuid" :semantic_type :type/PK}
+                   :model/Field    {zoned-id :id}   {:table_id account-id :name "created_at"
+                                                     :base_type :type/DateTimeWithLocalTZ
+                                                     :effective_type :type/DateTimeWithLocalTZ
+                                                     :database_type "timestamptz"}
+                   :model/Field    {plain-id :id}   {:table_id account-id :name "signed_at" :base_type :type/DateTime
+                                                     :effective_type :type/DateTime :database_type "timestamp"}
+                   :model/Table    {payment-id :id} {:db_id db-id :name "payment" :schema "public"}
+                   :model/Field    _                {:table_id payment-id :name "account_id" :base_type :type/UUID
+                                                     :database_type "uuid" :semantic_type :type/FK
+                                                     :fk_target_field_id pk-id}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [lines (str/split-lines (:output (read-uris {:uris [(str "metabase://table/" payment-id "/fields")]})))]
+          (is (= [(str pk-id " id string database_type=\"uuid\"")
+                  (str zoned-id " created_at datetime database_type=\"timestamptz\"")
+                  (str plain-id " signed_at datetime")]
+                 (sort-by #(parse-long (re-find #"^\d+" %))
+                          (filter #(re-find #"^\d+ " %) lines)))))))))
+
 (deftest read-resource-refers-to-own-list-test
   (testing "ORDERS links to PEOPLE, and the same call reads the fields of PEOPLE"
     (mt/with-current-user (mt/user->id :crowberto)

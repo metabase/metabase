@@ -1430,6 +1430,25 @@
     (is (= "90 total number"
            (linked-field-text {:field_id 90 :name "total" :type :number :database_type "DOUBLE"})))))
 
+(deftest ^:parallel related-table-field-line-hidden-database-type-test
+  (testing "the short type hides what the database type says"
+    (are [expected field] (= expected (linked-field-text (merge {:field_id 91 :name "col"} field)))
+      "91 col string database_type=\"uuid\""
+      {:type :string :base_type "type/UUID" :database_type "uuid"}
+
+      "91 col string database_type=\"mood\""
+      {:type :string :base_type "type/PostgresEnum" :database_type "mood"}
+
+      "91 col datetime database_type=\"timestamptz\""
+      {:type :datetime :base_type "type/DateTimeWithLocalTZ" :database_type "timestamptz"}))
+  (testing "an ordinary column stays short"
+    (are [expected field] (= expected (linked-field-text (merge {:field_id 91 :name "col"} field)))
+      "91 col string"   {:type :string :base_type "type/Text" :database_type "varchar"}
+      "91 col string"   {:type :string :base_type nil :database_type "varchar"}
+      "91 col datetime" {:type :datetime :base_type "type/DateTime" :database_type "timestamp"}
+      "91 col date"     {:type :date :base_type "type/Date" :database_type "date"}
+      "91 col number"   {:type :number :base_type "type/Integer" :database_type "int4"})))
+
 (deftest ^:parallel related-table-listed-once-test
   (let [fields [state-field]
         entity (entity-with-links 1 [(linked-table 9 "from_account_id" fields)

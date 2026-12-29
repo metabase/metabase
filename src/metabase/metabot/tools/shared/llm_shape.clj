@@ -420,15 +420,33 @@
   (let [without-punctuation #(str/replace (u/lower-case-en (or % "")) #"[^\p{L}\p{M}\p{N}\p{S}%#]" "")]
     (= (without-punctuation name-1) (without-punctuation name-2))))
 
+(mu/defn- type-hides-database-type? :- :boolean
+  "Return whether `field-type`, the short type of a field, hides what SQL on the field needs to know.
+
+    (type-hides-database-type? :string \"type/UUID\")       ;=> true
+    (type-hides-database-type? :datetime \"type/DateTime\") ;=> false
+
+  This is so for a string that is not plain text, like a UUID or an enum, and for a datetime with a time zone."
+  [field-type :- [:maybe :keyword]
+   base-type  :- [:maybe [:or :string :keyword]]]
+  (let [base-type (keyword base-type)]
+    (case field-type
+      :string   (not (contains? #{nil :type/Text} base-type))
+      :datetime (isa? base-type :type/DateTimeWithTZ)
+      false)))
+
 (mu/defn- linked-field->line :- :string
   "Format a field of a linked table as one line.
 
     52 STATE string: \"The state of the account's address\"
     37 USER_ID number -> PUBLIC.PEOPLE.ID
+    61 created_at datetime database_type=\"timestamptz\"
 
   The line has the display name only when it is more than another spelling of the name, and the database type only
-  when the type is unknown, or when Metabase converts the column to another type."
-  [{:keys [field_id name display_name type database_type coercion_strategy description fk_target_portable_fk]} :- :map]
+  when the type is unknown or hides it (see [[type-hides-database-type?]]), or when Metabase converts the column to
+  another type."
+  [{:keys [field_id name display_name type base_type database_type coercion_strategy description
+           fk_target_portable_fk]} :- :map]
   (let [fk-target   (fk-target-fqn fk_target_portable_fk)
         description (quoted-description description)]
     (str (escape-xml-line (str field_id))
@@ -438,7 +456,7 @@
            (str " -> " (escape-xml-line fk-target)))
          (when-not (or (str/blank? display_name) (same-spelling? name display_name))
            (str " display_name=\"" (escape-xml-attr-line display_name) "\""))
-         (when (and database_type (or (nil? type) coercion_strategy))
+         (when (and database_type (or (nil? type) coercion_strategy (type-hides-database-type? type base_type)))
            (str " database_type=\"" (escape-xml-attr-line database_type) "\""))
          (when description
            (str ": " description)))))
