@@ -972,8 +972,14 @@
                         reply?                (text-reply? reply-parts)]
                     (ended-loop-state loop-state
                                       (u/reduce-preserving-reduced
-                                       rf result' (cond->> reply-parts
-                                                    (not reply?) (filter #(= :usage (:type %)))))
+                                       rf result' (if reply?
+                                                    reply-parts
+                                                    ;; The fixed message is whole, so the turn must not take the finish
+                                                    ;; reason of the reply it replaces: clients hide or flag text that
+                                                    ;; was cut off.
+                                                    (->> reply-parts
+                                                         (filter #(= :usage (:type %)))
+                                                         (map #(dissoc % :finish-reason)))))
                                       reason
                                       (when-not reply? (step-limit-message))))
                   (ended-loop-state loop-state result' reason nil))))))))))

@@ -1519,6 +1519,21 @@
           (is (not-any? #(= :error (:type %)) parts))
           (is (= {:type :finish :finish-reason :max-iterations} (last parts))))))))
 
+(deftest step-limit-reply-cut-short-finish-reason-test
+  (mt/as-admin
+    (testing "when the last call is cut short, the turn's finish reason is the step limit, since the fixed reply is whole"
+      (doseq [stop-reason ["max_tokens" "refusal"]]
+        (testing stop-reason
+          (let [{:keys [parts]} (mt/with-log-level [metabase.metabot.agent.core :fatal]
+                                  (step-limit-turn! :sql #(claude-stream stop-reason)))
+                sse-lines       (into [] (self.core/parts->aisdk-sse-xf) parts)]
+            (is (= step-limit-text (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))
+            (testing "in the live stream"
+              (is (some #(str/includes? % "\"finishReason\":\"tool-calls\"") sse-lines)))
+            (testing "in the saved turn"
+              (is (= "tool-calls" (self.core/parts->incomplete-finish-reason parts)))
+              (is (= stop-reason (self.core/parts->raw-finish-reason parts))))))))))
+
 (deftest step-limit-reply-input-failure-test
   (testing "a failure while the last call's input is built leaves the fixed reply and the earlier usage"
     (mt/as-admin
