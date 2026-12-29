@@ -37,6 +37,13 @@ const EVENT_TARGET_WHEN: unknown = Object.getOwnPropertyDescriptor(
 // the per-node DOM filter. Captured at load to match the plugin's reference.
 const SERIALIZE_TO_STRING = XMLSerializer.prototype.serializeToString;
 
+// `document.evaluate` (XPath) can return the host page's text as a plain string
+// the per-node DOM filter never sees; a chart never needs XPath.
+const DOCUMENT_EVALUATE: unknown = Object.getOwnPropertyDescriptor(
+  Document.prototype,
+  "evaluate",
+)?.value;
+
 /**
  * Custom-viz Near Membrane distortion callback.
  *
@@ -98,6 +105,14 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
           );
         }
       : undefined;
+  const evaluateRule: DistortionRule = (value) =>
+    value === DOCUMENT_EVALUATE
+      ? () => {
+          throw new Error(
+            `[plugin ${pluginId}] blocked API call: Document.evaluate`,
+          );
+        }
+      : undefined;
   const messageRule: DistortionRule = (value) => pluginMessages.distort(value);
   const serializeRule: DistortionRule = (value) =>
     value === SERIALIZE_TO_STRING ? guardDocumentSerialization : undefined;
@@ -110,6 +125,7 @@ export function makeDistortionCallback(pluginId: CustomVizPluginId) {
     activeElementRule,
     addEventListenerRule,
     whenRule,
+    evaluateRule,
     messageRule,
     serializeRule,
   ];
