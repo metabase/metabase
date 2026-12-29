@@ -201,7 +201,12 @@ if [ "$EXIT_CODE" != 137 ]; then
   error "The checkpoint failed, with exit code $EXIT_CODE. The output above names what blocked it."
   exit 1
 fi
-jvm_started="$(cat "$WORK/loaded")"
+# when the JVM started, then the recorded time of each copy's tests
+mapfile -t loaded < "$WORK/loaded"
+jvm_started="${loaded[0]}"
+for ((number = 1; number <= TEST_COPIES; number++)); do
+  say "The tests of copy $number took ${loaded[number]:-unknown} s when recorded"
+done
 MEASUREMENTS+=("Start of the JVM: $(seconds $((jvm_started - started)))"
   "Load: $(seconds $(($(file_ms "$WORK/loaded") - jvm_started)))"
   "Suspend and checkpoint: $(seconds $((ended - $(file_ms "$WORK/loaded"))))"
@@ -275,7 +280,7 @@ while [ "$finished_copies" -lt "$TEST_COPIES" ]; do
       DONE[$name]=1
       finished_copies=$((finished_copies + 1))
       say "Copy $number exited with code $EXIT_CODE after $took of tests"
-      MEASUREMENTS+=("Copy $number ran its tests in $took. Peak memory: ${PEAK_MB[$name]:-unknown} MB")
+      MEASUREMENTS+=("Copy $number ran its tests in $took. They took ${loaded[number]:-unknown} s when recorded. Peak memory: ${PEAK_MB[$name]:-unknown} MB")
       if [ -e "target/junit/$name/mb_hawk_summary.json" ]; then
         [ "$EXIT_CODE" = 0 ] || error "Tests failed in copy $number"
       else
