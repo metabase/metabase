@@ -15,8 +15,6 @@
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
 
-(use-fixtures :once (fixtures/initialize :db :web-server :test-users))
-
 (defn- reset-throttlers []
   (doseq [throttler (concat (vals @#'api.session/verify-throttlers)
                             (vals @#'api.session/login-throttlers))]
@@ -26,6 +24,16 @@
 
 (def ^:private sally-email "sally.brown@metabase.com")
 (def ^:private sally-directory-password "1234")
+
+(defn- with-directory-user-cleanup [f]
+  (let [existing? (t2/exists? :model/User :email sally-email)]
+    (try
+      (f)
+      (finally
+        (when-not existing?
+          (t2/delete! :model/User :email sally-email))))))
+
+(use-fixtures :once (fixtures/initialize :db :web-server :test-users) with-directory-user-cleanup)
 
 (deftest ldap-login-is-challenged-test
   (mt/with-premium-features #{:multi-factor-auth}
@@ -91,7 +99,7 @@
                                              :provider    "totp"
                                              :confirmed_at (t/instant)
                                              :credentials  {:secret secret}})
-            (mt/with-dynamic-fn-redefs [sso/find-user (fn [& _] (throw (ex-info "connection refused" {})))]
+            (mt/with-dynamic-fn-redefs [sso/ldap-directory-user (fn [& _] (throw (ex-info "connection refused" {})))]
               (testing "enroll re-auth with the directory down is a 400, not a 500"
                 (is (=? {:errors {:password some?}}
                         (mt/client session-key :post 400 "ee/mfa/enroll"

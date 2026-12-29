@@ -98,7 +98,7 @@
       ;; temp users get a password identity; simulate an LDAP-only user by proving dispatch order:
       ;; when the local hash fails, the LDAP branch decides.
       (mt/with-dynamic-fn-redefs [sso/ldap-enabled    (constantly true)
-                                  sso/find-user       (fn [username] (when (= username email) {:dn "uid=x"}))
+                                  sso/ldap-directory-user       (fn [username] (when (= username email) {:dn "uid=x"}))
                                   ;; simulate a directory that accepts anonymous (empty-password) binds
                                   sso/verify-password (fn [_user-info password]
                                                         (or (= password "directory-pw") (empty? password)))]

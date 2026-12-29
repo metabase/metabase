@@ -76,19 +76,12 @@
             (is (not (str/includes? (binding [*print-meta* true] (pr-str user))
                                     (sso.settings/ldap-password))))))))))
 
-(defn- on-other-thread
-  "Calls `thunk` on a thread that inherits no bindings, so it is outside this thread's grouped read."
-  [thunk]
-  (let [result (promise)]
-    (.start (Thread. #(deliver result (try (thunk) (catch Throwable e e)))))
-    (deref result 10000 ::timeout)))
-
 (deftest test-connection-trust-store-test
   (mt/with-temp-env-var-value! [mb-ldap-security nil mb-ldap-trust-store nil]
     (mt/with-temporary-setting-values [ldap-security :ssl ldap-trust-store "old"]
       (mt/with-dynamic-fn-redefs [ldap/test-ldap-connection
                                   (fn [details]
-                                    (is (= "new" (on-other-thread #(sso.settings/ldap-trust-store! "new"))))
+                                    (is (= "new" (ldap.test/on-other-thread #(sso.settings/ldap-trust-store! "new"))))
                                     (:trust-store (#'ldap/details->ldap-options details)))]
         (is (= "old" (ldap/test-current-ldap-details)))
         (is (= "new" (sso.settings/ldap-trust-store)))))))
@@ -101,7 +94,7 @@
         (mt/with-dynamic-fn-redefs [ldap.settings/ldap-enabled
                                     (fn []
                                       (let [enabled (enabled?)]
-                                        (on-other-thread #(setting/set-many! {:ldap-enabled false :ldap-host "new"}))
+                                        (ldap.test/on-other-thread #(setting/set-many! {:ldap-enabled false :ldap-host "new"}))
                                         enabled))
                                     ldap/find-user (fn [_] (reset! host (sso.settings/ldap-host)) nil)]
           (common/ldap-directory-user "someone"))
@@ -111,13 +104,17 @@
 
 (deftest ldap-lookup-policy-test
   (ldap.test/with-ldap-server!
-    (let [checks (atom 0)
-          user   (binding [token-check/*token-features* (fn [] (swap! checks inc) #{})]
-                   (ldap/find-user "jsmith1"))]
-      (is (= 1 @checks))
-      (mt/with-dynamic-fn-redefs [sso.settings/ldap-timeout-seconds
-                                  (fn [] (throw (ex-info "timeout read after lookup" {})))]
-        (is (true? (ldap/verify-password user "strongpassword")))))))
+    (let [checks   (atom 0)
+          connect  (mt/original-fn #'ldap/do-with-ldap-connection)
+          timeout! (fn [] (throw (ex-info "timeout read after connecting" {})))]
+      (mt/with-dynamic-fn-redefs [ldap/do-with-ldap-connection
+                                  (fn [options f]
+                                    (mt/with-dynamic-fn-redefs [sso.settings/ldap-timeout-seconds timeout!]
+                                      (connect options f)))]
+        (let [user (binding [token-check/*token-features* (fn [] (swap! checks inc) #{})]
+                     (ldap/find-user "jsmith1"))]
+          (is (= 1 @checks))
+          (is (true? (ldap/verify-password user "strongpassword"))))))))
 
 (deftest find-user-uses-one-configuration-test
   (testing "the server a login connects to and where it searches, when a save lands between reading the two"
@@ -138,7 +135,7 @@
                                                  (swap! used assoc :user-base (:user-base settings))
                                                  nil)))
                sso.settings/ldap-user-base  (fn []
-                                              (on-other-thread
+                                              (ldap.test/on-other-thread
                                                #(setting/set-many! {:ldap-host "new" :ldap-user-base "new"}))
                                               (user-base))]
               (ldap/find-user "someone")

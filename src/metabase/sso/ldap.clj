@@ -210,15 +210,16 @@
   "Get user information for the supplied username."
   ([username :- ms/NonBlankString]
    ;; the server and where to search on it have to come from the same configuration
-   (premium-features/do-with-current-features
-    (fn []
-      (let [[options settings] (setting/with-grouped-read
-                                 [(settings->ldap-options) (ldap-settings)])]
-        ;; Keep the bind password out of printed metadata.
-        (some-> (do-with-ldap-connection options #(find-user % username settings))
-                (vary-meta assoc
-                           ::connection-options (constantly options)
-                           ::timeout-seconds (:timeout-seconds settings)))))))
+   (setting/with-grouped-read
+     (premium-features/do-with-current-features
+      (fn []
+        (let [options  (settings->ldap-options)
+              settings (ldap-settings)]
+          ;; Keep the bind password out of printed metadata.
+          (some-> (do-with-ldap-connection options #(find-user % username settings))
+                  (vary-meta assoc
+                             ::connection-options (constantly options)
+                             ::timeout-seconds (:timeout-seconds settings))))))))
 
   ([ldap-connection :- (ms/InstanceOfClass LDAPConnectionPool)
     username        :- ms/NonBlankString]

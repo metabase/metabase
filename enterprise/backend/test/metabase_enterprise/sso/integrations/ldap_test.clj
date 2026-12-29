@@ -21,7 +21,8 @@
           (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
             (mt/with-dynamic-fn-redefs
               [ldap/do-with-ldap-connection (fn [options f]
-                                              (sso-settings/ldap-group-membership-filter! "(member={dn})")
+                                              (ldap.test/on-other-thread #(mt/with-premium-features #{:sso-ldap}
+                                                                            (sso-settings/ldap-group-membership-filter! "(member={dn})")))
                                               (connect options f))]
               (is (= ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]
                      (:groups (ldap/find-user "sbrown20")))))
@@ -93,7 +94,8 @@
           (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
             (mt/with-dynamic-fn-redefs
               [ldap/do-with-ldap-connection (fn [options f]
-                                              (sso-settings/ldap-sync-user-attributes-allowlist! ["mail"])
+                                              (ldap.test/on-other-thread #(mt/with-premium-features #{:sso-ldap}
+                                                                            (sso-settings/ldap-sync-user-attributes-allowlist! ["mail"])))
                                               (connect options f))]
               (is (= {"uid" "lucky"} (:attributes (ldap/find-user "lucky")))))
             (is (= {"mail" "lucky@metabase.com"} (:attributes (ldap/find-user "lucky"))))))))))
