@@ -28,7 +28,7 @@
   migrations produce depends on a server setting.
 
   Each `.sql` file is a list of statements separated by lines containing exactly [[statement-separator]].
-  Nothing else about the file is parsed, so [[load-snapshot!]] cannot be broken by semicolons inside string literals.
+  Semicolons inside string literals are not statement boundaries.
   The files are written by [[metabase.app-db.snapshot-test-util.generate/generate!]]. See that namespace for how to
   add a snapshot or move its boundary.
 
@@ -290,6 +290,27 @@
       "SET SESSION sql_mode = IFNULL(@mb_snapshot_sql_mode, @@SESSION.sql_mode)"]]
     [drop-changelog-tables []]))
 
+(def ^:private mysql-changelog-row-pattern
+  ;; Only the dump's explicit column list and one tuple of literals, not general SQL expressions.
+  (let [literal #"(?:'(?:[^'\\]++|\\[\s\S]|'')*+'|NULL|-?\d++)"]
+    (re-pattern (str #"(INSERT INTO `DATABASECHANGELOG` \(`[A-Z_0-9]+`(?:, `[A-Z_0-9]+`)*\) VALUES )"
+                     "(\\(" literal "(?:, ?" literal ")*\\));"))))
+
+(defn- batched-mysql-changelog-inserts
+  "Combine adjacent generated MySQL changelog inserts with identical column lists, at most 100 rows per statement."
+  [stmts]
+  (let [row (fn [sql]
+              (if-let [[_ prefix tuple] (re-matches mysql-changelog-row-pattern sql)]
+                [prefix tuple]
+                [nil sql]))]
+    (into []
+          (mapcat (fn [rows]
+                    (if-let [prefix (ffirst rows)]
+                      (map (fn [batch] (str prefix (str/join "," (map second batch)) ";"))
+                           (partition-all 100 rows))
+                      (map second rows))))
+          (partition-by first (map row stmts)))))
+
 (defn- load-order
   "The snapshot's statements split as `[guarded unguarded]`: those that run under [[session-guards]], and those that
   run once the guards are back off.
@@ -312,7 +333,7 @@
 
 (defn load-snapshot!
   "Load the pinned snapshot of `version` (default [[snapshot-version]]) into the empty DB behind `conn`, picking
-  the dialect from [[flavor]], and commit.
+  the dialect from [[flavor]], and commit. MySQL changelog inserts may run as multi-row statements.
   Throws if the snapshot is not available (see [[loadable?]]) or a statement fails, rolling back what it can."
   ([conn db-type]
    (load-snapshot! conn db-type snapshot-version))
@@ -320,7 +341,8 @@
    (let [flavor           (flavor conn db-type)
          file             (or (snapshot-file version flavor)
                               (throw (ex-info "App DB snapshot is not available" {:version version, :flavor flavor})))
-         stmts            (statements (slurp file))
+         stmts            (cond-> (statements (slurp file))
+                            (= flavor :mysql) batched-mysql-changelog-inserts)
          [before after]   (session-guards flavor)
          [guarded views]  (load-order flavor stmts)]
      (log/debugf "Loading %s app db snapshot %s (%d statements)..." flavor version (count stmts))
