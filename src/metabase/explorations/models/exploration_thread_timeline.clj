@@ -4,7 +4,7 @@
    [metabase.explorations.db :as explorations.db]
    [metabase.explorations.schema :as explorations.schema]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.timeline.core :as timeline]
    [metabase.util.date-2 :as u.date]
    [metabase.util.malli :as mu]
@@ -82,5 +82,5 @@
 (defmethod app-db-copy/spec :model/ExplorationThreadTimeline [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/ExplorationThreadTimeline [_model]
+(defmethod serialization.spec/spec :model/ExplorationThreadTimeline [_model]
   nil)

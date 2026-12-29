@@ -11,7 +11,7 @@
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.util :as driver.u]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -205,5 +205,5 @@
 (defmethod app-db-copy/spec :model/WorkspaceDatabase [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/WorkspaceDatabase [_model]
+(defmethod serialization.spec/spec :model/WorkspaceDatabase [_model]
   nil)

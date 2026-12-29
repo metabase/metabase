@@ -6,7 +6,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -159,5 +159,5 @@
 (defmethod app-db-copy/spec :model/ReplacementRun [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/ReplacementRun [_model]
+(defmethod serialization.spec/spec :model/ReplacementRun [_model]
   nil)

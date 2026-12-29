@@ -18,7 +18,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.cache.models.cache-config :as cache-config]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -179,5 +179,5 @@
 (defmethod app-db-copy/spec :model/TableRemapping [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/TableRemapping [_model]
+(defmethod serialization.spec/spec :model/TableRemapping [_model]
   nil)

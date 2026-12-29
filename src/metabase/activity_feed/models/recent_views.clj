@@ -39,7 +39,7 @@
    [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.models.resolution :as models.resolution]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -367,5 +367,5 @@
 (defmethod app-db-copy/spec :model/RecentViews [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/RecentViews [_model]
+(defmethod serialization.spec/spec :model/RecentViews [_model]
   nil)

@@ -11,7 +11,7 @@
    [metabase-enterprise.sso.db :as sso.db]
    [metabase-enterprise.sso.schema :as sso.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.util.random :as random]
@@ -101,5 +101,5 @@
 (defmethod app-db-copy/spec :model/SsoRelayState [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/SsoRelayState [_model]
+(defmethod serialization.spec/spec :model/SsoRelayState [_model]
   nil)

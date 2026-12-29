@@ -5,7 +5,7 @@
    [metabase.models.interface :as mi]
    [metabase.search.db :as search.db]
    [metabase.search.schema :as search.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
@@ -144,5 +144,5 @@
 (defmethod app-db-copy/spec :model/SearchIndexMetadata [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/SearchIndexMetadata [_model]
+(defmethod serialization.spec/spec :model/SearchIndexMetadata [_model]
   nil)

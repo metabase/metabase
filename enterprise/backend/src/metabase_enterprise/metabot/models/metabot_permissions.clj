@@ -7,7 +7,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.usage-controls :as usage-controls]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -123,5 +123,5 @@
 (defmethod app-db-copy/spec :model/MetabotPermissions [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/MetabotPermissions [_model]
+(defmethod serialization.spec/spec :model/MetabotPermissions [_model]
   nil)

@@ -5,7 +5,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.schema :as mcp.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -43,5 +43,5 @@
 (defmethod app-db-copy/spec :model/McpQueryHandle [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/McpQueryHandle [_model]
+(defmethod serialization.spec/spec :model/McpQueryHandle [_model]
   nil)

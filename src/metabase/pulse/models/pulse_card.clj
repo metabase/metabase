@@ -6,7 +6,7 @@
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -85,7 +85,7 @@
 (defmethod app-db-copy/spec :model/PulseCard [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/PulseCard [_model]
+(defmethod serialization.spec/spec :model/PulseCard [_model]
   nil)
 
 (defmethod change-log/spec :model/PulseCard [_model]

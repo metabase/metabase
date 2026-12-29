@@ -8,7 +8,7 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.run-tracking.core :as rt]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.task-history.db :as task-history.db]
    [metabase.task-history.schema :as task-history.schema]
    [metabase.util.log :as log]
@@ -233,5 +233,5 @@
 (defmethod app-db-copy/spec :model/TaskRun [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/TaskRun [_model]
+(defmethod serialization.spec/spec :model/TaskRun [_model]
   nil)

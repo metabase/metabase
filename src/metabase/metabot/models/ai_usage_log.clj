@@ -4,7 +4,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.schema :as metabot.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -42,5 +42,5 @@
 (defmethod app-db-copy/spec :model/AiUsageLog [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/AiUsageLog [_model]
+(defmethod serialization.spec/spec :model/AiUsageLog [_model]
   nil)

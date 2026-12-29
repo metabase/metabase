@@ -7,7 +7,7 @@
    [metabase.dependencies.core :as dependencies]
    [metabase.lib.schema.validate :as lib.schema.validate]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -114,5 +114,5 @@
 (defmethod app-db-copy/spec :model/AnalysisFinding [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/AnalysisFinding [_model]
+(defmethod serialization.spec/spec :model/AnalysisFinding [_model]
   nil)

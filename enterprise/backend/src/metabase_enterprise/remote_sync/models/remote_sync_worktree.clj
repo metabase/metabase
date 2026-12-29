@@ -10,7 +10,7 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -30,7 +30,7 @@
 (defmethod app-db-copy/spec :model/RemoteSyncWorktree [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/RemoteSyncWorktree [_model]
+(defmethod serialization.spec/spec :model/RemoteSyncWorktree [_model]
   nil)
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------

@@ -29,7 +29,7 @@
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.request.core :as request]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -432,7 +432,7 @@
   {:skip?    false
    :sequence "group_table_access_policy_id_seq"})
 
-(defmethod serialization/spec :model/Sandbox [_model]
+(defmethod serialization.spec/spec :model/Sandbox [_model]
   nil)
 
 (defmethod dependencies/spec :model/Sandbox [_model]

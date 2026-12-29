@@ -4,7 +4,7 @@
    [metabase.api-keys.schema :as api-keys.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -34,5 +34,5 @@
 (defmethod app-db-copy/spec :model/ApiKeyUsageLog [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/ApiKeyUsageLog [_model]
+(defmethod serialization.spec/spec :model/ApiKeyUsageLog [_model]
   nil)

@@ -10,7 +10,7 @@
    [metabase.metabot.schema.migrate-v1-to-v2 :as migrate]
    [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
@@ -110,5 +110,5 @@
 (defmethod app-db-copy/spec :model/MetabotMessage [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/MetabotMessage [_model]
+(defmethod serialization.spec/spec :model/MetabotMessage [_model]
   nil)

@@ -15,7 +15,7 @@
    [metabase.revisions.models.revision.diff :as revision.diff :refer [diff-strings*]]
    [metabase.revisions.schema :as revisions.schema]
    [metabase.revisions.spec :as revisions.spec]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.events :as u.events]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -482,5 +482,5 @@
 (defmethod app-db-copy/spec :model/Revision [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Revision [_model]
+(defmethod serialization.spec/spec :model/Revision [_model]
   nil)

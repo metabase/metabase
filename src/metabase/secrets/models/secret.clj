@@ -13,7 +13,7 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.secrets.db :as secrets.db]
    [metabase.secrets.schema :as secrets.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -451,7 +451,7 @@
 (defmethod app-db-copy/spec :model/Secret [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Secret [_model]
+(defmethod serialization.spec/spec :model/Secret [_model]
   nil)
 
 (mu/defn password-values :- [:vector :string]

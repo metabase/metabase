@@ -11,7 +11,7 @@
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.request.core :as request]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.session.db :as session.db]
    [metabase.session.schema :as session.schema]
    [metabase.session.settings :as session.settings]
@@ -241,5 +241,5 @@
 (defmethod app-db-copy/spec :model/Session [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/Session [_model]
+(defmethod serialization.spec/spec :model/Session [_model]
   nil)

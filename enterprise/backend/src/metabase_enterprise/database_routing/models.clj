@@ -12,7 +12,7 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features :refer [defenterprise defenterprise-schema]]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -149,7 +149,7 @@
 (defmethod app-db-copy/spec :model/DatabaseRouter [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/DatabaseRouter [_model]
+(defmethod serialization.spec/spec :model/DatabaseRouter [_model]
   nil)
 
 (defmethod audit/spec :model/DatabaseRouter [_model]

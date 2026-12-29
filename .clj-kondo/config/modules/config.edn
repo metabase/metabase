@@ -190,7 +190,7 @@
            events
            lib.schema
            models
-           serialization
+           serialization.spec
            util
            util.config}
    :model-imports #{:model/Card
@@ -348,7 +348,7 @@
            models
            permissions
            premium-features
-           serialization
+           serialization.spec
            users
            util}
    :model-exports #{:model/ApiKey}
@@ -426,7 +426,7 @@
            models
            premium-features
            queries
-           serialization
+           serialization.spec
            settings
            task
            task.history
@@ -481,7 +481,7 @@
            models
            premium-features
            queries
-           serialization
+           serialization.spec
            util
            warehouses.schema}
    :model-exports #{:model/ViewLog}
@@ -520,7 +520,7 @@
            lib.schema
            permissions
            queries
-           serialization
+           serialization.spec
            util}
    :model-exports #{:model/CardBookmark
                     :model/CollectionBookmark
@@ -563,7 +563,7 @@
            permissions
            premium-features
            request
-           serialization
+           serialization.spec
            settings
            util
            util.config
@@ -583,7 +583,7 @@
            events
            global-system
            premium-features
-           serialization
+           serialization.spec
            task
            util
            util.config}}
@@ -677,7 +677,7 @@
            lib.schema
            premium-features
            request
-           serialization
+           serialization.spec
            util}}
 
   cloud-migration
@@ -690,7 +690,7 @@
            core.cmd
            models
            premium-features
-           serialization
+           serialization.spec
            settings
            store-api
            task
@@ -810,7 +810,7 @@
            models
            permissions
            request
-           serialization
+           serialization.spec
            users
            util}
    :model-exports #{:model/Comment}
@@ -827,7 +827,7 @@
    :api  #{metabase.content-translation.init metabase.content-translation.models}
    :uses #{app-db
            premium-features
-           serialization
+           serialization.spec
            util}}
 
   content-verification
@@ -842,7 +842,7 @@
            lib.schema
            models
            permissions
-           serialization
+           serialization.spec
            users.schema
            util}
    :model-exports #{:model/ModerationReview}
@@ -935,6 +935,7 @@
            revisions
            search
            serialization
+           serialization.spec
            settings
            staleness
            sync
@@ -1179,6 +1180,7 @@
            parameters.schema
            premium-features
            serialization
+           serialization.spec
            server
            settings
            util}
@@ -1283,7 +1285,7 @@
            request
            revisions
            search
-           serialization
+           serialization.spec
            settings
            task
            task.history
@@ -1417,7 +1419,7 @@
            models
            query-processor
            search
-           serialization
+           serialization.spec
            sync
            task
            util}
@@ -1659,7 +1661,7 @@
            request
            search
            segments.schema
-           serialization
+           serialization.spec
            server
            session
            settings
@@ -1703,7 +1705,7 @@
            models
            premium-features
            request
-           serialization
+           serialization.spec
            server
            settings
            sso.auth-identity
@@ -1827,6 +1829,7 @@
               search
               search.entity-retrieval
               serialization
+              serialization.spec
               server
               settings
               sql-tools
@@ -1996,7 +1999,7 @@
            queries
            query-processor
            request
-           serialization
+           serialization.spec
            settings
            system
            task
@@ -2093,7 +2096,7 @@
            queries
            query-processor
            request
-           serialization
+           serialization.spec
            session
            settings
            sso
@@ -2199,7 +2202,7 @@
            lib.schema
            models
            premium-features
-           serialization
+           serialization.spec
            settings
            util
            util.config
@@ -2254,7 +2257,7 @@
            app-db
            events
            global-system
-           serialization
+           serialization.spec
            settings
            task
            tracing
@@ -2367,7 +2370,7 @@
            premium-features
            query-processor
            request
-           serialization
+           serialization.spec
            task
            task.history
            tracing
@@ -2440,6 +2443,7 @@
            revisions
            search
            serialization
+           serialization.spec
            settings
            staleness
            sync
@@ -2735,7 +2739,7 @@
            queries
            query-permissions
            revisions.schema
-           serialization
+           serialization.spec
            util
            util.config}
    :model-exports #{:model/Revision}
@@ -2827,7 +2831,7 @@
            queue-listener
            request
            revisions
-           serialization
+           serialization.spec
            settings
            startup
            task
@@ -2935,6 +2939,7 @@
   serialization
   {:team "Data Apps"
    :codeowners true
+   :module-exports #{serialization.spec}
    :api  #{metabase.serialization.core metabase.serialization.protocol.mp metabase.serialization.resolve}
    :uses #{app-db
            lib
@@ -2942,6 +2947,7 @@
            lib.metadata
            lib.schema
            parameters.schema
+           serialization.spec
            util
            util.config
            visualization-settings}
@@ -2967,6 +2973,12 @@
                     :model/Timeline
                     :model/TimelineEvent
                     :model/User}}
+
+  serialization.spec
+  {:team "Data Apps"
+   :codeowners true
+   :api  #{metabase.serialization.spec}
+   :uses #{util}}
 
   server
   {:team "UX West"
@@ -3023,7 +3035,7 @@
            lib.schema
            premium-features
            request
-           serialization
+           serialization.spec
            settings
            sso
            sso.auth-identity
@@ -3048,7 +3060,7 @@
            channel
            lib.schema
            request
-           serialization
+           serialization.spec
            session
            settings
            util}
@@ -3120,7 +3132,7 @@
            lib
            lib.metadata
            lib.schema
-           serialization
+           serialization.spec
            settings
            sql-tools.parsing
            util}
@@ -3171,7 +3183,7 @@
            premium-features
            request
            request.schema
-           serialization
+           serialization.spec
            session
            session.login-history
            settings
@@ -3229,7 +3241,7 @@
            models
            premium-features
            query-processor
-           serialization
+           serialization.spec
            settings
            sync.analyze
            task
@@ -3294,7 +3306,7 @@
            query-processor
            request
            run-tracking
-           serialization
+           serialization.spec
            task
            tracing
            util
@@ -3433,6 +3445,7 @@
            run-tracking
            search
            serialization
+           serialization.spec
            settings
            staleness
            task
@@ -3613,7 +3626,7 @@
            lib.be
            lib.schema
            models
-           serialization
+           serialization.spec
            settings
            task
            util}}
@@ -3626,7 +3639,7 @@
            api-scope
            app-db
            lib.schema
-           serialization
+           serialization.spec
            util
            util.config}}
 
@@ -3655,6 +3668,7 @@
            premium-features
            remote-sync
            serialization
+           serialization.spec
            settings
            setup
            sso.auth-identity
@@ -3935,7 +3949,7 @@
            lib.schema
            models
            premium-features
-           serialization
+           serialization.spec
            system
            util}}
 
@@ -4001,7 +4015,7 @@
            models
            query-processor
            queue-listener
-           serialization
+           serialization.spec
            sync
            util}
    :model-imports #{:model/Database
@@ -4261,7 +4275,7 @@
            premium-features
            queries
            request
-           serialization
+           serialization.spec
            settings
            task
            task.history
@@ -4428,6 +4442,7 @@
            segments
            segments.schema
            serialization
+           serialization.spec
            settings
            sql-tools
            sql-tools.parsing
@@ -4470,7 +4485,7 @@
            permissions
            premium-features
            query-processor
-           serialization
+           serialization.spec
            settings
            sync
            util
@@ -4517,6 +4532,7 @@
            revisions
            segments.schema
            serialization
+           serialization.spec
            settings
            sql-tools
            task
@@ -4557,7 +4573,7 @@
            models
            queries
            replacement
-           serialization
+           serialization.spec
            task
            transforms
            transforms.schema
@@ -4659,7 +4675,7 @@
                      models
                      permissions
                      premium-features
-                     serialization
+                     serialization.spec
                      settings
                      task
                      tracing
@@ -4710,7 +4726,7 @@
            models
            premium-features
            search.embeddings
-           serialization
+           serialization.spec
            settings
            startup
            task
@@ -4869,7 +4885,7 @@
            models
            premium-features
            query-processor
-           serialization
+           serialization.spec
            settings
            task
            util
@@ -4904,7 +4920,7 @@
            queries
            query-processor
            request
-           serialization
+           serialization.spec
            users
            users.schema
            users.tenants
@@ -4955,6 +4971,7 @@
            remote-sync
            segments.schema
            serialization
+           serialization.spec
            settings
            startup
            task
@@ -5054,7 +5071,7 @@
            request
            search
            search.embeddings
-           serialization
+           serialization.spec
            settings
            task
            tracing
@@ -5085,7 +5102,7 @@
            permissions
            premium-features
            security-center
-           serialization
+           serialization.spec
            session
            settings
            system
@@ -5145,7 +5162,7 @@
            embedding
            premium-features
            request
-           serialization
+           serialization.spec
            server
            session
            settings
@@ -5209,7 +5226,7 @@
            lib.schema
            models
            request
-           serialization
+           serialization.spec
            session
            settings
            sso.auth-identity
@@ -5234,7 +5251,7 @@
            permissions
            premium-features
            request
-           serialization
+           serialization.spec
            settings
            sso.auth-identity
            users
@@ -5348,7 +5365,7 @@
            query-processor
            request
            sample-data
-           serialization
+           serialization.spec
            settings
            sql-tools
            transforms

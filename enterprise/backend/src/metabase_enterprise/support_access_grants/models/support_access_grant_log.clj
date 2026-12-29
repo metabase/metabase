@@ -8,7 +8,7 @@
    [metabase.auth-identity.models.auth-identity :as models.auth-identity]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.session.models.session :as models.session]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
@@ -95,5 +95,5 @@
 (defmethod app-db-copy/spec :model/SupportAccessGrantLog [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/SupportAccessGrantLog [_model]
+(defmethod serialization.spec/spec :model/SupportAccessGrantLog [_model]
   nil)

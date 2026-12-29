@@ -11,7 +11,7 @@
    [metabase.audit-app.db :as audit-app.db]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -132,5 +132,5 @@
 (defmethod app-db-copy/spec :model/AuditLog [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/AuditLog [_model]
+(defmethod serialization.spec/spec :model/AuditLog [_model]
   nil)

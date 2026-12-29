@@ -5,7 +5,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.db :as permissions.db]
    [metabase.permissions.schema :as permissions.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
@@ -70,5 +70,5 @@
 (defmethod app-db-copy/spec :model/CollectionPermissionGraphRevision [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/CollectionPermissionGraphRevision [_model]
+(defmethod serialization.spec/spec :model/CollectionPermissionGraphRevision [_model]
   nil)

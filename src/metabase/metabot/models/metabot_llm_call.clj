@@ -7,7 +7,7 @@
    [metabase.metabot.app-db-copy :as metabot.app-db-copy]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.schema :as metabot.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -50,5 +50,5 @@
   {:skip?     false
    :transform metabot.app-db-copy/transform-metabot-llm-call})
 
-(defmethod serialization/spec :model/MetabotLlmCall [_model]
+(defmethod serialization.spec/spec :model/MetabotLlmCall [_model]
   nil)

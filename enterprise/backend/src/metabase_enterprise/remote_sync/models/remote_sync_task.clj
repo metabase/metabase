@@ -5,7 +5,7 @@
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [trun]]
    [metabase.util.jvm :as u.jvm]
@@ -222,5 +222,5 @@
 (defmethod app-db-copy/spec :model/RemoteSyncTask [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/RemoteSyncTask [_model]
+(defmethod serialization.spec/spec :model/RemoteSyncTask [_model]
   nil)

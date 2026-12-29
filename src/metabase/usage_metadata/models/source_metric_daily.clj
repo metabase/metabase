@@ -2,7 +2,7 @@
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.usage-metadata.db :as usage-metadata.db]
    [metabase.usage-metadata.schema :as usage-metadata.schema]
    [metabase.util.malli :as mu]
@@ -43,5 +43,5 @@
 (defmethod app-db-copy/spec :model/SourceMetricDaily [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/SourceMetricDaily [_model]
+(defmethod serialization.spec/spec :model/SourceMetricDaily [_model]
   nil)

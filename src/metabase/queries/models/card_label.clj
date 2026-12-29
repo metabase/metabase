@@ -2,7 +2,7 @@
   "A legacy label of a Card, which no code writes any more."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -17,5 +17,5 @@
 (defmethod app-db-copy/spec :model/CardLabel [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/CardLabel [_model]
+(defmethod serialization.spec/spec :model/CardLabel [_model]
   nil)

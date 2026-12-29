@@ -12,7 +12,7 @@
    [metabase.queries.models.stored-result-use :as stored-result-use]
    [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.core :as qp]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -220,5 +220,5 @@
 (defmethod app-db-copy/spec :model/ExplorationQueryResult [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/ExplorationQueryResult [_model]
+(defmethod serialization.spec/spec :model/ExplorationQueryResult [_model]
   nil)

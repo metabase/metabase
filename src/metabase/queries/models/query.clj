@@ -10,7 +10,7 @@
    [metabase.models.interface :as mi]
    [metabase.queries.db :as queries.db]
    [metabase.queries.xrays :as queries.xrays]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -178,7 +178,7 @@
 (defmethod app-db-copy/spec :model/Query [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/Query [_model]
+(defmethod serialization.spec/spec :model/Query [_model]
   nil)
 
 (defmethod xrays/spec :model/Query [_model]

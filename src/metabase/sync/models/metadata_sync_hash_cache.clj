@@ -3,7 +3,7 @@
   were computed from. A cache: a missing or stale row is computed again."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -19,5 +19,5 @@
   ;; a cache: the new app DB computes the hashes again
   {:skip? true})
 
-(defmethod serialization/spec :model/MetadataSyncHashCache [_model]
+(defmethod serialization.spec/spec :model/MetadataSyncHashCache [_model]
   nil)

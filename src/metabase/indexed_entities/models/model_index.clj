@@ -16,7 +16,7 @@
    [metabase.models.interface :as mi]
    [metabase.query-processor.core :as qp]
    [metabase.search.core :as search]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.sync.schedules :as sync.schedules]
    [metabase.task.core :as task]
    [metabase.util.cron :as u.cron]
@@ -244,14 +244,14 @@
 (defmethod app-db-copy/spec :model/ModelIndex [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/ModelIndex [_model]
+(defmethod serialization.spec/spec :model/ModelIndex [_model]
   nil)
 
 (defmethod app-db-copy/spec :model/ModelIndexValue [_model]
   {:skip?    false
    :sequence false})
 
-(defmethod serialization/spec :model/ModelIndexValue [_model]
+(defmethod serialization.spec/spec :model/ModelIndexValue [_model]
   nil)
 
 (defmethod search/spec :model/ModelIndexValue

@@ -4,7 +4,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.schema :as mcp.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -36,5 +36,5 @@
 (defmethod app-db-copy/spec :model/McpSessionLog [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/McpSessionLog [_model]
+(defmethod serialization.spec/spec :model/McpSessionLog [_model]
   nil)

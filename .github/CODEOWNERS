@@ -275,6 +275,12 @@ src/metabase/serialization.* @metabase/data-apps
 test/metabase/serialization @metabase/data-apps
 test/metabase/serialization_test.* @metabase/data-apps
 
+# serialization.spec (Data Apps)
+src/metabase/serialization/spec @metabase/data-apps
+src/metabase/serialization/spec.* @metabase/data-apps
+test/metabase/serialization/spec @metabase/data-apps
+test/metabase/serialization/spec_test.* @metabase/data-apps
+
 # lib.source-swap (Data Apps)
 src/metabase/source_swap @metabase/data-apps
 src/metabase/source_swap.* @metabase/data-apps

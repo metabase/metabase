@@ -15,7 +15,7 @@
    [metabase.models.interface :as mi]
    [metabase.revisions.core :as revisions]
    [metabase.search.spec :as search]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -252,7 +252,7 @@
 (defmethod app-db-copy/spec :model/Exploration [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Exploration [_model]
+(defmethod serialization.spec/spec :model/Exploration [_model]
   nil)
 
 (defmethod revisions/spec :model/Exploration [_model]

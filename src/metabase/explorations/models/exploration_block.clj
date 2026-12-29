@@ -17,7 +17,7 @@
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -120,5 +120,5 @@
 (defmethod app-db-copy/spec :model/ExplorationBlock [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/ExplorationBlock [_model]
+(defmethod serialization.spec/spec :model/ExplorationBlock [_model]
   nil)

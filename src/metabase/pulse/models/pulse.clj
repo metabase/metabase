@@ -44,7 +44,7 @@
    [metabase.pulse.models.pulse-card :as pulse-card]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -1094,7 +1094,7 @@
 (defmethod app-db-copy/spec :model/Pulse [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Pulse [_model]
+(defmethod serialization.spec/spec :model/Pulse [_model]
   nil)
 
 (defmethod change-log/spec :model/Pulse [_model]

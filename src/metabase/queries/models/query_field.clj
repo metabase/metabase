@@ -1,7 +1,7 @@
 (ns metabase.queries.models.query-field
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -15,5 +15,5 @@
 (defmethod app-db-copy/spec :model/QueryField [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/QueryField [_model]
+(defmethod serialization.spec/spec :model/QueryField [_model]
   nil)

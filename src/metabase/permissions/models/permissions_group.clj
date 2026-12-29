@@ -22,7 +22,7 @@
    [metabase.permissions.db :as permissions.db]
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -339,7 +339,7 @@
 (defmethod app-db-copy/spec :model/PermissionsGroup [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/PermissionsGroup [_model]
+(defmethod serialization.spec/spec :model/PermissionsGroup [_model]
   nil)
 
 (defmethod change-log/spec :model/PermissionsGroup [_model]

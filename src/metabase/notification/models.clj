@@ -22,7 +22,7 @@
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.queries.schema :as queries.schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
@@ -1371,7 +1371,7 @@
 (defmethod app-db-copy/spec :model/Notification [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Notification [_model]
+(defmethod serialization.spec/spec :model/Notification [_model]
   nil)
 
 (defmethod change-log/spec :model/Notification [_model]
@@ -1381,7 +1381,7 @@
 (defmethod app-db-copy/spec :model/NotificationSubscription [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/NotificationSubscription [_model]
+(defmethod serialization.spec/spec :model/NotificationSubscription [_model]
   nil)
 
 (defmethod change-log/spec :model/NotificationSubscription [_model]
@@ -1391,7 +1391,7 @@
 (defmethod app-db-copy/spec :model/NotificationHandler [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/NotificationHandler [_model]
+(defmethod serialization.spec/spec :model/NotificationHandler [_model]
   nil)
 
 (defmethod change-log/spec :model/NotificationHandler [_model]
@@ -1401,7 +1401,7 @@
 (defmethod app-db-copy/spec :model/NotificationRecipient [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/NotificationRecipient [_model]
+(defmethod serialization.spec/spec :model/NotificationRecipient [_model]
   nil)
 
 (defmethod change-log/spec :model/NotificationRecipient [_model]
@@ -1411,7 +1411,7 @@
 (defmethod app-db-copy/spec :model/NotificationCard [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/NotificationCard [_model]
+(defmethod serialization.spec/spec :model/NotificationCard [_model]
   nil)
 
 (defmethod change-log/spec :model/NotificationCard [_model]

@@ -3,7 +3,7 @@
   [[metabase.sql-tools.shadow-differences]]."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.sql-tools.db :as sql-tools.db]
    [metabase.sql-tools.schema :as sql-tools.schema]
    [metabase.util.malli :as mu]
@@ -33,5 +33,5 @@
 (defmethod app-db-copy/spec :model/SqlParsingShadowDifference [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/SqlParsingShadowDifference [_model]
+(defmethod serialization.spec/spec :model/SqlParsingShadowDifference [_model]
   nil)

@@ -5,7 +5,7 @@
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
    [metabase.models.resolution :as models.resolution]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -73,5 +73,5 @@
     (doseq [model (descendants :metabase/model)
             :when (= (namespace model) "model")]
       (testing model
-        (is (contains? (methods serialization/spec) model)
-            (format "%s should define %s, returning nil if it is not exported" model `serialization/spec))))))
+        (is (contains? (methods serialization.spec/spec) model)
+            (format "%s should define %s, returning nil if it is not exported" model `serialization.spec/spec))))))

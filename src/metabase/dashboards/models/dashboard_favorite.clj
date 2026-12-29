@@ -2,7 +2,7 @@
   "A legacy favorite of a Dashboard, which no code writes any more."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -17,5 +17,5 @@
 (defmethod app-db-copy/spec :model/DashboardFavorite [_model]
   {:skip? true})
 
-(defmethod serialization/spec :model/DashboardFavorite [_model]
+(defmethod serialization.spec/spec :model/DashboardFavorite [_model]
   nil)
