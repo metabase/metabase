@@ -3,6 +3,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
    [metabase.app-db.data-source :as mdb.data-source]
+   [metabase.app-db.spec :as mdb.spec]
    [metabase.config.core :as config]
    [metabase.connection-pool :as connection-pool]
    [metabase.test :as mt]))
@@ -66,7 +67,7 @@
 (deftest ^:parallel broken-out-details-test-4
   (testing :mysql
     (is (= (->DataSource
-            "jdbc:mysql://localhost:3306/metabase"
+            (mdb.spec/add-mysql-url-options "jdbc:mysql://localhost:3306/metabase")
             {"user" "root"})
            (mdb.data-source/broken-out-details->DataSource :mysql {:host "localhost"
                                                                    :port 3306
@@ -104,7 +105,7 @@
   (testing :aws-iam
     (testing "MySQL with AWS IAM"
       (is (= (->DataSource
-              "jdbc:aws-wrapper:mysql://localhost:3306/metabase"
+              (mdb.spec/add-mysql-url-options "jdbc:aws-wrapper:mysql://localhost:3306/metabase")
               {"user" "root"
                "wrapperPlugins" "iam"
                "useSSL" true
@@ -119,7 +120,7 @@
   (testing :aws-iam
     (testing "MySQL with AWS IAM and ssl-cert=trust"
       (is (= (->DataSource
-              "jdbc:aws-wrapper:mysql://localhost:3306/metabase"
+              (mdb.spec/add-mysql-url-options "jdbc:aws-wrapper:mysql://localhost:3306/metabase")
               {"user" "root"
                "wrapperPlugins" "iam"
                "useSSL" true
@@ -135,7 +136,7 @@
   (testing :aws-iam
     (testing "MySQL with AWS IAM and ssl-cert path"
       (is (= (->DataSource
-              "jdbc:aws-wrapper:mysql://localhost:3306/metabase"
+              (mdb.spec/add-mysql-url-options "jdbc:aws-wrapper:mysql://localhost:3306/metabase")
               {"user" "root"
                "wrapperPlugins" "iam"
                "sslMode" "VERIFY_CA"
@@ -173,25 +174,26 @@
 
 (deftest ^:parallel wonky-connection-string-test
   (testing "Should handle malformed user:password@host:port strings (#14678, #20121)"
-    (doseq [subprotocol ["postgresql" "mysql"]]
+    (doseq [[subprotocol expected-url] [["postgresql" identity]
+                                        ["mysql"      mdb.spec/add-mysql-url-options]]]
       (testing "user AND password"
         (is (= (->DataSource
-                (str "jdbc:" subprotocol "://localhost:5432/metabase")
+                (expected-url (str "jdbc:" subprotocol "://localhost:5432/metabase"))
                 {"user" "cam", "password" "1234"})
                (mdb.data-source/raw-connection-string->DataSource (str subprotocol "://cam:1234@localhost:5432/metabase"))))
         (testing "no port"
           (is (= (->DataSource
-                  (str "jdbc:" subprotocol "://localhost/metabase")
+                  (expected-url (str "jdbc:" subprotocol "://localhost/metabase"))
                   {"user" "cam", "password" "1234"})
                  (mdb.data-source/raw-connection-string->DataSource (str subprotocol "://cam:1234@localhost/metabase"))))))
       (testing "user only"
         (is (= (->DataSource
-                (str "jdbc:" subprotocol "://localhost:5432/metabase?password=1234")
+                (expected-url (str "jdbc:" subprotocol "://localhost:5432/metabase?password=1234"))
                 {"user" "cam"})
                (mdb.data-source/raw-connection-string->DataSource (str subprotocol "://cam@localhost:5432/metabase?password=1234"))))
         (testing "no port"
           (is (= (->DataSource
-                  (str "jdbc:" subprotocol "://localhost/metabase?password=1234")
+                  (expected-url (str "jdbc:" subprotocol "://localhost/metabase?password=1234"))
                   {"user" "cam"})
                  (mdb.data-source/raw-connection-string->DataSource (str subprotocol "://cam@localhost/metabase?password=1234")))))))))
 
@@ -245,7 +247,7 @@
 (deftest ^:parallel raw-connection-string-with-aws-iam-test-2
   (testing "Raw connection string with AWS IAM enabled for MySQL"
     (is (= (->DataSource
-            "jdbc:aws-wrapper:mysql://metabase"
+            (mdb.spec/add-mysql-url-options "jdbc:aws-wrapper:mysql://metabase")
             {"user" "cam"
              "useSSL" true
              "wrapperPlugins" "iam"})

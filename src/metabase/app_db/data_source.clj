@@ -131,6 +131,8 @@
                          (when (seq password)
                            {:password password}))]
                  [s nil])
+         s     (cond-> s
+                 (str/starts-with? s "jdbc:mysql:") mdb.spec/add-mysql-url-options)
          ;; these can't be i18n'ed because the app DB isn't set up yet
          _     (when (and (:user m) (seq username))
                  (log/error "Connection string contains a username, but MB_DB_USER is specified. MB_DB_USER will be used."))

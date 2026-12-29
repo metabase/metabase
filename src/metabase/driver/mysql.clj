@@ -805,6 +805,12 @@
   [spec allowed?]
   (sql-jdbc.common/handle-additional-options spec {:additional-options (str "allowLocalInfile=" allowed?)}))
 
+(defn- disable-compression
+  "Turn off protocol compression on `spec`'s connection string. Connector/J 3.x hangs, or drops the connection, when it
+  sends a file for `LOAD DATA LOCAL INFILE` over a compressed connection."
+  [spec]
+  (sql-jdbc.common/handle-additional-options spec {:additional-options "useCompression=false"}))
+
 (defn- ssl-cert-url-local-path
   "The local path a `file:` URL reads, or nil if `url` reads from somewhere else. A `file:` URL naming any host but
   `localhost` is fetched over FTP."
@@ -970,19 +976,34 @@
 ;;
 ;; There is currently no way to tell whether the column is the result of a `timediff()` call (i.e., a duration) or a
 ;; normal `LocalTime` -- JDBC doesn't have interval/duration type enums. `java.time.LocalTime`only accepts values of
-;; hour between 0 and 23 (inclusive). The MariaDB JDBC driver's implementations of `(.getObject rs i
-;; java.time.LocalTime)` will throw Exceptions in these cases.
+;; hour between 0 and 23 (inclusive), so those values must come back as their string representations instead.
 ;;
-;; Thus we should attempt to fetch temporal results the normal way and fall back to string representations for cases
-;; where the values are unparseable.
+;; We can't rely on `(.getObject rs i java.time.LocalTime)` failing for them: mariadb-java-client 2.x threw, but 3.x
+;; silently wraps out-of-range values modulo 24 hours (`25:00:00` → `01:00`, `-01:00:00` → `23:00`). So look at the
+;; string form first and only go through the normal read when the value is an in-range time of day.
 (defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/TIME]
   [driver ^ResultSet rs rsmeta ^Integer i]
   (let [parent-thunk ((get-method sql-jdbc.execute/read-column-thunk [:sql-jdbc Types/TIME]) driver rs rsmeta i)]
     (fn read-time-thunk []
-      (try
-        (parent-thunk)
-        (catch Throwable _
-          (.getString rs i))))))
+      (let [s (.getString rs i)]
+        (cond
+          (nil? s)
+          nil
+
+          ;; negative, or hours segment ≥ 24: not a time of day -- hand back the string
+          (re-find #"^-|^(?:2[4-9]|[3-9]\d|\d{3,}):" s)
+          s
+
+          :else
+          (try
+            (parent-thunk)
+            (catch Throwable _ s)))))))
+
+;; Connector/J 3.x returns a MySQL `JSON` value as a byte array from `.getObject`.
+(defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/LONGVARCHAR]
+  [_driver ^ResultSet rs _rsmeta ^Integer i]
+  (fn read-long-text-thunk []
+    (.getString rs i)))
 
 ;; Mysql 8.1+ returns results of YEAR(..) function having a YEAR type. In Mysql 8.0.33, return value of that function
 ;; has an integral type. Let's make the returned values consistent over mysql versions.
@@ -1194,7 +1215,7 @@
           (driver-api/with-metadata-provider db-id
             (let [details (driver.conn/effective-details (driver-api/database (driver-api/metadata-provider)))]
               (sql-jdbc.conn/with-connection-spec-for-testing-connection [spec [driver details]]
-                (jdbc/execute! (set-local-infile spec true) sql)))))
+                (jdbc/execute! (-> spec (set-local-infile true) disable-compression) sql)))))
         (finally
           (.delete temp-file))))))
 

@@ -49,6 +49,27 @@
      (make-aws-iam-spec "postgresql"))
    (dissoc opts :host :port :db :aws-iam)))
 
+(def ^:private mysql-url-options
+  "Options that keep MariaDB Connector/J 3.x behaving as 2.x did, in the order they are added to the URL."
+  [;; 3.x only accepts a `jdbc:mysql:` URL that contains this. It has to be in the URL, not the `Properties`.
+   ["permitMysqlScheme" "true"]
+   ;; A nil catalog in a `DatabaseMetaData` call means the current database, not every database on the server.
+   ;; Liquibase's fresh-install check would otherwise find another database's DATABASECHANGELOG.
+   ["nullCatalogMeansCurrent" "true"]
+   ;; Keep `.setReadOnly` a local hint. Otherwise each call is an extra statement, and the server rejects writes from
+   ;; native queries that work today.
+   ["readOnlyPropagatesToServer" "false"]])
+
+(defn add-mysql-url-options
+  "Add the options Connector/J 3.x needs to a MySQL JDBC URL or subname. Options that are already there win."
+  [url]
+  (reduce (fn [url [option value]]
+            (if (re-find (re-pattern (str "(?i)[?&]" option "(?:=|&|$)")) url)
+              url
+              (str url (if (str/includes? url "?") "&" "?") option "=" value)))
+          url
+          mysql-url-options))
+
 (defmethod spec :mysql
   [_ {:keys [host port db aws-iam ssl-cert]
       :or   {host "localhost", port 3306, db ""}
@@ -56,7 +77,7 @@
   (merge
    {:classname   "org.mariadb.jdbc.Driver"
     :subprotocol "mysql"
-    :subname     (make-subname host (or port 3306) db)}
+    :subname     (add-mysql-url-options (make-subname host (or port 3306) db))}
    (when aws-iam
      (merge
       (make-aws-iam-spec "mysql")

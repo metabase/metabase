@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.env :as mdb.env]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.scoring :as appdb.scoring]
@@ -16,9 +17,9 @@
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection)
-   (org.mariadb.jdbc MariaDbConnection)
-   (org.mariadb.jdbc.util Options)))
+   (java.sql Connection DriverManager)
+   (java.util Properties)
+   (metabase.app_db.data_source DataSource)))
 
 (set! *warn-on-reflection* true)
 
@@ -297,22 +298,24 @@
     (index-documents! [{:model "card", :id 1, :name "Unviewed"}])
     (is (empty? (search.db/view-count-percentile-rows (search.index/active-table) 0.99)))))
 
+(defn- connection-with-rewrite
+  "A new app DB connection with the driver option `rewriteBatchedStatements` set to `rewrite?`."
+  ^Connection [rewrite?]
+  (let [data-source mdb.env/data-source
+        properties  (doto (Properties.)
+                      (.putAll (or (.-properties ^DataSource data-source) {}))
+                      (.setProperty "rewriteBatchedStatements" (str rewrite?)))]
+    (DriverManager/getConnection (.-url ^DataSource data-source) properties)))
+
 (deftest upserted-documents-stay-searchable-test
   (doseq [rewrite? [false true]]
     (testing (str "with the driver option rewriteBatchedStatements " rewrite?)
       (search.index/with-temp-index-table
-        (t2/with-connection [^Connection conn]
-          (let [documents         (fn [title ids]
-                                    (for [id ids] {:model "card", :id id, :name (str title " " id)}))
-                ^Options options  (.get (doto (.getDeclaredField MariaDbConnection "options") (.setAccessible true))
-                                        (.unwrap conn MariaDbConnection))
-                original-rewrite? (.-rewriteBatchedStatements options)]
+        (with-open [conn (connection-with-rewrite rewrite?)]
+          (let [documents (fn [title ids]
+                            (for [id ids] {:model "card", :id id, :name (str title " " id)}))]
             (index-documents! conn (documents "Before" [2 4]))
-            (try
-              (set! (.-rewriteBatchedStatements options) (boolean rewrite?))
-              (index-documents! conn (documents "After" [1 2 3 4 5]))
-              (finally
-                (set! (.-rewriteBatchedStatements options) original-rewrite?)))
+            (index-documents! conn (documents "After" [1 2 3 4 5]))
             (is (= #{1 2 3 4 5} (matching-ids "After")))
             (is (= #{} (matching-ids "Before")))))))))
 
@@ -340,13 +343,13 @@
             (deliver proceed true)))))))
 
 (deftest upsert-batch-size-test
-  (testing "a JDBC batch is no larger than the group of statements the driver sends at a time"
+  (testing "a JDBC batch stays small enough that the statements in flight are bounded"
     (let [batch-size (atom nil)]
       (mt/with-dynamic-fn-redefs [next.jdbc/execute-batch! (fn [_conn _sql _params opts]
                                                              (reset! batch-size (:batch-size opts)))]
         (search.index/with-temp-index-table
           (index-documents! [{:model "card", :id 1, :name "Orders"}])))
-      (is (<= 1 @batch-size (.-useBatchMultiSendNumber (Options.)))))))
+      (is (<= 1 @batch-size 100)))))
 
 (deftest upsert-clears-columns-other-documents-set-test
   (search.index/with-temp-index-table

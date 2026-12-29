@@ -53,7 +53,7 @@
    (java.io File)
    (java.sql Connection DatabaseMetaData PreparedStatement SQLException SQLTimeoutException SQLTransientConnectionException)
    (java.util Properties)
-   (org.mariadb.jdbc UrlParser)))
+   (org.mariadb.jdbc Configuration)))
 
 (set! *warn-on-reflection* true)
 
@@ -432,9 +432,12 @@
     (is (=? {:useSSL false}
             (sql-jdbc.conn/connection-details->spec :mysql sample-connection-details)))))
 
+(def ^:private url-options
+  "permitMysqlScheme=true&nullCatalogMeansCurrent=true&readOnlyPropagatesToServer=false")
+
 (deftest ^:parallel connection-spec-test-3
   (testing "Connections that are `:ssl false` but with `useSSL` in the additional options should be treated as SSL (see #9629)"
-    (is (=? {:useSSL true, :subname "//localhost:3306/my_db?useSSL=true&trustServerCertificate=true&allowLocalInfile=false"}
+    (is (=? {:useSSL true, :subname (str "//localhost:3306/my_db?" url-options "&useSSL=true&trustServerCertificate=true&allowLocalInfile=false")}
             (sql-jdbc.conn/connection-details->spec :mysql
                                                     (assoc sample-connection-details
                                                            :ssl false
@@ -443,7 +446,7 @@
 (deftest ^:parallel connection-spec-test-4
   (testing "A program_name specified in additional-options is not overwritten by us"
     (let [conn-attrs "connectionAttributes=program_name:my_custom_value"]
-      (is (=? {:subname (str "//localhost:3306/my_db?" conn-attrs "&allowLocalInfile=false")
+      (is (=? {:subname (str "//localhost:3306/my_db?" url-options "&" conn-attrs "&allowLocalInfile=false")
                :useSSL false
                ;; because program_name was in additional-options, we shouldn't use emit :connectionAttributes
                :connectionAttributes (symbol "nil #_\"key is not present.\"")}
@@ -459,7 +462,7 @@
   (let [props (Properties.)]
     (doseq [[k v] (dissoc spec :classname :subprotocol :subname)]
       (.setProperty props (name k) (str v)))
-    (.-allowLocalInfile (.getOptions (UrlParser/parse (str "jdbc:" subprotocol ":" subname) props)))))
+    (.allowLocalInfile (Configuration/parse (str "jdbc:" subprotocol ":" subname) props))))
 
 (deftest ^:parallel local-infile-always-disabled-test
   (testing "connections never honor `LOAD DATA LOCAL INFILE`"
@@ -764,6 +767,12 @@
                        (lib/with-fields [int-field str-field])
                        (qp/process-query)
                        (mt/rows))))))))))
+
+(deftest native-json-value-is-text-test
+  (testing "A native query returns a JSON value as text, not as bytes"
+    (mt/test-driver :mysql
+      (is (= [["{\"a\": 1}"]]
+             (mt/rows (qp/process-query (mt/native-query {:query "SELECT JSON_OBJECT('a', 1) AS j"}))))))))
 
 (tx/defdataset json-datetime-test
   [["json_datetime_test"

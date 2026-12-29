@@ -50,7 +50,9 @@
 (defn- default-mysql-spec [db]
   {:classname                     "org.mariadb.jdbc.Driver"
    :subprotocol                   "mysql"
-   :subname                       (format "//localhost:3306/%s" db)})
+   :subname                       (str "//localhost:3306/" db
+                                       "?permitMysqlScheme=true&nullCatalogMeansCurrent=true"
+                                       "&readOnlyPropagatesToServer=false")})
 
 (deftest mysql-default-port-test
   (testing "Check that we default to port 3306 for MySQL databases, if `:port` is `nil`"
@@ -61,3 +63,13 @@
              :port   nil
              :dbname nil
              :db     nil})))))
+
+(deftest ^:parallel add-mysql-url-options-test
+  (testing "an option that is already in the URL wins"
+    (is (= "jdbc:mysql://localhost/db?permitMysqlScheme&readOnlyPropagatesToServer=true&nullCatalogMeansCurrent=true"
+           (mdb.spec/add-mysql-url-options
+            "jdbc:mysql://localhost/db?permitMysqlScheme&readOnlyPropagatesToServer=true"))))
+  (testing "a database named like an option does not count as the option"
+    (is (= (str "//localhost/permitMysqlScheme?permitMysqlScheme=true&nullCatalogMeansCurrent=true"
+                "&readOnlyPropagatesToServer=false")
+           (mdb.spec/add-mysql-url-options "//localhost/permitMysqlScheme")))))
