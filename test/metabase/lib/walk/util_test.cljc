@@ -8,6 +8,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
+   [metabase.lib.util :as lib.util]
    [metabase.lib.walk.util :as lib.walk.util]
    [metabase.util.malli :as mu]))
 
@@ -523,6 +524,10 @@
       (is (false? (lib/any-explicit-join? plain)))
       (is (true? (lib/any-explicit-join? joined)))
       (is (true? (lib/any-explicit-join? (lib/append-stage joined)))))
+    (testing "stages in a lazy sequence count, as `drop-later-stages` leaves them"
+      (is (true? (lib/any-explicit-join? (lib.util/drop-later-stages (lib/append-stage joined) 0))))
+      (is (true? (lib/any-explicit-join-recursive?
+                  (lib.util/drop-later-stages (lib/append-stage (sourcing 2)) 0)))))
     (testing "a join under a source card counts only when following cards"
       (is (false? (lib/any-explicit-join? (sourcing 2))))
       (is (false? (lib/any-explicit-join-recursive? (sourcing 1))))
