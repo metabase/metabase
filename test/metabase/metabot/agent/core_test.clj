@@ -306,7 +306,9 @@
   [conversation-id capabilities metabot profile-id]
   (let [{:keys [tools system-msg]} (init-agent-as-admin conversation-id capabilities metabot profile-id)]
     {:tool?       (contains? tools "run_query")
-     :prompt?     (str/includes? (pr-str system-msg) "Run a query when your answer states a value")
+     ;; The two :nlq templates say the first sentence, and internal.selmer says the second.
+     :prompt?     (boolean (re-find #"You can see results only|Run a query when your answer states a value"
+                                    (pr-str system-msg)))
      :show-chart? (declares-show-chart? tools "construct_notebook_query")}))
 
 (deftest client-claimed-feature-capability-cannot-override-settings-test
@@ -355,8 +357,9 @@
         (mt/with-current-user rasta
           (doseq [profile-id [:nlq :internal]]
             (testing profile-id
-              (testing "the internal Metabot offers run_query"
-                (is (:tool? (run-query-offered-at-turn-start own [] internal profile-id))))
+              (testing "the internal Metabot offers run_query, and its prompt says results can be read"
+                (is (=? {:tool? true, :prompt? true}
+                        (run-query-offered-at-turn-start own [] internal profile-id))))
               (testing "the embedded Metabot does not, and its prompt does not promise results"
                 (is (=? {:tool? false, :prompt? false}
                         (run-query-offered-at-turn-start own [] embedded profile-id)))))))))))
