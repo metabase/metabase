@@ -40,12 +40,11 @@
             (map-indexed vector ret-cols)))))
 
 (defn- fan-out-join?
-  "True when `query` or any saved question it sources, transitively, carries an explicit join.
-   Join cardinality isn't knowable from metadata, so every join is assumed able to fan the source table out 1:many.
-   Implicit joins (`:source-field` field refs) resolve many:1 against the target table's PK and cannot fan out, so
-   they don't count. An unreadable source card counts: the contract here is to refuse rather than page over an
-   unproven shape."
+  "Whether `query` may repeat rows of its source table, because it or a saved question it sources has an explicit join."
   [query]
+  ;; Metadata doesn't say how many rows a join matches, so every explicit join counts.
+  ;; An implicit join (`:source-field`) matches at most one row, by the target table's PK.
+  ;; A source card that can't be read counts too: refuse to page rather than risk skipping rows.
   (lib/any-explicit-join-recursive? query))
 
 (defn- passthrough-stage?

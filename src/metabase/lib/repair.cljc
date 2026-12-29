@@ -15,28 +15,35 @@
     (sequential? (:stages query-or-join))
     (update :stages (partial mapv repoint-stage))))
 
+(defn- sole-aggregation-uuid
+  "The `:lib/uuid` of the only aggregation of `stage`, or nil when it has none or several."
+  [stage]
+  (let [uuids (into #{} (map (comp :lib/uuid second)) (:aggregation stage))]
+    (when (= 1 (count uuids))
+      (first uuids))))
+
+(defn- repoint-refs
+  "Repoint the refs in `stage` itself, leaving its joins alone."
+  [stage]
+  (if-let [sole (sole-aggregation-uuid stage)]
+    (reduce (fn [stage [path [tag :as clause]]]
+              (cond-> stage
+                (and (= :aggregation tag) (= 3 (count clause)))
+                (assoc-in (conj path 2) sole)))
+            stage
+            (lib.schema/ref-errors-for-stage stage))
+    stage))
+
 (defn- repoint-stage
   [stage]
-  (let [uuids (into #{} (map (comp :lib/uuid second)) (:aggregation stage))
-        stage (if (= 1 (count uuids))
-                (let [sole (first uuids)]
-                  (reduce (fn [stage [path clause]]
-                            (cond-> stage
-                              (and (= :aggregation (first clause))
-                                   (= 3 (count clause)))
-                              (assoc-in (conj path 2) sole)))
-                          stage
-                          (lib.schema/ref-errors-for-stage stage)))
-                stage)]
-    ;; `ref-errors-for-stage` skips `:joins`
-    (cond-> stage
-      (sequential? (:joins stage))
-      (update :joins (partial mapv repoint-stages)))))
+  (cond-> (repoint-refs stage)
+    (sequential? (:joins stage))
+    (update :joins (partial mapv repoint-stages))))
 
 (defn repoint-dangling-aggregation-refs
   "Point every `[:aggregation opts uuid]` ref in normalized `query` that names none of its stage's aggregations at the
-  stage's only aggregation, in the stages of joins too. With several aggregations the target is unknown, so the ref
-  stays dangling, and the result is not a valid query."
+  stage's only aggregation, in the stages of joins too.
+  With several aggregations the target is unknown, so the ref stays dangling and the result is not a valid query."
   [query]
   ;; No `::lib.schema/query` schema on the argument, and no [[metabase.lib.walk]]: both refuse a query with a dangling
   ;; ref, which is the only kind this is for.
