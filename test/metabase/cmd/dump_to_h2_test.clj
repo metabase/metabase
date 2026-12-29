@@ -70,12 +70,12 @@
     (is (= 1 (cmd/dump-to-h2 "file1")))))
 
 (defn persistent-data-source
-  "Return a jdbc spec for the specified `db-type` on the db `db-name`. In case of H2, makes the connection persistent
-  10secs to give us time to fetch the results later."
+  "Return a jdbc spec for the specified `db-type` on the db `db-name`. An H2 database stays for two minutes after its last
+  connection closes, because a test has none open while it migrates the target of a dump."
   ^javax.sql.DataSource [db-type db-name]
   (let [spec (if (= db-type :h2)
                {:subprotocol "h2"
-                :subname     (format "mem:%s;DB_CLOSE_DELAY=10" db-name)
+                :subname     (format "mem:%s;DB_CLOSE_DELAY=120" db-name)
                 :classname   "org.h2.Driver"}
                (mdb/spec db-type (tx/dbdef->connection-details db-type :db {:database-name db-name})))]
     (mdb.test-util/->ClojureJDBCSpecDataSource spec)))

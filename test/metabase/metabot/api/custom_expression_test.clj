@@ -600,18 +600,25 @@
             :status     status
             :body       {:error {:message "org-secret"}}}))
 
+(defn- do-with-provider-error!
+  "Like [[do-with-llm]], but the call to a model that this instance has its own key for fails with HTTP `status`."
+  [status f]
+  ;; Errors of a Metabase-managed model get no message, and an earlier test can leave one as the default.
+  (mt/with-temporary-raw-setting-values [llm-mini-model "openai/gpt-5.4-mini"]
+    (do-with-llm (provider-api-error status) f)))
+
 (deftest generate-provider-rate-limit-test
   (testing "generate returns a 429 without the provider's message when the provider rate limits"
-    (do-with-llm
-     (provider-api-error 429)
+    (do-with-provider-error!
+     429
      (fn [_calls]
        (is (= "The AI provider is rate limiting requests right now. Please try again in a moment."
               (mt/user-http-request :rasta :post 429 endpoint (request-body))))))))
 
 (deftest generate-provider-auth-error-test
   (testing "generate returns a 502 with the credentials message when the provider rejects the credentials"
-    (do-with-llm
-     (provider-api-error 401)
+    (do-with-provider-error!
+     401
      (fn [_calls]
        (is (= "The AI provider rejected the credentials that Metabase sent. Please contact your administrator."
               (mt/user-http-request :rasta :post 502 endpoint (request-body))))
@@ -620,8 +627,8 @@
 
 (deftest generate-provider-billing-error-test
   (testing "generate returns a 502 with the billing message when the provider rejects the request for billing"
-    (do-with-llm
-     (provider-api-error 402)
+    (do-with-provider-error!
+     402
      (fn [_calls]
        (is (= "The AI provider rejected the request because of a billing issue. Please contact your administrator."
               (mt/user-http-request :rasta :post 502 endpoint (request-body))))

@@ -6,6 +6,7 @@
    [metabase.analytics.settings :as analytics.settings]
    [metabase.analytics.snowplow :as snowplow]
    [metabase.premium-features.core :as premium-features]
+   [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -53,6 +54,8 @@
 (defn do-with-fake-snowplow-collector!
   "Impl for `with-fake-snowplow-collector` macro; prefer using that rather than calling this directly."
   [f]
+  ;; Its first read sends an event of its own, which must not reach the collector.
+  (analytics/instance-creation)
   (mt/with-temporary-setting-values [snowplow-available    true
                                      anon-tracking-enabled true]
     (binding [*snowplow-collector* (atom [])]
@@ -129,6 +132,7 @@
                with keys converted into snake-case strings, and the subject's user ID being converted to a string."
         ;; Trigger instance-creation event by calling the `instance-creation` setting function for the first time
         (t2/delete! :model/Setting :key "instance-creation")
+        (setting.cache/restore-cache!)
         (analytics/instance-creation)
         (is (= [{:data    {"event" "new_instance_created"}
                  :user-id nil}]
