@@ -65,7 +65,7 @@
   ;; The lock keeps an autocommitted incremental write from landing between the read and the insert.
   (locking upsert-lock
     (doseq [[model model-entries] (group-by :model entries)]
-      (specialization/delete-rows! conn table model (map :model_id model-entries) [:< :updated_at since]))
+      (specialization/delete-rows! conn table model (map :model_id model-entries) [:<= :updated_at since]))
     (insert-absent! conn table entries)))
 
 (defn- wildcard-tokens [search-term]

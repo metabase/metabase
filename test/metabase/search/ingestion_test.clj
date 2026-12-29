@@ -10,6 +10,7 @@
    [metabase.queries.models.card :as card]
    [metabase.queue-listener.core :as queue-listener]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
@@ -18,6 +19,7 @@
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.queue :as queue]
    [metabase.warehouse-schema.models.table :as table]
@@ -698,3 +700,87 @@
             (is (= #{} (search.ingestion/existing-doc-ids "indexed-entity" [(str mi-id suffix)])))))
         (finally
           (t2/delete! :model/ModelIndex :id mi-id))))))
+
+(defn- do-with-competing-write!
+  "Call `thunk`, running `competing!` on another thread, as another node would, between the first read and write of the
+  `search-model` document with `id`. Return what `competing!` returned, once that first write has landed after it."
+  [search-model id competing! thunk]
+  (let [upsert! specialization/batch-upsert-unless-newer!
+        ran?    (atom false)
+        late?   (atom false)
+        landed? (atom false)
+        result  (promise)]
+    (with-redefs [specialization/batch-upsert-unless-newer!
+                  (fn [conn table entries since]
+                    (if (and (some #(= [search-model (str id)] [(:model %) (str (:model_id %))]) entries)
+                             (compare-and-set! ran? false true))
+                      ;; A plain thread shares neither this one's connection nor its transaction. A failure is
+                      ;; rethrown below, since the engine would catch it here and skip the batch.
+                      (do (.start (Thread. ^Runnable (fn []
+                                                       (deliver result (try (competing!) (catch Throwable e e))))))
+                          (when (= ::timeout (deref result 20000 ::timeout))
+                            (reset! late? true))
+                          (u/prog1 (upsert! conn table entries since)
+                            (reset! landed? true)))
+                      (upsert! conn table entries since)))]
+      (thunk))
+    (let [value (deref result 0 (ex-info "The competing write did not finish" {}))]
+      (when (instance? Throwable value)
+        (throw value))
+      (is (false? @late?) "the competing write finished before this one landed")
+      (is (true? @landed?))
+      value)))
+
+(deftest ^:synchronized stale-write-is-repeated-test
+  (search.index/ensure-ready!)
+  (search.tu/with-sync-search-indexing
+    (let [reindex!     (fn [id] (search.ingestion/bulk-ingest! [["collection" [:= :this.id id]]]))
+          indexed-name (fn [id] (t2/select-one-fn :name (search.index/active-table) :model "collection" :model_id (str id)))]
+      (doseq [[change write! expected] [["renames" #(t2/update! :model/Collection :id % {:name "Newer name"}) "Newer name"]
+                                        ["deletes" #(t2/delete! :model/Collection :id %) nil]]]
+        (testing (str "when another node " change " a collection and indexes that before this node's write lands")
+          ;; Committed, unlike the rows of `mt/with-temp`, so that the other thread sees it.
+          (let [id (t2/insert-returning-pk! :model/Collection (assoc (mt/with-temp-defaults :model/Collection)
+                                                                     :name "Older name"))]
+            (try
+              (reindex! id)
+              (is (= "Older name" (indexed-name id)))
+              (is (= expected
+                     (do-with-competing-write! "collection" id
+                                               (fn []
+                                                 (write! id)
+                                                 (reindex! id)
+                                                 (indexed-name id))
+                                               #(reindex! id))))
+              (is (= expected (indexed-name id)))
+              (finally
+                (t2/delete! :model/Collection :id id)))))))))
+
+(deftest ^:synchronized stale-parent-collection-is-repeated-test
+  (search.index/ensure-ready!)
+  (search.tu/with-sync-search-indexing
+    (testing "when another node changes the type of a dashboard's top-level collection, which is not in the dashboard's row"
+      (let [insert!   (fn [model row] (t2/insert-returning-pk! model (merge (mt/with-temp-defaults model) row)))
+            root      (insert! :model/Collection {:name "Root"})
+            child     (insert! :model/Collection {:name "Child" :location (format "/%d/" root)})
+            dashboard (insert! :model/Dashboard {:name "Nested" :collection_id child})
+            reindex!  (fn [] (search.ingestion/bulk-ingest! [["dashboard" [:= :this.id dashboard]]]))
+            root-type (fn [] (t2/select-one-fn :root_collection_type (search.index/active-table)
+                                               :model "dashboard" :model_id (str dashboard)))]
+        (try
+          (reindex!)
+          (is (nil? (root-type)))
+          (is (= "library" (do-with-competing-write! "dashboard" dashboard
+                                                     (fn []
+                                                       (t2/query {:update (t2/table-name :model/Collection)
+                                                                  :set    {:type "library"}
+                                                                  :where  [:= :id root]})
+                                                       (reindex!)
+                                                       (root-type))
+                                                     reindex!)))
+          (is (= "library" (root-type)))
+          (finally
+            (t2/delete! :model/Dashboard :id dashboard)
+            ;; a direct delete publishes no event, so remove the document too
+            (reindex!)
+            (t2/query {:delete-from (t2/table-name :model/Collection) :where [:in :id [child root]]})))))))

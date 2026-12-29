@@ -368,6 +368,14 @@
   "Used by tests to disable updates, for example when testing migrations, where the schema is wrong."
   false)
 
+;; A write and its reads run on one thread, and the engine multimethods in between take no options.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *read-at*
+  "The app DB's time from before the rows behind the current index writes and removals were read, or nil if unknown.
+  Every change queues an update of its own, which reads after the change commits. So the write with the latest such time
+  holds every change, and an engine can drop a write or removal when the row it finds has a later one."
+  nil)
+
 (defn update!
   "Update the existing indexes of the engines that take writes in this thread's worktree, see
   [[search.engine/writing-engines]], with the given documents.
@@ -672,13 +680,9 @@
                                 ;; Nil is unreachable while a chunk stays under [[max-enumerated-documents]], but
                                 ;; reading it as "none survived" would purge live documents.
                                 (when-some [alive (existing-doc-ids search-model chunk)]
-                                  (if-let [gone (not-empty (set/difference (set chunk) alive))]
-                                    (do
-                                      (apply-tombstones! [(tombstone search-model gone)])
-                                      ;; Another node can bring a document back, and index it, between the check and
-                                      ;; the delete, so check again and re-index what came back.
-                                      (into alive (existing-doc-ids search-model gone)))
-                                    alive))))
+                                  (when-let [gone (not-empty (set/difference (set chunk) alive))]
+                                    (apply-tombstones! [(tombstone search-model gone)]))
+                                  alive)))
                         (partition-all reconcile-batch-size ids))]
     (doseq [alive survivors
             :when (seq alive)]
@@ -687,10 +691,13 @@
 (defn- apply-run!
   "Apply a run of queued messages of one kind."
   [messages]
-  (case (message-kind (first messages))
-    :reindex   (ingest-updates! messages)
-    :delete    (apply-tombstones! messages)
-    :reconcile (run! apply-reconcile! messages)))
+  ;; Before any read, including the check of which Tables a worktree owns.
+  (binding [*read-at* (t2/with-connection [conn]
+                        (search.db/current-timestamp conn))]
+    (case (message-kind (first messages))
+      :reindex   (ingest-updates! messages)
+      :delete    (apply-tombstones! messages)
+      :reconcile (run! apply-reconcile! messages))))
 
 (defn- message-runs
   "Split queued `messages` into runs to apply in order.

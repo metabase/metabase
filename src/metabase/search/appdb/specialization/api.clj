@@ -84,7 +84,7 @@
                     (map str model-ids))))
 
 (defmulti batch-upsert-unless-newer!
-  "Like [[batch-upsert!]], but leave a row whose `updated_at` is at or after `since`."
+  "Like [[batch-upsert!]], but leave a row whose `updated_at` is after `since`."
   {:arglists '([conn table-name entries since])}
   db-type)
 

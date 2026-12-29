@@ -261,10 +261,10 @@
 
 (defn- unless-newer
   "The value to assign a column of an existing row: `new-value`, unless `since` is given and the row's `updated_at` is
-  at or after it, in which case the row's `current-value`."
+  after it, in which case the row's `current-value`."
   [current-value new-value updated-at since]
   (if since
-    [:case [:< updated-at since] new-value :else current-value]
+    [:case [:<= updated-at since] new-value :else current-value]
     new-value))
 
 (defn- postgres-batch-upsert-query
@@ -289,7 +289,7 @@
 (mu/defn postgres-batch-upsert!
   "Upsert `entries` into the search index `table` on `conn`, overwriting every other column on a
   `(model, model_id)` conflict.
-  Given `since`, leave a conflicting row whose `updated_at` is at or after it."
+  Given `since`, leave a conflicting row whose `updated_at` is after it."
   [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    table   :- [:or :keyword :string]
    entries :- [:sequential SearchIndexRow]
@@ -299,7 +299,7 @@
 
 (mu/defn mysql-batch-upsert!
   "Upsert search index entries by `(model, model_id)`, replacing every other supplied column.
-  Given `since`, leave an existing row whose `updated_at` is at or after it.
+  Given `since`, leave an existing row whose `updated_at` is after it.
   Call this in a transaction, since a failure can leave some of the entries written."
   [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    table   :- [:or :keyword :string]

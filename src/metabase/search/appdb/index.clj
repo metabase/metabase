@@ -869,8 +869,9 @@
   Returns the table written, or nil if the batch was skipped, the `stamp` given to the rows it wrote, and the
   `[model model_id]` keys of the rows it `left`."
   [conn table since entries]
-  ;; One time for the whole batch tells its rows apart from those it left.
-  (let [stamp   (search.db/current-timestamp conn)
+  ;; The rebuild read these documents after `since`. Its rows carry that time, and not the later time of this write, so
+  ;; that an incremental write that read after them can replace them.
+  (let [stamp   since
         entries (map #(assoc % :updated_at stamp) entries)
         written (safe-batch-upsert! conn :pending table (constantly table)
                                     #(specialization/batch-upsert-unless-newer! %1 %2 %3 since)
@@ -915,25 +916,38 @@
   (let [reindexing? (some? reindex-table)
         leased?     (search.lease/leased?)
         ;; The batch joins a caller's transaction only in a forced-synchronous run without a lease.
-        joined?     (and (not leased?) search.ingestion/*force-sync* (mdb/in-transaction?))
-        rebuilt     (volatile! nil)
+        ;; An incremental write always runs on the caller's connection.
+        joined?     (or (not reindexing?)
+                        (and (not leased?) search.ingestion/*force-sync* (mdb/in-transaction?)))
+        read-at     (when-not reindexing? search.ingestion/*read-at*)
+        outcome     (volatile! nil)
         do-writes   (fn [conn]
                       ;; Outside a leased rebuild this is a cheap no-op. During all rebuild modes (including in-place
                       ;; and force-sync) it stops a stale owner at the next batch boundary.
                       (search.lease/throw-if-lost!)
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
-                                      (:written (vreset! rebuilt (rebuild-batch-upsert! conn reindex-table since entries)))
+                                      (:written (vreset! outcome (rebuild-batch-upsert! conn reindex-table since entries)))
                                       ;; Read both names together. If publication commits after this read, the
                                       ;; table it promotes is already one of the destinations.
                                       (let [{:keys [active pending]} (incremental-write-tables conn)
+                                            entries                  (cond->> entries
+                                                                       read-at (map #(assoc % :updated_at read-at)))
+                                            upsert!                  (if read-at
+                                                                       #(specialization/batch-upsert-unless-newer!
+                                                                         %1 %2 %3 read-at)
+                                                                       specialization/batch-upsert!)
                                             write!                   (fn [table-type table]
                                                                        (safe-batch-upsert!
                                                                         conn table-type table
                                                                         #(table-type (incremental-write-tables conn))
-                                                                        specialization/batch-upsert! entries))
+                                                                        upsert! entries))
                                             active-updated           (write! :active active)
                                             pending-updated          (write! :pending pending)]
+                                        (when read-at
+                                          (vreset! outcome {:written (or active-updated pending-updated)
+                                                            :tables  (keep identity [active-updated pending-updated])
+                                                            :stamp   read-at}))
                                         (or active-updated pending-updated)))]
                         (when updated
                           (u/prog1 (->> entries (map :model) frequencies)
@@ -964,7 +978,7 @@
                 (t2/with-connection [_conn (mdb/app-db)]
                   (thunk))))]
       (u/prog1 (with-write-connection do-writes)
-        (when-let [{:keys [stamp left]} (when (:written @rebuilt) @rebuilt)]
+        (when-let [{:keys [stamp left tables]} (when (:written @outcome) @outcome)]
           ;; The lease or the deadline can run out while the batch commits.
           (search.lease/throw-if-lost!)
           ;; A document deleted after the rebuild read it may have had its row removed before this batch wrote it
@@ -976,12 +990,15 @@
                                         :let  [check   #(not-empty (missing-doc-ids model ids))
                                                ;; Isolate the query, so that a failure leaves a caller's transaction
                                                ;; usable.
-                                               missing (attempt-cleanup model reindex-table
+                                               missing (attempt-cleanup model (or reindex-table (first tables))
                                                                         #(if joined? (isolate-read check) (check)))]
                                         :when missing]
                               [model missing])))]
             (when (seq deleted)
-              (with-write-connection #(remove-deleted-documents! % reindex-table stamp deleted))))
+              (with-write-connection
+                (fn [conn]
+                  (doseq [table (or tables [reindex-table])]
+                    (remove-deleted-documents! conn table stamp deleted))))))
           ;; Most batches leave no row, and should not check out a connection for nothing.
           (when (seq left)
             (with-check-connection #(reread-left-rows! left))))))))
@@ -1097,7 +1114,11 @@
                      (when table-name
                        ;; The table can disappear after we read its name, especially during tests.
                        {search-model (try (isolate-write!
-                                           #(specialization/delete-rows! conn table-name search-model ids))
+                                           #(specialization/delete-rows!
+                                             conn table-name search-model ids
+                                             ;; A row read later saw the document exist again.
+                                             (when search.ingestion/*read-at*
+                                               [:<= :updated_at search.ingestion/*read-at*])))
                                           (catch Exception e (if (sql-errors/table-not-found? e) 0 (throw e))))})))
              (apply merge-with +)
              (into {}))))))
