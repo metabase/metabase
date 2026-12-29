@@ -29,9 +29,7 @@
       ;; The dataset would also have to be rebuilt for every test.
       (classloader/require 'metabase.test.data.impl)
       ((resolve 'metabase.test.data.impl/prewarm!) "the test dataset" (resolve 'metabase.test.data.impl/db-id))
-      ;; Every API request gets or creates the user's Personal Collection when it checks permissions.
-      ;; After a rollback, every later request would try to create it again, and parallel ones would time out waiting on
-      ;; each other's COLLECTION table lock.
+      ;; Tests share the test users and their Personal Collections too.
       ((resolve 'metabase.test.data.impl/prewarm!)
        "the test users' Personal Collections"
        #((resolve 'metabase.test.initialize/initialize-if-needed!) :test-users-personal-collections))
