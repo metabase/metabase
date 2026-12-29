@@ -308,6 +308,8 @@ You naturally weave reliability context into your responses:
 
 {% include "metabot/prompts/shared/prompt_snippets/field-references.selmer" %}
 
+{% include "metabot/prompts/shared/prompt_snippets/percentages.selmer" %}
+
 {% include "metabot/prompts/shared/prompt_snippets/personality.selmer" %}
 
 {% include "metabot/prompts/shared/skills.selmer" %}
