@@ -20,7 +20,7 @@ type CustomColumnEditorProps = {
   customName?: string;
   reportTimezone: string;
   draftPreview: NotebookStepDraftPreview | undefined;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: (query: Lib.Query) => Promise<boolean>;
   onDraftNameChange: (name: string | undefined) => void;
 };
 

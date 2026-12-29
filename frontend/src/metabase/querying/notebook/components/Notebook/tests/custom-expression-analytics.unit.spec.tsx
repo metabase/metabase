@@ -4,15 +4,19 @@ import userEvent from "@testing-library/user-event";
 
 import { act, screen, waitFor, within } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
+import * as FormulaEditor from "metabase/querying/components/FormulaEditor";
 import {
   clickCompletion,
   getEditorValue,
   getEditorView,
   pasteText,
   pressKey,
+  selectRange,
+  setCursorPosition,
   typeText,
   waitForCompletions,
 } from "metabase/querying/components/expressions/ExpressionWidget/tests/setup";
+import { defer } from "metabase/utils/promise";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -128,6 +132,18 @@ async function clickDone() {
   await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
 }
 
+/** Runs the formula, when it still has to run, and applies it. */
+async function finish() {
+  if (screen.queryByRole("button", { name: "Run" }) !== null) {
+    await run();
+  }
+  await clickDone();
+}
+
+async function selectAll() {
+  await selectRange(0, getEditorValue().length);
+}
+
 async function clickMode(name: "Ask AI" | "Write an expression") {
   await userEvent.click(await screen.findByRole("radio", { name }));
 }
@@ -146,6 +162,31 @@ async function rename(name: string, nextName: string) {
   const input = screen.getByRole("textbox", { name: `Rename ${name}` });
   await userEvent.clear(input);
   await userEvent.type(input, `${nextName}{Enter}`);
+}
+
+/** Holds the updates that change a name until the test calls `release`. */
+function holdNameUpdates() {
+  const { renameDependentFormulas } = FormulaEditor;
+  const hold = defer<void>();
+  const spy = jest
+    .spyOn(FormulaEditor, "renameDependentFormulas")
+    .mockImplementation(async (...args) => {
+      await hold.promise;
+      return renameDependentFormulas(...args);
+    });
+
+  async function waitForUpdates(count: number) {
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(count));
+  }
+
+  async function release() {
+    await act(async () => {
+      hold.resolve();
+      await Promise.all(spy.mock.results.map(({ value }) => value));
+    });
+  }
+
+  return { waitForUpdates, release };
 }
 
 describe("Notebook > custom expression analytics", () => {
@@ -314,6 +355,85 @@ describe("Notebook > custom expression analytics", () => {
     });
   });
 
+  describe("dropped updates", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("does not track Done when the question changes before the formula applies", async () => {
+      const { getEvents, changeHostQuery, onUpdateQuestion } = setup({
+        query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              expressions: [{ name: "Tax * 2", value: DOUBLE_TAX }],
+            },
+          ],
+        }),
+      });
+      const { waitForUpdates, release } = holdNameUpdates();
+
+      await openColumn("Tax * 2", "[Tax] * 2");
+      await replaceFormula("[Tax] * 3");
+      await run();
+      await clickButton("Done");
+      await waitForUpdates(1);
+      changeHostQuery((query) => Lib.limit(query, 0, 10));
+      await release();
+
+      await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+      expect(onUpdateQuestion).not.toHaveBeenCalled();
+      expect(getEvents("custom_expression_applied")).toEqual([]);
+    });
+
+    it.each([
+      {
+        clause: "column",
+        name: "Dependent",
+        query: createOrdersQuery({ hasColumns: true }),
+      },
+      { clause: "summary", name: "Average order", query: createQuery() },
+    ])(
+      "does not track a new name of a $clause when the question changes before the name applies",
+      async ({ name, query }) => {
+        const { getEvents, changeHostQuery, onUpdateQuestion } = setup({
+          query,
+        });
+        const { waitForUpdates, release } = holdNameUpdates();
+
+        await rename(name, "Renamed");
+        await waitForUpdates(1);
+        changeHostQuery((query) => Lib.limit(query, 0, 10));
+        await release();
+
+        expect(onUpdateQuestion).not.toHaveBeenCalled();
+        expect(getEvents("custom_expression_renamed")).toEqual([]);
+      },
+    );
+
+    it("tracks only the name that applies when a second rename replaces the first one", async () => {
+      const { getEvents, onUpdateQuestion } = setup({
+        query: createOrdersQuery({ hasColumns: true }),
+      });
+      const { waitForUpdates, release } = holdNameUpdates();
+
+      await rename("Double tax", "First");
+      await rename("Dependent", "Second");
+      await waitForUpdates(2);
+      await release();
+
+      expect(
+        await screen.findByRole("group", { name: "Second" }),
+      ).toBeInTheDocument();
+      expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+      expect(getEvents("custom_expression_renamed")).toEqual([
+        customColumnEvent("custom_expression_renamed", {
+          event_detail: "existing",
+        }),
+      ]);
+    });
+  });
+
   describe("Ask AI", () => {
     it("tracks the modes that the user picks, and not the automatic ones", async () => {
       const { answerAi, getEvents } = setup({ hasAi: true });
@@ -383,6 +503,138 @@ describe("Notebook > custom expression analytics", () => {
       expect(getEvents("custom_expression_applied")).toEqual([
         customColumnEvent("custom_expression_applied", {
           event_detail: "manual",
+        }),
+      ]);
+    });
+
+    it.each([
+      {
+        action: "undoes the AI formula",
+        origin: "manual",
+        formula: "[Tax] * 3",
+        change: () => pressKey("z", { modKey: true }),
+      },
+      {
+        action: "undoes and redoes the AI formula",
+        origin: "ai_generated",
+        formula: "[Tax] * 4",
+        change: async () => {
+          await pressKey("z", { modKey: true });
+          await pressKey("y", { modKey: true });
+        },
+      },
+      {
+        action: "undoes the AI formula and edits their own",
+        origin: "manual",
+        formula: "[Tax] * 35",
+        change: async () => {
+          await pressKey("z", { modKey: true });
+          await setCursorPosition("[Tax] * 3".length);
+          await typeText("5");
+        },
+      },
+    ])(
+      "tracks $origin when the user $action",
+      async ({ origin, formula, change }) => {
+        const { answerAi, getEvents } = setup({
+          query: createOrdersQuery({ hasColumns: true }),
+          hasAi: true,
+        });
+
+        await openColumn("Double tax", "[Tax] * 2");
+        await replaceFormula("[Tax] * 3");
+        // a cursor move ends the undo step of the manual draft
+        await setCursorPosition(0);
+        await clickMode("Ask AI");
+        await askAi("four times the tax");
+        await answerAi({ status: "generated", expression: "[Tax] * 4" });
+        await waitFor(() => expect(getEditorValue()).toBe("[Tax] * 4"));
+        await change();
+        expect(getEditorValue()).toBe(formula);
+        await finish();
+
+        expect(getEvents("custom_expression_applied")).toEqual([
+          customColumnEvent("custom_expression_applied", {
+            event_detail: origin,
+          }),
+        ]);
+      },
+    );
+
+    it.each([
+      {
+        action: "pastes another formula over all the text",
+        origin: "manual",
+        change: async () => {
+          await selectAll();
+          await pasteText("[Total] + 1");
+        },
+      },
+      {
+        action: "types a formula that starts with a bracket over all the text",
+        origin: "manual",
+        change: async () => {
+          await selectAll();
+          await typeText("[Total] + 1");
+          expect(getEditorValue()).toBe("[Total] + 1");
+        },
+      },
+      {
+        action: "pastes the same formula with other spaces over all the text",
+        origin: "ai_generated",
+        change: async () => {
+          await selectAll();
+          await pasteText("  [Tax]");
+        },
+      },
+      {
+        action: "undoes a paste over all the text and edits the AI formula",
+        origin: "ai_edited",
+        change: async () => {
+          await selectAll();
+          await pasteText("[Total] + 1");
+          await pressKey("z", { modKey: true });
+          expect(getEditorValue()).toBe("[Tax]");
+          await setCursorPosition("[Tax]".length);
+          await typeText(" + 1");
+        },
+      },
+      {
+        action: "wraps all the text in parentheses and adds to it",
+        origin: "ai_edited",
+        change: async () => {
+          await selectAll();
+          await typeText("(");
+          expect(getEditorValue()).toBe("([Tax])");
+          await setCursorPosition("([Tax])".length);
+          await typeText(" * 2");
+        },
+      },
+      {
+        action: "changes the only column with a completion",
+        origin: "ai_edited",
+        change: async () => {
+          await selectRange(1, 4);
+          await typeText("Tot");
+          await waitForCompletions();
+          await pressKey("Enter");
+          expect(getEditorValue()).toBe("[Total]");
+        },
+      },
+    ])("tracks $origin when the user $action", async ({ origin, change }) => {
+      const { answerAi, getEvents } = setup({ hasAi: true });
+
+      await openNewColumn();
+      await askAi("the tax");
+      await answerAi({ status: "generated", expression: "[Tax]" });
+      await screen.findByRole("button", { name: "Done" });
+      await waitFor(() => expect(getEditorValue()).toBe("[Tax]"));
+      await change();
+      await finish();
+
+      expect(getEvents("custom_expression_applied")).toEqual([
+        customColumnEvent("custom_expression_applied", {
+          event_detail: origin,
         }),
       ]);
     });

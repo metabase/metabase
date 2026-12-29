@@ -249,6 +249,7 @@ export function FormulaDraftEditor({
       inlineExtensions,
       ai.codeExtensions,
       sqlConversion.reviewExtensions,
+      draft.originExtension,
     ],
   });
 

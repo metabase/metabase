@@ -101,9 +101,8 @@ export function AggregateStep({
   ): PillRename => ({
     name: Lib.displayInfo(query, stageIndex, aggregation).displayName,
     onStart: stepEditor.startRename,
-    onRename: (name) => {
-      trackExpressionRenamed("notebook_summary", "existing");
-      updateFormula(
+    onRename: async (name) => {
+      const isRenamed = await updateFormula(
         Lib.replaceClause(
           query,
           stageIndex,
@@ -112,6 +111,9 @@ export function AggregateStep({
         ),
         index,
       );
+      if (isRenamed) {
+        trackExpressionRenamed("notebook_summary", "existing");
+      }
     },
   });
 

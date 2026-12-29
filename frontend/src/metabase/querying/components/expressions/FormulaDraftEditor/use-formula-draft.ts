@@ -86,10 +86,11 @@ type UseFormulaDraftOptions = {
     draftPreview: FormulaDraftPreview;
     clauseType: Lib.ClauseType;
   };
+  /** Resolves to `false` when the host drops the draft. The editor still closes. */
   onApply: (
     draft: FormulaDraft,
     draftQuery: FormulaDraftQuery,
-  ) => Promise<void> | void;
+  ) => Promise<boolean | void> | void;
   onClose: () => void;
 };
 
@@ -133,7 +134,8 @@ export function useFormulaDraft({
     queryRef.current = query;
   }, [query]);
   const draftPreview = preview?.draftPreview;
-  const { startFromAi, setFormatted, erase, getOrigin } = useExpressionOrigin();
+  const { originExtension, startFromAi, setFormatted, getOrigin } =
+    useExpressionOrigin();
   // a name that the user gives while AI answers applies to that answer
   const getDraftQueryRef = useRef(getDraftQuery);
   useEffect(() => {
@@ -204,18 +206,12 @@ export function useFormulaDraft({
     [compile, query, stageIndex],
   );
 
-  const handleSourceChange = useCallback(
-    (source: string) => {
-      submissionRef.current += 1;
-      setSource(source);
-      setError(null);
-      setIsCleared(false);
-      if (source.trim() === "") {
-        erase();
-      }
-    },
-    [erase],
-  );
+  const handleSourceChange = useCallback((source: string) => {
+    submissionRef.current += 1;
+    setSource(source);
+    setError(null);
+    setIsCleared(false);
+  }, []);
 
   /**
    * Checks and formats the text. Returns the draft run, the error of a formula that
@@ -376,9 +372,9 @@ export function useFormulaDraft({
 
     setIsApplying(true);
     try {
-      await onApply(draft, draftQuery);
+      const isApplied = (await onApply(draft, draftQuery)) !== false;
       const isChanged = isNewClause || draft.formula !== initialDraft.formula;
-      if (isChanged) {
+      if (isApplied && isChanged) {
         trackExpressionApplied(location, getOrigin(draft.formula));
       }
       draftPreview?.close();
@@ -418,9 +414,8 @@ export function useFormulaDraft({
     setError(null);
     setLastRun(null);
     setIsCleared(true);
-    erase();
     draftPreview?.close();
-  }, [draftPreview, erase]);
+  }, [draftPreview]);
 
   const shownSource = lastRun?.source ?? initialDraft?.source;
   const isRenamedAfterRun =
@@ -468,6 +463,7 @@ export function useFormulaDraft({
 
   return {
     location,
+    originExtension,
     isNewClause,
     isLoading: initialDraft == null,
     isDirty,

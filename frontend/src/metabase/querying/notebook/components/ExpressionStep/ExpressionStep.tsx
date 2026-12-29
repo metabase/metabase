@@ -98,12 +98,14 @@ export const ExpressionStep = ({
   const getRename = (index: number, name: string): PillRename => ({
     name,
     onStart: stepEditor.startRename,
-    onRename: (name) => {
-      trackExpressionRenamed("notebook_custom_column", "existing");
-      updateFormula(
+    onRename: async (name) => {
+      const isRenamed = await updateFormula(
         renameExpression(query, stageIndex, expressions[index], name),
         index,
       );
+      if (isRenamed) {
+        trackExpressionRenamed("notebook_custom_column", "existing");
+      }
     },
   });
 
