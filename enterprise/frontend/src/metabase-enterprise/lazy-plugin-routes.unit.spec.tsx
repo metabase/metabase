@@ -41,7 +41,7 @@ function lazyLoaders(tree: ReactNode) {
 }
 
 const FACTORIES: [string, ReactNode, number][] = [
-  ["ai-controls", getAiControlsRoutes(), 6],
+  ["ai-controls", getAiControlsRoutes(), 8],
   ["ai-controls upsell", getAiControlsUpsellRoutes(), 3],
   ["mcp tools access", getMcpToolsAccessRoutes(), 1],
   ["schema viewer", getDataStudioSchemaViewerRoutes(), 1],
