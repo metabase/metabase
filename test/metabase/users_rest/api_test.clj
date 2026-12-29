@@ -584,7 +584,7 @@
       (testing "admin who checked out worktree sees it"
         (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
         (try
-          (is (=? {:worktree {:id worktree-id :branch "test-branch"}}
+          (is (=? {:worktree {:id worktree-id :branch string?}}
                   (mt/user-http-request :crowberto :get 200 "user/current")))
           (finally
             (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))))

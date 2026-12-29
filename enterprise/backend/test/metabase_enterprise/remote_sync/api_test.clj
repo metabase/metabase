@@ -872,7 +872,7 @@
   (:id (:worktree (t2/hydrate (t2/select-one :model/User :id (mt/user->id user)) :worktree))))
 
 (deftest worktree-endpoints-require-superuser-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
     (doseq [[method path body] [[:get "ee/remote-sync/worktree" nil]
                                 [:get (str "ee/remote-sync/worktree/" worktree-id) nil]
                                 [:post "ee/remote-sync/worktree" {:branch "main"}]
@@ -885,14 +885,14 @@
       (is (= mdb/default-worktree-id (checked-out-worktree-id :rasta))))))
 
 (deftest worktree-list-and-get-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id, branch :branch} {}]
     (testing "list has default worktree first, then worktree"
       (let [worktrees (mt/user-http-request :crowberto :get 200 "ee/remote-sync/worktree")]
         (is (=? {:id mdb/default-worktree-id :is_default true} (first worktrees)))
-        (is (=? [{:id worktree-id :branch "test-branch" :is_default false}]
+        (is (=? [{:id worktree-id :branch branch :is_default false}]
                 (filter (comp #{worktree-id} :id) worktrees)))))
     (testing "worktree is read by id"
-      (is (=? {:id worktree-id :branch "test-branch" :users []}
+      (is (=? {:id worktree-id :branch branch :users []}
               (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
     (testing "unknown worktree is not found"
       (mt/user-http-request :crowberto :get 404 (str "ee/remote-sync/worktree/" (+ worktree-id 1000))))))
@@ -903,9 +903,22 @@
       (mt/with-model-cleanup [:model/RemoteSyncWorktree]
         (testing "branch repository lacks is refused"
           (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "missing"}))
-        (let [worktree (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "main"})]
+        (testing "the branch that the main app syncs is refused"
+          (is (= "The main app syncs the branch main."
+                 (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "main"})))
+          (is (not (t2/exists? :model/RemoteSyncWorktree :branch "main"))))
+        (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+        (let [worktree (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "feature"})]
           (testing "created worktree checks out branch"
-            (is (=? {:branch "main" :creator {:id (mt/user->id :crowberto)} :users []} worktree)))
+            (is (=? {:branch "feature" :creator {:id (mt/user->id :crowberto)} :users []} worktree)))
+          (testing "a second worktree for the branch is refused"
+            (is (= "The branch feature already has a worktree."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
+            (is (= 1 (t2/count :model/RemoteSyncWorktree :branch "feature"))))
+          (testing "the main app can't switch to the branch of a worktree"
+            (is (= "The branch feature has a worktree. Delete the worktree first."
+                   (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:git-sync-branch "feature"})))
+            (is (= "main" (mt/user-http-request :crowberto :get 200 "setting/git-sync-branch"))))
           (testing "created worktree has built-in rows"
             (mdb/with-worktree-scope (:id worktree)
               (is (t2/exists? :model/Collection :entity_id "trashtrashtrashtrasht"))
@@ -914,7 +927,7 @@
                      (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))))))))))
 
 (deftest checkout-worktree-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
     (testing "checkout makes user work in worktree"
       (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
       (is (= worktree-id (checked-out-worktree-id :crowberto)))
@@ -941,7 +954,8 @@
                               (into []
                                     (comp (map :data) (filter #(str/starts-with? (get % "event") "remote_sync_worktree")))
                                     (snowplow-test/pop-event-data-and-user-id!)))
-                worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "main"}))]
+                _           (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+                worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "feature"}))]
             (testing "creating worktree tracks its id and instance sync type"
               (is (=? [{"event" "remote_sync_worktree_created" "target_id" worktree-id "event_detail" "read-write"}]
                       (tracked))))
@@ -956,7 +970,7 @@
               (is (=? [{"event" "remote_sync_worktree_deleted" "target_id" worktree-id}] (tracked))))))))))
 
 (deftest delete-worktree-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {:branch "test-branch"}
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {}
                  :model/Collection         {main-collection-id :id} {}
                  :model/Card               {main-card-id :id}       {:collection_id main-collection-id}]
     (mdb/with-worktree-scope worktree-id
@@ -1166,15 +1180,14 @@
                    (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts {:name "Worktree edit"})
                    (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" opts {})]
                      (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id opts)))))
-                 (testing "worktree of synced branch cannot push anywhere"
-                   (let [main-opts (worktree.tu/worktree-request-options
-                                    (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
-                                                               {:branch "main"})))]
-                     (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export"
-                                                                    main-opts {})))
-                     (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash"
-                                                                    main-opts
-                                                                    {:new_branch "other" :message "Stash"}))))))))))))))
+                 (testing "worktree of synced branch, which only a row from before the rule can be, cannot push anywhere"
+                   (mt/with-temp [:model/RemoteSyncWorktree {main-worktree-id :id} {:branch "main"}]
+                     (let [main-opts (worktree.tu/worktree-request-options main-worktree-id)]
+                       (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export"
+                                                                      main-opts {})))
+                       (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash"
+                                                                      main-opts
+                                                                      {:new_branch "other" :message "Stash"})))))))))))))))
 
 (deftest worktree-pulls-its-branch-test
   (remote-sync.tu/with-repository [url]

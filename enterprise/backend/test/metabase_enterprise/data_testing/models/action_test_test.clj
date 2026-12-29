@@ -70,7 +70,7 @@
 
 (deftest action-tests-belong-to-the-worktree-they-are-created-in-test
   (data-testing.test-util/with-test-features #{:transforms-testing :remote-sync}
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "action-test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (mt/with-actions [_                     {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                         {main-action :action-id} {}]
         (let [entity-id (u/generate-nano-id)]

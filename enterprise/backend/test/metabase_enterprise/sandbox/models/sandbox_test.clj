@@ -1038,7 +1038,7 @@
 (deftest create-sandboxes!-refuses-worktree-card-test
   (mt/with-premium-features #{:sandboxes}
     (mt/with-temp [:model/PermissionsGroup   {group-id :id}    {}
-                   :model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+                   :model/RemoteSyncWorktree {worktree-id :id} {}]
       (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/Card {card-id :id} {}]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A sandbox can only use a Card of the default worktree"

@@ -273,7 +273,8 @@
 
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
-  the repository first when they change it, and syncing `default-branch` when they name none. A blank URL turns remote sync off: it deletes the worktrees, clears the URL,
+  the repository first when they change it, and syncing `default-branch` when they name none. Throws a 400 when the
+  branch to sync has a worktree. A blank URL turns remote sync off: it deletes the worktrees, clears the URL,
   token, branch and `git-sync-branch-read-only`, resets `git-sync-mark-official` to on, and stops syncing every
   collection but the Library and what is in it."
   [settings default-branch]
@@ -285,6 +286,10 @@
                                        :git-sync-branch-read-only :git-sync-mark-official])
           (collections/clear-remote-synced-collection!))
       (do
+        (doseq [branch [(:git-sync-branch settings) default-branch]
+                :when  (and (not (str/blank? branch)) (remote-sync.db/worktree-of-branch-exists? branch))]
+          (throw (ex-info (tru "The branch {0} has a worktree. Delete the worktree first." branch)
+                          {:status-code 400})))
         (when (some settings [:git-sync-url :git-sync-token :git-sync-branch])
           (check-repository settings))
         (t2/with-transaction [_conn]

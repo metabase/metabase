@@ -18,7 +18,7 @@
   [f]
   (mt/initialize-if-needed! :db :test-users)
   (mt/with-additional-premium-features #{:remote-sync}
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (mdb/with-worktree-scope worktree-id
         (remote-sync/ensure-built-ins!))
       (f worktree-id))))

@@ -133,7 +133,7 @@
   (when config/ee-available?
     (mt/with-premium-features #{:remote-sync}
       (mt/with-model-cleanup [:model/RemoteSyncWorktree]
-        (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "test-branch"})]
+        (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (mt/random-name)})]
           (reset! worktree-scopes [])
           (mq.tu/with-test-mq [ctx]
             (mdb/with-worktree-scope worktree-id

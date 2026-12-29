@@ -449,7 +449,7 @@
   (when config/ee-available?
     (let [search-term "Worktree search test card"
           requests    (atom 0)]
-      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {}
                      :model/Card               {main-card-id :id} {:name search-term}]
         (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Card {card-id :id} {:name search-term}]

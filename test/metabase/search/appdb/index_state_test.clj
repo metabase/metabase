@@ -72,7 +72,7 @@
 
 (deftest ^:synchronized a-worktree-without-an-index-does-not-wait-for-the-slot-lock-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "slot-lock-test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (doseq [[description state] {"fresh"      {worktree-id {:active nil, :pending nil, :next-sync-at Long/MAX_VALUE}}
                                    "stale"      {worktree-id {:active nil, :pending nil, :next-sync-at nil}}
                                    "not loaded" {}}]

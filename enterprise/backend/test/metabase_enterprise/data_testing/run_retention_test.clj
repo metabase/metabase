@@ -19,7 +19,7 @@
 ;; another test left behind is pruned or counted.
 (use-fixtures :each
   (fn [thunk]
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch (mt/random-name)}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (mdb/with-worktree-scope worktree-id
         (thunk)))))
 
@@ -171,7 +171,7 @@
   (let [first-worktree (mdb/worktree-id)
         old-run        {:test_id nil :status :error :start_time (days-ago 9)}]
     (mt/with-temp [:model/DataTestRun        {first-id :id}        old-run
-                   :model/RemoteSyncWorktree {second-worktree :id} {:branch (mt/random-name)}]
+                   :model/RemoteSyncWorktree {second-worktree :id} {}]
       (mdb/with-worktree-scope second-worktree
         (mt/with-temp [:model/DataTestRun {second-id :id} old-run]
           (mt/with-temporary-setting-values [data-test-run-retention-days 7]

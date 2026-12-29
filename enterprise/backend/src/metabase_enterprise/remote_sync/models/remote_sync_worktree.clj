@@ -10,6 +10,7 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -109,11 +110,20 @@
   [user-ids]
   (remote-sync.db/delete-checkouts! user-ids))
 
+(mu/defn- check-branch-has-no-worktree :- :nil
+  "Throws a 400 when a worktree or the main app checks out `branch`."
+  [branch :- :string]
+  (when (= branch (setting/get :git-sync-branch))
+    (throw (ex-info (tru "The main app syncs the branch {0}." branch) {:status-code 400})))
+  (when (remote-sync.db/worktree-of-branch-exists? branch)
+    (throw (ex-info (tru "The branch {0} already has a worktree." branch) {:status-code 400}))))
+
 (mu/defn create-remote-sync-worktree! :- ::remote-sync.schema/worktree
   "Inserts `new-worktree` and returns it, after creating in it the built-in rows that the main app's migrations create
-  and the remote sync specs ensure.
+  and the remote sync specs ensure. Throws a 400 when a worktree or the main app already checks out its branch.
   Publishes `:event/remote-sync-worktree-create`."
   [new-worktree :- ::remote-sync.schema/worktree.update]
+  (check-branch-has-no-worktree (:branch new-worktree))
   (let [created (remote-sync.db/insert-worktree! new-worktree)]
     (mdb/with-worktree-scope (:id created)
       (remote-sync/ensure-built-ins!))

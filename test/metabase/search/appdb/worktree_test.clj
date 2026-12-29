@@ -137,7 +137,7 @@
 
 (deftest ^:synchronized worktree-index-not-found-reports-whether-a-build-started-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "index-not-found-test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (with-redefs [config/is-prod? true]
         (mdb/with-worktree-scope worktree-id
           (doseq [[description started?] {"started" true, "refused, as while one runs" false}]
@@ -597,8 +597,8 @@
 
 (deftest ^:synchronized queued-failures-of-every-worktree-are-logged-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-1 :id} {:branch "queued-failure-test-branch-1"}
-                   :model/RemoteSyncWorktree {worktree-2 :id} {:branch "queued-failure-test-branch-2"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-1 :id} {}
+                   :model/RemoteSyncWorktree {worktree-2 :id} {}]
       ;; The batch subtracts its messages from the count of pending updates, which never counted these.
       (with-redefs [search.ingestion/pending-updates (atom 2)
                     search.ingestion/bulk-ingest!    (fn [_messages]
@@ -785,7 +785,7 @@
 
 (deftest ^:synchronized failed-assertion-leaves-other-worktrees-updates-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "failed-assertion-test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (let [applied (atom [])]
         ;; The batch subtracts its messages from the count of pending updates, which never counted these.
         (with-redefs [search.ingestion/pending-updates (atom 2)
@@ -1042,7 +1042,7 @@
 
 (deftest ^:synchronized rejected-builds-release-their-claim-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "rejected-build-test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (let [shut-down (doto (Executors/newSingleThreadExecutor) (.shutdown))]
         (mdb/with-worktree-scope worktree-id
           (mt/with-dynamic-fn-redefs [search.worktree/build-executor (constantly shut-down)]
@@ -1229,7 +1229,7 @@
 
 (deftest ^:synchronized builds-do-not-wait-behind-quick-tasks-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "build-executor-test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (let [release (promise)
             blocker (quick-task/submit-task! #(deref release))]
         (try

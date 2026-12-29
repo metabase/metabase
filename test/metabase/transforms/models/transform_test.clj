@@ -755,7 +755,7 @@
 (deftest transforms-run-only-in-default-worktree-test
   (when config/ee-available?
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
                      :model/Transform          transform         {}]
         (mt/with-current-user (mt/user->id :crowberto)
           (testing "default worktree"

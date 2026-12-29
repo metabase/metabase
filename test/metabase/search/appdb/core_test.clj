@@ -134,7 +134,7 @@
 
 (deftest locale-change-in-a-worktree-reindexes-the-default-worktree-test
   (when (and config/ee-available? (contains? #{:mysql :postgres} (mdb/db-type)))
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "locale-change-test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (let [reindexed-in-a-worktree? (promise)]
         (with-redefs [search.engine/reindex! (fn [& _]
                                                (deliver reindexed-in-a-worktree? (mdb/non-default-worktree?)))]
@@ -223,7 +223,7 @@
   (when config/ee-available?
     (search.tu/with-temp-index-table
       (let [term "Worktree rebuild test card"]
-        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "rebuild-test-branch"}
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {}
                        :model/Card               {main-card-id :id} {:name term}]
           (let [indexed-cards (fn []
                                 (mdb/with-default-worktree-scope
