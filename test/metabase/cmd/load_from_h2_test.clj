@@ -19,6 +19,7 @@
    [metabase.search.core :as search]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util.log :as log]
    [toucan2.connection :as t2.conn]
    [toucan2.core :as t2])
@@ -27,7 +28,7 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- do-load-from-h2-test! [db-name thunk]
+(defn- do-load-from-h2-test! [db-name {:keys [seed-snapshot?]} thunk]
   ;; enable this test in the REPL with something like (mt/set-test-drivers! #{:postgres})
   (mt/test-drivers #{:postgres :mysql}
     ;; create a Postgres/MySQL database named `dump-test` (destroying it if it already exists first) and then copy
@@ -42,14 +43,18 @@
       (tx/destroy-db! target-db-type db-def)
       (tx/create-db! target-db-type db-def)
       (mdb.connection/with-application-db (mdb.connection/application-db target-db-type target-data-source)
+        (when seed-snapshot?
+          (initialize.db/load-snapshot-if-empty!))
         (load-from-h2/load-from-h2! h2-filename)
         (is (= 4
                (t2/count :model/Table)))
         (thunk)))))
 
 (deftest load-from-h2-test
+  ;; Keep one unseeded run per engine so importing into a brand-new empty database stays covered.
   (do-load-from-h2-test!
    "dump-test"
+   {:seed-snapshot? false}
    (fn []
      (testing "H2 connection details should not have been copied"
        (is (= {}
@@ -59,6 +64,7 @@
   (binding [copy/*copy-h2-database-details* true]
     (do-load-from-h2-test!
      "dump-test-2"
+     {:seed-snapshot? true}
      (fn []
        (testing "H2 connection details SHOULD have been copied"
          (is (=? {:db string?}
@@ -73,6 +79,7 @@
   [db-type db-def data-source]
   (tx/destroy-db! db-type db-def)
   (tx/create-db! db-type db-def)
+  (initialize.db/load-snapshot-if-empty! db-type data-source)
   (mdb.setup/setup-db! db-type data-source)
   (search/reset-tracking!))
 
@@ -136,8 +143,9 @@
                 ;; covered in metabase.app-db.liquibase-test.
                 (rollback/rollback-major-version! conn liquibase true version))))
           (log/info "creating dump" filename)
+          (cmd.test-util/seed-h2-dump-file! filename)
           ;; this migrates the DB back to the newest and creates a dump
-          (dump-to-h2/dump-to-h2! filename)
+          (dump-to-h2/dump-to-h2! filename {:keep-existing? true})
           ;; check if after a down and up migration we can still run a query
           (is (= 18 (ffirst (mt/formatted-rows
                              [int]
