@@ -212,6 +212,7 @@ export const databaseApi = Api.injectEndpoints({
         invalidateTags(error, [
           listTag("database"),
           idTag("database", id),
+          tag("schema"),
           tag("table"),
           tag("field"),
           tag("field-values"),

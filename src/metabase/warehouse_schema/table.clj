@@ -5,6 +5,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouses.core :as warehouses]
@@ -217,7 +218,8 @@
       [:= :router_database_id nil])]))
 
 (defn database-schemas
-  "Returns a list of all the schemas with tables found for the database `id`. Excludes schemas with no tables."
+  "Returns a list of all the schemas with tables found for the database `id`. Excludes schemas with no tables, and the
+  schema for replacement tables."
   [id {:keys [include-editable-data-model? include-hidden? can-query?]}]
   (let [filter-schemas (fn [schemas]
                          (if include-editable-data-model?
@@ -236,6 +238,9 @@
                                      schemas))]
     (warehouses/get-database id {:include-editable-data-model? include-editable-data-model?})
     (->> (warehouse-schema.db/active-table-schemas id include-hidden?)
+         (map (fn [schema] {:db_id id :schema schema}))
+         remote-sync/remove-replacement-tables
+         (map :schema)
          filter-schemas
          filter-schemas-by-tables
          ;; for `nil` schemas return the empty string
@@ -245,17 +250,18 @@
 
 (defn schema-tables-list
   "Returns the list of Tables in `schema` of the database `db-id` that are visible to the current user, permission-
-  filtered and ordered by `display_name`. Read-checks the database and the schema unless
-  `include-editable-data-model?` routes the filtering through data-model permissions instead."
+  filtered and ordered by `display_name`; none for the schema for replacement tables. Read-checks the database and the
+  schema unless `include-editable-data-model?` routes the filtering through data-model permissions instead."
   ([db-id schema]
    (schema-tables-list db-id schema {}))
   ([db-id schema {:keys [include-hidden? include-editable-data-model? can-query? include-measures?]}]
    (when-not include-editable-data-model?
      (api/read-check :model/Database db-id)
      (api/check-403 (can-read-schema? db-id schema)))
-   (let [candidate-tables (if include-hidden?
-                            (warehouse-schema.db/active-tables-in-schema db-id schema)
-                            (warehouse-schema.db/active-visible-tables-in-schema db-id schema))
+   (let [candidate-tables (remote-sync/remove-replacement-tables
+                           (if include-hidden?
+                             (warehouse-schema.db/active-tables-in-schema db-id schema)
+                             (warehouse-schema.db/active-visible-tables-in-schema db-id schema)))
          filtered-tables  (cond->> (if include-editable-data-model?
                                      (filter-tables-by-data-model-perms candidate-tables)
                                      (mi/readable candidate-tables))

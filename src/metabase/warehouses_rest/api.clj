@@ -21,6 +21,7 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.public-sharing.core :as public-sharing]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.request.core :as request]
    [metabase.sample-data.core :as sample-data]
    [metabase.secrets.core :as secret]
@@ -63,9 +64,11 @@
 ;;; ----------------------------------------------- GET /api/database ------------------------------------------------
 
 (defn- add-tables
-  "Hydrate tables for each database. An optional `can-query?` filter keeps only the tables the user can query."
-  [dbs & {:keys [can-query?]}]
-  (let [all-tables (warehouses-rest.db/active-visible-tables-for-databases (map :id dbs))
+  "Hydrate tables for each database, without the tables in its schema for replacement tables unless
+  `include-replacement-tables?`. An optional `can-query?` filter keeps only the tables the user can query."
+  [dbs & {:keys [can-query? include-replacement-tables?]}]
+  (let [all-tables (cond-> (warehouses-rest.db/active-visible-tables-for-databases (map :id dbs))
+                     (not include-replacement-tables?) remote-sync/remove-replacement-tables)
         filtered-tables (cond->> (mi/readable all-tables)
                           can-query?          (#(t2/hydrate % :can_query))
                           can-query?          (filter mi/can-query?))
@@ -83,7 +86,8 @@
   (if (empty? dbs)
     dbs
     (let [db-ids        (map :id dbs)
-          rows          (warehouses-rest.db/active-visible-schemas-for-databases db-ids)
+          rows          (remote-sync/remove-replacement-tables
+                         (warehouses-rest.db/active-visible-schemas-for-databases db-ids))
           schemas-by-db (reduce
                          (fn [m {:keys [db_id schema]}]
                            (update m db_id (fnil conj []) schema))
@@ -216,7 +220,8 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
-  "Fetch all `Databases`.
+  "Fetch all `Databases`. The Tables and schemas of a Database leave out its schema for replacement tables, which
+  remote sync worktrees write to.
 
   * `include=tables` means we should hydrate the Tables belonging to each DB. Default: `false`.
 
@@ -505,6 +510,7 @@
              db
              (update db :tables apply-sandbox-column-filter))]
     (-> db
+        (update :tables remote-sync/remove-replacement-tables)
         (update :tables (if include-hidden? identity (partial remove #(= :hidden (:data_layer %)))))
         (update :tables (fn [tables]
                           (let [sensitive-table-ids (schema.table/sensitive-fields-table-ids include-sensitive-fields? tables)]
@@ -539,7 +545,8 @@
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/metadata"
   "Get metadata about a `Database`, including all of its `Tables` and `Fields`. Returns DB, fields, and field values.
-  By default only non-hidden tables are returned. Passing include_hidden=true includes them.
+  By default only non-hidden tables are returned. Passing include_hidden=true includes them. Tables in the schema for
+  replacement tables of a Database, which remote sync worktrees write to, are left out.
 
   Passing include_sensitive_fields=true includes fields with visibility_type sensitive, for tables whose data model the
   current user can edit.
@@ -1163,7 +1170,8 @@
                     [:id ms/PositiveInt]]]
   ;; manual full sync needs to be async, but this is a simple update of `Database`
   (let [db     (api/write-check (warehouses/get-database id {:exclude-uneditable-details? true}))
-        tables (map api/write-check (t2/hydrate (:tables (first (add-tables [db]))) :can_write))]
+        tables (map api/write-check (t2/hydrate (:tables (first (add-tables [db] :include-replacement-tables? true)))
+                                                :can_write))]
     (sync-util/set-initial-database-sync-complete! db)
     ;; avoid n+1
     (when-let [table-ids (seq (map :id tables))]
@@ -1253,7 +1261,8 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
 (api.macros/defendpoint :get "/:id/schemas" :- [:sequential :string]
-  "Returns a list of all the schemas with tables found for the database `id`. Excludes schemas with no tables.
+  "Returns a list of all the schemas with tables found for the database `id`. Excludes schemas with no tables, and the
+  schema for replacement tables, which remote sync worktrees write to.
 
   Optional filters:
   - `can-query=true` - filter to only schemas containing tables the user can query"
@@ -1305,7 +1314,8 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/schema/:schema"
-  "Returns a list of Tables for the given Database `id` and `schema`.
+  "Returns a list of Tables for the given Database `id` and `schema`. Returns a 404 for the schema for replacement
+  tables, which remote sync worktrees write to.
 
   Schema names containing slashes, backslashes, or percent signs are rejected at the HTTP layer when
   percent-encoded in the URL path; pass those as the `schema` query parameter of `GET /:id/schema/`
@@ -1335,7 +1345,7 @@
   "Return a list of Tables for a Database whose schema is the `schema` query parameter, or `nil` or an
   empty string when no `schema` is given. Unlike the `/:id/schema/:schema` route, the query parameter
   supports schema names containing slashes, which are rejected at the HTTP layer when percent-encoded in
-  the URL path (#77353).
+  the URL path (#77353). Returns a 404 for the schema for replacement tables, as that route does.
 
   Optional filters:
   - `can-query=true` - filter to only tables the user can query"

@@ -60,6 +60,7 @@
   (deferred-tru
    (str "The schema for new replacement tables in this database. "
         "The first transform run in a worktree that needs the schema creates it. "
+        "Lists of tables and schemas leave out this schema and every table in it. "
         "Changing this setting doesn''t affect existing replacement tables, which keep their schema."))
   :type           :string
   :encryption     :no

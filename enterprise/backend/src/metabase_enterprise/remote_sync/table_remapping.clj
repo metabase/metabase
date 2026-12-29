@@ -156,6 +156,26 @@
        (some? (remote-sync.db/table-remapping-of-original
                {:database_id database-id :schema schema :name table-name}))))
 
+(mu/defn- replacement-schemas :- [:set [:tuple ::lib.schema.id/database :string]]
+  "The Database id and schema pairs of the schemas for replacement tables of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (if (and (seq database-ids) (remote-sync.settings/worktrees-enabled?))
+    (into #{}
+          (keep (fn [database]
+                  (when-let [schema (replacement-schema database)]
+                    [(:id database) schema])))
+          (remote-sync.db/databases database-ids))
+    #{}))
+
+(defenterprise remove-replacement-tables
+  "`tables`, Tables or other maps with `:db_id` and `:schema`, without those in the schema for replacement tables of
+  their Database."
+  :feature :remote-sync
+  [tables]
+  (let [schemas (replacement-schemas (into [] (comp (keep :db_id) (distinct)) tables))]
+    (cond->> tables
+      (seq schemas) (remove (comp schemas (juxt :db_id :schema))))))
+
 (defenterprise ensure-replacement!
   "The schema and name, as `{:schema :name}`, of the table that runs in the current worktree write to in place of the
   table `target`, a map with `:schema` and `:name`, of the Database with `database-id`. The first call records the

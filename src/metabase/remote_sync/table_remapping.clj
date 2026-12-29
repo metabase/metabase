@@ -43,6 +43,13 @@
   [_database-id _schema _table-name]
   false)
 
+(defenterprise remove-replacement-tables
+  "`tables`, Tables or other maps with `:db_id` and `:schema`, without those in the schema for replacement tables of
+  their Database. OSS has no such schemas."
+  metabase-enterprise.remote-sync.table-remapping
+  [tables]
+  tables)
+
 (defenterprise ensure-replacement!
   "The schema and name, as `{:schema :name}`, of the table that runs in the current worktree write to in place of the
   table `target`, a map with `:schema` and `:name`, of the Database with `database-id`. The first call records the

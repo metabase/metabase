@@ -22,6 +22,7 @@
    ^{:clj-kondo/ignore [:deprecated-namespace :discouraged-namespace]}
    [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.streaming :as qp.streaming]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.request.core :as request]
    [metabase.sync.core :as sync]
    [metabase.types.core :as types]
@@ -81,7 +82,8 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
-  "Get all `Tables`.
+  "Get all `Tables`. Tables in the schema for replacement tables of a Database, which remote sync worktrees write to,
+  are left out.
 
   Optional filters:
   - `can-query=true` - filter to only tables the user can execute queries against
@@ -117,6 +119,7 @@
                                           (vec (sort (dependencies/use-types :table))))
             :include-transform-targets? include-transform-targets})
           tables
+      (remote-sync/remove-replacement-tables tables)
       (apply t2/hydrate tables hydrations)
       (if include-editable-data-model
         (schema.table/filter-tables-by-data-model-perms tables)
