@@ -125,6 +125,12 @@
                                 (fn [] (throw (ex-info "transaction ended" {})))]
       (is (= :not-checked (setting.cache/restore-cache! (setting.cache/current-state) txn))))))
 
+(deftest refresh-inherited-after-rollback-test
+  (let [refresh (t2/with-transaction [_conn nil {:rollback-only true}]
+                  (bound-fn []
+                    [(setting.cache/restore-cache!) (setting.cache/force-restore-cache!)]))]
+    (is (= [:not-checked :not-checked] (refresh)))))
+
 (deftest rollback-during-marker-read-test
   (with-ab
     (let [started (promise)

@@ -333,6 +333,12 @@
   Bound to a fresh atom at the outermost transaction boundary; nil outside any transaction."
   nil)
 
+(defn transaction-binding
+  "The transaction bound to this connection, including an ended transaction inherited by a future.
+  Use only for identity checks against [[transaction-state]] before using the connection."
+  []
+  *transaction-state*)
+
 (defn transaction-state
   "Returns the current per-transaction [[*transaction-state*]] atom, or nil if not in a transaction."
   []

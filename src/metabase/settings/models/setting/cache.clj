@@ -174,7 +174,7 @@
   Never attach a transaction's marker to the shared cache.
   Inside a transaction, change handlers run on another thread, so one that fails can't roll back the reader's work."
   ([] (restore-cache! (current-state)))
-  ([state] (restore-cache! state (mdb/transaction-state)))
+  ([state] (restore-cache! state (mdb/transaction-binding)))
   ([{:keys [^AtomicLong generation] :as state} txn]
    (log/debug "Refreshing Settings cache...")
    (let [before (.get generation)
@@ -182,14 +182,14 @@
          stale? (volatile! false)]
      (if-not (map? loaded)
        loaded
-       (let [result (swap-cache! state (mdb/in-transaction?)
+       (let [result (swap-cache! state (some? txn)
                                  (fn [cache]
                                    (cond
                                      (not= before (.get generation))
                                      (do (vreset! stale? true)
                                          (dissoc cache settings-last-updated-key))
 
-                                     (and (mdb/in-transaction?)
+                                     (and txn
                                           (not= (core/get cache settings-last-updated-key)
                                                 (core/get loaded settings-last-updated-key)))
                                      (dissoc loaded settings-last-updated-key)
@@ -354,7 +354,7 @@
   ([] (force-restore-cache! (current-state)))
   ([{:keys [^ReentrantLock restore-lock] :as state} :- :map]
    (let [requested-at (System/nanoTime)
-         txn          (mdb/transaction-state)]
+         txn          (mdb/transaction-binding)]
      ;; Restoring the cache can run on-change handlers that read settings again.
      (if (and (not (.isHeldByCurrentThread restore-lock))
               (.tryLock restore-lock force-restore-lock-timeout-ms TimeUnit/MILLISECONDS))
@@ -375,5 +375,5 @@
       (when (and (time-for-another-update-check? last-update-check)
                  (not (.isLocked restore-lock))
                  (.tryLock restore-lock))
-        (when (= :reloaded (check-and-release! state nil (mdb/transaction-state)))
+        (when (= :reloaded (check-and-release! state nil (mdb/transaction-binding)))
           true)))))

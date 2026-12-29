@@ -54,6 +54,7 @@
   quartz-data-source
   quoting-style
   unique-identifier
+  transaction-binding
   transaction-state
   with-unshared-connection]
  [mdb.connection-pool-setup
