@@ -21,12 +21,17 @@
 (defn- save-on-another-thread!
   "Save on a thread outside the caller's transaction and grouped read."
   [settings]
-  (let [result (promise)]
-    (.start (Thread. #(deliver result (try
-                                        (mt/with-premium-features features
-                                          (setting/set-many! settings))
-                                        (catch Throwable e e)))))
-    (is (map? (deref result 10000 ::timeout)))))
+  (let [thunk  #(mt/with-premium-features features
+                  (setting/set-many! settings))
+        task   (java.util.concurrent.FutureTask. ^java.util.concurrent.Callable thunk)
+        worker (Thread. task)]
+    (.start worker)
+    (try
+      (is (map? (.get task 10 java.util.concurrent.TimeUnit/SECONDS)))
+      (finally
+        ;; A delayed write must finish before the fixtures restore the original credentials.
+        (.interrupt worker)
+        (.join worker)))))
 
 (defmacro ^:private with-save-before
   "Stores `before`, then runs `body` with the getter `getter` saving `after` from another thread just before it reads.
