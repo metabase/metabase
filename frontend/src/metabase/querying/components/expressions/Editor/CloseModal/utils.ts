@@ -74,6 +74,7 @@ function isInActiveElement(target: EventTarget | null): boolean {
     "[aria-haspopup]",
     "[aria-role=button]",
     "[role=button]",
+    '[contenteditable="true"]',
   ];
 
   let parent = null;

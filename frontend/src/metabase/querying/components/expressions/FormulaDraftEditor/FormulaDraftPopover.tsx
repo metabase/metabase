@@ -15,12 +15,16 @@ import {
   useFormulaDraft,
 } from "./use-formula-draft";
 
+type FormulaDraftOptions = Parameters<typeof useFormulaDraft>[0];
+
 export type FormulaDraftPopoverProps = {
   query: Lib.Query;
   stageIndex: number;
   expressionMode: Lib.ExpressionMode;
-  clause: Lib.Expressionable;
+  clause: Lib.Expressionable | undefined;
   availableColumns: Lib.ColumnMetadata[];
+  getDraftQuery?: FormulaDraftOptions["getDraftQuery"];
+  expressionListContainer?: HTMLElement | null;
   onBack: () => void;
   onApply: (clause: Lib.ExpressionClause) => void;
   onCancel: () => void;
@@ -37,6 +41,8 @@ export function FormulaDraftPopover({
   expressionMode,
   clause,
   availableColumns,
+  getDraftQuery = getUnchangedQuery,
+  expressionListContainer,
   onBack,
   onApply,
   onCancel,
@@ -58,7 +64,7 @@ export function FormulaDraftPopover({
     initialClause: clause,
     availableColumns,
     database,
-    getDraftQuery: getUnchangedQuery,
+    getDraftQuery,
     hasRunStep: false,
     onApply: handleApply,
     onClose,
@@ -90,6 +96,12 @@ export function FormulaDraftPopover({
   const handleKeepEditing = () => {
     setIsBackExit(false);
     closeModal();
+    // the closing dialog leaves the focus on the page
+    requestAnimationFrame(() =>
+      rowRef.current
+        ?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')
+        ?.focus(),
+    );
   };
 
   // Back sits outside the editor, so this handles the Escape that nothing else consumed
@@ -117,8 +129,12 @@ export function FormulaDraftPopover({
             expressionMode={expressionMode}
             availableColumns={availableColumns}
             database={database}
-            askAi={{ generation: aiGeneration, isNewClause: false }}
+            askAi={{
+              generation: aiGeneration,
+              isNewClause: clause === undefined,
+            }}
             variant="popover"
+            expressionListContainer={expressionListContainer}
             onCancel={onCancel}
             setHasPendingPrompt={setHasPendingPrompt}
           />

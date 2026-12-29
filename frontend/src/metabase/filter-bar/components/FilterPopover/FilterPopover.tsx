@@ -113,10 +113,20 @@ type FilterPopoverProps<F> = {
   keyHandlerRef: Ref<KeyHandler>;
   /** Closes the external editor or the focused value picker; refocus: give the focus back to the Bar */
   onDismiss: (options: { refocus: boolean }) => void;
+  // injected by PreventPopoverExitProvider
+  closeOnClickOutside?: boolean;
+  closeOnEscape?: boolean;
 };
 
 export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
-  const { editor, adapter, keyHandlerRef, onDismiss } = props;
+  const {
+    editor,
+    adapter,
+    keyHandlerRef,
+    onDismiss,
+    closeOnClickOutside = true,
+    closeOnEscape = true,
+  } = props;
   const PopoverContext = adapter.PopoverContext ?? Fragment;
   const view = getPopoverView(props);
   const isFocusedPicker = view?.type === "valuePicker" && view.ownsFocus;
@@ -128,7 +138,11 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   useClickOutside(
     (event: Event) => {
       const isInBar = event.composedPath().includes(editor.view.dom);
-      if (view?.type === "externalEditor" || (isFocusedPicker && !isInBar)) {
+      const isOutsideExternalEditor =
+        view?.type === "externalEditor" &&
+        closeOnClickOutside &&
+        !isInEditorPortal(event.target);
+      if (isOutsideExternalEditor || (isFocusedPicker && !isInBar)) {
         onDismiss({ refocus: false });
       }
     },
@@ -137,7 +151,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   );
 
   const handleDropdownKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && !event.defaultPrevented) {
+    if (event.key === "Escape" && !event.defaultPrevented && closeOnEscape) {
       onDismiss({ refocus: true });
     }
   };
@@ -217,6 +231,10 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
     </Popover>
   );
 };
+
+const isInEditorPortal = (target: EventTarget | null) =>
+  target instanceof Element &&
+  target.closest('[data-ignore-editor-clicks="true"]') !== null;
 
 const LOGIC_OPERATORS = [
   ...Object.values(BOOL_OP_TEXT),

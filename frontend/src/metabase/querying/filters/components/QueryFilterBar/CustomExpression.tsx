@@ -23,7 +23,7 @@ export type CustomExpressionEditorProps = {
     query: Lib.Query,
     draft: FormulaDraft,
   ) => FormulaDraftQuery | ExpressionError;
-  onApply: (draft: FormulaDraft) => void;
+  onApply: (draft: Pick<FormulaDraft, "clause">) => void;
   onClose: () => void;
 };
 
