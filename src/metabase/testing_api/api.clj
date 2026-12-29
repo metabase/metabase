@@ -47,7 +47,6 @@
    [metabase.util.files :as u.files]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms])
   (:import
@@ -109,21 +108,13 @@
 
 ;;;; RESTORE
 
-(mu/defn- reset-app-db-connection-pool! :- :nil
-  "Immediately destroy all open connections in the app DB and Quartz connection pools."
+(defn- reset-app-db-connection-pool!
+  "Immediately destroy all open connections in the app DB connection pool."
   []
-  (let [{:keys [data-source quartz-data-source]} (mdb/app-db)
-        pools (cond-> []
-                (instance? PoolBackedDataSource data-source)
-                (conj data-source)
-
-                (and (instance? PoolBackedDataSource quartz-data-source)
-                     (not (identical? quartz-data-source data-source)))
-                (conj quartz-data-source))]
-    (doseq [^PoolBackedDataSource pool pools]
-      (log/infof "Destroying connection pool %s" (.getDataSourceName pool))
-      (.hardReset pool)))
-  nil)
+  (let [data-source (mdb/data-source)]
+    (when (instance? PoolBackedDataSource data-source)
+      (log/info "Destroying application database connection pool")
+      (.hardReset ^PoolBackedDataSource data-source))))
 
 (defn- restore-app-db-from-snapshot!
   "Drop all objects in the application DB, then reload everything from the SQL dump at `snapshot-path`."
@@ -131,9 +122,7 @@
   (log/infof "Restoring snapshot from %s" snapshot-path)
   (api/check-404 (.exists (java.io.File. snapshot-path)))
   (with-open [conn (.getConnection (mdb/app-db))]
-    ;; Keep H2's lock timeout well below Cypress's 60s request timeout so a lock conflict returns HTTP 500
-    ;; and releases writeLock instead of wedging subsequent restores.
-    (doseq [sql-args [["SET LOCK_TIMEOUT 15000"]
+    (doseq [sql-args [["SET LOCK_TIMEOUT 180000"]
                       ["DROP ALL OBJECTS"]
                       ["RUNSCRIPT FROM ?" snapshot-path]]]
       (jdbc/execute! {:connection conn} sql-args))
