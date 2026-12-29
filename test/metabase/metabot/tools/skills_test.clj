@@ -60,7 +60,7 @@
 
 (deftest ^:parallel load-skill-unknown-test
   (testing "a skill that doesn't exist and one that this request may not load fail the same way"
-    (doseq [id ["does-not-exist" "edit-chart"]]
+    (doseq [id ["does-not-exist" "write-dashboard"]]
       (testing id
         (is (= {:output (str "No skill with ID \"" id "\" can be loaded here. Skill IDs you can load: "
                              "construct-notebook-query-core, read-resource.")
@@ -106,9 +106,9 @@
 (deftest ^:parallel load-skill-logs-refused-ids-test
   (testing "a missing or hidden skill leaves an info line, so operators can see a model guessing skill IDs"
     (log.capture/with-log-messages-for-level [logs [metabase.metabot.tools.skills :info]]
-      (load-skills [:read-resource] ["does-not-exist" "edit-chart" "read-resource"])
+      (load-skills [:read-resource] ["does-not-exist" "write-dashboard" "read-resource"])
       (is (= ["Unknown skill requested by load_skill"
-              "Skill not available to current request {:id edit-chart}"]
+              "Skill not available to current request {:id write-dashboard}"]
              (map :message (logs)))))))
 
 (deftest ^:parallel load-skill-needs-an-id-test
