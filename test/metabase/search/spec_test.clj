@@ -245,3 +245,16 @@
     (testing "an anonymous function is refused"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"anonymous function"
                             (#'search.spec/canonicalize (fn [x] x)))))))
+
+(deftest ^:parallel collection-location-columns-test
+  (let [columns (into {} (search.spec/collection-location-columns))]
+    (testing "a collection's own location, and that of the collection an item is in"
+      (is (=? {"collection" :this.location
+               "card"       :collection.location
+               "dataset"    :collection.location
+               "metric"     :collection.location
+               "dashboard"  :collection.location
+               "document"   :collection.location}
+              columns)))
+    (testing "not the models that read nothing a move changes, as a model can have thousands of indexed values"
+      (is (= #{} (set (filter #{"indexed-entity" "action"} (keys columns))))))))
