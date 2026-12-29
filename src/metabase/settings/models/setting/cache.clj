@@ -30,12 +30,14 @@
   {:arglists '([old new])}
   (constantly :default))
 
-(defn- enqueue-change! [{:keys [handlers pending]} old new]
+(defn- enqueue-change! [{:keys [handlers pending]} old new predecessor]
   (swap! pending inc)
   ;; The handler needs its own connection. The writer may still hold the transaction's connection.
   (mdb/call-outside-transaction
    #(send-off handlers (fn [_]
                          (try
+                           (when predecessor
+                             @predecessor)
                            (call-on-change old new)
                            (catch Throwable e
                              (log/errorf "Error in a Setting's :on-change after a commit: %s" (ex-message e)))
@@ -46,16 +48,24 @@
 (defn- swap-cache!
   "Publish and enqueue under the same lock. Atom watches alone can run in the opposite order from their swaps.
   Run ordinary handlers on the caller outside the lock, unless they would overtake pending committed changes."
-  [{:keys [cache pending] :as state} committed? f]
-  (let [[old new queued?] (locking cache
-                            (let [[old new] (swap-vals! cache f)
-                                  queued?   (or committed? (pos? @pending))]
-                              (.incrementAndGet ^AtomicLong (:generation state))
-                              (when queued?
-                                (enqueue-change! state old new))
-                              [old new queued?]))]
-    (when-not queued?
-      (call-on-change old new))
+  [{:keys [cache pending running] :as state} committed? f]
+  (let [[old new done] (locking cache
+                         (let [[old new] (swap-vals! cache f)
+                               previous  @running]
+                           (.incrementAndGet ^AtomicLong (:generation state))
+                           (if (or committed? previous (pos? @pending))
+                             (do (enqueue-change! state old new previous)
+                                 [old new nil])
+                             (let [done (promise)]
+                               (vreset! running done)
+                               [old new done]))))]
+    (when done
+      (try
+        (call-on-change old new)
+        (finally
+          (locking cache
+            (vreset! running nil)
+            (deliver done true)))))
     new))
 
 (defn- new-state
@@ -64,6 +74,7 @@
   {:cache             (atom nil)
    :handlers          (agent nil)
    :pending           (atom 0)
+   :running           (volatile! nil) ; completion of the synchronous handler, guarded by cache
    :last-update-check (AtomicLong. 0)
    :generation        (AtomicLong. 0) ; changes on every shared cache swap
    :last-success      (volatile! nil) ; accessed only under the restore lock
@@ -145,32 +156,43 @@
   (if-let [txn (mdb/transaction-state)]
     ;; A future sharing this transaction must not see a write between its SQL and the installation of its view.
     (locking txn
-      (let [loaded (settings.db/setting-values-by-key)]
-        (if (transaction-view)
-          (do (swap! txn assoc-in [::view :values] loaded) nil)
-          loaded)))
+      (let [before @txn
+            loaded (settings.db/setting-values-by-key)]
+        ;; The owner can roll back a savepoint or end the transaction while a future reads.
+        (cond
+          (not (identical? txn (mdb/transaction-state))) :not-checked
+          (not (identical? (::view before) (::view @txn))) :not-checked
+          (::view before) (if (compare-and-set! txn before (assoc-in before [::view :values] loaded))
+                            :private
+                            :not-checked)
+          :else loaded)))
     (settings.db/setting-values-by-key)))
 
 (defn restore-cache!
-  "Reload on this connection. If a write or another reload published while we read, keep its values and force a check.
+  "Reload on this connection. Return :not-checked if a concurrent change made the read obsolete.
   Never attach a transaction's marker to the shared cache."
   ([] (restore-cache! (current-state)))
   ([{:keys [^AtomicLong generation] :as state}]
    (log/debug "Refreshing Settings cache...")
-   (let [before (.get generation)]
-     (when-let [loaded (load-shared-values)]
-       (swap-cache! state false
-                    (fn [cache]
-                      (cond
-                        (not= before (.get generation))
-                        (dissoc (or cache loaded) settings-last-updated-key)
+   (let [before (.get generation)
+         loaded (load-shared-values)
+         stale? (volatile! false)]
+     (if-not (map? loaded)
+       loaded
+       (let [result (swap-cache! state false
+                                 (fn [cache]
+                                   (cond
+                                     (not= before (.get generation))
+                                     (do (vreset! stale? true)
+                                         (dissoc cache settings-last-updated-key))
 
-                        (and (mdb/in-transaction?)
-                             (not= (core/get cache settings-last-updated-key)
-                                   (core/get loaded settings-last-updated-key)))
-                        (dissoc loaded settings-last-updated-key)
+                                     (and (mdb/in-transaction?)
+                                          (not= (core/get cache settings-last-updated-key)
+                                                (core/get loaded settings-last-updated-key)))
+                                     (dissoc loaded settings-last-updated-key)
 
-                        :else loaded)))))))
+                                     :else loaded)))]
+         (if @stale? :not-checked result))))))
 
 (defn- store-marker!
   "Store a new `settings-last-updated` marker, inserting its row if there is none."
@@ -280,30 +302,33 @@
      cache-update-check-interval-ms))
 
 (defn- restore-if-out-of-date!
-  "Reloads the cache in `state` when it is out of date, returning true when it did."
+  "Report whether the check completed and reloaded the cache."
   [state]
-  (when (cache-out-of-date? state)
-    (restore-cache! state)
-    true))
+  (if (cache-out-of-date? state)
+    (if (= :not-checked (restore-cache! state)) :not-checked :reloaded)
+    :unchanged))
 
-(mu/defn- check-and-release! :- [:maybe :boolean]
+(mu/defn- check-and-release! :- [:enum :not-checked :unchanged :reloaded]
   [{:keys [^AtomicLong last-update-check last-success ^ReentrantLock restore-lock] :as state} :- :map
    requested-at :- [:maybe :int]]
   (try
     (let [in-transaction? (mdb/in-transaction?)]
       ;; A check started before this request may have missed the write that prompted it.
-      (when-not (and requested-at
-                     (not in-transaction?)
-                     (when-let [started-at @last-success]
-                       (pos? (unchecked-subtract (long started-at) (long requested-at)))))
-        (let [started-at (System/nanoTime)]
-          (.set last-update-check started-at)
-          (u/prog1 (if config/is-prod?
-                     (restore-if-out-of-date! state)
-                     (binding [t2.pipeline/*call-count-thunk* nil]
-                       (restore-if-out-of-date! state)))
+      (if (and requested-at
+               (not in-transaction?)
+               (when-let [started-at @last-success]
+                 (pos? (unchecked-subtract (long started-at) (long requested-at)))))
+        :unchanged
+        (let [started-at (System/nanoTime)
+              status     (if config/is-prod?
+                           (restore-if-out-of-date! state)
+                           (binding [t2.pipeline/*call-count-thunk* nil]
+                             (restore-if-out-of-date! state)))]
+          (when-not (= status :not-checked)
+            (.set last-update-check started-at)
             (when-not in-transaction?
-              (vreset! last-success started-at))))))
+              (vreset! last-success started-at)))
+          status)))
     (finally
       (.unlock restore-lock))))
 
@@ -312,7 +337,7 @@
 (mu/defn force-restore-cache! :- [:enum :reloaded :unchanged :not-checked]
   "Check the DB marker regardless of the refresh interval. Return `:reloaded` if this call reloads the cache or
   `:unchanged` if the cache is current or another check satisfied this call while it waited. Return `:not-checked`
-  if the lock could not be acquired within one second or this thread already holds it. Defaults to the state for
+  if the read raced with a write, the lock timed out or this thread already holds it. Defaults to the state for
   the application DB this thread sees."
   ([] (force-restore-cache! (current-state)))
   ([{:keys [^ReentrantLock restore-lock] :as state} :- :map]
@@ -320,7 +345,7 @@
      ;; Restoring the cache can run on-change handlers that read settings again.
      (if (and (not (.isHeldByCurrentThread restore-lock))
               (.tryLock restore-lock force-restore-lock-timeout-ms TimeUnit/MILLISECONDS))
-       (if (check-and-release! state requested-at) :reloaded :unchanged)
+       (check-and-release! state requested-at)
        :not-checked))))
 
 (defn restore-cache-if-needed!
@@ -337,4 +362,5 @@
       (when (and (time-for-another-update-check? last-update-check)
                  (not (.isLocked restore-lock))
                  (.tryLock restore-lock))
-        (check-and-release! state nil)))))
+        (when (= :reloaded (check-and-release! state nil))
+          true)))))

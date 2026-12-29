@@ -18,12 +18,15 @@
 
 (def ^:private changes (atom []))
 
+(defn- record-change! [old new]
+  (swap! changes conj [old new]))
+
 (defsetting after-commit-a "a" :type :string :encryption :no
             :on-change (fn [old new]
                          ;; a handler may query the app DB, which an after-commit callback may not
                          (assert (not (mdb/in-transaction?)))
                          (t2/count :setting)
-                         (swap! changes conj [old new])))
+                         (record-change! old new)))
 (defsetting after-commit-b "b" :type :string :encryption :no)
 (defsetting after-commit-n "n" :type :integer :encryption :no)
 
@@ -88,6 +91,68 @@
           (is (= [["old" "first"] ["first" "second"]] (await-changes 2))))
         (finally
           (deliver release true))))))
+
+(deftest commit-while-reload-handler-runs-test
+  (with-ab
+    (let [started (promise)
+          release (promise)
+          record! (mt/original-fn #'record-change!)]
+      (t2/update! :model/Setting :key "after-commit-a" {:value "first"})
+      (let [reload (future
+                     (mt/with-dynamic-fn-redefs [record-change! (fn [old new]
+                                                                  (deliver started true)
+                                                                  (deref release 10000 nil)
+                                                                  (record! old new))]
+                       (setting.cache/restore-cache!)))]
+        (try
+          (is (true? (deref started 5000 false)))
+          (setting/set-many! {:after-commit-a "second"})
+          (is (not (await-for 200 (:handlers (setting.cache/current-state)))))
+          (is (empty? @changes))
+          (finally
+            (deliver release true)))
+        @reload
+        (is (= [["old" "first"] ["first" "second"]] (await-changes 2)))))))
+
+(deftest rollback-during-reload-test
+  (with-ab
+    (let [loaded  (promise)
+          resume  (promise)
+          select! (mt/original-fn #'settings.db/setting-values-by-key)
+          reload  (t2/with-transaction [_conn nil {:rollback-only true}]
+                    (after-commit-a! "private")
+                    (let [result (future
+                                   (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key
+                                                               (fn []
+                                                                 (let [values (select!)]
+                                                                   (deliver loaded (get values "after-commit-a"))
+                                                                   (deref resume 10000 nil)
+                                                                   values))]
+                                     (setting.cache/restore-cache!)))]
+                      (is (= "private" (deref loaded 5000 ::timeout)))
+                      result))]
+      (deliver resume true)
+      (is (= :not-checked (deref reload 5000 ::timeout)))
+      (is (= "old" (get (setting.cache/cache) "after-commit-a")))
+      (is (empty? @changes)))))
+
+(deftest stale-forced-reload-test
+  (with-ab
+    (let [select! (mt/original-fn #'settings.db/setting-values-by-key)
+          state   (setting.cache/current-state)
+          before  @(:last-success state)]
+      (t2/update! :model/Setting :key "after-commit-b" {:value "remote"})
+      (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
+      (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key
+                                  (fn []
+                                    (let [values (select!)]
+                                      (setting.cache/update-cache! "after-commit-b" "intervening")
+                                      values))]
+        (is (= :not-checked (setting.cache/force-restore-cache!))))
+      (is (= before @(:last-success state)))
+      (is (= "intervening" (get (setting.cache/cache) "after-commit-b")))
+      (is (= :reloaded (setting.cache/force-restore-cache!)))
+      (is (= "remote" (after-commit-b))))))
 
 (deftest reload-during-a-private-write-test
   (with-ab
@@ -234,7 +299,7 @@
             (is (true? (deref loaded 10000 ::timeout)))
             (write!)
             (deliver committed true)
-            (is (map? (deref reload 10000 ::timeout)))
+            (is (= :not-checked (deref reload 10000 ::timeout)))
             (is (= "second" (get (setting.cache/cache) "after-commit-a")))
             (is (= ["second" "second"] (ab)))))))))
 
