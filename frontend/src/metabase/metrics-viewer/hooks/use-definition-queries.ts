@@ -391,7 +391,8 @@ export function useDefinitionQueries(
       let queriesError = null;
 
       for (const { entityIndex, result } of datasetResults) {
-        if (result.data?.data?.cols?.length) {
+        // after a failed refetch `data` still holds the previous result
+        if (!result.error && result.data?.data?.cols?.length) {
           if (result.data.data.cols.some((col) => isMetric(col))) {
             resultsByEntityIndex.set(entityIndex, result.data);
           } else {

@@ -603,9 +603,13 @@ export type SetupOpts = {
   state?: SerializedMetricsViewerPageState;
   initialRoute?: string;
   emptyMetricIds?: number[];
+  /** Metrics whose queries fail. Read on each request, so a test can add one later. */
+  failingMetricIds?: number[];
   /** Delays the metric and measure responses, like a slow backend. */
   metadataDelay?: number;
 };
+
+export const QUERY_ERROR_MESSAGE = "The database rejected the query";
 
 export const DEFAULT_METRICS = [
   ORDERS_METRIC,
@@ -618,6 +622,7 @@ export function setupEndpoints({
   measures = [TEST_MEASURE],
   segments = [],
   emptyMetricIds = [],
+  failingMetricIds = [],
   metadataDelay,
 }: SetupOpts = {}) {
   const allDimensions = [
@@ -671,6 +676,15 @@ export function setupEndpoints({
       const request: MetricDatasetRequest = JSON.parse(
         String(call.options.body),
       );
+      const isFailing = getExpressionMetricIds(
+        request.definition.expression,
+      ).some((id) => failingMetricIds.includes(id));
+      if (isFailing) {
+        return {
+          status: 400,
+          body: { status: "failed", error: QUERY_ERROR_MESSAGE },
+        };
+      }
       return buildDataset(request, {
         dimensions: allDimensions,
         emptyMetricIds,

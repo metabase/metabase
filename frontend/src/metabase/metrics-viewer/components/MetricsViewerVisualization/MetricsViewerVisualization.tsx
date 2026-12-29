@@ -14,6 +14,7 @@ import { DISPLAY_TYPE_REGISTRY } from "metabase/metrics-viewer/utils";
 import { MetricsViewerClickActionsMode } from "metabase/metrics-viewer/utils/MetricsViewerClickActionsMode";
 import { getGridColumns } from "metabase/metrics-viewer/utils/grid-columns";
 import {
+  Alert,
   Center,
   Flex,
   Icon,
@@ -97,7 +98,11 @@ export function MetricsViewerVisualization({
     ],
   );
 
-  if (queriesAreLoading || queriesError) {
+  const hasNoResults = rawSeries.every((series) =>
+    datasetContainsNoResults(series.data),
+  );
+
+  if (queriesAreLoading || (queriesError && hasNoResults)) {
     return (
       <Center h="100%">
         <LoadingAndErrorWrapper
@@ -119,10 +124,6 @@ export function MetricsViewerVisualization({
       </Stack>
     );
   }
-
-  const hasNoResults = rawSeries.every((series) =>
-    datasetContainsNoResults(series.data),
-  );
 
   if (hasNoResults) {
     return (
@@ -146,6 +147,11 @@ export function MetricsViewerVisualization({
 
   return (
     <Flex ref={ref} direction="column" flex="1 0 auto" gap="sm">
+      {queriesError && (
+        <Alert color="error" icon={<Icon name="warning" />}>
+          {queriesError}
+        </Alert>
+      )}
       <RequiredFilterPrompts prompts={missingRequiredFilters} />
       {rawSeries.length > 1 &&
       !DISPLAY_TYPE_REGISTRY[dimensionBreakout.display]
