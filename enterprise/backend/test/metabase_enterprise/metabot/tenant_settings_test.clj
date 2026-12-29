@@ -143,6 +143,22 @@
         (encryption-test/with-secret-key k1
           (is (thrown? Exception (through tenant-id))))))))
 
+;;; ------------------------------------------------- Disabled tools ---------------------------------------------------
+
+(deftest disabled-tools-column-test
+  (mt/with-temp [:model/Tenant {tenant-id :id} {}]
+    (let [stored #(:disabled_tools (metabot.db/tenant-settings tenant-id))]
+      (testing "a tenant that sets something else has null"
+        (metabot-tenant-settings/set-tenant-settings! tenant-id {:default_model "eu/claude-sonnet-4-6"})
+        (is (nil? (stored))))
+      (testing "a list of names is read back as a list of strings"
+        (metabot-tenant-settings/set-tenant-settings! tenant-id {:disabled_tools ["search" "run_query"]})
+        (is (= ["search" "run_query"] (stored))))
+      (testing "null empties the column"
+        (metabot-tenant-settings/set-tenant-settings! tenant-id {:disabled_tools nil})
+        (is (nil? (stored)))
+        (is (nil? (t2/select-one-fn :disabled_tools :metabot_tenant_settings :tenant_id tenant-id)))))))
+
 ;;; ----------------------------------------------- Prompt instructions ------------------------------------------------
 
 (def ^:private tenant-texts

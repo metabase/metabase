@@ -61,20 +61,24 @@
    :mini_model         [:and ms/NonBlankString [:string {:max 254}]]
    :chat_system_prompt ms/NonBlankString
    :nlq_system_prompt  ms/NonBlankString
-   :sql_system_prompt  ms/NonBlankString})
+   :sql_system_prompt  ms/NonBlankString
+   :disabled_tools     [:sequential ms/NonBlankString]})
 
 (mr/def ::metabot-tenant-settings
   "A MetabotTenantSettings as selected from the app DB: every column of `:metabot_tenant_settings`."
   (mu/map-of
    metabot-tenant-settings-properties
    {:required [:id :tenant_id]
-    :optional [:default_model :mini_model :chat_system_prompt :nlq_system_prompt :sql_system_prompt]}))
+    :optional [:default_model :mini_model :chat_system_prompt :nlq_system_prompt :sql_system_prompt
+               :disabled_tools]}))
 
 (mr/def ::metabot-tenant-settings.update
-  "What an update of a MetabotTenantSettings accepts: the model and prompt columns, all optional. Nil empties a column."
+  "What an update of a MetabotTenantSettings accepts: the model, prompt and tool columns, all optional. Nil empties a
+  column."
   (mu/map-of
    metabot-tenant-settings-properties
-   {:optional [:default_model :mini_model :chat_system_prompt :nlq_system_prompt :sql_system_prompt]}))
+   {:optional [:default_model :mini_model :chat_system_prompt :nlq_system_prompt :sql_system_prompt
+               :disabled_tools]}))
 
 (mr/def ::metabot-permissions.perm-type
   "The `:perm_type` of a MetabotPermissions: one of the Metabot permission types."
