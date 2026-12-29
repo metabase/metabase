@@ -227,6 +227,35 @@
                       (fn [^Liquibase liquibase]
                         (.listUnrunChangeSets liquibase nil (LabelExpression.))))))
 
+(defn schema-mismatch
+  "How the schema of the app DB at `data-source` differs from the one this version of Metabase needs, or nil when it
+  matches:
+
+  - `:none`: there is no Metabase schema
+  - `:older`: migrations this version ships have not run
+  - `:newer`: a later version ran the newest migrations
+  - `:unknown`: nothing records which version ran the newest migrations
+
+  Runs no migrations and doesn't bring version tracking up to date."
+  [^DataSource data-source]
+  ;; Checked first, since opening Liquibase on a database without its tables creates them.
+  (if (with-open [conn           (.getConnection data-source)
+                  liquibase-conn (liquibase-connection conn)
+                  database       (database liquibase-conn)]
+        (fresh-install? conn database))
+    :none
+    (if (seq (unrun-migrations data-source))
+      :older
+      (with-open [conn (.getConnection data-source)]
+        (with-liquibase [liquibase conn]
+          (let [ran-version (versions/last-deployment-version conn (.getDatabase liquibase))]
+            (cond
+              (nil? ran-version)
+              :unknown
+
+              (pos? (versions/compare-versions ran-version (versions/current-recorded-version)))
+              :newer)))))))
+
 (defn- migration-lock-exists?
   "Is a migration lock in place for `liquibase`?"
   ^Boolean [^Liquibase liquibase]

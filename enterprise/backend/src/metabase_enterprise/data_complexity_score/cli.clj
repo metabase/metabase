@@ -10,8 +10,9 @@
     `--source appdb` — bootstraps the application database and scores live entities the same
        way the cron job (`task.complexity-score`) and API endpoint do.
 
-  Persistence is controlled independently by `--write-to-appdb`. The default tracks the source:
-  true in appdb mode, false in representation mode. Both can be overridden explicitly.
+  Neither mode writes the score to the appdb unless `--write-to-appdb true` is passed.
+
+  Connecting to an appdb, to score it or to write to it, needs its schema to match this version of Metabase.
 
   Two invocation styles:
 
@@ -75,18 +76,14 @@
       (not (.isDirectory f))  (throw (ex-info (str "--representation-dir must be a directory: " path)
                                               {:cli-validation true :path path})))))
 
-(def ^:private unset
-  "Sentinel for `--write-to-appdb` so we can tell 'user didn't pass it' apart from an explicit false."
-  ::unset)
-
 (def ^:private cli-options
   [["-s" "--source SOURCE"           "'representation' (default) or 'appdb'."
     :default "representation"
     :validate [#{"representation" "appdb"} "--source must be 'representation' or 'appdb'."]]
    ["-r" "--representation-dir PATH" "Directory of a serdes YAML export. Required when --source is 'representation'."]
    ["-e" "--embeddings PATH"         "Explicit embeddings JSON file. Overrides embeddings.json in the directory."]
-   ["-w" "--write-to-appdb BOOL"     "Persist the score row. Defaults: true when --source is 'appdb', false otherwise."
-    :default unset
+   ["-w" "--write-to-appdb BOOL"     "Save the score in the appdb, where the instance can show it. Defaults to false."
+    :default false
     :parse-fn #(case % "true" true "false" false ::invalid)
     :validate [#(not= % ::invalid) "--write-to-appdb must be 'true' or 'false'."]]
    ["-o" "--output PATH"             "Write pretty JSON to a file instead of single-line JSON on stdout."]
@@ -108,11 +105,6 @@
       (output! (json/encode result))
       (flush))))
 
-(defn- resolve-write?
-  "Apply the source-driven default for `--write-to-appdb` when it wasn't passed explicitly."
-  [{:keys [write-to-appdb]} appdb-source?]
-  (if (= write-to-appdb unset) appdb-source? write-to-appdb))
-
 (defn- validate-options!
   "Throws `ex-info` with `:cli-validation true` on user-facing misconfigurations."
   [{:keys [source representation-dir embeddings]}]
@@ -129,11 +121,29 @@
                         {:cli-validation true})))
       (validate-dir! representation-dir))))
 
+(def ^:private schema-mismatch-messages
+  {:none    "it has no Metabase schema."
+   :older   "it is from an older version. Use the jar of the version that last migrated it."
+   :newer   "it was migrated by a newer version. Use the jar of that version."
+   :unknown "it doesn't record which version last migrated it."})
+
+(defn- setup-appdb!
+  "Connect to the appdb without migrating it.
+  Throws `ex-info` with `:cli-validation true` when its schema doesn't match this version of Metabase."
+  []
+  (mdb/setup-db-without-migrations!)
+  ;; The models read the schema of this version. Against another one a query can fail, or succeed and give a wrong
+  ;; score.
+  ;; TODO (Chris 2026-12-29) -- to score appdbs from other versions, see the design in BOT-3167.
+  (when-let [mismatch (mdb/schema-mismatch)]
+    (throw (ex-info (str "Can't use this appdb with this version of Metabase: " (schema-mismatch-messages mismatch))
+                    {:cli-validation true, :schema-mismatch mismatch}))))
+
 (defn- run-appdb-mode!
   "Score against the live appdb; optionally persist the row.
   Snowplow is off here, so we don't advance `data-complexity-scoring-last-fingerprint` — leave that to the cron."
   [write?]
-  (mdb/setup-db-without-migrations!)
+  (setup-appdb!)
   ;; `metabase.core.core/init!` does this on the server, but standalone modes skip it. Without it a synonym axis
   ;; configured for the `in-process` provider finds nothing registered and fails with `:provider-not-registered`.
   (embeddings.startup/ensure-in-process-provider!)
@@ -149,7 +159,7 @@
   "Score against an on-disk serdes export; optionally persist with `source` = `representation:<digest>`."
   [{:keys [representation-dir embeddings]} write?]
   (when write?
-    (mdb/setup-db-without-migrations!))
+    (setup-appdb!))
   (let [{:keys [library universe embedder digest]} (representation/load-dir representation-dir
                                                                             :embeddings-path embeddings)
         result                                     (complexity/score-from-entities library universe embedder {})]
@@ -163,8 +173,7 @@
   "Apply parse-opts-style defaults so library callers (tests, REPL) don't have to thread them."
   [options]
   (cond-> options
-    (nil? (:source options))         (assoc :source "representation")
-    (nil? (:write-to-appdb options)) (assoc :write-to-appdb unset)))
+    (nil? (:source options)) (assoc :source "representation")))
 
 (defn- run-cli
   "Pure core of the CLI: validates options and dispatches to the source-specific runner.
@@ -175,9 +184,8 @@
   [options]
   (let [options (with-defaults options)]
     (validate-options! options)
-    (let [appdb-source? (= (:source options) "appdb")
-          write?        (resolve-write? options appdb-source?)]
-      (if appdb-source?
+    (let [write? (boolean (:write-to-appdb options))]
+      (if (= (:source options) "appdb")
         (run-appdb-mode! write?)
         (run-representation-mode! options write?)))))
 
@@ -202,8 +210,7 @@
                               (fail! (ex-message e))
                               (fail-with-trace! e))))
                         (catch Throwable t
-                          ;; Most likely an older appdb missing a column/table the scorer reads —
-                          ;; print the trace so the failing query/site is visible.
+                          ;; Print the trace so the failing query/site is visible.
                           (fail-with-trace! t))))
     (System/exit 0)))
 
