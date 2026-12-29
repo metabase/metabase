@@ -15,16 +15,13 @@ import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { DateFormattingSettings } from "metabase-types/api";
 
-import {
-  ExpressionWidget,
-  ExpressionWidgetHeader,
-} from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
 import {
   CustomExpression,
   type CustomExpressionHost,
 } from "./CustomExpression";
+import { CustomExpressionPopover } from "./CustomExpressionPopover";
 import { buildBooleanFilterClause, readBooleanParts } from "./booleans";
 import {
   CUSTOM_EXPRESSION_EDITOR_KEY,
@@ -181,43 +178,29 @@ const toPill = (
       };
 };
 
-type QueryAdapterCallbacks = {
+type QueryAdapterOptions = {
   onCustomExpressionCreate?: () => void;
+  customExpressionHost?: CustomExpressionHost;
 };
-
-type QueryExternalEditorProps = ExternalEditorProps<Lib.FilterClause> &
-  QueryAdapterCallbacks;
 
 const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
-  {
-    editor,
-    filter,
-    column: filterColumn,
-    onChange,
-    onClose,
-    onCustomExpressionCreate,
-  }: QueryExternalEditorProps,
+  props: ExternalEditorProps<Lib.FilterClause>,
+  { onCustomExpressionCreate, customExpressionHost }: QueryAdapterOptions,
 ) => {
-  const handleChange = (filter: Lib.Filterable) =>
-    onChange(toFilterClause(query, stageIndex, filter));
+  const { editor, filter, column: filterColumn, onChange, onClose } = props;
   return match(editor)
     .with(CUSTOM_EXPRESSION_EDITOR_KEY, () => (
-      <ExpressionWidget
+      <CustomExpression
+        {...props}
         query={query}
         stageIndex={stageIndex}
-        availableColumns={Lib.expressionableColumns(query, stageIndex)}
-        clause={filter}
-        expressionMode="filter"
-        header={<ExpressionWidgetHeader onBack={onClose} />}
-        onChangeClause={(_name, clause) => {
-          handleChange(clause);
-          if (!filter) {
-            onCustomExpressionCreate?.();
-          }
-        }}
-        onClose={onClose}
+        renderEditor={
+          customExpressionHost?.renderEditor ??
+          ((editorProps) => <CustomExpressionPopover {...editorProps} />)
+        }
+        onCreate={onCustomExpressionCreate}
       />
     ))
     .with(FILTER_PICKER_EDITOR_KEY, () => {
@@ -230,7 +213,9 @@ const renderExternalEditor = (
           stageIndex={stageIndex}
           column={column}
           filter={filter}
-          onChange={handleChange}
+          onChange={(filter) =>
+            onChange(toFilterClause(query, stageIndex, filter))
+          }
           onBack={filter ? undefined : onClose}
         />
       ) : null;
@@ -238,20 +223,16 @@ const renderExternalEditor = (
     .otherwise(() => null);
 };
 
-type QueryAdapterOptions = QueryAdapterCallbacks & {
-  customExpressionHost?: CustomExpressionHost;
-};
-
 export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
-  { onCustomExpressionCreate, customExpressionHost }: QueryAdapterOptions = {},
+  options: QueryAdapterOptions = {},
 ): FilterBarAdapter<Lib.FilterClause> => ({
   PopoverContext: StatsContextProvider,
-  inlineEditor: customExpressionHost && {
+  inlineEditor: options.customExpressionHost && {
     editor: CUSTOM_EXPRESSION_EDITOR_KEY,
-    beforeOpen: customExpressionHost.beforeOpen,
+    beforeOpen: options.customExpressionHost.beforeOpen,
   },
   tree: (treeIndex) => {
     const stageIndex = stageIndexes[treeIndex];
@@ -263,21 +244,7 @@ export const createQueryAdapter = (
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: (parts) => formatValues(parts, dateFormatting),
       renderExternalEditor: (props) =>
-        customExpressionHost &&
-        props.editor === CUSTOM_EXPRESSION_EDITOR_KEY ? (
-          <CustomExpression
-            {...props}
-            query={query}
-            stageIndex={stageIndex}
-            renderEditor={customExpressionHost.renderEditor}
-            onCreate={onCustomExpressionCreate}
-          />
-        ) : (
-          renderExternalEditor(query, stageIndex, {
-            ...props,
-            onCustomExpressionCreate,
-          })
-        ),
+        renderExternalEditor(query, stageIndex, props, options),
       renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
     };
   },

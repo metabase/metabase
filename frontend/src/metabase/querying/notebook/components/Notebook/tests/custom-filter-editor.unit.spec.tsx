@@ -188,7 +188,10 @@ describe("Notebook > custom filter editor", () => {
     expect(
       await screen.findByRole("button", { name: "Done" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // the preview can show an alert of its own
+    expect(
+      within(checkNotNull(queryEditor())).queryByRole("alert"),
+    ).not.toBeInTheDocument();
   });
 
   it("should ask before Escape discards a changed formula, and keep the question", async () => {

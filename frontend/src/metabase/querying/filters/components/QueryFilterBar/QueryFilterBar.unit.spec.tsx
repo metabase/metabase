@@ -745,7 +745,7 @@ describe("QueryFilterBar", () => {
       await userEvent.clear(input);
       await userEvent.type(input, "[[Total] > 5");
       await userEvent.tab();
-      const button = screen.getByRole("button", { name: "Update" });
+      const button = screen.getByRole("button", { name: "Done" });
       await waitFor(() => expect(button).toBeEnabled());
       await userEvent.click(button);
 
@@ -2238,7 +2238,7 @@ describe("QueryFilterBar", () => {
     await userEvent.clear(input);
     await userEvent.type(input, "[[Discount] > 3");
     await userEvent.tab();
-    const button = screen.getByRole("button", { name: "Update" });
+    const button = screen.getByRole("button", { name: "Done" });
     await waitFor(() => expect(button).toBeEnabled());
     await userEvent.click(button);
 
@@ -2249,5 +2249,122 @@ describe("QueryFilterBar", () => {
     expect(trackSimpleEvent.mock.calls.map(([{ event }]) => event)).toEqual([
       "filter_bar_filter_edited",
     ]);
+  });
+
+  describe("custom expression popup", () => {
+    const setupFormula = async () => {
+      const query = createQuery();
+      const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+      const greaterThan = (column: string, value: number) =>
+        Lib.numberFilterClause({
+          operator: ">",
+          column: findColumn("ORDERS", column),
+          values: [value],
+        });
+      const result = await setup({
+        query: [greaterThan("TOTAL", 5), greaterThan("TAX", 1)].reduce(
+          (query, filter) => Lib.filter(query, 0, filter),
+          query,
+        ),
+      });
+      const [totalPill, taxPill] = screen.getAllByTestId("filter-pill");
+      await userEvent.click(within(totalPill).getByText("Total"));
+      await userEvent.click(await screen.findByText("Custom expression"));
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveTextContent("[Total] > 5"));
+      return { ...result, input, taxPill };
+    };
+
+    const changeFormula = async (input: HTMLElement, formula: string) => {
+      await userEvent.clear(input);
+      await userEvent.type(input, formula);
+    };
+
+    it.each([
+      {
+        name: "another filter",
+        press: (pill: HTMLElement) =>
+          userEvent.click(within(pill).getByText("Tax")),
+      },
+      {
+        name: "the remove button of another filter",
+        press: (pill: HTMLElement) =>
+          userEvent.click(
+            within(pill).getByRole("button", { name: "Remove filter" }),
+          ),
+      },
+    ])(
+      "asks before a click on $name discards a changed formula",
+      async ({ press }) => {
+        const { getNewQuery, input, taxPill } = await setupFormula();
+        await changeFormula(input, "[[Total] > 7");
+
+        await press(taxPill);
+        await userEvent.click(
+          await screen.findByRole("button", { name: "Keep editing" }),
+        );
+        await waitFor(() => expect(input).toHaveFocus());
+        await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+        await waitFor(() =>
+          expect(getFilterNames(getNewQuery(), 0)).toEqual([
+            "Total is greater than 7",
+            "Tax is greater than 1",
+          ]),
+        );
+      },
+    );
+
+    it("keeps the filters when a changed formula is discarded", async () => {
+      const { onChange, input, taxPill } = await setupFormula();
+      await changeFormula(input, "[[Total] > 7");
+
+      await userEvent.click(within(taxPill).getByText("Tax"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+
+      expect(input).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual(["Total>5", "Tax>1"]);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps the formula when its filter is gone", async () => {
+      const { onChange, sendQuery, input } = await setupFormula();
+      await changeFormula(input, "[[Total] > 7");
+
+      await sendQuery(createQuery());
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      expect(
+        await screen.findByText(/The filters in the bar have changed/),
+      ).toBeInTheDocument();
+      expect(input).toHaveTextContent("[Total] > 7");
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("formats the formula without applying it", async () => {
+      const { onChange, input } = await setupFormula();
+      await changeFormula(input, "[[Total]>7");
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Auto-format" }),
+      );
+
+      await waitFor(() => expect(input).toHaveTextContent("[Total] > 7"));
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("shows the list of expressions in the popup", async () => {
+      await setupFormula();
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Open list of expressions" }),
+      );
+
+      expect(
+        await screen.findByRole("heading", { name: "List of expressions" }),
+      ).toBeInTheDocument();
+    });
   });
 });

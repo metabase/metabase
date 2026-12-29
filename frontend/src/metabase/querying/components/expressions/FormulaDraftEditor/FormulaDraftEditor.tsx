@@ -36,6 +36,7 @@ import { DraftActionButton } from "./DraftActionButton";
 import { EditorFrame, type EditorFrameVariant } from "./EditorFrame";
 import { ErrorBar } from "./ErrorBar";
 import { ExpressionListButton } from "./ExpressionListButton";
+import { FormatButton } from "./FormatButton";
 import S from "./FormulaDraftEditor.module.css";
 import { ModeSwitch } from "./ModeSwitch";
 import { SqlConversionHint } from "./SqlConversionHint";
@@ -314,6 +315,9 @@ export function FormulaDraftEditor({
     );
   }
   const hasExpressionListButton = hasExpressionList && !isAiMode;
+  // the inline editor has none, because its Run also formats
+  const hasFormatButton =
+    hasExpressionListButton && variant === "popover" && !isReviewing;
 
   return (
     <EditorFrame
@@ -390,6 +394,12 @@ export function FormulaDraftEditor({
             <ExpressionListButton
               isOpen={expressionList.panelState !== null}
               onToggle={expressionList.toggle}
+            />
+          )}
+          {hasFormatButton && (
+            <FormatButton
+              isDisabled={draft.action === "cancel" || draft.isApplying}
+              onFormat={draft.submit}
             />
           )}
           {ai.isGenerating ? (

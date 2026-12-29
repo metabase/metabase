@@ -10,6 +10,7 @@ import {
   createMockMetadataFromState,
 } from "__support__/metadata";
 import {
+  setupGetDatabaseEndpoint,
   setupListDatabaseSchemasEndpoint,
   setupTableEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -1514,6 +1515,27 @@ describe("View Header | Filter bar", () => {
 
     expect(getFilterButton()).toHaveTextContent("Show filters");
     expect(getOpenedEvents(trackSimpleEvent)).toEqual([]);
+  });
+
+  it("asks before Shift+F hides a bar with a changed formula", async () => {
+    setupGetDatabaseEndpoint(createSampleDatabase());
+    await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });
+    const [totalPill] = screen.getAllByTestId("filter-pill");
+    await userEvent.click(within(totalPill).getByText("Total"));
+    await userEvent.click(await screen.findByText("Custom expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).toHaveTextContent("[Total] < 50"));
+    await userEvent.clear(input);
+    await userEvent.type(input, "[[Total] < 60");
+    act(() => screen.getByRole("button", { name: "Done" }).focus());
+
+    await userEvent.keyboard("{Shift>}F{/Shift}");
+
+    expect(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    ).toBeInTheDocument();
+    expect(getFilterButton()).toHaveTextContent("Hide filters");
+    expect(input).toHaveTextContent("[Total] < 60");
   });
 
   it("collapses an open bar from the button", async () => {
