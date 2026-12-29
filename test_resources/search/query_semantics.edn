@@ -961,7 +961,7 @@
  {:id     "operator-empty-agreement"
   :focus  "operator-only query without a literal occurrence"
   :note
-  ["PostgreSQL discards the operator; the substring engines find no literal."]
+  ["Every engine searches for the lone operator as a word but finds no match."]
   :config "simple"
   :query  "or"
   :docs   {:A {:name "Revenue"}
@@ -975,7 +975,7 @@
  {:id     "unmatched-term"
   :focus  "ordinary term absent from every document"
   :note
-  ["Unlike operator-empty-agreement, every engine searches for a term but finds no match."]
+  ["As in operator-empty-agreement, every engine searches for a term but finds no match."]
   :config "simple"
   :query  "inventory"
   :docs   {:A {:name "Revenue"}
