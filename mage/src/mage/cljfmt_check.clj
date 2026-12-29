@@ -44,22 +44,28 @@
                      (= r p))))
                paths))))
 
+(defn- check [mode stack-base]
+  (let [base (when (= "--pr" mode)
+               (or (not-empty stack-base)
+                   (when (git "rev-parse" "--verify" "--quiet" "HEAD^2") "HEAD^1")))
+        changed (when base (diff-paths base))]
+    (if (and changed (not-any? formatter-input? changed) (direct-checkout?))
+      (let [opts (config/load-config)
+            paths (filterv #(and (seq %) (in-scope? opts %)) changed)]
+        (if (seq paths)
+          (do
+            (report/warn "Checking" (count paths) "changed files with cljfmt")
+            (tool/check-no-config (assoc opts :paths paths)))
+          (report/warn "No changed files in cljfmt scope")))
+      (do
+        (report/warn "Checking all files with cljfmt")
+        (tool/check {})))))
+
 (defn -main [& [mode stack-base]]
   (try
-    (let [base (when (= "--pr" mode)
-                 (or (not-empty stack-base)
-                     (when (git "rev-parse" "--verify" "--quiet" "HEAD^2") "HEAD^1")))
-          changed (when base (diff-paths base))]
-      (if (and changed (not-any? formatter-input? changed) (direct-checkout?))
-        (let [opts (config/load-config)
-              paths (filterv #(and (seq %) (in-scope? opts %)) changed)]
-          (if (seq paths)
-            (do
-              (report/warn "Checking" (count paths) "changed files with cljfmt")
-              (tool/check-no-config (assoc opts :paths paths)))
-            (report/warn "No changed files in cljfmt scope")))
-        (do
-          (report/warn "Checking all files with cljfmt")
-          (tool/check {}))))
+    (case mode
+      "--check-all" (tool/check {})
+      "--fix-all"   (tool/fix {})
+      (check mode stack-base))
     (finally
       (shutdown-agents))))

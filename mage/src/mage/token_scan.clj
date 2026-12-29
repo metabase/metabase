@@ -1,27 +1,35 @@
 (ns mage.token-scan
   (:require
    [babashka.fs :as fs]
-   [clojure.java.io :as io]
+   [babashka.process :as p]
    [clojure.string :as str]
    [mage.color :as c]
    [mage.util :as u])
-  (:import (java.util.concurrent Callable Executors TimeUnit)))
+  (:import (java.io BufferedReader StringReader)
+           (java.util.concurrent Callable Executors TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
 (def ^:private token-patterns
-  "Token regex patterns to scan for and their names for reporting.
-   The keys are human-readable names, the values are regex patterns to match the tokens.
-   These patterns are designed to catch common token formats used in Metabase."
-  {"Airgap Token"    #"airgap_.{400,}" ;; afaik 461 is the absolute minimum, but this is good enough
-   "Hash/Dev Token"  #"(mb_dev_[0-9A-Fa-f]{57}|\\b[0-9A-Fa-f]{64}\\b)"
-   "OpenAI API Key"  #"sk-[A-Za-z0-9]{43,51}" ;; OpenAI API keys start with sk- and are ~48 chars total
-   "JWT Token"       #"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}" ;; JWT format: header.payload.signature
-   "JWE Token"       #"eyJ[A-Za-z0-9_-]{400,}" ;; JWE tokens are much longer, minimum ~461 chars
-   "GitHub Token"    #"gh[pousr]_[A-Za-z0-9]{36}" ;; GitHub personal access tokens
-   "Slack Bot Token" #"xoxb-[0-9]+-[0-9]+-[A-Za-z0-9]+" ;; Slack bot tokens
-   "AWS Access Key"  #"AKIA[0-9A-Z]{16}" ;; AWS access key IDs
-   })
+  "What to scan for, by the human-readable name to report.
+   `:regex` decides what is a token; the patterns catch common token formats used in Metabase.
+   Every match of `:regex` contains one of the `:literals`, so a file without them needs no regex search."
+  {"Airgap Token"    {:literals ["airgap_"]
+                      :regex    #"airgap_.{400,}"} ;; afaik 461 is the absolute minimum, but this is good enough
+   "Hash/Dev Token"  {:literals ["mb_dev_" "\\b"]
+                      :regex    #"(mb_dev_[0-9A-Fa-f]{57}|\\b[0-9A-Fa-f]{64}\\b)"}
+   "OpenAI API Key"  {:literals ["sk-"]
+                      :regex    #"sk-[A-Za-z0-9]{43,51}"} ;; OpenAI API keys start with sk- and are ~48 chars total
+   "JWT Token"       {:literals ["eyJ"]
+                      :regex    #"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"} ;; JWT format: header.payload.signature
+   "JWE Token"       {:literals ["eyJ"]
+                      :regex    #"eyJ[A-Za-z0-9_-]{400,}"} ;; JWE tokens are much longer, minimum ~461 chars
+   "GitHub Token"    {:literals ["ghp_" "gho_" "ghu_" "ghs_" "ghr_"]
+                      :regex    #"gh[pousr]_[A-Za-z0-9]{36}"} ;; GitHub personal access tokens
+   "Slack Bot Token" {:literals ["xoxb-"]
+                      :regex    #"xoxb-[0-9]+-[0-9]+-[A-Za-z0-9]+"} ;; Slack bot tokens
+   "AWS Access Key"  {:literals ["AKIA"]
+                      :regex    #"AKIA[0-9A-Z]{16}"}}) ;; AWS access key IDs
 
 (def token-like-whitelist
   "A coll of token-like strings that are not considered secrets.
@@ -68,12 +76,12 @@
     text))
 
 (defn- scan-line [line line-num patterns]
-  (keep (fn [[pattern-name pattern]]
-          (when (and (re-find pattern line)
+  (keep (fn [[pattern-name {:keys [regex]}]]
+          (when (and (re-find regex line)
                      (not (whitelisted? line)))
             {:pattern-name pattern-name
              :line-number line-num
-             :line-text (truncate-around-match line pattern)}))
+             :line-text (truncate-around-match line regex)}))
         patterns))
 
 (defn- scan-lines [reader patterns]
@@ -85,15 +93,26 @@
                (into matches line-matches)))
       matches)))
 
+(defn- patterns-in
+  "The `patterns` that match somewhere in `text`, whichever line that is on."
+  [text patterns]
+  (filterv (fn [[_ {:keys [literals regex]}]]
+             (and (some #(str/includes? text %) literals)
+                  (re-find regex text)))
+           patterns))
+
 (defn- scan-file
   "Scan a single file for regex patterns. Returns map with file path and matches."
   [patterns ^String file-path]
   (try
-    (with-open [reader (io/reader file-path)]
-      (let [matches (scan-lines reader patterns)]
-        {:file file-path
-         :matches matches
-         :error nil}))
+    (let [text     (slurp file-path)
+          ;; Going line by line is slow, and almost no file has a match.
+          patterns (patterns-in text patterns)]
+      {:file    file-path
+       :matches (if (seq patterns)
+                  (scan-lines (BufferedReader. (StringReader. text)) patterns)
+                  [])
+       :error   nil})
     (catch Exception e
       {:file file-path
        :matches []
@@ -111,11 +130,17 @@
     files'))
 
 (defn- get-all-files
-  "Get all files in the project (excluding auto-generated files and build artifacts)"
+  "Tracked files, and untracked files that git doesn't ignore.
+   Skips top-level files and anything under a dot-name, such as `.github/`."
   []
   (u/debug "finding all files in the project directory...")
-  (->> (fs/glob u/project-root-directory "**/*")
-       (map str)))
+  ;; Asking git beats walking the tree: it never enters `node_modules` and the like.
+  (let [{:keys [out]} (p/shell {:dir u/project-root-directory :out :string}
+                               "git" "ls-files" "-z" "--cached" "--others" "--exclude-standard")]
+    (->> (str/split out #"\u0000")
+         (filter #(str/includes? % "/"))
+         (remove #(re-find #"(^|/)\." %))
+         (map #(str u/project-root-directory "/" %)))))
 
 (defn- merge-scanned
   "Merge results from parallel scanning"
@@ -170,7 +195,10 @@
         {:keys [all-files
                 verbose]} options
         files             (find-files-from-options all-files arguments)
-        files'            (remove-ignored files)
+        files'            (if all-files
+                            (do (println "Scanning" (c/green (count files)) "files...")
+                                files) ; git left the ignored ones out
+                            (remove-ignored files))
         {:keys [scanned total-files files-with-matches total-matches]
          :as   full-info} (scan-files token-patterns files')
         info              (dissoc full-info :scanned :duration-ms)

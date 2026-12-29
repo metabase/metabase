@@ -16,10 +16,17 @@
    #_"test"])
 
 (defn codespell [_cli-args]
-  (let [{:keys [exit], :or {exit -1}} (apply shell/sh*
-                                             "codespell"
-                                             codespell-dirs)]
-    (System/exit exit)))
+  ;; Codespell checks one file at a time, so give each directory its own process.
+  (let [runs (mapv #(future (shell/sh* {:quiet? true} "codespell" %)) codespell-dirs)]
+    (System/exit
+     (reduce (fn [worst-exit run]
+               (let [{:keys [exit out err]} @run]
+                 (run! println out)
+                 (binding [*out* *err*]
+                   (run! println err))
+                 (max worst-exit exit)))
+             0
+             runs))))
 
 (defn codespell-interactive [_cli-args]
   (let [command (list*

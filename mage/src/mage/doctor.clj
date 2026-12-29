@@ -237,11 +237,11 @@
 (defn get-git-status
   "Get git repository status. Separate function since it may be slow (fetches)."
   []
-  (let [_ (try @(p/process {:out :string :err :string :dir u/project-root-directory}
-                           "git" "fetch" "--quiet")
-               (catch Exception _ nil))
+  (let [porcelain (future (sh "git" "status" "--porcelain"))
         branch (sh "git" "rev-parse" "--abbrev-ref" "HEAD")
-        porcelain (sh "git" "status" "--porcelain")
+        ;; Only this branch is compared below. Fetching every branch takes several seconds.
+        _ (sh "git" "fetch" "--quiet" "origin" branch)
+        porcelain @porcelain
         rev-list (when branch
                    (sh "git" "rev-list" "--left-right" "--count"
                        (str "HEAD...origin/" branch)))
@@ -266,10 +266,18 @@
 
    Note: Does NOT include git status (use get-git-status separately for that)."
   []
-  (let [mise (get-mise-info)
-        toolset (:toolset mise)]
+  (let [;; Each of these starts processes and waits for them, so run them at the same time.
+        version-managers (future (detect-version-managers))
+        project          (future (get-project-state))
+        vendor           (future (java-vendor))
+        tool->info       (into {}
+                               (map (fn [tool] [tool (future (check-tool tool))]))
+                               ["git" "node" "bun" "java" "clojure" "babashka" "docker"])
+        check-tool       (fn [tool] @(tool->info tool))
+        mise             (get-mise-info)
+        toolset          (:toolset mise)]
     {:mise mise
-     :version-managers (detect-version-managers)
+     :version-managers @version-managers
      :tools {:git (check-tool "git")
              :node (let [info (check-tool "node")]
                      (if-not (:installed? info)
@@ -285,7 +293,7 @@
                       info))
              :java (let [info (check-tool "java")]
                      (if (:installed? info)
-                       (assoc info :vendor (java-vendor))
+                       (assoc info :vendor @vendor)
                        (if-let [v (:java toolset)]
                          {:installed? true :version v :source :mise}
                          info)))
@@ -297,7 +305,7 @@
                           info))
              :babashka (check-tool "babashka")
              :docker (check-tool "docker")}
-     :project (get-project-state)}))
+     :project @project}))
 
 ;;; -------------------------------------------------- Formatting / Printing --------------------------------------------------
 
@@ -370,8 +378,8 @@
   (println)
   (println (c/bold "# 🩺 Metabase Development Environment Doctor"))
 
-  (let [{:keys [mise version-managers tools project]} (diagnose)
-        *git-status (future (get-git-status))
+  (let [*git-status (future (get-git-status))
+        {:keys [mise version-managers tools project]} (diagnose)
 
         ;; Format all tool checks
         tool-checks [(format-tool-status :git (:git tools))

@@ -83,8 +83,14 @@ get_min_bb_version() {
   # Debug: print file content when in debug mode
   # dbg_file_content "$edn_file"
 
-  # Simple approach for the specific format :min-bb-version "x.y.z"
-  bb_version=$(grep -o ':min-bb-version "[0-9]\+\.[0-9]\+\.[0-9]\+"' "$edn_file" | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+')
+  # Bash builtins only: this runs before every task, and each `grep` would cost a process.
+  local bb_version="" line pattern=':min-bb-version "([0-9]+\.[0-9]+\.[0-9]+)"'
+  while IFS= read -r line; do
+    if [[ "$line" =~ $pattern ]]; then
+      bb_version="${BASH_REMATCH[1]}"
+      break
+    fi
+  done < "$edn_file"
 
   if [ -z "$bb_version" ]; then
     log_warning "Could not parse min-bb-version from bb.edn, using default: ${default_version}"
@@ -176,7 +182,12 @@ check_babashka() {
     local installed_version min_bb_version
     min_bb_version=$(get_min_bb_version)
 
-    installed_version=$("${BB_EXEC}" --version 2>/dev/null | head -n 1 | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+')
+    installed_version=$("${BB_EXEC}" --version 2>/dev/null || true)
+    if [[ "$installed_version" =~ [0-9]+\.[0-9]+\.[0-9]+ ]]; then
+      installed_version="${BASH_REMATCH[0]}"
+    else
+      installed_version=""
+    fi
 
     if [ -z "${installed_version}" ]; then
       log_warning "Could not determine installed Babashka version"
@@ -231,7 +242,8 @@ main() {
   dbg_info "Running mage_core with args: '$*'"
   # log_info $MAGE_CORE_PATH
   # log_info "${BB_EXEC} ${MAGE_CORE_PATH}"
-  (cd "${MB}" && exec "${BB_EXEC}" "${MAGE_CORE_PATH}" "$@")
+  cd "${MB}"
+  exec "${BB_EXEC}" "${MAGE_CORE_PATH}" "$@"
 }
 
 # Run the main function with all arguments

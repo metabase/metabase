@@ -1,7 +1,8 @@
 (ns mage.token-scan-test
   (:require
    [babashka.fs :as fs]
-   [clojure.test :refer [deftest is]]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]
    [mage.token-scan :as token-scan]
    [mage.util :as u]))
 
@@ -66,3 +67,25 @@
       (is (= "Missing file: some-missing-file.txt" (ex-message e))
           "should have an error message missing file errors")
       (is (= 1 (:babashka/exit (ex-data e)))))))
+
+(deftest every-pattern-finds-its-token-test
+  (testing "the `:literals` that decide whether to search a file occur in every kind of token"
+    ;; Built from pieces so that this file doesn't trip the scanner.
+    (doseq [[pattern-name tokens] {"Airgap Token"    [(str "airgap_" (apply str (repeat 400 "x")))]
+                                   "Hash/Dev Token"  [(str "mb_dev_" (apply str (repeat 57 "a")))
+                                                      (str "\\b" (apply str (repeat 64 "a")) "\\b")]
+                                   "OpenAI API Key"  [(str "sk-" (apply str (repeat 43 "a")))]
+                                   "JWT Token"       [(str "eyJ" (str/join "." (repeat 3 "aaaaaaaaaa")))]
+                                   "JWE Token"       [(str "eyJ" (apply str (repeat 400 "a")))]
+                                   "GitHub Token"    (for [kind "pousr"]
+                                                       (str "gh" kind "_" (apply str (repeat 36 "a"))))
+                                   "Slack Bot Token" [(str "xoxb-" "1-2-a")]
+                                   "AWS Access Key"  [(str "AKIA" (apply str (repeat 16 "A")))]}
+            token                 tokens]
+      (fs/with-temp-dir [dir {}]
+        (let [file (str (fs/file dir "x.txt"))]
+          (spit file (str "first\r\nx " token " y\n"))
+          (is (= [[pattern-name 2]]
+                 (map (juxt :pattern-name :line-number)
+                      (:matches (#'token-scan/scan-file @#'token-scan/token-patterns file))))))))
+    (is (= 8 (count @#'token-scan/token-patterns)) "add new patterns to this test")))

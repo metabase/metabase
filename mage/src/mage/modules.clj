@@ -59,9 +59,8 @@
 (def ^:private backend-test-source-file-extensions
   [".clj" ".cljc"])
 
-(defn- module->test-paths [modules-config module]
-  (let [prefix->module (modules/build-prefix->module modules-config)
-        path-prefix    (modules/module-dir modules-config module "test")
+(defn- module->test-paths [modules-config prefix->module module]
+  (let [path-prefix    (modules/module-dir modules-config module "test")
         test-dir       (io/file path-prefix)
         test-files     (concat
                         (for [extension backend-test-source-file-extensions
@@ -90,32 +89,21 @@
                  [k (:uses config)]))
           config)))
 
-(defn- direct-dependents
-  "Set of modules that directly depend on `module`."
-  [deps module]
-  (into (sorted-set)
-        (keep (fn [[a-module module-deps]]
-                (when (or (= module-deps :any)
-                          (contains? module-deps module))
-                  a-module)))
-        deps))
+(defn- module->direct-dependents
+  "A function from a module to the modules that directly depend on it."
+  [deps]
+  (let [any-dependents (keep (fn [[module module-deps]] (when (= module-deps :any) module)) deps)
+        by-module      (reduce (fn [acc [module dep]] (update acc dep (fnil conj []) module))
+                               {}
+                               (for [[module module-deps] deps
+                                     :when (not= module-deps :any)
+                                     dep   module-deps]
+                                 [module dep]))]
+    (fn [module]
+      (concat any-dependents (by-module module)))))
 
 (comment
-  (direct-dependents (dependencies) 'driver))
-
-(defn- indirect-dependents
-  "Set of modules that either directly or indirectly depend on `module`."
-  ([deps module]
-   (indirect-dependents deps module (sorted-set)))
-  ([deps module acc]
-   (let [module-deps (direct-dependents deps module)
-         new-deps (set/difference module-deps acc)
-         acc (into acc new-deps)]
-     (reduce
-      (fn [acc new-dep]
-        (indirect-dependents deps new-dep acc))
-      acc
-      new-deps))))
+  ((module->direct-dependents (dependencies)) 'driver))
 
 (def driver-test-exemptions
   "Modules whose changes don't count as reaching the driver-test triggers, though the triggers depend on them.
@@ -236,10 +224,13 @@
   "Set of modules that are direct or indirect dependents of `modules`, and thus are affected by changes to them.
    Includes the changed modules themselves (a module is always affected by its own changes)."
   [deps modules]
-  (let [sorted-modules (into (sorted-set) modules)]
-    (into sorted-modules
-          (mapcat (partial indirect-dependents deps))
-          modules)))
+  (let [direct-dependents (module->direct-dependents deps)]
+    (loop [affected (into (sorted-set) modules)
+           queue    (seq affected)]
+      (if-not queue
+        affected
+        (let [found (into #{} (comp (mapcat direct-dependents) (remove affected)) queue)]
+          (recur (into affected found) (seq found)))))))
 
 (defn- unaffected-modules
   "Set of modules in `deps` that changes to `modules` do not affect."
@@ -320,7 +311,8 @@
         deps           (dependencies)
         updated-files  (u/updated-files (or git-ref "master"))
         updated        (updated-files->updated-modules updated-files)
-        affected       (affected-modules deps updated)]
+        affected       (affected-modules deps updated)
+        prefix->module (modules/build-prefix->module modules-config)]
     (print-updated-and-unaffected-modules deps updated (driver-tests-needed? deps updated-files updated))
     (println)
     (println)
@@ -328,7 +320,7 @@
     (println)
     (println)
     (printf "clojure -X :dev:ee:ee-dev:test :only '%s'\n"
-            (pr-str (into [] (mapcat #(module->test-paths modules-config %)) affected)))
+            (pr-str (into [] (mapcat #(module->test-paths modules-config prefix->module %)) affected)))
     (flush)
     (u/exit 0)))
 

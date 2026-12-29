@@ -6,9 +6,7 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [mage.color :as c]
-   [puget.printer :as puget]
-   [table.core :as table]))
+   [mage.color :as c]))
 
 (set! *warn-on-reflection* true)
 
@@ -163,15 +161,17 @@
       (finally
         (reset! done? true)))))
 
+;; Every task loads this namespace, so the printing libraries load on first use.
+
 (defn pp
   "Pretty prints args in color using puget"
   [& xs]
-  (doseq [x xs] (puget/cprint x)))
+  (doseq [x xs] ((requiring-resolve 'puget.printer/cprint) x)))
 
 (defn pp-line
   "Prints args in color, on a single line using puget. Good for Returning 'read-string'-able values."
   [& xs]
-  (doseq [x xs] (puget/cprint x {:width 10e30})))
+  (doseq [x xs] ((requiring-resolve 'puget.printer/cprint) x {:width 10e30})))
 
 (def task-groups
   "Display order for the `:group` of public tasks in bb.edn."
@@ -227,7 +227,7 @@
                                       {:task (name task)
                                        :description (:doc task-data)})))]
     (println "Available" (c/bold ((rand-nth [c/red c/blue c/green]) "Mage")) "Tasks:")
-    (table/table task+descriptions :style :unicode)
+    ((requiring-resolve 'table.core/table) task+descriptions :style :unicode)
     (println "For" (c/bold "more") "information on a task, run:")
     (println "  mage <task-name> -h")
     task+descriptions))
