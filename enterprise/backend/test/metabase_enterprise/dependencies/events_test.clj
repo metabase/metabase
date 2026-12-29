@@ -508,8 +508,7 @@
 
 (deftest batch-of-writes-marks-with-fixed-statements-test
   (testing "writes of 2 or 6 rows in one batch mark what they make stale with the same number of statements"
-    (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (table-query :venues)}
-                   :model/Dashboard {dashboard-id :id} {}]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (testing "an update of the queries of Cards"
         (let [indexes (search.index/indexes-handle)]
           (mc/with-bindings {indexes @indexes}
@@ -520,16 +519,27 @@
                   six (card-update-statement-count! 6)]
               (is (every? pos? [two six]) "The dependency consumer marks Cards at both batch sizes")
               (is (= two six))))))
-      (testing "an insert of series of dashcards, which reads the Dashboard of each dashcard"
-        (let [count! #(dependency-statement-count! :model/DashboardCard
-                                                   (constantly {:dashboard_id dashboard-id :card_id card-id})
-                                                   %
-                                                   (fn [ids]
-                                                     (t2/insert! :model/DashboardCardSeries
-                                                                 (for [id ids]
-                                                                   {:dashboardcard_id id :card_id card-id :position 0}))))]
-          (count! 1)
-          (is (= (count! 2) (count! 6))))))))
+      (testing "an update of the series of the dashcards of 2 or 6 Dashboards"
+        (let [indexes (search.index/indexes-handle)]
+          (mc/with-bindings {indexes @indexes}
+            (let [count! #(dependency-statement-count!
+                           :model/Dashboard
+                           (constantly {})
+                           %
+                           (fn [ids]
+                             (let [dashcard-ids (t2/insert-returning-pks!
+                                                 :model/DashboardCard
+                                                 (for [id ids]
+                                                   (merge (mt/with-temp-defaults :model/DashboardCard)
+                                                          {:dashboard_id id :card_id card-id})))]
+                               (dashboard/update-dashcards! (mapv (fn [id] {:id id :series [card-id]}) dashcard-ids)))))]
+              (count! 1)
+              ;; Keep the warmed index tables, but don't refresh their metadata on a timer during the count.
+              (mc/swap! indexes update-vals #(assoc % :next-sync-at Long/MAX_VALUE))
+              (let [two (count! 2)
+                    six (count! 6)]
+                (is (every? pos? [two six]) "The dependency consumer marks Dashboards at both batch sizes")
+                (is (= two six))))))))))
 
 (deftest mark-rows-across-partitions-test
   (testing "an event with more rows than one batch has every batch marked, and the jobs triggered once"
