@@ -2,15 +2,11 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { getFormulaColumns } from "metabase/querying/components/FormulaEditor";
-import {
-  diagnoseAndCompile,
-  formatIdentifier,
-} from "metabase/querying/expressions";
+import { formatIdentifier } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import { TYPE } from "metabase-lib/v1/types/constants";
 import { isa } from "metabase-lib/v1/types/utils/isa";
 import type {
-  Database,
   GenerateCustomExpressionReference,
   GenerateCustomExpressionRequest,
 } from "metabase-types/api";
@@ -252,27 +248,4 @@ function getNoReferencesMessage(mode: Lib.ExpressionMode): string {
   return mode === "aggregation"
     ? t`There are no columns, metrics or measures a formula could use.`
     : t`There are no columns a formula could use.`;
-}
-
-/** Compiles a generated formula against what the formula editor offers in the well. */
-export function compileFormula(
-  query: Lib.Query,
-  stageIndex: number,
-  wellId: SummaryWellId,
-  source: string,
-  database: Database | undefined,
-) {
-  const mode = getFormulaMode(wellId);
-  return diagnoseAndCompile({
-    source,
-    expressionMode: mode,
-    query,
-    stageIndex,
-    database,
-    availableColumns: getFormulaColumns(query, stageIndex, mode),
-    availableMetrics:
-      mode === "aggregation"
-        ? Lib.availableMetrics(query, stageIndex)
-        : undefined,
-  });
 }

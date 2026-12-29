@@ -1,4 +1,5 @@
 export * from "./clause";
+export { compileFormula } from "./compile-formula";
 export * from "./diagnostics";
 export * from "./errors";
 export * from "./formatter";

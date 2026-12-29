@@ -13,11 +13,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import {
-  MAX_FORMULA_PROMPT_LENGTH,
-  compileFormula,
-  getFormulaRequest,
-} from "./utils";
+import { MAX_FORMULA_PROMPT_LENGTH, getFormulaRequest } from "./utils";
 
 const STAGE_INDEX = -1;
 
@@ -248,45 +244,5 @@ describe("getFormulaRequest", () => {
       message:
         "AI generation isn't available because a column name is longer than 256 characters.",
     });
-  });
-});
-
-describe("compileFormula", () => {
-  it("compiles a valid aggregation formula", () => {
-    const result = compileFormula(
-      createQuery(),
-      STAGE_INDEX,
-      "values",
-      "Average([Total])",
-      createSampleDatabase(),
-    );
-
-    expect(result.error).toBeNull();
-    expect(result.expressionClause).not.toBeNull();
-  });
-
-  it("reports a formula that references an unknown column", () => {
-    const result = compileFormula(
-      createQuery(),
-      STAGE_INDEX,
-      "values",
-      "Average([Unknown])",
-      createSampleDatabase(),
-    );
-
-    expect(result.error?.message).toMatch(/Unknown/);
-    expect(result.expressionClause).toBeNull();
-  });
-
-  it("rejects an aggregation in a Group by formula", () => {
-    const result = compileFormula(
-      createQuery(),
-      STAGE_INDEX,
-      "columns",
-      "Sum([Total])",
-      createSampleDatabase(),
-    );
-
-    expect(result.expressionClause).toBeNull();
   });
 });

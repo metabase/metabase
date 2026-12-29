@@ -10,6 +10,7 @@ import {
 import { isAbortError } from "metabase/api/client";
 import { getErrorMessage } from "metabase/api/utils";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
+import { compileFormula } from "metabase/querying/expressions";
 import { useSetting } from "metabase/settings";
 import * as Lib from "metabase-lib";
 
@@ -24,7 +25,7 @@ import type {
   SummaryFormulaGeneratorOptions,
 } from "./types";
 import {
-  compileFormula,
+  getFormulaMode,
   getFormulaRequest,
   truncateGenerateErrorMessage,
 } from "./utils";
@@ -109,13 +110,13 @@ export function useSummaryFormulaGenerator({
       };
     }
     const current = latest.current;
-    const { expressionClause } = compileFormula(
-      current.query,
-      current.stageIndex,
-      wellId,
-      data.expression,
-      current.database,
-    );
+    const { expressionClause } = compileFormula({
+      source: data.expression,
+      expressionMode: getFormulaMode(wellId),
+      query: current.query,
+      stageIndex: current.stageIndex,
+      database: current.database,
+    });
     if (expressionClause == null) {
       trackSummaryFormulaGenerated(wellId, "failure", durationMs);
       return { status: "invalid", source: data.expression, name: data.name };
