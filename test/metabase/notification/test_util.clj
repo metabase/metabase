@@ -74,16 +74,20 @@
                 :content "<svg width=\"300\" height=\"130\" xmlns=\"http://www.w3.org/2000/svg\">\n  <rect width=\"200\" height=\"100\" x=\"10\" y=\"10\" rx=\"20\" ry=\"20\" fill=\"blue\" />\n</svg>"})]
      ~@body))
 
+(def ^:private ^:dynamic *captured-messages* nil)
+
 (defn do-with-captured-channel-send!
   [thunk]
   (with-javascript-visualization-stub
     (with-send-notification-sync
-      (let [channel-messages (atom {})]
+      (binding [*captured-messages* (atom {})]
+        ;; Other threads see this redef too. Without the binding, their messages are dropped.
         (with-redefs [channel/send! (fn [channel message]
-                                      (swap! channel-messages update (:type channel) u/conjv
-                                             (email-test/keep-attachment-files message)))]
+                                      (some-> *captured-messages*
+                                              (swap! update (:type channel) u/conjv
+                                                     (email-test/keep-attachment-files message))))]
           (thunk)
-          @channel-messages)))))
+          @*captured-messages*)))))
 
 (defmacro with-captured-channel-send!
   "Macro that captures all messages sent to channels in the body of the macro.
