@@ -1,7 +1,17 @@
 import { t } from "ttag";
 
 import { useToggle } from "metabase/common/hooks/use-toggle";
+import { addUtmParams } from "metabase/selectors/settings";
 import { Alert, Anchor, Box, Icon, Text } from "metabase/ui";
+
+const DOCS_URL = addUtmParams(
+  "https://www.metabase.com/docs/v0.50/permissions/no-self-service-deprecation",
+  {
+    utm_medium: "docs",
+    utm_campaign: "permissions",
+    utm_content: "legacy_permissions_warning",
+  },
+);
 
 export const PermissionsEditorLegacyNoSelfServiceWarning = () => {
   const [isExpanded, { toggle }] = useToggle(false);
@@ -31,7 +41,7 @@ export const PermissionsEditorLegacyNoSelfServiceWarning = () => {
             <Anchor
               fw="bold"
               target="_blank"
-              href="https://www.metabase.com/docs/v0.50/permissions/no-self-service-deprecation"
+              href={DOCS_URL}
             >{t`Need help? See our docs.`}</Anchor>
           </Text>
         )}

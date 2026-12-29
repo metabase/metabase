@@ -9,6 +9,7 @@ import S from "./EmptyFormPlaceholder.module.css";
 export const EmptyFormPlaceholder = () => {
   const { url, showMetabaseLinks } = useDocsUrl(
     "data-modeling/models/actions/custom",
+    { utm: { utm_campaign: "actions", utm_content: "action_form-empty" } },
   );
 
   return (

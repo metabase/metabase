@@ -2,6 +2,7 @@ import { t } from "ttag";
 
 import { getCurrentVersion } from "metabase/admin/app/selectors";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { useDocsUrl } from "metabase/common/hooks";
 import { dayjs } from "metabase/dayjs";
 import { useSelector } from "metabase/redux";
 import { useEolDate, useGetVersionInfoQuery } from "metabase/settings";
@@ -56,6 +57,16 @@ function VersionMessage({
     newVersionAvailable({ currentVersion, latestVersion });
   const message = getVersionMessage(currentVersion, latestVersion, isEol);
   const textColor = isEol ? "text-primary" : "text-primary-inverse";
+  const { url: upgradeDocsUrl } = useDocsUrl(
+    "installation-and-operation/upgrading-metabase",
+    {
+      latest: true,
+      utm: {
+        utm_campaign: "admin_settings",
+        utm_content: "version_update_notice",
+      },
+    },
+  );
   return (
     <Flex
       align="center"
@@ -83,7 +94,7 @@ function VersionMessage({
           component={ExternalLink}
           flex="0 0 auto"
           ml="sm"
-          href="https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase"
+          href={upgradeDocsUrl}
         >
           {t`Update`}
         </Button>

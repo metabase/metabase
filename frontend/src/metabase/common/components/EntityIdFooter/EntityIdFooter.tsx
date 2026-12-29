@@ -84,6 +84,7 @@ export function EntityIdFooter({ items }: EntityIdFooterProps) {
 const EntityIdExplanation = () => {
   const { url: docsLink, showMetabaseLinks } = useDocsUrl(
     "installation-and-operation/serialization",
+    { utm: { utm_campaign: "serialization", utm_content: "entity_id_footer" } },
   );
 
   return (

@@ -31,7 +31,9 @@ export const DataPermissionsHelp = () => {
       DataPermissionValue.LEGACY_NO_SELF_SERVICE,
     ),
   );
-  const { url: docsUrl } = useDocsUrl("permissions/data");
+  const { url: docsUrl } = useDocsUrl("permissions/data", {
+    utm: { utm_campaign: "permissions", utm_content: "data_permissions-help" },
+  });
 
   return (
     <Flex direction="column" py={rem(22)} px="1rem">

@@ -89,6 +89,7 @@ export function HelpText({
 
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
     helpText?.docsUrl ?? "",
+    { utm: { utm_campaign: "expressions", utm_content: "expression_help" } },
   );
 
   const handleMouseDown = useCallback(

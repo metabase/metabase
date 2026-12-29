@@ -17,6 +17,9 @@ export const HomeHelpCard = (): JSX.Element | null => {
   const cardTitleId = useUniqueId();
   const applicationName = useSelector(getApplicationName);
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
+  const learnUrl = getLearnUrl({
+    utm: { utm_campaign: "home", utm_content: "home_help_card" },
+  });
 
   if (!showMetabaseLinks) {
     return null;
@@ -25,7 +28,7 @@ export const HomeHelpCard = (): JSX.Element | null => {
   return (
     <Card
       component={ExternalLink}
-      href={getLearnUrl()}
+      href={learnUrl}
       aria-labelledby={cardTitleId}
       withBorder
       shadow="none"

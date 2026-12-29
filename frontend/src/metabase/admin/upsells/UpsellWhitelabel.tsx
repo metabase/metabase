@@ -21,7 +21,10 @@ export const UpsellWhitelabel = ({ location }: { location: string }) => {
   const url = useSelector((state) =>
     withUtmParams({ campaign, location })(
       state,
-      getDocsUrl(state, { page: "configuring-metabase/appearance" }),
+      getDocsUrl(state, {
+        page: "configuring-metabase/appearance",
+        utm: { utm_campaign: "whitelabel", utm_content: "whitelabel_upsell" },
+      }),
     ),
   );
 

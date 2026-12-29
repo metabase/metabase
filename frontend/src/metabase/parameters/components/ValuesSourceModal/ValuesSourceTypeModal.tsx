@@ -585,7 +585,10 @@ const ListSourceModal = ({
 function ModelHint() {
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
 
-  const href = getLearnUrl("metabase-basics/getting-started/models");
+  const href = getLearnUrl({
+    page: "metabase-basics/querying-and-dashboards/models",
+    utm: { utm_campaign: "filters", utm_content: "values_source_modal" },
+  });
   const text = t`do it once in a model`;
   const link = showMetabaseLinks ? (
     <strong key="link">

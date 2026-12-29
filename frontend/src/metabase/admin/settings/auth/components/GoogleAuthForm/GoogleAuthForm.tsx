@@ -56,6 +56,10 @@ export const GoogleAuthForm = (): JSX.Element => {
 
   const { url: docsUrl } = useDocsUrl("authentication/google-sign-in", {
     anchor: "enabling-google-sign-in",
+    utm: {
+      utm_campaign: "authentication",
+      utm_content: "google_sign_in_settings",
+    },
   });
 
   const onSubmit = (values: GoogleAuthSettings) => {

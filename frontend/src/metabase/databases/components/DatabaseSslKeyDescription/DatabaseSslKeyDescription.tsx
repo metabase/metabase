@@ -13,6 +13,7 @@ const DatabaseSslKeyDescription = (): JSX.Element | null => {
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Admin settings
   const { url: docsUrl } = useDocsUrl("databases/connections/postgresql", {
     anchor: "authenticate-client-certificate",
+    utm: { utm_campaign: "databases", utm_content: "database_form-ssl_key" },
   });
 
   if (engine !== "postgres") {

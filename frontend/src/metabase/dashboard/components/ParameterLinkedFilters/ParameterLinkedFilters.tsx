@@ -151,6 +151,12 @@ function ParameterIsInputBoxType() {
 function ParametersFromOtherSource() {
   const { url: docsUrl, showMetabaseLinks } = useLearnUrl(
     "metabase-basics/querying-and-dashboards/sql-in-metabase/field-filters",
+    {
+      utm: {
+        utm_campaign: "filters",
+        utm_content: "linked_filters-field_filters",
+      },
+    },
   );
 
   return (
@@ -257,7 +263,10 @@ function ParameterList({
 function ParameterHelpInfo() {
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
     "dashboards/linked-filters",
-    { anchor: "set-up-tables-for-linked-filters" },
+    {
+      anchor: "set-up-tables-for-linked-filters",
+      utm: { utm_campaign: "filters", utm_content: "linked_filters-tables" },
+    },
   );
 
   return (

@@ -10,7 +10,7 @@ describe("ImpossibleToCreateModelModal (OSS)", () => {
     expect(sqlSnippetLink).toBeInTheDocument();
     expect(sqlSnippetLink).toHaveProperty(
       "href",
-      "https://www.metabase.com/docs/latest/questions/native-editor/snippets.html",
+      "https://www.metabase.com/docs/latest/questions/native-editor/snippets?utm_source=product&utm_medium=docs&utm_campaign=models&utm_content=impossible_model_modal-snippets",
     );
 
     const referenceLink = screen.getByRole("link", {
@@ -19,7 +19,7 @@ describe("ImpossibleToCreateModelModal (OSS)", () => {
     expect(referenceLink).toBeInTheDocument();
     expect(referenceLink).toHaveProperty(
       "href",
-      "https://www.metabase.com/docs/latest/questions/native-editor/referencing-saved-questions-in-queries.html#referencing-models-and-saved-questions",
+      "https://www.metabase.com/docs/latest/questions/native-editor/referencing-saved-questions-in-queries?utm_source=product&utm_medium=docs&utm_campaign=models&utm_content=impossible_model_modal-referencing_questions#referencing-models-and-saved-questions",
     );
   });
 
@@ -30,7 +30,7 @@ describe("ImpossibleToCreateModelModal (OSS)", () => {
     expect(sqlSnippetLink).toBeInTheDocument();
     expect(sqlSnippetLink).toHaveProperty(
       "href",
-      "https://www.metabase.com/docs/latest/questions/native-editor/snippets.html",
+      "https://www.metabase.com/docs/latest/questions/native-editor/snippets?utm_source=product&utm_medium=docs&utm_campaign=models&utm_content=impossible_model_modal-snippets",
     );
 
     const referenceLink = screen.getByRole("link", {
@@ -39,7 +39,7 @@ describe("ImpossibleToCreateModelModal (OSS)", () => {
     expect(referenceLink).toBeInTheDocument();
     expect(referenceLink).toHaveProperty(
       "href",
-      "https://www.metabase.com/docs/latest/questions/native-editor/referencing-saved-questions-in-queries.html#referencing-models-and-saved-questions",
+      "https://www.metabase.com/docs/latest/questions/native-editor/referencing-saved-questions-in-queries?utm_source=product&utm_medium=docs&utm_campaign=models&utm_content=impossible_model_modal-referencing_questions#referencing-models-and-saved-questions",
     );
   });
 });

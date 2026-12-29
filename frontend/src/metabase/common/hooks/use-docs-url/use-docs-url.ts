@@ -6,10 +6,10 @@ import {
 } from "metabase/selectors/settings";
 import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
 
-type DocsUtmProps = Omit<UtmProps, "utm_medium"> & {
-  utm_medium?: UtmProps["utm_medium"];
-};
-
+/**
+ * A docs link tagged with UTM parameters, and whether Metabase links may be shown.
+ * `utm_source` defaults to `product` and `utm_medium` to `docs`.
+ */
 export const useDocsUrl = (
   page: string,
   {
@@ -19,28 +19,24 @@ export const useDocsUrl = (
   }: {
     anchor?: string;
     latest?: boolean;
-    utm?: DocsUtmProps;
+    utm?: UtmProps;
   } = {},
 ) => {
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
   const url = useSelector((state) =>
-    getDocsUrl(state, {
-      page,
-      anchor,
-      latest,
-      utm: utm && {
-        ...utm,
-        utm_medium: utm.utm_medium ?? "docs",
-      },
-    }),
+    getDocsUrl(state, { page, anchor, latest, utm }),
   );
 
   return { url, showMetabaseLinks };
 };
 
-export const useLearnUrl = (page: string) => {
+/**
+ * A Learn link tagged with UTM parameters, and whether Metabase links may be shown.
+ * `utm_source` defaults to `product` and `utm_medium` to `learn`.
+ */
+export const useLearnUrl = (page: string, { utm }: { utm?: UtmProps } = {}) => {
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
-  const url = getLearnUrl(page);
+  const url = getLearnUrl({ page, utm });
 
   return { url, showMetabaseLinks };
 };

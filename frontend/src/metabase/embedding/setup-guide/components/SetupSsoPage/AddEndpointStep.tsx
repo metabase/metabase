@@ -11,7 +11,9 @@ import { Anchor, Box, Button, Code, Group, Stack, Text } from "metabase/ui";
 import S from "./SetupSsoPage.module.css";
 
 export const AddEndpointStep = ({ onDone }: { onDone: () => void }) => {
-  const { url: jwtDocsUrl } = useDocsUrl("embedding/authentication");
+  const { url: jwtDocsUrl } = useDocsUrl("embedding/authentication", {
+    utm: { utm_campaign: "setup-guide", utm_content: "sso-add_endpoint" },
+  });
 
   return (
     <Stack gap="xl">

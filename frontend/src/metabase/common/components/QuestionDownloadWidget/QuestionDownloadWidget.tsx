@@ -145,7 +145,10 @@ export const QuestionDownloadWidget = ({
 
   const { url: pivotExcelExportsDocsLink, showMetabaseLinks } = useDocsUrl(
     "questions/exporting-results",
-    { anchor: "exporting-pivot-tables" },
+    {
+      anchor: "exporting-pivot-tables",
+      utm: { utm_campaign: "exports", utm_content: "pivot_excel_banner" },
+    },
   );
 
   const [

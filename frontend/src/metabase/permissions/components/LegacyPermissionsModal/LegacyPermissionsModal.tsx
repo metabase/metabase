@@ -17,7 +17,13 @@ export const LegacyPermissionsModal = ({
   const { open: showModal } = useModalOpen();
 
   const docsUrl = useSelector((state) =>
-    getDocsUrl(state, { page: "permissions/no-self-service-deprecation" }),
+    getDocsUrl(state, {
+      page: "permissions/no-self-service-deprecation",
+      utm: {
+        utm_campaign: "permissions",
+        utm_content: "legacy_permissions_modal",
+      },
+    }),
   );
   return (
     <Modal

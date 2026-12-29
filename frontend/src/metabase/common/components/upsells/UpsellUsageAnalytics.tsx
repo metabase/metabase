@@ -27,6 +27,10 @@ export const UpsellUsageAnalytics = (
     // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Upsell component only visible to admins
     getDocsUrl(state, {
       page: "monitor/usage-analytics",
+      utm: {
+        utm_campaign: "usage_analytics",
+        utm_content: "usage_analytics_upsell",
+      },
     }),
   );
   return (

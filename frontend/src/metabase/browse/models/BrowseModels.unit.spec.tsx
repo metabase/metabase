@@ -364,7 +364,7 @@ describe("BrowseModels", () => {
         await within(emptyState).findByRole("link", { name: "Read the docs" }),
       ).toHaveAttribute(
         "href",
-        "https://www.metabase.com/docs/latest/data-modeling/models/models.html",
+        "https://www.metabase.com/docs/latest/data-modeling/models/models?utm_source=product&utm_medium=docs&utm_campaign=models&utm_content=browse_models-empty",
       );
     });
 
@@ -432,7 +432,7 @@ describe("BrowseModels", () => {
         await within(banner).findByRole("link", { name: "Read the docs" }),
       ).toHaveAttribute(
         "href",
-        "https://www.metabase.com/docs/latest/data-modeling/models/models.html",
+        "https://www.metabase.com/docs/latest/data-modeling/models/models?utm_source=product&utm_medium=docs&utm_campaign=models&utm_content=browse_models-banner",
       );
 
       const dismissButton = await within(banner).findByRole("button", {

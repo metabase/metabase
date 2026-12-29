@@ -34,6 +34,12 @@ export function SyncTypeRadioGroup({
   });
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
     "data-modeling/semantic-layer/git-integration",
+    {
+      utm: {
+        utm_campaign: "remote_sync",
+        utm_content: "remote_sync_settings-sync_type",
+      },
+    },
   );
 
   return (

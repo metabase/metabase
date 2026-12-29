@@ -122,22 +122,22 @@ describe("IncrementalTransformSettings", () => {
   it("links to the incremental section of the query transforms docs", () => {
     setup();
 
-    expect(screen.getByRole("link", { name: "Learn more." })).toHaveAttribute(
-      "href",
-      expect.stringContaining(
-        "data-modeling/transforms/query.html#incremental-query-transforms",
-      ),
+    const { pathname, hash } = new URL(
+      screen.getByRole("link", { name: "Learn more." }).getAttribute("href") ??
+        "",
     );
+    expect(pathname).toMatch(/\/data-modeling\/transforms\/query$/);
+    expect(hash).toBe("#incremental-query-transforms");
   });
 
   it("links to the incremental section of the Python transforms docs", () => {
     setup({ hookOverrides: { transformType: "python" } });
 
-    expect(screen.getByRole("link", { name: "Learn more." })).toHaveAttribute(
-      "href",
-      expect.stringContaining(
-        "data-modeling/transforms/python.html#incremental-python-transforms",
-      ),
+    const { pathname, hash } = new URL(
+      screen.getByRole("link", { name: "Learn more." }).getAttribute("href") ??
+        "",
     );
+    expect(pathname).toMatch(/\/data-modeling\/transforms\/python$/);
+    expect(hash).toBe("#incremental-python-transforms");
   });
 });

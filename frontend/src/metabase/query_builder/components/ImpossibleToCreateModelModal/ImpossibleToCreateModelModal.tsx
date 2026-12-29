@@ -12,7 +12,13 @@ type Props = {
 
 function SQLSnippetsDocLink() {
   const href = useSelector((state) =>
-    getDocsUrl(state, { page: "questions/native-editor/snippets" }),
+    getDocsUrl(state, {
+      page: "questions/native-editor/snippets",
+      utm: {
+        utm_campaign: "models",
+        utm_content: "impossible_model_modal-snippets",
+      },
+    }),
   );
   return <ExternalLink href={href}>{t`SQL snippets`}</ExternalLink>;
 }
@@ -22,6 +28,10 @@ function ReferencingQuestionsDocLink() {
     getDocsUrl(state, {
       page: "questions/native-editor/referencing-saved-questions-in-queries",
       anchor: "referencing-models-and-saved-questions",
+      utm: {
+        utm_campaign: "models",
+        utm_content: "impossible_model_modal-referencing_questions",
+      },
     }),
   );
   return (

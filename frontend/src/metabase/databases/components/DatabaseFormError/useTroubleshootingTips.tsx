@@ -119,5 +119,12 @@ export const useTroubleshootingTips = (
 };
 
 const docPageUrlGetter = createSelector([identity], (state: State) => {
-  return (page: string): string => getDocsUrl(state, { page });
+  return (page: string): string =>
+    getDocsUrl(state, {
+      page,
+      utm: {
+        utm_campaign: "databases",
+        utm_content: "database_form_error-troubleshooting_tips",
+      },
+    });
 });

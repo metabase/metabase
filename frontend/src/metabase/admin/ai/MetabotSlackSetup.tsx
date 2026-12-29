@@ -176,6 +176,7 @@ export function MetabotSlackSetup() {
 
   const { url: encryptionDocsUrl } = useDocsUrl(
     "databases/encrypting-details-at-rest",
+    { utm: { utm_campaign: "metabot", utm_content: "slack_setup-encryption" } },
   );
 
   if (!isSlackTokenValid) {

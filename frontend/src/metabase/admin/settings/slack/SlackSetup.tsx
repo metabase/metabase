@@ -108,7 +108,9 @@ export const SlackSetup = () => {
   const slackAppToken = useSetting("slack-app-token");
   const hasCompletedSetup = !!slackAppToken;
   const isValid = useSetting("slack-token-valid?") ?? false;
-  const { url: docsUrl } = useDocsUrl("configuring-metabase/slack");
+  const { url: docsUrl } = useDocsUrl("configuring-metabase/slack", {
+    utm: { utm_campaign: "notifications", utm_content: "slack_setup" },
+  });
 
   const { data: manifest } = useGetSlackManifestQuery();
 

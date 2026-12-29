@@ -72,7 +72,9 @@ export const ImpersonationModalView = ({
     (!database.details || database.details["role"] == null);
 
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Only shows for admins.
-  const { url: permsDocsUrl } = useDocsUrl("permissions/data");
+  const { url: permsDocsUrl } = useDocsUrl("permissions/data", {
+    utm: { utm_campaign: "permissions", utm_content: "impersonation_modal" },
+  });
 
   const modalMessage = impersonatesUsers(database)
     ? t`When the person runs a query (including native queries), Metabase will impersonate the privileges of the database user you associate with the user attribute.`

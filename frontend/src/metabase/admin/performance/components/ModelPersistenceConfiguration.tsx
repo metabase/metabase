@@ -118,7 +118,15 @@ export const ModelPersistenceConfiguration = () => {
     await resolveWithToasts([promise]);
   };
 
-  const { url: docsUrl } = useDocsUrl("data-modeling/models/model-persistence");
+  const { url: docsUrl } = useDocsUrl(
+    "data-modeling/models/model-persistence",
+    {
+      utm: {
+        utm_campaign: "model_persistence",
+        utm_content: "performance_settings",
+      },
+    },
+  );
 
   return (
     <PerformancePageContent>

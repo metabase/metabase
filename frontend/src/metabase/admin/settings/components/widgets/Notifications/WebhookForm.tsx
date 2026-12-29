@@ -201,7 +201,10 @@ export const WebhookForm = ({
   }, [error]);
 
   const docsUrl = useSelector((state) =>
-    getDocsUrl(state, { page: "questions/alerts" }),
+    getDocsUrl(state, {
+      page: "questions/alerts",
+      utm: { utm_campaign: "notifications", utm_content: "webhook_form" },
+    }),
   );
 
   const handleTest = async (

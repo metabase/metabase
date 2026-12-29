@@ -30,6 +30,10 @@ export const useEmbedFrameOptions = ({ location }: { location: Location }) => {
     "embedding/guest-embedding",
     {
       anchor: "customizing-appearance-of-guest-embeds",
+      utm: {
+        utm_campaign: "embedding",
+        utm_content: "guest_embed-deprecated_parameter",
+      },
     },
   );
 

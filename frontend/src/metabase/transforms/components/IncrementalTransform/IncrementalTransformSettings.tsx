@@ -75,6 +75,10 @@ export const IncrementalTransformSettings = ({
         transformType === "python"
           ? "incremental-python-transforms"
           : "incremental-query-transforms",
+      utm: {
+        utm_campaign: "transforms",
+        utm_content: "incremental_transform_settings",
+      },
     },
   );
 

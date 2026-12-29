@@ -190,7 +190,7 @@ describe("AISettingsPage", () => {
         .map((link) => link.getAttribute("href")),
     ).toEqual(
       expect.arrayContaining([
-        "https://www.metabase.com/docs/latest/ai/mcp.html",
+        "https://www.metabase.com/docs/latest/ai/mcp?utm_source=product&utm_medium=docs&utm_campaign=ai&utm_content=mcp_settings",
       ]),
     );
   });

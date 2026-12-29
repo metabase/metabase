@@ -83,7 +83,9 @@ export function CustomVizPage({ params }: Props) {
   const [replaceBundle] = useReplaceCustomVizPluginBundleMutation();
 
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Admin settings
-  const { url: docsUrl } = useDocsUrl("questions/visualizations/custom");
+  const { url: docsUrl } = useDocsUrl("questions/visualizations/custom", {
+    utm: { utm_campaign: "custom_viz", utm_content: "custom_viz_settings" },
+  });
 
   const submitValues = useCallback(
     async (values: FormState) => {

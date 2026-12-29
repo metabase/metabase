@@ -6,7 +6,9 @@ import { useDocsUrl } from "metabase/common/hooks";
 
 const DatabaseSshDescription = (): JSX.Element => {
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Admin settings
-  const { url: docsUrl } = useDocsUrl("databases/ssh-tunnel");
+  const { url: docsUrl } = useDocsUrl("databases/ssh-tunnel", {
+    utm: { utm_campaign: "databases", utm_content: "database_form-ssh_tunnel" },
+  });
 
   return (
     <>

@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
+import { setBasename } from "metabase/utils/basename";
 import { virtualCardDisplayTypes } from "metabase-types/api";
 
 import { EmptyVizState, type EmptyVizStateProps } from "./EmptyVizState";
@@ -58,10 +59,9 @@ describe("EmptyVizState", () => {
       const editSummary = jest.fn();
       setup({ chartType, editSummary });
 
-      const { primaryText, secondaryText, docsLink } =
-        getEmptyVizConfig(chartType);
+      const { primaryText, secondaryText } = getEmptyVizConfig(chartType);
 
-      const formattedURL = `https://www.metabase.com/docs/latest/${docsLink}.html?utm_source=product&utm_medium=docs&utm_campaign=empty-states&utm_content=empty-states-viz&source_plan=oss`;
+      const formattedURL = `https://www.metabase.com/docs/latest/questions/visualizations/${chartType}?utm_source=product&utm_medium=docs&utm_campaign=empty-states&utm_content=empty-states-viz`;
 
       expect(
         screen.getByAltText(`${chartType} chart example illustration`),
@@ -74,6 +74,25 @@ describe("EmptyVizState", () => {
       ).not.toBeInTheDocument();
     },
   );
+
+  describe("when Metabase is served from a subpath", () => {
+    beforeEach(() => setBasename("/metabase"));
+    afterEach(() => setBasename(""));
+
+    it.each(docsCTAChartTypes)(
+      "should link the %s documentation CTA to the docs page, not under the subpath",
+      (chartType) => {
+        setup({ chartType });
+
+        const { pathname } = new URL(
+          screen.getByRole("link").getAttribute("href") ?? "",
+        );
+        expect(pathname).toBe(
+          `/docs/latest/questions/visualizations/${chartType}`,
+        );
+      },
+    );
+  });
 
   describe("QB empty viz state", () => {
     it.each(CTAChartTypes)(

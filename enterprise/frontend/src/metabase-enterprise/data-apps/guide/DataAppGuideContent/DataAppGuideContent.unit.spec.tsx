@@ -63,7 +63,7 @@ describe("DataAppGuideContent", () => {
 
     expect(screen.getByRole("link", { name: DOCS_LINK_NAME })).toHaveAttribute(
       "href",
-      "https://www.metabase.com/docs/latest/data-apps/getting-started.html",
+      "https://www.metabase.com/docs/latest/data-apps/getting-started?utm_source=product&utm_medium=docs&utm_campaign=data_apps&utm_content=data_app_guide-help",
     );
   });
 

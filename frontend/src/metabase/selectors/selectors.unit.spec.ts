@@ -8,6 +8,7 @@ import {
 import {
   getDocsUrl,
   getIsPaidPlan,
+  getLearnUrl,
   getStoreUrl,
   getUpgradeUrl,
   withUserDetails,
@@ -231,6 +232,11 @@ describe("getIsPaidPlan", () => {
 //   }
 // }
 
+const getUrlWithoutQuery = (url: string) => {
+  const { origin, pathname, hash } = new URL(url);
+  return `${origin}${pathname}${hash}`;
+};
+
 describe("getDocsUrl", () => {
   // all of these should point to the same doc URL
   [
@@ -251,8 +257,8 @@ describe("getDocsUrl", () => {
         }),
       });
 
-      expect(getDocsUrl(state, { page: "foo/bar" })).toBe(
-        "https://www.metabase.com/docs/" + v[1] + "/foo/bar.html",
+      expect(getUrlWithoutQuery(getDocsUrl(state, { page: "foo/bar" }))).toBe(
+        "https://www.metabase.com/docs/" + v[1] + "/foo/bar",
       );
     });
   });
@@ -264,9 +270,9 @@ describe("getDocsUrl", () => {
       }),
     });
 
-    expect(getDocsUrl(state, { page: "foo/bar", anchor: "baz" })).toBe(
-      "https://www.metabase.com/docs/v0.41/foo/bar.html#baz",
-    );
+    expect(
+      getUrlWithoutQuery(getDocsUrl(state, { page: "foo/bar", anchor: "baz" })),
+    ).toBe("https://www.metabase.com/docs/v0.41/foo/bar#baz");
   });
 
   it("links to the latest docs when asked, whatever the running version", () => {
@@ -276,9 +282,72 @@ describe("getDocsUrl", () => {
       }),
     });
 
-    expect(getDocsUrl(state, { page: "foo/bar", latest: true })).toBe(
-      "https://www.metabase.com/docs/latest/foo/bar.html",
+    expect(
+      getUrlWithoutQuery(getDocsUrl(state, { page: "foo/bar", latest: true })),
+    ).toBe("https://www.metabase.com/docs/latest/foo/bar");
+  });
+
+  it("tags every link as coming from the product's docs links", () => {
+    const state = createMockState({
+      settings: createMockSettingsState({
+        version: { tag: "v0.41.0" },
+      }),
+    });
+
+    const url = new URL(getDocsUrl(state, { page: "foo/bar", anchor: "baz" }));
+
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      utm_source: "product",
+      utm_medium: "docs",
+    });
+    expect(url.hash).toBe("#baz");
+  });
+
+  it("adds the campaign and content of the link's location", () => {
+    const state = createMockState({
+      settings: createMockSettingsState({
+        version: { tag: "v0.41.0" },
+      }),
+    });
+
+    const url = new URL(
+      getDocsUrl(state, {
+        page: "foo/bar",
+        utm: { utm_campaign: "permissions", utm_content: "data_permissions" },
+      }),
     );
+
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      utm_source: "product",
+      utm_medium: "docs",
+      utm_campaign: "permissions",
+      utm_content: "data_permissions",
+    });
+  });
+});
+
+describe("getLearnUrl", () => {
+  it("links to the Learn home page without a trailing slash", () => {
+    expect(getUrlWithoutQuery(getLearnUrl())).toBe(
+      "https://www.metabase.com/learn",
+    );
+  });
+
+  it("links to a Learn page and keeps its anchor after the UTM parameters", () => {
+    const url = getLearnUrl({
+      page: "foo/bar#baz",
+      utm: { utm_campaign: "models", utm_content: "new_model_options" },
+    });
+
+    expect(getUrlWithoutQuery(url)).toBe(
+      "https://www.metabase.com/learn/foo/bar#baz",
+    );
+    expect(Object.fromEntries(new URL(url).searchParams)).toEqual({
+      utm_source: "product",
+      utm_medium: "learn",
+      utm_campaign: "models",
+      utm_content: "new_model_options",
+    });
   });
 });
 

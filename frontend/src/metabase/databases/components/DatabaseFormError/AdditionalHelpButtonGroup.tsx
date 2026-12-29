@@ -13,7 +13,15 @@ import { ContactSupportButtonSection } from "./ContactSupportButtonSection";
 
 export const AdditionalHelpButtonGroup = () => {
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
-  const docsUrl = useSelector((state) => getDocsUrl(state, { page: "" }));
+  const docsUrl = useSelector((state) =>
+    getDocsUrl(state, {
+      page: "",
+      utm: {
+        utm_campaign: "databases",
+        utm_content: "database_form_error-additional_help",
+      },
+    }),
+  );
   const isAdmin = useSelector(getUserIsAdmin);
 
   return (

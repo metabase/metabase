@@ -470,11 +470,14 @@ describe("Onboarding", () => {
         }),
       ).toHaveAttribute(
         "href",
-        "https://www.metabase.com/docs/latest/?utm_source=product&utm_medium=docs&utm_campaign=help&utm_content=getting-started&source_plan=oss",
+        "https://www.metabase.com/docs/latest/?utm_source=product&utm_medium=docs&utm_campaign=help&utm_content=getting-started",
       );
       expect(
         within(learning).getByRole("link", { name: "Learn" }),
-      ).toHaveAttribute("href", "https://www.metabase.com/learn/");
+      ).toHaveAttribute(
+        "href",
+        "https://www.metabase.com/learn?utm_source=product&utm_medium=learn&utm_campaign=help&utm_content=getting-started",
+      );
     });
 
     it("should not render the premium 'help' section", () => {

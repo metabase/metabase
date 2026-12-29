@@ -38,7 +38,10 @@ export function FilterWidgetTypeSelect({
 
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
     "questions/native-editor/field-filters",
-    { anchor: "field-filter-variables" },
+    {
+      anchor: "field-filter-variables",
+      utm: { utm_campaign: "native_editor", utm_content: "filter_widget_type" },
+    },
   );
 
   return (

@@ -9,7 +9,9 @@ import { Box } from "metabase/ui";
 import S from "./SetupHelp.module.css";
 
 export const SetupHelp = (): JSX.Element => {
-  const { url: docsUrl } = useDocsUrl("getting-started/setting-up-metabase");
+  const { url: docsUrl } = useDocsUrl("getting-started/setting-up-metabase", {
+    utm: { utm_campaign: "setup", utm_content: "setup-help" },
+  });
   return (
     <Box
       component="footer"
