@@ -1,5 +1,7 @@
 (ns metabase.core.core-test
   (:require
+   [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
@@ -13,7 +15,12 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util.quick-task :as quick-task]
-   [toucan2.core :as t2]))
+   [metabase.util.yaml :as yaml]
+   [toucan2.core :as t2])
+  (:import
+   (java.nio.file FileSystems Path PathMatcher)))
+
+(set! *warn-on-reflection* true)
 
 (deftest reconcile-sample-database-migrates-stale-engine-test
   (testing "A sample database left on the previous bundled engine is migrated at startup. The step keys off the
@@ -81,6 +88,25 @@
     (let [installed (set (keys (global-system/snapshot)))
           named     (into #{} (mapcat (fn [[k uses]] (cons k uses))) @#'core/system-dependencies)]
       (is (= #{} (into #{} (remove installed) named))))))
+
+(defn- component-source-path
+  "The path of the source file of the component `k` in the repository, or nil if a test installed it."
+  [k]
+  (let [file (str (str/replace (munge (namespace k)) "." "/") ".clj")]
+    (some #(when (.exists (io/file % file)) (str % "/" file))
+          ["src" "enterprise/backend/src"])))
+
+(deftest crac-tests-follow-every-component-test
+  (testing "the CI job that tests suspend and resume runs for a change to any component of the global system"
+    (let [filters  (yaml/from-file ".github/file-paths.yaml" :max-aliases-for-collections 1000)
+          matchers (for [glob (:crac_tests filters)]
+                     (.getPathMatcher (FileSystems/getDefault) (str "glob:" glob)))
+          paths    (into #{} (keep component-source-path) (keys (global-system/snapshot)))]
+      (is (contains? paths "src/metabase/app_db/connection.clj"))
+      (is (= #{} (into #{} (remove (fn [path]
+                                     (some #(.matches ^PathMatcher % (Path/of path (make-array String 0))) matchers)))
+                       paths))
+          "add these to `crac_tests` in .github/file-paths.yaml"))))
 
 (deftest system-dependencies-have-no-cycle-test
   (testing "the halt's dependencies form a graph a halt accepts"

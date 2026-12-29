@@ -33,7 +33,8 @@
         (let [data-source (mdb.test-util/->ClojureJDBCSpecDataSource
                            (if (= driver/*driver* :h2)
                              {:subprotocol "h2"
-                              :subname     (format "mem:%s;DB_CLOSE_DELAY=10" (mt/random-name))
+                              ;; no connection is open while the target of the dump is migrated
+                              :subname     (format "mem:%s;DB_CLOSE_DELAY=120" (mt/random-name))
                               :classname   "org.h2.Driver"}
                              (let [details (tx/dbdef->connection-details driver/*driver* :db {:database-name db-name})]
                                (mdb/spec driver/*driver* details))))]

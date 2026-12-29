@@ -253,7 +253,6 @@
                 "the validator refuses a field the schema does not declare")))
         (is (true? (snowplow/track-event! :snowplow/ai_service_event (event "agent_used_tool" tool) nil)))
         (is (true? (snowplow/track-event! :snowplow/ai_service_event (event "agent_turn_finished" turn) nil)))
-        ;; the collector also holds new_instance_created
         (is (= ["agent_used_tool" "agent_turn_finished"]
                (->> (pop-event-data-and-user-id!)
                     (map #(get-in % [:data "event"]))
