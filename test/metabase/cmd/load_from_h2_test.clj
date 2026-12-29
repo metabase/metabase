@@ -76,12 +76,15 @@
     (mdb.test-util/->ClojureJDBCSpecDataSource db-spec)))
 
 (defn create-current-database!
-  [db-type db-def data-source]
-  (tx/destroy-db! db-type db-def)
-  (tx/create-db! db-type db-def)
-  (initialize.db/load-snapshot-if-empty! db-type data-source)
-  (mdb.setup/setup-db! db-type data-source)
-  (search/reset-tracking!))
+  ([db-type db-def data-source]
+   (create-current-database! db-type db-def data-source {:seed-snapshot? true}))
+  ([db-type db-def data-source {:keys [seed-snapshot?]}]
+   (tx/destroy-db! db-type db-def)
+   (tx/create-db! db-type db-def)
+   (when seed-snapshot?
+     (initialize.db/load-snapshot-if-empty! db-type data-source))
+   (mdb.setup/setup-db! db-type data-source)
+   (search/reset-tracking!)))
 
 (defn- dump-filename
   [h2-filename version]
@@ -143,9 +146,8 @@
                 ;; covered in metabase.app-db.liquibase-test.
                 (rollback/rollback-major-version! conn liquibase true version))))
           (log/info "creating dump" filename)
-          (cmd.test-util/seed-h2-dump-file! filename)
           ;; this migrates the DB back to the newest and creates a dump
-          (dump-to-h2/dump-to-h2! filename {:keep-existing? true})
+          (dump-to-h2/dump-to-h2! filename)
           ;; check if after a down and up migration we can still run a query
           (is (= 18 (ffirst (mt/formatted-rows
                              [int]
@@ -157,7 +159,7 @@
   (let [db-type driver/*driver*
         db-def {:database-name db-name}
         data-source (get-data-source db-type db-def)]
-    (create-current-database! db-type db-def data-source)
+    (create-current-database! db-type db-def data-source {:seed-snapshot? false})
     (mdb.connection/with-application-db (mdb.connection/application-db db-type data-source)
       (mt/dataset sad-toucan-incidents
         (is (= 200
@@ -191,7 +193,9 @@
           ;; Create "load-test-source" once and then reuse it because creating it for each supported version, running
           ;; all migrations and populating with data takes a lot of time.
           (log/info "creating database")
-          (create-current-database! db-type source-db-def data-source)
+          ;; No snapshot: its version-less changesets are recorded under a later major than the one pinned above, so
+          ;; setup would refuse the DB as downgraded.
+          (create-current-database! db-type source-db-def data-source {:seed-snapshot? false})
           (mdb.connection/with-application-db (mdb.connection/application-db db-type data-source)
             (fabricate-per-major-version-history!))
           (doseq [version versions]
