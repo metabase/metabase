@@ -87,8 +87,9 @@
                                      @release))]
                 @held
                 (try
-                  (doseq [[check-name check] {"tracks-a-table?"    search.index/tracks-a-table?
-                                              "has-active-table?" search.index/has-active-table?}]
+                  (doseq [[check-name check] {"tracks-a-table?"   search.index/tracks-a-table?
+                                              "has-active-table?" search.index/has-active-table?
+                                              "serves-worktree?"  #(search.engine/serves-worktree? :search.engine/appdb)}]
                     (testing check-name
                       (is (false? (deref (future (mdb/with-worktree-scope worktree-id
                                                    (check)))

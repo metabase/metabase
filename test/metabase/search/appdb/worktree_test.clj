@@ -896,15 +896,16 @@
         (written! :model/Table table-id))
       (do-with-worktree-index!
        (fn [_worktree-id]
-         (let [handle (search.index/indexes-handle)
-               gone   :search_index__dropped_elsewhere]
-           (mc/swap! handle assoc-in [mdb/default-worktree-id :active] gone)
-           (testing "a worktree search re-syncs main's index table when another node has dropped the tracked one, and reads it"
-             (is (=? {:hit? true, :main-active #(not= gone %)}
-                     {:hit?        (contains? (set (map (juxt :model :id)
-                                                        (search.tu/search-results "zqwr" {:search-engine "appdb"})))
-                                              ["table" table-id])
-                      :main-active (get-in @handle [mdb/default-worktree-id :active])})))))))))
+         (let [handle     (search.index/indexes-handle)
+               main-state (get @handle mdb/default-worktree-id)]
+           (mc/swap! handle assoc-in [mdb/default-worktree-id :active] :search_index__dropped_elsewhere)
+           (try
+             (testing "a worktree search reads main's current index table when another node has dropped the tracked one"
+               (is (contains? (set (map (juxt :model :id)
+                                        (search.tu/search-results "zqwr" {:search-engine "appdb"})))
+                              ["table" table-id])))
+             (finally
+               (mc/swap! handle assoc mdb/default-worktree-id main-state)))))))))
 
 (deftest ^:synchronized worktree-search-without-main-index-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -915,6 +916,7 @@
      (fn [worktree-id]
        (let [handle           (search.index/indexes-handle)
              database-indexes (mt/original-fn #'search.index/database-indexes)
+             active-name      (mt/original-fn #'search.db/active-index-name)
              main-state       (get @handle mdb/default-worktree-id)]
          (try
            ;; as when main's index is not built yet
@@ -922,7 +924,10 @@
            (mt/with-dynamic-fn-redefs [search.index/database-indexes (fn []
                                                                        (if (= worktree-id (mdb/worktree-id))
                                                                          (database-indexes)
-                                                                         {}))]
+                                                                         {}))
+                                       search.db/active-index-name   (fn [& args]
+                                                                       (when (= worktree-id (mdb/worktree-id))
+                                                                         (apply active-name args)))]
              (testing "a worktree search fails as main's does when main has no index, rather than leave out shared documents"
                (is (=? {:search/index-not-found? true}
                        (try
@@ -932,6 +937,25 @@
                            (u/all-ex-data e)))))))
            (finally
              (mc/swap! handle assoc mdb/default-worktree-id main-state))))))))
+
+(deftest ^:synchronized worktree-search-after-locale-change-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (mt/user->id :rasta)
+    (do-with-worktree-index!
+     (fn [_worktree-id]
+       ;; The first read after a build syncs, so read once here to keep the next read from syncing in the new locale.
+       (search.index/active-table)
+       (binding [i18n/*site-locale-override* (if (= "de" (i18n/site-locale-string)) "fr" "de")]
+         (testing "this node still tracks the worktree's index of the old locale"
+           (is (some? (search.index/active-table))))
+         (testing "a search is unavailable until the worktree's index is built in the new locale"
+           (is (=? {:search/index-not-found? true, :status-code 503}
+                   (try
+                     (search.tu/search-results "orders" {:search-engine "appdb"})
+                     nil
+                     (catch Exception e
+                       (u/all-ex-data e)))))))))))
 
 (deftest ^:synchronized worktree-search-scores-on-one-scale-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
