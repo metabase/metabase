@@ -65,8 +65,10 @@
 
 (defmethod driver/non-host-parameters :mysql
   [_driver]
-  ["disableSslHostnameVerification" "localSocketAddress" "serverRsaPublicKeyFile" "serverTimezone"
-   "tcpNoDelay" "trustServerCertificate" "useServerPrepStmts"])
+  ;; `permitRedirect` lets the server name another host to connect to, so [[sql-jdbc.conn/connection-details->spec]]
+  ;; always turns it off.
+  ["disableSslHostnameVerification" "localSocketAddress" "permitRedirect" "readOnlyPropagatesToServer"
+   "serverRsaPublicKeyFile" "serverTimezone" "tcpNoDelay" "trustServerCertificate" "useServerPrepStmts"])
 
 (def ^:private ^:const min-supported-mysql-version 5.7)
 (def ^:private ^:const min-supported-mariadb-version 10.2)
@@ -862,6 +864,8 @@
        (-> (driver-api/spec :mysql details)
            (maybe-add-program-name-option addl-opts-map)
            (sql-jdbc.common/handle-additional-options details)
+           ;; after `:additional-options`, so that ours wins
+           (sql-jdbc.common/handle-additional-options {:additional-options "permitRedirect=false"})
            (set-local-infile false))))))
 
 (defn- bound-schema-name

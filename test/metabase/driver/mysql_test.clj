@@ -439,7 +439,7 @@
   (testing "Connections that are `:ssl false` but with `useSSL` in the additional options should be treated as SSL (see #9629)"
     (is (=? {:useSSL  true
              :subname (str "//localhost:3306/my_db?" url-options
-                           "&useSSL=true&trustServerCertificate=true&allowLocalInfile=false")}
+                           "&useSSL=true&trustServerCertificate=true&permitRedirect=false&allowLocalInfile=false")}
             (sql-jdbc.conn/connection-details->spec :mysql
                                                     (assoc sample-connection-details
                                                            :ssl false
@@ -448,7 +448,7 @@
 (deftest ^:parallel connection-spec-test-4
   (testing "A program_name specified in additional-options is not overwritten by us"
     (let [conn-attrs "connectionAttributes=program_name:my_custom_value"]
-      (is (=? {:subname (str "//localhost:3306/my_db?" url-options "&" conn-attrs "&allowLocalInfile=false")
+      (is (=? {:subname (str "//localhost:3306/my_db?" url-options "&" conn-attrs "&permitRedirect=false&allowLocalInfile=false")
                :useSSL false
                ;; because program_name was in additional-options, we shouldn't use emit :connectionAttributes
                :connectionAttributes (symbol "nil #_\"key is not present.\"")}
@@ -483,6 +483,17 @@
       "useSSL=true&allowLocalInfile=true"
       ;; the driver lets a later duplicate win, so ours has to be appended after whatever the user wrote
       "allowLocalInfile=false&allowLocalInfile=true")))
+
+(deftest ^:parallel server-redirects-always-disabled-test
+  (testing "the server can't send a connection to another host, whatever the additional options say"
+    (are [additional-options] (false? (.permitRedirect
+                                       (spec->client-config
+                                        (sql-jdbc.conn/connection-details->spec
+                                         :mysql
+                                         (assoc sample-connection-details :additional-options additional-options)))))
+      nil
+      "permitRedirect=true"
+      "useSSL=true&permitRedirect=true")))
 
 (deftest ^:parallel validate-db-details-rejects-dangerous-additional-options-test
   (testing "MySQL inherits the shared SQL-JDBC denylist: socketFactory et al. are rejected"
