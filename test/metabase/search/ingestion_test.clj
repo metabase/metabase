@@ -495,19 +495,28 @@
                                  (for [[model id] items]
                                    [[model id] (t2/select-one [(search.index/active-table) :is_remote_synced :curated]
                                                               :model model :model_id (str id))])))
+                  ;; the subcollections' own documents
+                  locations (fn []
+                              (mapv #(t2/select-one-fn :collection_location (search.index/active-table)
+                                                       :model "collection" :model_id (str %))
+                                    [child-id grandchild-id]))
+                  below  (fn [prefix]
+                           [(str prefix parent-id "/") (str prefix parent-id "/" child-id "/")])
                   expect (fn [synced?]
                            (zipmap items (repeat {:is_remote_synced synced? :curated synced?})))]
               (testing "before the move, no item is synced or curated"
                 (is (= (expect false) (flags))))
               (testing "after the move in, every item is"
                 (move! parent-id synced-id)
-                (is (= (expect true) (flags))))
+                (is (= (expect true) (flags)))
+                (is (= (below (str "/" synced-id "/")) (locations))))
               ;; so that the move out starts from a right index, whatever the move in did
               (search/reindex! {:async? false :in-place? true})
               (is (= (expect true) (flags)))
               (testing "after the move out, no item is"
                 (move! parent-id nil)
-                (is (= (expect false) (flags)))))))))))
+                (is (= (expect false) (flags)))
+                (is (= (below "/") (locations)))))))))))
 
 (defn- queued-updates!
   "Run `f` with a fresh ingestion queue swapped in, and return the updates that end up on it."
