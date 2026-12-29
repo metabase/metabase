@@ -184,6 +184,7 @@
         (contains? seen card-id)   false
         :else
         (if-let [card-query (-> (lib.metadata/card query card-id) :dataset-query not-empty)]
+          ;; the Card's query may still be legacy MBQL
           (recur (lib.query/query query card-query) (conj seen card-id))
           true)))))
 

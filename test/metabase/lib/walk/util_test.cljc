@@ -547,3 +547,17 @@
                      {:id id, :name (str "Card " id), :database-id (meta/id), :dataset-query (sourcing source-id)})
           mp       (lib.tu/mock-metadata-provider meta/metadata-provider {:cards [(card 1 2) (card 2 1)]})]
       (is (false? (lib/any-explicit-join-recursive? (lib/query mp (sourcing 1))))))))
+
+(deftest ^:parallel any-explicit-join-recursive-legacy-card-test
+  (testing "a join in a card whose query is still legacy MBQL counts"
+    (let [legacy (lib.tu.macros/mbql-query venues
+                   {:joins [{:source-table $$categories
+                             :alias        "C"
+                             :condition    [:= $category-id &C.categories.id]}]})
+          mp     (lib.tu/mock-metadata-provider
+                  meta/metadata-provider
+                  {:cards [{:id 1, :name "Legacy", :database-id (meta/id), :dataset-query legacy}]})]
+      (is (true? (lib/any-explicit-join-recursive?
+                  (lib/query mp {:lib/type :mbql/query
+                                 :database (meta/id)
+                                 :stages   [{:lib/type :mbql.stage/mbql, :source-card 1}]})))))))

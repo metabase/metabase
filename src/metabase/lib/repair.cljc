@@ -18,9 +18,9 @@
 (defn- sole-aggregation-uuid
   "The `:lib/uuid` of the only aggregation of `stage`, or nil when it has none or several."
   [stage]
-  (let [uuids (into #{} (map (comp :lib/uuid second)) (:aggregation stage))]
-    (when (= 1 (count uuids))
-      (first uuids))))
+  (let [[[_tag opts] & others] (:aggregation stage)]
+    (when-not others
+      (:lib/uuid opts))))
 
 (defn- repoint-refs
   "Repoint the refs in `stage` itself, leaving its joins alone."
