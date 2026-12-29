@@ -8,6 +8,10 @@ nav: false
 
 ## Metabase 0.67.0
 
+- `metabase.driver.sql-jdbc.execute/execute-update!` `[driver stmt sql]` -- new multimethod that executes a write and
+  returns the number of rows it affected. The `:sql-jdbc` default calls `.executeUpdate`, so most drivers need no
+  change. Override it if your JDBC driver throws for a write that returns rows, and you want such writes to run.
+
 - `metabase.driver/current-user-table-privileges`: data tests now read a database's default-login privileges only for
   action tests. A method that takes no options, which gets an arity error, now gets only the action tests on its
   databases refused.

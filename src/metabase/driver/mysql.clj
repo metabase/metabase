@@ -982,20 +982,16 @@
   (fn read-long-text-thunk []
     (.getString rs i)))
 
-(defn- execute-allowing-rows!
-  "Execute `stmt` and return the number of rows it affected, or 0 if it returned rows, as a `CALL` can."
-  [^Statement stmt ^String sql]
+;; The MariaDB client's `.executeUpdate` throws when the statement returns rows, as a `CALL` can, and by then its writes
+;; are done.
+(defmethod sql-jdbc.execute/execute-update! :mysql
+  [_driver ^Statement stmt ^String sql]
   (let [returned-rows? (if (instance? PreparedStatement stmt)
                          (.execute ^PreparedStatement stmt)
                          (.execute stmt sql))]
     (if returned-rows?
       0
       (max 0 (.getUpdateCount stmt)))))
-
-(defmethod driver/execute-write-query! :mysql
-  [driver query]
-  ;; The MariaDB client's `.executeUpdate` throws when the statement returns rows, and by then its writes are committed.
-  (sql-jdbc.execute/execute-write-query-with! driver query execute-allowing-rows!))
 
 ;; Mysql 8.1+ returns results of YEAR(..) function having a YEAR type. In Mysql 8.0.33, return value of that function
 ;; has an integral type. Let's make the returned values consistent over mysql versions.
