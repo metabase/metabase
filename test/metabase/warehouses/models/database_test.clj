@@ -996,6 +996,53 @@
     (mt/with-premium-features #{}
       (is (nil? (warehouses.serialization/assert-sqlite-not-hosted! {:engine :sqlite :name "x"}))))))
 
+(deftest import-keeps-local-connection-and-schedules-test
+  (testing "serialization import updates a Database without touching how this instance connects to it or when it syncs"
+    (let [local {:details                     {:host "local.example.com" :port 5432 :dbname "local" :user "local"
+                                               :password "local-password" :let-user-control-scheduling true}
+                 :write_data_details          {:user "local-writer" :password "writer-password"}
+                 :admin_details               {:user "local-admin" :password "admin-password"}
+                 :metadata_sync_schedule      "0 17 3 * * ? *"
+                 :cache_field_values_schedule "0 0 4 * * ? *"}]
+      (mt/with-temp [:model/Database {db-id :id :as database} (merge {:engine      :postgres
+                                                                      :name        "import-keeps-local"
+                                                                      :description "Before"}
+                                                                     local)]
+        (let [entity (first (serialization/export-batch :model/Database [database]))]
+          (testing "an export holds none of them"
+            (is (= {} (select-keys entity (keys local)))))
+          (serialization/load :model/Database [(assoc entity :description "After")])
+          (is (= (assoc local :description "After")
+                 (into {} (t2/select-one (into [:model/Database :description] (keys local)) :id db-id)))))))))
+
+(deftest import-drops-low-level-connection-details-test
+  (testing "serialization import drops the connection details that bypass the driver, like :connection-uri"
+    (mt/with-model-cleanup [:model/Database]
+      (mt/with-temp [:model/Database existing {:engine :postgres :name "import-low-level-update"}]
+        (let [details      {:host "db.example.com" :port 5432 :dbname "app"}
+              low-level    {:connection-uri "jdbc:postgresql://other.example.com/app"
+                            :subname        "//other.example.com/app"
+                            :subprotocol    "postgresql"
+                            :classname      "org.postgresql.Driver"}
+              details-keys [:details :write_data_details :admin_details]
+              entity       (merge (first (serialization/export-batch :model/Database [existing]))
+                                  (zipmap details-keys (repeat (merge details low-level))))]
+          (doseq [[message db-name] {"creating a Database" "import-low-level-create"
+                                     "updating a Database" "import-low-level-update"}]
+            (testing message
+              (serialization/load :model/Database [(assoc entity :name db-name)])
+              (is (= (zipmap details-keys (repeat details))
+                     (into {} (t2/select-one (into [:model/Database] details-keys) :name db-name)))))))))))
+
+(deftest import-marks-new-database-as-synced-test
+  (testing "a Database that serialization import creates is not left looking like its first sync is still running"
+    (mt/with-model-cleanup [:model/Database]
+      (mt/with-temp [:model/Database template {:engine :postgres :name "import-synced-template"
+                                               :initial_sync_status "incomplete"}]
+        (let [entity (first (serialization/export-batch :model/Database [template]))]
+          (serialization/load :model/Database [(assoc entity :name "import-synced")])
+          (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :name "import-synced"))))))))
+
 (deftest create-database-with-null-details-test
   (testing "Details should get a default value of {} if unspecified"
     (mt/with-model-cleanup [:model/Database]
