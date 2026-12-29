@@ -421,6 +421,35 @@
                           {:lost (in-index? (search.index/active-table) "table" lost-table)
                            :kept (in-index? (search.index/active-table) "table" kept-table)}))))))))))))
 
+;; Main's documents of the worktree's own tables are left out of its searches, so the table would show nowhere.
+(deftest ^:synchronized reconcile-keeps-a-table-that-becomes-the-worktrees-own-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {restored-table :id} {:db_id (mt/id) :name "worktree_restored_during_reconcile"}
+                     :model/Table {other-table :id}    {:db_id (mt/id) :name "worktree_never_own"}]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (let [existing-doc-ids (mt/original-fn #'search.ingestion/existing-doc-ids)
+                 restored?        (atom false)
+                 indexed          (fn []
+                                    {:restored (in-index? (search.index/active-table) "table" restored-table)
+                                     :other    (in-index? (search.index/active-table) "table" other-table)})]
+             (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids
+                                         (fn [search-model ids]
+                                           (u/prog1 (existing-doc-ids search-model ids)
+                                             ;; Another node adds a settings row, and indexes the table, once the
+                                             ;; reconcile has found that the table is not the worktree's own.
+                                             (when (compare-and-set! restored? false true)
+                                               (is (= #{} <>))
+                                               (t2/insert! :model/TableUserSettings
+                                                           {:table_id restored-table :display_name "Restored"})
+                                               (written! :model/Table restored-table)
+                                               (is (= {:restored true, :other false} (indexed))))))]
+               (search.ingestion/bulk-ingest! [(search.ingestion/reconcile "table" [restored-table other-table])]))
+             (is (true? @restored?))
+             (is (= {:restored true, :other false} (indexed))))))))))
+
 (deftest ^:synchronized main-database-delete-reaches-worktrees-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
