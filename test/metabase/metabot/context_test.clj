@@ -707,6 +707,55 @@
          (is (= [["dbo" "orders"]] (text-tables-for-driver! :sqlserver query)))
          (is (< (u/since-ms timer) 5000)))))))
 
+(deftest lookup-backslash-escapes-test
+  (do-with-tables!
+   :postgres [{:schema "ds" :name "orders"}
+              {:schema "ds" :name "refunds"}]
+   (fn [mp]
+     ;; `:databricks` and `:sparksql` are children of `:hive-like`.
+     (doseq [driver            [:mysql :bigquery-cloud-sdk :clickhouse :snowflake :hive-like :redshift]
+             [description sql] {"an escaped quote does not end the text value"
+                                "SELECT 'it\\'s', COUNT(* FROM ds.orders WHERE s = 'paid'"
+                                "a table in the text value does not count"
+                                "SELECT 'it\\'s FROM ds.refunds', COUNT(* FROM ds.orders"
+                                "an escaped backslash does not escape the quote after it"
+                                "SELECT 'C:\\\\', COUNT(* FROM ds.orders WHERE s = 'paid'"
+                                "two quotes are still one quote"
+                                "SELECT 'it''s', COUNT(* FROM ds.orders WHERE s = 'paid'"}]
+       (testing (str driver ": " description)
+         (is (= [["ds" "orders"]]
+                (text-tables-for-driver! driver (lib/native-query mp sql))))))
+     ;; `:motherduck` is a child of `:postgres`.
+     (testing "a backslash is a usual character in Postgres"
+       (is (= [["ds" "orders"]]
+              (text-tables-for-driver!
+               :postgres
+               (lib/native-query mp "SELECT 'C:\\', COUNT(* FROM ds.orders WHERE s = 'paid'"))))))))
+
+(deftest lookup-backslash-escapes-with-the-parser-test
+  (testing "the parser throws for this SQL, so the look-up runs"
+    (doseq [[engine sql] {:mysql    "SELECT 'it\\'s', COUNT(* FROM orders WHERE s = 'paid'"
+                          :postgres "SELECT 'C:\\', COUNT(* FROM orders WHERE s = 'paid'"}]
+      (testing (name engine)
+        (do-with-tables!
+         engine [{:schema nil :name "orders"}]
+         (fn [mp]
+           (is (= [[nil "orders"]] (sql-tables mp sql)))))))))
+
+(deftest lookup-survives-many-backslashes-test
+  (do-with-tables!
+   :postgres [{:schema "public" :name "orders"}]
+   (fn [mp]
+     (doseq [[description sql] {"in a text value"         "SELECT COUNT(* FROM orders WHERE s = '%s'"
+                                "in an open text value"   "SELECT COUNT(* FROM orders WHERE s = '%s"
+                                "outside of a text value" "SELECT COUNT(* FROM orders WHERE s = %s"}
+             text              ["\\'" "\\\\" "\\x" "\\"]
+             :let [query (tagged-query-with-text mp (format sql (str/join (repeat 50000 text))))
+                   timer (u/start-timer)]]
+       (testing (str "50,000 times " (pr-str text) " " description)
+         (is (= [["public" "orders"]] (text-tables-for-driver! :mysql query)))
+         (is (< (u/since-ms timer) 5000)))))))
+
 (deftest lookup-splits-only-backticks-at-inner-dots-test
   (do-with-tables!
    :postgres [{:schema "DS" :name "ORDERS"}]

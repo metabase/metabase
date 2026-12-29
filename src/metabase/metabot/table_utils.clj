@@ -218,6 +218,37 @@
     (str "(?:" bracket-name-pattern "|" sql-name-pattern ")")
     sql-name-pattern))
 
+(defn- backslash-escapes?
+  "Whether a backslash in a text value is an escape in the SQL of `driver` by default: `'it\\'s'` is one text value."
+  [driver]
+  (boolean
+   (some #(isa? driver/hierarchy driver %)
+         [;; https://dev.mysql.com/doc/refman/8.4/en/string-literals.html
+          :mysql
+          ;; https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/lexical#escape_sequences
+          :bigquery-cloud-sdk
+          ;; https://clickhouse.com/docs/sql-reference/syntax#string
+          :clickhouse
+          ;; https://docs.snowflake.com/en/sql-reference/data-types-text#escape-sequences-in-single-quoted-string-constants
+          :snowflake
+          ;; The parent of Databricks and Spark SQL.
+          ;; https://docs.databricks.com/aws/en/sql/language-manual/data-types/string-type#literals
+          ;; https://spark.apache.org/docs/latest/sql-ref-literals.html#string-literal
+          :hive-like
+          ;; Not as its parent Postgres: a text value needs `\\` for one backslash.
+          ;; https://docs.aws.amazon.com/redshift/latest/dg/pattern-matching-conditions-posix.html
+          :redshift])))
+
+(defn- text-value-pattern
+  "The pattern for one text value, such as `'paid'`, in the SQL of `driver`."
+  [driver]
+  (if (backslash-escapes? driver)
+    ;; The last part, `\\.`, is for an escape outside of a text value. Without it, after a quote that is not closed, each
+    ;; `\'` starts a new search to the end of the SQL. 50,000 of them take more than 10 seconds.
+    "'(?:''|\\\\.|[^'\\\\]++)*+'|\\\\."
+    ;; https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS
+    "'(?:''|[^']++)*+'"))
+
 (defn- sql-token-regex
   "Matches one token of a SQL text for `driver`. Group 1 is a comment. Group 2 is a name, with its dots:
   `schema.table`."
@@ -227,7 +258,7 @@
   ;; `{{ #` is one token, so the `#` of a template tag that is not closed does not start a comment.
   [driver]
   (re-pattern (str "(?s)(" (line-comment-start driver) "[^\r\n]*+|/\\*.*?(?:\\*/|\\z))"
-                   "|'(?:''|[^']++)*+'"
+                   "|" (text-value-pattern driver)
                    "|\\{\\{[^{}]*+\\}\\}"
                    "|\\{\\{\\s*+#"
                    "|(" (name-pattern driver) "(?:\\s*+\\.\\s*+" (name-pattern driver) ")*+)"
