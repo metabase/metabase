@@ -942,6 +942,11 @@
       ;; A duplicate here means another writer won. Let init! reread after rollback.
       (create-setting! setting-name new-value))))
 
+(defn- update-existing-setting! [setting-name new-value]
+  ;; Toucan can skip an unchanged row. Only treat a zero count as success if the value is actually there.
+  (or (pos? (update-setting! setting-name new-value))
+      (= new-value (settings.db/setting-value setting-name))))
+
 (defn- set-new-setting!
   "Insert a new row for a Setting. Used internally by [[set-value-of-type!]] for `:string` below; do not use directly."
   [setting-name new-value]
@@ -953,7 +958,7 @@
          (log/warnf "Error inserting a new Setting: %s. Assuming Setting already exists in DB and updating existing value."
                     (ex-message e))
          (when-not (and (settings.db/setting-exists? setting-name)
-                        (pos? (update-setting! setting-name new-value)))
+                        (update-existing-setting! setting-name new-value))
            (throw e)))))
 
 (defn obfuscated-value?
@@ -1004,7 +1009,7 @@
       (do
         ;; Another transaction can delete a row after the first write loaded the transaction view.
         (when-not (and (contains? values setting-name)
-                       (pos? (update-setting! setting-name new-value)))
+                       (update-existing-setting! setting-name new-value))
           (set-new-setting! setting-name new-value))
         {setting-name new-value}))))
 
