@@ -5,6 +5,7 @@ import { t } from "ttag";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import * as Lib from "metabase-lib";
 
+import { trackExpressionRenamed } from "../../../components/expressions/FormulaDraftEditor/analytics";
 import type { NotebookStepProps } from "../../types";
 import {
   ClauseStepDndContext,
@@ -97,17 +98,22 @@ export const ExpressionStep = ({
   const getRename = (index: number, name: string): PillRename => ({
     name,
     onStart: stepEditor.startRename,
-    onRename: (name) =>
+    onRename: (name) => {
+      trackExpressionRenamed("notebook_custom_column", "existing");
       updateFormula(
         renameExpression(query, stageIndex, expressions[index], name),
         index,
-      ),
+      );
+    },
   });
 
   const getDraftRename = (session: number): PillRename => ({
     name: customName ?? draftName ?? "",
     onStart: () => !isDiscardPending,
-    onRename: (name) => setDraftCustomName({ session, name }),
+    onRename: (name) => {
+      trackExpressionRenamed("notebook_custom_column", "new");
+      setDraftCustomName({ session, name });
+    },
   });
 
   return (

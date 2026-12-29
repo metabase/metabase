@@ -4,7 +4,7 @@ import { t } from "ttag";
 
 import { Flex, Icon, Tooltip, UnstyledButton } from "metabase/ui";
 
-import type { EditorMode } from "../use-ask-ai";
+import type { CustomExpressionMode } from "../analytics";
 
 import S from "./ModeSwitch.module.css";
 import AiSparkleIcon from "./ai-sparkle.svg?component";
@@ -19,14 +19,18 @@ const ARROW_KEY_STEPS: Record<string, number | undefined> = {
 };
 
 type ModeSwitchProps = {
-  mode: EditorMode;
+  mode: CustomExpressionMode;
   disabled: boolean;
-  onChange: (mode: EditorMode) => void;
+  onChange: (mode: CustomExpressionMode) => void;
 };
 
 /** Ask AI uses the single sparkle of the design, because the shared `sparkles` icon has two. */
 export function ModeSwitch({ mode, disabled, onChange }: ModeSwitchProps) {
-  const options: { value: EditorMode; label: string; icon: ReactNode }[] = [
+  const options: {
+    value: CustomExpressionMode;
+    label: string;
+    icon: ReactNode;
+  }[] = [
     {
       value: "ai",
       label: t`Ask AI`,

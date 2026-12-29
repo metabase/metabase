@@ -7,6 +7,7 @@ import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
 import * as Lib from "metabase-lib";
 
+import { trackExpressionRenamed } from "../../../components/expressions/FormulaDraftEditor/analytics";
 import type { NotebookStepProps } from "../../types";
 import { ClauseStep, InlineClauseItem, type PillRename } from "../ClauseStep";
 import {
@@ -100,7 +101,8 @@ export function AggregateStep({
   ): PillRename => ({
     name: Lib.displayInfo(query, stageIndex, aggregation).displayName,
     onStart: stepEditor.startRename,
-    onRename: (name) =>
+    onRename: (name) => {
+      trackExpressionRenamed("notebook_summary", "existing");
       updateFormula(
         Lib.replaceClause(
           query,
@@ -109,7 +111,8 @@ export function AggregateStep({
           Lib.withExpressionName(aggregation, name),
         ),
         index,
-      ),
+      );
+    },
   });
 
   const getInlineItem = (aggregation: Lib.AggregationClause, index: number) =>
@@ -126,7 +129,10 @@ export function AggregateStep({
   const getDraftRename = (session: number): PillRename => ({
     name: editorDraftName ?? t`New summary`,
     onStart: () => true,
-    onRename: (name) => setDraftName({ session, name }),
+    onRename: (name) => {
+      trackExpressionRenamed("notebook_summary", "new");
+      setDraftName({ session, name });
+    },
   });
 
   const renderAggregationName = (aggregation: Lib.AggregationClause) =>

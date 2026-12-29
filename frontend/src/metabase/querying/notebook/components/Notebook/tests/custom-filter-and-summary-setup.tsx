@@ -133,15 +133,18 @@ export function getClauseNames(query: Lib.Query) {
   };
 }
 
-/** Answers requests to AI only when the test calls `answer`. */
+/** Answers requests to AI only when the test calls `answer`, or when the request is aborted. */
 function createAiGenerator() {
   const requests: AiFormulaRequest[] = [];
   const respond: ((result: AiFormulaResult) => void)[] = [];
   const generator: AiFormulaGenerator = {
     access: "available",
-    generate: (request) => {
+    generate: (request, signal) => {
       requests.push(request);
       const response = defer<AiFormulaResult>();
+      signal.addEventListener("abort", () =>
+        response.resolve({ status: "cancelled" }),
+      );
       respond.push(response.resolve);
       return response.promise;
     },
@@ -154,10 +157,12 @@ function createAiGenerator() {
 
 export function setup({
   hasAi = false,
+  hasSidePanel = false,
   query = createQuery(),
   FilterBarStep,
 }: {
   hasAi?: boolean;
+  hasSidePanel?: boolean;
   query?: Lib.Query;
   FilterBarStep?: ComponentProps<typeof Notebook>["FilterBarStep"];
 } = {}) {
@@ -175,21 +180,26 @@ export function setup({
       new Question(createMockCard(), SAMPLE_METADATA).setQuery(query),
     );
     setHostQuestion = setQuestion;
+    const [sidePanel, setSidePanel] = useState<HTMLDivElement | null>(null);
     return (
-      <Notebook
-        FilterBarStep={FilterBarStep}
-        question={question}
-        reportTimezone="UTC"
-        isDirty={false}
-        isRunnable={false}
-        isResultDirty={false}
-        hasVisualizeButton={false}
-        runQuestionQuery={async () => undefined}
-        updateQuestion={async (question) => {
-          onUpdateQuestion(question);
-          setQuestion(question);
-        }}
-      />
+      <>
+        <Notebook
+          FilterBarStep={FilterBarStep}
+          sidePanelContainer={sidePanel}
+          question={question}
+          reportTimezone="UTC"
+          isDirty={false}
+          isRunnable={false}
+          isResultDirty={false}
+          hasVisualizeButton={false}
+          runQuestionQuery={async () => undefined}
+          updateQuestion={async (question) => {
+            onUpdateQuestion(question);
+            setQuestion(question);
+          }}
+        />
+        {hasSidePanel && <div ref={setSidePanel} />}
+      </>
     );
   }
 

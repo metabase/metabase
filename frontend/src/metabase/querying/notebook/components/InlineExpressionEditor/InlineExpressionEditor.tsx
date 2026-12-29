@@ -6,6 +6,10 @@ import {
   FormulaDraftEditor,
   useFormulaDraft,
 } from "metabase/querying/components/expressions/FormulaDraftEditor";
+import {
+  getNotebookLocation,
+  trackChangesDiscarded,
+} from "metabase/querying/components/expressions/FormulaDraftEditor/analytics";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepDraftPreview } from "../../types";
@@ -58,6 +62,7 @@ export function InlineExpressionEditor({
     closeEditor,
     runAfterDiscard,
     setIsDirty,
+    registerDiscardListener,
     sidePanelContainer,
   } = useNotebookEditor();
   const databaseId = Lib.databaseID(query);
@@ -73,7 +78,9 @@ export function InlineExpressionEditor({
     [draftPreview, previewClauseType],
   );
 
+  const location = getNotebookLocation(expressionMode);
   const draft = useFormulaDraft({
+    location,
     query,
     stageIndex,
     expressionMode,
@@ -106,6 +113,14 @@ export function InlineExpressionEditor({
   const hasUnappliedName = customName !== undefined;
   const isDirty = draft.isDirty || hasUnappliedName || hasPendingPrompt;
   useEffect(() => setIsDirty(isDirty), [isDirty, setIsDirty]);
+  const { isNewClause } = draft;
+  useEffect(
+    () =>
+      registerDiscardListener(() =>
+        trackChangesDiscarded(location, isNewClause),
+      ),
+    [registerDiscardListener, location, isNewClause],
+  );
   useEffect(() => {
     onDraftNameChange?.(draft.draftName);
     return () => onDraftNameChange?.(undefined);

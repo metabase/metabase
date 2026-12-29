@@ -53,6 +53,7 @@ export function NotebookEditorProvider({
   // event handlers read the latest value before React renders again
   const isDirtyRef = useRef(false);
   const sessionRef = useRef(0);
+  const discardListenerRef = useRef<(() => void) | null>(null);
 
   const setIsDirty = useCallback((isDirty: boolean) => {
     isDirtyRef.current = isDirty;
@@ -63,6 +64,20 @@ export function NotebookEditorProvider({
     setIsDirty(false);
     setActiveEditor(null);
   }, [setIsDirty]);
+
+  const registerDiscardListener = useCallback((listener: () => void) => {
+    discardListenerRef.current = listener;
+    return () => {
+      discardListenerRef.current = null;
+    };
+  }, []);
+
+  const discardEditor = useCallback(() => {
+    if (isDirtyRef.current) {
+      discardListenerRef.current?.();
+    }
+    closeEditor();
+  }, [closeEditor]);
 
   const runAfterDiscard = useCallback((action: () => void) => {
     if (isDirtyRef.current) {
@@ -100,7 +115,7 @@ export function NotebookEditorProvider({
   const handleDiscard = () => {
     const action = pendingAction;
     setPendingAction(null);
-    closeEditor();
+    discardEditor();
     action?.();
   };
 
@@ -109,12 +124,12 @@ export function NotebookEditorProvider({
     () =>
       unappliedDraftHost?.register({
         hasChanges: () => isDirtyRef.current,
-        discard: closeEditor,
+        discard: discardEditor,
         keepEditing: focusActiveEditor,
         cancelPendingAction: () => setPendingAction(null),
         runAfterDiscard,
       }),
-    [unappliedDraftHost, closeEditor, focusActiveEditor, runAfterDiscard],
+    [unappliedDraftHost, discardEditor, focusActiveEditor, runAfterDiscard],
   );
   useBeforeUnload(
     unappliedDraftHost !== null && isDirty && activeEditor !== null,
@@ -137,6 +152,7 @@ export function NotebookEditorProvider({
       openEditor,
       closeEditor,
       setIsDirty,
+      registerDiscardListener,
       runAfterDiscard,
       sidePanelContainer,
     }),
@@ -148,6 +164,7 @@ export function NotebookEditorProvider({
       openEditor,
       closeEditor,
       setIsDirty,
+      registerDiscardListener,
       runAfterDiscard,
       sidePanelContainer,
     ],

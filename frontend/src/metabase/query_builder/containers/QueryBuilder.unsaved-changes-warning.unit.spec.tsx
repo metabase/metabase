@@ -17,6 +17,7 @@ import {
   within,
 } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
+import * as Analytics from "metabase/analytics";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import { setPendingMetabotCard } from "metabase/redux/query-builder";
 import * as Urls from "metabase/urls";
@@ -1015,6 +1016,30 @@ describe("QueryBuilder - unsaved changes warning", () => {
 
       await leaveAndAnswer(router, "Discard changes");
       await waitFor(() => expect(router.location.pathname).toBe("/redirect"));
+    });
+
+    it("tracks discarded formula changes once when the user confirms leaving the page", async () => {
+      const trackSimpleEvent = jest
+        .spyOn(Analytics, "trackSimpleEvent")
+        .mockClear();
+      const { router } = await setupNewQuestionNotebook();
+      await typeNewColumnFormula("'wow'");
+      const discardedEvent = {
+        event: "custom_expression_changes_discarded",
+        triggered_from: "notebook_custom_column",
+        event_detail: "new",
+      };
+
+      await leaveAndAnswer(router, "Cancel");
+      expect(trackSimpleEvent).not.toHaveBeenCalledWith(discardedEvent);
+
+      await leaveAndAnswer(router, "Discard changes");
+      await waitFor(() => expect(router.location.pathname).toBe("/redirect"));
+      expect(
+        trackSimpleEvent.mock.calls.filter(
+          ([{ event }]) => event === discardedEvent.event,
+        ),
+      ).toEqual([[discardedEvent]]);
     });
 
     it("replaces the editor dialog with one leave dialog when a navigation happens while the editor asks", async () => {

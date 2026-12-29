@@ -9,11 +9,14 @@ import { CloseModal, useCloseModal } from "../Editor/CloseModal";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
 import { FormulaPopoverLayout } from "./FormulaPopoverLayout";
+import { trackChangesDiscarded } from "./analytics";
 import {
   type FormulaDraft,
   getUnchangedQuery,
   useFormulaDraft,
 } from "./use-formula-draft";
+
+const LOCATION = "question_header_filter";
 
 type FormulaDraftOptions = Parameters<typeof useFormulaDraft>[0];
 
@@ -58,6 +61,7 @@ export function FormulaDraftPopover({
   );
 
   const draft = useFormulaDraft({
+    location: LOCATION,
     query,
     stageIndex,
     expressionMode,
@@ -104,6 +108,15 @@ export function FormulaDraftPopover({
     );
   };
 
+  const handleDiscard = () => {
+    trackChangesDiscarded(LOCATION, draft.isNewClause);
+    if (isBackExit) {
+      onBack();
+    } else {
+      onClose();
+    }
+  };
+
   // Back sits outside the editor, so this handles the Escape that nothing else consumed
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const isUnhandledEscape =
@@ -143,7 +156,7 @@ export function FormulaDraftPopover({
       {showModal && (
         <CloseModal
           onKeepEditing={handleKeepEditing}
-          onDiscardChanges={isBackExit ? onBack : onClose}
+          onDiscardChanges={handleDiscard}
         />
       )}
     </>

@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { useMount } from "react-use";
 import { t } from "ttag";
 
 import {
@@ -41,6 +42,7 @@ import S from "./FormulaDraftEditor.module.css";
 import { ModeSwitch } from "./ModeSwitch";
 import { SqlConversionHint } from "./SqlConversionHint";
 import { StopGenerationButton } from "./StopGenerationButton";
+import { trackEditorOpened } from "./analytics";
 import {
   type ErrorRange,
   setErrorRange,
@@ -97,8 +99,11 @@ export function FormulaDraftEditor({
   onUnhandledEscape,
   setHasPendingPrompt,
 }: FormulaDraftEditorProps) {
+  const { location, isNewClause } = draft;
+  useMount(() => trackEditorOpened(location, isNewClause));
+
   const editorRef = useRef<CodeMirrorRef>(null);
-  const expressionList = useExpressionList(editorRef);
+  const expressionList = useExpressionList(editorRef, location);
   const hasExpressionList =
     expressionListContainer !== null && database !== undefined;
   const insertInitialClause = useInitialClause({ initialExpressionClause });
@@ -132,6 +137,7 @@ export function FormulaDraftEditor({
   const isBlankNewClause =
     askAi?.isNewClause === true && initialExpressionClause === undefined;
   const ai = useAskAi({
+    location,
     generation: askAi?.generation,
     isNewClause: isBlankNewClause,
     source: draft.source,
@@ -233,7 +239,9 @@ export function FormulaDraftEditor({
     database,
     hasLinter: false,
     hasCodeAssistance: true,
-    openExpressionList: hasExpressionList ? expressionList.open : undefined,
+    openExpressionList: hasExpressionList
+      ? expressionList.openFromAutocomplete
+      : undefined,
     getColumnValues: expressionMode === "filter" ? getColumnValues : undefined,
     extensions: [
       customTooltip,
@@ -337,9 +345,7 @@ export function FormulaDraftEditor({
             <ModeSwitch
               mode={ai.mode}
               disabled={ai.isGenerating}
-              onChange={(mode) =>
-                mode === "ai" ? ai.enterAi() : ai.enterCode()
-              }
+              onChange={ai.switchMode}
             />
           </Flex>
         )}
@@ -351,7 +357,7 @@ export function FormulaDraftEditor({
             isGenerating={ai.isGenerating}
             onPromptChange={ai.changePrompt}
             onSubmit={handleSubmitShortcut}
-            onEnterCode={ai.enterCode}
+            onEnterCode={() => ai.switchMode("code")}
             onRemoveAttachment={ai.removeAttachment}
           />
         )}

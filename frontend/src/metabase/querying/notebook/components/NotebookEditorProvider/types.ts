@@ -31,6 +31,8 @@ export type NotebookEditorContextValue = {
   ) => void;
   closeEditor: () => void;
   setIsDirty: (isDirty: boolean) => void;
+  /** Returns the function that unregisters the listener. */
+  registerDiscardListener: (listener: () => void) => () => void;
   /** Runs `action` at once, or after the user discards the changed draft. */
   runAfterDiscard: (action: () => void) => void;
   sidePanelContainer: HTMLElement | null;

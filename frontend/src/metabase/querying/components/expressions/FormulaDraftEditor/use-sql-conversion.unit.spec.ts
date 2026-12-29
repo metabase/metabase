@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 
+import * as Analytics from "metabase/analytics";
 import {
   DiagnosticError,
   diagnoseAndCompile,
@@ -75,6 +76,7 @@ function setup({ source = JOIN_CASE } = {}) {
       const availableColumns = Lib.expressionableColumns(query, 0);
       return useSqlConversion({
         draft: {
+          location: "notebook_custom_column",
           source,
           error: RUN_ERROR,
           compile: (source: string) =>
@@ -154,6 +156,38 @@ describe("useSqlConversion", () => {
     });
 
     expect(onSourceChange).not.toHaveBeenCalled();
+  });
+
+  it("converts and tracks once when the user clicks twice before the formatting ends", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const { result, converted, formatting, onSourceChange } = setup({
+      source: "discount IS NULL",
+    });
+
+    await act(async () => {
+      const conversions = [result.current.convert(), result.current.convert()];
+      formatting.resolve(converted);
+      await Promise.all(conversions);
+    });
+
+    expect(onSourceChange).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent.mock.calls).toEqual([
+      [
+        {
+          event: "custom_expression_sql_conversion_offered",
+          triggered_from: "notebook_custom_column",
+        },
+      ],
+      [
+        {
+          event: "custom_expression_sql_conversion_completed",
+          triggered_from: "notebook_custom_column",
+          result: "converted",
+        },
+      ],
+    ]);
   });
 
   it("drops a review when the draft changes, and doesn't show it again for the same text", async () => {
