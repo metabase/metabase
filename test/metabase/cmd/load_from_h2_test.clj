@@ -98,7 +98,9 @@
                                 (some-> (re-find #"^v(\d+)\." (.getId cs)) second parse-long))
                               change-sets)]
         (if (seq majors)
-          (apply max majors)
+          ;; Snapshots and `split-legacy-majors-into-deployments!` record the version-less changesets under the first
+          ;; major after the legacy ones. Running as an older version would look like a downgrade.
+          (inc (apply max majors))
           (throw (ex-info "no versioned changesets found" {})))))))
 
 (def ^:private current-major-version
