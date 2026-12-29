@@ -1107,6 +1107,15 @@
             (is (= (when keep? {setting-name local})
                    (t2/select-one-fn :settings :model/Database :id db-id)))))))))
 
+(deftest import-keeps-settings-of-the-database-it-updates-test
+  (testing "import updates the oldest Database with a name, and keeps that one's workspace schema"
+    (mt/with-temp [:model/Database older {:engine :postgres :name "import-same-name" :settings {:database-workspace-schema "older"}}
+                   :model/Database newer {:engine :postgres :name "import-same-name" :settings {:database-workspace-schema "newer"}}]
+      (serialization/load :model/Database [(exported-database older)])
+      (is (= ["older" "newer"]
+             (for [{:keys [id]} [older newer]]
+               (:database-workspace-schema (t2/select-one-fn :settings :model/Database :id id))))))))
+
 (deftest create-database-with-null-details-test
   (testing "Details should get a default value of {} if unspecified"
     (mt/with-model-cleanup [:model/Database]
