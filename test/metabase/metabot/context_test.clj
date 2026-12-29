@@ -949,6 +949,35 @@
      (testing "a table that the user cannot see does not give the table of another schema"
        (is (= [] (sql-tables mp "SELECT COUNT(* FROM secret.orders")))))))
 
+(deftest lookup-table-limit-gives-each-name-a-place-test
+  (let [tables  (fn [table-name schemas] (for [schema schemas] {:schema schema :name table-name}))
+        tenants (map #(str "tenant_" %) (range 12))
+        orders  (fn [n] (for [schema (take n tenants)] [schema "orders"]))]
+    (do-with-tables!
+     :postgres (concat [{:schema "hidden" :name "orders" :data_layer :hidden}
+                        {:schema "hidden" :name "products" :data_layer :hidden}]
+                       (tables "orders" tenants)
+                       (tables "products" ["shop"])
+                       (tables "items" ["x" "y" "z"]))
+     (fn [mp]
+       (testing "a name in more schemas than the limit leaves a place for the next name"
+         (is (= (concat (orders 9) [["shop" "products"]])
+                (sql-tables mp "SELECT COUNT(* FROM orders JOIN products"))))
+       (testing "the names share the limit, and the tables stay in the order of the SQL"
+         (is (= (concat (orders 6) [["shop" "products"] ["x" "items"] ["y" "items"] ["z" "items"]])
+                (sql-tables mp "SELECT COUNT(* FROM orders JOIN products JOIN items"))))
+       (testing "a name that the SQL gives with many schemas also leaves a place"
+         (is (= (concat (orders 9) [["shop" "products"]])
+                (sql-tables mp (str "SELECT COUNT(* FROM "
+                                    (str/join " JOIN " (map #(str % ".orders") tenants))
+                                    " JOIN shop.products")))))
+       (testing "the look-up without schemas also leaves a place for each name"
+         (is (= (concat (orders 9) [["shop" "products"]])
+                (sql-tables mp "SELECT COUNT(* FROM other.orders JOIN other.products"))))
+       (testing "one name alone fills the limit"
+         (is (= (orders 10)
+                (sql-tables mp "SELECT COUNT(* FROM orders"))))))))
+
 (deftest lookup-candidate-limit-test
   (do-with-tables!
    :postgres [{:schema "public" :name "orders"}

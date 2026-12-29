@@ -3,6 +3,7 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -358,6 +359,20 @@
     (or (not-empty (matching-ids table-reference))
         (matching-ids table-reference-without-schema))))
 
+(defn- limit-named-tables
+  "At most [[max-named-tables]] of `tables`, in the same order.
+
+  Takes one table per name in turn, so that a name in many schemas does not use up the limit. With a limit of 3:
+
+    a.orders, b.orders, c.orders, a.products   ->   a.orders, b.orders, a.products"
+  [tables]
+  (let [table-name   (comp u/lower-case-en :name)
+        name->tables (group-by table-name tables)
+        ;; A map does not keep the order of its keys, so take the names from `tables`.
+        table-groups (map name->tables (distinct (map table-name tables)))
+        kept         (into #{} (take max-named-tables) (apply m/interleave-all table-groups))]
+    (filterv kept tables)))
+
 (defn tables-named-in-sql
   "Return the tables that the text of the native `query` names, in the same shape as [[used-tables]].
 
@@ -366,8 +381,8 @@
     SELECT status, COUNT(* FROM orders   ->   the table `orders`
 
   Finds exact table names only, and only tables that the current user can query. Returns at most [[max-named-tables]]
-  tables, in the order of the SQL. Can return a table that the SQL does not use, such as one with the name of a CTE, or
-  one from another schema when no table matches with its schema.
+  tables, in the order of the SQL, chosen as in [[limit-named-tables]]. Can return a table that the SQL does not use,
+  such as one with the name of a CTE, or one from another schema when no table matches with its schema.
   Returns nil when the query is not SQL."
   [{:keys [database] :as query}]
   (let [sql    (lib/raw-native-query query)
@@ -376,9 +391,7 @@
                (isa? driver/hierarchy driver :sql))
       (let [table-ids (table-ids-named-in-sql database driver sql)
             id->table (u/index-by :id (used-tables-from-ids database table-ids))]
-        (into []
-              (comp (keep id->table) (take max-named-tables))
-              table-ids)))))
+        (limit-named-tables (keep id->table table-ids))))))
 
 (defn- format-escaped
   [^String identifier ^Writer writer]
