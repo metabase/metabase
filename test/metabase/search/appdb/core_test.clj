@@ -426,6 +426,62 @@
               (is (= [["card" card-id]]
                      (map (juxt :model :id) (search.engine/results ctx)))))))))))
 
+(defn- result-scores
+  "A map from the ID of each of `results` to its `[score weight]` pairs, for the scorers `scorer-names`."
+  [results scorer-names]
+  (into {}
+        (map (fn [{:keys [id all-scores]}]
+               [id (into {}
+                         (keep (fn [{:keys [name score weight]}]
+                                 (when (contains? scorer-names name)
+                                   [name [(double score) weight]])))
+                         all-scores)]))
+        results))
+
+(deftest results-explain-their-scores-test
+  (search.tu/with-temp-index-table
+    (search.tu/index-labelled-documents! {1 {:name "ibis one", :view_count 10, :creator_id (mt/user->id :crowberto)}
+                                          2 {:name "ibis two", :view_count 5, :creator_id (mt/user->id :rasta)}
+                                          3 {:name "heron one"}}
+                                         identity)
+    (let [ctx (assoc (timing-search-context) :weights {:view-count 7, :mine 3})]
+      (testing "each match has its scores, for its views against its model's percentile and for its creator, with the search's weights"
+        ;; a fixed percentile, since H2 only approximates it
+        (mt/with-dynamic-fn-redefs [search.db/view-count-percentile-rows (constantly [{:model "card", :vcp 10}])]
+          (is (= {1 {:view-count [1.0 7], :mine [1.0 3]}
+                  2 {:view-count [0.5 7], :mine [0.0 3]}}
+                 (result-scores (search.engine/results ctx) #{:view-count :mine})))))
+      (testing "a search that returns no results, only their count, does not read the view count percentiles"
+        (mt/with-dynamic-fn-redefs [search.db/view-count-percentile-rows
+                                    (fn [& _] (throw (ex-info "Unnecessary percentile read" {})))]
+          (is (= #{1 2}
+                 (into #{} (map :id) (search.engine/results (assoc ctx :limit-int 0))))))))))
+
+(deftest results-in-a-worktree-score-views-against-the-default-worktree-test
+  (when config/ee-available?
+    (search.tu/with-temp-index-table
+      (let [main-table     (search.index/active-table)
+            worktree-table (search.index/gen-table-name "_temp")]
+        (search.index/create-table! worktree-table)
+        (try
+          (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "view-score-test-branch"}]
+            (let [ctx (timing-search-context)]
+              (search.tu/index-labelled-documents! {1 {:name "ibis main"}} identity)
+              (mc/with-bindings {(search.index/indexes-handle) {mdb/default-worktree-id {:active main-table}
+                                                                worktree-id             {:active worktree-table}}}
+                (mdb/with-worktree-scope worktree-id
+                  (search.tu/index-labelled-documents! {2 {:name "ibis worktree", :view_count 5}} identity)
+                  (testing "the worktree's card scores against main's percentile, and main's own card is left out"
+                    ;; fixed percentiles, since H2 only approximates them
+                    (mt/with-dynamic-fn-redefs [search.db/view-count-percentile-rows
+                                                (fn [table _p-value]
+                                                  [{:model "card", :vcp (if (= main-table table) 10 5)}])]
+                      (is (= {2 {:view-count [0.5 2]}}
+                             (result-scores (search.engine/results ctx) #{:view-count})))))))))
+          (finally
+            (search.lease/do-with-ddl-connection
+             #(search.db/drop-search-index-table-if-exists! % worktree-table))))))))
+
 (deftest missing-active-table-test
   (when (search.engine/supported-engine? :search.engine/appdb)
     (binding [search.spec/*testing-only-index-version-hash* "missing-active-table-test"]
