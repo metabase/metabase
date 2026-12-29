@@ -302,6 +302,8 @@
       (cond
         (not (identical? txn (mdb/transaction-state))) :not-checked
         (not (cache-out-of-date? state))               :unchanged
+        ;; The owner may have returned the connection to the pool during the marker query.
+        (not (identical? txn (mdb/transaction-state))) :not-checked
         (not= :not-checked (restore-cache! state))     :reloaded
         (> remaining 1)                                (recur (dec remaining))
         :else                                          :not-checked))))

@@ -464,12 +464,14 @@
                                    (log/warnf "Failed to roll back transaction: %s"
                                               (ex-message rollback-e)))))]
     (letfn [(thunk []
-              (let [savepoint      (set-savepoint! connection)
-                    before-count   (some-> *before-commit-callbacks* deref count)
-                    after-count    (some-> *end-callbacks* deref (pending-callbacks :after-commit) count)
-                    rollback-count (some-> *end-callbacks* deref (pending-callbacks :after-rollback) count)
-                    state-snapshot (when (and *transaction-state* (> *transaction-depth* 1))
-                                     @*transaction-state*)]
+              ;; A savepoint and its snapshot must fall on the same side of a concurrent settings write.
+              (let [[savepoint before-count after-count rollback-count state-snapshot]
+                    (locking *transaction-state*
+                      [(set-savepoint! connection)
+                       (some-> *before-commit-callbacks* deref count)
+                       (some-> *end-callbacks* deref (pending-callbacks :after-commit) count)
+                       (some-> *end-callbacks* deref (pending-callbacks :after-rollback) count)
+                       (when (> *transaction-depth* 1) @*transaction-state*)])]
                 (letfn [(rollback-state! []
                           ;; Rollback callbacks and transaction state together with the DB writes, whether the rollback
                           ;; is explicit or caused by an exception.

@@ -118,6 +118,25 @@
         @reload
         (is (= [["old" "first"] ["first" "second"]] (await-changes 2)))))))
 
+(deftest rollback-during-marker-read-test
+  (with-ab
+    (let [started (promise)
+          resume  (promise)
+          check   (t2/with-transaction [_conn nil {:rollback-only true}]
+                    (let [result (future
+                                   (mt/with-dynamic-fn-redefs [setting.cache/stored-marker
+                                                               (fn []
+                                                                 (deliver started true)
+                                                                 (deref resume 10000 nil)
+                                                                 "changed")
+                                                               settings.db/setting-values-by-key
+                                                               (fn [] (throw (ex-info "transaction ended" {})))]
+                                     (setting.cache/force-restore-cache!)))]
+                      (is (true? (deref started 5000 false)))
+                      result))]
+      (deliver resume true)
+      (is (= :not-checked (deref check 5000 ::timeout))))))
+
 (deftest rollback-during-reload-test
   (with-ab
     (let [loaded  (promise)
@@ -319,6 +338,30 @@
         (is (= ["old" "old"] (ab)))
         (after-commit-b! "outer"))
       (is (= ["old" "outer"] (ab) (on-other-thread ab))))))
+
+(deftest savepoint-starts-during-write-test
+  (with-ab
+    (t2/with-transaction [_conn]
+      (let [written (promise)
+            resume  (promise)
+            writer  (future
+                      (setting.cache/write-in-transaction!
+                       (fn [_]
+                         (t2/update! :model/Setting :key "after-commit-a" {:value "outer"})
+                         (deliver written true)
+                         (deref resume 10000 nil)
+                         {"after-commit-a" "outer"})
+                       true))]
+        (is (true? (deref written 5000 false)))
+        (let [scope (future (t2/with-transaction [_inner nil {:rollback-only true}] :done))]
+          (try
+            (is (= ::waiting (deref scope 200 ::waiting)))
+            (finally
+              (deliver resume true)))
+          @writer
+          (is (= :done (deref scope 5000 ::timeout))))))
+    (is (= "outer" (settings.db/setting-value "after-commit-a")))
+    (is (= [["old" "outer"]] (await-changes 1)))))
 
 (deftest savepoint-rollback-during-write-test
   (with-ab
