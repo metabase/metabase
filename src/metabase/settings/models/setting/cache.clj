@@ -104,16 +104,15 @@
   ([] (cache (current-state)))
   ([state] @(cache* state)))
 
+(defn- apply-writes [values writes]
+  (reduce-kv (fn [m k v] (if (some? v) (assoc m k v) (dissoc m k))) values writes))
+
 (defn update-cache!
-  "Update the String value of a Setting in the Settings cache."
-  [setting-name, ^String new-value]
-  ;; A cache not loaded yet stays nil, so the next read restores all of it rather than trusting a partial map. A write
-  ;; could reach one if the app DB got a new id partway through, as the testing API's snapshot restore gives it.
-  (swap-cache! (current-state) false (fn [cache]
-                                       (when cache
-                                         (if (seq new-value)
-                                           (assoc cache setting-name new-value)
-                                           (dissoc cache setting-name))))))
+  "Apply all changes to a loaded cache in one swap. Leave an unloaded cache nil so the next read loads it in full."
+  ([writes]
+   (swap-cache! (current-state) false #(some-> % (apply-writes writes))))
+  ([setting-name new-value]
+   (update-cache! {setting-name (not-empty new-value)})))
 
 ;; WRITES INSIDE A TRANSACTION
 ;;
@@ -126,9 +125,6 @@
   "The stored values as the current transaction sees them, by setting name, or nil when it has written no Setting."
   []
   (some-> (mdb/transaction-state) deref ::view :values))
-
-(defn- apply-writes [values writes]
-  (reduce-kv (fn [m k v] (if (some? v) (assoc m k v) (dissoc m k))) values writes))
 
 ;; CACHE SYNCHRONIZATION
 ;;

@@ -1065,14 +1065,11 @@
       (do
         ;; always update the cache entirely when updating a Setting.
         (setting.cache/restore-cache!)
-        (let [writes (write-rows! setting new-value (setting.cache/cache))]
+        (let [writes (cond-> (write-rows! setting new-value (setting.cache/cache))
+                       cached? (assoc setting.cache/settings-last-updated-key nil))]
           (try
-            ;; Without its marker, the cache isn't used for a grouped read. It may lack what others committed since the
-            ;; reload above, and mix that with this change, until the next reload.
-            (when cached?
-              (setting.cache/update-cache! setting.cache/settings-last-updated-key nil))
-            (doseq [[k v] writes]
-              (setting.cache/update-cache! k v))
+            ;; A reload between invalidating the marker and publishing the writes could confirm a mixed cache.
+            (setting.cache/update-cache! writes)
             (finally
               ;; a change handler can throw, but the rows are stored, so other instances still need to hear of them
               (when cached?
@@ -1799,11 +1796,10 @@
 (defn- take-snapshot
   "The stored values of one moment, for a grouped read. See [[setting.snapshot/current-snapshot]]."
   []
-  (or (when-not config/*disable-setting-cache*
-        (if-some [values (setting.cache/transaction-view)]
-          {:values values, :from-db? false}
-          (when-some [values (setting.cache/reloaded-values)]
-            {:values values, :from-db? false})))
+  ;; The private view overlays writes on the first write's snapshot. Only the connection sees intervening commits.
+  (or (when-not (or config/*disable-setting-cache* (app-db/in-transaction?))
+        (when-some [values (setting.cache/reloaded-values)]
+          {:values values, :from-db? false}))
       {:values (settings.db/setting-values-by-key), :from-db? true}))
 
 (defn do-with-grouped-read
