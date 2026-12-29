@@ -23,6 +23,7 @@
 (defn -test-driver
   "Impl for [[test-driver]]."
   [driver thunk]
+  {:pre [(keyword? driver)]}
   (when (contains? (tx.env/test-drivers) driver)
     (t/testing (str "\n" (colorize/cyan driver) "\n")
       (driver/with-driver (tx/the-driver-with-test-extensions driver)
