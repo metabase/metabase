@@ -928,11 +928,10 @@
   ;; A row a rebuild left may come from a write that read its document before the rebuild did, so only a fresh read
   ;; settles which version is current. Without an ingestion worker this runs here, so the batch must have committed
   ;; and released the lease row.
-  (when (seq left)
-    (search.ingestion/ingest-maybe-async!
-     ;; The index holds ids as strings. A compound id stays one, and the selector splits it into its columns.
-     (for [[model ids] (u/group-by first #(or (parse-long (second %)) (second %)) left)]
-       (search.ingestion/reconcile model ids)))))
+  (search.ingestion/ingest-maybe-async!
+   ;; The index holds ids as strings. A compound id stays one, and the selector splits it into its columns.
+   (for [[model ids] (u/group-by first #(or (parse-long (second %)) (second %)) left)]
+     (search.ingestion/reconcile model ids))))
 
 (defn- batch-update!
   "Create the given search index entries in bulk.
@@ -1026,7 +1025,9 @@
                               [model missing])))]
             (when (seq deleted)
               (with-write-connection #(remove-deleted-documents! % reindex-table stamp deleted))))
-          (with-check-connection #(reread-left-rows! left)))))))
+          ;; Most batches leave no row, and should not check out a connection for nothing.
+          (when (seq left)
+            (with-check-connection #(reread-left-rows! left))))))))
 
 (defn clear-active-table!
   "Delete the active table's contents on the lease's mutation connection."

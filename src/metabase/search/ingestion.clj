@@ -493,10 +493,15 @@
 
 ;; Unlike [[existing-doc-ids]], this neither streams nor opens a transaction, which suits a check repeated per batch.
 (defn present-doc-ids
-  "Which of the bounded batch `ids` `search-model` still produces a document for, by one plain query on the current
-  connection."
+  "Which of the bounded batch `ids` `search-model` still produces a document for, by plain queries on the current
+  connection.
+  In a remote sync worktree other than the default one, a Table counts only while it is one of the worktree's own,
+  see [[search.db/own-table-ids]]."
   [search-model ids]
-  (search.db/spec-index-doc-ids search-model (doc-id-selector search-model ids)))
+  (let [present (search.db/spec-index-doc-ids search-model (doc-id-selector search-model ids))]
+    (if (and (= "table" search-model) (mdb/non-default-worktree?))
+      (set/intersection present (search.db/own-table-ids (mdb/worktree-id)))
+      present)))
 
 ;; Tombstones share ingestion's single worker with re-index messages, so an update that read a row before its delete
 ;; committed is applied before, never after, the removal.
