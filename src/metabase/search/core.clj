@@ -144,7 +144,7 @@
   ;; In-place search keeps no index, so it never takes a lease.
   (for [engine (map name (remove #{:search.engine/in-place} (search.engine/known-engines)))
         event  [:acquired :busy :taken-over :heartbeat-error :lost :coordinate-obsolete :release-error
-                :refused-in-transaction :cleanup-error]]
+                :refused-in-transaction :cleanup-error :timeout :worker-stuck]]
     {:engine engine, :event event}))
 
 (defmethod analytics.core/pull-collector ::engine-gauges [_]
@@ -182,7 +182,7 @@
     (let [{:keys [acquired?] :as outcome}
           (search.lease/do-with-lease (search.lease/coordinates engine) thunk)]
       (when-not acquired?
-        (log/infof "Skipping search %s for %s; another node holds its lease" operation engine))
+        (log/infof "Skipping search %s for %s; a rebuild is already running" operation engine))
       outcome)))
 
 (defn check-for-removed-env-vars!
