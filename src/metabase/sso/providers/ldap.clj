@@ -43,7 +43,7 @@
      Failure: {:success? false
                :error :invalid-credentials
                :message \"...\"}"
-  [_provider {:keys [username password] :as _request}]
+  [_provider {:keys [username password] :as request}]
   (log/debug "Authenticating with LDAP provider")
 
   (cond
@@ -59,8 +59,8 @@
 
     :else
     (try
-      ;; Find user in LDAP
-      (if-let [user-info (ldap/find-user username)]
+      ;; Session login already resolved the account for throttling. Direct provider callers still need a lookup.
+      (if-let [user-info (or (:ldap/directory-user (meta request)) (ldap/find-user username))]
         ;; Verify password
         (if (ldap/verify-password user-info password)
           ;; Success - return user data for auto-provisioning, including groups

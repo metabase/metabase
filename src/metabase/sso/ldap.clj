@@ -170,10 +170,10 @@
 (defn test-current-ldap-details
   "Tests the connection to an LDAP server using the currently set settings."
   []
-  (let [settings (setting/with-grouped-read
-                   (into {} (for [[k v] mb-settings->ldap-details]
-                              [v (setting/get k)])))]
-    (test-ldap-connection settings)))
+  ;; details->ldap-options also reads the configured trust store for TLS.
+  (setting/with-grouped-read
+    (test-ldap-connection (into {} (for [[k v] mb-settings->ldap-details]
+                                     [v (setting/get k)])))))
 
 (defn verify-password
   "Verifies if the supplied password is valid for the `user-info` (from `find-user`) or DN.
