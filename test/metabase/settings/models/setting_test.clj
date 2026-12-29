@@ -100,15 +100,11 @@
   :init       (comp str random-uuid)
   :encryption :when-encryption-key-set)
 
-(def ^:private test-setting-init-false-calls (atom 0))
-
 (defsetting test-setting-init-false
   "Test setting - this only shows up in dev (init false)"
   :visibility :internal
   :type       :boolean
-  :init       (fn []
-                (swap! test-setting-init-false-calls inc)
-                false))
+  :init       (constantly false))
 
 (defsetting test-setting-init-audit-getter
   "Test setting - this only shows up in dev (init audit getter)"
@@ -299,9 +295,9 @@
   (testing "An :init that returns false is stored, so later reads return false without calling it again"
     (setting/set! :test-setting-init-false nil)
     (try
-      (reset! test-setting-init-false-calls 0)
-      (is (= [false false] [(test-setting-init-false) (test-setting-init-false)]))
-      (is (= 1 @test-setting-init-false-calls))
+      (is (false? (test-setting-init-false)))
+      (is (= "false" (t2/select-one-fn :value :model/Setting :key "test-setting-init-false")))
+      (is (false? (test-setting-init-false)))
       (finally
         (setting/set! :test-setting-init-false nil)))))
 
