@@ -322,10 +322,14 @@
         (let [started-at (System/nanoTime)
               ;; A commit during the check resets the clock. Never stamp over that invalidation on return.
               previous   (.getAndSet last-update-check started-at)
-              status     (if config/is-prod?
-                           (restore-if-out-of-date! state)
-                           (binding [t2.pipeline/*call-count-thunk* nil]
-                             (restore-if-out-of-date! state)))]
+              status     (try
+                           (if config/is-prod?
+                             (restore-if-out-of-date! state)
+                             (binding [t2.pipeline/*call-count-thunk* nil]
+                               (restore-if-out-of-date! state)))
+                           (catch Throwable e
+                             (.compareAndSet last-update-check started-at previous)
+                             (throw e)))]
           (if (= status :not-checked)
             (.compareAndSet last-update-check started-at previous)
             (when-not in-transaction?

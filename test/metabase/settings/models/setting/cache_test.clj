@@ -185,6 +185,20 @@
         (finally
           (.unlock restore-lock))))))
 
+(deftest retry-after-failed-marker-read-test
+  (setting.cache/restore-cache!)
+  (reset-last-update-check!)
+  (let [attempts (atom 0)]
+    (mt/with-dynamic-fn-redefs [setting.cache/stored-marker
+                                (fn []
+                                  (when (= 1 (swap! attempts inc))
+                                    (throw (ex-info "marker unavailable" {})))
+                                  (setting.cache/cached-marker))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"marker unavailable"
+                            (setting.cache/restore-cache-if-needed!)))
+      (setting.cache/restore-cache-if-needed!)
+      (is (= 2 @attempts)))))
+
 (deftest forced-check-does-not-reenter-a-restore-test
   (setting.cache/restore-cache!)
   (let [setting-value (mt/original-fn #'settings.db/setting-value)
