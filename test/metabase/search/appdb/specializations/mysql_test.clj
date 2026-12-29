@@ -13,15 +13,25 @@
    [metabase.search.scoring :as search.scoring]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [toucan2.core :as t2]))
+   [next.jdbc :as next.jdbc]
+   [toucan2.core :as t2])
+  (:import
+   (java.sql Connection)
+   (org.mariadb.jdbc MariaDbConnection)
+   (org.mariadb.jdbc.util Options)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db))
 (use-fixtures :each (fn [thunk] (when (= :mysql (mdb/db-type)) (thunk))))
 
-(defn- index-documents! [documents]
-  (specialization/batch-upsert! (search.index/active-table)
-                                (map (comp #'search.index/document->entry #'search.ingestion/->document)
-                                     documents)))
+(defn- index-documents!
+  ([documents] (index-documents! nil documents))
+  ([conn documents]
+   (specialization/batch-upsert! conn
+                                 (search.index/active-table)
+                                 (map (comp #'search.index/document->entry #'search.ingestion/->document)
+                                      documents))))
 
 (deftest mysql-index-lifecycle-test
   (is (search.engine/supported-engine? :search.engine/appdb))
@@ -286,6 +296,66 @@
   (search.index/with-temp-index-table
     (index-documents! [{:model "card", :id 1, :name "Unviewed"}])
     (is (empty? (search.db/view-count-percentile-rows (search.index/active-table) 0.99)))))
+
+(deftest upserted-documents-stay-searchable-test
+  (doseq [rewrite? [false true]]
+    (testing (str "with the driver option rewriteBatchedStatements " rewrite?)
+      (search.index/with-temp-index-table
+        (t2/with-connection [^Connection conn]
+          (let [documents         (fn [title ids]
+                                    (for [id ids] {:model "card", :id id, :name (str title " " id)}))
+                ^Options options  (.get (doto (.getDeclaredField MariaDbConnection "options") (.setAccessible true))
+                                        (.unwrap conn MariaDbConnection))
+                original-rewrite? (.-rewriteBatchedStatements options)]
+            (index-documents! conn (documents "Before" [2 4]))
+            (try
+              (set! (.-rewriteBatchedStatements options) (boolean rewrite?))
+              (index-documents! conn (documents "After" [1 2 3 4 5]))
+              (finally
+                (set! (.-rewriteBatchedStatements options) original-rewrite?)))
+            (is (= #{1 2 3 4 5} (matching-ids "After")))
+            (is (= #{} (matching-ids "Before")))))))))
+
+(deftest concurrent-upserts-test
+  (testing "a writer waiting for a document's row does not stop the writer that holds it from adding documents"
+    (search.index/with-temp-index-table
+      (let [locked  (promise)
+            proceed (promise)
+            holder  (future
+                      (t2/with-transaction [_]
+                        (index-documents! [{:model "card", :id 1, :name "Holder"}])
+                        (deliver locked true)
+                        (deref proceed 15000 ::timeout)
+                        (index-documents! [{:model "card", :id 2, :name "Holder"}])))]
+        (try
+          (is (true? (deref locked 5000 false)))
+          (let [waiter (future (index-documents! [{:model "card", :id 1, :name "Waiter"}]))]
+            (is (= ::blocked (deref waiter 200 ::blocked)))
+            (deliver proceed true)
+            (is (nil? (deref holder 5000 ::timeout)))
+            (is (nil? (deref waiter 5000 ::timeout))))
+          (is (= #{1} (matching-ids "Waiter")))
+          (is (= #{2} (matching-ids "Holder")))
+          (finally
+            (deliver proceed true)))))))
+
+(deftest upsert-batch-size-test
+  (testing "a JDBC batch is no larger than the group of statements the driver sends at a time"
+    (let [batch-size (atom nil)]
+      (mt/with-dynamic-fn-redefs [next.jdbc/execute-batch! (fn [_conn _sql _params opts]
+                                                             (reset! batch-size (:batch-size opts)))]
+        (search.index/with-temp-index-table
+          (index-documents! [{:model "card", :id 1, :name "Orders"}])))
+      (is (<= 1 @batch-size (.-useBatchMultiSendNumber (Options.)))))))
+
+(deftest upsert-clears-columns-other-documents-set-test
+  (search.index/with-temp-index-table
+    (let [table (search.index/active-table)
+          entry (fn [id] (#'search.index/document->entry
+                          (#'search.ingestion/->document {:model "card", :id id, :name "Orders"})))]
+      (specialization/batch-upsert! table [(assoc (entry 1) :view_count 7) (assoc (entry 2) :view_count 7)])
+      (specialization/batch-upsert! table [(assoc (entry 1) :view_count 8) (dissoc (entry 2) :view_count)])
+      (is (= [8 nil] (map #(:view_count (search.db/index-row table "card" %)) ["1" "2"]))))))
 
 (deftest empty-upsert-test
   (mt/with-dynamic-fn-redefs [t2/query (fn [& _] (throw (ex-info "Unexpected query" {})))]
