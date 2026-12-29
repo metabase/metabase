@@ -14,6 +14,7 @@ import {
   createMockRecentModel,
   createMockRecentTableItem,
   createMockSearchResult,
+  createMockSearchResults,
 } from "metabase-types/api/mocks";
 
 import { type CommonSetupProps, commonSetup } from "./setup";
@@ -170,6 +171,87 @@ describe("PaletteResults", () => {
       expect(display?.[0].duration_ms).toBeGreaterThanOrEqual(
         searchDebounceDuration - 10,
       );
+    });
+
+    it("reports one display when the user undoes an edit before it settles", async () => {
+      const track = jest.spyOn(Analytics, "trackSimpleEvent");
+      setup({ query: "ques" });
+      await screen.findByRole("option", { name: "Bar Question" });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for dashboard" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for ques" }),
+      );
+      await screen.findByRole("option", { name: "Bar Question" });
+
+      setupSearchEndpoints([
+        createMockSearchResult({ id: 9, name: "New ques", model: "card" }),
+      ]);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Invalidate search results" }),
+      );
+      await screen.findByRole("option", { name: "New ques" });
+      expect(
+        track.mock.calls.filter(
+          ([e]) => e.event === "palette_results_displayed",
+        ),
+      ).toHaveLength(1);
+    });
+
+    it("reports a response that arrives during an edit the user undoes", async () => {
+      const track = jest.spyOn(Analytics, "trackSimpleEvent");
+      setup({ query: "ques" });
+      const response = Promise.withResolvers<void>();
+      fetchMock.removeRoute("search");
+      fetchMock.get(
+        "path:/api/search",
+        async () => {
+          await response.promise;
+          return createMockSearchResults({
+            items: [createMockSearchResult({ name: "Slow ques" })],
+          });
+        },
+        { name: "search" },
+      );
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory
+            .calls("path:/api/search")
+            .some(({ url }) => new URL(url).searchParams.get("q") === "ques"),
+        ).toBe(true),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for dashboard" }),
+      );
+      await act(async () => {
+        response.resolve();
+        await fetchMock.callHistory.flush(true);
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for ques" }),
+      );
+      await screen.findByRole("option", { name: "Slow ques" });
+      expect(
+        track.mock.calls
+          .map(([e]) => e)
+          .filter((e) => e.event === "palette_results_displayed"),
+      ).toEqual([expect.objectContaining({ result: "1" })]);
+    });
+
+    it("hides the link to the earlier results when repeating a search fails", async () => {
+      setup({ query: "ques" });
+      expect(await screen.findByText(/View and filter/)).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for dashboard" }),
+      );
+      await screen.findByRole("option", { name: "Bar Dashboard" });
+      setupSearchErrorEndpoint({ status: 503, message: "Unavailable" });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Search for ques" }),
+      );
+      expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+      expect(screen.queryByText(/View and filter/)).not.toBeInTheDocument();
     });
 
     it("hides the link to the previous results while the new text settles", async () => {

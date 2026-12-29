@@ -311,9 +311,11 @@ export const useCommandPalette = ({
   return {
     searchRequestId,
     searchFulfilledAt,
-    // While the new text settles, these are still the previous text's results.
+    // The query keeps earlier results while new text settles, during a refetch and after an error.
     searchResults:
-      trimmedQuery === debouncedSearchText ? searchResults : undefined,
+      trimmedQuery === debouncedSearchText && !isSearchLoading && !searchError
+        ? searchResults
+        : undefined,
     liveSearchTerm: trimmedQuery,
     debouncedSearchTerm: debouncedSearchText,
   };

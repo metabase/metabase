@@ -118,10 +118,16 @@ export const PaletteResults = ({
 
   // When the user last changed the input, until its results are reported.
   const startedAt = useRef<number | null>(null);
+  const settledAt = useRef(0);
+  const displayedRequest = useRef<string | undefined>(undefined);
 
   useLayoutEffect(() => {
     startedAt.current = Date.now();
   }, [liveSearchTerm, visible]);
+
+  useLayoutEffect(() => {
+    settledAt.current = Date.now();
+  }, [debouncedSearchTerm]);
 
   useLayoutEffect(() => {
     if (
@@ -133,7 +139,7 @@ export const PaletteResults = ({
       startedAt.current === null ||
       // Cached results show briefly before the request that replaces them.
       !searchFulfilledAt ||
-      searchFulfilledAt < startedAt.current
+      searchFulfilledAt < settledAt.current
     ) {
       return;
     }
@@ -149,15 +155,22 @@ export const PaletteResults = ({
       return;
     }
 
+    const waitedSince = startedAt.current;
+    startedAt.current = null;
+    if (displayedRequest.current === searchRequestId) {
+      // The user edited the text and undid it before it settled.
+      return;
+    }
+    displayedRequest.current = searchRequestId;
+
     const count = page.filter(
       (item) => typeof item !== "string" && !item.disabled,
     ).length;
     trackPaletteResultsDisplayed(
       searchRequestId,
       count,
-      Date.now() - startedAt.current,
+      Date.now() - waitedSince,
     );
-    startedAt.current = null;
   }, [
     visible,
     liveSearchTerm,
