@@ -538,6 +538,24 @@
     (t/is (= [[:a 1] :a 1]
              (match/match-all [:a 1] [:x] :x _ &match)))))
 
+(t/deftest ^:parallel patterns-without-checks-test
+  (t/testing "patterns without a length or key check give the same answer for a scalar with or without a default"
+    (t/is (= (match/match-one :x [] :hit _ :miss)
+             (match/match-one :x [] :hit)))
+    (t/is (= (match/match-one :x [& _] :hit _ :miss)
+             (match/match-one :x [& _] :hit)))
+    (t/is (= (match/match-one :x {} :hit _ :miss)
+             (match/match-one :x {} :hit)))))
+
+#?(:clj
+   (t/deftest ^:parallel eductions-test
+     (t/testing "match walks look inside eductions, which are sequential but not collections"
+       (let [form {:a (eduction (map identity) [[:field 1 nil]])}]
+         (t/is (= 1 (match/match-one form [:field id _] id)))
+         (t/is (= [1] (match/match-many form (_ :guard int?) &match)))))
+     (t/testing "vector patterns don't match an eduction itself"
+       (t/is (nil? (match/match-one (eduction (map identity) [:x :y]) [a _] a))))))
+
 (t/deftest ^:parallel match-in-map-keys-test
   (t/testing "match-one looks inside map keys, before the values"
     (t/is (= [:field 1]
@@ -616,3 +634,25 @@
     (t/is (seq? (second form')))
     (t/is (seq? (nth form' 2)))
     (t/is (vector? (nth form' 3)))))
+
+(t/deftest ^:parallel shared-return-test
+  (t/testing "clauses with the same return expression still check their own conditions"
+    (t/is (= :miss (match/match-one [:c 1] [:a _] :hit [:b _] :hit _ :miss)))
+    (t/is (= :miss (match/match-one [:c 1] (:or [:a _] [:b _]) :hit _ :miss)))))
+
+(t/deftest ^:parallel nil-result-test
+  (t/testing "a nil result of &recur is nil in a return expression"
+    (t/is (= [:inner nil]
+             (match/match-one [:a [:b 1]] [:a x] [:inner (&recur x)] [:b _] nil))))
+  (t/testing "the search goes on after a nested nil result"
+    (t/is (= 7 (match/match-one [[:b nil] [:c 7]] [:b y] y [:c y] y)))))
+
+(t/deftest ^:parallel guards-run-after-length-check-test
+  (t/testing "a guard on an element doesn't run on a value of the wrong shape"
+    (t/is (nil? (match/match-many [2 :tag] [(n :guard odd?)] n {:id id} id)))
+    (t/is (nil? (match/match-many [2 :tag] [(n :guard odd?)] n :foo 1)))))
+
+(t/deftest ^:parallel value-is-evaluated-once-test
+  (let [evaluations (atom 0)]
+    (match/match-many (do (swap! evaluations inc) [[1 2] :k]) :foo 1 _ (count &match))
+    (t/is (= 1 @evaluations))))

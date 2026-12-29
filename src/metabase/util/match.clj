@@ -74,7 +74,7 @@
 
 (defn- strip-meta [expr]
   (if (instance? clojure.lang.IObj expr)
-    (vary-meta expr dissoc :depends-on :vector-check)
+    (vary-meta expr dissoc :depends-on :check)
     expr))
 
 (defn- process-pattern [pattern value bindings conditions return]
@@ -89,19 +89,23 @@
       :vector (let [s (if (symbol? value) value (gensym "vec"))
                     cnt (count parts)]
                 (vswap! bindings conj (with-meta [s `(metabase.util.match.impl/sequential! ~value)]
-                                                 {:vector-check true}))
-                (dorun (map-indexed #(process-pattern %2 (with-meta (list `nth s %1 nil) (or (meta s)
-                                                                                             {:depends-on s}))
-                                                      bindings conditions return) parts))
+                                                 ;; `[]` and `[& rest]` have no length check, so they match anything.
+                                                 {:check (when (pos? cnt) :sequential)}))
+                ;; The length check comes first, so that guards on the elements never run on a value of the wrong shape.
                 (when (pos? cnt)
                   (vswap! conditions conj (with-meta (list (if rest-part
                                                              `metabase.util.match.impl/count>=
                                                              `metabase.util.match.impl/count=) s cnt)
                                                      {:depends-on s})))
+                (dorun (map-indexed #(process-pattern %2 (with-meta (list `nth s %1 nil) (or (meta s)
+                                                                                             {:depends-on s}))
+                                                      bindings conditions return) parts))
                 (when rest-part
                   (process-pattern rest-part `(metabase.util.match.impl/drop-rest ~cnt ~s) bindings conditions false)))
       :map (let [s (if (symbol? value) value (gensym "map"))]
-             (vswap! bindings conj [s `(metabase.util.match.impl/map! ~value)])
+             ;; `{}` has no key check, so it matches anything.
+             (vswap! bindings conj (with-meta [s `(metabase.util.match.impl/map! ~value)]
+                                              {:check (when (seq (:map parsed)) :map)}))
              (run! (fn [[k v]]
                      (condp = v
                        '&truthy (vswap! conditions conj (with-meta (list `get s k) {:depends-on s}))
@@ -195,38 +199,51 @@
 (defn- expand-let [bindings body-1]
   (if (empty? bindings) body-1 `(let ~(vec bindings) ~body-1)))
 
+(defn- value-check
+  "Return the type that `bindings` require the whole value, `value-sym`, to have: `:sequential`, `:map`, or nil when
+  they can match a scalar."
+  [bindings value-sym]
+  (some (fn [[sym :as binding]]
+          (when (= sym value-sym)
+            (:check (meta binding))))
+        bindings))
+
 (defn- emit-clause [{:keys [common-bindings common-conditions all-bindings all-conditions]}
-                    returns value-sym]
-  (let [vector-check-bind? #(and (= (first %) value-sym) (:vector-check (meta %)))
-        same-return? (and (apply = returns)
+                    returns value-sym sequential-only?]
+  (let [same-return? (and (apply = returns)
                           ;; Only allow extracting same result if there are no individual bindings in branches.
                           (every? empty? all-bindings))
-        ;; If all clauses check for a sequential collection, hoist the check outside.
-        common-vector-check? (some vector-check-bind? common-bindings)
-        common-bindings (remove vector-check-bind? common-bindings)
+        common-bindings (cond->> common-bindings
+                          sequential-only? (remove #(value-check [%] value-sym)))
         body (expand-let
               (mapcat identity common-bindings)
               (expand-conditions
                `and (mapv strip-meta common-conditions)
                (if (and same-return? (> (count returns) 1))
                  `(when (or ~@(mapv (fn [bindings conditions]
-                                      (expand-bindings bindings (expand-conditions
-                                                                 `and (mapv strip-meta common-conditions) true true)))
+                                      (expand-bindings bindings (expand-conditions `and conditions true true)))
                                     all-bindings all-conditions))
                     ~(maybe-wrap-nil (first returns)))
                  (expand-or-some
                   (mapv (fn [bindings conditions return-expr]
                           (expand-bindings bindings (expand-conditions `and conditions (maybe-wrap-nil return-expr))))
                         all-bindings all-conditions returns)))))]
-    (if common-vector-check?
-      `(when #?(:clj (instance? clojure.lang.Sequential ~value-sym)
-                :cljs (sequential ~value-sym)) ~body)
+    (if sequential-only?
+      `(when (metabase.util.match.impl/sequential! ~value-sym) ~body)
       body)))
 
-(defn- process-clauses [clauses value-sym]
+(defn- process-clauses
+  "Return the code that matches `clauses` against `value-sym`. Its metadata has `:colls-only? true` if no clause can
+  match a scalar."
+  [clauses value-sym]
   (let [processed (mapv #(process-clause % value-sym) clauses)
-        collected (collect-common (map :bindings processed) (map :conditions processed))]
-    (emit-clause collected (mapv :return processed) value-sym)))
+        collected (collect-common (map :bindings processed) (map :conditions processed))
+        checks    (mapv #(value-check (:bindings %) value-sym) processed)
+        ;; If every clause needs a sequential collection, check for it once, outside of the clauses.
+        expr      (emit-clause collected (mapv :return processed) value-sym
+                               (and (seq checks) (every? #{:sequential} checks)))]
+    (cond-> expr
+      (and (seq checks) (every? some? checks)) (vary-meta assoc :colls-only? true))))
 
 (defn- contains-symbol? [form sym]
   (let [found (volatile! false)]
@@ -243,6 +260,17 @@
        form))
    form))
 
+(defn- expand-walk-step
+  "Return the code that a walk runs on each value `&match`. `step` takes the code that looks inside `&match`, and
+  returns the code that tries the clauses and then uses it. Most values in a query are scalars, so the walk checks for
+  them inline. When `colls-only?` is true, no clause can match a scalar, and that check comes before the clauses."
+  [colls-only? step]
+  (let [collection? `(metabase.util.match.impl/walkable? ~'&match)
+        descend     `(metabase.util.match.impl/match-one-in-collection ~'&recur ~'&match ~'&parents)]
+    (if colls-only?
+      `(when ~collection? ~(step descend))
+      (step `(when ~collection? ~descend)))))
+
 (defn- match-one* [value clauses]
   (when (odd? (count clauses))
     (throw (ex-info "match-one requires even number of clauses" {})))
@@ -257,19 +285,20 @@
         contains-&recur? (contains-symbol? pairs '&recur)
         contains-&parents? (contains-symbol? pairs '&parents)
         pairs (rewrite-&recur pairs)
-        body (expand-or-some (conj [(process-clauses pairs '&match)]
-                                   (if recursive?
-                                     '(metabase.util.match.impl/match-one-in-collection &recur &match &parents)
-                                     default)))]
-    `(metabase.util.match.impl/unwrap-nil
-      ~(if (or recursive? contains-&recur?)
-         `((fn ~'&recur [~'&match ~'&parents]
-             ~body)
-           ~value
-           ;; Only set &parents to [] if user code uses &parents, otherwise keep it `nil` to avoid unnecessary updates.
-           ~(when contains-&parents? []))
-         `(let [~'&match ~value]
-            ~body)))))
+        ;; Unwrap nil on each call, since `&recur` can be called from a return expression.
+        clauses-expr (process-clauses pairs '&match)
+        body `(metabase.util.match.impl/unwrap-nil
+               ~(if recursive?
+                  (expand-walk-step (:colls-only? (meta clauses-expr)) #(expand-or-some [clauses-expr %]))
+                  (expand-or-some [clauses-expr default])))]
+    (if (or recursive? contains-&recur?)
+      `((fn ~'&recur [~'&match ~'&parents]
+          ~body)
+        ~value
+        ;; Only set &parents to [] if user code uses &parents, otherwise keep it `nil` to avoid unnecessary updates.
+        ~(when contains-&parents? []))
+      `(let [~'&match ~value]
+         ~body))))
 
 (defmacro match-one
   "Pattern matching macro, simplified version of [[clojure.core.match]].
@@ -348,8 +377,8 @@
 
     ;; find innermost :div
     (match-one [:div [:div [:div \"hello\"]]]
-      [:div #'vector?] (&recur nested)
-      [:div & _]       &match)
+      [:div (nested :guard vector?)] (&recur nested)
+      [:div & _]                     &match)
     ; -> [:div \"hello\"]"
   [value & clauses]
   (match-one* value clauses))
@@ -364,35 +393,32 @@
         [pairs default] (if has-default?
                           [(butlast pairs) (second (last pairs))]
                           [pairs nil])
-        ;; match-many is always recursive unless there is a default clause and it's not all?
-        recursive? (or all? (not has-default?))
-        ;; A default clause matches anything, so it rules the shortcut out.
-        colls-only? (and recursive? (not has-default?) (colls-only-clauses? pairs))
-        ;; Search for &recur and &parents usage in clauses.
-        contains-&recur? (contains-symbol? pairs '&recur)
         contains-&parents? (contains-symbol? pairs '&parents)
         pairs (rewrite-&recur pairs)
         acc (gensym "acc_")
         ;; Default makes little sense for match-many and especially for match-all, but we still support it.
+        clauses-expr (process-clauses pairs '&match)
         result-expr (expand-or-some
-                     (cond-> [(process-clauses pairs '&match)]
-                       (some? default) (conj default)))]
+                     (cond-> [clauses-expr]
+                       has-default? (conj (maybe-wrap-nil default))))
+        step (fn [descend]
+               (if all?
+                 `(do (when-some [result# ~result-expr]
+                        ;; See note below. For [[match-all]] it makes less sense because we always continue the
+                        ;; recursion anyway, but we still don't want to collect nils.
+                        (some->> (metabase.util.match.impl/unwrap-nil result#) (vswap! ~acc conj)))
+                      ~descend)
+                 `(if-some [result# ~result-expr]
+                    ;; Important: a clause may return `nil` to stop further recursive search, yet we don't want that
+                    ;; nil to wind up in results.
+                    (do (some->> (metabase.util.match.impl/unwrap-nil result#) (vswap! ~acc conj))
+                        nil)
+                    ~descend)))]
     `(let [~acc (volatile! [])]
        ((fn ~'&recur [~'&match ~'&parents]
           ;; When all? is true, always recur down regardless if the current level matched. Otherwise, stop at the
           ;; first matched level.
-          ~(if all?
-             `(do (when-some [result# ~result-expr]
-                    ;; See note below. For [[match-all]] it makes less sense because we always continue the
-                    ;; recursion anyway, but we still don't want to collect nils.
-                    (some->> (metabase.util.match.impl/unwrap-nil result#) (vswap! ~acc conj)))
-                  (metabase.util.match.impl/match-one-in-collection ~'&recur ~'&match ~'&parents))
-             `(if-some [result# ~result-expr]
-                ;; Important: a clause may return `nil` to stop further recursive search, yet we don't want that
-                ;; nil to wind up in results.
-                (do (some->> (metabase.util.match.impl/unwrap-nil result#) (vswap! ~acc conj))
-                    nil)
-                (metabase.util.match.impl/match-one-in-collection ~'&recur ~'&match ~'&parents))))
+          ~(expand-walk-step (and (not has-default?) (:colls-only? (meta clauses-expr))) step))
         ~value
         ~(when contains-&parents? []))
        (perf/not-empty @~acc))))
@@ -460,13 +486,11 @@
   [form & clauses]
   (let [replace-fn-symb (gensym "replace-")
         contains-&parents? (contains-symbol? clauses '&parents)
-        colls-only? (colls-only-clauses? (partition 2 clauses))
+        ;; Most values in a query are scalars, so check for them inline before calling the walk.
         replace-body (fn [walk]
-                       (skip-non-colls colls-only?
-                                       `(match-one ~'&match
-                                          ~@clauses
-                                          ~'_ ~walk)
-                                       '&match))]
+                       `(match-one ~'&match
+                          ~@clauses
+                          ~'_ (if (coll? ~'&match) ~walk ~'&match)))]
     (if contains-&parents?
       `((fn ~replace-fn-symb [~'&match ~'&parents]
           ~(replace-body `(metabase.util.match.impl/replace-in-collection ~replace-fn-symb ~'&match ~'&parents)))
@@ -482,22 +506,16 @@
   [form & clauses]
   (when (contains-symbol? clauses '&parents)
     (throw (ex-info "&parents is not supported by replace-all." {})))
-  (if (colls-only-clauses? (partition 2 clauses))
-    (let [walk-fn-symb (gensym "replace-all-")]
-      ;; Like `perf/postwalk`, but returns a value that isn't a collection as is, without a call.
-      `((fn ~walk-fn-symb [~'&match]
-          (if (coll? ~'&match)
-            (let [~'&match (perf/walk ~walk-fn-symb identity ~'&match)]
-              (match-one ~'&match
-                ~@clauses
-                ~'_ ~'&match))
-            ~'&match))
-        ~form))
-    `(perf/postwalk (fn ~(gensym "replace-") [~'&match]
-                      (match-one ~'&match
-                        ~@clauses
-                        ~'_ ~'&match))
-                    ~form)))
+  (let [replace-fn-symb (gensym "replace-all-")]
+    ;; Like `perf/postwalk`, but only calls the walk for a collection.
+    `((fn ~replace-fn-symb [~'&match]
+        (let [~'&match (if (coll? ~'&match)
+                         (perf/walk ~replace-fn-symb identity ~'&match)
+                         ~'&match)]
+          (match-one ~'&match
+            ~@clauses
+            ~'_ ~'&match)))
+      ~form)))
 
 (defmacro replace-in
   "Like `replace`, but only replaces things in the part of `x` in the keypath `ks` (i.e. the way to `update-in` works.)"
