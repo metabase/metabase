@@ -3069,3 +3069,29 @@
       (is (not (re-find hint (explain (invalid :a) (missing :alias))))))
     (testing "an explanation with no errors falls back to a generic sentence and the usual causes"
       (is (str/starts-with? (explain) "the query does not match the query builder's schema. This usually means")))))
+
+(deftest sort-by-one-of-two-similar-aggregations-returns-the-right-rows-test
+  (testing "a sort that repeats one of two aggregations, which differ only in the unit, sorts by that one"
+    (mt/test-driver :h2
+      (let [db       (:name (mt/db))
+            field    (fn [column opts] ["field" opts [db "PUBLIC" "ORDERS" column]])
+            distinct-of (fn [unit] ["distinct" {} (field "CREATED_AT" {"temporal-unit" unit})])
+            rows     (fn [stage-keys]
+                       (->> {"lib/type" "mbql/query"
+                             "stages"   [(merge {"lib/type"     "mbql.stage/mbql"
+                                                 "source-table" [db "PUBLIC" "ORDERS"]
+                                                 "aggregation"  [(distinct-of "month") (distinct-of "day-of-week")]
+                                                 "breakout"     [(field "USER_ID" {})]}
+                                                stage-keys)]}
+                            construct/execute-representations-query
+                            :structured-output
+                            :query
+                            qp/process-query
+                            mt/rows))]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (let [every-user (rows {})]
+            (doseq [[unit value] [["month" second] ["day-of-week" last]]]
+              (testing unit
+                (is (= (take 5 (sort > (map value every-user)))
+                       (map value (rows {"order-by" [["desc" {} (distinct-of unit)]]
+                                         "limit"    5}))))))))))))
