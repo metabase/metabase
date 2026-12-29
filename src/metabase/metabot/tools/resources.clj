@@ -1091,9 +1091,9 @@
       :can_write   (boolean (:can_write document))
       :description (if (seq blocks)
                      (str "Top-level blocks, listed as `[index] type`. Inserting at `position` i "
-                          "places new content before the block currently at index i:\n"
-                          (str/join "\n" (map-indexed document-block-line blocks)))
-                     "The document is empty.")})))
+                          "places new content before the block currently at index i:")
+                     "The document is empty.")
+      :lines       (map-indexed document-block-line blocks)})))
 
 (def ^:private query-withheld-message
   "Names no particular grant: the body is withheld both for an unreadable database and for a
@@ -1117,12 +1117,12 @@
   as a chart mention). A query the user may not see is withheld."
   [query-id]
   (if-let [query (get (shared/current-queries-state) query-id)]
-    (entity-result
-     (merge {:type "conversation-query"
-             :id   query-id}
-            (if-let [query-text (export-state-query query-id query)]
-              {:query_text query-text}
-              {:description query-withheld-message})))
+    (let [query-text (export-state-query query-id query)]
+      (entity-result
+       {:type        "conversation-query"
+        :id          query-id
+        :description (when-not query-text query-withheld-message)
+        :query_text  query-text}))
     ;; The ids are the agent's own — it minted them in this conversation — so echoing them back is
     ;; not instance content.
     (not-in-conversation! {:id        query-id
