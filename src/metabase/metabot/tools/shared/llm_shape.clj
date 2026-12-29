@@ -206,7 +206,7 @@
 
     (escape-xml-line \"a<b\\nc\") ;=> \"a&lt;b c\""
   [s :- :string]
-  ;; The model copies these values into queries and reads them raw, so any other escape would need explaining to it.
+  ;; These values have no quotes, so the model reads them raw, and any other escape would need explaining to it.
   (str/replace (escape-xml-content s) #"\R" " "))
 
 (defn- markdown-cell
@@ -435,6 +435,18 @@
       :datetime (isa? base-type :type/DateTimeWithTZ)
       false)))
 
+(mu/defn- name-on-line :- :string
+  "Return a name as XML-safe text on one line.
+
+  A name with a line break becomes a JSON string, like `\"Net\\nAmount\"`, so the model can copy the real name.
+  Any other name has no quotes."
+  [s :- :string]
+  ;; The model has copied quotes into field references before, so only a name that needs an escape gets them.
+  (let [escaped (escape-xml-content s)]
+    (if (re-find #"\R" escaped)
+      (quoting/quoted escaped)
+      escaped)))
+
 (mu/defn- linked-field->line :- :string
   "Format a field of a linked table as one line.
 
@@ -444,16 +456,18 @@
 
   The line has the display name only when it is more than another spelling of the name, and the database type only
   when the type is unknown or hides it (see [[type-hides-database-type?]]), or when Metabase converts the column to
-  another type."
+  another type.
+
+  [[name-on-line]] writes the name and the foreign key target."
   [{:keys [field_id name display_name type base_type database_type coercion_strategy description
            fk_target_portable_fk]} :- :map]
   (let [fk-target   (fk-target-fqn fk_target_portable_fk)
         description (quoted-description description)]
     (str (escape-xml-line (str field_id))
-         " " (escape-xml-line (str name))
+         " " (name-on-line (str name))
          " " (if type (clojure.core/name type) "unknown")
          (when fk-target
-           (str " -> " (escape-xml-line fk-target)))
+           (str " -> " (name-on-line fk-target)))
          (when-not (or (str/blank? display_name) (same-spelling? name display_name))
            (str " display_name=\"" (escape-xml-attr-line display_name) "\""))
          (when (and database_type (or (nil? type) coercion_strategy (type-hides-database-type? type base_type)))

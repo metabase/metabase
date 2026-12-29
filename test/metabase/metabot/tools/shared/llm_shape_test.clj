@@ -1360,7 +1360,7 @@
 
 (deftest ^:parallel related-table-field-line-escape-test
   (testing "text from the database cannot end the line or open an element"
-    (is (= (str "60 cust, st&lt;cd x unknown -> PUB&lt;LIC.PEO PLE.ID"
+    (is (= (str "60 \"cust, st&lt;cd\\nx\" unknown -> \"PUB&lt;LIC.PEO\\nPLE.ID\""
                 " display_name=\"Say &quot;hi&quot; &lt;b&gt;\\u000anow\""
                 " database_type=\"my&quot;type&lt;\\u000az\""
                 ": \"a \\\"q\\\" &lt;b&gt;\\nline\"")
@@ -1381,8 +1381,24 @@
                                      :fk_target_portable_fk ["db" "s" (str "t" line-break "u") "id"]
                                      :description           (str "g" line-break "h")})]
         (testing (pr-str line-break)
-          (is (str/starts-with? text "60 a b unknown -> s.t u.id display_name="))
+          (is (str/starts-with? text "60 \"a"))
           (is (not (re-find #"\R" text))))))))
+
+(deftest ^:parallel related-table-field-line-name-with-line-break-test
+  (testing "a name or a foreign key target with a line break is a JSON string of the real value"
+    (doseq [line-break ["\n" "\r" "\r\n" "\u000b" "\f" "\u0085" "\u2028" "\u2029"]
+            :let       [field-name (str "Net" line-break "\"Amount\"")
+                        table-name (str "PEO" line-break "PLE")
+                        text       (linked-field-text {:field_id 60 :name field-name :type :number
+                                                       :fk_target_portable_fk ["db" "PUBLIC" table-name "ID"]})
+                        [_ shown-name shown-target] (re-matches #"60 (\".*\") number -> (\".*\")" text)]]
+      (testing (pr-str line-break)
+        (is (= field-name (some-> shown-name json/decode)))
+        (is (= (str "PUBLIC." table-name ".ID") (some-> shown-target json/decode))))))
+  (testing "any other name has no quotes around it"
+    (doseq [field-name ["Total number" "say \"hi\"" "back\\slash" "tab\there"]]
+      (is (= (str "60 " field-name " number")
+             (linked-field-text {:field_id 60 :name field-name :type :number}))))))
 
 (deftest ^:parallel related-table-field-line-fk-target-test
   (are [expected portable-fk] (= expected
