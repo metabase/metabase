@@ -508,3 +508,26 @@
     (let [query (native-query-with-tags meta/metadata-provider {"snippet: ghost" (snippet-tag "ghost" 999)})]
       (is (= #{999}
              (:snippet (lib/all-referenced-entity-ids-recursive query)))))))
+
+(deftest ^:parallel any-explicit-join-test
+  (let [plain    (lib.tu/venues-query)
+        joined   (lib/join plain (lib/join-clause (meta/table-metadata :categories)
+                                                  [(lib/= (meta/field-metadata :venues :category-id)
+                                                          (meta/field-metadata :categories :id))]))
+        mp       (lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider [plain joined])
+        mp       (lib.tu/metadata-provider-with-cards-for-queries
+                  mp
+                  [plain joined (lib/query mp (lib.metadata/card mp 2))])
+        sourcing #(lib/query mp (lib.metadata/card mp %))]
+    (testing "a join in the query itself"
+      (is (false? (lib/any-explicit-join? plain)))
+      (is (true? (lib/any-explicit-join? joined)))
+      (is (true? (lib/any-explicit-join? (lib/append-stage joined)))))
+    (testing "a join under a source card counts only when following cards"
+      (is (false? (lib/any-explicit-join? (sourcing 2))))
+      (is (false? (lib/any-explicit-join-recursive? (sourcing 1))))
+      (is (true? (lib/any-explicit-join-recursive? (sourcing 2))))
+      (is (true? (lib/any-explicit-join-recursive? (sourcing 3)))))
+    (testing "a source card that cannot be read counts as joined"
+      (is (true? (lib/any-explicit-join-recursive?
+                  (assoc-in (sourcing 1) [:stages 0 :source-card] 999)))))))

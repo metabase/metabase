@@ -17,47 +17,12 @@
 
 (set! *warn-on-reflection* true)
 
-(declare repoint-dangling-aggregation-refs-in-stage)
-
-(defn- repoint-in-joins
-  [stage]
-  (cond-> stage
-    (sequential? (:joins stage))
-    (update :joins (partial mapv (fn [join]
-                                   (cond-> join
-                                     (sequential? (:stages join))
-                                     (update :stages (partial mapv repoint-dangling-aggregation-refs-in-stage))))))))
-
-(defn- repoint-dangling-aggregation-refs-in-stage
-  "Point every `[:aggregation opts uuid]` ref in `stage` that names none of the stage's aggregations at the stage's
-  only aggregation, then do the same in the stages of its joins. With several aggregations the target is unknown, so
-  the refs stay as they are.
-
-  [[lib.schema/ref-errors-for-stage]] finds the dangling refs, with the same rule the query schema validates by. It
-  skips `:joins`, which are walked here, and namespaced keys."
-  [stage]
-  (let [uuids (into #{} (map (comp :lib/uuid second)) (:aggregation stage))
-        stage (if (= 1 (count uuids))
-                (let [sole (first uuids)]
-                  (reduce (fn [stage [path clause]]
-                            (cond-> stage
-                              (and (= :aggregation (first clause))
-                                   (= 3 (count clause)))
-                              (assoc-in (conj path 2) sole)))
-                          stage
-                          (lib.schema/ref-errors-for-stage stage)))
-                stage)]
-    (repoint-in-joins stage)))
-
 (defn normalize-query
   "Normalize `query` as MBQL 5 and repoint its dangling aggregation refs; see
-  [[repoint-dangling-aggregation-refs-in-stage]]. Throws when `query` does not normalize. The result is not
+  [[lib/repoint-dangling-aggregation-refs]]. Throws when `query` does not normalize. The result is not
   validated: a ref that could mean any of several aggregations stays dangling."
   [query]
-  (let [normalized (lib/normalize ::lib.schema/query query)]
-    (cond-> normalized
-      (vector? (:stages normalized))
-      (update :stages (partial mapv repoint-dangling-aggregation-refs-in-stage)))))
+  (lib/repoint-dangling-aggregation-refs (lib/normalize ::lib.schema/query query)))
 
 (defn repair-stripped-query
   "Repair `query` for conversation state when it is a structured query without its `:lib/type`: normalize it and

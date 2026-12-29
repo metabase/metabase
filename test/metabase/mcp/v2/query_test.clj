@@ -189,14 +189,14 @@
           (testing "GHY-4142: sourcing a saved question that joins refuses the cursor, same as an inline join"
             (let [serialized  (sourcing joined-id)
                   [rows cols] (page-of serialized)]
-              (is (true? (#'q/fan-out-join? (mp) serialized)))
+              (is (true? (#'q/fan-out-join? (lib/query (mp) serialized))))
               (is (nil? (#'q/next-page-query serialized cols (last rows))))))
           ;; asserted on the guard rather than end-to-end: a card-sourced query has no projected
           ;; source-table PK, so it falls to the full-tuple tiebreaker and bails for its own
           ;; reasons (PRODUCTS.CREATED_AT doesn't round-trip). What matters here is that the
           ;; fan-out refusal follows the source through instead of blanket-refusing every card.
           (testing "GHY-4142: sourcing a join-free saved question is not a fan-out"
-            (is (false? (#'q/fan-out-join? (mp) (sourcing plain-id))))))))))
+            (is (false? (#'q/fan-out-join? (lib/query (mp) (sourcing plain-id)))))))))))
 
 (defn- page-chain
   "Page `serialized` through [[next-page-query]] `n` times at `page-size` rows a page, returning the
