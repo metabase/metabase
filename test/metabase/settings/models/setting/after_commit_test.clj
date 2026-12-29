@@ -10,7 +10,10 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
-   [toucan2.core :as t2]))
+   [metabase.util :as u]
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent.atomic AtomicLong)))
 
 (set! *warn-on-reflection* true)
 
@@ -29,6 +32,7 @@
                          (record-change! old new)))
 (defsetting after-commit-b "b" :type :string :encryption :no)
 (defsetting after-commit-n "n" :type :integer :encryption :no)
+(defsetting after-commit-renamed "renamed" :type :string :encryption :no :deprecated-name :after-commit-former)
 
 (def ^:private slow-changes (atom []))
 
@@ -189,6 +193,52 @@
           @reload
           (is (= "old" (get (setting.cache/cache) "after-commit-b")))
           (is (= "private" (after-commit-b))))))))
+
+(deftest reload-between-the-rows-of-one-write-test
+  (testing "a check that comes due while a transaction's first write runs doesn't publish the rows written so far"
+    (mt/discard-setting-changes [after-commit-renamed]
+      (after-commit-renamed! "old")
+      (let [delete! (mt/original-fn #'settings.db/delete-setting!)
+            checks  (atom 0)]
+        (mt/with-dynamic-fn-redefs [settings.db/delete-setting!
+                                    (fn [setting-key]
+                                      (u/prog1 (delete! setting-key)
+                                        ;; Another instance's marker makes the check reload.
+                                        (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
+                                        (.set ^AtomicLong (:last-update-check (setting.cache/current-state)) 0)
+                                        (setting/get :after-commit-n)
+                                        (swap! checks inc)))]
+          (t2/with-transaction [_conn nil {:rollback-only true}]
+            (after-commit-renamed! nil)
+            (is (nil? (after-commit-renamed)))
+            (is (= "old" (get (setting.cache/cache) "after-commit-renamed")))))
+        (is (= 2 @checks) "both names were deleted")
+        (is (= "old" (after-commit-renamed)))))))
+
+(deftest forced-reload-retries-after-a-race-test
+  (testing "one write during a forced check doesn't leave the cache unchecked"
+    (with-ab
+      (let [select! (mt/original-fn #'settings.db/setting-values-by-key)
+            race!   (delay (setting.cache/update-cache! "after-commit-a" "raced"))]
+        (t2/update! :model/Setting :key "after-commit-b" {:value "remote"})
+        (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
+        (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key (fn [] (u/prog1 (select!) @race!))]
+          (is (= :reloaded (setting.cache/force-restore-cache!))))
+        (is (realized? race!))
+        (is (= ["old" "remote"] (ab)))))))
+
+(deftest reload-handler-error-in-a-transaction-test
+  (testing "a change handler that a read's reload sets off runs outside the reader's transaction, and can't fail it"
+    (with-ab
+      (let [handled (promise)]
+        (t2/update! :model/Setting :key "after-commit-a" {:value "remote"})
+        (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
+        (.set ^AtomicLong (:last-update-check (setting.cache/current-state)) 0)
+        (mt/with-dynamic-fn-redefs [record-change! (fn [_ new]
+                                                     (deliver handled [new (mdb/in-transaction?)])
+                                                     (throw (ex-info "handler failed" {})))]
+          (is (= "remote" (t2/with-transaction [_conn] (after-commit-a))))
+          (is (= ["remote" false] (deref handled 5000 ::timeout))))))))
 
 (deftest write-after-concurrent-delete-test
   (with-ab

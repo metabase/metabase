@@ -40,20 +40,21 @@
                              @predecessor)
                            (call-on-change old new)
                            (catch Throwable e
-                             (log/errorf "Error in a Setting's :on-change after a commit: %s" (ex-message e)))
+                             (log/errorf "Error in a Setting's queued :on-change: %s" (ex-message e)))
                            (finally
                              (swap! pending dec)))
                          nil))))
 
 (defn- swap-cache!
   "Publish and enqueue under the same lock. Atom watches alone can run in the opposite order from their swaps.
-  Run ordinary handlers on the caller outside the lock, unless they would overtake pending committed changes."
-  [{:keys [cache pending running] :as state} committed? f]
+  With `enqueue?`, run the change handlers on another thread. Otherwise run them on the caller outside the lock, unless
+  they would overtake pending changes."
+  [{:keys [cache pending running] :as state} enqueue? f]
   (let [[old new done] (locking cache
                          (let [[old new] (swap-vals! cache f)
                                previous  @running]
                            (.incrementAndGet ^AtomicLong (:generation state))
-                           (if (or committed? previous (pos? @pending))
+                           (if (or enqueue? previous (pos? @pending))
                              (do (enqueue-change! state old new previous)
                                  [old new nil])
                              (let [done (promise)]
@@ -170,7 +171,8 @@
 
 (defn restore-cache!
   "Reload on this connection. Return :not-checked if a concurrent change made the read obsolete.
-  Never attach a transaction's marker to the shared cache."
+  Never attach a transaction's marker to the shared cache.
+  Inside a transaction, change handlers run on another thread, so one that fails can't roll back the reader's work."
   ([] (restore-cache! (current-state)))
   ([{:keys [^AtomicLong generation] :as state}]
    (log/debug "Refreshing Settings cache...")
@@ -179,7 +181,7 @@
          stale? (volatile! false)]
      (if-not (map? loaded)
        loaded
-       (let [result (swap-cache! state false
+       (let [result (swap-cache! state (mdb/in-transaction?)
                                  (fn [cache]
                                    (cond
                                      (not= before (.get generation))
@@ -234,12 +236,15 @@
   (let [txn (mdb/transaction-state)]
     ;; Futures can inherit the same connection. Keep row writes, view updates and callback registration in order.
     (locking txn
-      (let [state  (current-state)
-            values (or (transaction-view) (settings.db/setting-values-by-key))
-            writes (write-rows! values)
+      ;; Install the view before writing. Writing a row reads Settings, and without a view a reload that such a read
+      ;; sets off would put the rows written so far in the shared cache.
+      (when-not (transaction-view)
+        (swap! txn assoc-in [::view :values] (settings.db/setting-values-by-key)))
+      (let [state                      (current-state)
+            writes                     (write-rows! (transaction-view))
             {:keys [marker? publish?]} (::view @txn)]
         (swap! txn update ::view #(-> %
-                                      (assoc :values (apply-writes values writes))
+                                      (update :values apply-writes writes)
                                       (update :writes merge writes)))
         ;; A nested rollback restores the flags and callbacks together.
         (when (and cached? (not marker?))
@@ -302,11 +307,19 @@
      cache-update-check-interval-ms))
 
 (defn- restore-if-out-of-date!
-  "Report whether the check completed and reloaded the cache."
-  [state]
-  (if (cache-out-of-date? state)
-    (if (= :not-checked (restore-cache! state)) :not-checked :reloaded)
-    :unchanged))
+  "Check the cache, and reload it if it is out of date. Return `:unchanged` or `:reloaded`, or `:not-checked` if a
+  concurrent change made each of `attempts` reloads obsolete."
+  [state attempts]
+  (loop [attempts attempts]
+    (cond
+      (not (cache-out-of-date? state))           :unchanged
+      (not= :not-checked (restore-cache! state)) :reloaded
+      (> attempts 1)                             (recur (dec attempts))
+      :else                                      :not-checked)))
+
+(def ^:private forced-reload-attempts
+  "How many reloads a forced check tries. Its caller may fail a request if none succeeds."
+  3)
 
 (mu/defn- check-and-release! :- [:enum :not-checked :unchanged :reloaded]
   [{:keys [^AtomicLong last-update-check last-success ^ReentrantLock restore-lock] :as state} :- :map
@@ -322,11 +335,13 @@
         (let [started-at (System/nanoTime)
               ;; A commit during the check resets the clock. Never stamp over that invalidation on return.
               previous   (.getAndSet last-update-check started-at)
+              ;; An ordinary check that loses a race leaves the retry to the next read.
+              attempts   (if requested-at forced-reload-attempts 1)
               status     (try
                            (if config/is-prod?
-                             (restore-if-out-of-date! state)
+                             (restore-if-out-of-date! state attempts)
                              (binding [t2.pipeline/*call-count-thunk* nil]
-                               (restore-if-out-of-date! state)))
+                               (restore-if-out-of-date! state attempts)))
                            (catch Throwable e
                              (.compareAndSet last-update-check started-at previous)
                              (throw e)))]
@@ -343,7 +358,7 @@
 (mu/defn force-restore-cache! :- [:enum :reloaded :unchanged :not-checked]
   "Check the DB marker regardless of the refresh interval. Return `:reloaded` if this call reloads the cache or
   `:unchanged` if the cache is current or another check satisfied this call while it waited. Return `:not-checked`
-  if the read raced with a write, the lock timed out or this thread already holds it. Defaults to the state for
+  if every reload raced with a write, the lock timed out or this thread already holds it. Defaults to the state for
   the application DB this thread sees."
   ([] (force-restore-cache! (current-state)))
   ([{:keys [^ReentrantLock restore-lock] :as state} :- :map]
