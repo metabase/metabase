@@ -11,11 +11,13 @@
   here."
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [medley.core :as m]
    [metabase.appearance.core :as appearance]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.skills :as skills]
+   [metabase.metabot.tenant-settings :as tenant-settings]
    [metabase.metabot.util :as metabot.u]
    [metabase.util.log :as log]
    [selmer.parser :as selmer]))
@@ -156,6 +158,24 @@
    :custom-instructions :custom_instructions
    :research-plan       :research_plan})
 
+(defn- custom-instructions
+  "The admin's custom instructions for the system prompt template `template-name`: the text of the instance, followed by
+  the text of the current user's tenant. Nil when there is neither."
+  [template-name]
+  (let [[instance-text tenant-column]
+        (case template-name
+          ;; both nlq templates (curated + general-search fallback) take the nlq custom instructions
+          ("natural-language-querying-only.selmer" "natural-language-querying-fallback.selmer")
+          [(metabot.settings/metabot-nlq-system-prompt) :nlq_system_prompt]
+          "sql-querying-only.selmer"
+          [(metabot.settings/metabot-sql-system-prompt) :sql_system_prompt]
+          ;; default: internal.selmer and any other templates
+          [(metabot.settings/metabot-chat-system-prompt) :chat_system_prompt])]
+    (->> [instance-text (get (tenant-settings/current-tenant-prompts) tenant-column)]
+         (remove str/blank?)
+         (str/join "\n\n")
+         not-empty)))
+
 (defn system-prompt-inputs
   "The inputs of a system prompt: `{:template-name ... :template ... :variables ...}`. `:template` is nil when no
   template has that name. The settings are read here, once, so that every rendering of these inputs holds the same
@@ -218,17 +238,7 @@
                                    ;; The SQL guidance tells the model to write SQL and run it, so it needs the
                                    ;; SQL tools as well as everything run_query checks before it runs SQL.
                                    :has_sql_execution        has-sql-execution?
-                                   :custom_instructions      (not-empty
-                                                              (case template-name
-                                                                ;; both nlq templates (curated + general-search
-                                                                ;; fallback) take the nlq custom instructions
-                                                                ("natural-language-querying-only.selmer"
-                                                                 "natural-language-querying-fallback.selmer")
-                                                                (metabot.settings/metabot-nlq-system-prompt)
-                                                                "sql-querying-only.selmer"
-                                                                (metabot.settings/metabot-sql-system-prompt)
-                                                                ;; default: internal.selmer and any other templates
-                                                                (metabot.settings/metabot-chat-system-prompt)))}]
+                                   :custom_instructions      (custom-instructions template-name)}]
          (merge context template-context)))}))
 
 (defn- apply-application-name-to-skills

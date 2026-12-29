@@ -6,4 +6,5 @@
    [metabase-enterprise.metabot.models.metabot-tenant-settings]
    [metabase-enterprise.metabot.permissions]
    [metabase-enterprise.metabot.settings]
-   [metabase-enterprise.metabot.task.ai-usage-trimmer]))
+   [metabase-enterprise.metabot.task.ai-usage-trimmer]
+   [metabase-enterprise.metabot.tenant-settings]))
