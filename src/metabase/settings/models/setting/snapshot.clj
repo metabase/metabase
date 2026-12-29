@@ -10,10 +10,7 @@
   (system/mutable-component-handle ::snapshot (constantly nil)))
 
 (defn current-snapshot
-  "The snapshot of this thread's grouped read, or nil outside one. A map of:
-
-  - `:values`, the stored strings by setting name
-  - `:from-db?`, whether they were read from the app DB for this grouped read, rather than taken from the cache"
+  "Stored strings by setting name for this grouped read, or nil outside one."
   []
   @snapshot)
 

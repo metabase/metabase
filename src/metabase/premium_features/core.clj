@@ -23,6 +23,7 @@
   assert-has-feature
   assert-has-any-features
   canonically-has-feature?
+  do-with-current-features
   ee-feature-error
   has-any-features?
   has-feature?

@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase.channel.email :as email]
    [metabase.channel.settings :as channel.settings]
+   [metabase.premium-features.token-check :as token-check]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
@@ -20,6 +21,7 @@
 
 (defsetting grouped-read-a "a" :type :string :encryption :no)
 (defsetting grouped-read-b "b" :type :string :encryption :no)
+(defsetting grouped-read-local "local" :type :string :encryption :no :visibility :authenticated :user-local :only)
 (defsetting grouped-read-uncached "uncached" :type :string :encryption :no :cache? false)
 
 (defn- ab [] [(grouped-read-a) (grouped-read-b)])
@@ -133,6 +135,22 @@
           (grouped-read-b! "ours"))
         (is (= {:separate ["old" "ours"] :grouped ["theirs" "ours"]} @seen))))))
 
+(deftest user-local-writes-refused-test
+  (let [values (atom {})]
+    (setting/with-user-local-values (delay values)
+      (is (thrown-with-msg? Exception #"grouped read"
+                            (setting/with-grouped-read (grouped-read-local! "new"))))
+      (is (empty? @values)))))
+
+(deftest uncached-setting-in-db-snapshot-test
+  (with-ab
+    (grouped-read-uncached! "old")
+    (mt/with-dynamic-fn-redefs [setting.cache/reloaded-values (constantly nil)]
+      (setting/with-grouped-read
+        (is (= "old" (grouped-read-uncached)))
+        (is (= "new" (on-other-thread #(grouped-read-uncached! "new"))))
+        (is (= "new" (grouped-read-uncached)))))))
+
 (deftest uncached-setting-test
   (testing "a setting that opts out of the cache is current, also when another instance saved only that setting"
     (with-ab
@@ -145,6 +163,22 @@
         (reset! cache before)
         (is (= "old" (get (setting.cache/cache) "grouped-read-uncached")) "premise: the cache is out of date")
         (is (= ["old" "new"] (setting/with-grouped-read [(grouped-read-a) (grouped-read-uncached)])))))))
+
+(deftest smtp-batching-test
+  (mt/with-temporary-setting-values [email-smtp-host "smtp.example.com"
+                                     email-max-recipients-per-message 1]
+    (let [calls   (atom 0)
+          batches (atom [])]
+      (binding [token-check/*token-features* (fn [] (swap! calls inc) #{})]
+        (mt/with-dynamic-fn-redefs [email/check-email-throttle (fn [_]
+                                                                 (is (= 1 @calls))
+                                                                 (channel.settings/email-max-recipients-per-message! 2))
+                                    email/send-email! (fn [_ message] (swap! batches conj (:to message)))]
+          (email/send-message-or-throw! {:subject      "s"
+                                         :recipients   ["a@metabase.com" "b@metabase.com"]
+                                         :message-type :text
+                                         :message      "m"})))
+      (is (= [["a@metabase.com"] ["b@metabase.com"]] @batches)))))
 
 (deftest smtp-test
   (testing "the SMTP settings a send uses, when a save lands between two of its reads"

@@ -627,12 +627,10 @@
 (defn- db-or-cache-value*
   "Look up a single setting key in the grouped read's snapshot, or with [[stored-value]] outside one."
   ^String [setting-name-str]
-  (let [{:keys [values from-db?] :as snapshot} (setting.snapshot/current-snapshot)]
-    ;; A setting that opts out of the cache can be out of date in a snapshot taken from the cache: a save of it alone
-    ;; doesn't make other instances reload theirs.
-    (if (and snapshot (or from-db? (not config/*disable-setting-cache*)))
-      (core/get values setting-name-str)
-      (stored-value setting-name-str))))
+  (if-some [values (when-not config/*disable-setting-cache*
+                     (setting.snapshot/current-snapshot))]
+    (core/get values setting-name-str)
+    (stored-value setting-name-str)))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *deprecated-db-key-warned*
@@ -1094,14 +1092,14 @@
                (= :only (:user-local setting))
                (not (should-set-user-local-value? setting)))
           (log/warnf "Setting %s can only be set in a user-local way, but there are no *user-local-values*." setting-name))
+        (when (setting.snapshot/current-snapshot)
+          (throw (ex-info "Settings can't be written during a grouped read" {:setting (:name setting)})))
         (if (should-set-user-local-value? setting)
           ;; If this is user-local and this is being set in the context of an API call, we don't want to update the
           ;; site-wide value or write or read from the cache
           (set-user-local-value! setting-name new-value)
           (do
             (check-site-wide-value-allowed setting)
-            (when (setting.snapshot/current-snapshot)
-              (throw (ex-info "Settings can't be written during a grouped read" {:setting (:name setting)})))
             (write-raw-to-app-db! setting new-value)))
         ;; Now return the `new-value`.
         new-value))))
@@ -1798,9 +1796,8 @@
   []
   ;; The private view overlays writes on the first write's snapshot. Only the connection sees intervening commits.
   (or (when-not (or config/*disable-setting-cache* (app-db/in-transaction?))
-        (when-some [values (setting.cache/reloaded-values)]
-          {:values values, :from-db? false}))
-      {:values (settings.db/setting-values-by-key), :from-db? true}))
+        (setting.cache/reloaded-values))
+      (settings.db/setting-values-by-key)))
 
 (defn do-with-grouped-read
   "Calls `thunk` with every Setting read, by any getter, coming from the values stored at one moment. It sees this

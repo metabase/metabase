@@ -805,6 +805,12 @@
   (clear-cache!)
   (:meters (current-status)))
 
+(defn do-with-current-features
+  "Run a settings read with one set of token features, even if a token refresh completes during the read."
+  [thunk]
+  (binding [*token-features* (constantly (*token-features*))]
+    (thunk)))
+
 (defn has-any-features?
   "True if we have a valid premium features token with ANY features."
   []

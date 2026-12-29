@@ -7,6 +7,7 @@
    [metabase.channel.params :as channel.params]
    [metabase.channel.settings :as channel.settings]
    [metabase.permissions.core :as perms]
+   [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
@@ -163,9 +164,11 @@
   "The SMTP settings that send email, all read at one moment. Throws when no SMTP host is set."
   []
   (setting/with-grouped-read
-    (when-not (channel.settings/email-configured?)
-      (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
-    (smtp-settings)))
+    (premium-features/do-with-current-features
+     (fn []
+       (when-not (channel.settings/email-configured?)
+         (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
+       (smtp-settings)))))
 
 (def ^:private EmailAttachment
   "A postal attachment: an inline HTML body part, an inline image/logo attachment, or a CSV/XLS result attachment."
@@ -206,7 +209,8 @@
   [{:keys [subject recipients message-type message bcc?] :as _email}]
   (try
     (let [to-type       (if bcc? :bcc :to)
-          smtp-settings (configured-smtp-settings)
+          [smtp-settings max-recipients] (setting/with-grouped-read
+                                           [(configured-smtp-settings) (channel.settings/email-max-recipients-per-message)])
           base-message  (merge
                          {:from    (if-let [from-name (:from-name smtp-settings)]
                                      (str from-name " <" (:from-address smtp-settings) ">")
@@ -225,7 +229,7 @@
       ;; and recipients would get duplicates. Checking here means the throttle can only throw before anything is
       ;; sent, so a retry is safe.
       (check-email-throttle {to-type recipients})
-      (doseq [batch (partition-recipients recipients (channel.settings/email-max-recipients-per-message))]
+      (doseq [batch (partition-recipients recipients max-recipients)]
         ;; FIXME: postal doesn't accept recipients if it's a set, need to fix this from upstream
         (send-email! smtp-settings (assoc base-message to-type (seq batch)))))
     (catch Throwable e
