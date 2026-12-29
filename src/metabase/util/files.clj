@@ -215,6 +215,17 @@
   ;; `/C:/...`, which java.nio.file.Path rejects (#81733).
   (str (Paths/get uri)))
 
+(defn jar-holding
+  "Filesystem path of the local jar a `jar:file:/...app.jar!/...` resource lives in. Nil for nil, for a URL that is not
+  a `jar:` URL, and for a jar that is not a local file."
+  ^String [^URL url]
+  (when (= "jar" (some-> url .getProtocol))
+    (let [path (.getFile url)]
+      (when-let [separator (str/index-of path "!/")]
+        (let [jar-uri (URI. (subs path 0 separator))]
+          (when (= "file" (.getScheme jar-uri))
+            (code-location->path jar-uri)))))))
+
 (defn get-jar-path
   "Returns the path to the currently running jar file.
 
