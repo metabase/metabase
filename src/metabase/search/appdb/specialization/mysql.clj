@@ -10,7 +10,8 @@
    [metabase.search.util :as search.util]
    [metabase.util :as u]
    [metabase.util.log :as log]
-   [metabase.util.string :as u.str])
+   [metabase.util.string :as u.str]
+   [toucan2.core :as t2])
   (:import
    (com.google.common.base Utf8)))
 
@@ -129,9 +130,12 @@
   ;; The server rejects a statement larger than `max_allowed_packet`, 16 MiB by default on MariaDB, and the whole
   ;; batch fails with it. A quarter of the limit leaves room for escaping and the rest of the statement.
   (when (seq entries)
-    (doseq [batch (byte-batches (quot (max-allowed-packet) 4) entries)]
+    ;; Lock rows in the same order as other writers, so that concurrent batches deadlock less often.
+    (doseq [batch (byte-batches (quot (max-allowed-packet) 4) (sort-by (juxt :model (comp str :model_id)) entries))]
       (try
-        (search.db/mysql-batch-upsert! table batch)
+        ;; A rebuild writes outside a transaction, where a failed batch would leave some of its documents written.
+        (t2/with-transaction [_conn]
+          (search.db/mysql-batch-upsert! table batch))
         (catch Exception e
           ;; A document whose row alone is too large is left out, rather than the documents after it.
           (if (and (= 1 (count batch)) (packet-too-large? e))
