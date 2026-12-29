@@ -50,18 +50,20 @@
    (dissoc opts :host :port :db :aws-iam)))
 
 (def ^:private mysql-url-options
-  "Options that keep MariaDB Connector/J 3.x behaving as 2.x did, in the order they are added to the URL."
+  "Options that keep the MariaDB client 3.x behaving as 2.x did, in the order they are added to the URL."
   [;; 3.x only accepts a `jdbc:mysql:` URL that contains this. It has to be in the URL, not the `Properties`.
    ["permitMysqlScheme" "true"]
-   ;; A nil catalog in a `DatabaseMetaData` call means the current database, not every database on the server.
-   ;; Liquibase's fresh-install check would otherwise find another database's DATABASECHANGELOG.
+   ;; A nil catalog in a `DatabaseMetaData` call means the current database, not every database on the server, which is
+   ;; the 3.x default. Liquibase's fresh-install check would otherwise find another database's DATABASECHANGELOG, and
+   ;; sync would list the tables of every database the user can read. Sync can't pass the current database's name
+   ;; instead, because on a PlanetScale replica that name has a routing suffix that matches no schema (#75929).
    ["nullCatalogMeansCurrent" "true"]
    ;; Keep `.setReadOnly` a local hint. Otherwise each call is an extra statement, and the server rejects writes from
    ;; native queries that work today.
    ["readOnlyPropagatesToServer" "false"]])
 
 (defn add-mysql-url-options
-  "Add the options Connector/J 3.x needs to a MySQL JDBC URL or subname. Options that are already there win."
+  "Add the options the MariaDB client 3.x needs to a MySQL JDBC URL or subname. Options that are already there win."
   [url]
   (reduce (fn [url [option value]]
             (if (re-find (re-pattern (str "(?i)[?&]" option "(?:=|&|$)")) url)

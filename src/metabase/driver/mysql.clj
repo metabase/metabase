@@ -759,13 +759,7 @@
 
 (def ^:private default-connection-args
   "Map of args for the MySQL/MariaDB JDBC connection string."
-  {;; 0000-00-00 dates are valid in MySQL; convert these to `null` when they come back because they're illegal in Java
-   :zeroDateTimeBehavior "convertToNull"
-   ;; Force UTF-8 encoding of results
-   :useUnicode           true
-   :characterEncoding    "UTF8"
-   :characterSetResults  "UTF8"
-   ;; GZIP compress packets sent between Metabase server and MySQL/MariaDB database
+  {;; GZIP compress packets sent between Metabase server and MySQL/MariaDB database
    :useCompression       true
    ;; record transaction isolation level and auto-commit locally, and avoid hitting the DB if we do something like
    ;; `.setTransactionIsolation()` to something we previously set it to. Since we do this every time we run a
@@ -773,17 +767,7 @@
    ;; removing that overhead. See also
    ;; https://dev.mysql.com/doc/connector-j/en/connector-j-connp-props-performance-extensions.html#cj-conn-prop_useLocalSessionState
    ;; and #44507
-   :useLocalSessionState true
-   ;; A `nil` catalog passed to `DatabaseMetaData.getTables` must mean "the current (bound) database",
-   ;; NOT "every database the user has privileges on". `active-tables` (and `describe-database` generally)
-   ;; relies on this: it passes `nil` for the catalog and trusts the driver to scope results to the
-   ;; connected DB. This is the MariaDB 2.x default, but pin it explicitly so that (a) the contract is
-   ;; documented where the next person bumping the driver will see it, and (b) a future driver upgrade
-   ;; can't silently flip the default to `false` and widen sync to sibling databases — Connector/J 8.x,
-   ;; for instance, defaults this to `false`. Pinning `true` is also why we must pass `nil` rather than
-   ;; `(.getCatalog conn)`: on Vitess/PlanetScale replica connections getCatalog returns the routing-
-   ;; qualified `<db>@replica`, which never matches the bare `TABLE_SCHEMA`. See #75929.
-   :nullCatalogMeansCurrent true})
+   :useLocalSessionState true})
 
 (defn- maybe-add-program-name-option [jdbc-spec additional-options-map]
   ;; connectionAttributes (if multiple) are separated by commas, so values that contain spaces are OK, so long as they
@@ -902,9 +886,9 @@
 
 (defmethod sql-jdbc.sync/active-tables :mysql
   [driver conn & args]
-  ;; Pass `nil` for the catalog filter (the default). Our MySQL/MariaDB JDBC driver defaults to
-  ;; `nullCatalogMeansCurrent=true`, so a `nil` catalog already scopes `getTables()` to the connection's
-  ;; current (bound) database — it does NOT enumerate every DB the user can read.
+  ;; Pass `nil` for the catalog filter (the default). The connection URL sets `nullCatalogMeansCurrent=true` (see
+  ;; [[metabase.app-db.spec/add-mysql-url-options]]), so a `nil` catalog scopes `getTables()` to the connection's
+  ;; current (bound) database. Without that option it would list every database the user can read.
   ;;
   ;; Do NOT pass `(.getCatalog conn)` here. On PlanetScale/Vitess connections made with *replica*
   ;; credentials (or any `<db>@replica`-targeted connection), `SELECT DATABASE()` — which backs
