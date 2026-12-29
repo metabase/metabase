@@ -16,15 +16,16 @@
 (deftest membership-filter-follows-connection-test
   (mt/with-premium-features #{:sso-ldap}
     (ldap.test/with-ldap-server!
-      (mt/with-temporary-setting-values [ldap-group-membership-filter "memberUid={uid}"]
-        (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
-          (mt/with-dynamic-fn-redefs
-            [ldap/do-with-ldap-connection (fn [options f]
-                                            (sso-settings/ldap-group-membership-filter! "(member={dn})")
-                                            (connect options f))]
-            (is (= ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]
-                   (:groups (ldap/find-user "sbrown20")))))
-          (is (= "(member={dn})" (sso-settings/ldap-group-membership-filter))))))))
+      (mt/with-temp-env-var-value! [mb-ldap-group-membership-filter nil]
+        (mt/with-temporary-setting-values [ldap-group-membership-filter "memberUid={uid}"]
+          (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
+            (mt/with-dynamic-fn-redefs
+              [ldap/do-with-ldap-connection (fn [options f]
+                                              (sso-settings/ldap-group-membership-filter! "(member={dn})")
+                                              (connect options f))]
+              (is (= ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]
+                     (:groups (ldap/find-user "sbrown20")))))
+            (is (= "(member={dn})" (sso-settings/ldap-group-membership-filter)))))))))
 
 (deftest find-test
   ;; No attribute allowlist is configured, so `:attributes` is empty for every user.
@@ -86,15 +87,16 @@
 (deftest attribute-policy-follows-connection-test
   (mt/with-premium-features #{:sso-ldap}
     (ldap.test/with-ldap-server!
-      (mt/with-temporary-setting-values [ldap-sync-user-attributes true
-                                         ldap-sync-user-attributes-allowlist ["uid"]]
-        (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
-          (mt/with-dynamic-fn-redefs
-            [ldap/do-with-ldap-connection (fn [options f]
-                                            (sso-settings/ldap-sync-user-attributes-allowlist! ["mail"])
-                                            (connect options f))]
-            (is (= {"uid" "lucky"} (:attributes (ldap/find-user "lucky")))))
-          (is (= {"mail" "lucky@metabase.com"} (:attributes (ldap/find-user "lucky")))))))))
+      (mt/with-temp-env-var-value! [mb-ldap-sync-user-attributes-allowlist nil]
+        (mt/with-temporary-setting-values [ldap-sync-user-attributes true
+                                           ldap-sync-user-attributes-allowlist ["uid"]]
+          (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
+            (mt/with-dynamic-fn-redefs
+              [ldap/do-with-ldap-connection (fn [options f]
+                                              (sso-settings/ldap-sync-user-attributes-allowlist! ["mail"])
+                                              (connect options f))]
+              (is (= {"uid" "lucky"} (:attributes (ldap/find-user "lucky")))))
+            (is (= {"mail" "lucky@metabase.com"} (:attributes (ldap/find-user "lucky"))))))))))
 
 (deftest syncable-user-attributes-test
   (testing "with an empty allowlist no attributes are synced"
