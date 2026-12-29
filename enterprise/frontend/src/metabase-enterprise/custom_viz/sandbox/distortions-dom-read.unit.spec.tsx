@@ -77,4 +77,18 @@ describe("custom visualization sandbox nodes off the page", () => {
       expect(seen).toHaveProperty("textContent", "");
     }
   });
+
+  it("gives the plugin an empty document for a clone of the host document", () => {
+    const { call, distort } = setup();
+
+    const cloned = call<Document>(Node.prototype.cloneNode, document, true);
+    // the raw clone still holds the host page
+    expect(cloned.querySelector('[data-testid="host"]')).not.toBeNull();
+
+    // but the plugin only receives it through the membrane
+    const seen = distort(cloned) as Document;
+    expect(seen).not.toBe(cloned);
+    expect(seen.querySelector('[data-testid="host"]')).toBeNull();
+    expect(seen.body?.textContent ?? "").toBe("");
+  });
 });

@@ -121,6 +121,10 @@ function createDecoyForNode(node: Node): Node {
       return document.createComment("");
     case Node.DOCUMENT_FRAGMENT_NODE:
       return document.createDocumentFragment();
+    // A clone of the host Document would otherwise pass through whole, so the
+    // per-node Node filter that decoys host nodes never gets to see them.
+    case Node.DOCUMENT_NODE:
+      return document.implementation.createHTMLDocument("");
     default:
       return node;
   }
