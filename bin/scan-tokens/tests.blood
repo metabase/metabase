@@ -1,0 +1,122 @@
+namespace scan_tokens
+
+// Tokens are built at run time, so this file doesn't trip the scanner.
+priv fn times(s: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n {
+        out.push(s)
+    }
+    out
+}
+
+priv fn tok(prefix: str, s: str, n: u64) -> str {
+    "$prefix${times(s, n)}"
+}
+
+priv fn names(text: str) -> str fails { regex.Refused } {
+    let found: Vec<str> = []
+    for h in scan_text(text, token_patterns()?, []) {
+        found.push("${h.line}:${h.name}")
+    }
+    std.text.join(found, ",")
+}
+
+test "each pattern matches at its minimum length and not one below" {
+    assert names(tok("airgap_", "x", 400))? == "1:Airgap Token"
+    assert names(tok("airgap_", "x", 399))? == ""
+    assert names(tok("mb_dev_", "a", 57))? == "1:Hash/Dev Token"
+    assert names(tok("mb_dev_", "a", 56))? == ""
+    assert names(tok("sk-", "a", 43))? == "1:OpenAI API Key"
+    assert names(tok("sk-", "a", 42))? == ""
+    assert names(tok("ghp_", "a", 36))? == "1:GitHub Token"
+    assert names(tok("ghp_", "a", 35))? == ""
+    assert names(tok("AKIA", "A", 16))? == "1:AWS Access Key"
+    assert names(tok("AKIA", "A", 15))? == ""
+    assert names(tok("eyJ", "a", 400))? == "1:JWE Token"
+    assert names(tok("eyJ", "a", 399))? == ""
+}
+
+test "structured tokens" {
+    let part = times("a", 10)
+    assert names("eyJ$part.$part.$part")? == "1:JWT Token"
+    assert names("eyJ$part.$part")? == ""
+    assert names(tok("xoxb-12-34-", "a", 2))? == "1:Slack Bot Token"
+}
+
+test "the hash pattern copies mage: a bare 64-digit hash does not match" {
+    let hash = times("a", 64)
+    assert names(hash)? == ""
+    assert names("\\b${hash}\\b")? == "1:Hash/Dev Token"
+}
+
+test "airgap length counts characters, not bytes, and stops at Java line ends" {
+    assert names(tok("airgap_", "é", 400))? == "1:Airgap Token"
+    assert names(tok("airgap_", "é", 399))? == ""
+    assert names("${tok("airgap_", "x", 399)}\u{2028}x")? == ""
+}
+
+test "one hit per pattern per line, in line order, for every kind of line end" {
+    let aws = tok("AKIA", "A", 16)
+    let gh = tok("ghp_", "a", 36)
+    assert names("$aws $aws\n$gh\r\n$aws\r$aws $gh")? == "1:AWS Access Key,2:GitHub Token,3:AWS Access Key,4:GitHub Token,4:AWS Access Key"
+}
+
+test "a whitelisted string clears its own line only" {
+    let aws = tok("AKIA", "A", 16)
+    let other = tok("AKIA", "B", 16)
+    let hits = scan_text("$aws\n$other", token_patterns()?, [aws.clone()])
+    assert hits.len() == 1
+    assert hits[0].line == 2
+}
+
+test "whitelist parsing skips comments and blanks" {
+    assert parse_whitelist("# note\n\nabc\n  \ndef\n") == ["abc", "def"]
+}
+
+test "file selection" {
+    assert is_binary_name("a/b.PNG")
+    assert !is_binary_name("a/b.svg")
+    assert !is_binary_name("a/Makefile")
+    assert in_all_files_glob("src/a.clj")
+    assert !in_all_files_glob("deps.edn")
+    assert !in_all_files_glob(".github/x.yml")
+    assert !in_all_files_glob("src/.hidden/x")
+}
+
+test "invalid UTF-8 doesn't hide a token, and an unreadable file is an error" {
+    provide { std.sys.MemFs } {
+        let b = std.bytes.Bytes.new()
+        b.push_byte(0xff)
+        b.push_str(tok("AKIA", "A", 16))
+        std.sys.Fs.make_dir_all("/r")?
+        std.sys.Fs.write("/r/x.txt", std.bytes.Bytes.into_vec(move b))?
+        assert scan_file("/r", "x.txt", token_patterns()?, []).hits.len() == 1
+        assert scan_file("/r", "gone.txt", token_patterns()?, []).error.is_some()
+    }
+}
+
+priv fn git(dir: str, move args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("git")
+    cmd.args = move args
+    cmd.cwd = dir.clone()
+    let _ = std.sys.Process.run(cmd)?
+}
+
+test "against a real git repo: finds tracked and untracked files, drops ignored, missing and binary ones" {
+    provide { std.sys.Host } {
+        // `keep` gives up the handle; the test runner removes its own temp root.
+        let root = std.r#test.TempDir.keep(std.r#test.TempDir.with_prefix("scan-tokens")?)
+        git(root, ["init", "-q"])?
+        std.sys.Fs.make_dir_all("$root/src")?
+        for name in [".gitignore", "top.txt", "src/tracked.clj", "src/new file.clj", "src/ignored.log", "src/a.png"] {
+            std.sys.write_text("$root/$name", "*.log\n")?
+        }
+        git(root, ["add", "src/tracked.clj"])?
+        let all = all_files(root)?
+        all.sort()
+        assert all == ["src/new file.clj", "src/tracked.clj"]
+        let asked = requested_files(root, ["top.txt", "src/tracked.clj", "src/ignored.log", "src/a.png", "src/gone.clj", "src"])?
+        asked.sort()
+        assert asked == ["src/tracked.clj", "top.txt"]
+    }
+}

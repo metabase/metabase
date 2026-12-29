@@ -1,0 +1,6 @@
+Package {
+    name: "scan_tokens"
+    version: "0.1.0"
+    entry: "scan_tokens.main"
+    deps: [Dep { name: "regex", source: .Blood }]
+}
