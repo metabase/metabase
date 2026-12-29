@@ -20,6 +20,10 @@ import {
   formatTimeWithUnit,
 } from "metabase/value-formatting";
 import * as Lib from "metabase-lib";
+import {
+  getSourceConfig,
+  getSourceType,
+} from "metabase-lib/v1/parameters/utils/parameter-source";
 import { getParameterType } from "metabase-lib/v1/parameters/utils/parameter-type";
 import type {
   Channel,
@@ -270,10 +274,32 @@ function getFilterValues(parameter: Parameter): string[] {
     .with("number", () =>
       deserializeNumberParameterValue(parameter.type, value)
         .filter(isNotNull)
-        .map(String),
+        .map((number) => getStaticListLabel(parameter, String(number))),
     )
     .with("boolean", () => deserializeBooleanParameterValue(value).map(String))
-    .otherwise(() => deserializeStringParameterValue(value));
+    .otherwise(() =>
+      deserializeStringParameterValue(value).map((text) =>
+        getStaticListLabel(parameter, text),
+      ),
+    );
+}
+
+/**
+ * The label a custom list gives `value`, like "California" for "CA", as the
+ * dashboard filter shows it. The value itself when the list has no label for it.
+ */
+export function getStaticListLabel(
+  parameter: Parameter,
+  value: string,
+): string {
+  if (getSourceType(parameter) !== "static-list") {
+    return value;
+  }
+  const option = getSourceConfig(parameter).values?.find(
+    (option) => String(Array.isArray(option) ? option[0] : option) === value,
+  );
+  const label = Array.isArray(option) ? option[1] : undefined;
+  return label != null && label !== "" ? String(label) : value;
 }
 
 /**

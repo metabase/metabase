@@ -46,6 +46,22 @@ describe("DefaultParametersSection", () => {
     expect(screen.getByText("State: CA")).toBeInTheDocument();
   });
 
+  it("should render the labels of a custom list instead of its values", () => {
+    const parameters = [
+      createMockParameter({
+        name: "State",
+        type: "string/=",
+        default: ["CA", "WA"],
+        values_source_type: "static-list",
+        values_source_config: { values: [["CA", "California"], ["WA"]] },
+      }),
+    ];
+    renderWithProviders(<DefaultParametersSection parameters={parameters} />);
+    expect(
+      screen.getByText(t`State: ${"California"} and ${"WA"}`),
+    ).toBeInTheDocument();
+  });
+
   it("should render a parameter with multiple default text values", () => {
     const parameters = [
       createMockParameter({

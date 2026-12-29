@@ -182,6 +182,40 @@ describe("formatFilter", () => {
     ).toBe("Created At: Previous 30 days");
   });
 
+  it("shows the labels of a custom list instead of its values", () => {
+    expect(
+      formatFilter(
+        createMockParameter({
+          name: "State",
+          value: ["CA", "NY"],
+          values_source_type: "static-list",
+          values_source_config: {
+            values: [["CA", "California"], ["NY"]],
+          },
+        }),
+      ),
+    ).toBe("State: California and NY");
+  });
+
+  it("shows the label of a custom list with number values", () => {
+    expect(
+      formatFilter(
+        createMockParameter({
+          name: "Plan",
+          type: "number/=",
+          value: [2],
+          values_source_type: "static-list",
+          values_source_config: {
+            values: [
+              ["1", "Basic"],
+              ["2", "Pro"],
+            ],
+          },
+        }),
+      ),
+    ).toBe("Plan: Pro");
+  });
+
   it("describes a time grouping value", () => {
     expect(
       formatFilter(
