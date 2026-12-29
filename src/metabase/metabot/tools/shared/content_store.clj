@@ -136,37 +136,6 @@
       (lib-be/resolve-database query)
       (catch Exception _ nil))))
 
-(def ^:private exported-table-id-keys
-  [:source-table :source_table])
-
-(def ^:private exported-card-id-keys
-  [:source-card :source_card :card-id :card_id])
-
-(def ^:private exported-field-id-keys
-  [:source-field])
-
-(defn- exported-entity-ids
-  [normalized]
-  (let [ids (fn [ks node] (into #{} (comp (map #(get node %)) (filter pos-int?)) ks))]
-    (reduce
-     (fn [acc node]
-       (cond
-         (map? node)
-         (-> acc
-             (update :table into (ids exported-table-id-keys node))
-             (update :card  into (ids exported-card-id-keys node))
-             (update :field into (ids exported-field-id-keys node)))
-
-         (and (vector? node) (not (map-entry? node)))
-         (case (keyword (first node))
-           (:field :field-id) (update acc :field into (filter pos-int?) [(nth node 1 nil) (nth node 2 nil)])
-           :metric            (update acc :card into (filter pos-int?) [(nth node 1 nil) (nth node 2 nil)])
-           acc)
-
-         :else acc))
-     {:table #{} :card #{} :field #{}}
-     (tree-seq coll? seq normalized))))
-
 (defn- sandbox-visible-fields?
   [field-id->table-id]
   (let [restricted (metabot.perms/sandbox-restricted-fields (set (vals field-id->table-id)))]
@@ -261,7 +230,7 @@
     ;; reaching the catch below (it also logs at ERROR on the way past)
     (let [normalized                 (lib-be/normalize-query nil resolved {:strict? true})
           database-id                (:database normalized)
-          {:keys [table card field]} (exported-entity-ids normalized)]
+          {:keys [table card field]} (lib-be/scan-entity-ids normalized)]
       (when (and (pos-int? database-id)
                  (every-readable? audited? card)
                  ;; throw on a calculation failure, so it lands in the catch below as a check we

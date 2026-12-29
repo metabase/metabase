@@ -5,6 +5,7 @@
    [metabase.lib-be.metadata.jvm]
    [metabase.lib-be.models.transforms]
    [metabase.lib-be.query]
+   [metabase.lib-be.raw-query]
    [metabase.lib-be.settings]
    [potemkin :as p]))
 
@@ -14,6 +15,7 @@
   metabase.lib-be.metadata.jvm/keep-me
   metabase.lib-be.models.transforms/keep-me
   metabase.lib-be.query/keep-me
+  metabase.lib-be.raw-query/keep-me
   metabase.lib-be.settings/keep-me)
 
 (p/import-vars
@@ -32,6 +34,11 @@
   query-first-stage
   transform-query
   transform-visualization-settings]
+ [metabase.lib-be.raw-query
+  raw-database-id
+  raw-native-anywhere?
+  raw-native-query?
+  scan-entity-ids]
  [metabase.lib-be.settings
   breakout-bin-width
   breakout-bins-num

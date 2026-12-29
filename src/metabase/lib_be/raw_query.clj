@@ -1,18 +1,20 @@
-(ns metabase.metabot.toolkit.native-sql
-  "Whether a query that an agent or client hands over holds native SQL, read from the payload as it arrived.
+(ns metabase.lib-be.raw-query
+  "Scans of a query for checks that must not miss anything: whether it holds native SQL, its database, and the ids of
+  the entities it names.
 
   MCP and Metabot both take queries they cannot trust to be MBQL: base64 handles, continuation tokens, stored state,
   and query maps the model wrote.
-  Both refuse SQL in them or check it separately, so both need one answer to whether a payload holds any.
-  This namespace gives it without normalizing the payload first, so it stays total and fails closed."
+  The native SQL and database scans read such a payload as it arrived, without normalizing it, so they answer for
+  malformed ones too."
+  (:refer-clojure :exclude [some])
   (:require
-   [clojure.string :as str]
-   [metabase.util :as u]
-   [metabase.util.json :as json]))
+   [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.util.json :as json]
+   [metabase.util.performance :refer [some]]))
 
 (set! *warn-on-reflection* true)
 
-(defn key-token
+(defn- key-token
   "The name of keyword or string `x` as the query normalizer reads it: namespace kept, lowercased, `_` read as `-`.
   Returns nil for anything else."
   [x]
@@ -20,7 +22,7 @@
   ;; `:Source-Query` and `:source-query` all reach the query processor as the same edge. Matching them case-exactly
   ;; would let a caller walk past the scan by changing the spelling of a key.
   (when (or (keyword? x) (string? x))
-    (-> x u/qualified-name u/lower-case-en (str/replace \_ \-))))
+    (lib.schema.common/kebab-key-name x)))
 
 (defn- tokenized-entries
   "`node`'s entries as `[token value]` pairs, without the keys that are neither keyword nor string."
@@ -29,7 +31,7 @@
   ;; scanned instead of one shadowing the other.
   (keep (fn [[k v]] (when-let [t (key-token k)] [t v])) node))
 
-(defn native-marker?
+(defn- native-marker?
   "True when `node` is a map that marks native SQL.
   The markers are a non-nil `native` query body, a legacy `type: native`, and an MBQL 5 `mbql.stage/native` `lib/type`.
   Keys and values are read through [[key-token]], so keyword and string forms, casing and `_`/`-` spelling all count."
@@ -64,7 +66,7 @@
   [node]
   (boolean (some native-marker? (tree-seq coll? seq node))))
 
-(defn native-query?
+(defn raw-native-query?
   "True when `query-map`, a decoded query from outside, holds native SQL anywhere along its query-nesting structure.
   That covers a legacy native query, a legacy nested `:source-query` with `:native`, and an MBQL 5 native stage,
   including inside joins and nested joins.
@@ -73,20 +75,21 @@
   ;; Only the nesting edges are followed, not the whole tree: `:expressions` and `:template-tags` are maps keyed by
   ;; names the caller picks, so a whole-tree scan would call a query native for having a column named `native`.
   ;;
-  ;; Deliberately not normalized first. `lib-be/normalize-query` swallows its own failures and returns `{}`, and it
-  ;; needs the database's metadata, so a normalize-then-inspect check reports "not native" for anything it cannot
-  ;; parse or look up. Matching raw markers keeps this total and independent of app DB state.
+  ;; Deliberately not normalized first. By default [[metabase.lib-be.models.transforms/normalize-query]] returns `{}`
+  ;; for anything it cannot parse, so a normalize-then-inspect check would call such a payload "not native"; strict
+  ;; mode throws instead, which still leaves the caller without an answer. Some callers also run before the request
+  ;; body is decoded. Once a query has been normalized, ask `lib/any-native-stage?` instead.
   (letfn [(scan-map [node]
             (if-not (map? node)
               ;; A non-map where a stage or query map belongs (e.g. `{:stages [1]}`) is junk.
               (marker-anywhere? node)
               (or (native-marker? node)
-                  (boolean (some (fn [[t v]]
-                                   (cond
-                                     (seq-edges t) (scan-edge v sequential? #(some scan-map %))
-                                     (map-edges t) (scan-edge v map? scan-map)
-                                     :else         false))
-                                 (tokenized-entries node))))))
+                  (some (fn [[t v]]
+                          (cond
+                            (seq-edges t) (scan-edge v sequential? #(some scan-map %))
+                            (map-edges t) (scan-edge v map? scan-map)
+                            :else         false))
+                        (tokenized-entries node)))))
           ;; `:stages` and `:joins` hold a sequence of maps, `:query` and `:source-query` a map. A JSON string is
           ;; decoded first: `POST /api/dataset/:export-format` accepts `query` that way and decodes it in Malli, after
           ;; the route middleware that calls this has already read the raw string. Sequence edges are decoded too, so
@@ -98,17 +101,17 @@
             (let [node (cond-> node (string? node) try-decode-json)]
               (cond
                 (nil? node)      false
-                (expected? node) (boolean (scan node))
+                (expected? node) (scan node)
                 :else            (marker-anywhere? node))))]
-    (scan-map query-map)))
+    (boolean (scan-map query-map))))
 
-(defn native-anywhere?
+(defn raw-native-anywhere?
   "True when a native-SQL marker appears in any map within `query-map`, including inside a JSON string on a
   query-nesting edge.
-  Wider than [[native-query?]], which it covers: it also counts an expression or template tag named `native`."
+  Wider than [[raw-native-query?]], which it covers: it also counts an expression or template tag named `native`."
   [query-map]
   ;; For a check that only decides whether to withhold a query, where a false positive hides a query and a false
-  ;; negative shows SQL. Keys are walked as well as values, as `tree-seq` does in [[native-query?]]'s fallback.
+  ;; negative shows SQL. Keys are walked as well as values, as `tree-seq` does in [[raw-native-query?]]'s fallback.
   (letfn [(walk [node]
             (cond
               (map? node)  (or (native-marker? node)
@@ -122,3 +125,46 @@
               (coll? node) (some walk node)
               :else        false))]
     (boolean (walk query-map))))
+
+(defn raw-database-id
+  "The database id of `query-map`, a decoded query from outside, under any key spelling [[raw-native-query?]] reads."
+  [query-map]
+  (when (map? query-map)
+    (some (fn [[t v]] (when (= "database" t) v)) (tokenized-entries query-map))))
+
+(def ^:private id-key->kind
+  "The kind of entity that each map key holding an id names."
+  {:card-id      :card
+   :card_id      :card
+   :source-card  :card
+   :source-field :field
+   :source-table :table
+   :source_card  :card
+   :source_table :table})
+
+(def ^:private ref-tag->kind
+  "The kind of entity that each clause tag refers to."
+  {:field :field, :field-id :field, :metric :card})
+
+(defn scan-entity-ids
+  "The Table, Card and Field ids in the sources and refs of `query`, as `{:table #{} :card #{} :field #{}}`.
+  A Metric ref counts as a Card."
+  [query]
+  ;; Wider on purpose than `lib/all-field-ids` and its siblings, which leave out the `:source-field` of an implicit
+  ;; join and the fields that parameters target.
+  (let [add-ids (fn [acc kind xs]
+                  (cond-> acc
+                    kind (update kind into (filter pos-int?) xs)))]
+    (reduce
+     (fn [acc node]
+       (cond
+         (map? node)
+         (reduce-kv (fn [acc k v] (add-ids acc (id-key->kind k) [v])) acc node)
+
+         (and (vector? node) (not (map-entry? node)))
+         ;; the id comes second in a legacy ref and third in an MBQL 5 one
+         (add-ids acc (ref-tag->kind (keyword (first node))) (take 2 (rest node)))
+
+         :else acc))
+     {:table #{}, :card #{}, :field #{}}
+     (tree-seq coll? seq query))))
