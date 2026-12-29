@@ -5061,7 +5061,6 @@
            api
            app-db
            appearance
-           channel
            collections
            lib.schema
            logger

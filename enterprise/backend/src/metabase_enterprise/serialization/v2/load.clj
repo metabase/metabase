@@ -5,7 +5,6 @@
    [clojure.string :as str]
    [metabase-enterprise.serialization.settings :as serialization.settings]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
-   [metabase.channel.settings :as channel.settings]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
@@ -14,36 +13,17 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private skipped-settings
-  "Settings an import never sets. A real export never contains the SMTP settings, and setting the server from an
-  archive would send the stored password to it."
-  (into #{:workspaces-enabled}
-        (mapcat keys)
-        [channel.settings/smtp-setting-keys channel.settings/smtp-override-setting-keys]))
-
-(defn- skip-reason
-  "Why an import does not set the setting named `key`, or nil when it does. An import sets only what an export writes
-  (see [[setting/exportable-settings]]): an archive is edited by hand or comes from elsewhere, and an `:internal` or
-  unexported setting can point Metabase at a server it sends a credential to, such as `llm-proxy-base-url` and the
-  premium token. Skipped rather than refused, so that an archive from a release that still exported a setting imports.
-  A name that is no setting is left to [[setting/set-string!]] to refuse."
-  [key]
-  (when-let [{setting-name :name, :keys [visibility], :as definition}
-             (try (setting/resolve-setting key) (catch Exception _ nil))]
-    (cond
-      (skipped-settings (keyword setting-name)) "an import does not set it"
-      (= visibility :internal)                  "it is internal"
-      (not (:export? definition))               "it is not exported")))
-
 (defn- load-settings!
   "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
-  errors of those it could not set, which it skips, and never setting one an export does not write (see
-  [[skip-reason]])."
+  errors of those it could not set, which it leaves out.
+  Skips those an export never contains (see [[setting/unexportable-reason]]), logging why, so an archive from a version
+  that still exported one imports."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (if-let [reason (skip-reason key)]
+                  ;; an archive can be edited by hand, and an unexported setting can decide where a credential is sent
+                  (if-let [reason (setting/unexportable-reason key)]
                     (log/warnf "Skipping Setting %s: %s" key reason)
                     (setting/set-string! (keyword key) (some-> value str)))
                   nil
