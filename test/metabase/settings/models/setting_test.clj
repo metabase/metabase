@@ -328,6 +328,13 @@
       (is (= expected (test-setting-init-elsewhere)))
       (is (= expected (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere"))))))
 
+(deftest initialize-empty-columns-test
+  (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil]
+    (let [k "test-setting-init-elsewhere"]
+      (t2/insert! (t2/table-name :model/Setting) {:key k :value "" :value_with_aad ""})
+      (is (= "ours" (test-setting-init-elsewhere)))
+      (is (= "ours" (t2/select-one-fn :value :model/Setting :key k))))))
+
 (deftest init-loses-an-insert-race-test
   (doseq [target [#'setting/set! #'setting/create-setting!]]
     (testing (str "another node inserts just before " target)

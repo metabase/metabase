@@ -62,7 +62,8 @@
    columns     :- [:map [:value :string] [:value_with_aad :string]]]
   (first (t2/query {:update (t2/table-name :model/Setting)
                     :set    columns
-                    :where  [:and [:= :key setting-key] [:= :value_with_aad nil]
+                    :where  [:and [:= :key setting-key]
+                             [:or [:= :value_with_aad nil] [:= [:length :value_with_aad] 0]]
                              [:or [:= :value nil] [:= [:length :value] 0]]]})))
 
 (mu/defn update-raw-setting-row!
