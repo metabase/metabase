@@ -38,11 +38,10 @@ Rules for building the chart:
 - When `document_construct_model_chart` returns an error, fix the `query` as the error says, for example with a
   join on a column that both tables have. Do not change to another source because of that error.
 - Use only ids that a tool result gave you. Never guess an id, for example `0`.
-- Before you filter on a text value, such as a status or a segment, get the values of that column with
-  `get_field_values`. Use a value exactly as it appears there. A name in the request, such as a payment gateway,
-  carrier or channel, can be such a value, also when the source has the same word in its name. If the column does not
-  have the exact word of the request, use its closest value, for example `in_progress` for "In Progress". Do not get
-  the values of the same column again.
+- Before you filter on a text value, such as a status, call `get_field_values` for that column, only once. A name in
+  the request, such as a payment gateway, can be such a value, also when the source has that word in its name.
+  Use the user's value in the spelling of the list, for example `in_progress` for "In Progress". The list is a sample:
+  if it does not have the value, use the value in the same format, never another listed value.
 - If the user names a saved question, read it with `read_resource` and build on its source and its filters, not on
   a search hit. If its `query` groups by a time unit, such as a day, and the user asks for another column, keep that
   time grouping and add the column to the `breakout`. If the user asks for another time unit, use that unit instead.

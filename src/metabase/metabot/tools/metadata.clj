@@ -185,8 +185,9 @@
   {:message  (str "You already read the values of field " field-id " of " (name kind) " " id
                   " in this turn, and they have not changed.")
    :recovery [{:uses #{}
-               :text (str "Use what the call returned. If it does not list the value that the user asked for, use the"
-                          " listed value that is closest to it. Then build the query or the answer now.")}]})
+               :text (str "Use the user's value in the spelling of the list that the call returned. The list is a"
+                          " sample: if it does not have the value, use the value in the same format, never another listed"
+                          " value. Then build the query or the answer now.")}]})
 
 (defrecord GetFieldValuesTool []
   tools/Tool

@@ -287,7 +287,10 @@
               (is (str/includes? content "add the column to the `breakout`"))
               (is (str/includes? content "Never group or filter by another"))
               (is (str/includes? content "keep your source and join"))
-              (is (str/includes? content "use its closest value"))
+              (testing "a value of the request that the sample does not list stays the user's value"
+                (is (str/includes? content "The list is a sample"))
+                (is (str/includes? content "use the value in the same format, never another listed value"))
+                (is (not (str/includes? content "closest value"))))
               (is (str/includes? content "Remove the name of the metric from the request")))))))))
 
 ;;; Embedded profile (BOT-1891)
