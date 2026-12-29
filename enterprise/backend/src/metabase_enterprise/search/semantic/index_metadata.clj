@@ -17,7 +17,7 @@
    [next.jdbc :as jdbc]
    [next.jdbc.result-set :as jdbc.rs])
   (:import
-   (java.sql Connection Savepoint SQLException)))
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -261,31 +261,10 @@
   ;; 42P01: undefined_table; 3F000: invalid_schema_name
   (contains? #{"42P01" "3F000"} (.getSQLState e)))
 
-(defn- nil-if-undefined-table
-  "Returns the result of `thunk`, or nil when it fails because a table or schema is missing.
-  On a connection inside a transaction that failure leaves the transaction usable.
-  Any other `SQLException` propagates unchanged."
-  [pgvector thunk]
-  ;; A failed statement aborts an open Postgres transaction, so inside one `thunk` runs under a savepoint that is
-  ;; rolled back on a missing table. The savepoint is released either way, so repeated calls in one transaction do
-  ;; not stack savepoints. On any other error it is left for the caller's rollback.
-  (let [in-tx?    (and (instance? Connection pgvector) (not (.getAutoCommit ^Connection pgvector)))
-        savepoint (when in-tx? (.setSavepoint ^Connection pgvector))
-        release!  #(when in-tx? (.releaseSavepoint ^Connection pgvector ^Savepoint savepoint))]
-    (try
-      (u/prog1 (thunk)
-        (release!))
-      (catch SQLException e
-        (when-not (undefined-table? e)
-          (throw e))
-        (when in-tx?
-          (.rollback ^Connection pgvector ^Savepoint savepoint)
-          (release!))
-        nil))))
-
 (defn get-active-index-state
   "Returns the currently active index configuration, or nil if none active.
   Also nil when the bookkeeping tables do not exist yet.
+  Do not call this inside a transaction: Postgres aborts the transaction when the tables are missing.
 
   Expect a map with:
   - :index
@@ -303,9 +282,13 @@
                            (sql/format :quoted true))
         ;; Every search runs this lookup first, so it is one statement: a missing table reads as no active index,
         ;; rather than probing the catalog for each table beforehand.
-        active-row     (nil-if-undefined-table
-                        pgvector
-                        #(jdbc/execute-one! pgvector active-row-sql {:builder-fn jdbc.rs/as-unqualified-lower-maps}))]
+        ;; The failed statement would abort an open transaction. A caller that needs one has to run this under a
+        ;; savepoint and roll back to it.
+        active-row     (try
+                         (jdbc/execute-one! pgvector active-row-sql {:builder-fn jdbc.rs/as-unqualified-lower-maps})
+                         (catch SQLException e
+                           (when-not (undefined-table? e)
+                             (throw e))))]
     (when active-row
       {:index (row->index active-row)
        :metadata-row active-row})))
